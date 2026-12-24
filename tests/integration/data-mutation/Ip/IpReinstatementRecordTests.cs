@@ -23,7 +23,8 @@ public sealed class IpReinstatementRecordTests
     private static readonly Guid Bff = Guid.Parse("a064d000-0000-4000-8000-0000000000a2");
     private static readonly Guid Person = Guid.Parse("a064d000-0000-4000-8000-0000000000b1");
     private static readonly Guid Record = IpReinstateDecisionKey.RecordIdOf(Right, "7");
-    private static readonly DateTime CreatedAt = new(2026, 12, 9, 10, 0, 0, DateTimeKind.Utc);
+    private static readonly Guid BffApplication = Guid.Parse("a064d000-0000-4000-8000-0000000000c1");
+    private static readonly IReadOnlySet<Guid> BffApplications = new HashSet<Guid> { BffApplication };
 
     private static readonly IpReinstatementFacts Facts = new(Right, "7", "LAPSED", "GRANTED",
         new IpReinstatementAnswers(Guid.Parse("a064d000-0000-4000-8000-0000000000e1"), new DateOnly(2026, 12, 1), "NOT_PAID", new DateOnly(2027, 2, 1), "PAY_BY", 5),
@@ -41,28 +42,38 @@ public sealed class IpReinstatementRecordTests
             ["sprk_factsnapshot"] = Snapshot(Facts),
             ["createdby"] = new EntityReference("systemuser", Writer),
             ["modifiedby"] = new EntityReference("systemuser", Writer),
-            ["createdon"] = CreatedAt,
-            ["modifiedon"] = CreatedAt,
         };
         change?.Invoke(row);
         return row;
     }
 
-    private static Task<IpReinstatementTrust> Read(Entity? row, Func<CancellationToken, Task<Guid>>? writer = null, Guid? recordId = null)
+    private static Task<IpReinstatementTrust> Read(Entity? row, Func<CancellationToken, Task<Guid>>? writer = null, Guid? recordId = null, bool bffIsKnown = true)
     {
         var entities = new Mock<IGenericEntityService>(MockBehavior.Strict);
         entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((QueryExpression query, CancellationToken _) =>
             {
+                if (query.EntityName == "systemuser")
+                {
+                    query.Criteria.Conditions.Single().Values.Single().Should().Be(BffApplication);
+                    return bffIsKnown ? QueriedColumns.Of(query, new EntityCollection([new Entity("systemuser", Bff)])) : throw new TimeoutException("scripted");
+                }
+
                 query.EntityName.Should().Be("sprk_decisionrecord");
                 return QueriedColumns.Of(query, new EntityCollection(row is null ? [] : [row]));
             });
-        return IpReinstatementRecord.ReadAsync(entities.Object, writer ?? (_ => Task.FromResult(Writer)), recordId ?? Record, Right, default);
+        return IpReinstatementRecord.ReadAsync(
+            entities.Object, writer ?? (_ => Task.FromResult(Writer)), BffApplications, recordId ?? Record, Right, default);
     }
 
     [Fact]
-    public async Task TheWritersOwnUnchangedRecord_IsTrusted_WithItsFactsAndThePersonWhoConfirmedIt() =>
+    public async Task TheWritersOwnRecord_IsTrusted_WithItsFactsAndThePersonWhoConfirmedIt() =>
         (await Read(Row())).Should().Be(new IpReinstatementTrust.Trusted(Facts, Person));
+
+    /// <summary>The BFF changes the record's owner when the family is made secure or opened again.</summary>
+    [Fact]
+    public async Task ARecordTheBffChangedLast_IsTrusted() =>
+        (await Read(Row(r => r["modifiedby"] = new EntityReference("systemuser", Bff)))).Should().Be(new IpReinstatementTrust.Trusted(Facts, Person));
 
     public static TheoryData<string, string> Untrusted() => new()
     {
@@ -72,10 +83,9 @@ public sealed class IpReinstatementRecordTests
         { "created by the BFF", IpReinstatementRecord.NotTheWriterCode },
         { "created by nobody", IpReinstatementRecord.NotTheWriterCode },
         { "created on behalf of a person", IpReinstatementRecord.OnBehalfCode },
-        { "changed later", IpReinstatementRecord.ChangedCode },
         { "changed by a person", IpReinstatementRecord.ChangedCode },
         { "changed on behalf of a person", IpReinstatementRecord.ChangedCode },
-        { "no modified time", IpReinstatementRecord.ChangedCode },
+        { "no last changer", IpReinstatementRecord.ChangedCode },
         { "facts of another version", IpReinstatementRecord.OtherIdCode },
         { "no facts", IpReinstatementRecord.UnreadableFactsCode },
         { "facts that do not fit together", IpReinstatementRecord.UnreadableFactsCode },
@@ -96,10 +106,9 @@ public sealed class IpReinstatementRecordTests
                 case "created by the BFF": r["createdby"] = r["modifiedby"] = new EntityReference("systemuser", Bff); break;
                 case "created by nobody": r.Attributes.Remove("createdby"); break;
                 case "created on behalf of a person": r["createdonbehalfby"] = new EntityReference("systemuser", Person); break;
-                case "changed later": r["modifiedon"] = CreatedAt.AddSeconds(1); break;
                 case "changed by a person": r["modifiedby"] = new EntityReference("systemuser", Person); break;
                 case "changed on behalf of a person": r["modifiedonbehalfby"] = new EntityReference("systemuser", Person); break;
-                case "no modified time": r.Attributes.Remove("modifiedon"); break;
+                case "no last changer": r.Attributes.Remove("modifiedby"); break;
                 case "facts of another version": r["sprk_factsnapshot"] = Snapshot(Facts with { RowVersion = "8" }); break;
                 case "no facts": r.Attributes.Remove("sprk_factsnapshot"); break;
                 case "facts that do not fit together": r["sprk_factsnapshot"] = Snapshot(Facts with { Answers = Facts.Answers with { Fee = "PAID" } }); break;
@@ -123,9 +132,14 @@ public sealed class IpReinstatementRecordTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task AWriterWhoseIdentityIsNotKnown_IsNotTrusted(bool faults) =>
+    public async Task AWriterWhoseIdentityIsNotKnown_IsUnavailable(bool faults) =>
         (await Read(Row(), _ => faults ? throw new InvalidOperationException("scripted") : Task.FromResult(Guid.Empty)))
-            .Should().Be(new IpReinstatementTrust.NotTrusted(IpReinstatementRecord.WriterUnknownCode));
+            .Should().Be(new IpReinstatementTrust.Unavailable());
+
+    [Fact]
+    public async Task ALastChangerThatCannotBeCheckedNow_IsUnavailable() =>
+        (await Read(Row(r => r["modifiedby"] = new EntityReference("systemuser", Person)), bffIsKnown: false))
+            .Should().Be(new IpReinstatementTrust.Unavailable());
 
     [Fact]
     public async Task ARecordThatCannotBeReadNow_IsUnavailable_NotNotFound()
@@ -133,7 +147,7 @@ public sealed class IpReinstatementRecordTests
         var entities = new Mock<IGenericEntityService>(MockBehavior.Strict);
         entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>())).ThrowsAsync(new HttpRequestException("scripted"));
 
-        (await IpReinstatementRecord.ReadAsync(entities.Object, _ => Task.FromResult(Writer), Record, Right, default)).Should().Be(new IpReinstatementTrust.Unavailable());
+        (await IpReinstatementRecord.ReadAsync(entities.Object, _ => Task.FromResult(Writer), BffApplications, Record, Right, default)).Should().Be(new IpReinstatementTrust.Unavailable());
     }
 
     [Theory]

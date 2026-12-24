@@ -43,7 +43,9 @@ public sealed partial class IpRenewalDecisionWriterTests
     private readonly List<IReadOnlyList<OrganizationRequest>> _transactions = [];
     private readonly Mock<IGenericEntityService> _entities = new(MockBehavior.Strict);
     private readonly LosableLease _lease = new();
+    private static readonly Guid BffApplication = Guid.Parse("06400000-0000-4000-8000-0000000000ac");
     private Exception? _identityFault;
+    private Exception? _bffLookUpFault;
     private readonly StubConfirmation _confirmation = new();
     private readonly IpCreatingActionRaiseTests.ListLogger<IpRenewalDecisionWriter> _log = new();
     private Action? _beforeApply;
@@ -72,7 +74,8 @@ public sealed partial class IpRenewalDecisionWriterTests
 
     private IpRenewalDecisionWriter Writer(IIpRenewalTaskConfirmation? confirmation = null) =>
         new(_entities.Object, _lease, confirmation ?? _confirmation,
-            _ => _identityFault is { } fault ? Task.FromException<Guid>(fault) : Task.FromResult(RecordWriter), _standingRecords.WriteAsync, _time, _log);
+            _ => _identityFault is { } fault ? Task.FromException<Guid>(fault) : Task.FromResult(RecordWriter), _standingRecords.WriteAsync, _time, _log,
+            new HashSet<Guid> { BffApplication });
 
     /// <summary>The engine's keyed record of <paramref name="decision"/> on <paramref name="renewal"/>, as rules task 410 writes it.</summary>
     /// <summary>The engine record's id as rules task 410 computes it: from the row's decision and decided-on as they stand now (review 2, F1).</summary>
@@ -106,6 +109,7 @@ public sealed partial class IpRenewalDecisionWriterTests
         var record = new Entity(IpRenewalDecisionWriter.RecordTable, id)
         {
             ["createdby"] = new EntityReference("systemuser", RecordWriter),
+            ["modifiedby"] = new EntityReference("systemuser", RecordWriter),
             [IpRenewalDecisionWriter.RecordRightColumn] = new EntityReference("sprk_ipright", Right),
             ["sprk_actioncode"] = IpRenewalDecisionKey.EngineActionCodeOf(decision),
             ["sprk_confirmedby"] = new EntityReference("systemuser", Decider),
@@ -214,6 +218,8 @@ public sealed partial class IpRenewalDecisionWriterTests
         "created by the BFF identity",
         "created by a person",
         "created on someone's behalf",
+        "changed by a person",
+        "changed on someone's behalf",
         "regarding another right",
         "another action code",
         "no decider",
@@ -233,6 +239,9 @@ public sealed partial class IpRenewalDecisionWriterTests
             "created by a person" => EngineRecord(IpRenewalDecisionKey.Pay, change: r => r["createdby"] = new EntityReference("systemuser", Person)),
             "created on someone's behalf" => EngineRecord(IpRenewalDecisionKey.Pay,
                 change: r => r["createdonbehalfby"] = new EntityReference("systemuser", Person)),
+            "changed by a person" => EngineRecord(IpRenewalDecisionKey.Pay, change: r => r["modifiedby"] = new EntityReference("systemuser", Person)),
+            "changed on someone's behalf" => EngineRecord(IpRenewalDecisionKey.Pay,
+                change: r => r["modifiedonbehalfby"] = new EntityReference("systemuser", Person)),
             "regarding another right" => EngineRecord(IpRenewalDecisionKey.Pay,
                 change: r => r[IpRenewalDecisionWriter.RecordRightColumn] = new EntityReference("sprk_ipright", OtherRight)),
             "another action code" => EngineRecord(IpRenewalDecisionKey.Pay, change: r => r["sprk_actioncode"] = "ip-close-abandoned"),
@@ -246,6 +255,32 @@ public sealed partial class IpRenewalDecisionWriterTests
         result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, Renewal, IpRenewalDecisionRules.DecisionRecordInvalidCode, IpRenewalPeriodStanding.Open));
         _transactions.Should().BeEmpty();
         _log.Entries.Should().Contain(e => e.Level == LogLevel.Warning && e.Message.Contains(IpRenewalDecisionRules.DecisionRecordInvalidCode));
+    }
+
+    /// <summary>The BFF changes the record's owner when the family is made secure or opened again.</summary>
+    [Fact]
+    public async Task ARecordTheBffChangedLast_IsStillThisDecisions()
+    {
+        var recordId = EngineRecord(IpRenewalDecisionKey.Pay, change: r => r["modifiedby"] = new EntityReference("systemuser", Me));
+
+        (await Decide(IpRenewalDecisionKey.Pay, recordId: recordId)).Outcome.Should().Be(IpRenewalWriteOutcome.Written);
+    }
+
+    [Theory]
+    [InlineData("the writer")]
+    [InlineData("the BFF")]
+    public async Task ARecordWhoseIdentitiesCannotBeLookedUpNow_IsUnavailable_AndNothingIsWritten(string unknown)
+    {
+        var recordId = EngineRecord(IpRenewalDecisionKey.Pay, change: r => r["modifiedby"] = new EntityReference("systemuser", Me));
+        if (unknown == "the writer")
+            _identityFault = new TimeoutException("scripted");
+        else
+            _bffLookUpFault = new TimeoutException("scripted");
+
+        var result = await Decide(IpRenewalDecisionKey.Pay, recordId: recordId);
+
+        (result.Outcome, result.Code).Should().Be((IpRenewalWriteOutcome.Unavailable, IpRenewalDecisionRules.UnavailableCode));
+        _transactions.Should().BeEmpty();
     }
 
     // =====================================================================================
@@ -475,6 +510,8 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         var condition = q.Criteria.Conditions.Single();
         var value = (Guid)condition.Values.Single();
+        if (q.EntityName == "systemuser" && condition.AttributeName == "applicationid" && value == BffApplication)
+            return _bffLookUpFault is { } bffFault ? throw bffFault : new EntityCollection([new Entity("systemuser", Me)]);
         var table = q.EntityName switch
         {
             IpRenewalPeriodWriter.Table => _renewals,

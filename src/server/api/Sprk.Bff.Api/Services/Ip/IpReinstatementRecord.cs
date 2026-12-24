@@ -136,16 +136,16 @@ internal abstract record IpReinstatementTrust
 /// <summary>
 /// spaarke-ip-module-r1 task 064 slice R1a: THE check of a reinstatement's Decision Record before anyone uses it, for the route's repeat and for the
 /// rules engine alike. Trusted only when the record has the reinstatement code, sits at the id computed from the right and the version it states, is
-/// about the right asked for, was created by the application user the Ontology writer is configured with, on behalf of nobody, and was never changed
-/// since. An identity that cannot be resolved is not trusted.
+/// about the right asked for, and passes the shared check of a record the application wrote (<see cref="ApplicationDecisionRecord"/>): created by the
+/// Ontology writer on behalf of nobody, and changed last by the application. When that cannot be decided now, the answer is
+/// <see cref="IpReinstatementTrust.Unavailable"/>: not used, and a retry may answer.
 /// </summary>
 /// <remarks>
 /// <para><b>Read as the application.</b> The caller has decided who may ask. Nothing is logged here; the answer is a code (ADR-015).</para>
-/// <para><b>"Never changed since".</b> The modified time is the created time and the writer is the modifier, on behalf of nobody. A change of the
-/// record's owner counts as a change.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> Existing: <see cref="IpRenewalDecisionWriter"/>'s check of a renewal record and
-/// <see cref="WriterCreatedRecord"/> (conditions for a query). Extension: the first is about another record's facts and transition, the second has no
-/// form for a row that was read. Cost of doing nothing: the route and the engine would each decide what makes this record genuine.</para>
+/// <see cref="ApplicationDecisionRecord"/>. Extension: the first is about another record's facts and transition; the second holds what every such
+/// record shares, and this type adds only its code, right, facts and id. Cost of doing nothing: the route and the engine would each decide what
+/// makes this record genuine.</para>
 /// </remarks>
 internal static class IpReinstatementRecord
 {
@@ -154,7 +154,6 @@ internal static class IpReinstatementRecord
     internal const string OtherRightCode = "ip_reinstate_record.other_right";
     internal const string UnreadableFactsCode = "ip_reinstate_record.unreadable_facts";
     internal const string OtherIdCode = "ip_reinstate_record.other_id";
-    internal const string WriterUnknownCode = "ip_reinstate_record.writer_unknown";
     internal const string NotTheWriterCode = "ip_reinstate_record.not_the_writer";
     internal const string OnBehalfCode = "ip_reinstate_record.on_behalf";
     internal const string ChangedCode = "ip_reinstate_record.changed";
@@ -165,25 +164,21 @@ internal static class IpReinstatementRecord
     private const string RightColumn = "sprk_regardingipright";
     private const string ConfirmedByColumn = "sprk_confirmedby";
     private const string SnapshotColumn = "sprk_factsnapshot";
-    private const string CreatedOnColumn = "createdon";
-    private const string ModifiedOnColumn = "modifiedon";
-    private const string ModifiedByColumn = "modifiedby";
-    private const string ModifiedOnBehalfByColumn = "modifiedonbehalfby";
 
     private static readonly string[] Columns =
     [
-        ActionColumn, RightColumn, ConfirmedByColumn, SnapshotColumn, DecisionRecordWriter.CreatedByColumn, WriterCreatedRecord.CreatedOnBehalfByColumn,
-        CreatedOnColumn, ModifiedOnColumn, ModifiedByColumn, ModifiedOnBehalfByColumn,
+        ActionColumn, RightColumn, ConfirmedByColumn, SnapshotColumn, .. ApplicationDecisionRecord.Columns,
     ];
 
     /// <summary>Reads and checks the record at <paramref name="recordId"/> as one of right <paramref name="rightId"/>. Throws only for the caller's own
     /// cancellation.</summary>
     /// <param name="writerIdentity">The <c>systemuserid</c> of the configured Ontology writer (<see cref="DecisionRecordWriter.WriterUserIdAsync"/>).</param>
+    /// <param name="bffApplicationIds">The BFF's application ids from the server's configuration (<see cref="ApplicationDecisionRecord.CheckAsync"/>).</param>
     internal static async Task<IpReinstatementTrust> ReadAsync(
-        IGenericEntityService entities, Func<CancellationToken, Task<Guid>> writerIdentity, Guid recordId, Guid rightId, CancellationToken ct)
+        IGenericEntityService entities, Func<CancellationToken, Task<Guid>> writerIdentity, IReadOnlySet<Guid> bffApplicationIds, Guid recordId,
+        Guid rightId, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(entities);
-        ArgumentNullException.ThrowIfNull(writerIdentity);
         Entity? row;
         try
         {
@@ -201,44 +196,33 @@ internal static class IpReinstatementRecord
         if (row is null)
             return new IpReinstatementTrust.NotTrusted(NotFoundCode);
 
-        Guid writer;
-        try
+        // This record's own code, right, facts and id; then the check every application-written record shares.
+        var own = Judge(row, recordId, rightId);
+        if (own is not IpReinstatementTrust.Trusted)
+            return own;
+        return await ApplicationDecisionRecord.CheckAsync(row, entities, writerIdentity, bffApplicationIds, ct).ConfigureAwait(false) switch
         {
-            writer = await writerIdentity(ct).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-        {
-            return new IpReinstatementTrust.NotTrusted(WriterUnknownCode);
-        }
-
-        return Judge(row, writer, recordId, rightId);
+            ApplicationDecisionRecordAnswer.Trusted => own,
+            ApplicationDecisionRecordAnswer.OtherCreator => new IpReinstatementTrust.NotTrusted(NotTheWriterCode),
+            ApplicationDecisionRecordAnswer.CreatedOnBehalf => new IpReinstatementTrust.NotTrusted(OnBehalfCode),
+            ApplicationDecisionRecordAnswer.ChangedByAnother => new IpReinstatementTrust.NotTrusted(ChangedCode),
+            _ => new IpReinstatementTrust.Unavailable(),
+        };
     }
 
-    /// <summary>The check on the row as read. Pure.</summary>
-    internal static IpReinstatementTrust Judge(Entity row, Guid writer, Guid recordId, Guid rightId)
+    /// <summary>What makes the row as read the reinstatement of <paramref name="rightId"/>: Trusted here means only that. Who wrote it is decided by
+    /// <see cref="ApplicationDecisionRecord"/>. Pure.</summary>
+    private static IpReinstatementTrust Judge(Entity row, Guid recordId, Guid rightId)
     {
-        ArgumentNullException.ThrowIfNull(row);
-        Guid? Person(string column) => row.GetAttributeValue<EntityReference>(column)?.Id;
+        Guid? Reference(string column) => row.GetAttributeValue<EntityReference>(column)?.Id;
         IpReinstatementTrust No(string code) => new IpReinstatementTrust.NotTrusted(code);
 
-        if (writer == Guid.Empty)
-            return No(WriterUnknownCode);
         if (!string.Equals(row.GetAttributeValue<string>(ActionColumn), DecisionActionCatalog.IpReinstateCode, StringComparison.Ordinal))
             return No(OtherActionCode);
-        if (rightId == Guid.Empty || Person(RightColumn) != rightId)
+        if (rightId == Guid.Empty || Reference(RightColumn) != rightId)
             return No(OtherRightCode);
-        if (Person(DecisionRecordWriter.CreatedByColumn) != writer)
-            return No(NotTheWriterCode);
-        if (Person(WriterCreatedRecord.CreatedOnBehalfByColumn) is not null)
-            return No(OnBehalfCode);
-        if (row.GetAttributeValue<DateTime?>(CreatedOnColumn) is not { } created || row.GetAttributeValue<DateTime?>(ModifiedOnColumn) != created
-            || Person(ModifiedByColumn) != writer || Person(ModifiedOnBehalfByColumn) is not null)
-        {
-            return No(ChangedCode);
-        }
-
         if (IpReinstatementFacts.Parse(row.GetAttributeValue<string>(SnapshotColumn)) is not { } facts
-            || Person(ConfirmedByColumn) is not { } confirmedBy || confirmedBy == Guid.Empty)
+            || Reference(ConfirmedByColumn) is not { } confirmedBy || confirmedBy == Guid.Empty)
         {
             return No(UnreadableFactsCode);
         }

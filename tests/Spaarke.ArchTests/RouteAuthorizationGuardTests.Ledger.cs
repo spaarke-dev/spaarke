@@ -3055,10 +3055,10 @@ public partial class RouteAuthorizationGuardTests
             + "change. Writes nothing."),
         new HandlerDecision("POST /api/ip/rights/{id:guid}/reinstate", "ReinstateAsync", "IDataverseUserClient",
             new[] { "IpStageChange.ReinstateAsync" },
-            "spaarke-ip-module-r1 task 064 slice R1a: the shape is refused before any I/O (IpStageChange.Reinstatement.cs:198 ParseReinstatement: a closed set of properties); the stored right is read AS THE CALLER "
-            + "through IDataverseUserClient (:202, IpKeyFieldChange.ReadStoredAsync; a 403 or 404 is the one 404); Write and Append on it are asked AS THE CALLER by the stage change's own check (:207 "
-            + "CallerOnRight.CheckRightAsync; one 403 record_creation.denied), before a Decision Record, a rule or a renewal is read. The move is judged by the stage change's own rules as the caller (:249 "
-            + "ResolveMoveAsync, the base-date rule) and AppendTo on the stage is asked AS THE CALLER (:264 CheckedWrite.CheckLookupsAsync). Then the right's renewal rows are read app-only and the lapsed "
+            "spaarke-ip-module-r1 task 064 slice R1a: the shape is refused before any I/O (IpStageChange.Reinstatement.cs:200 ParseReinstatement: a closed set of properties); the stored right is read AS THE CALLER "
+            + "through IDataverseUserClient (:204, IpKeyFieldChange.ReadStoredAsync; a 403 or 404 is the one 404); Write and Append on it are asked AS THE CALLER by the stage change's own check (:209 "
+            + "CallerOnRight.CheckRightAsync; one 403 record_creation.denied), before a Decision Record, a rule or a renewal is read. The move is judged by the stage change's own rules as the caller (:256 "
+            + "ResolveMoveAsync, the base-date rule) and AppendTo on the stage is asked AS THE CALLER (:271 CheckedWrite.CheckLookupsAsync). Then the right's renewal rows are read app-only and the lapsed "
             + "period must be the one the caller was shown. The one write is the writer identity's (DecisionRecordWriter.CommitIpReinstateAsync): the right's version-conditional update (the fixed "
             + "NonRoutineCloseColumns, only to an active stage) and the Decision Record's create in ONE ExecuteTransaction; it takes a CheckedWrite, which only the check can construct "
             + "(IpStageChangeAppWriteGuardTests, IpCloseWriterCallSiteGuardTests). A repeat of a recorded request is answered from its Decision Record, read app-only after the caller's Write is confirmed and "

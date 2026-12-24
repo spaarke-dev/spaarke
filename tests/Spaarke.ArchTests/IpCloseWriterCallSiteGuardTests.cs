@@ -114,6 +114,7 @@ public class IpCloseWriterCallSiteGuardTests
     private const string EntitiesType = "Spaarke.Dataverse.IGenericEntityService";
     private const string LoggerType = "Microsoft.Extensions.Logging.ILogger";
     private const string WriteAccessType = "Sprk.Bff.Api.Services.Ip.IpBaseDateChange/WriteAccess";
+    private const string ApplicationIdsType = "System.Collections.Generic.IReadOnlySet`1<System.Guid>";
 
     internal static readonly MemberSig CommitIpReinstate =
         Sig(RecordsWriter, "CommitIpReinstateAsync", ReinstateRecord, "Microsoft.Xrm.Sdk.Messages.UpdateRequest", Ct);
@@ -130,23 +131,24 @@ public class IpCloseWriterCallSiteGuardTests
     /// <summary>The one method that commits a reinstatement. It takes the caller check's result first, as the close does.</summary>
     internal static readonly MemberSig CommitReinstatement = Sig(StageChange, "CommitReinstatementAsync",
         $"{StageChange}/CheckedWrite", $"{StageChange}/Reinstatement", "Sprk.Bff.Api.Services.Ip.IpReinstatementFacts", EntitiesType, RecordsWriter,
-        LoggerType, "System.String", "System.DateTimeOffset", Ct);
+        ApplicationIdsType, LoggerType, "System.String", "System.DateTimeOffset", Ct);
 
     internal static readonly MemberSig WriteReinstatement = Sig(StageChange, "WriteReinstatementAsync",
-        $"{StageChange}/CallerOnRight", $"{StageChange}/Reinstatement", UserClientType, EntitiesType, RecordsWriter, LoggerType, "System.String",
-        "System.DateTimeOffset", Ct);
+        $"{StageChange}/CallerOnRight", $"{StageChange}/Reinstatement", UserClientType, EntitiesType, RecordsWriter, ApplicationIdsType, LoggerType,
+        "System.String", "System.DateTimeOffset", Ct);
 
     internal static readonly MemberSig Reinstate = Sig(StageChange, "ReinstateAsync",
         "System.Guid", "System.Text.Json.JsonElement", UserClientType, EntitiesType, WriteAccessType, LoggerType, "System.String", Ct,
-        "System.TimeProvider", RecordsWriter, $"{StageChange}/ConfirmedRaise", "System.Func`1<Sprk.Bff.Api.Services.Ip.Engine.IIpRulesEngineGateway>");
+        "System.TimeProvider", RecordsWriter, $"{StageChange}/ConfirmedRaise", "System.Func`1<Sprk.Bff.Api.Services.Ip.Engine.IIpRulesEngineGateway>",
+        ApplicationIdsType);
 
     internal static readonly MemberSig PreviewReinstatement = Sig(StageChange, "PreviewReinstatementAsync",
         "System.Guid", "System.String", UserClientType, EntitiesType, WriteAccessType, LoggerType, "System.String", Ct, "System.TimeProvider");
 
     internal static readonly MemberSig ReinstateEndpoint = Sig("Sprk.Bff.Api.Api.Ip.IpEndpoints", "ReinstateAsync",
         "System.Guid", "System.Text.Json.JsonElement", UserClientType, EntitiesType, RecordsWriter,
-        "Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe", "Microsoft.AspNetCore.Http.HttpContext",
-        "Microsoft.Extensions.Logging.ILogger`1<Program>", Ct);
+        "Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe", "Microsoft.Extensions.Configuration.IConfiguration",
+        "Microsoft.AspNetCore.Http.HttpContext", "Microsoft.Extensions.Logging.ILogger`1<Program>", Ct);
 
     /// <summary>Each pinned member (by full signature) and the source methods (by full signature) allowed to reference it: ONE each, except the
     /// writer's transaction, which has one caller per commit.</summary>

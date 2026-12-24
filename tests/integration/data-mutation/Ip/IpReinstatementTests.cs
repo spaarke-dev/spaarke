@@ -75,6 +75,9 @@ public sealed partial class IpReinstatementTests
     private readonly List<Entity> _records = [];
     private readonly List<string> _applicationQueries = [];
     private string? _faultedTable;
+
+    /// <summary>The BFF's two application users, by application id.</summary>
+    private readonly Dictionary<Guid, Guid> _bffUsers = new() { [Guid.NewGuid()] = App, [Guid.NewGuid()] = Guid.NewGuid() };
     private int _confirmedRaises;
 
     private Dictionary<string, object?> StoredRight => _caller.Rows[$"sprk_iprights({RightId:D})"];
@@ -190,6 +193,9 @@ public sealed partial class IpReinstatementTests
         return query.EntityName switch
         {
             "sprk_iprenewal" => QueriedColumns.Of(query, new EntityCollection(_renewals)),
+            "systemuser" => QueriedColumns.Of(query, new EntityCollection(
+                _bffUsers.Where(u => u.Key.Equals(query.Criteria.Conditions.Single(c => c.AttributeName == "applicationid").Values.Single()))
+                    .Select(u => new Entity("systemuser", u.Value)).ToList())),
             "sprk_decisionrecord" => QueriedColumns.Of(query,
                 new EntityCollection(_records.Where(r => r.Id.Equals(query.Criteria.Conditions.Single().Values.Single())).ToList())),
             _ => throw new InvalidOperationException($"No read of {query.EntityName} was expected."),
@@ -282,7 +288,8 @@ public sealed partial class IpReinstatementTests
     private Task<IResult> Reinstate(Dictionary<string, object?>? body = null, bool wired = true) =>
         IpStageChange.ReinstateAsync(RightId, JsonSerializer.SerializeToElement(body ?? Body()), _caller, _appOnly.Object,
             new IpBaseDateChange.WriteAccess(_probe.Object, "caller-token"), NullLogger.Instance, "trace-064", CancellationToken.None,
-            new FakeTimeProvider(Now), wired ? _writer : null, Confirmed, () => _gateway.Object);
+            new FakeTimeProvider(Now), wired ? _writer : null, Confirmed, () => _gateway.Object,
+            _bffUsers.Keys.ToHashSet());
 
     private IpStageChange.ConfirmedRaise Confirmed => new(
         () =>
@@ -779,8 +786,9 @@ public sealed partial class IpReinstatementTests
     [Theory]
     [InlineData("created by the application")]
     [InlineData("created for a person")]
-    [InlineData("changed later")]
-    public async Task ARecordThatIsNotTheWritersOwnAndUnchanged_NeverMakesARepeatSucceed(string how)
+    [InlineData("changed by a person")]
+    [InlineData("changed for a person")]
+    public async Task ARecordThatIsNotTheApplicationsOwn_NeverMakesARepeatSucceed(string how)
     {
         Renewal(5);
         Done(await Reinstate());
@@ -815,8 +823,44 @@ public sealed partial class IpReinstatementTests
         {
             case "created by the application": record["createdby"] = new EntityReference("systemuser", App); break;
             case "created for a person": record["createdonbehalfby"] = new EntityReference("systemuser", ActingUser); break;
-            default: record["modifiedon"] = CreatedAt.AddSeconds(1); break;
+            case "changed by a person": record["modifiedby"] = new EntityReference("systemuser", AnotherUser); break;
+            default: record["modifiedonbehalfby"] = new EntityReference("systemuser", AnotherUser); break;
         }
+    }
+
+    [Fact]
+    public async Task ARepeat_AfterEitherOfTheBffsUsersChangedTheRecordsOwner_IsStillASuccess()
+    {
+        Renewal(5);
+        Done(await Reinstate());
+
+        foreach (var bff in _bffUsers.Values)
+        {
+            _records.Single()["modifiedby"] = new EntityReference("systemuser", bff);
+            _records.Single()["modifiedon"] = CreatedAt.AddDays(1);
+            Done(await Reinstate());
+        }
+
+        _transactions.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARepeat_WhenTheLastChangerCannotBeCheckedNow_IsARetryableRefusal(bool faults)
+    {
+        Renewal(5);
+        Done(await Reinstate());
+        _raises.Clear();
+        _confirmedRaises = 0;
+        _records.Single()["modifiedby"] = new EntityReference("systemuser", App);
+        if (faults)
+            _faultedTable = "systemuser";
+        else
+            _bffUsers.Clear();
+
+        Problem(await Reinstate(), StatusCodes.Status503ServiceUnavailable, IpErrorCodes.ReinstatementRecordUnreadable);
+        NoOtherWriteOrRaise();
     }
 
     [Fact]
@@ -837,8 +881,8 @@ public sealed partial class IpReinstatementTests
         _raises.Clear();
         _confirmedRaises = 0;
         var noIdentity = new OntologyWriterDataverseClient(() => throw new InvalidOperationException("scripted"), NullLogger<OntologyWriterDataverseClient>.Instance);
-        (await IpReinstatementRecord.ReadAsync(_appOnly.Object, noIdentity.GetWriterUserIdAsync, _records.Single().Id, RightId, default))
-            .Should().Be(new IpReinstatementTrust.NotTrusted(IpReinstatementRecord.WriterUnknownCode));
+        (await IpReinstatementRecord.ReadAsync(_appOnly.Object, noIdentity.GetWriterUserIdAsync, _bffUsers.Keys.ToHashSet(), _records.Single().Id, RightId, default))
+            .Should().Be(new IpReinstatementTrust.Unavailable());
 
         _h.WhoAmIFault = new HttpRequestException("scripted");
         Problem(await Reinstate(), StatusCodes.Status503ServiceUnavailable, IpErrorCodes.ReinstatementRecordUnreadable);

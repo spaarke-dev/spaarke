@@ -312,7 +312,7 @@ public sealed class IpRenewalStandingRulesTests
         {
             var decision = kind["standing ".Length..];
             problem = IpRenewalDecisionRules.StandingRecordProblem(
-                Renewal, IpRenewalDecisionRules.DecisionPay, PriorOn, decision, Record(decision, code: code), Right, Writer);
+                Renewal, IpRenewalDecisionRules.DecisionPay, PriorOn, decision, Record(decision, code: code), Right);
         }
         else
         {
@@ -320,7 +320,7 @@ public sealed class IpRenewalStandingRulesTests
             var row = new IpRenewalDecisionRow { Id = Renewal, RightId = Right, Decision = IpRenewalDecisionRules.DecisionHold, DecidedOn = PriorOn };
             var id = IpRenewalDecisionKey.EngineRecordIdOf(Renewal, IpRenewalDecisionRules.DecisionHold, PriorOn, decision);
             problem = IpRenewalDecisionRules.RecordProblem(
-                IpRenewalDecisionInput.ForClosure(Renewal, decision, id, null, Now), row, new(id, Writer, null, Right, code, Guid.NewGuid()), Right, Writer);
+                IpRenewalDecisionInput.ForClosure(Renewal, decision, id, null, Now), row, new(id, true, Right, code, Guid.NewGuid()), Right);
         }
 
         if (code == own)
@@ -335,25 +335,25 @@ public sealed class IpRenewalStandingRulesTests
         var row = new IpRenewalDecisionRow { Id = Renewal, RightId = Right, Decision = IpRenewalDecisionRules.DecisionPay, DecidedOn = PriorOn };
         var id = IpRenewalDecisionKey.EngineRecordIdOf(Renewal, IpRenewalDecisionRules.DecisionPay, PriorOn, IpRenewalDecisionKey.Abandon);
         var input = IpRenewalDecisionInput.ForClosure(Renewal, IpRenewalDecisionKey.Abandon, id, null, Now);
-        IpRenewalDecisionRecordFacts EngineRecord(string code) => new(id, Writer, null, Right, code, Guid.NewGuid());
+        IpRenewalDecisionRecordFacts EngineRecord(string code) => new(id, true, Right, code, Guid.NewGuid());
 
-        IpRenewalDecisionRules.RecordProblem(input, row, EngineRecord(DecisionActionCatalog.IpRenewalAbandonCode), Right, Writer).Should().BeNull();
-        IpRenewalDecisionRules.RecordProblem(input, row, EngineRecord(DecisionActionCatalog.IpRenewalDoNotRenewCode), Right, Writer)
+        IpRenewalDecisionRules.RecordProblem(input, row, EngineRecord(DecisionActionCatalog.IpRenewalAbandonCode), Right).Should().BeNull();
+        IpRenewalDecisionRules.RecordProblem(input, row, EngineRecord(DecisionActionCatalog.IpRenewalDoNotRenewCode), Right)
             .Should().Be(IpRenewalDecisionRules.DecisionRecordInvalidCode);
     }
 
     // ── Condition 1: the standing record's check ───────────────────────────────────────────────────────────────────────
 
     private static IpRenewalDecisionRecordFacts Record(
-        string decision = IpRenewalDecisionKey.DoNotRenew, Guid? id = null, Guid? by = null, Guid? onBehalf = null, Guid? right = null,
+        string decision = IpRenewalDecisionKey.DoNotRenew, Guid? id = null, bool written = true, Guid? right = null,
         string? code = null, Guid? confirmer = null) =>
-        new(id ?? IpRenewalDecisionKey.StandingRecordIdOf(Renewal, IpRenewalDecisionRules.DecisionPay, PriorOn, decision), by ?? Writer, onBehalf, right ?? Right,
+        new(id ?? IpRenewalDecisionKey.StandingRecordIdOf(Renewal, IpRenewalDecisionRules.DecisionPay, PriorOn, decision), written, right ?? Right,
             code ?? IpRenewalDecisionKey.StandingActionCodeOf(decision), confirmer);
 
     [Fact]
     public void TheStandingRecord_IsTrustedOnlyWhenEveryFactHolds()
     {
-        IpRenewalDecisionRules.StandingRecordProblem(Renewal, IpRenewalDecisionRules.DecisionPay, PriorOn, IpRenewalDecisionKey.DoNotRenew, Record(), Right, Writer).Should().BeNull();
+        IpRenewalDecisionRules.StandingRecordProblem(Renewal, IpRenewalDecisionRules.DecisionPay, PriorOn, IpRenewalDecisionKey.DoNotRenew, Record(), Right).Should().BeNull();
 
         var bad = new[]
         {
@@ -362,17 +362,14 @@ public sealed class IpRenewalStandingRulesTests
             Record(id: IpRenewalDecisionKey.EngineRecordIdOf(Renewal, IpRenewalDecisionRules.DecisionPay, PriorOn, IpRenewalDecisionKey.Abandon)),
             Record(id: IpRenewalDecisionKey.StandingRecordIdOf(Renewal, null, null, IpRenewalDecisionKey.DoNotRenew)), // another transition (F1)
             Record(id: IpRenewalDecisionKey.StandingRecordIdOf(Renewal, IpRenewalDecisionRules.DecisionPay, PriorOn.AddSeconds(1), IpRenewalDecisionKey.DoNotRenew)),
-            Record(by: Guid.NewGuid()),
-            Record(onBehalf: Guid.NewGuid()),
+            Record(written: false),
             Record(right: Guid.NewGuid()),
             Record(code: "ip-close-abandoned"),
             Record(code: DecisionActionCatalog.IpRenewalAbandonCode), // a user's Abandon code on a standing DO_NOT_RENEW record
             Record(confirmer: Guid.NewGuid()),
         };
         bad.Should().OnlyContain(r =>
-            IpRenewalDecisionRules.StandingRecordProblem(Renewal, IpRenewalDecisionRules.DecisionPay, PriorOn, IpRenewalDecisionKey.DoNotRenew, r, Right, Writer)
+            IpRenewalDecisionRules.StandingRecordProblem(Renewal, IpRenewalDecisionRules.DecisionPay, PriorOn, IpRenewalDecisionKey.DoNotRenew, r, Right)
             == IpRenewalDecisionRules.DecisionRecordInvalidCode);
-        IpRenewalDecisionRules.StandingRecordProblem(Renewal, IpRenewalDecisionRules.DecisionPay, PriorOn, IpRenewalDecisionKey.DoNotRenew, Record(), Right, Guid.Empty)
-            .Should().Be(IpRenewalDecisionRules.DecisionRecordInvalidCode, "no known writer identity: nothing is trusted");
     }
 }

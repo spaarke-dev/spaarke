@@ -189,10 +189,12 @@ internal static partial class IpStageChange
     /// the version they saw, the lapse, the move's own rules, their AppendTo on the stage, the renewal history, the lapsed period they were shown, then
     /// the one transaction, then the two raises. The HTTP result (204, or ProblemDetails with a code). Anything not wired fails closed.
     /// </summary>
+    /// <param name="bffApplicationIds">The BFF's application ids from the server's configuration, for the check of a record already there
+    /// (<see cref="ApplicationDecisionRecord.CheckAsync"/>).</param>
     internal static async Task<IResult> ReinstateAsync(
         Guid id, JsonElement body, IDataverseUserClient user, IGenericEntityService entities, IpBaseDateChange.WriteAccess? access, ILogger logger,
         string traceId, CancellationToken ct, TimeProvider? clock = null, DecisionRecordWriter? records = null, ConfirmedRaise? confirmed = null,
-        Func<Engine.IIpRulesEngineGateway?>? resolveGateway = null)
+        Func<Engine.IIpRulesEngineGateway?>? resolveGateway = null, IReadOnlySet<Guid>? bffApplicationIds = null)
     {
         var now = (clock ?? TimeProvider.System).GetUtcNow();
         var (request, problem) = ParseReinstatement(body, now);
@@ -214,18 +216,23 @@ internal static partial class IpStageChange
             return CheckFailed("The reinstatement could not be recorded as a Decision, so nothing was changed.", traceId);
         }
 
+        var bffIds = bffApplicationIds ?? new HashSet<Guid>();
+
         // ── A repeat: the record this same request already wrote, found from the version it sends ─────────────────────────────
         var storedVersion = stored!.Version.ToString(CultureInfo.InvariantCulture);
         var repeat = await RecordedAlreadyAsync(id, request, onRight!.ActingUser, blocked: request.RowVersion == storedVersion, entities, records,
-            logger, traceId, ct).ConfigureAwait(false);
+            bffIds, logger, traceId, ct).ConfigureAwait(false);
         if (repeat.Refusal is not null)
             return repeat.Refusal;
         if (!repeat.Done)
         {
             if (request.RowVersion != storedVersion)
                 return Refuse(id, StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict, ConflictDetail, logger, traceId);
-            if (await WriteReinstatementAsync(onRight, request, user, entities, records, logger, traceId, now, ct).ConfigureAwait(false) is { } notWritten)
+            if (await WriteReinstatementAsync(onRight, request, user, entities, records, bffIds, logger, traceId, now, ct).ConfigureAwait(false)
+                is { } notWritten)
+            {
                 return notWritten;
+            }
         }
 
         // ── After the commit, for the first try and for a repeat: neither raise can change the answer ──────────────────────────
@@ -239,7 +246,7 @@ internal static partial class IpStageChange
     /// <summary>The checks after a repeat is ruled out, and the write. <c>null</c>: the reinstatement is recorded.</summary>
     private static async Task<IResult?> WriteReinstatementAsync(
         CallerOnRight onRight, Reinstatement request, IDataverseUserClient user, IGenericEntityService entities, DecisionRecordWriter records,
-        ILogger logger, string traceId, DateTimeOffset now, CancellationToken ct)
+        IReadOnlySet<Guid> bffApplicationIds, ILogger logger, string traceId, DateTimeOffset now, CancellationToken ct)
     {
         var (id, stored, answers) = (onRight.RightId, onRight.Stored, request.Answers);
         if (await NotLapsedRefusalAsync(id, stored, user, entities, logger, traceId, ct).ConfigureAwait(false) is { } notLapsed)
@@ -280,14 +287,14 @@ internal static partial class IpStageChange
 
         var facts = new IpReinstatementFacts(id, request.RowVersion, IpRenewalDecisionWriter.LapsedClosedReasonCode, stage.Code, answers,
             lapsed.StillOpen, lapsed.HasDesignItemRows);
-        return await CommitReinstatementAsync(write!, request, facts, entities, records, logger, traceId, now, ct).ConfigureAwait(false);
+        return await CommitReinstatementAsync(write!, request, facts, entities, records, bffApplicationIds, logger, traceId, now, ct).ConfigureAwait(false);
     }
 
     /// <summary>The ONE transaction of a reinstatement: the right's update and its Decision Record, by the writer identity. <c>null</c>: recorded, by this
     /// try or by another try of the same request.</summary>
     private static async Task<IResult?> CommitReinstatementAsync(
         CheckedWrite write, Reinstatement request, IpReinstatementFacts facts, IGenericEntityService entities, DecisionRecordWriter records,
-        ILogger logger, string traceId, DateTimeOffset now, CancellationToken ct)
+        IReadOnlySet<Guid> bffApplicationIds, ILogger logger, string traceId, DateTimeOffset now, CancellationToken ct)
     {
         var (id, person) = (write.Right.RightId, write.Right.ActingUser);
         NonRoutineCloseWallHook();
@@ -306,7 +313,8 @@ internal static partial class IpStageChange
             {
                 // Another try of this request may have committed while this one was being checked: its record answers, as for any repeat.
                 var repeat = await RecordedAlreadyAsync(id, request, person,
-                    blocked: ex.Reason == DecisionRecordRefusalReason.IpReinstateAlreadyRecorded, entities, records, logger, traceId, ct).ConfigureAwait(false);
+                    blocked: ex.Reason == DecisionRecordRefusalReason.IpReinstateAlreadyRecorded, entities, records, bffApplicationIds, logger, traceId, ct)
+                    .ConfigureAwait(false);
                 return repeat.Done ? null
                     : repeat.Refusal ?? Refuse(id, StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict, ConflictDetail, logger, traceId);
             }
@@ -324,11 +332,11 @@ internal static partial class IpStageChange
     /// Neither: there is no record.
     /// </summary>
     private static async Task<(bool Done, IResult? Refusal)> RecordedAlreadyAsync(
-        Guid id, Reinstatement request, Guid person, bool blocked, IGenericEntityService entities, DecisionRecordWriter records, ILogger logger,
-        string traceId, CancellationToken ct)
+        Guid id, Reinstatement request, Guid person, bool blocked, IGenericEntityService entities, DecisionRecordWriter records,
+        IReadOnlySet<Guid> bffApplicationIds, ILogger logger, string traceId, CancellationToken ct)
     {
         var recordId = IpReinstateDecisionKey.RecordIdOf(id, request.RowVersion);
-        switch (await IpReinstatementRecord.ReadAsync(entities, records.WriterUserIdAsync, recordId, id, ct).ConfigureAwait(false))
+        switch (await IpReinstatementRecord.ReadAsync(entities, records.WriterUserIdAsync, bffApplicationIds, recordId, id, ct).ConfigureAwait(false))
         {
             case IpReinstatementTrust.Trusted trusted when trusted.ConfirmedBy == person && trusted.Facts.Answers == request.Answers:
                 logger.LogInformation("{Tag} {Id}: already reinstated with Decision Record {RecordId}; nothing written (traceId={TraceId})",
@@ -338,7 +346,7 @@ internal static partial class IpStageChange
                 return (false, Refuse(id, StatusCodes.Status409Conflict, IpErrorCodes.AlreadyReinstated, AlreadyReinstatedDetail, logger, traceId));
             case IpReinstatementTrust.NotTrusted { Code: IpReinstatementRecord.NotFoundCode }:
                 return (false, null);
-            case IpReinstatementTrust.NotTrusted { Code: not IpReinstatementRecord.WriterUnknownCode } notTrusted:
+            case IpReinstatementTrust.NotTrusted notTrusted:
                 logger.LogError("{Tag} {Id}: Decision Record {RecordId} is not trusted: {Code} (traceId={TraceId})",
                     ReinstateTag, id, recordId, notTrusted.Code, traceId);
                 return (false, blocked
@@ -346,7 +354,7 @@ internal static partial class IpStageChange
                         "An existing Decision Record blocks this reinstatement, so nothing was changed. Ask an administrator to resolve it.", logger, traceId)
                     : Refuse(id, StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict, ConflictDetail, logger, traceId));
             default:
-                // Not read, or its writer could not be checked now: not used, and a retry may answer.
+                // Not read, or who wrote or changed it could not be checked now: not used, and a retry may answer.
                 return (false, Refuse(id, StatusCodes.Status503ServiceUnavailable, IpErrorCodes.ReinstatementRecordUnreadable,
                     "Whether this right is already reinstated could not be checked, so nothing was changed. Try again in a few minutes.", logger, traceId));
         }

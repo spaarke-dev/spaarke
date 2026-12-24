@@ -83,8 +83,10 @@ internal sealed record IpRenewalStandingFacts(
 internal sealed record IpRenewalStandingDerivation(string? Decision, string? Source, string Code);
 
 /// <summary>The Decision Record W5's closure entry checks, read as the application by its recomputed id.</summary>
+/// <param name="WrittenByTheApplication">The shared check trusts it (<c>ApplicationDecisionRecord</c>): the Decision Record writer created it on no
+/// one's behalf, and only the application changed it.</param>
 internal sealed record IpRenewalDecisionRecordFacts(
-    Guid Id, Guid? CreatedBy, Guid? CreatedOnBehalfBy, Guid? RegardingRight, string? ActionCode, Guid? ConfirmedBy)
+    Guid Id, bool WrittenByTheApplication, Guid? RegardingRight, string? ActionCode, Guid? ConfirmedBy)
 {
     /// <summary>The record's <c>sprk_decidedon</c> as stored (UTC, to the second). The standing path writes it to the row too, so 064f pairs
     /// a record with its row on equal decided-on (uac-r2 check of 5785d7d1fd, K: one instant).</summary>
@@ -345,7 +347,7 @@ internal static class IpRenewalDecisionRules
     /// transition facts rebuild for THIS renewal; and it passes the same checks as any standing record (<see cref="StandingRecordProblem"/>).
     /// </summary>
     internal static bool IsStandingAbandonRecordOf(
-        IpRenewalDecisionRow row, IpRenewalDecisionRecordFacts record, Guid rightId, Guid recordWriter)
+        IpRenewalDecisionRow row, IpRenewalDecisionRecordFacts record, Guid rightId)
     {
         ArgumentNullException.ThrowIfNull(row);
         ArgumentNullException.ThrowIfNull(record);
@@ -355,7 +357,7 @@ internal static class IpRenewalDecisionRules
                    row.Id, record.PriorDecisionFact, record.PriorDecidedOnFact, IpRenewalDecisionKey.DoNotRenew) is { } expected
                && RecordFactsProblem(
                    record, expected, IpRenewalDecisionKey.StandingActionCodeOf(IpRenewalDecisionKey.DoNotRenew),
-                   personDecides: false, rightId, recordWriter) is null;
+                   personDecides: false, rightId) is null;
     }
 
     /// <summary>The row as a written verdict leaves it, in the columns the classification reads: a column the verdict does not name is as read.</summary>
@@ -377,12 +379,12 @@ internal static class IpRenewalDecisionRules
     /// <summary>
     /// The closure entry's Decision Record check (rules-engine R1, uac-r2 U2), or null when the record is this decision's: the payload's id
     /// equals the id RECOMPUTED from the renewal, the row's prior decision and decided-on as W5 read them, and the decision
-    /// (<see cref="IpRenewalDecisionKey.EngineRecordIdOf"/>: binds the renewal row, so its period, the transition and the decision), the record at that id exists, was created by the Decision Record writer's identity
-    /// (<paramref name="recordWriter"/>) on no one's behalf, regards the renewal's right, carries the decision's action code, and names its
-    /// decider.
+    /// (<see cref="IpRenewalDecisionKey.EngineRecordIdOf"/>: binds the renewal row, so its period, the transition and the decision), the record at that id exists, was written by the
+    /// application (<see cref="IpRenewalDecisionRecordFacts.WrittenByTheApplication"/>), regards the renewal's right, carries the decision's action
+    /// code, and names its decider.
     /// </summary>
     internal static string? RecordProblem(
-        IpRenewalDecisionInput input, IpRenewalDecisionRow row, IpRenewalDecisionRecordFacts? record, Guid rightId, Guid recordWriter)
+        IpRenewalDecisionInput input, IpRenewalDecisionRow row, IpRenewalDecisionRecordFacts? record, Guid rightId)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(row);
@@ -392,31 +394,30 @@ internal static class IpRenewalDecisionRules
         var expected = IpRenewalDecisionKey.EngineRecordIdOf(input.RenewalId, row.Decision, row.DecidedOn, decision);
         if (input.DecisionRecordId != expected)
             return DecisionRecordInvalidCode;
-        return RecordFactsProblem(record, expected, IpRenewalDecisionKey.EngineActionCodeOf(decision), personDecides: true, rightId, recordWriter);
+        return RecordFactsProblem(record, expected, IpRenewalDecisionKey.EngineActionCodeOf(decision), personDecides: true, rightId);
     }
 
     /// <summary>
     /// The standing path's Decision Record check (uac-r2 ruling on the 064a stop point, condition 1): THE SAME checks as the closure entry's,
     /// with no shortcut. The record's id is RECOMPUTED (<see cref="IpRenewalDecisionKey.StandingRecordIdOf"/> of the renewal, the prior decision
-    /// and decided-on the record was keyed on, and the decision the data derives, never a value carried from the write), and the record at it must exist, be created by the Decision Record writer's
-    /// identity on no one's behalf, regard the renewal's right and carry <see cref="IpRenewalDecisionKey.StandingActionCodeOf"/>. The one
+    /// and decided-on the record was keyed on, and the decision the data derives, never a value carried from the write), and the record at it must exist, be written by the
+    /// application, regard the renewal's right and carry <see cref="IpRenewalDecisionKey.StandingActionCodeOf"/>. The one
     /// difference is the decider: a standing instruction has NO person (U3: nobody asked), so the record must name none, and a record that
     /// names a person is not a standing record.
     /// </summary>
     internal static string? StandingRecordProblem(
-        Guid renewalId, long? priorDecision, DateTime? priorDecidedOn, string decision, IpRenewalDecisionRecordFacts? record, Guid rightId,
-        Guid recordWriter) =>
+        Guid renewalId, long? priorDecision, DateTime? priorDecidedOn, string decision, IpRenewalDecisionRecordFacts? record, Guid rightId) =>
         RecordFactsProblem(
             record, IpRenewalDecisionKey.StandingRecordIdOf(renewalId, priorDecision, priorDecidedOn, decision),
             IpRenewalDecisionKey.StandingActionCodeOf(decision),
-            personDecides: false, rightId, recordWriter);
+            personDecides: false, rightId);
 
     private static string? RecordFactsProblem(
-        IpRenewalDecisionRecordFacts? record, Guid expectedId, string expectedCode, bool personDecides, Guid rightId, Guid recordWriter)
+        IpRenewalDecisionRecordFacts? record, Guid expectedId, string expectedCode, bool personDecides, Guid rightId)
     {
         if (record is null || record.Id != expectedId)
             return DecisionRecordInvalidCode;
-        if (recordWriter == Guid.Empty || record.CreatedBy != recordWriter || record.CreatedOnBehalfBy is not null)
+        if (!record.WrittenByTheApplication)
             return DecisionRecordInvalidCode;
         if (record.RegardingRight != rightId)
             return DecisionRecordInvalidCode;
@@ -528,7 +529,7 @@ internal static class IpRenewalDecisionRules
     /// row names; otherwise the normal check answers.
     /// </summary>
     internal static bool IsClosureRepeat(
-        IpRenewalDecisionInput input, IpRenewalDecisionRow row, IpRenewalDecisionRecordFacts? record, Guid rightId, Guid recordWriter)
+        IpRenewalDecisionInput input, IpRenewalDecisionRow row, IpRenewalDecisionRecordFacts? record, Guid rightId)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(row);
@@ -537,7 +538,7 @@ internal static class IpRenewalDecisionRules
                && IpRenewalDecisionKey.UserDecisions.Contains(decision, StringComparer.Ordinal)
                && row.Decision == OptionOf(decision)
                && row.DecisionActor == ActorUser
-               && IsThisRenewalsEngineRecord(input, record, rightId, recordWriter)
+               && IsThisRenewalsEngineRecord(input, record, rightId)
                && record!.DecidedOn is { } recordOn
                && StoredOn(row.DecidedOn) == recordOn
                && record.ConfirmedBy == row.DecidedBy;
@@ -549,14 +550,14 @@ internal static class IpRenewalDecisionRules
     /// rebuild for THIS renewal (<see cref="IpRenewalDecisionKey.EngineRecordIdOfFacts"/>) is the payload's id. Another renewal's record, or a
     /// record whose facts do not name its id, is not (uac-r2 check of 5785d7d1fd: a probe got AlreadyWritten from another renewal's record).
     /// </summary>
-    internal static bool IsThisRenewalsEngineRecord(IpRenewalDecisionInput input, IpRenewalDecisionRecordFacts? record, Guid rightId, Guid recordWriter)
+    internal static bool IsThisRenewalsEngineRecord(IpRenewalDecisionInput input, IpRenewalDecisionRecordFacts? record, Guid rightId)
     {
         ArgumentNullException.ThrowIfNull(input);
         return input.Entry == IpRenewalDecisionEntry.Closure
                && input.Decision is { } decision
                && IpRenewalDecisionKey.UserDecisions.Contains(decision, StringComparer.Ordinal)
                && input.DecisionRecordId is { } recordId
-               && RecordFactsProblem(record, recordId, IpRenewalDecisionKey.EngineActionCodeOf(decision), personDecides: true, rightId, recordWriter) is null
+               && RecordFactsProblem(record, recordId, IpRenewalDecisionKey.EngineActionCodeOf(decision), personDecides: true, rightId) is null
                && IpRenewalDecisionKey.EngineRecordIdOfFacts(input.RenewalId, record!.PriorDecisionFact, record.PriorDecidedOnFact, decision) == recordId;
     }
 
@@ -568,12 +569,12 @@ internal static class IpRenewalDecisionRules
     /// instruction override a newer decision. A record that fails the facts check stays <see cref="DecisionRecordInvalidCode"/>.
     /// </summary>
     internal static bool IsEarlierTransitionsRecord(
-        IpRenewalDecisionInput input, IpRenewalDecisionRow row, IpRenewalDecisionRecordFacts? payloadRecord, Guid rightId, Guid recordWriter)
+        IpRenewalDecisionInput input, IpRenewalDecisionRow row, IpRenewalDecisionRecordFacts? payloadRecord, Guid rightId)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(row);
         return input.Decision is { } decision
-               && IsThisRenewalsEngineRecord(input, payloadRecord, rightId, recordWriter)
+               && IsThisRenewalsEngineRecord(input, payloadRecord, rightId)
                && input.DecisionRecordId != IpRenewalDecisionKey.EngineRecordIdOf(input.RenewalId, row.Decision, row.DecidedOn, decision);
     }
 

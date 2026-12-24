@@ -630,6 +630,7 @@ IP changes the shared check; onboarding supplies the fact. Reviewed with onboard
 | 4 | Filing types change only through the admin route: role change, audit on the four reference tables, `sprk_creatingactioncode` refused on generic updates | new slice; role and audit are live steps (owner) |
 | 5 | The fact source and W3 read the same renewal history, design item included | new slice with 6 (IP takes it) |
 | 6 | A renewal row at a W3 id created by another application reads as "history can't be read" | with 5 |
+| 7 | No role held by a person or a team grants Write on `sprk_decisionrecord`, System Administrator excepted (uac-r2, 2026-12-23). Confirmed in the environment by a live, read-only check of every role and its holders, before the switch | with task 064 R1a, which reads a Decision Record as the application's own (`ApplicationDecisionRecord`); the solution source is held by `SignalWriterRoleGuardTests` |
 
 **Order, settled by the owner 2026-12-23 (both within this project, order left to us):** the daily renewal check (engine 405k) comes before switch-on, and immediate re-planning (405g) after it. It also needs 064c's binding condition (064c-4 not live before 405g) re-ruled; asked of rules-engine-r1 and uac-r2.
 

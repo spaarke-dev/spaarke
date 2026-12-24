@@ -242,6 +242,7 @@ public static class IpEndpoints
         [FromServices] IGenericEntityService entities,
         [FromServices] Sprk.Bff.Api.Services.Signals.DecisionRecordWriter records,
         [FromServices] Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe callerAccess,
+        [FromServices] IConfiguration configuration,
         HttpContext httpContext,
         ILogger<Program> logger,
         CancellationToken ct) =>
@@ -252,7 +253,8 @@ public static class IpEndpoints
                 // Both resolved lazily, inside their hooks' try, as for the stage change: a fault building one must not change the answer.
                 () => httpContext.RequestServices.GetService<Sprk.Bff.Api.Services.Ip.Engine.IpCreatingActionRaiser>(),
                 Sprk.Bff.Api.Infrastructure.Auth.TokenHelper.ExtractBearerTokenOrNull(httpContext)),
-            resolveGateway: () => httpContext.RequestServices.GetService<Sprk.Bff.Api.Services.Ip.Engine.IIpRulesEngineGateway>());
+            resolveGateway: () => httpContext.RequestServices.GetService<Sprk.Bff.Api.Services.Ip.Engine.IIpRulesEngineGateway>(),
+            bffApplicationIds: Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.BffApplicationIdsFrom(configuration));
 
     internal static Task<IResult> ChangeBaseDateAsync(
         Guid id,

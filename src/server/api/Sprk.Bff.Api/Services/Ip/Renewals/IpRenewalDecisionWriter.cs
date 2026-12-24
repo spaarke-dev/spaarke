@@ -123,8 +123,8 @@ internal sealed class IpRenewalDecisionWriter
 
     private static readonly string[] RecordColumns =
     [
-        IpRenewalPeriodWriter.CreatedByColumn, IpRenewalPeriodWriter.CreatedOnBehalfByColumn, RecordRightColumn, RecordActionCodeColumn,
-        RecordConfirmedByColumn, RecordDecidedOnColumn, RecordFactSnapshotColumn,
+        .. ApplicationDecisionRecord.Columns, RecordRightColumn, RecordActionCodeColumn, RecordConfirmedByColumn, RecordDecidedOnColumn,
+        RecordFactSnapshotColumn,
     ];
 
     private readonly IGenericEntityService _entities;
@@ -134,6 +134,7 @@ internal sealed class IpRenewalDecisionWriter
     private readonly Func<IpRenewalDecisionRecordRequest, CancellationToken, Task> _writeStandingRecord;
     private readonly TimeProvider _time;
     private readonly ILogger<IpRenewalDecisionWriter> _logger;
+    private readonly IReadOnlySet<Guid> _bffApplicationIds;
 
     /// <param name="recordWriterIdentity">The <c>systemuserid</c> of the Decision Record writer's own identity (the ontology writer,
     /// <c>DecisionRecordWriter.WriterUserIdAsync</c>): a record counts only when that identity created it.</param>
@@ -141,6 +142,9 @@ internal sealed class IpRenewalDecisionWriter
     /// (<c>DecisionRecordWriter.WriteIpRenewalDecisionAsync</c>; IL-pinned to the factory in <c>IpModule</c>). Its answer is not trusted: W5 reads
     /// the record back and checks it.</param>
     /// <param name="time">W5's clock: the decided-on time of a standing decision.</param>
+    /// <param name="bffApplicationIds">The BFF's application ids from the server's configuration, for the record check's last change
+    /// (<see cref="ApplicationDecisionRecord.CheckAsync"/>). Not given: a record another identity than the record writer changed last is not used
+    /// (Unavailable).</param>
     public IpRenewalDecisionWriter(
         IGenericEntityService entities,
         IScheduledJobLease lease,
@@ -148,7 +152,8 @@ internal sealed class IpRenewalDecisionWriter
         Func<CancellationToken, Task<Guid>> recordWriterIdentity,
         Func<IpRenewalDecisionRecordRequest, CancellationToken, Task> writeStandingRecord,
         TimeProvider time,
-        ILogger<IpRenewalDecisionWriter> logger)
+        ILogger<IpRenewalDecisionWriter> logger,
+        IReadOnlySet<Guid>? bffApplicationIds = null)
     {
         _entities = entities ?? throw new ArgumentNullException(nameof(entities));
         _lease = lease ?? throw new ArgumentNullException(nameof(lease));
@@ -157,6 +162,7 @@ internal sealed class IpRenewalDecisionWriter
         _writeStandingRecord = writeStandingRecord ?? throw new ArgumentNullException(nameof(writeStandingRecord));
         _time = time ?? throw new ArgumentNullException(nameof(time));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _bffApplicationIds = bffApplicationIds ?? new HashSet<Guid>();
     }
 
     /// <summary>
@@ -344,10 +350,9 @@ internal sealed class IpRenewalDecisionWriter
 
                             // (e) Read back at the RECOMPUTED id and checked exactly as any record; the write's answer is never trusted. A
                             // fault here leaves a record that may exist: the catch below counts it (uac-r2 review 2, K).
-                            var writer = await _recordWriterIdentity(ct).ConfigureAwait(false);
                             var record = await RecordAsync(recordId, ct).ConfigureAwait(false);
                             if (IpRenewalDecisionRules.StandingRecordProblem(
-                                    input.RenewalId, row.Decision, row.DecidedOn, standing, record, rightId, writer) is { } problem)
+                                    input.RenewalId, row.Decision, row.DecidedOn, standing, record, rightId) is { } problem)
                             {
                                 return record is null && fault is not null
                                     ? Unavailable(input, IpRenewalDecisionRules.UnavailableCode, fault)
@@ -377,23 +382,21 @@ internal sealed class IpRenewalDecisionWriter
                     DateTime? recordOn = null;
                     if (input.Entry == IpRenewalDecisionEntry.Closure)
                     {
-                        var writer = await _recordWriterIdentity(ct).ConfigureAwait(false);
-
                         // A retried closure that already landed (uac-r2 review 2, F4): AlreadyWritten before the recomputed-id check, whose key
                         // names the transition the row has since made. The record at the payload's id must still be this decision's.
                         var payloadRecord = input.DecisionRecordId is { } payloadId ? await RecordAsync(payloadId, ct).ConfigureAwait(false) : null;
-                        if (IpRenewalDecisionRules.IsClosureRepeat(input, row, payloadRecord, rightId, writer))
+                        if (IpRenewalDecisionRules.IsClosureRepeat(input, row, payloadRecord, rightId))
                             return Done(IpRenewalWriteOutcome.AlreadyWritten, input, rightId, IpRenewalDecisionRules.AlreadyWrittenCode);
 
                         var record = input.Decision is { } decision
                             ? await RecordAsync(IpRenewalDecisionKey.EngineRecordIdOf(input.RenewalId, row.Decision, row.DecidedOn, decision), ct)
                                 .ConfigureAwait(false)
                             : null;
-                        if (IpRenewalDecisionRules.RecordProblem(input, row, record, rightId, writer) is { } problem)
+                        if (IpRenewalDecisionRules.RecordProblem(input, row, record, rightId) is { } problem)
                         {
                             // A genuine record keyed on the row before it moved (a race, F4): changed. For a person's decision 410 maps it to
                             // the final decision_stale (never re-keyed automatically: an earlier instruction must not override a newer one).
-                            return IpRenewalDecisionRules.IsEarlierTransitionsRecord(input, row, payloadRecord, rightId, writer)
+                            return IpRenewalDecisionRules.IsEarlierTransitionsRecord(input, row, payloadRecord, rightId)
                                 ? Unavailable(input, IpRenewalDecisionRules.ChangedCode, null)
                                 : Refused(input, problem);
                         }
@@ -528,7 +531,7 @@ internal sealed class IpRenewalDecisionWriter
     /// <summary>
     /// Whether exactly ONE intact standing do-not-renew record pairs with the row's current decision. The record table has no renewal column
     /// (the renewal is in the fact snapshot), so the query is by the right, the action code, the decided-on and the record writer as creator,
-    /// and each row is matched to the renewal in code (<see cref="IpRenewalDecisionRules.IsStandingAbandonRecordOf"/>). None, several, or a full
+    /// and each row is checked and matched to the renewal in code (<see cref="IpRenewalDecisionRules.IsStandingAbandonRecordOf"/>). None, several, or a full
     /// page is false. A fault propagates (Unavailable).
     /// </summary>
     private async Task<bool> HasOneStandingAbandonRecordAsync(IpRenewalDecisionRow row, Guid rightId, CancellationToken ct)
@@ -542,11 +545,20 @@ internal sealed class IpRenewalDecisionWriter
         query.Criteria.AddCondition(RecordActionCodeColumn, ConditionOperator.Equal,
             IpRenewalDecisionKey.StandingActionCodeOf(IpRenewalDecisionKey.DoNotRenew));
         query.Criteria.AddCondition(RecordDecidedOnColumn, ConditionOperator.Equal, IpRenewalDecisionKey.ToStoredSecond(decidedOn));
+        // Narrows the search only, so other rows do not fill the page: who wrote a record is decided by the shared check on each row.
         query.Criteria.AddCondition(IpRenewalPeriodWriter.CreatedByColumn, ConditionOperator.Equal, writer);
         var found = (await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false))?.Entities;
-        return found is not null
-               && found.Count < StandingRecordPageSize
-               && found.Count(e => IpRenewalDecisionRules.IsStandingAbandonRecordOf(row, RecordFactsOf(e), rightId, writer)) == 1;
+        if (found is null || found.Count >= StandingRecordPageSize)
+            return false;
+
+        var matching = 0;
+        foreach (var record in found)
+        {
+            if (IpRenewalDecisionRules.IsStandingAbandonRecordOf(row, await RecordFactsOfAsync(record, ct).ConfigureAwait(false), rightId))
+                matching++;
+        }
+
+        return matching == 1;
     }
 
     /// <summary>Renews the right's lease before a write (uac-r2 review 2 of 064a, K): false when this holder no longer has it. A store
@@ -684,16 +696,21 @@ internal sealed class IpRenewalDecisionWriter
         var query = new QueryExpression(RecordTable) { ColumnSet = new ColumnSet(RecordColumns), TopCount = 1 };
         query.Criteria.AddCondition(RecordIdColumn, ConditionOperator.Equal, recordId);
         var e = (await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false))?.Entities.FirstOrDefault();
-        return e is null ? null : RecordFactsOf(e);
+        return e is null ? null : await RecordFactsOfAsync(e, ct).ConfigureAwait(false);
     }
 
-    private static IpRenewalDecisionRecordFacts RecordFactsOf(Entity e)
+    /// <summary>The record's facts, with the shared check's answer on who wrote it. When that cannot be decided now it throws, and the entry answers
+    /// Unavailable: the record is neither used nor refused for good.</summary>
+    private async Task<IpRenewalDecisionRecordFacts> RecordFactsOfAsync(Entity e, CancellationToken ct)
     {
+        var written = await ApplicationDecisionRecord.CheckAsync(e, _entities, _recordWriterIdentity, _bffApplicationIds, ct).ConfigureAwait(false);
+        if (written == ApplicationDecisionRecordAnswer.Unavailable)
+            throw new InvalidOperationException("Who wrote the Decision Record cannot be checked now.");
+
         var (prior, priorOn) = IpRenewalDecisionRules.TransitionFactsOf(e.GetAttributeValue<string>(RecordFactSnapshotColumn));
         return new IpRenewalDecisionRecordFacts(
             e.Id,
-            e.GetAttributeValue<EntityReference>(IpRenewalPeriodWriter.CreatedByColumn)?.Id,
-            e.GetAttributeValue<EntityReference>(IpRenewalPeriodWriter.CreatedOnBehalfByColumn)?.Id,
+            written == ApplicationDecisionRecordAnswer.Trusted,
             e.GetAttributeValue<EntityReference>(RecordRightColumn)?.Id,
             e.GetAttributeValue<string>(RecordActionCodeColumn),
             e.GetAttributeValue<EntityReference>(RecordConfirmedByColumn)?.Id)
