@@ -815,3 +815,10 @@ Asked by uac-r2, 2026-12-24, with the shape of the local-field marks. Required b
 ## DEF-31: restated 2026-12-24 (https://github.com/spaarke-dev/spaarke/issues/4072)
 
 `PATCH /api/v1/child-records/{table}/{id}` does not accept `sprk_ipright` (`ChildRecordEndpoints.RefileTables`), so its marks step runs for a right only once a route for editing rights exists. DEF-31 starts with a list of every server path and screen that edits a right, and ends when each one goes through `IpLocalFieldMarks`, with a test on the route itself and not only on the shared method.
+
+## Merge of master: SpaarkeMaster 1.5.0.0 (provisioning-r1, 2026-12-24)
+
+SpaarkeMaster 1.5.0.0 is released from master 3d6231a1c1 without this branch's role change (DEF-42). In the one merge of master into this branch:
+- `scripts/provisioning/role-privilege-expectations/spaarkemaster-1.4.0.2.json` becomes the file of the first version after 1.5.0.0 (or after the then latest release). Base it on `spaarkemaster-1.5.0.0.json` and carry over its three differences for both IP roles: AppendTo on `sprk_ipclosedreason_ref` Global; Create and Delete on `sprk_iprenewal` absent. Agree the number with provisioning-r1. Update the references in `docs/data-model/sprk_iprenewal.md` and `notes/task-064c-shape.md`.
+- `IpRoleSecureRecordDepthGuardTests.LastReleaseBeforeTheGrant` becomes the last published release without the grant (1.5.0.0 at least), and its controls use later versions. The requirement itself stays: the release that carries the grant also secures stage and closed reason.
+- `Other/FieldSecurityProfiles.xml`: keep master's version and this branch's profiles. `Entity.xml` of `sprk_ipright` and `sprk_ipfamily`: `sprk_accesspermission` stays locked (`IsSecured` 1, #4228).
