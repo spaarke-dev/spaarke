@@ -61,7 +61,7 @@ Panel rollback: see the deploy log.
 ## Merges and the next build
 
 **Publishing on merge is being removed (owner, 2026-12-24: only the coordinator publishes to dev).**
-- Console: in #4581, cleared at `ee4bfcb9d8` once its checks are green (approved by the owner; read 06:20Z). A merge then only builds. Publish with `gh workflow run deploy-spaarke-ai.yml -f environment=dev`. After the merge: check that the push run only built and the live Console is unchanged.
+- Console: in #4581, cleared at `4cee5f1100` once its checks are green (approved by the owner; difference from `ee4bfcb9d8` read, one line). A merge then only builds. Publish with `gh workflow run deploy-spaarke-ai.yml -f environment=dev`. After the merge: check that the push run only built and the live Console is unchanged.
 - Office add-ins (`deploy-office-addins.yml`): still upload on a push to master and to `work/SDAP-outlook-office-add-in`. Separate PR by ci-self-hosting; waits for word-add-in's answer. Until then a matching merge deploys them.
 - Checked, left as they are: `deploy-infrastructure.yml` only validates; the engine image, sidecar and ARM template workflows publish artifacts only.
 - #4587 cleared at `b8c011bc65`, after `WorkflowRunnerPolicyGuardTests` passes on the tree merged with master.
