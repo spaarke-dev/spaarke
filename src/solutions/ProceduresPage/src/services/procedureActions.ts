@@ -602,9 +602,11 @@ export interface PublishRatesCheck {
   draftNames: string[];
   /** The version has no Published card (and none is hidden), so it cannot be published yet. */
   ratesMissing: boolean;
+  /** The version's document. Every import replaces it, so it may hold rates that were not published; it is fixed once the version is published (#4602). */
+  document: string | null;
 }
 
-export const NO_RATES_CHECK: PublishRatesCheck = { hidden: false, draftNames: [], ratesMissing: false };
+export const NO_RATES_CHECK: PublishRatesCheck = { hidden: false, draftNames: [], ratesMissing: false, document: null };
 
 /**
  * What the Publish dialog says about a version's rates. Nothing for a Procedure that is not a Rate card. The visible Draft cards are named.
@@ -614,16 +616,21 @@ export const NO_RATES_CHECK: PublishRatesCheck = { hidden: false, draftNames: []
 export function publishRatesCheck(view: Pick<ProcedureView, 'type' | 'rateCardsHidden'>, version: ProcedureVersionView): PublishRatesCheck {
   if (view.type !== 'RateCard') return NO_RATES_CHECK;
   const hidden = view.rateCardsHidden === true;
+  const document = version.fileId ? (version.fileName ?? 'the attached document') : null;
   const cards = version.rateCards;
-  if (!Array.isArray(cards)) return { ...NO_RATES_CHECK, hidden };
+  if (!Array.isArray(cards)) return { ...NO_RATES_CHECK, hidden, document };
   return {
     hidden,
     draftNames: cards.filter(c => c.status === 'Draft').map(rateCardName),
     ratesMissing: !hidden && !cards.some(c => c.status === 'Published'),
+    document,
   };
 }
 
 export const PUBLISH_RATES_FIRST = "Publish this version's rates first.";
+/** Billing reads the published rates, not the document; people read the document. */
+export const checkDocumentLine = (document: string): string =>
+  `This version's document is ${document}. Check that it holds the published rates: it can't be replaced after you publish.`;
 export const draftLeftOutLine = (name: string): string => `Draft rates '${name}' won't be used for billing.`;
 
 export const publishRatesMessage = (card: Pick<RateCardView, 'name'>): string =>

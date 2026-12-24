@@ -6,7 +6,7 @@
 using '../stacks/ci-runners.bicep'
 
 param location = 'eastus'
-param vmSize = 'Standard_D16ads_v5'
+param vmSize = 'Standard_D16ads_v6'
 param vmCount = 1
 param osDiskSizeGb = 128
 

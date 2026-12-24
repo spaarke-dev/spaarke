@@ -326,6 +326,32 @@ public class SecureChildShareReconciliationJobDirectPassTests
         _log.Matching(LogLevel.Warning, "[DIRECT-SHARES]").Should().BeEmpty("nothing was capped, carried or unresolved");
     }
 
+    /// <summary>
+    /// The run's revoked count covers the message AND its files (#4501): a reader who is no participant loses one share on the
+    /// message and one on each of its three files, and the operator is told four, in the result and in the heartbeat.
+    /// </summary>
+    [Fact]
+    public async Task ExecuteAsync_AThirdReaderOnTheMessageAndItsFiles_CountsEveryRevoke()
+    {
+        var thirdReader = Guid.Parse("c1821000-0000-4000-8000-0000000000a3");
+        var (message, rows) = DirectMessageWithContent();
+        (string Table, Guid Id)[] shared =
+        [
+            (Communication, message), (Attachment, rows[Attachment]), (Attachment, ContentRow(Attachment, message)),
+            (Attachment, ContentRow(Attachment, message)),
+        ];
+        foreach (var (table, id) in shared)
+            _shares.Seed(table, id, DataversePrincipalRef.User(thirdReader), Read);
+
+        var run = await RunAsync(NewJob());
+
+        run.Success.Should().BeTrue(run.ErrorMessage);
+        shared.Should().OnlyContain(row => !Holds(row.Table, row.Id, thirdReader));
+        _shares.WriteLog.Count(w => w.Action == "RevokeAccess").Should().Be(4);
+        Int(run, "revoked").Should().Be(4, "one on the message and three on its files");
+        _log.Single(LogLevel.Information, "[SECURE-CHILD-SHARES] heartbeat", ("DirectRevoked", 4));
+    }
+
     [Fact]
     public async Task ExecuteAsync_AFailedGrant_IsReportedAndCarried_AndTheCarryClearsOnceTheGrantLands()
     {

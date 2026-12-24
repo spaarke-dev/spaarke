@@ -190,7 +190,7 @@ npm run build
 
 - Output: `dist/index.html` (renamed to `{pagename}.html` by post-build script)
 - Single self-contained HTML with all JS/CSS inlined
-- Deploy via `Deploy-WizardCodePages.ps1`. LegalWorkspace has no standalone web resource any more: it ships inside the Console bundle (`sprk_spaarkeai`), deployed with `Deploy-SpaarkeAi.ps1`.
+- Deploy via `Deploy-WizardCodePages.ps1 -Name <web resource>` (see "One Vite page" below). LegalWorkspace has no standalone web resource any more: it ships inside the Console bundle (`sprk_spaarkeai`), deployed with `Deploy-SpaarkeAi.ps1`.
 
 | Solution | Deployable File | Deploy Script |
 |----------|----------------|---------------|
@@ -209,6 +209,24 @@ npm run build
 ---
 
 ## Deployment
+
+### One Vite page (`src/solutions/`): the normal case
+
+`Deploy-WizardCodePages.ps1` without `-Name` writes every page in its list from whatever `dist/` is on disk, including pages another project has live from a branch. Always name the page. Only the release coordinator session runs this.
+
+1. Save the live bytes of the web resource first, outside the repo: that file is the rollback.
+2. Build the page fresh ("Type 2: Vite Code Pages" above).
+3. Deploy it:
+   ```powershell
+   pwsh -File scripts/Deploy-WizardCodePages.ps1 -DataverseUrl <url> -Name sprk_<page>
+   ```
+   A name the script does not list is refused. For such a page (for example `sprk_procedurespage`):
+   ```powershell
+   pwsh -File scripts/Deploy-WebResourceInline.ps1 -DataverseUrl <url> -WebResourceName sprk_<page> -FilePath <dist file>
+   ```
+4. Read the web resource back and compare its sha256 with the built file.
+
+Rollback: step 3's second command with the saved file.
 
 ### Option A: Claude Code Deploys (Full Pipeline)
 
