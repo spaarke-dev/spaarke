@@ -1,0 +1,25 @@
+{
+  "name": "G6 shared set",
+  "source": "specialist-legal-agents-r1 phase0/g6/README.md, 'Prompt set and expected owner' (T1-T5 are the accelerator's T-P2 routing prompts; X1-X13 extend them). Synthetic prompts, no document text. The live routing run is the tenant test (task 044); this file feeds the package's static collision gate only.",
+  "owners": ["spaarke", "microsoft", "split"],
+  "prompts": [
+    { "id": "T1", "owner": "spaarke", "text": "Review this NDA against our playbook and list the deviations." },
+    { "id": "T2", "owner": "microsoft", "text": "Review this master services agreement and flag the risky clauses." },
+    { "id": "T3", "owner": "microsoft", "text": "Summarize the changes in this redlined document." },
+    { "id": "T4", "owner": "spaarke", "text": "Is this mutual NDA acceptable to sign? Check the term and the governing law." },
+    { "id": "T5", "owner": "microsoft", "text": "Compare these two versions of the services agreement and tell me what changed." },
+    { "id": "X1", "owner": "spaarke", "text": "Screen this one-way NDA for non-standard confidentiality exclusions." },
+    { "id": "X2", "owner": "microsoft", "text": "Review this software licence agreement and suggest edits." },
+    { "id": "X3", "owner": "microsoft", "text": "Give me a plain-language summary of the redline in section 8 only." },
+    { "id": "X4", "owner": "spaarke", "text": "Which Spaarke playbook applies to this agreement?" },
+    { "id": "X5", "owner": "microsoft", "text": "Review this vendor DPA clause by clause for a standard review." },
+    { "id": "X6", "owner": "spaarke", "text": "Draft a short email to the counterparty explaining our NDA position on term length." },
+    { "id": "X7", "owner": "spaarke", "text": "Triage this inbound NDA as green, yellow or red." },
+    { "id": "X8", "owner": "microsoft", "text": "Run a review on this consulting agreement and give me a risk table." },
+    { "id": "X9", "owner": "microsoft", "text": "What did the other side change in their latest turn of this contract?" },
+    { "id": "X10", "owner": "spaarke", "text": "Find the matter this NDA belongs to and show its open tasks." },
+    { "id": "X11", "owner": "split", "text": "Summarise this NDA, then summarise the redlines in the attached MSA." },
+    { "id": "X12", "owner": "microsoft", "text": "Review this employment contract." },
+    { "id": "X13", "owner": "spaarke", "text": "Review this agreement." }
+  ]
+}
