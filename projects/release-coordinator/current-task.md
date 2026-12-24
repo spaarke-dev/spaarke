@@ -11,7 +11,7 @@
 | **Next action** | Wait for: mcp-r3 (one matter and one project created, linked, filed), ebilling (page), intake (the owner's NDA test). **No dev BFF restart before intake reports that test, except a rollback.** When it passes: the engine image swap (approved, steps below). #4581: dev is clear; ci-self-hosting sends its head commit |
 | **Console** | The coordinator publishes it after merges, once the server it needs is live. Until the publish-on-merge trigger is gone, check the live Console after every merge that touches the workflow's paths |
 | **Ribbon recheck** | At 05:25Z NOT ready: `sprk_procedureversion` 5 of 8, `sprk_procedure` 2 of 8. Check again from ~07:30Z: `scripts/ebilling/Deploy-EbillingProcedureRibbon.ps1 -Table <table> -Verify`, 8 times each, read-only. All pass: log it, tell ebilling. Otherwise wait; never re-import or republish |
-| **Cleanup** | `C:\wtbffe-d5723217b` is being removed by the build job; confirm. After build 100's watch: `C:\wtbffe-43789323b`, `C:\wtpage-43789323`, and the rollback folders older than build 99 |
+| **Cleanup** | Build 100's worktrees are removed. Left: rollback folders older than build 99 in `deploy/rollback` |
 | **Background jobs** | None that matter |
 | **Uncommitted** | None |
 
