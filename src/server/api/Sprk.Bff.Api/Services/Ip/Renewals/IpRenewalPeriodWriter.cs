@@ -53,8 +53,9 @@ internal enum IpRenewalPeriodStanding
 /// <summary>
 /// The outcome, the period's row id, a stable code (ids and codes only, ADR-015) and how the period stands. <paramref name="PeriodStanding"/> is
 /// required: every construction states it, never a default. W5's standing entry computes it under the right's lease
-/// (<see cref="IpRenewalDecisionRules.PeriodStandingOf"/>) and W3 passes it through; W5's other entries and every other answer of either writer
-/// state <see cref="IpRenewalPeriodStanding.Open"/>.
+/// (<see cref="IpRenewalDecisionRules.PeriodStandingOf"/>) and W3 passes it through; W3 itself states <see cref="IpRenewalPeriodStanding.Settled"/>
+/// for a re-sent period that lapsed before a reinstatement and is still open; W5's other entries and every other answer of either writer state
+/// <see cref="IpRenewalPeriodStanding.Open"/>.
 /// </summary>
 internal sealed record IpRenewalWriteResult(IpRenewalWriteOutcome Outcome, Guid RenewalId, string Code, IpRenewalPeriodStanding PeriodStanding);
 
@@ -162,6 +163,10 @@ internal abstract record IpRenewalWouldCreate
 /// (<see cref="IpRenewalHistorySource.ReadRowsAsync"/>) and judges them (<see cref="IpRenewalHistory.Judge{T}"/>). An unreadable history is refused,
 /// final, <see cref="IpRenewalPeriodRules.HistoryUnreadableCode"/>, on every path, and nothing is written: no row, no correction of one, no next
 /// renewal date.</para>
+/// <para><b>Reinstatement.</b> The same judgement takes the skip limit of the right's reinstatements (<see cref="IpReinstatementReader"/>, read
+/// under the same lease): the open row of a period that lapsed does not stand in the way of the next one. One that could not be read is
+/// <see cref="IpRenewalWriteOutcome.Unavailable"/> (<see cref="IpRenewalPeriodRules.ReinstatementUnavailableCode"/>); one that is not trusted is refused,
+/// final, <see cref="IpRenewalPeriodRules.ReinstatementNotTrustedCode"/>, on every path. Nothing is written for either.</para>
 /// <para><b>Race.</b> A per-right lease (<see cref="IScheduledJobLease"/> as a keyed mutex, the task 143 / AssignedAccessCreateGrantJobHandler
 /// pattern) serializes W3 per right; a held lease is <see cref="IpRenewalWriteOutcome.Unavailable"/> (<see cref="IpRenewalPeriodRules.BusyCode"/>).
 /// It is renewed just before each transaction; one no longer held is <see cref="IpRenewalPeriodRules.LeaseLostCode"/>, and nothing is sent.
@@ -240,17 +245,20 @@ internal sealed class IpRenewalPeriodWriter
     private readonly IRecordOwnershipResolver _ownership;
     private readonly IScheduledJobLease _lease;
     private readonly IpRenewalDecisionWriter _decisions;
+    private readonly IpReinstatementReader _reinstatements;
     private readonly ILogger<IpRenewalPeriodWriter> _logger;
 
     /// <param name="decisions">W5, for the post-commit standing hand-off (<see cref="HandOffStandingAsync"/>).</param>
+    /// <param name="reinstatements">The right's lasting reinstatement, the same reader as the fact document's.</param>
     public IpRenewalPeriodWriter(
         IGenericEntityService entities, IRecordOwnershipResolver ownership, IScheduledJobLease lease, IpRenewalDecisionWriter decisions,
-        ILogger<IpRenewalPeriodWriter> logger)
+        IpReinstatementReader reinstatements, ILogger<IpRenewalPeriodWriter> logger)
     {
         _entities = entities ?? throw new ArgumentNullException(nameof(entities));
         _ownership = ownership ?? throw new ArgumentNullException(nameof(ownership));
         _lease = lease ?? throw new ArgumentNullException(nameof(lease));
         _decisions = decisions ?? throw new ArgumentNullException(nameof(decisions));
+        _reinstatements = reinstatements ?? throw new ArgumentNullException(nameof(reinstatements));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -299,15 +307,18 @@ internal sealed class IpRenewalPeriodWriter
     internal async Task<IpRenewalWriteResult> WriteAsync(IpRenewalPeriod period, IpRenewalExpectedRow expected, CancellationToken ct)
     {
         var result = await WritePeriodAsync(period, expected, ct).ConfigureAwait(false);
+        // A period W3 itself answers as settled (it lapsed before a reinstatement) is not handed off: no standing instruction is applied to it.
         return result.Outcome is IpRenewalWriteOutcome.Written or IpRenewalWriteOutcome.Updated or IpRenewalWriteOutcome.AlreadyWritten
+               && result.PeriodStanding != IpRenewalPeriodStanding.Settled
             ? await HandOffStandingAsync(period, result, ct).ConfigureAwait(false)
             : result;
     }
 
     /// <summary>
     /// Task 064a (uac-r2 ruling on the 064a stop point, condition 2): THE standing hand-off, after W3's own commit, for the period just
-    /// written or re-sent. It names the renewal id and nothing else (condition 3). W3's result stands, except when the standing path is
-    /// Unavailable: then W3 answers Unavailable <see cref="IpRenewalPeriodRules.StandingPendingCode"/>, so the engine re-sends the period, this
+    /// written or re-sent (never for a lapsed period that a reinstatement left open). It names the renewal id and nothing else (condition 3). W3's
+    /// result stands, except when the standing path is Unavailable: then W3 answers Unavailable
+    /// <see cref="IpRenewalPeriodRules.StandingPendingCode"/>, so the engine re-sends the period, this
     /// method runs again on the AlreadyWritten re-send, and W5 finds its keyed record and finishes the row (the resume trigger; a process crash
     /// in between is the same: the engine never got a result and re-sends). A standing refusal is final and stays W5's (logged there).
     /// The one thing taken from W5's answer otherwise is <see cref="IpRenewalWriteResult.PeriodStanding"/> (task 064).
@@ -388,7 +399,7 @@ internal sealed class IpRenewalPeriodWriter
 
                 // uac-r2 pass 1 F3: the row needs nothing, but a user's edit of the right's next renewal date is restored by a re-send,
                 // as a single right update.
-                if (IpRenewalPeriodRules.RightDateToRestore(period, judged.AtId, judged.Right!.NextRenewalDate))
+                if (IpRenewalPeriodRules.RightDateToRestore(period, judged.AtId, judged.Right!.NextRenewalDate, judged.SkippedThroughPeriod))
                 {
                     if (!await LeaseStillHeldAsync(period.RightId, leaseToken, ct).ConfigureAwait(false))
                         return Unavailable(period, id, IpRenewalPeriodRules.LeaseLostCode, null);
@@ -398,7 +409,8 @@ internal sealed class IpRenewalPeriodWriter
                     return Done(IpRenewalWriteOutcome.Updated, period, id, IpRenewalPeriodRules.UpdatedCode);
                 }
 
-                return Done(IpRenewalWriteOutcome.AlreadyWritten, period, id, decision.Code);
+                var resent = Done(IpRenewalWriteOutcome.AlreadyWritten, period, id, decision.Code);
+                return decision.SkippedOpen ? resent with { PeriodStanding = IpRenewalPeriodStanding.Settled } : resent;
             case IpRenewalDecisionKind.Update:
                 // Task 064a (uac-r2 U6): the update is conditional on the version read, so a row W5 decided in between is never
                 // overwritten: a mismatch is retryable (Unavailable ip_renewal.changed), and the re-send reads and judges it again. No
@@ -430,7 +442,8 @@ internal sealed class IpRenewalPeriodWriter
 
                 // A zone-only update sends the right's next renewal date too, so a user's edit of that date is restored by it as well.
                 if (decision.Restored
-                    || (decision.ZoneOnly && IpRenewalPeriodRules.RightDateToRestore(period, judged.AtId, judged.Right!.NextRenewalDate)))
+                    || (decision.ZoneOnly && IpRenewalPeriodRules.RightDateToRestore(
+                            period, judged.AtId, judged.Right!.NextRenewalDate, judged.SkippedThroughPeriod)))
                 {
                     _logger.LogWarning("[IP-RENEWAL] engine values restored | RightId: {RightId} | RenewalId: {RenewalId} | Code: {Code}",
                         period.RightId, id, IpRenewalPeriodRules.EngineValueRestoredCode);
@@ -461,9 +474,11 @@ internal sealed class IpRenewalPeriodWriter
 
     /// <summary>
     /// What the checks came to. <paramref name="Decision"/> is null only when they could not be judged: <paramref name="Code"/> is then the
-    /// retryable code. <paramref name="Right"/> is set whenever the decision is not a refusal.
+    /// retryable code. <paramref name="Right"/> is set whenever the decision is not a refusal; <paramref name="SkippedThroughPeriod"/> is then the
+    /// skip limit the decision was judged with.
     /// </summary>
-    private sealed record Judgement(IpRenewalDecision? Decision, string Code, IpRenewalRow? AtId = null, RightFacts? Right = null)
+    private sealed record Judgement(
+        IpRenewalDecision? Decision, string Code, IpRenewalRow? AtId = null, RightFacts? Right = null, int? SkippedThroughPeriod = null)
     {
         public static Judgement Refuse(string code) => new(new IpRenewalDecision(IpRenewalDecisionKind.Refuse, code), code);
 
@@ -472,7 +487,7 @@ internal sealed class IpRenewalPeriodWriter
 
     /// <summary>
     /// THE checks of W3, in order, for the write and for <see cref="WouldCreateAsync"/> alike: shape, right, scope, (for the write) the state the
-    /// caller read, the right's renewal history, and the rest of <see cref="IpRenewalPeriodRules.Decide"/>. Reads only. A fault is thrown.
+    /// caller read, the right's reinstatement, its renewal history, and the rest of <see cref="IpRenewalPeriodRules.Decide"/>. Reads only. A fault is thrown.
     /// </summary>
     /// <remarks>The state comes before the history: a row that moved after the caller read it is retryable, and the retry judges the row as it
     /// stands. The other order would make a final refusal of a row the caller has not seen.</remarks>
@@ -507,13 +522,22 @@ internal sealed class IpRenewalPeriodWriter
             return Judgement.Unavailable(IpRenewalPeriodRules.ChangedCode);
 
         var creators = await IpRenewalHistorySource.CreatorKindsAsync(_entities, rows, me, _logger, ct).ConfigureAwait(false);
-        var history = IpRenewalHistory.Judge(rows, period.RightId, me, creators);
+
+        // The skip limit of the right's reinstatements: not read now is retryable, not trusted is final.
+        var reinstatement = (await _reinstatements.ReadAsync([period.RightId], _reinstatements.NewIdentities(), ct).ConfigureAwait(false))[period.RightId];
+        IpReinstatementReader.LogNotUsed(_logger, period.RightId, reinstatement);
+        if (reinstatement is IpLastingReinstatement.Unavailable)
+            return Judgement.Unavailable(IpRenewalPeriodRules.ReinstatementUnavailableCode);
+        if (reinstatement is IpLastingReinstatement.NotTrusted)
+            return Judgement.Refuse(IpRenewalPeriodRules.ReinstatementNotTrustedCode);
+
+        var history = IpRenewalHistory.Judge(rows, period.RightId, me, creators, reinstatement.SkippedThroughPeriod);
         if (history is IpRenewalJudgedHistory<IpRenewalRow>.Unreadable unreadable)
             IpRenewalHistorySource.LogUnreadable(_logger, period.RightId, unreadable);
         IpRenewalHistorySource.LogPersonRowsWithApplication(_logger, period.RightId, history);
 
         var decision = IpRenewalPeriodRules.Decide(period, me, atId, history);
-        return new Judgement(decision, decision.Code, atId, right);
+        return new Judgement(decision, decision.Code, atId, right, reinstatement.SkippedThroughPeriod);
     }
 
     /// <summary>

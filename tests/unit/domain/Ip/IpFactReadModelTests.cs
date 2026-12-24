@@ -37,7 +37,7 @@ public class IpFactReadModelTests
     {
         var doc = Fixtures.Build("patent-family.json", "pat-us-ns", nationalPhaseEntry: "2026-07-20");
 
-        doc["contractVersion"]!.GetValue<string>().Should().Be("1.8.0");
+        doc["contractVersion"]!.GetValue<string>().Should().Be("1.9.0");
         doc["asOf"]!.GetValue<string>().Should().Be("2026-12-13T09:00:00Z");
         doc["ipType"]!.GetValue<string>().Should().Be("PATENT");
         At(doc, "filingType.code").Should().Be("US-PAT-NS");
@@ -228,7 +228,7 @@ public class IpFactReadModelTests
             "family", "numbers", "planning", "renewalInstruction", "renewalScope", "renewal", "linksPending");
         var element = JsonSerializer.SerializeToElement(doc);
         var read = IpFactDocument.Read(element);
-        read.ContractVersion.Should().Be("1.8.0");
+        read.ContractVersion.Should().Be("1.9.0");
         read.RightId.Should().Be(Guid.Parse(doc["rightId"]!.GetValue<string>()));
         read.FamilyId.Should().Be(Guid.Parse(doc["family"]!["id"]!.GetValue<string>()));
         read.ReferenceRelease.Should().Be("ip-ref-fixture.1");
@@ -403,6 +403,62 @@ public class IpFactReadModelTests
         doc["parent"]!["lastPaidPeriod"]!.GetValue<int>().Should().Be(5);
         At(doc, "parent.lastPaidOn").Should().Be("2026-09-09");
         Fixtures.Build("patent-family.json", "pat-ep-up")["parent"]!["lastPaidPeriod"].Should().BeNull();
+    }
+
+    // Contract 1.9.0: the lasting reinstatement of the right
+
+    private static readonly Guid Reinstated = Fixtures.Stable("pat-ep-up");
+    private static readonly Guid ReinstatementRecord = Guid.Parse("a0610000-0000-4000-8000-0000000000f7");
+
+    private static IpLastingReinstatement.Found ReinstatedAt(int? lapsedPeriod, int? limit = null) =>
+        new(ReinstatementRecord, Shared.Ip.IpReinstatementSamples.Facts(Reinstated, lapsedPeriod), limit ?? lapsedPeriod);
+
+    [Fact]
+    public void AReinstatement_IsAFactOfTheRenewal_AndTheLapsedPeriodIsNoLongerOpen()
+    {
+        (int, long?, string?)[] rows = [(3, 100000000, "2025-03-03"), (4, null, null)];
+        JsonObject Build(IpLastingReinstatement? reinstatement) => Fixtures.Build("patent-family.json", "pat-ep-up", renewals: rows, reinstatement: reinstatement);
+
+        var never = Build(null)["renewal"]!.AsObject();
+        never.ContainsKey("reinstatement").Should().BeFalse("the fact is left out, never null");
+        never["openPeriodNumber"]!.GetValue<int>().Should().Be(4);
+
+        var renewal = Build(ReinstatedAt(4))["renewal"]!.AsObject();
+        renewal["reinstatement"]!.ToJsonString().Should().Be(
+            $$"""{"recordId":"{{ReinstatementRecord:D}}","reinstatedOn":"2026-12-01","lapsedPeriod":4,"lapsedPeriodOpen":true,"hasDesignItemRows":false,"skippedThroughPeriod":4}""");
+        renewal["openPeriodNumber"].Should().BeNull();
+        (renewal["lastRecordedPeriod"]!.GetValue<int>(), renewal["lastPaidPeriod"]!.GetValue<int>()).Should().Be((3, 3), "neither changes");
+
+        var none = Build(ReinstatedAt(null))["renewal"]!.AsObject();
+        none["openPeriodNumber"]!.GetValue<int>().Should().Be(4, "no lapsed period was found, so nothing is skipped");
+        none["reinstatement"]!.AsObject().Should().ContainKey("lapsedPeriod").WhoseValue.Should().BeNull();
+        none["reinstatement"]!.AsObject().Should().ContainKey("skippedThroughPeriod").WhoseValue.Should().BeNull();
+
+        var again = Build(ReinstatedAt(null, limit: 4))["renewal"]!.AsObject();
+        again["openPeriodNumber"].Should().BeNull("an earlier reinstatement skipped the period, and it stays skipped");
+        again["reinstatement"]!["lapsedPeriod"].Should().BeNull("the latest record's own value");
+        again["reinstatement"]!["skippedThroughPeriod"]!.GetValue<int>().Should().Be(4);
+    }
+
+    [Fact]
+    public void AReinstatement_OfARightWithNoRow_IsStillAFact()
+    {
+        var doc = Fixtures.Build("patent-family.json", "pat-ep-up", reinstatement: ReinstatedAt(null));
+
+        doc["renewal"]!["reinstatement"]!["recordId"]!.GetValue<string>().Should().Be(ReinstatementRecord.ToString("D"));
+        doc["renewal"]!["lastRecordedPeriod"].Should().BeNull();
+        doc.ContainsKey("unavailableFacts").Should().BeFalse();
+    }
+
+    [Fact]
+    public void AReinstatementThatIsNotTrusted_IsNamedUnavailable_AndTheRestOfTheRenewalStays()
+    {
+        var doc = Fixtures.Build("patent-family.json", "pat-ep-up", renewals: [(4, null, null)],
+            reinstatement: new IpLastingReinstatement.NotTrusted(IpReinstatementRecord.ChangedCode));
+
+        doc["unavailableFacts"]!.AsArray().Select(f => f!.GetValue<string>()).Should().Equal(IpFactReadModel.ReinstatementPath);
+        doc["renewal"]!.AsObject().ContainsKey("reinstatement").Should().BeFalse();
+        doc["renewal"]!["openPeriodNumber"]!.GetValue<int>().Should().Be(4);
     }
 
     [Fact]
@@ -597,7 +653,7 @@ public class IpFactReadModelTests
 
         var read = IpFactDocument.Read(JsonSerializer.SerializeToElement(doc));
 
-        read.ContractVersion.Should().Be("1.8.0");
+        read.ContractVersion.Should().Be("1.9.0");
         string Text(string name) => read.Facts.TryGet(name, out var v) ? v.Text ?? "<null>" : "<missing>";
         Text("asset.renewalInstruction.code").Should().Be("PAY_AUTO");
         Text("asset.renewalInstruction.belowFromPeriod.code").Should().Be("DO_NOT_RENEW");
@@ -1033,7 +1089,8 @@ public class IpFactReadModelTests
             (bool IsRight, long Role, string Org, string From, string? To)[]? extraOwners = null,
             (int Period, long? Outcome, int? Covered)[]? coveredRenewals = null,
             (int Period, long? Outcome, int? Covered)[]? parentCoveredRenewals = null, IEnumerable<IpFactRenewal>? extraRenewals = null,
-            long? rightScope = null, long? familyScope = null, int? parentInstructionFrom = null, int? familyInstructionFrom = null)
+            long? rightScope = null, long? familyScope = null, int? parentInstructionFrom = null, int? familyInstructionFrom = null,
+            IpLastingReinstatement? reinstatement = null)
         {
             using var json = JsonDocument.Parse(File.ReadAllText(System.IO.Path.Combine(FindFixtureDirectory(), file)));
             var root = json.RootElement;
@@ -1073,6 +1130,10 @@ public class IpFactReadModelTests
                 .Concat(extraRenewals ?? [])
                 .ToList();
 
+            var reinstatements = new Dictionary<Guid, IpLastingReinstatement> { [subjectId] = reinstatement ?? new IpLastingReinstatement.None() };
+            if (parentKey is not null)
+                reinstatements[Stable(parentKey)] = new IpLastingReinstatement.None();
+
             var world = new IpFactWorld
             {
                 Subject = subject,
@@ -1089,8 +1150,9 @@ public class IpFactReadModelTests
                 Links = links.Where(l => l.FromRightId == subjectId || l.ToRightId == subjectId || (parentKey is not null && l.FromRightId == Stable(parentKey))).ToList(),
                 Classes = ClassesOf(root, key),
                 DesignItems = DesignItemsOf(root, key),
-                RenewalHistories = new[] { subjectId }.Concat(parentKey is null ? [] : [Stable(parentKey)])
-                    .ToDictionary(r => r, r => IpRenewalSamples.Judge(renewalRows, r, AppIdentity)),
+                RenewalHistories = reinstatements
+                    .ToDictionary(r => r.Key, r => IpRenewalSamples.Judge(renewalRows, r.Key, AppIdentity, r.Value.SkippedThroughPeriod)),
+                Reinstatements = reinstatements,
                 FamilyOwnership = owners.Where(o => o.RightId is null).ToList(),
                 RightOwnership = owners.Where(o => o.RightId == subjectId).ToList(),
                 LinksPending = linksPending,

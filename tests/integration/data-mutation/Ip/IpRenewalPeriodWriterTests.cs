@@ -89,7 +89,7 @@ public sealed partial class IpRenewalPeriodWriterTests
             });
     }
 
-    private IpRenewalPeriodWriter Writer() => new(_entities.Object, _resolver, _lease, Decisions(), _log);
+    private IpRenewalPeriodWriter Writer() => new(_entities.Object, _resolver, _lease, Decisions(), IpReinstatementSamples.Reader(_entities.Object), _log);
 
     private IpRenewalDecisionWriter Decisions() => new(
         _entities.Object, _lease, new NoEngineRenewalTaskConfirmation(), _ => Task.FromResult(RecordWriter), _standing.WriteAsync,
@@ -597,6 +597,10 @@ public sealed partial class IpRenewalPeriodWriterTests
 
     private EntityCollection Query(QueryExpression q)
     {
+        // Task 064 slice R1b: the right's reinstatement records.
+        if (IpReinstatementSamples.IsSearch(q))
+            return new EntityCollection(_records.Values.Where(r => InMemoryEntityWorld.Matches(r, q.Criteria)).Select(Copy).ToList());
+
         // Task 064: the re-send's record search is the one query with several conditions.
         if (q.EntityName == IpRenewalDecisionWriter.RecordTable && q.Criteria.Conditions.Count > 1)
             return _recordSearchFault is { } fault ? throw fault : IpRenewalDecisionWriterTests.Matching(_records.Values.Select(Copy), q);

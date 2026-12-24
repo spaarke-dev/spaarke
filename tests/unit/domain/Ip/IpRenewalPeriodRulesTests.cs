@@ -392,6 +392,88 @@ public class IpRenewalPeriodRulesPass1Tests
             .Invoking(h => IpRenewalHistory.LastRecordedPeriod(h, null)).Invoke().Should().BeNull("not counted as recorded");
     }
 
+    /// <summary>Period 5 lapsed and its row is still open. The next period can be written once the right was reinstated; no new row is made for a period
+    /// that lapsed, and a row above it still stands in the way.</summary>
+    [Theory]
+    [InlineData(6, 5, null, IpRenewalPeriodRules.PeriodNotOpenCode)]
+    [InlineData(6, 5, 5, IpRenewalPeriodRules.WrittenCode)]
+    [InlineData(6, 5, 4, IpRenewalPeriodRules.PeriodNotOpenCode)]
+    [InlineData(5, 3, 5, IpRenewalPeriodRules.PeriodNotOpenCode)]
+    [InlineData(4, 3, 5, IpRenewalPeriodRules.PeriodNotOpenCode)]
+    [InlineData(7, 6, 5, IpRenewalPeriodRules.PeriodNotOpenCode)]
+    public void AfterAReinstatement_TheOpenRowOfTheLapsedPeriod_DoesNotStandInTheWayOfTheNext(int period, int openRow, int? lapsedPeriod, string code) =>
+        IpRenewalSamples.Decide(IpRenewalSamples.Period(period), Me, null, [IpRenewalSamples.RowFor(IpRenewalSamples.Period(openRow))], lapsedPeriod)
+            .Code.Should().Be(code);
+
+    /// <summary>An abandoned period that a reinstatement left behind (its last covered period is at or below the skip limit) does not refuse a later
+    /// one; above the limit, and without a reinstatement, it does. Abandoned by either signal.</summary>
+    [Theory]
+    [InlineData(true, 5, IpRenewalPeriodRules.WrittenCode)]
+    [InlineData(false, 5, IpRenewalPeriodRules.WrittenCode)]
+    [InlineData(true, 4, IpRenewalPeriodRules.AfterAbandonCode)]
+    [InlineData(false, 4, IpRenewalPeriodRules.AfterAbandonCode)]
+    [InlineData(true, null, IpRenewalPeriodRules.AfterAbandonCode)]
+    [InlineData(false, null, IpRenewalPeriodRules.AfterAbandonCode)]
+    public void AfterAReinstatement_AnAbandonedSkippedPeriod_DoesNotRefuseALaterOne(bool byOutcome, int? lapsedPeriod, string code)
+    {
+        var row = IpRenewalSamples.RowFor(IpRenewalSamples.Period(5));
+        row = byOutcome ? row with { Outcome = IpFactCodes.OutcomeAbandoned } : row with { Decision = IpRenewalDecisionRules.DecisionAbandon };
+
+        IpRenewalSamples.Decide(IpRenewalSamples.Period(6), Me, null, [row], lapsedPeriod).Code.Should().Be(code);
+    }
+
+    /// <summary>A block is left behind by its LAST covered period, and one abandoned period above the limit still refuses.</summary>
+    [Fact]
+    public void AfterAReinstatement_AnAbandonedRowThatEndsAboveTheLimit_StillRefuses()
+    {
+        var block = IpRenewalSamples.RowFor(IpRenewalSamples.Period(4, through: 6)) with { Outcome = IpFactCodes.OutcomeAbandoned };
+        IpRenewalSamples.Decide(IpRenewalSamples.Period(7), Me, null, [block], 5).Code.Should().Be(IpRenewalPeriodRules.AfterAbandonCode);
+        IpRenewalSamples.Decide(IpRenewalSamples.Period(7), Me, null, [block], 6).Code.Should().Be(IpRenewalPeriodRules.WrittenCode);
+
+        var skipped = IpRenewalSamples.RowFor(IpRenewalSamples.Period(4)) with { Outcome = IpFactCodes.OutcomeAbandoned };
+        var above = IpRenewalSamples.RowFor(IpRenewalSamples.Period(6)) with { Outcome = IpFactCodes.OutcomeAbandoned };
+        IpRenewalSamples.Decide(IpRenewalSamples.Period(7), Me, null, [skipped, above], 5).Code.Should().Be(IpRenewalPeriodRules.AfterAbandonCode);
+    }
+
+    /// <summary>A skipped row with an open outcome is treated like a row that is not open: a re-send with the same values writes nothing, other
+    /// values are refused; a row above the limit is updated.</summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData(100000005L)] // On hold.
+    public void AfterAReinstatement_ASkippedOpenRowAtTheId_IsNeverUpdated(long? outcome)
+    {
+        var p = IpRenewalSamples.Period(5);
+        var row = IpRenewalSamples.RowFor(p) with { Outcome = outcome };
+        var changed = IpRenewalSamples.Period(5, due: new LocalDate(2026, 7, 1));
+
+        IpRenewalSamples.Decide(p, Me, row, [], 5).Should().Be(new IpRenewalDecision(
+            IpRenewalDecisionKind.AlreadyWritten, IpRenewalPeriodRules.AlreadyWrittenCode, ClosedReplanned: true, SkippedOpen: true));
+        IpRenewalSamples.Decide(IpRenewalSamples.Period(5, zone: "Europe/London"), Me, row, [], 5).Kind
+            .Should().Be(IpRenewalDecisionKind.AlreadyWritten, "no office zone is written to it");
+        IpRenewalSamples.Decide(changed, Me, row, [], 5).Should().Be(
+            new IpRenewalDecision(IpRenewalDecisionKind.Refuse, IpRenewalPeriodRules.PeriodNotOpenCode));
+
+        IpRenewalSamples.Decide(changed, Me, row, [], 4).Kind.Should().Be(IpRenewalDecisionKind.Update);
+        IpRenewalSamples.Decide(p, Me, row, [], 4).Should().Be(
+            new IpRenewalDecision(IpRenewalDecisionKind.AlreadyWritten, IpRenewalPeriodRules.AlreadyWrittenCode));
+    }
+
+    [Fact]
+    public void ARowIsSkipped_ByItsLastCoveredPeriod_AndNeverWhenItNamesADesignItem()
+    {
+        var p = IpRenewalSamples.Period(4, through: 6);
+        var block = IpRenewalSamples.RowFor(p);
+
+        IpRenewalHistory.IsSkipped(block, 6).Should().BeTrue();
+        IpRenewalHistory.IsSkipped(block, 5).Should().BeFalse("it ends above the limit");
+        IpRenewalHistory.IsSkipped(block, null).Should().BeFalse("without a reinstatement nothing is skipped");
+        IpRenewalHistory.IsSkipped(block with { DesignItemId = Guid.NewGuid() }, 6).Should().BeFalse("a design item's row");
+
+        var later = new DateOnly(2031, 1, 1);
+        IpRenewalPeriodRules.RightDateToRestore(p, block, later, 6).Should().BeFalse("a skipped row is not the current period");
+        IpRenewalPeriodRules.RightDateToRestore(p, block, later, 5).Should().BeTrue();
+    }
+
     [Fact]
     public void TheRestoreWarning_FiresWhenOnlyModifiedOnBehalfOfIsSet()
     {
@@ -409,13 +491,13 @@ public class IpRenewalPeriodRulesPass1Tests
         var p = IpRenewalSamples.Period(4);
         var open = IpRenewalSamples.RowFor(p);
 
-        IpRenewalPeriodRules.RightDateToRestore(p, open, new DateOnly(2031, 1, 1)).Should().BeTrue();
-        IpRenewalPeriodRules.RightDateToRestore(p, open, null).Should().BeTrue();
-        IpRenewalPeriodRules.RightDateToRestore(p, open, p.NextRenewalDate).Should().BeFalse("nothing differs");
-        IpRenewalPeriodRules.RightDateToRestore(p, open with { Outcome = IpFactCodes.OutcomePaid }, new DateOnly(2031, 1, 1))
+        IpRenewalPeriodRules.RightDateToRestore(p, open, new DateOnly(2031, 1, 1), null).Should().BeTrue();
+        IpRenewalPeriodRules.RightDateToRestore(p, open, null, null).Should().BeTrue();
+        IpRenewalPeriodRules.RightDateToRestore(p, open, p.NextRenewalDate, null).Should().BeFalse("nothing differs");
+        IpRenewalPeriodRules.RightDateToRestore(p, open with { Outcome = IpFactCodes.OutcomePaid }, new DateOnly(2031, 1, 1), null)
             .Should().BeFalse("a recorded period's re-send never moves the right back to its older date");
-        IpRenewalPeriodRules.RightDateToRestore(p, null, new DateOnly(2031, 1, 1)).Should().BeFalse();
-        IpRenewalPeriodRules.RightDateToRestore(IpRenewalSamples.Period(4, paidOtherChannel: true), open, new DateOnly(2031, 1, 1))
+        IpRenewalPeriodRules.RightDateToRestore(p, null, new DateOnly(2031, 1, 1), null).Should().BeFalse();
+        IpRenewalPeriodRules.RightDateToRestore(IpRenewalSamples.Period(4, paidOtherChannel: true), open, new DateOnly(2031, 1, 1), null)
             .Should().BeFalse("a period paid by another channel never writes the right's date");
     }
 
@@ -464,15 +546,16 @@ internal static class IpRenewalSamples
 
     /// <summary>The history of <paramref name="right"/> as W3 judges it: every other creator but <see cref="OtherApplication"/> is a person,
     /// and <see cref="MissingUser"/> is not found.</summary>
-    internal static IpRenewalJudgedHistory<T> Judge<T>(IReadOnlyList<T> rows, Guid right, Guid me)
+    internal static IpRenewalJudgedHistory<T> Judge<T>(IReadOnlyList<T> rows, Guid right, Guid me, int? lapsedPeriod = null)
         where T : IIpRenewalHistoryRow =>
         IpRenewalHistory.Judge(rows, right, me, rows.SelectMany(r => new[] { r.CreatedBy, r.CreatedOnBehalfBy }).OfType<Guid>().Distinct()
             .ToDictionary(u => u, u => u == OtherApplication ? IpRenewalCreatorKind.Application
-                : u == MissingUser ? IpRenewalCreatorKind.NotKnown : IpRenewalCreatorKind.Person));
+                : u == MissingUser ? IpRenewalCreatorKind.NotKnown : IpRenewalCreatorKind.Person), lapsedPeriod);
 
     /// <summary>W3's decision over stored rows: the row at the period's id (if any) and the right's others, judged together.</summary>
-    internal static IpRenewalDecision Decide(IpRenewalPeriod period, Guid me, IpRenewalRow? atId, IReadOnlyList<IpRenewalRow> others) =>
-        IpRenewalPeriodRules.Decide(period, me, atId, Judge(others.Where(r => r.Id != atId?.Id).Concat(atId is null ? [] : [atId]).ToList(), period.RightId, me));
+    internal static IpRenewalDecision Decide(
+        IpRenewalPeriod period, Guid me, IpRenewalRow? atId, IReadOnlyList<IpRenewalRow> others, int? lapsedPeriod = null) =>
+        IpRenewalPeriodRules.Decide(period, me, atId, Judge(others.Where(r => r.Id != atId?.Id).Concat(atId is null ? [] : [atId]).ToList(), period.RightId, me, lapsedPeriod));
 
     /// <summary>A period as the engine raises it: by default year 4 of an annuity, basis grant date 2022-06-01, due 2026-06-01.</summary>
     internal static IpRenewalPeriod Period(

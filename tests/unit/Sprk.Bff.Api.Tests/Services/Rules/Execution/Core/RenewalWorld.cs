@@ -181,7 +181,7 @@ internal sealed class RenewalWorld : IEngineEventCreator
         Entities.Object, new RecordOwnershipResolverDouble(), Lease,
         new IpRenewalDecisionWriter(Entities.Object, Lease, new NoEngineRenewalTaskConfirmation(), _ => Task.FromResult(RecordWriter),
             _standing.WriteAsync, TimeProvider.System, NullLogger<IpRenewalDecisionWriter>.Instance),
-        NullLogger<IpRenewalPeriodWriter>.Instance);
+        Shared.Ip.IpReinstatementSamples.NoneReader(), NullLogger<IpRenewalPeriodWriter>.Instance);
 
     // ── Plans ──
 

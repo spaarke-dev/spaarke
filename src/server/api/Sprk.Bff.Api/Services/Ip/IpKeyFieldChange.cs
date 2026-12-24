@@ -954,6 +954,10 @@ internal static class IpKeyFieldChange
                 user, me.SystemUserId, Access.SecureDesignationRemoval.EntitySetFor(record.EntityLogicalName), record.RecordId, token),
             (entitySet, recordId, token) => CallerWriteAuthorization.RightsOnAsync(user, me.SystemUserId, entitySet, recordId, token));
         state.SecureExitCaller = secureExitCaller;
+
+        // The last point where a caller who has gone stops the move. From here it does not carry the request's token: once the family is written, the
+        // owner is settled and the steps after the move run, whether the caller is still there or not.
+        ct.ThrowIfCancellationRequested();
         try
         {
             var resolution = await move.Ownership.ReparentAsync(
@@ -994,7 +998,7 @@ internal static class IpKeyFieldChange
                         throw new OwnedChildWrite.CallerWriteFailedException(written);
                     }
                 },
-                ct).ConfigureAwait(false);
+                CancellationToken.None).ConfigureAwait(false);
             state.Resolution = resolution;
 
             return resolution is { IsForbidden: true } or { IsRefused: true }

@@ -22,7 +22,7 @@ internal static class IpFactHarness
         var access = probe(scenario);
         var runs = new IpWizardRunWriter(scenario.World.Entities.Object, new RecordOwnershipResolverDouble(), TimeProvider.System,
             NullLogger<IpWizardRunWriter>.Instance);
-        return (new IpFactSource(scenario.World.Entities.Object, access, runs, log ?? NullLogger<IpFactSource>.Instance), access);
+        return (new IpFactSource(scenario.World.Entities.Object, access, runs, IpReinstatementSamples.Reader(scenario.World.Entities.Object), log ?? NullLogger<IpFactSource>.Instance), access);
     }
 
     internal static ClaimsPrincipal UserPrincipal(Guid? oid = null) =>

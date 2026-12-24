@@ -56,12 +56,14 @@ internal enum IpRenewalDecisionKind
 /// <summary>The decision, its code, and for <see cref="IpRenewalDecisionKind.Update"/> whether someone other than the application had
 /// touched the row since W3 wrote it and an engine value differs (the update then restores the engine's values,
 /// <see cref="IpRenewalPeriodRules.EngineValueRestoredCode"/>). Filling in a zone the row had none of, or no confirmed one, restores nothing.</summary>
-/// <remarks><c>ClosedReplanned</c>: an <see cref="IpRenewalDecisionKind.AlreadyWritten"/> for a period whose row is not payable or
-/// cancelled (not recorded, contract 1.3.0 §3.4 step 5): the engine re-planned a dead period, which W3 never reopens (Warning
-/// <see cref="IpRenewalPeriodRules.ClosedPeriodReplannedCode"/>). <c>ZoneOnly</c>: an <see cref="IpRenewalDecisionKind.Update"/> of a row that
-/// differs in its office zone alone; the row's update then holds that column only.</remarks>
+/// <remarks><c>ClosedReplanned</c>: an <see cref="IpRenewalDecisionKind.AlreadyWritten"/> for a period whose row is not open and not recorded (not
+/// payable or cancelled, contract 1.3.0 §3.4 step 5; or left behind by a reinstatement): the engine re-planned a dead period, which W3 never reopens
+/// (Warning <see cref="IpRenewalPeriodRules.ClosedPeriodReplannedCode"/>). <c>ZoneOnly</c>: an <see cref="IpRenewalDecisionKind.Update"/> of a row
+/// that differs in its office zone alone; the row's update then holds that column only. <c>SkippedOpen</c>: an
+/// <see cref="IpRenewalDecisionKind.AlreadyWritten"/> for a row that still has an open outcome and that a reinstatement left behind
+/// (<see cref="IpRenewalHistory.IsSkipped"/>): the period lapsed, and no standing instruction is applied to it.</remarks>
 internal sealed record IpRenewalDecision(
-    IpRenewalDecisionKind Kind, string Code, bool Restored = false, bool ClosedReplanned = false, bool ZoneOnly = false);
+    IpRenewalDecisionKind Kind, string Code, bool Restored = false, bool ClosedReplanned = false, bool ZoneOnly = false, bool SkippedOpen = false);
 
 /// <summary>
 /// spaarke-ip-module-r1 task 063 (slice 063a): the pure rules of W3, the one-open-period invariant and the row identity. No I/O.
@@ -75,7 +77,8 @@ internal sealed record IpRenewalDecision(
 /// (<see cref="IpRenewalRowId.RowIdOf"/>). A row a person created is ignored by the invariant; one at the period's id is refused
 /// (<see cref="IdForeignCode"/>), never adopted.</item>
 /// <item>The open row at the period's id whose dates or other engine values differ from the engine's is overwritten (Updated), never a reason to
-/// refuse. Only a recorded row at the id is left as it is (history is not rewritten).</item>
+/// refuse. A row at the id that is not open (recorded, not payable, cancelled, or left behind by a reinstatement,
+/// <see cref="IpRenewalHistory.IsSkipped"/>) is left as it is (history is not rewritten).</item>
 /// </list>
 /// <para><b>Known limit.</b> A recorded row's span is its stored <c>sprk_periodscovered</c>: no other evidence of a block payment exists. A
 /// native edit of that column on a recorded row moves <c>lastRecordedPeriod</c> (task-063-notes.md, 063a known limits).</para>
@@ -98,6 +101,13 @@ internal static class IpRenewalPeriodRules
     /// <summary>Final: the right's renewal history cannot be read, because a row of it is not one the judge can place
     /// (<see cref="IpRenewalHistory"/>). Nothing is written, the right's next renewal date included. W5's code for its own row too.</summary>
     internal const string HistoryUnreadableCode = "ip_renewal.history_unreadable";
+
+    /// <summary>Final: the right's latest reinstatement record is not one to be used (<see cref="IpLastingReinstatement.NotTrusted"/>), so it cannot be
+    /// told which periods lapsed. Nothing is written, on every path. The reason is logged.</summary>
+    internal const string ReinstatementNotTrustedCode = "ip_renewal.reinstatement_not_trusted";
+
+    /// <summary>Retryable: the right's reinstatement records could not be read or checked now. Nothing was written.</summary>
+    internal const string ReinstatementUnavailableCode = "ip_renewal.reinstatement_unavailable";
 
     /// <summary>The intent names a design item; until rules task 405 resolves its key to an id, W3 takes none.</summary>
     internal const string DesignItemUnsupportedCode = "ip_renewal.design_item_unsupported";
@@ -149,7 +159,8 @@ internal static class IpRenewalPeriodRules
     /// <summary>Final (task 064a, owner 2026-12-19): a period after a period whose CURRENT decision is an Abandon (ABANDON or DO_NOT_RENEW) is
     /// never written. The engine plans nothing after it; this is the backstop. Task 064g (D-21a): judged on the prior period's current decision,
     /// not on any past Abandon: a reversed Abandon (now Pay or Hold) no longer blocks the next period. A row with no decision falls back to its
-    /// outcome Abandoned (fail closed).</summary>
+    /// outcome Abandoned (fail closed). An abandoned period that a reinstatement left behind (<see cref="IpRenewalHistory.IsSkipped"/>) blocks
+    /// nothing.</summary>
     internal const string AfterAbandonCode = "ip_renewal.after_abandon";
 
     /// <summary>Warning on an Update: the row had been touched by someone other than the application, and W3 restored the engine's values.</summary>
@@ -158,7 +169,8 @@ internal static class IpRenewalPeriodRules
     /// <summary>
     /// Warning on an AlreadyWritten: the engine re-planned a period whose row at the id is not payable or cancelled. Contract 1.3.0 counts only
     /// paid, paid by another channel and abandoned as recorded (§3.4 step 5; §2.4 raises nothing for not payable or cancelled), so the dead row
-    /// is not history and W3 does not reopen it: without this Warning the engine would get AlreadyWritten for it forever, silently.
+    /// is not history and W3 does not reopen it: without this Warning the engine would get AlreadyWritten for it forever, silently. The same for a row
+    /// with an open outcome that a reinstatement left behind.
     /// </summary>
     internal const string ClosedPeriodReplannedCode = "ip_renewal.closed_period_replanned";
 
@@ -289,7 +301,8 @@ internal static class IpRenewalPeriodRules
                 return new IpRenewalDecision(IpRenewalDecisionKind.Refuse, IdForeignCode);
 
             var matches = EngineValuesMatch(atId, period);
-            if (IpFactCodes.IsOpenOutcome(atId.Outcome))
+            var skipped = IpRenewalHistory.IsSkipped(atId, history.SkippedThroughPeriod);
+            if (IpFactCodes.IsOpenOutcome(atId.Outcome) && !skipped)
             {
                 return matches && string.Equals(OfficeZoneAfter(atId, period), atId.OfficeZoneId, StringComparison.Ordinal)
                     ? new IpRenewalDecision(IpRenewalDecisionKind.AlreadyWritten, AlreadyWrittenCode)
@@ -297,12 +310,12 @@ internal static class IpRenewalPeriodRules
                         Restored: TouchedByOthers(atId, me) && (!matches || IpOfficeLocalDate.HasConfirmedZone(atId.OfficeZoneId)), ZoneOnly: matches);
             }
 
-            // Not open (recorded, not payable, cancelled): history stays. The same values are a re-send; other values are refused. A not
-            // payable or cancelled row is not recorded (contract 1.3.0), so a re-send of it is the engine re-planning a dead period: said.
+            // Not open (recorded, not payable, cancelled, or left behind by a reinstatement): history stays. The same values are a re-send; other
+            // values are refused. A row that is not recorded (contract 1.3.0) makes a re-send of it the engine re-planning a dead period: said.
             if (matches)
             {
                 return new IpRenewalDecision(IpRenewalDecisionKind.AlreadyWritten, AlreadyWrittenCode,
-                    ClosedReplanned: !IpFactCodes.IsRecordedOutcome(atId.Outcome));
+                    ClosedReplanned: !IpFactCodes.IsRecordedOutcome(atId.Outcome), SkippedOpen: skipped && IpFactCodes.IsOpenOutcome(atId.Outcome));
             }
 
             return new IpRenewalDecision(IpRenewalDecisionKind.Refuse,
@@ -315,10 +328,14 @@ internal static class IpRenewalPeriodRules
             return new IpRenewalDecision(IpRenewalDecisionKind.Refuse, PeriodRecordedCode);
 
         // Task 064a (owner 2026-12-19, rules-engine reply (c)): nothing follows an abandoned period. Judged on the rows that count and (task
-        // 064g, D-21a) on each one's CURRENT decision.
-        if (series.Any(t => t.Period < period.PeriodNumber && IsCurrentlyAbandoned(t.Row)))
+        // 064g, D-21a) on each one's CURRENT decision. A period a reinstatement left behind is closed history and blocks nothing.
+        if (series.Any(t => t.Period < period.PeriodNumber && IsCurrentlyAbandoned(t.Row)
+                            && !IpRenewalHistory.IsSkipped(t.Row, history.SkippedThroughPeriod)))
             return new IpRenewalDecision(IpRenewalDecisionKind.Refuse, AfterAbandonCode);
-        if (series.Any(t => IpFactCodes.IsOpenOutcome(t.Row.Outcome)))
+
+        // One open period. The period a reinstatement counts as lapsed is not open (IpRenewalHistory.OpenPeriod), but no new row is made at or below
+        // it: that row would not count as open either.
+        if (IpRenewalHistory.OpenPeriod(history, period.DesignItemId) is not null || period.PeriodNumber <= history.SkippedThroughPeriod)
             return new IpRenewalDecision(IpRenewalDecisionKind.Refuse, PeriodNotOpenCode);
 
         return new IpRenewalDecision(IpRenewalDecisionKind.Create, WrittenCode);
@@ -337,11 +354,13 @@ internal static class IpRenewalPeriodRules
     /// Whether an AlreadyWritten re-send must re-assert the right's <c>sprk_nextrenewaldate</c> (uac-r2 pass 1 F3): only for the OPEN row at
     /// the id (the current period; a recorded row's re-send must not move the right back to an older date), only when the engine gives a date
     /// and the period is not paid by another channel (its date is past; task 064's completion raise moves the series on), and only when the
-    /// stored date differs.
+    /// stored date differs. A row a reinstatement left behind (<see cref="IpRenewalHistory.IsSkipped"/> with <paramref name="skippedThroughPeriod"/>)
+    /// is not the current period, whatever its outcome: never.
     /// </summary>
-    internal static bool RightDateToRestore(IpRenewalPeriod period, IpRenewalRow? atId, DateOnly? storedNextRenewalDate) =>
-        atId is not null && IpFactCodes.IsOpenOutcome(atId.Outcome) && !period.PaidOtherChannel
-        && period.NextRenewalDate is { } next && storedNextRenewalDate != next;
+    internal static bool RightDateToRestore(
+        IpRenewalPeriod period, IpRenewalRow? atId, DateOnly? storedNextRenewalDate, int? skippedThroughPeriod) =>
+        atId is not null && IpFactCodes.IsOpenOutcome(atId.Outcome) && !IpRenewalHistory.IsSkipped(atId, skippedThroughPeriod)
+        && !period.PaidOtherChannel && period.NextRenewalDate is { } next && storedNextRenewalDate != next;
 
     /// <summary>The readable title W3 gives a new row (<c>sprk_name</c>): "Year 4", "Term 2", "Maintenance 3", "Period 5".</summary>
     internal static string NameOf(IpRenewalPeriod period)

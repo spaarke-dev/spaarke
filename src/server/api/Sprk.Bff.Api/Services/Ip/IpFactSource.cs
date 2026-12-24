@@ -10,6 +10,7 @@ using Sprk.Bff.Api.Infrastructure.Authentication;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Rules.Facts;
+using Sprk.Bff.Api.Services.Signals;
 
 namespace Sprk.Bff.Api.Services.Ip;
 
@@ -48,6 +49,10 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <para><b>Links pending.</b> The right's <c>sprk_filingbatchid</c> is the wizard run id; a run row that has not Completed means the run's
 /// links are not all written, and the document says so (<see cref="IpFactReadModel"/>). No run row (a right made outside a wizard, or an
 /// engine run id this table does not hold) and a Completed run are not pending.</para>
+/// <para><b>Reinstatement.</b> The lasting reinstatement of the right and of its parent (<see cref="IpReinstatementReader"/>, the reader W3 uses) is read with
+/// their renewal rows and decides which rows no longer count as open. One that cannot be read or checked now fails the whole read, as the renewal rows and
+/// their creators do: it is thrown, so the engine's job retries, and it is never an answer about the right. A batch
+/// looks each identity the check needs up once.</para>
 /// <para><b>Logs</b> carry ids, counts and codes only (NFR-04, ADR-015); never a number, a title or a name.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> (1) Existing: <see cref="Sprk.Bff.Api.Services.Rules.Evaluation.UnavailableIpFactSource"/> is the engine's placeholder for
 /// this very port (replaced by DI order, not edited); <see cref="CallerRecordAccessProbe"/> (the access question), <see cref="IpWizardRunWriter"/>
@@ -82,13 +87,17 @@ internal sealed class IpFactSource : IIpFactSource
     private readonly IGenericEntityService _entities;
     private readonly CallerRecordAccessProbe _probe;
     private readonly IpWizardRunWriter _runs;
+    private readonly IpReinstatementReader _reinstatements;
     private readonly ILogger<IpFactSource> _logger;
 
-    public IpFactSource(IGenericEntityService entities, CallerRecordAccessProbe probe, IpWizardRunWriter runs, ILogger<IpFactSource> logger)
+    public IpFactSource(
+        IGenericEntityService entities, CallerRecordAccessProbe probe, IpWizardRunWriter runs, IpReinstatementReader reinstatements,
+        ILogger<IpFactSource> logger)
     {
         _entities = entities ?? throw new ArgumentNullException(nameof(entities));
         _probe = probe ?? throw new ArgumentNullException(nameof(probe));
         _runs = runs ?? throw new ArgumentNullException(nameof(runs));
+        _reinstatements = reinstatements ?? throw new ArgumentNullException(nameof(reinstatements));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -101,7 +110,7 @@ internal sealed class IpFactSource : IIpFactSource
 
         // Only the background run reads walled rights; every other kind (a future one included) takes the user path, fail closed.
         if (caller.Kind == FactCallerKind.BackgroundSystem)
-            return await ReadCoreAsync(rightId, asOf, userSystemUserId: null, cancellationToken).ConfigureAwait(false);
+            return await ReadCoreAsync(rightId, asOf, userSystemUserId: null, _reinstatements.NewIdentities(), cancellationToken).ConfigureAwait(false);
 
         // A user is checked BEFORE anything of the right is read. No person, or no answer, is no access.
         try
@@ -112,7 +121,7 @@ internal sealed class IpFactSource : IIpFactSource
                 return IpFactReadResult.Forbidden;
             }
 
-            return await ReadCoreAsync(rightId, asOf, person, cancellationToken).ConfigureAwait(false);
+            return await ReadCoreAsync(rightId, asOf, person, _reinstatements.NewIdentities(), cancellationToken).ConfigureAwait(false);
         }
         catch (IpFactAccessUnansweredException)
         {
@@ -140,12 +149,13 @@ internal sealed class IpFactSource : IIpFactSource
                 return [];
         }
 
+        var identities = _reinstatements.NewIdentities();
         var documents = new List<IpFactBatchItem>();
         foreach (var id in rightIds.Where(i => i != Guid.Empty).Distinct())
         {
             if (person is { } p && !await MayReadAsync(p, RightEntitySet, id, cancellationToken).ConfigureAwait(false))
                 continue;
-            var result = await ReadCoreAsync(id, asOf, person, cancellationToken).ConfigureAwait(false);
+            var result = await ReadCoreAsync(id, asOf, person, identities, cancellationToken).ConfigureAwait(false);
             if (result.Status == IpFactReadStatus.Found)
                 documents.Add(new IpFactBatchItem(id, result.Document!.Value));
         }
@@ -176,7 +186,7 @@ internal sealed class IpFactSource : IIpFactSource
         {
             if (await ResolveSystemUserAsync(httpContext.User, ct).ConfigureAwait(false) is not { } person)
                 return IpFactReadResult.Forbidden;
-            return await ReadCoreAsync(rightId, asOf, person, ct).ConfigureAwait(false);
+            return await ReadCoreAsync(rightId, asOf, person, _reinstatements.NewIdentities(), ct).ConfigureAwait(false);
         }
         catch (IpFactAccessUnansweredException)
         {
@@ -222,7 +232,8 @@ internal sealed class IpFactSource : IIpFactSource
 
     // ── The read ────────────────────────────────────────────────────────────────────────────────
 
-    private async Task<IpFactReadResult> ReadCoreAsync(Guid rightId, Instant asOf, Guid? userSystemUserId, CancellationToken ct)
+    private async Task<IpFactReadResult> ReadCoreAsync(
+        Guid rightId, Instant asOf, Guid? userSystemUserId, ApplicationRecordIdentities identities, CancellationToken ct)
     {
         var subjectRow = (await ByIdsAsync(RightTable, RightIdColumn, RightColumns, [rightId], ct).ConfigureAwait(false)).FirstOrDefault();
         if (subjectRow is null)
@@ -379,7 +390,14 @@ internal sealed class IpFactSource : IIpFactSource
             })
             .ToList();
         var creators = await IpRenewalHistorySource.CreatorKindsAsync(_entities, renewals, applicationIdentity, _logger, ct).ConfigureAwait(false);
-        var histories = renewalOwners.ToDictionary(r => r, r => IpRenewalHistory.Judge(renewals, r, applicationIdentity, creators));
+        // The lasting reinstatement decides which rows no longer count as open. Not read now fails the read, as above.
+        var reinstatements = await _reinstatements.ReadAsync(renewalOwners, identities, ct).ConfigureAwait(false);
+        foreach (var (owner, reinstatement) in reinstatements)
+            IpReinstatementReader.LogNotUsed(_logger, owner, reinstatement);
+        if (reinstatements.Values.Any(r => r is IpLastingReinstatement.Unavailable))
+            throw new InvalidOperationException("A right's reinstatement could not be read; the renewal history cannot be judged.");
+        var histories = renewalOwners.ToDictionary(
+            r => r, r => IpRenewalHistory.Judge(renewals, r, applicationIdentity, creators, reinstatements[r].SkippedThroughPeriod));
         foreach (var (owner, history) in histories)
         {
             if (history is IpRenewalJudgedHistory<IpFactRenewal>.Unreadable unreadable)
@@ -423,6 +441,7 @@ internal sealed class IpFactSource : IIpFactSource
             Classes = classes,
             DesignItems = designItems,
             RenewalHistories = histories,
+            Reinstatements = reinstatements,
             FamilyOwnership = familyOwners,
             RightOwnership = rightOwners,
             LinksPending = linksPending,

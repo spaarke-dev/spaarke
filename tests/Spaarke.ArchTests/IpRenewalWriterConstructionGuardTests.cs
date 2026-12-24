@@ -20,6 +20,9 @@ public class IpRenewalWriterConstructionGuardTests
     internal const string W3 = "Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriodWriter";
     internal const string W5 = "Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalDecisionWriter";
 
+    /// <summary>Task 064 slice R1b: the reader of a right's reinstatement takes the record writer's identity too, so it is constructed in one place as well.</summary>
+    internal const string ReinstatementReader = "Sprk.Bff.Api.Services.Ip.IpReinstatementReader";
+
     internal static readonly MemberSig AddIpModule =
         Sig("Sprk.Bff.Api.Infrastructure.DI.IpModule", "AddIpModule", "Microsoft.Extensions.DependencyInjection.IServiceCollection");
 
@@ -47,6 +50,7 @@ public class IpRenewalWriterConstructionGuardTests
     [Theory(DisplayName = "IP renewal W3/W5 (uac-r2 review 1, K): each writer is constructed only by its DI factory in IpModule.AddIpModule")]
     [InlineData(W3)]
     [InlineData(W5)]
+    [InlineData(ReinstatementReader)]
     public void EachWriterIsConstructedOnlyByItsFactory(string writer)
     {
         using var module = Bff();
@@ -68,6 +72,7 @@ public class IpRenewalWriterConstructionGuardTests
     [InlineData(W5, nameof(IpRenewalWriterConstructionFixtures.ForgedW5))]
     [InlineData(W5, nameof(IpRenewalWriterConstructionFixtures.ForgedW5Lambda))]
     [InlineData(W3, nameof(IpRenewalWriterConstructionFixtures.SecondW3))]
+    [InlineData(ReinstatementReader, nameof(IpRenewalWriterConstructionFixtures.ForgedReinstatementReader))]
     public void FiresOnASecondConstructionSite(string writer, string fixture)
     {
         using var module = Controls();
@@ -84,11 +89,11 @@ public class IpRenewalWriterConstructionGuardTests
         var references = References(module).Where(r => r.Outer == Fixtures).ToList();
         var allowed = references.First(r => r.TargetType == W3 && r.TargetName == ".ctor").Source;
         var allowedSig = Sig(Fixtures, nameof(IpRenewalWriterConstructionFixtures.SecondW3),
-            "Spaarke.Dataverse.IGenericEntityService", "Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver", "Spaarke.Scheduling.IScheduledJobLease", W5);
+            "Spaarke.Dataverse.IGenericEntityService", "Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver", "Spaarke.Scheduling.IScheduledJobLease", W5, ReinstatementReader);
 
         Assert.Equal(allowedSig.ToString(), allowed);
         Assert.Empty(ConstructionProblems(references, W3, allowedSig, requireAllowed: true));
-        foreach (var writer in new[] { W3, W5 })
+        foreach (var writer in new[] { W3, W5, ReinstatementReader })
         {
             Assert.DoesNotContain(ConstructionProblems(references, writer, AddIpModule, requireAllowed: false),
                 p => p.StartsWith($"{Fixtures}::{nameof(IpRenewalWriterConstructionFixtures.NameOnly)}(", StringComparison.Ordinal));
@@ -111,8 +116,13 @@ internal static class IpRenewalWriterConstructionFixtures
 
     internal static IpRenewalPeriodWriter SecondW3(
         Spaarke.Dataverse.IGenericEntityService entities, Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver ownership,
-        Spaarke.Scheduling.IScheduledJobLease lease, IpRenewalDecisionWriter decisions) =>
-        new(entities, ownership, lease, decisions, Microsoft.Extensions.Logging.Abstractions.NullLogger<IpRenewalPeriodWriter>.Instance);
+        Spaarke.Scheduling.IScheduledJobLease lease, IpRenewalDecisionWriter decisions,
+        Sprk.Bff.Api.Services.Ip.IpReinstatementReader reinstatements) =>
+        new(entities, ownership, lease, decisions, reinstatements, Microsoft.Extensions.Logging.Abstractions.NullLogger<IpRenewalPeriodWriter>.Instance);
 
-    internal static string NameOnly() => typeof(IpRenewalPeriodWriter).FullName + nameof(IpRenewalDecisionWriter);
+    internal static Sprk.Bff.Api.Services.Ip.IpReinstatementReader ForgedReinstatementReader(Spaarke.Dataverse.IGenericEntityService entities) =>
+        new(entities, _ => Task.FromResult(Forged), new HashSet<Guid>(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<Sprk.Bff.Api.Services.Ip.IpReinstatementReader>.Instance);
+
+    internal static string NameOnly() => typeof(IpRenewalPeriodWriter).FullName + nameof(IpRenewalDecisionWriter) + nameof(Sprk.Bff.Api.Services.Ip.IpReinstatementReader);
 }

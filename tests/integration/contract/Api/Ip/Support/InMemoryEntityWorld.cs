@@ -8,7 +8,7 @@ namespace Sprk.Bff.Api.Tests.Shared.Ip;
 /// <summary>
 /// spaarke-ip-module-r1 task 061: the application's Dataverse client (<see cref="IGenericEntityService"/>, the module boundary ADR-038 allows
 /// to mock) over in-memory tables, for the IP fact read. It answers <see cref="QueryExpression"/> reads the way Dataverse does for the shapes the
-/// fact source sends: <c>Equal</c> and <c>In</c> conditions, nested <c>And</c>/<c>Or</c> filters, <c>TopCount</c>, and ONLY the columns the
+/// fact source sends: <c>Equal</c>, <c>In</c> and <c>Null</c> conditions, nested <c>And</c>/<c>Or</c> filters, <c>TopCount</c>, and ONLY the columns the
 /// query's column set names (so a column the code reads but never selected comes back null in the test, as it does in Dataverse).
 /// </summary>
 public sealed class InMemoryEntityWorld
@@ -128,6 +128,7 @@ public sealed class InMemoryEntityWorld
         {
             ConditionOperator.Equal => stored is not null && Equals(stored, Comparable(condition.Values[0])),
             ConditionOperator.In => stored is not null && condition.Values.Select(Comparable).Any(v => Equals(stored, v)),
+            ConditionOperator.Null => stored is null,
             _ => throw new NotSupportedException($"The in-memory world does not answer {condition.Operator}."),
         };
     }

@@ -30,6 +30,47 @@ internal enum ApplicationDecisionRecordAnswer
 }
 
 /// <summary>
+/// The identities <see cref="ApplicationDecisionRecord"/> compares with: the Ontology writer's, and the BFF's application users'. Each is looked up when a
+/// record needs it, and once: an answer is kept, a failed look-up included, so one instance serves the records of one read or batch and is then dropped.
+/// </summary>
+/// <param name="entities">Looks the BFF's application users up, as the application.</param>
+/// <param name="ontologyWriter">The Ontology writer's <c>systemuserid</c> (<see cref="DecisionRecordWriter.WriterUserIdAsync"/>).</param>
+/// <param name="bffApplicationIds">The BFF's application ids from the server's configuration
+/// (<see cref="RecordContainerResolver.BffApplicationIdsFrom"/>). Empty: no BFF identity is known.</param>
+internal sealed class ApplicationRecordIdentities(
+    IGenericEntityService entities, Func<CancellationToken, Task<Guid>> ontologyWriter, IReadOnlySet<Guid> bffApplicationIds)
+{
+    private readonly IGenericEntityService _entities = entities ?? throw new ArgumentNullException(nameof(entities));
+    private readonly Func<CancellationToken, Task<Guid>> _ontologyWriter = ontologyWriter ?? throw new ArgumentNullException(nameof(ontologyWriter));
+    private readonly Dictionary<Guid, (bool Looked, Guid? User)> _applicationUsers = [];
+    private bool _writerAsked;
+    private Guid? _writer;
+
+    /// <summary>The BFF's application ids.</summary>
+    internal IReadOnlySet<Guid> BffApplicationIds { get; } = bffApplicationIds ?? throw new ArgumentNullException(nameof(bffApplicationIds));
+
+    /// <summary>The Ontology writer, or null when it could not be looked up. Throws only for the caller's own cancellation.</summary>
+    internal async Task<Guid?> OntologyWriterAsync(CancellationToken ct)
+    {
+        if (!_writerAsked)
+        {
+            _writer = await ApplicationDecisionRecord.KnownAsync(_ontologyWriter, ct).ConfigureAwait(false);
+            _writerAsked = true;
+        }
+
+        return _writer;
+    }
+
+    /// <summary>The one user of a BFF application id (<see cref="ApplicationDecisionRecord.ApplicationUserAsync"/>).</summary>
+    internal async Task<(bool Looked, Guid? User)> ApplicationUserAsync(Guid applicationId, CancellationToken ct)
+    {
+        if (!_applicationUsers.TryGetValue(applicationId, out var user))
+            _applicationUsers[applicationId] = user = await ApplicationDecisionRecord.ApplicationUserAsync(applicationId, _entities, ct).ConfigureAwait(false);
+        return user;
+    }
+}
+
+/// <summary>
 /// spaarke-ip-module-r1 task 064 slice R1a (uac-r2 ruling, 2026-12-23): THE check that a Decision Record (<c>sprk_decisionrecord</c>) was written by
 /// the application and changed by nobody else, for every reader that acts on such a record. It decides three things: who created it, that it was
 /// created on behalf of nobody, and who changed it last. The reader adds only its own action code, subject and id.
@@ -80,14 +121,18 @@ internal static class ApplicationDecisionRecord
     /// (<see cref="RecordContainerResolver.BffApplicationIdsFrom"/>). Empty: no BFF identity is known.</param>
     /// <param name="acceptedCreator">For a reader whose records another identity than the Ontology writer creates: that identity's <c>systemuserid</c>.
     /// It is accepted as the creator only.</param>
-    internal static async Task<ApplicationDecisionRecordAnswer> CheckAsync(
+    internal static Task<ApplicationDecisionRecordAnswer> CheckAsync(
         Entity record, IGenericEntityService entities, Func<CancellationToken, Task<Guid>> ontologyWriter, IReadOnlySet<Guid> bffApplicationIds,
-        CancellationToken ct, Func<CancellationToken, Task<Guid>>? acceptedCreator = null)
+        CancellationToken ct, Func<CancellationToken, Task<Guid>>? acceptedCreator = null) =>
+        CheckAsync(record, new ApplicationRecordIdentities(entities, ontologyWriter, bffApplicationIds), ct, acceptedCreator);
+
+    /// <summary>The same check for one of several records of a batch: <paramref name="identities"/> looks each identity up once for all of them.</summary>
+    /// <param name="acceptedCreator">As above.</param>
+    internal static async Task<ApplicationDecisionRecordAnswer> CheckAsync(
+        Entity record, ApplicationRecordIdentities identities, CancellationToken ct, Func<CancellationToken, Task<Guid>>? acceptedCreator = null)
     {
         ArgumentNullException.ThrowIfNull(record);
-        ArgumentNullException.ThrowIfNull(entities);
-        ArgumentNullException.ThrowIfNull(ontologyWriter);
-        ArgumentNullException.ThrowIfNull(bffApplicationIds);
+        ArgumentNullException.ThrowIfNull(identities);
 
         // What the row itself decides, whoever the identities are.
         if (record.GetAttributeValue<EntityReference>(WriterCreatedRecord.CreatedOnBehalfByColumn) is not null)
@@ -97,7 +142,7 @@ internal static class ApplicationDecisionRecord
         if (record.GetAttributeValue<EntityReference>(ModifiedOnBehalfByColumn) is not null || UserIn(record, ModifiedByColumn) is not { } changer)
             return ApplicationDecisionRecordAnswer.ChangedByAnother;
 
-        if (await KnownAsync(ontologyWriter, ct).ConfigureAwait(false) is not { } writer)
+        if (await identities.OntologyWriterAsync(ct).ConfigureAwait(false) is not { } writer)
             return ApplicationDecisionRecordAnswer.Unavailable;
         var expected = writer;
         if (acceptedCreator is not null)
@@ -111,18 +156,18 @@ internal static class ApplicationDecisionRecord
             return ApplicationDecisionRecordAnswer.OtherCreator;
         return changer == writer
             ? ApplicationDecisionRecordAnswer.Trusted
-            : await ChangedByTheBffAsync(changer, entities, bffApplicationIds, ct).ConfigureAwait(false);
+            : await ChangedByTheBffAsync(changer, identities, ct).ConfigureAwait(false);
     }
 
     /// <summary>The answer for a last change that is not the Ontology writer's.</summary>
     private static async Task<ApplicationDecisionRecordAnswer> ChangedByTheBffAsync(
-        Guid changer, IGenericEntityService entities, IReadOnlySet<Guid> bffApplicationIds, CancellationToken ct)
+        Guid changer, ApplicationRecordIdentities identities, CancellationToken ct)
     {
         var known = 0;
         var failed = false;
-        foreach (var applicationId in bffApplicationIds)
+        foreach (var applicationId in identities.BffApplicationIds)
         {
-            var (looked, user) = await ApplicationUserAsync(applicationId, entities, ct).ConfigureAwait(false);
+            var (looked, user) = await identities.ApplicationUserAsync(applicationId, ct).ConfigureAwait(false);
             if (user == changer)
                 return ApplicationDecisionRecordAnswer.Trusted;
             failed |= !looked;
@@ -136,7 +181,7 @@ internal static class ApplicationDecisionRecord
 
     /// <summary>The one user of <paramref name="applicationId"/>. Looked false: the look-up failed or was not clear. Looked true with no user: the
     /// environment has none.</summary>
-    private static async Task<(bool Looked, Guid? User)> ApplicationUserAsync(Guid applicationId, IGenericEntityService entities, CancellationToken ct)
+    internal static async Task<(bool Looked, Guid? User)> ApplicationUserAsync(Guid applicationId, IGenericEntityService entities, CancellationToken ct)
     {
         try
         {
@@ -156,7 +201,7 @@ internal static class ApplicationDecisionRecord
     }
 
     /// <summary>The identity, or null when it could not be looked up.</summary>
-    private static async Task<Guid?> KnownAsync(Func<CancellationToken, Task<Guid>> identity, CancellationToken ct)
+    internal static async Task<Guid?> KnownAsync(Func<CancellationToken, Task<Guid>> identity, CancellationToken ct)
     {
         try
         {

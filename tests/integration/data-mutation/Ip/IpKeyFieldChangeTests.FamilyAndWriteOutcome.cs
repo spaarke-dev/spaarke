@@ -180,10 +180,50 @@ public partial class IpKeyFieldChangeTests
         _caller.Patches.Should().BeEmpty();
     }
 
+    [Fact]
+    public async Task ApplyAsync_ACallerWhoDisconnectsDuringTheMovesWrite_StillGetsTheOwnerSettled_AndTheStepsAfterIt()
+    {
+        using var request = new CancellationTokenSource();
+        _caller.OnPatch = request.Cancel; // the write lands
+        var (move, _) = FamilyMove(RecordOwnerResolution.Owned(OtherFamilyTeam));
+
+        (await ChangeWith(new { sprk_familyid = OtherFamily.ToString("D") }, move, request.Token)).Should().BeOfType<NoContent>();
+
+        request.IsCancellationRequested.Should().BeTrue();
+        _caller.Patches.Should().ContainSingle();
+        _ownersSettled.Should().Be(1);
+        EventRestamps().Should().Equal([OtherFamily]);
+        AfterRefileIds().Should().Contain(RightId);
+    }
+
+    /// <summary>The control: the caller is gone at the last question before the move, which still answers.</summary>
+    [Fact]
+    public async Task ApplyAsync_ACallerWhoDisconnectsBeforeTheMove_IsRethrown_AndNothingIsWritten()
+    {
+        using var request = new CancellationTokenSource();
+        var (move, reparents) = FamilyMove(RecordOwnerResolution.Owned(OtherFamilyTeam));
+        _caller.OnGet = path =>
+        {
+            if (path.Contains("RetrievePrincipalAccess", StringComparison.Ordinal) && path.Contains(OtherFamily.ToString("D"), StringComparison.OrdinalIgnoreCase))
+                request.Cancel();
+            return null;
+        };
+
+        var act = () => ChangeWith(new { sprk_familyid = OtherFamily.ToString("D") }, move, request.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        request.IsCancellationRequested.Should().BeTrue();
+        _caller.Patches.Should().BeEmpty();
+        reparents.Should().BeEmpty();
+        EventRestamps().Should().BeEmpty();
+    }
+
+    /// <summary>The plain write carries the caller's token, so their cancellation is theirs. A family move's does not: a cancelled call there is a write
+    /// whose outcome is not known.</summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task ApplyAsync_AWriteTheCallerCancelled_IsRethrown(bool familyMove)
+    public async Task ApplyAsync_AWriteTheCallerCancelled_IsRethrown_AndOnAFamilyMoveIsNotConfirmed(bool familyMove)
     {
         using var request = new CancellationTokenSource();
         _caller.OnPatch = () =>
@@ -196,7 +236,10 @@ public partial class IpKeyFieldChangeTests
 
         var act = () => ChangeWith(body, move, request.Token);
 
-        await act.Should().ThrowAsync<OperationCanceledException>();
+        if (familyMove)
+            Problem(await act(), StatusCodes.Status503ServiceUnavailable, DataverseUserClientErrorCodes.ServiceError).ProblemDetails.Detail.Should().Be(OutcomeUnknown);
+        else
+            await act.Should().ThrowAsync<OperationCanceledException>();
     }
 
     [Theory]

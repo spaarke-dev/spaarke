@@ -108,7 +108,8 @@ public class IpFactSourceLinksPendingTests
 
         var runs = new IpWizardRunWriter(scenario.World.Entities.Object, new RecordOwnershipResolverDouble(), TimeProvider.System,
             NullLogger<IpWizardRunWriter>.Instance);
-        var source = new IpFactSource(scenario.World.Entities.Object, new CallerRecordAccessProbeDouble(), runs, NullLogger<IpFactSource>.Instance);
+        var source = new IpFactSource(scenario.World.Entities.Object, new CallerRecordAccessProbeDouble(), runs,
+            IpReinstatementSamples.Reader(scenario.World.Entities.Object), NullLogger<IpFactSource>.Instance);
 
         var result = await source.ReadAsync(rightId, Now, FactCaller.ForBackgroundRun());
 

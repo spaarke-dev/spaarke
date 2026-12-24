@@ -100,8 +100,12 @@ internal abstract class IpRenewalJudgedHistory<T>
     {
         private readonly IReadOnlyList<(int Period, T Row)> _rows;
 
-        internal Readable(IReadOnlyList<(int Period, T Row)> rows, IReadOnlyList<IpRenewalPersonRow> personRowsWithApplication)
-            : base(personRowsWithApplication) => _rows = rows;
+        internal Readable(IReadOnlyList<(int Period, T Row)> rows, IReadOnlyList<IpRenewalPersonRow> personRowsWithApplication, int? skippedThroughPeriod)
+            : base(personRowsWithApplication) => (_rows, SkippedThroughPeriod) = (rows, skippedThroughPeriod);
+
+        /// <summary>The skip limit of the right's reinstatements; null when there is none
+        /// (<see cref="IpRenewalHistory.Judge{T}"/>).</summary>
+        internal int? SkippedThroughPeriod { get; }
 
         /// <summary>The rows of one series, each at its period: <paramref name="designItemId"/>'s, or (null) the right's as a whole.</summary>
         internal IReadOnlyList<(int Period, T Row)> Series(Guid? designItemId) => _rows.Where(r => r.Row.DesignItemId == designItemId).ToList();
@@ -134,6 +138,11 @@ internal abstract class IpRenewalJudgedHistory<T>
 /// <para><b>Its period</b> is the stored number, which the computed id proves.</para>
 /// <para><b>Stored values that still feed the facts (accepted known limit, #4395).</b> On a row that counts: <c>sprk_outcome</c> (empty or a
 /// known value), <c>sprk_paidon</c> and <c>sprk_periodscovered</c> (a recorded row's span: no other evidence of a block payment exists).</para>
+/// <para><b>After a reinstatement.</b> A right that lapsed and was reinstated can keep a row of a period that lapsed. A row without a design item
+/// whose last covered period is at or below <c>Judge</c>'s <c>skippedThroughPeriod</c> (from <see cref="IpReinstatementReader"/>) is closed history
+/// (<see cref="IsSkipped"/>, the one place that says so): it is not open (<see cref="OpenPeriod{T}"/>), and W3 neither updates it nor refuses a later
+/// period because it is abandoned (<see cref="IpRenewalPeriodRules.Decide"/>). The row stays in the history, and the last recorded and the last paid
+/// period are what they were.</para>
 /// <para><b>Failed reads.</b> An unknown application identity, a creator whose kind is not given, and a row with no creator throw: the caller
 /// retries. None of them is an answer about the history. A creator that a completed read did not find is an answer: its row is unreadable. So is an
 /// on-behalf-of user of a person's row that is not found or cannot be read: the row is ignored whoever that user is.</para>
@@ -147,8 +156,10 @@ internal static class IpRenewalHistory
     /// </summary>
     /// <param name="me">The application's own <c>systemuserid</c>.</param>
     /// <param name="creators">The kind of every creator that is not <paramref name="me"/> (<see cref="IpRenewalHistorySource.CreatorKindsAsync{T}"/>).</param>
+    /// <param name="skippedThroughPeriod">The skip limit of the right's reinstatements (<see cref="IpLastingReinstatement.SkippedThroughPeriod"/>); null when
+    /// there is none. Every caller states it. Only the reinstatement route passes a plain null (<c>IpRenewalHistoryJudgeCallerGuardTests</c>).</param>
     internal static IpRenewalJudgedHistory<T> Judge<T>(
-        IEnumerable<T> rows, Guid rightId, Guid me, IReadOnlyDictionary<Guid, IpRenewalCreatorKind> creators)
+        IEnumerable<T> rows, Guid rightId, Guid me, IReadOnlyDictionary<Guid, IpRenewalCreatorKind> creators, int? skippedThroughPeriod)
         where T : IIpRenewalHistoryRow
     {
         ArgumentNullException.ThrowIfNull(rows);
@@ -176,7 +187,7 @@ internal static class IpRenewalHistory
 
         return unreadable.Count > 0
             ? new IpRenewalJudgedHistory<T>.Unreadable(unreadable, withApplication)
-            : new IpRenewalJudgedHistory<T>.Readable(counted, withApplication);
+            : new IpRenewalJudgedHistory<T>.Readable(counted, withApplication, skippedThroughPeriod);
     }
 
     /// <summary>The kind of one row, whatever right it is asked about.</summary>
@@ -261,11 +272,22 @@ internal static class IpRenewalHistory
             .FirstOrDefault();
     }
 
-    /// <summary>The lowest open period of a series (no outcome, or on hold), or null.</summary>
+    /// <summary>Whether a right's reinstatements leave <paramref name="row"/> behind as closed history: a row of the right as a whole (no design item)
+    /// whose last covered period is at or below the skip limit. False without a limit.</summary>
+    internal static bool IsSkipped(IIpRenewalHistoryRow row, int? skippedThroughPeriod)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        return row.DesignItemId is null && row.PeriodNumber is { } period
+               && IpFactCodes.LastPeriodCovered(period, row.PeriodsCovered) <= skippedThroughPeriod;
+    }
+
+    /// <summary>The lowest open period of a series (no outcome, or on hold), or null. A skipped row (<see cref="IsSkipped"/>) is not open.</summary>
     internal static int? OpenPeriod<T>(IpRenewalJudgedHistory<T>.Readable history, Guid? designItemId)
         where T : IIpRenewalHistoryRow
     {
         ArgumentNullException.ThrowIfNull(history);
-        return history.Series(designItemId).Where(t => IpFactCodes.IsOpenOutcome(t.Row.Outcome)).Select(t => (int?)t.Period).Min();
+        return history.Series(designItemId)
+            .Where(t => IpFactCodes.IsOpenOutcome(t.Row.Outcome) && !IsSkipped(t.Row, history.SkippedThroughPeriod))
+            .Select(t => (int?)t.Period).Min();
     }
 }

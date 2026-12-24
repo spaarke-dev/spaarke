@@ -323,7 +323,7 @@ public class IpFactSourceAccessTests
         var access = probe(scenario);
         var runs = new IpWizardRunWriter(scenario.World.Entities.Object, new RecordOwnershipResolverDouble(), TimeProvider.System,
             NullLogger<IpWizardRunWriter>.Instance);
-        return (new IpFactSource(scenario.World.Entities.Object, access, runs, NullLogger<IpFactSource>.Instance), access);
+        return (new IpFactSource(scenario.World.Entities.Object, access, runs, IpReinstatementSamples.Reader(scenario.World.Entities.Object), NullLogger<IpFactSource>.Instance), access);
     }
 
     private static ClaimsPrincipal UserPrincipal(Guid? oid = null) =>
