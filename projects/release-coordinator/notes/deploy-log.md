@@ -8,7 +8,7 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Checks before:** master CI green on this commit, 0 failed in every test job; `ConversationWorkspace` tests 65 passed, 0 failed; code-reuse (#4118), field-mapping and intake agreed; both live files saved first.
 - **Console:** live 18:23:45Z (run 51642753803), 6,697,030 bytes, sha256 `a013ef27…8d024e`, identical to the run's build. **Conversation page:** live 18:55:16Z, 1,560,280 bytes, sha256 `2ee45987…1faa84e`, identical to a clean worktree build; served file identical too.
 - **Browser, direct URL, no cached account:** the new sign-in screen appeared, after more than a minute. The sign-in window then failed with AADSTS50011: the direct URL uses the BFF's app registration, which does not list the two redirect pages. Inside the app the pages use another registration, which lists both. Older versions have the same fault, so no rollback. code-reuse files the slow prompt and the mismatch.
-- **Not checked yet:** both pages inside the app in a signed-in browser (no new prompt, content loads), and the owner's incognito check (code-reuse sent the steps). A new prompt or a blank page inside the app with a cached account means roll back and tell code-reuse.
+- **Browser, inside the Matter Management app, signed-in user (~19:02Z):** PASS for both. No sign-in prompt, `@spaarke/auth` 2.1.0 in the Console's log, Console connected with the Worklist loaded; the conversation page showed its thread list with unread marks and a thread's messages. The conversation page signed in silently without a cached account. Not timed: the marks appearing one by one (field-mapping checks). **Still open:** the owner's incognito check (code-reuse sent the steps).
 - **Not deployed:** the conversation panel PCF (field-mapping sends 1.18.20) and `sprk_/scripts/bff_auth.js` (code-reuse: leave it).
 - **Rollback target:** `sprk_spaarkeai-20261224T060512Z.html` and `sprk_communicationconversationpage-20261224T001742Z.html`.
 
@@ -18,7 +18,7 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Checks before:** PR checks 33 passed, 12 skipped, 0 failed; a fresh build in a clean worktree equals the committed bundles; dev served the previously committed bundles exactly; messaging agreed, for dev only.
 - **Import (scoped publish):** 15:47:46Z and 15:48:36Z. Both solutions at the new version, import jobs 100, no failure in the job data.
 - **Read-back:** live bundles identical to the build: `7b925673…` (15:48:25Z) and `8cab47b1…` (15:49:04Z).
-- **Not checked yet:** a browser. Messaging asks for a Message form: the timeline loads, shows the new version, and threads can be switched mid-load.
+- **Browser (~19:05Z, a test message):** on the Message form the timeline loads its messages. The control's version number was not seen on screen (the live bundle is byte-identical). Not checked: switching threads mid-load (covered by #4385's automated tests), and CommunicationTimelineRegarding, which I found on no form.
 - **Rollback target:** solutions 1.0.13 and 1.0.11, packed from the commit before `45996df8f8`. Live files saved in `C:\code_files\spaarke-restore-points\dev\pcf\20261224T152138Z-timeline`.
 
 ## 2026-12-24 — `sprk_procedurespage` at master `6b3637be4d`: LIVE
