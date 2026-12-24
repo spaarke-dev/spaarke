@@ -349,6 +349,15 @@ export function groupPublishErrors(errors: readonly FieldError[]): RuleErrorGrou
   return [...groups.entries()].sort(([a], [b]) => (a === '' ? -1 : b === '' ? 1 : 0)).map(([, g]) => g);
 }
 
+/** The fields whose message a change of `key` ends: its own, and the firm's when the server's firm rule reads it (type, appliesTo). */
+export const fieldsAnsweredBy = (key: string): string[] => (key === 'type' || key === 'appliesTo' ? [key, 'firmId'] : [key]);
+
+/** Answers to the fields `edited` since the server's answer no longer stand: they are left out until the next answer. */
+export function standingErrors(errors: FieldError[], edited: readonly string[]): FieldError[] {
+  const changed = new Set(edited.map(f => f.toLowerCase()));
+  return errors.filter(e => !changed.has(e.field.toLowerCase()));
+}
+
 /** The inline message for one form field from a 400 (`errors[].field`, camelCase as the server names it). */
 export function fieldMessage(errors: readonly FieldError[], field: string): string | undefined {
   const hit = errors.filter(e => e.field.toLowerCase() === field.toLowerCase()).map(e => e.message);
