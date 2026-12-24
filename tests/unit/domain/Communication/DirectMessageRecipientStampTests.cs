@@ -96,6 +96,9 @@ public partial class DirectMessageRecipientStampTests
     /// <summary>When set, a thread the run creates is stored owned by the sender and shared with Read to the other party.</summary>
     private bool _createdThreadHoldsThePair;
     private readonly HashSet<Guid> _disabled = new();
+
+    /// <summary>The readers the join's grant decides for a message with no pair; <c>null</c>: it could not read them.</summary>
+    private IReadOnlyList<Guid>? _joinReaders = [Sender];
     private Entity _messageRow = MessageRow(sentBy: Sender);
 
     // The thread as `POST /threads/direct` creates it: owned by the caller, shared with Read to the other party.
@@ -133,6 +136,12 @@ public partial class DirectMessageRecipientStampTests
                 _messageUpdates.Add(fields);
                 return Task.CompletedTask;
             });
+
+        // The join's grant decides the message's readers, as the Direct thread access service does.
+        _directAccess
+            .Setup(a => a.GrantMessageAccessAsync(It.IsAny<Guid>(), It.IsAny<ThreadAssignment>(), It.IsAny<CancellationToken>()))
+            .Callback<Guid, ThreadAssignment, CancellationToken>((_, assignment, _) => assignment.JoinReaders?.Decide(_joinReaders))
+            .Returns(Task.CompletedTask);
 
         // systemuser reads: the chat-identity map (sprk_communicationuserid) and the enabled check (isdisabled).
         _entities

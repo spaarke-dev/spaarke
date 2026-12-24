@@ -54,8 +54,8 @@ namespace Sprk.Bff.Api.Services.Signals;
 /// (<see cref="DirectMessageParticipantShares.ParticipantsOf"/> over the communication row) that is ALSO a current Read sharee of the
 /// communication (its POA shares, read strictly: a share-read fault writes nothing), kept to internal users (<see cref="InternalUsersAsync"/>).
 /// While the message is unfiled and has no valid pair, its audience is the internal users who hold Read on the message, granted only: nothing
-/// is revoked (<see cref="ShareWithUnpairedReadersAsync"/>); a filing keeps no share for it. So the record is never more visible than its
-/// message.</item>
+/// is revoked (<see cref="ShareWithUnpairedReadersAsync"/>); a filing keeps no share for it. So nobody is granted the record who does not
+/// read its message at that moment; a share the record already holds stays when its holder no longer reads an unpaired message.</item>
 /// <item><b>While unfiled</b> (D-215 rule 3): the record is owned by the Direct team. The share pass handles a Direct-team-owned communication
 /// instead of skipping it as team-owned: a record the Direct team owns is granted the audience (and the owner read-back after the grants accepts
 /// exactly that team); a record owned by a user, or by an ordinary team, is re-owned to the Direct team first (rule 5's sequence). At write a

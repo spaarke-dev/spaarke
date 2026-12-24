@@ -44,9 +44,10 @@ namespace Sprk.Bff.Api.Services.Access;
 /// owner team — an owner only the BFF assigns, on a row whose owner team has no members, so no participant holds more than Read
 /// on it. (2) Fix round 1 R2: the participants are the message's own <c>sprk_sentby</c> and <c>sprk_directrecipient</c>, read
 /// by name in the same row read as the owner (<see cref="ParticipantsOf"/>): exactly two distinct, non-empty <c>systemuser</c>
-/// ids. A message with no such pair is read by the people it is shared with, fixed at its join: this class adds nobody to it and
-/// revokes nobody, and grants its content rows to those readers (<see cref="GrantContentToMessageReadersAsync"/>; a later stamp
-/// moves <c>modifiedon</c> and the share job lists the message again). There is no fallback to the thread's owner or shares. (3) The message's thread (its
+/// ids. A message with no such pair is read by the people it is shared with, fixed at its join: this class adds nobody to it,
+/// grants its content rows to those readers, and revokes only a share of a user flagged external that the predicate below does not
+/// allow (<see cref="GrantContentToMessageReadersAsync"/>; a later stamp moves <c>modifiedon</c> and the share job lists the message
+/// again). There is no fallback to the thread's owner or shares. (3) The message's thread (its
 /// <c>sprk_communicationthread</c> lookup), its <c>sprk_threadtype</c> (Direct) and <c>sprk_isdefaultthread</c> (not the per-user
 /// master thread) only NARROW: a message with no thread, a thread that is not Direct, or the master thread, grants nothing. A
 /// disabled participant is not granted (settled), and does not stop the other's grant.</para>
@@ -160,8 +161,9 @@ internal sealed class DirectMessageParticipantShares
         Unknown,
 
         /// <summary>Direct-owned, but it names no audience: no thread, a thread that is not Direct, the per-user master thread, or
-        /// (fix round 1 R2) no valid stamped pair. Nobody is granted or revoked on the message; with no pair its content rows are
-        /// granted to the message's readers (<see cref="GrantContentToMessageReadersAsync"/>), and only that may be incomplete.</summary>
+        /// (fix round 1 R2) no valid stamped pair. Nobody is granted on the message; with no pair its content rows are granted to
+        /// the message's readers and the hidden shares of users flagged external are revoked
+        /// (<see cref="GrantContentToMessageReadersAsync"/>), and only that may be incomplete.</summary>
         NoAudience,
 
         /// <summary>Direct-owned and reconciled (see <see cref="Outcome.Complete"/>).</summary>
@@ -175,7 +177,7 @@ internal sealed class DirectMessageParticipantShares
     /// <param name="Complete">Nothing was left undecided, unwritten or unconfirmed; <c>false</c> = retry the message.</param>
     /// <param name="Detail">Why, when not reconciled.</param>
     /// <param name="HiddenRevoked">uac-r2 task 197b: confirmed revokes of a flagged participant's share on a row the predicate
-    /// hides: (table, row, user). <c>null</c>: none.</param>
+    /// hides (with no pair: of any flagged user's): (table, row, user). <c>null</c>: none.</param>
     /// <param name="FilesRevoked">#4501: confirmed revokes of a non-participant's share on the message's files: (table, row, user).
     /// <c>null</c>: none.</param>
     internal sealed record Outcome(
@@ -351,11 +353,11 @@ internal sealed class DirectMessageParticipantShares
         var derived = ParticipantsOf(message);
         if (derived.Participants is not { } participants)
         {
-            // No pair: the message's readers are the people it is shared with, fixed at its join. Nobody is added to it or removed
-            // from it here; its content rows are granted to those readers. A later stamp (a repair, fm 054c's backfill) moves
-            // modifiedon and the share job lists the message again.
-            return await GrantContentToMessageReadersAsync(communicationId, owner, derived.NoPair ?? "it names no pair", ct)
-                .ConfigureAwait(false);
+            // No pair: the message's readers are the people it is shared with, fixed at its join. Nobody is added to it here, and
+            // only a share of a user flagged external that is hidden from them is revoked; its content rows are granted to those
+            // readers. A later stamp (a repair, fm 054c's backfill) moves modifiedon and the share job lists the message again.
+            return await GrantContentToMessageReadersAsync(
+                communicationId, owner, derived.NoPair ?? "it names no pair", ct, revokeHidden: true).ConfigureAwait(false);
         }
 
         // ── 6. Who may be granted: the Restricted bar; a disabled participant is not granted (and not retried) ──
@@ -447,20 +449,14 @@ internal sealed class DirectMessageParticipantShares
             // positive answer, round 70), and never an unflagged user's.
             if (rowAnswer == FlaggedAnswer.Hidden)
             {
-                var held = DirectUsers(access).Where(flagged.Contains).ToList();
-                if (held.Count > 0 && !await OwnerUnchangedAsync(communicationId, owner, "hidden revoke", ct).ConfigureAwait(false))
+                var (ownerKept, rowRevoked) = await RevokeHiddenAsync(table, id, access, flagged, communicationId, owner, hiddenRevoked, ct)
+                    .ConfigureAwait(false);
+                if (!ownerKept)
                 {
-                    return new Outcome(Status.Unknown, granted, revoked, false, "the message's owner changed before a hidden-row revoke",
-                        hiddenRevoked, filesRevoked);
+                    return new Outcome(Status.Unknown, granted, revoked, false, HiddenRevokeOwnerChanged, hiddenRevoked, filesRevoked);
                 }
 
-                foreach (var user in held)
-                {
-                    if (await RevokeAndConfirmAsync(table, entitySet, id, user, communicationId, ct).ConfigureAwait(false))
-                        hiddenRevoked.Add((table, id, user));
-                    else
-                        complete = false;
-                }
+                complete &= rowRevoked;
             }
 
             var isFile = files.Contains((table, id));
@@ -571,10 +567,13 @@ internal sealed class DirectMessageParticipantShares
     /// A Direct-team-owned message with no stamped pair: Read on each of its content rows the same team owns
     /// (<see cref="ContentRows"/>), to the users who hold a direct Read share on the MESSAGE and pass the bars every Direct grant
     /// applies: the Restricted bar and disabled users (<see cref="RestrictedFilingShareBar.EligibilityForGrantAsync"/>), and for a
-    /// user flagged external THE visibility predicate, per row, never on the no-root exemption (that is a pair's). Grant only: no
-    /// share on the message is added, and none anywhere is revoked, except the undo of a grant whose row turned out to have another
-    /// owner (<see cref="GrantContentRowAndConfirmAsync"/>). The send (at the join, after its content, and after its enrichment) and
-    /// the share job's Direct pass both call it. Never throws (cancellation aside); incomplete = the job retries the message.
+    /// user flagged external THE visibility predicate, per row, never on the no-root exemption (that is a pair's). No share on the
+    /// message is added. With <paramref name="revokeHidden"/> it also revokes, by the pair reconcile's own step
+    /// (<see cref="RevokeHiddenAsync"/>), each direct share a user flagged external holds on the message or one of those content rows
+    /// that the predicate hides, or leaves undecided only because there is no root; a deferred one is kept and retried, and an
+    /// unflagged user's share is never revoked. The send (at the join, after its content, and after its enrichment) grants only; the
+    /// reconcile (the re-file step and the share job's Direct pass) revokes too. Never throws (cancellation aside); incomplete = the
+    /// job retries the message.
     /// </summary>
     /// <remarks>Component Justification (CLAUDE.md §11): (1) Existing — <see cref="ReconcileAsync"/>, whose audience is the stamped
     /// pair and which revokes everyone else. (2) Extension — it is that reconcile's answer for a message with no pair, over the same
@@ -584,26 +583,24 @@ internal sealed class DirectMessageParticipantShares
     /// <param name="directTeam">The Direct team that owns it.</param>
     /// <param name="noPair">Why it names no pair (the outcome's detail).</param>
     /// <param name="ct">Cancellation.</param>
+    /// <param name="revokeHidden">Also revoke the shares of users flagged external that are hidden from them.</param>
     internal async Task<Outcome> GrantContentToMessageReadersAsync(
-        Guid communicationId, Guid directTeam, string noPair, CancellationToken ct)
+        Guid communicationId, Guid directTeam, string noPair, CancellationToken ct, bool revokeHidden = false)
     {
         if (_shares is null)
             return Outcome.Retry("no share seam is available");
 
         var (rows, _, complete) = await ReadContentRowsAsync(communicationId, directTeam, ct).ConfigureAwait(false);
+        var hiddenRevoked = new List<(string Table, Guid RowId, Guid UserId)>();
         Outcome Answer(IReadOnlyList<(string Table, Guid RowId, Guid UserId)> granted, bool settled) =>
-            new(Status.NoAudience, granted, [], settled, noPair);
-        if (rows.Count == 0)
+            new(Status.NoAudience, granted, [], settled, noPair, hiddenRevoked);
+        if (rows.Count == 0 && !revokeHidden)
             return Answer([], complete);
 
-        IReadOnlyList<Guid> readers;
+        IReadOnlyList<DataversePrincipalAccess> messageAccess;
         try
         {
-            readers = (await _shares.GetPrincipalAccessOrThrowAsync(CommunicationTable, communicationId, ct).ConfigureAwait(false))
-                .Where(s => s.Principal.Kind == DataversePrincipalKind.SystemUser && (s.AccessRightsMask & ReadMask) != 0)
-                .Select(s => s.Principal.Id)
-                .Distinct()
-                .ToList();
+            messageAccess = await _shares.GetPrincipalAccessOrThrowAsync(CommunicationTable, communicationId, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -612,56 +609,111 @@ internal sealed class DirectMessageParticipantShares
             return Answer([], false);
         }
 
-        if (readers.Count == 0)
+        var readers = messageAccess
+            .Where(s => s.Principal.Kind == DataversePrincipalKind.SystemUser && (s.AccessRightsMask & ReadMask) != 0)
+            .Select(s => s.Principal.Id)
+            .ToHashSet();
+
+        // For the revokes: everyone holding a direct share on the message or a content row, whether or not they read the message.
+        var asked = readers.ToHashSet();
+        if (revokeHidden)
+        {
+            asked.UnionWith(DirectUsers(messageAccess));
+            foreach (var (table, id) in rows)
+            {
+                if (await ReadRowSharesAsync(table, id, communicationId, ct).ConfigureAwait(false) is { } held)
+                    asked.UnionWith(DirectUsers(held));
+                else
+                    complete = false;
+            }
+        }
+
+        if (asked.Count == 0)
             return Answer([], complete); // the message is shared with nobody, so neither is its content
 
-        var eligibility = await _bar.EligibilityForGrantAsync(communicationId, readers, excludeDisabled: true, ct).ConfigureAwait(false);
+        var eligibility = await _bar.EligibilityForGrantAsync(communicationId, asked.ToList(), excludeDisabled: true, ct).ConfigureAwait(false);
         complete &= eligibility.Complete;
-        var flagged = eligibility.Eligible.Where(eligibility.FlaggedExternal.Contains).ToHashSet();
+        var grantable = eligibility.Eligible.Where(readers.Contains).ToList();
+        var flagged = (revokeHidden ? asked : grantable.AsEnumerable()).Where(eligibility.FlaggedExternal.Contains).ToHashSet();
         var answers = flagged.Count == 0
             ? null
-            : await DecideForDirectParticipantsAsync(_visibility, communicationId, rows, directPairRecognized: false, _logger, ct)
-                .ConfigureAwait(false);
+            : await DecideForDirectParticipantsAsync(
+                _visibility, communicationId, rows, directPairRecognized: false, _logger, ct, noRootHides: revokeHidden).ConfigureAwait(false);
+        FlaggedAnswer AnswerFor(string table, Guid id) =>
+            answers is not null && answers.TryGetValue((table, id), out var decided) ? decided : FlaggedAnswer.Defer;
 
         // The decisions above took reads of their own: a message re-owned meanwhile is its new owner's path to share.
         if (!await OwnerUnchangedAsync(communicationId, directTeam, "content grants", ct).ConfigureAwait(false))
             return Answer([], false);
 
         var granted = new List<(string Table, Guid RowId, Guid UserId)>();
+        if (revokeHidden && flagged.Count > 0)
+        {
+            var messageAnswer = AnswerFor(CommunicationTable, communicationId);
+            if (messageAnswer == FlaggedAnswer.Defer)
+                complete = false;
+            if (messageAnswer == FlaggedAnswer.Hidden
+                && !await RevokeRowAsync(CommunicationTable, communicationId, messageAccess).ConfigureAwait(false))
+            {
+                return new Outcome(Status.Unknown, granted, [], false, HiddenRevokeOwnerChanged, hiddenRevoked);
+            }
+        }
+
         foreach (var (table, id) in rows)
         {
-            var answer = answers is not null && answers.TryGetValue((table, id), out var decided) ? decided : FlaggedAnswer.Defer;
+            var answer = AnswerFor(table, id);
             if (flagged.Count > 0 && answer == FlaggedAnswer.Defer)
                 complete = false;
 
-            IReadOnlyList<DataversePrincipalAccess> access;
-            try
-            {
-                access = await _shares.GetPrincipalAccessOrThrowAsync(table, id, ct).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            if (await ReadRowSharesAsync(table, id, communicationId, ct).ConfigureAwait(false) is not { } access)
             {
                 complete = false;
-                _logger.LogWarning(ex, "{Prefix} {Table} {RowId} (of {Communication} {Id}): its shares could not be read; it is retried.",
-                    LogPrefix, table, id, CommunicationTable, communicationId);
                 continue;
             }
 
             var (rowGranted, rowComplete) = await GrantContentRowAndConfirmAsync(_dataverse, _shares, table, id, directTeam,
-                eligibility.Eligible.Where(u => !flagged.Contains(u) || answer == FlaggedAnswer.Grant).ToList(), access,
+                grantable.Where(u => !flagged.Contains(u) || answer == FlaggedAnswer.Grant).ToList(), access,
                 communicationId, _logger, ct).ConfigureAwait(false);
             granted.AddRange(rowGranted.Select(user => (table, id, user)));
             complete &= rowComplete;
+
+            if (revokeHidden && answer == FlaggedAnswer.Hidden && !await RevokeRowAsync(table, id, access).ConfigureAwait(false))
+                return new Outcome(Status.Unknown, granted, [], false, HiddenRevokeOwnerChanged, hiddenRevoked);
         }
 
-        if (granted.Count > 0 || !complete)
+        if (granted.Count > 0 || hiddenRevoked.Count > 0 || !complete)
         {
             _logger.LogInformation("{Prefix} {Table} {Id} names no pair ({Reason}): granted {Granted} share(s) on its content rows to its " +
-                "{Readers} reader(s); complete {Complete}.", LogPrefix, CommunicationTable, communicationId, noPair, granted.Count,
-                readers.Count, complete);
+                "{Readers} reader(s) and removed {HiddenRevoked} flagged user share(s) on hidden rows; complete {Complete}.", LogPrefix,
+                CommunicationTable, communicationId, noPair, granted.Count, readers.Count, hiddenRevoked.Count, complete);
         }
 
         return Answer(granted, complete);
+
+        // false: the message's owner changed, and nothing more is written.
+        async Task<bool> RevokeRowAsync(string table, Guid id, IReadOnlyList<DataversePrincipalAccess> access)
+        {
+            var (ownerKept, rowRevoked) = await RevokeHiddenAsync(table, id, access, flagged, communicationId, directTeam, hiddenRevoked, ct)
+                .ConfigureAwait(false);
+            complete &= rowRevoked;
+            return ownerKept;
+        }
+    }
+
+    /// <summary>One content row's shares; <c>null</c> (logged) when they could not be read.</summary>
+    private async Task<IReadOnlyList<DataversePrincipalAccess>?> ReadRowSharesAsync(
+        string table, Guid id, Guid communicationId, CancellationToken ct)
+    {
+        try
+        {
+            return await _shares!.GetPrincipalAccessOrThrowAsync(table, id, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "{Prefix} {Table} {RowId} (of {Communication} {Id}): its shares could not be read; it is retried.",
+                LogPrefix, table, id, CommunicationTable, communicationId);
+            return null;
+        }
     }
 
     /// <summary>#4501: a row that is one of the message's own files: an attachment row, or a document typed Message Attachment. A
@@ -895,10 +947,13 @@ internal sealed class DirectMessageParticipantShares
     /// message is allowed and its own answer allows it; deferred otherwise. No separate content-row exemption.</para>
     /// <para><b>Fail closed:</b> no seam, a throw, or a faulted decision defers every row a sound rule did not hide (a Hidden row
     /// stays Hidden even in a faulted decision; a Visible one in a faulted decision is not trusted). Cancellation propagates.</para>
+    /// <para><b><paramref name="noRootHides"/></b> (the reconcile of a message with no pair): exactly no root is Hidden, not
+    /// Undecided, on the message and on a content row whose message is not deferred. Such a message is filed under no record, so no
+    /// later read answers it.</para>
     /// </summary>
     internal static async Task<IReadOnlyDictionary<(string Table, Guid Id), FlaggedAnswer>> DecideForDirectParticipantsAsync(
         AppOnlyExternalVisibility? visibility, Guid communicationId, IReadOnlyCollection<(string Table, Guid Id)> rows,
-        bool directPairRecognized, ILogger logger, CancellationToken ct)
+        bool directPairRecognized, ILogger logger, CancellationToken ct, bool noRootHides = false)
     {
         ArgumentNullException.ThrowIfNull(rows);
         ArgumentNullException.ThrowIfNull(logger);
@@ -939,7 +994,9 @@ internal sealed class DirectMessageParticipantShares
             return decision.MayAnswerLater(row.Table, row.Id) ? FlaggedAnswer.Defer : FlaggedAnswer.Withhold;
         }
 
-        var messageAnswer = Own(message);
+        bool HiddenForNoRoot((string Table, Guid Id) row) => noRootHides && decision.UndecidedOnlyForNoRoot(row.Table, row.Id);
+
+        var messageAnswer = HiddenForNoRoot(message) ? FlaggedAnswer.Hidden : Own(message);
         foreach (var row in asked)
         {
             if (row == message)
@@ -948,7 +1005,7 @@ internal sealed class DirectMessageParticipantShares
                 continue;
             }
 
-            var own = Own(row);
+            var own = messageAnswer != FlaggedAnswer.Defer && HiddenForNoRoot(row) ? FlaggedAnswer.Hidden : Own(row);
             answers[row] = own == FlaggedAnswer.Hidden || messageAnswer == FlaggedAnswer.Hidden ? FlaggedAnswer.Hidden
                 : messageAnswer == FlaggedAnswer.Grant ? own
                 : own == FlaggedAnswer.Defer || messageAnswer == FlaggedAnswer.Defer ? FlaggedAnswer.Defer
@@ -964,6 +1021,38 @@ internal sealed class DirectMessageParticipantShares
         }
 
         return answers;
+    }
+
+    /// <summary>The detail of an outcome that stopped at <see cref="RevokeHiddenAsync"/>'s owner check.</summary>
+    private const string HiddenRevokeOwnerChanged = "the message's owner changed before a hidden-row revoke";
+
+    /// <summary>
+    /// uac-r2 task 197b: on one row hidden from users flagged external, revokes the direct share of each <paramref name="flagged"/>
+    /// user holding one (<paramref name="access"/>), each confirmed and added to <paramref name="hiddenRevoked"/>. The message's owner
+    /// is read again directly before the revokes. <c>OwnerKept</c> <c>false</c>: it changed or could not be read, and nothing was
+    /// revoked. <c>Complete</c> <c>false</c>: a revoke failed or was not confirmed. Never throws (cancellation aside).
+    /// </summary>
+    private async Task<(bool OwnerKept, bool Complete)> RevokeHiddenAsync(
+        string table, Guid id, IReadOnlyList<DataversePrincipalAccess> access, IReadOnlySet<Guid> flagged, Guid communicationId, Guid owner,
+        List<(string Table, Guid RowId, Guid UserId)> hiddenRevoked, CancellationToken ct)
+    {
+        var held = DirectUsers(access).Where(flagged.Contains).ToList();
+        if (held.Count == 0)
+            return (true, true);
+        if (!await OwnerUnchangedAsync(communicationId, owner, "hidden revoke", ct).ConfigureAwait(false))
+            return (false, false);
+
+        var complete = true;
+        foreach (var user in held)
+        {
+            if (await RevokeAndConfirmAsync(table, SecureChildLineage.Children[table].EntitySet, id, user, communicationId, ct)
+                    .ConfigureAwait(false))
+                hiddenRevoked.Add((table, id, user));
+            else
+                complete = false;
+        }
+
+        return (true, complete);
     }
 
     /// <summary>uac-r2 task 197b: revokes one user's share on one row and confirms it by a strict read-back. Never throws

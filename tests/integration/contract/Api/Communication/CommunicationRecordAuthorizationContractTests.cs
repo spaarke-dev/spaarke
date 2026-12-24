@@ -926,6 +926,17 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
         }
 
         _host.Query.Visible(ThreadSet, thread, JsonSerializer.Serialize(columns));
+
+        // The same thread as the BFF's own identity reads it: a record thread naming the same records, or a Direct thread.
+        var row = new DataverseEntity("sprk_communicationthread", thread)
+        {
+            ["sprk_threadtype"] = new OptionSetValue(regarding.Length > 0 ? 100000000 : 100000001),
+        };
+        foreach (var (column, recordId) in regarding)
+            row[column] = new EntityReference(RegardingFieldMap.All.First(x => x.RegardingField == column).EntityLogicalName, recordId);
+        _host.Entities
+            .Setup(e => e.RetrieveAsync("sprk_communicationthread", thread, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(row);
     }
 
     [Fact]

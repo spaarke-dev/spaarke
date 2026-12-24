@@ -62,6 +62,12 @@ public class SecureChildShareReconciliationJobUnownedMessagesTests
     /// <summary>A listing of the Messages an application user owns throws while set.</summary>
     private bool _listingFaults;
 
+    /// <summary>What every owner write of a message throws while set.</summary>
+    private Exception? _ownerWriteFault;
+
+    /// <summary>The step's own read of a thread answers a record thread while set (the listing still finds it Direct).</summary>
+    private bool _threadsReadAsRecordThreads;
+
     public SecureChildShareReconciliationJobUnownedMessagesTests()
     {
         var directUnit = Guid.Parse("d1900000-0000-4000-8000-0000000000b1");
@@ -181,6 +187,56 @@ public class SecureChildShareReconciliationJobUnownedMessagesTests
         Owner(Communication, message).Should().Be(DirectTeam);
     }
 
+    /// <summary>A row that changed after it was read is nothing to do this run; a write that faults makes the run not green. The next
+    /// run moves either.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnOwnerWriteThatDoesNotLand_FailsTheRunOnlyForAFault(bool rowChanged)
+    {
+        var (message, _) = Message(readers: [Sender]);
+        _ownerWriteFault = rowChanged ? new System.Data.DBConcurrencyException("The row changed.") : new HttpRequestException("simulated 429");
+        var job = NewJob();
+
+        var first = await RunAsync(job);
+
+        first.Success.Should().Be(rowChanged, first.ErrorMessage);
+        Int(first, "unownedChanged").Should().Be(rowChanged ? 1 : 0);
+        Int(first, "unownedKept").Should().Be(rowChanged ? 0 : 1);
+        Int(first, "unownedFaulted").Should().Be(rowChanged ? 0 : 1);
+        if (!rowChanged)
+            first.ErrorMessage.Should().Contain("could not be moved");
+        Owner(Communication, message).Should().BeNull();
+
+        _ownerWriteFault = null;
+        _time.Advance(TimeSpan.FromMinutes(2));
+        (await RunAsync(job)).Success.Should().BeTrue();
+        Owner(Communication, message).Should().Be(DirectTeam);
+    }
+
+    /// <summary>A listed message the step refuses for a definite reason (here: its thread is not a Direct thread) is counted, logged
+    /// once, and does not fail the run.</summary>
+    [Fact]
+    public async Task AMessageTheStepRefuses_IsCounted_LoggedOnce_AndTheRunIsGreen()
+    {
+        var (message, _) = Message(readers: [Sender]);
+        _threadsReadAsRecordThreads = true;
+        var job = NewJob();
+
+        var first = await RunAsync(job);
+        _time.Advance(TimeSpan.FromMinutes(2));
+        var second = await RunAsync(job);
+
+        first.Success.Should().BeTrue(first.ErrorMessage);
+        Int(first, "unownedKept").Should().Be(1);
+        Int(first, "unownedFaulted").Should().Be(0);
+        Int(second, "unownedKept").Should().Be(1, "it is still counted");
+        Owner(Communication, message).Should().BeNull();
+        _shares.WriteLog.Should().BeEmpty();
+        _log.Entries.Count(e => e.Message.Contains(message.ToString(), StringComparison.Ordinal)).Should().Be(1, "not one per run");
+        _log.Entries.Should().NotContain(e => e.Level >= LogLevel.Warning && e.Message.StartsWith("[DIRECT-SHARES]", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task WhenTheListingFaults_TheRunIsNotGreen_AndTheDirectTeamsMessagesAreStillReconciled()
     {
@@ -284,7 +340,13 @@ public class SecureChildShareReconciliationJobUnownedMessagesTests
     private EntityCollection AnswerWithLinks(QueryExpression query)
     {
         if (query.LinkEntities.Count == 0)
-            return _world.Answer(query);
+        {
+            var answer = _world.Answer(query);
+            foreach (var thread in answer.Entities.Where(_ => query.EntityName == Thread && _threadsReadAsRecordThreads))
+                thread["sprk_threadtype"] = new OptionSetValue(100000000);
+            return answer;
+        }
+
         if (_listingFaults)
             throw new InvalidOperationException("Test: this listing faults.");
 
@@ -313,6 +375,10 @@ public class SecureChildShareReconciliationJobUnownedMessagesTests
                 try { return Task.FromResult(AnswerWithLinks(query)); }
                 catch (InvalidOperationException ex) { return Task.FromException<EntityCollection>(ex); }
             });
+        entities.Setup(e => e.UpdateIfRowVersionMatchesAsync(
+                It.Is<string>(table => table == Communication && _ownerWriteFault != null), It.IsAny<Guid>(), It.IsAny<string>(),
+                It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .Returns(() => Task.FromException(_ownerWriteFault!));
         var lookup = _directory.Lookup(_time);
         var services = new ServiceCollection()
             .AddSingleton(_world.Synchronizer(_shares))

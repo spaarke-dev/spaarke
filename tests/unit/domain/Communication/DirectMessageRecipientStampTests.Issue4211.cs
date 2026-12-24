@@ -132,7 +132,44 @@ public partial class DirectMessageRecipientStampTests
             Times.Exactly(3), "a no-access answer is asked again twice, on the probe's not-found schedule");
     }
 
+    /// <summary>A message with no pair is read by the people its join read. When they could not be read, the send fails though its
+    /// sender can read the row (an administrator can read every row).</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ASendWhoseReadersCouldNotBeRead_Is503_ThoughItsSenderCanReadTheMessage(bool senderOnly)
+    {
+        SenderReadsTheMessage(AccessRights.Read);
+        NoOtherMessageIsInTheThread();
+        _joinReaders = null;
+        if (!senderOnly)
+            _threadShares = new() { UserShare(Other, ReadMask), UserShare(Third, ReadMask) };
+
+        Func<Task> act = senderOnly ? SenderOnlySend : ReplyIntoTheThread;
+
+        var problem = (await act.Should().ThrowAsync<SdapProblemException>()).Which;
+        problem.StatusCode.Should().Be(503);
+        problem.Code.Should().Be(CommunicationService.MessageNotSavedCode);
+        problem.Detail.Should().Be("The message could not be saved, so it was not sent. Try again.");
+        _entities.Verify(e => e.DeleteAsync("sprk_communication", MessageId, CancellationToken.None), Times.Once);
+        _enrichment.Invocations.Should().BeEmpty("no later step runs for a failed send");
+        _serviceLog.Entries.Should().Contain(e => e.Message.Contains("the people who read it could not be read", StringComparison.Ordinal));
+    }
+
     // ── Must not fire ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task ReplyIntoAThreadOfThree_WhoseReadersWereRead_IsSent()
+    {
+        SenderReadsTheMessage(AccessRights.Read);
+        _threadShares = new() { UserShare(Other, ReadMask), UserShare(Third, ReadMask) };
+        _joinReaders = [Sender, Other, Third];
+
+        await ReplyIntoTheThread();
+
+        _entities.Verify(e => e.DeleteAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+        _enrichment.Invocations.Should().NotBeEmpty();
+    }
 
     [Fact]
     public async Task SenderOnlySend_WhoseNewRowFirstAnswersNotFound_ThenRead_IsSent_AndDeletesNothing()

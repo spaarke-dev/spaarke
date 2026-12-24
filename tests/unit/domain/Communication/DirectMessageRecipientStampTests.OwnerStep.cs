@@ -268,7 +268,11 @@ public partial class DirectMessageRecipientStampTests
         ArrangeTheParticipantIndex();
         _directAccess
             .Setup(a => a.GrantMessageAccessAsync(MessageId, It.IsAny<ThreadAssignment>(), It.IsAny<CancellationToken>()))
-            .Callback(() => _sequence.Add("grant"))
+            .Callback<Guid, ThreadAssignment, CancellationToken>((_, assignment, _) =>
+            {
+                _sequence.Add("grant");
+                assignment.JoinReaders?.Decide(_joinReaders);
+            })
             .Returns(Task.CompletedTask);
 
         await Service(Join(DirectThread), ownerStep: OwnerStep(new DirectMessageOwnerTeamDouble().WithDirectTeam(team).Lookup()),

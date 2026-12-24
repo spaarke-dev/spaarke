@@ -154,11 +154,14 @@ public sealed class DirectMessageOwnerStep
     /// Step 1 of the class remarks, at the join: grants <paramref name="communicationId"/> to the audience its join fixed, while it is
     /// still owned by its creator. Returns the join a <see cref="ThreadGrantAudience.DirectParticipants"/> join hands to
     /// <see cref="OwnDirectAfterContentAsync"/> once the path has written the message's content rows; <c>null</c> for any other join.
+    /// The readers of a message with no pair are decided by this grant, once, and go with the returned join to the later grants of the
+    /// same send (<see cref="ThreadAssignment.JoinReaders"/>).
     /// Never throws for a Dataverse fault; cancellation of <paramref name="ct"/> propagates.
     /// </summary>
     public async Task<DirectOwnerJoin?> GrantAtJoinAsync(Guid communicationId, ThreadAssignment assignment, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(assignment);
+        assignment = assignment.AtJoin();
 
         // The grant is best-effort and logs its own outcome; it may have been skipped or failed, so this says only that it ran.
         await _access.GrantMessageAccessAsync(communicationId, assignment, ct).ConfigureAwait(false);
@@ -210,8 +213,15 @@ public sealed class DirectMessageOwnerStep
         /// <summary>Nobody holds a direct Read share on it: nothing was written.</summary>
         NoReader,
 
-        /// <summary>It is not a message this step may assign, or its write was not confirmed (logged): it keeps its owner.</summary>
+        /// <summary>It is not a message this step may assign, for a definite reason: it keeps its owner.</summary>
         KeepsOwner,
+
+        /// <summary>Its row changed after it was listed or read (written since, moved to the Direct team already, or gone): nothing was
+        /// written, and there is nothing to do now.</summary>
+        Changed,
+
+        /// <summary>A read or its owner write faulted, or the write was not confirmed (logged as an Error): it is looked at again.</summary>
+        Faulted,
     }
 
     /// <summary>
@@ -219,14 +229,15 @@ public sealed class DirectMessageOwnerStep
     /// record in the Direct thread <paramref name="threadId"/>, still owned by the application user
     /// <paramref name="applicationUserId"/>, that at least one person holds a direct Read share on, is assigned to the Direct team by
     /// the step's own checks and its one owner write, its content rows follow, and they are granted to the message's readers. It
-    /// needs no stamped pair (the unfile still does) and adds no reader to the message. A Dataverse fault of the share or the user
-    /// read propagates to the job; cancellation of <paramref name="ct"/> propagates.
+    /// needs no stamped pair (the unfile still does) and adds no reader to the message. A Dataverse fault of the share, the user or the
+    /// Direct team read propagates to the job; cancellation of <paramref name="ct"/> propagates. <c>Reason</c>: why it keeps its owner,
+    /// with <see cref="SharedMessageMove.KeepsOwner"/> (the job logs it once).
     /// </summary>
     /// <remarks>Component Justification (CLAUDE.md §11): (1) Existing — <see cref="OwnDirectAfterContentAsync"/>, whose join demands a
     /// stamped pair. (2) Extension — the same confirm, write and content move, with that one condition replaced by the readers the
     /// message already has. (3) Cost of doing nothing — a message whose owner step did not run or did not land keeps its first owner,
     /// and nothing repairs it.</remarks>
-    internal async Task<SharedMessageMove> MoveSharedMessageAsync(
+    internal async Task<(SharedMessageMove Move, string? Reason)> MoveSharedMessageAsync(
         Guid communicationId, Guid threadId, Guid applicationUserId, CancellationToken ct)
     {
         if (_recordShares is null)
@@ -239,17 +250,34 @@ public sealed class DirectMessageOwnerStep
             .Distinct()
             .ToList();
         if (readers.Count == 0 || !await AnyIsAPersonAsync(readers, ct).ConfigureAwait(false))
-            return SharedMessageMove.NoReader;
+            return (SharedMessageMove.NoReader, null);
 
-        if (await ConfirmDirectMoveAsync(communicationId, threadId, unfile: false, ct, backstopOwner: applicationUserId).ConfigureAwait(false)
-                is not { AlreadyDirect: false } move
-            || !await WriteDirectMoveAsync(move, leavesSecureOwner: false, messageFilingBefore: null, ct).ConfigureAwait(false))
+        var stop = new BackstopStop();
+        if (await ConfirmDirectMoveAsync(communicationId, threadId, unfile: false, ct, backstopOwner: applicationUserId, stop: stop)
+                .ConfigureAwait(false) is not { } move)
         {
-            return SharedMessageMove.KeepsOwner;
+            return (stop.Move, stop.Reason);
         }
 
+        if (move.AlreadyDirect)
+            return (SharedMessageMove.Changed, null);
+        if (!await WriteDirectMoveAsync(move, leavesSecureOwner: false, messageFilingBefore: null, ct, stop).ConfigureAwait(false))
+            return (stop.Move, stop.Reason);
+
         await _access.GrantMessageAccessAsync(communicationId, ThreadAssignment.Direct(threadId), ct).ConfigureAwait(false);
-        return SharedMessageMove.Moved;
+        return (SharedMessageMove.Moved, null);
+    }
+
+    /// <summary>Why the share job's backstop stopped, filled by the step's own checks and its owner write. A fault unless they say
+    /// otherwise.</summary>
+    private sealed class BackstopStop
+    {
+        internal SharedMessageMove Move { get; private set; } = SharedMessageMove.Faulted;
+        internal string? Reason { get; private set; }
+
+        internal void Keeps(string reason) => (Move, Reason) = (SharedMessageMove.KeepsOwner, reason);
+
+        internal void Changed() => Move = SharedMessageMove.Changed;
     }
 
     /// <summary>Whether any of <paramref name="users"/> is a person: a <c>systemuser</c> that is not an application user.</summary>
@@ -585,17 +613,27 @@ public sealed class DirectMessageOwnerStep
     /// (<see cref="WhyOwnerLeftSecureSinceDecidedAsync"/>). Ignored at a join.</param>
     /// <param name="backstopOwner">The share job's backstop (<see cref="MoveSharedMessageAsync"/>): the message must still be owned by
     /// this user, and needs no stamped pair. <c>null</c> everywhere else.</param>
+    /// <param name="stop">With <paramref name="backstopOwner"/>: told why there is no move, which the job then logs itself.</param>
     private async Task<DirectMove?> ConfirmDirectMoveAsync(
-        Guid communicationId, Guid threadId, bool unfile, CancellationToken ct, bool leavesSecureOwner = false, Guid? backstopOwner = null)
+        Guid communicationId, Guid threadId, bool unfile, CancellationToken ct, bool leavesSecureOwner = false, Guid? backstopOwner = null,
+        BackstopStop? stop = null)
     {
         var resolution = await _lookup.ResolveDirectMessageOwnerTeamAsync(ct).ConfigureAwait(false);
         if (resolution.IsNotConfigured && resolution.Fault is null)
         {
             _logger.LogDebug("Message {CommunicationId} keeps its owner: no Direct message owner team is configured.", communicationId);
+            stop?.Keeps("no Direct message owner team is configured");
             return null;
         }
 
-        var message = await ReadMessageAsync(communicationId, ct).ConfigureAwait(false);
+        var (message, readFaulted) = await ReadMessageAsync(communicationId, ct).ConfigureAwait(false);
+        if (message is null && !readFaulted && stop is not null)
+        {
+            stop.Changed();
+            _logger.LogInformation("Message {CommunicationId} is gone; there is nothing to move.", communicationId);
+            return null;
+        }
+
         if (message is null || VersionOf(message) is not { } version)
         {
             _logger.LogError(MessageNotMovedEvent,
@@ -617,7 +655,7 @@ public sealed class DirectMessageOwnerStep
 
         if (WhyNotDirect(message, threadId, unfile, backstopOwner) is { } reason)
         {
-            _logger.LogInformation("Message {CommunicationId} keeps its owner: {Reason}.", communicationId, reason);
+            KeepsItsOwner(reason);
             return null;
         }
 
@@ -637,7 +675,7 @@ public sealed class DirectMessageOwnerStep
 
         if (WhyThreadIsNotDirect(thread) is { } threadReason)
         {
-            _logger.LogInformation("Message {CommunicationId} keeps its owner: {Reason}.", communicationId, threadReason);
+            KeepsItsOwner(threadReason);
             return null;
         }
 
@@ -646,6 +684,8 @@ public sealed class DirectMessageOwnerStep
             _logger.LogError(OwnerNotSetEvent, resolution.Fault,
                 "Message {CommunicationId} keeps its owner: the Direct message owner team did not resolve ({Refusal}, missing setting " +
                 "{MissingSetting}).", communicationId, resolution.Refusal, resolution.MissingSetting);
+            if (resolution.Fault is null)
+                stop?.Keeps("the Direct message owner team is not usable");
             return null;
         }
 
@@ -668,6 +708,13 @@ public sealed class DirectMessageOwnerStep
         }
 
         return new DirectMove(communicationId, version, message.GetAttributeValue<EntityReference>(OwnerColumn)!, teamId);
+
+        void KeepsItsOwner(string why)
+        {
+            stop?.Keeps(why);
+            if (stop is null)
+                _logger.LogInformation("Message {CommunicationId} keeps its owner: {Reason}.", communicationId, why);
+        }
     }
 
     /// <summary>
@@ -700,12 +747,21 @@ public sealed class DirectMessageOwnerStep
     /// secure-child reconcile. <c>false</c> at a join.</param>
     /// <param name="messageFilingBefore">#3880: on an unfile of a row confirmed a Message, the records it was filed to before the
     /// unfile (<see cref="DirectUnfileDue.MessageFilingBefore"/>); <c>null</c> at a join.</param>
+    /// <param name="stop">The share job's backstop: a row that changed after it was read is nothing to do, not an Error.</param>
     private async Task<bool> WriteDirectMoveAsync(
-        DirectMove move, bool leavesSecureOwner, IReadOnlySet<(string Table, Guid Id)>? messageFilingBefore, CancellationToken ct)
+        DirectMove move, bool leavesSecureOwner, IReadOnlySet<(string Table, Guid Id)>? messageFilingBefore, CancellationToken ct,
+        BackstopStop? stop = null)
     {
         var (communicationId, version, previousOwner, teamId) = (move.CommunicationId, move.Version, move.PreviousOwner, move.TeamId);
         if (await WriteDirectTeamOwnerAsync(CommunicationTable, communicationId, version, teamId, ct).ConfigureAwait(false) is { } fault)
         {
+            if (stop is not null && fault == RowChangedSinceRead)
+            {
+                stop.Changed();
+                _logger.LogInformation("Message {CommunicationId} was not moved: {Reason}.", communicationId, fault);
+                return false;
+            }
+
             _logger.LogError(MessageNotMovedEvent,
                 "Message {CommunicationId} keeps its owner: its Direct owner write was not confirmed ({Fault}).", communicationId, fault);
             return false;
@@ -975,18 +1031,19 @@ public sealed class DirectMessageOwnerStep
         return (await dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false))?.Entities.FirstOrDefault();
     }
 
-    private async Task<Entity?> ReadMessageAsync(Guid communicationId, CancellationToken ct)
+    /// <summary>The message, read whole; <c>null</c> when it is not there, or (<c>Faulted</c>, logged) could not be read.</summary>
+    private async Task<(Entity? Message, bool Faulted)> ReadMessageAsync(Guid communicationId, CancellationToken ct)
     {
         try
         {
             var query = new QueryExpression(CommunicationTable) { ColumnSet = new ColumnSet(true), TopCount = 1 };
             query.Criteria.AddCondition(CommunicationTable + "id", ConditionOperator.Equal, communicationId);
-            return (await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false))?.Entities.FirstOrDefault();
+            return ((await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false))?.Entities.FirstOrDefault(), false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             _logger.LogWarning(ex, "Message {CommunicationId} could not be read for its Direct owner step.", communicationId);
-            return null;
+            return (null, true);
         }
     }
 
@@ -1157,6 +1214,9 @@ public sealed class DirectMessageOwnerStep
     private static bool IsFiledUnderARecord(Entity row) =>
         Sprk.Bff.Api.Services.Dataverse.RecordOwnershipContext.ParentsOf(row).Any(p => !ContentTables.Contains(p.EntityLogicalName));
 
+    /// <summary><see cref="WriteDirectTeamOwnerAsync"/>'s answer when the row's version is no longer the one it was read at.</summary>
+    private const string RowChangedSinceRead = "the row changed after it was read; nothing was written";
+
     /// <summary>
     /// THE owner write of this class: the row to the Direct team, owner only, conditional on <paramref name="version"/>, then the
     /// owner-change eviction (once per attempt that may have landed) and a read-back. <c>null</c> when the row reads back as owned
@@ -1173,7 +1233,7 @@ public sealed class DirectMessageOwnerStep
         }
         catch (System.Data.DBConcurrencyException)
         {
-            return "the row changed after it was read; nothing was written";
+            return RowChangedSinceRead;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -1234,6 +1294,38 @@ public sealed class DirectOwnerJoin
 
     /// <summary>The join's assignment (its thread and its Direct audience).</summary>
     public ThreadAssignment Assignment { get; }
+}
+
+/// <summary>
+/// Who reads a Direct-team-owned message with no pair, for one send: decided once, by the join's grant
+/// (<see cref="DirectThreadAccessService.GrantMessageAccessAsync"/>), and only completed by the later grants of that send, which never
+/// read the thread again. Carried by <see cref="ThreadAssignment.JoinReaders"/>.
+/// </summary>
+/// <remarks>Component Justification (CLAUDE.md §11): (1) Existing — <see cref="ThreadAssignment"/> carries the audience the join fixed,
+/// not the people in it. (2) Extension — it is carried by that assignment, so the grant's signature does not change. (3) Cost of doing
+/// nothing — a grant that failed for one person at the join is not made again by the same send, and a send cannot tell that its
+/// message's readers were never read.</remarks>
+internal sealed class DirectJoinReaders
+{
+    /// <summary>The join's grant has run; what it learned no longer changes.</summary>
+    internal bool Decided { get; private set; }
+
+    /// <summary>The people to hold Read on the message. <c>null</c>: not decided, not readable, or the message names a pair.</summary>
+    internal IReadOnlyList<Guid>? Users { get; private set; }
+
+    /// <summary>The message names a pair: its readers are its sender and recipient, and the share job repairs them.</summary>
+    internal bool Pair { get; private set; }
+
+    /// <summary>The message's readers are known.</summary>
+    internal bool Known => Pair || Users is not null;
+
+    /// <summary>The first answer stands; a later one changes nothing.</summary>
+    internal void Decide(IReadOnlyList<Guid>? users, bool pair = false)
+    {
+        if (Decided)
+            return;
+        (Decided, Users, Pair) = (true, users, pair);
+    }
 }
 
 /// <summary>Piece 3b: what an unfile does with a communication's owner (<see cref="DirectMessageOwnerStep.DecideUnfileAsync"/>).</summary>

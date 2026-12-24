@@ -1452,6 +1452,9 @@ public class DirectThreadAccessServiceTests
 
     private List<DataversePrincipalAccess> _messageShares = new();
 
+    /// <summary>One send's join: the first grant decides its readers, and each later grant of the send carries them.</summary>
+    private readonly ThreadAssignment _send = DirectJoin.AtJoin();
+
     /// <summary>A Direct-team message with no stamped recipient, in a thread owned by <see cref="Caller"/> and shared to
     /// <paramref name="threadSharees"/>; a share granted on the message is there on the next read of its shares.</summary>
     private void UnpairedMessageWorld(params Guid[] threadSharees)
@@ -1495,7 +1498,7 @@ public class DirectThreadAccessServiceTests
     {
         UnpairedMessageWorld();
 
-        await DirectTeamSut().GrantMessageAccessAsync(CommunicationId, DirectJoin);
+        await DirectTeamSut().GrantMessageAccessAsync(CommunicationId, _send);
 
         VerifyReaders(Caller);
     }
@@ -1505,7 +1508,7 @@ public class DirectThreadAccessServiceTests
     {
         UnpairedMessageWorld(Other, ThirdUser);
 
-        await DirectTeamSut().GrantMessageAccessAsync(CommunicationId, DirectJoin);
+        await DirectTeamSut().GrantMessageAccessAsync(CommunicationId, _send);
 
         VerifyReaders(Caller, Other, ThirdUser);
     }
@@ -1516,7 +1519,7 @@ public class DirectThreadAccessServiceTests
         UnpairedMessageWorld();
         _stampedRecipient = Caller;
 
-        await DirectTeamSut().GrantMessageAccessAsync(CommunicationId, DirectJoin);
+        await DirectTeamSut().GrantMessageAccessAsync(CommunicationId, _send);
 
         VerifyReaders(Caller);
     }
@@ -1528,7 +1531,7 @@ public class DirectThreadAccessServiceTests
     {
         UnpairedMessageWorld();
         ContentRows("sprk_document", "sprk_relatedcommunication"); // enrichment has not made the document yet
-        await DirectTeamSut().GrantMessageAccessAsync(CommunicationId, DirectJoin);
+        await DirectTeamSut().GrantMessageAccessAsync(CommunicationId, _send);
         _accessGrant.Verify(
             g => g.GrantAccessAsync("sprk_documents", It.IsAny<Guid>(), It.IsAny<DataversePrincipalRef>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
             Times.Never);
@@ -1537,7 +1540,7 @@ public class DirectThreadAccessServiceTests
         _accessGrant
             .Setup(g => g.GetPrincipalAccessOrThrowAsync("sprk_communicationthread", ThreadId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(Shares(ThirdUser)); // someone joined the thread meanwhile
-        await DirectTeamSut().GrantMessageAccessAsync(CommunicationId, DirectJoin);
+        await DirectTeamSut().GrantMessageAccessAsync(CommunicationId, _send);
 
         VerifyGrant("sprk_documents", DocumentRowId, Caller);
         VerifyGrant("sprk_communications", CommunicationId, Caller);
@@ -1556,7 +1559,7 @@ public class DirectThreadAccessServiceTests
         else
             users.Flags[Other] = true; // no root to decide by: the exemption is a pair's
 
-        await DirectTeamSut(users: users, scopes: Scopes(NoRootDirectMessage().Seam)).GrantMessageAccessAsync(CommunicationId, DirectJoin);
+        await DirectTeamSut(users: users, scopes: Scopes(NoRootDirectMessage().Seam)).GrantMessageAccessAsync(CommunicationId, _send);
 
         VerifyNeverGranted(Other);
         VerifyReaders(Caller, ThirdUser);
@@ -1569,26 +1572,158 @@ public class DirectThreadAccessServiceTests
         var logger = new Mock<ILogger<DirectThreadAccessService>>();
 
         await DirectTeamSut(logger: logger.Object, users: new UserFlagDirectoryDouble { Faults = true })
-            .GrantMessageAccessAsync(CommunicationId, DirectJoin);
+            .GrantMessageAccessAsync(CommunicationId, _send);
 
+        VerifyNoGrantAtAll();
+        VerifyAnErrorIsLogged(logger);
+        _send.JoinReaders!.Known.Should().BeFalse();
+    }
+
+    /// <summary>A thread share read that keeps faulting is tried twice; then the readers are not known, nobody is granted (the thread's
+    /// owner included), and a later grant of the send does not ask the thread again.</summary>
+    [Fact]
+    public async Task Unpaired_WhenTheThreadsSharesStayUnreadable_NobodyIsGranted_AndTheReadersAreNotKnown()
+    {
+        UnpairedMessageWorld(Other);
+        var reads = 0;
+        _accessGrant
+            .Setup(g => g.GetPrincipalAccessOrThrowAsync("sprk_communicationthread", ThreadId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => ++reads <= 2 ? throw new HttpRequestException("simulated 429") : Shares(Other));
+        var logger = new Mock<ILogger<DirectThreadAccessService>>();
+        var sut = DirectTeamSut(logger: logger.Object);
+
+        await sut.GrantMessageAccessAsync(CommunicationId, _send);
+        await sut.GrantMessageAccessAsync(CommunicationId, _send);
+
+        reads.Should().Be(2);
+        _send.JoinReaders!.Known.Should().BeFalse();
         VerifyNoGrantAtAll();
         VerifyAnErrorIsLogged(logger);
     }
 
-    /// <summary>No job repeats this grant, so a thread share read that faults is an Error; the owner is still granted.</summary>
     [Fact]
-    public async Task Unpaired_WhenTheThreadsSharesCannotBeRead_OnlyItsOwnerIsGranted_WithAnError()
+    public async Task Unpaired_AThreadShareReadThatFaultsOnce_IsReadAgain_AndEveryParticipantReadsTheMessage()
     {
-        UnpairedMessageWorld(Other);
+        UnpairedMessageWorld();
+        var reads = 0;
         _accessGrant
             .Setup(g => g.GetPrincipalAccessOrThrowAsync("sprk_communicationthread", ThreadId, It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new HttpRequestException("simulated 429"));
+            .ReturnsAsync(() => ++reads == 1 ? throw new HttpRequestException("simulated 429") : Shares(Other));
+
+        await DirectTeamSut().GrantMessageAccessAsync(CommunicationId, _send);
+
+        VerifyReaders(Caller, Other);
+        _send.JoinReaders!.Users.Should().BeEquivalentTo([Caller, Other]);
+    }
+
+    /// <summary>A reader whose grant failed at the join is granted by the send's next grant, though others already read the message;
+    /// someone added to the thread meanwhile is not.</summary>
+    [Fact]
+    public async Task Unpaired_AReaderNotGrantedAtTheJoin_IsGrantedByTheNextGrantOfTheSend_AndNobodyElse()
+    {
+        UnpairedMessageWorld(Other);
+        var attempts = 0;
+        _accessGrant
+            .Setup(g => g.GrantAccessAsync("sprk_communications", CommunicationId, User(Other), "ReadAccess", It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                if (attempts++ < 2)
+                    return Task.FromException(new HttpRequestException("simulated 429"));
+                _messageShares.Add(new DataversePrincipalAccess(User(Other), 1, DateTimeOffset.UtcNow));
+                return Task.CompletedTask;
+            });
+        var sut = DirectTeamSut();
+
+        await sut.GrantMessageAccessAsync(CommunicationId, _send);
+        _accessGrant
+            .Setup(g => g.GetPrincipalAccessOrThrowAsync("sprk_communicationthread", ThreadId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Shares(Other, ThirdUser));
+        await sut.GrantMessageAccessAsync(CommunicationId, _send);
+        await sut.GrantMessageAccessAsync(CommunicationId, _send);
+
+        attempts.Should().Be(3, "twice at the join, once by the next grant, and not again once it holds");
+        VerifyGrant("sprk_communications", CommunicationId, Caller);
+        _accessGrant.Verify(
+            g => g.GrantAccessAsync("sprk_documents", DocumentRowId, User(Other), "ReadAccess", It.IsAny<CancellationToken>()), Times.AtLeastOnce);
+        VerifyNeverGranted(ThirdUser);
+    }
+
+    /// <summary>One person who can never be granted: the others read the message and its content, and the last grant names that person in
+    /// an Error.</summary>
+    [Fact]
+    public async Task Unpaired_AReaderWhoCanNeverBeGranted_StopsNobodyElse_AndIsNamedInAnErrorAfterTheJoin()
+    {
+        UnpairedMessageWorld(Other, ThirdUser);
+        _accessGrant
+            .Setup(g => g.GrantAccessAsync("sprk_communications", CommunicationId, User(Other), "ReadAccess", It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("simulated 400"));
         var logger = new Mock<ILogger<DirectThreadAccessService>>();
+        var sut = DirectTeamSut(logger: logger.Object);
 
-        await DirectTeamSut(logger: logger.Object).GrantMessageAccessAsync(CommunicationId, DirectJoin);
+        await sut.GrantMessageAccessAsync(CommunicationId, _send);
+        ErrorsNaming(Other).Should().Be(0, "the send grants again");
+        await sut.GrantMessageAccessAsync(CommunicationId, _send);
 
-        VerifyReaders(Caller);
-        VerifyAnErrorIsLogged(logger);
+        ErrorsNaming(Other).Should().Be(1);
+        _send.JoinReaders!.Known.Should().BeTrue();
+        foreach (var user in new[] { Caller, ThirdUser })
+        {
+            VerifyGrant("sprk_communications", CommunicationId, user);
+            _messageShares.Should().Contain(s => s.Principal == User(user));
+        }
+
+        VerifyGrantedOnContent(Caller, ThirdUser);
+
+        int ErrorsNaming(Guid user) => logger.Invocations.Count(i => i.Method.Name == nameof(ILogger.Log)
+            && (LogLevel)i.Arguments[0] == LogLevel.Error && i.Arguments[2].ToString()!.Contains(user.ToString(), StringComparison.Ordinal));
+
+        void VerifyGrantedOnContent(params Guid[] users) => _accessGrant.Invocations
+            .Where(i => i.Method.Name == nameof(IDataverseRecordShareService.GrantAccessAsync) && (Guid)i.Arguments[1] == DocumentRowId)
+            .Select(i => ((DataversePrincipalRef)i.Arguments[2]).Id).Distinct().Should().BeEquivalentTo(users);
+    }
+
+    /// <summary>A grant that carries no join (the share job's) adds nobody to the message, even one nobody reads.</summary>
+    [Fact]
+    public async Task Unpaired_AGrantThatCarriesNoJoin_AddsNobodyToTheMessage()
+    {
+        UnpairedMessageWorld(Other);
+        await DirectTeamSut().GrantMessageAccessAsync(CommunicationId, DirectJoin);
+        VerifyNoGrantAtAll();
+
+        _messageShares.Add(new DataversePrincipalAccess(User(Caller), 1, DateTimeOffset.UtcNow));
+        await DirectTeamSut().GrantMessageAccessAsync(CommunicationId, DirectJoin);
+
+        VerifyNeverGranted(Other);
+        VerifyGrant("sprk_documents", DocumentRowId, Caller);
+    }
+
+    [Fact]
+    public async Task Unpaired_AThreadThatNamesNobody_LeavesTheReadersNotKnown()
+    {
+        UnpairedMessageWorld();
+        _entityService
+            .Setup(s => s.RetrieveAsync("sprk_communicationthread", ThreadId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Entity("sprk_communicationthread", ThreadId)
+            {
+                ["sprk_threadtype"] = new OptionSetValue(ThreadTypeDirect),
+                ["ownerid"] = new EntityReference("team", OtherTeamId),
+            });
+
+        await DirectTeamSut().GrantMessageAccessAsync(CommunicationId, _send);
+
+        _send.JoinReaders!.Known.Should().BeFalse();
+        VerifyNoGrantAtAll();
+    }
+
+    [Fact]
+    public async Task AMessageThatNamesItsPair_HasKnownReaders()
+    {
+        DirectTeamMessageWorld();
+
+        await DirectTeamSut().GrantMessageAccessAsync(CommunicationId, _send);
+
+        _send.JoinReaders!.Known.Should().BeTrue();
+        _send.JoinReaders.Users.Should().BeNull();
     }
 
     [Fact]
@@ -1604,7 +1739,7 @@ public class DirectThreadAccessServiceTests
                 MessageRow(q, reads++ == 0 ? DirectTeamId : OtherTeamId),
             }));
 
-        await DirectTeamSut().GrantMessageAccessAsync(CommunicationId, DirectJoin);
+        await DirectTeamSut().GrantMessageAccessAsync(CommunicationId, _send);
 
         VerifyNoGrantAtAll();
     }
@@ -1624,7 +1759,7 @@ public class DirectThreadAccessServiceTests
                 return Task.CompletedTask;
             });
 
-        await DirectTeamSut().GrantMessageAccessAsync(CommunicationId, DirectJoin);
+        await DirectTeamSut().GrantMessageAccessAsync(CommunicationId, _send);
 
         attempts.Should().Be(2);
         VerifyGrant("sprk_documents", DocumentRowId, Caller);

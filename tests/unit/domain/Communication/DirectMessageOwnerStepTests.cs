@@ -74,8 +74,30 @@ public partial class DirectMessageOwnerStepTests
                 Write(table, id, version, fields));
         _access
             .Setup(a => a.GrantMessageAccessAsync(It.IsAny<Guid>(), It.IsAny<ThreadAssignment>(), It.IsAny<CancellationToken>()))
-            .Callback<Guid, ThreadAssignment, CancellationToken>((_, assignment, _) => _calls.Add("grant " + assignment.Audience))
+            .Callback<Guid, ThreadAssignment, CancellationToken>((_, assignment, _) =>
+            {
+                _calls.Add("grant " + assignment.Audience);
+                _grants.Add(assignment);
+            })
             .Returns(Task.CompletedTask);
+    }
+
+    /// <summary>The assignment each grant was called with, in order.</summary>
+    private readonly List<ThreadAssignment> _grants = new();
+
+    [Fact]
+    public async Task TheJoinsGrant_AndTheGrantsAfterTheContent_CarryOneReaderSet()
+    {
+        var step = Step(Resolved());
+
+        var join = await step.GrantAtJoinAsync(MessageId, Direct(), CancellationToken.None);
+        WriteContentAfterJoin();
+        await step.OwnDirectAfterContentAsync(join!, CancellationToken.None);
+
+        _grants.Should().HaveCountGreaterThan(1);
+        _grants[0].JoinReaders.Should().NotBeNull();
+        _grants.Should().OnlyContain(g => ReferenceEquals(g.JoinReaders, _grants[0].JoinReaders));
+        Direct().JoinReaders.Should().BeNull("only a join decides readers");
     }
 
     // ── Resolved: the message and its content rows go to the Direct team, after the grant ────────────────────────────────────
@@ -488,7 +510,10 @@ public partial class DirectMessageOwnerStepTests
             .Setup(s => s.GetPrincipalAccessOrThrowAsync("sprk_communication", MessageId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(shares.Select(s => new DataversePrincipalAccess(DataversePrincipalRef.User(s.User), s.Mask, DateTimeOffset.UtcNow)).ToList());
 
-    private Task<DirectMessageOwnerStep.SharedMessageMove> MoveShared(DirectMessageOwnerTeam? lookup = null) =>
+    private async Task<DirectMessageOwnerStep.SharedMessageMove> MoveShared(DirectMessageOwnerTeam? lookup = null) =>
+        (await MoveSharedWithReason(lookup)).Move;
+
+    private Task<(DirectMessageOwnerStep.SharedMessageMove Move, string? Reason)> MoveSharedWithReason(DirectMessageOwnerTeam? lookup = null) =>
         new DirectMessageOwnerStep(_access.Object, _dataverse.Object, lookup ?? Resolved(), _log,
                 configuration: new ConfigurationBuilder().Build(), recordShares: _shares.Object)
             .MoveSharedMessageAsync(MessageId, ThreadId, AppUser, CancellationToken.None);
@@ -538,7 +563,6 @@ public partial class DirectMessageOwnerStepTests
     [InlineData("in the master thread")]
     [InlineData("in a thread not typed Direct")]
     [InlineData("the team is not usable")]
-    [InlineData("the owner write is refused")]
     public async Task MoveShared_AMessageTheStepMayNotAssign_KeepsItsOwner_AndIsNotGranted(string shape)
     {
         SharedWith((Sender, 1));
@@ -550,15 +574,49 @@ public partial class DirectMessageOwnerStepTests
             case "filed under a record": row["sprk_regardingmatter"] = new EntityReference("sprk_matter", Guid.NewGuid()); break;
             case "in the master thread": Store(Thread(isDefault: true)); break;
             case "in a thread not typed Direct": Store(Thread(threadType: 100000000)); break;
-            case "the team is not usable": lookup = PartiallyConfigured(DirectMessageOwnerTeam.OwnerTeamNameConfigKey); break;
-            default: _refusedWrites.Add(MessageId); break;
+            default: lookup = PartiallyConfigured(DirectMessageOwnerTeam.OwnerTeamNameConfigKey); break;
         }
 
-        (await MoveShared(lookup)).Should().Be(DirectMessageOwnerStep.SharedMessageMove.KeepsOwner);
+        var (move, reason) = await MoveSharedWithReason(lookup);
+
+        move.Should().Be(DirectMessageOwnerStep.SharedMessageMove.KeepsOwner);
+        reason.Should().NotBeNullOrEmpty("the job logs it");
 
         OwningTeam("sprk_communication", MessageId).Should().BeNull();
         _calls.Should().NotContain(c => c.StartsWith("grant", StringComparison.Ordinal));
         OwningTeam("sprk_communicationattachment", Attachment).Should().BeNull("no content row moves without its message");
+    }
+
+    /// <summary>A row that changed after it was read is nothing to do; a write that faults is an Error the job looks at again.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MoveShared_AnOwnerWriteThatDoesNotLand_IsChangedOnlyWhenTheRowChanged(bool rowChanged)
+    {
+        SharedWith((Sender, 1));
+        (rowChanged ? _changedRows : _refusedWrites).Add(MessageId);
+
+        (await MoveShared()).Should().Be(
+            rowChanged ? DirectMessageOwnerStep.SharedMessageMove.Changed : DirectMessageOwnerStep.SharedMessageMove.Faulted);
+
+        _log.Errors.Should().HaveCount(rowChanged ? 0 : 1);
+        OwningTeam("sprk_communication", MessageId).Should().BeNull();
+        OwningTeam("sprk_communicationattachment", Attachment).Should().BeNull("no content row moves without its message");
+        _calls.Should().NotContain(c => c.StartsWith("grant", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task MoveShared_AMessageTheDirectTeamAlreadyOwns_IsChanged_AndIsNotWritten()
+    {
+        SharedWith((Sender, 1));
+        var row = _rows[("sprk_communication", MessageId)];
+        row["ownerid"] = new EntityReference("team", DirectTeam);
+        row["owningteam"] = new EntityReference("team", DirectTeam);
+
+        (await MoveShared()).Should().Be(DirectMessageOwnerStep.SharedMessageMove.Changed);
+
+        _calls.Should().BeEmpty();
+        _log.Errors.Should().BeEmpty();
     }
 
     [Fact]

@@ -1154,13 +1154,14 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             // #4211: a message still filed under no record after its join is read only through the join's grant (which logs and
             // swallows its faults), or by nobody when the join grants nobody. A sender-only send's new thread is never a pair; a reply
             // may be. Each asks Dataverse whether its sender can read the message. When not, a reply that is a strict pair (two
-            // distinct participants stamped) is checked again after the Direct owner step's second grant below; anything else fails
-            // now, before the participant index, the enrichment and any notification. Only a sender-only send's NEW thread is removed
-            // with it. A reply its join filed under a record is not checked. A send routed to its pair's thread is always checked
-            // after the owner step.
+            // distinct participants stamped) is checked again after the Direct owner step's second grant below; anything else, a
+            // message with no pair whose readers the join could not read included, fails now, before the participant index, the
+            // enrichment and any notification. Only a sender-only send's NEW thread is removed with it. A reply its join filed under
+            // a record is not checked. A send routed to its pair's thread is always checked after the owner step.
             var recheckAfterOwnerStep = sent.PairRouted;
             if (sent.ThreadId is { } joinedThreadId && (sent.SenderOnly || sent.JoinedUnanchored)
-                && await CheckSenderCanReadAsync(communicationId, senderParticipant.RecordId, correlationId) is var senderRead
+                && await CheckSenderCanReadAsync(
+                    communicationId, senderParticipant.RecordId, correlationId, ReadersAreKnown(sent, preparedRecord)) is var senderRead
                 && senderRead != SenderReadCheck.CanRead)
             {
                 if (!sent.SenderOnly && await IsStrictDirectPairAsync(communicationId, correlationId))
@@ -1171,9 +1172,12 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 {
                     throw await UndoUnreadableMessageAsync(
                         communicationId, storedAttachments, correlationId,
-                        senderRead == SenderReadCheck.Unknown
-                            ? "joined a thread but whether its sender can read it could not be checked"
-                            : "joined a thread but its sender cannot read it",
+                        senderRead switch
+                        {
+                            SenderReadCheck.ReadersUnknown => "joined a thread but the people who read it could not be read",
+                            SenderReadCheck.Unknown => "joined a thread but whether its sender can read it could not be checked",
+                            _ => "joined a thread but its sender cannot read it",
+                        },
                         emptyThreadId: sent.SenderOnly ? joinedThreadId : null);
                 }
             }
@@ -2045,7 +2049,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         else if (_directMessageOwnerStep is not null)
             await _directMessageOwnerStep.GrantThenOwnDirectAsync(communicationId, assignment, ct);
         else if (_directThreadAccess is not null)
-            await _directThreadAccess.GrantMessageAccessAsync(communicationId, assignment, ct);
+            await _directThreadAccess.GrantMessageAccessAsync(communicationId, assignment.AtJoin(), ct);
     }
 
     /// <summary>
@@ -2205,6 +2209,16 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     private sealed record SentMessageThread(
         Access.DirectOwnerJoin? Join, Guid? ThreadId, IReadOnlyList<RecipientNotReached>? RecipientsNotReached, bool SenderOnly,
         bool NotFiled = false, bool JoinedUnanchored = false, bool PairRouted = false);
+
+    /// <summary>
+    /// Whether the readers of a just-joined Message are known: always for one filed under a record. One filed under no record is read
+    /// only by the people it is shared with, so its join must have read them (<see cref="Access.DirectJoinReaders.Known"/>); a join
+    /// that grants nobody read none. A construction without the owner step hands over no join, and nothing is asked of it.
+    /// </summary>
+    private bool ReadersAreKnown(SentMessageThread sent, DataverseEntity preparedRecord) =>
+        _directMessageOwnerStep is null
+        || !IsMessageFiledUnderNoRecord(preparedRecord)
+        || sent.Join?.Assignment.JoinReaders is { Known: true };
 
     /// <summary>
     /// r4 task 022 (owner, 2026-12-11): the recipients an outbound Direct send did not reach, each with the reason the sender is shown.
@@ -3712,7 +3726,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// <summary>
     /// Files an outbound communication BEFORE it is sent (task 146 r1, verifier item 10) — the inherited reply regarding,
     /// then the primary association (regarding lookup, FR-26 stamp, denormalized fields) — and resolves its OWNER: the
-    /// team the ONE resolver names over every parent lookup now on the row, the named Secure team when any is secure. An
+    /// team the ONE resolver names over every parent lookup now on the row, the named Secure team when any is secure. A
     /// Message filed under no record (<see cref="IsMessageFiledUnderNoRecord"/>) is owned by the Direct message owner team from
     /// its create (<see cref="Sprk.Bff.Api.Services.Dataverse.UnfiledOwnership.DirectMessageTeam"/>); its readers are the people it
     /// is shared with. Any other UNFILED communication (an email, or a Message filed only under a contact, an account or an
@@ -6523,6 +6537,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         /// <summary>Dataverse said nothing about the sender (a fault, a throttle, or a 403 that is not an access answer such as a
         /// missing <c>prvActOnBehalfOfAnotherUser</c>). Fails closed, logged apart from <see cref="CannotRead"/>.</summary>
         Unknown,
+
+        /// <summary>The people who read the message were not read at its join, so the sender's own rights prove nothing about it.</summary>
+        ReadersUnknown,
     }
 
     /// <summary>
@@ -6541,10 +6558,21 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// 403 is <see cref="SenderReadCheck.Unknown"/>. <see cref="SenderReadCheck.CanRead"/> when the share seam is not composed
     /// (production always composes it: <c>CommunicationModule</c>). Never throws.
     /// </summary>
-    private async Task<SenderReadCheck> CheckSenderCanReadAsync(Guid communicationId, Guid senderSystemUserId, string correlationId)
+    /// <param name="readersKnown"><see cref="ReadersAreKnown"/>. <c>false</c> answers <see cref="SenderReadCheck.ReadersUnknown"/>,
+    /// whatever the sender's own rights are.</param>
+    private async Task<SenderReadCheck> CheckSenderCanReadAsync(
+        Guid communicationId, Guid senderSystemUserId, string correlationId, bool readersKnown = true)
     {
         if (_recordShares is null)
             return SenderReadCheck.CanRead;
+
+        if (!readersKnown)
+        {
+            _logger.LogWarning(
+                "The people who read message {CommunicationId} were not read at its join | CorrelationId: {CorrelationId}",
+                communicationId, correlationId);
+            return SenderReadCheck.ReadersUnknown;
+        }
 
         for (var attempt = 1; ; attempt++)
         {
