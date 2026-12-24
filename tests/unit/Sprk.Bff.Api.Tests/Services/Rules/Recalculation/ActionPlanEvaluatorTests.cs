@@ -1,17 +1,21 @@
 using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using NodaTime;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Rules.Admin;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Evaluation.Ip;
 using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Interactive;
 using Sprk.Bff.Api.Tests.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Tests.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Tests.Services.Rules.Store;
 using Sprk.Bff.Api.Tests.Shared.RulesFacts;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
@@ -221,7 +225,7 @@ public class ActionPlanEvaluatorTests
         (await rig.Evaluator.LoadReleaseAsync(CancellationToken.None)).ReleaseId.Should().Be(RulesReleaseFiles.ReleaseId);
         var unreadable = new Mock<IGenericEntityService>();
         unreadable.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException("throttled"));
-        var withSettings = new ActionPlanEvaluator(rig.Rows.Service, rig.Eval.Recorder, rig.Eval.Store.Store, rig.Eval.Time,
+        var withSettings = new ActionPlanEvaluator(rig.Rows.Service, rig.Eval.Recorder, rig.Eval.Store.Store, rig.Eval.Time, rig.Renewals,
             NullLogger<ActionPlanEvaluator>.Instance, new DocketingRunSettingsLoader(new DocketingSettingsStore(unreadable.Object)));
         var load = await withSettings.LoadReleaseAsync(CancellationToken.None);
         load.Index.Should().BeNull();
@@ -424,12 +428,98 @@ public class ActionPlanEvaluatorTests
         return rig;
     }
 
+    // ── Task 405n: what a renewal part was made from ──
+
+    [Fact(DisplayName = "405n: a plan with a renewal part comes with what it was made from: the Action, the trusted run's family, the hash of the release and the period's fingerprint, which equals the facts of now")]
+    public async Task ARenewalPart_ComesWithItsInputs()
+    {
+        var rig = await RenewalRigAsync();
+
+        var evaluated = await rig.EvaluateAsync();
+
+        evaluated.Code.Should().BeNull();
+        var renewal = evaluated.Renewal!;
+        renewal.Problem().Should().BeNull();
+        (renewal.ActionId, renewal.FamilyId).Should().Be((EvaluationRig.ActionId, RenewalWorld.Family));
+        renewal.ReleaseContentHash.Should().Be((await rig.Evaluator.LoadReleaseAsync(CancellationToken.None)).Index!.Key.ContentHash);
+        (renewal.Inputs.ActionTypeCode, renewal.Inputs.ActionBaseDate, renewal.Inputs.ActionRightId).Should().Be((Registered, "2026-01-01", Right));
+        renewal.Inputs.Periods.Should().Contain(p => p.RuleKey == RenewalInputsExecutionTests.FilingRule && p.Period == 1 && p.Fingerprint != null);
+
+        RenewalInputsRead Now(int filingYear) => new(Registered, new LocalDate(2026, 1, 1), Right, renewal.ReleaseContentHash,
+            RenewalInputsExecutionTests.FilingFacts(new LocalDate(filingYear, 3, 1)), []);
+        RenewalInputsAnswer Compare(int filingYear) => RenewalInputsReader.Compare(renewal.Inputs, RenewalInputsExecutionTests.FilingRule, 1, Right, Now(filingYear)).Inputs;
+        (Compare(2018), Compare(2019)).Should().Be((RenewalInputsAnswer.Equal, RenewalInputsAnswer.Changed));
+    }
+
+    [Theory(DisplayName = "405n must-fire: the renewal rows cannot be read when the plan is made: with the renewal switch on the Action is not evaluated now (a passing code, so the job stores nothing); off, the plan goes on without its inputs")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task InputsThatCannotBeRead_AreRetried_OnlyWhileTheySayAnything(bool switchedOn)
+    {
+        var rig = await RenewalRigAsync(switchedOn);
+        rig.Rows.Mock.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == IpRenewalPeriodWriter.Table), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("throttled"));
+
+        var evaluated = await rig.EvaluateAsync();
+
+        evaluated.Renewal.Should().BeNull();
+        evaluated.Code.Should().Be(switchedOn ? ExecutorCodes.RenewalInputsUnavailable : null);
+        (evaluated.Plan is null).Should().Be(switchedOn);
+        ActionEvaluationCodes.All.Should().Contain(ExecutorCodes.RenewalInputsUnavailable);
+        ActionEvaluationCodes.Final.Should().NotContain(ExecutorCodes.RenewalInputsUnavailable);
+    }
+
+    [Fact(DisplayName = "405n (must-not-fire): a plan without a renewal part records nothing and does not read the renewal rows")]
+    public async Task APlanWithoutARenewalPart_RecordsNothing()
+    {
+        var rig = await Rig.CreateAsync(link: Right);
+        await rig.RunAsync(Right);
+
+        var evaluated = await rig.EvaluateAsync();
+
+        evaluated.Plan.Should().NotBeNull();
+        evaluated.Renewal.Should().BeNull();
+        rig.Queries.Should().NotContain(q => q.EntityName == IpRenewalPeriodWriter.Table);
+    }
+
+    private const string Registered = "ASSET.REGISTRATION.RECORDED";
+
+    /// <summary>The committed full release, a registration Action whose trusted run is there, and the real reader of the renewal inputs; the right has no renewal row yet.</summary>
+    private static async Task<Rig> RenewalRigAsync(bool switchedOn = true)
+    {
+        var folder = Path.Combine(RulesReleaseFiles.ReleasesFolder, "2027.Q1-full-draft2");
+        var rig = await Rig.CreateAsync(link: Right, (File.ReadAllBytes(Path.Combine(folder, "bundle.json")), File.ReadAllBytes(Path.Combine(folder, "manifest.json"))));
+        var action = rig.Rows.Rows[EvaluationRig.ActionId];
+        action["sprk_eventtypecode"] = Registered;
+        action["sprk_basedate"] = new DateTime(2026, 1, 1);
+        action["createdby"] = new EntityReference("systemuser", RunRowsFake.Person);
+        rig.Eval.Facts = new StubFactResolver(_ => FactResolution.Found(new Sprk.Bff.Api.Services.Rules.Facts.FactSnapshot
+        {
+            RightId = Right,
+            FamilyId = RenewalWorld.Family,
+            ContractVersion = "1.6.0",
+            ReferenceRelease = "test",
+            AsOf = Instant.FromUtc(2026, 1, 1, 0, 0),
+            ActionId = null,
+            Source = FactSource.Ip,
+            Facts = RenewalInputsExecutionTests.FilingFacts(new LocalDate(2018, 3, 1)),
+            NullFacts = [],
+        }));
+        rig.Rows.Mock.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == IpRenewalPeriodWriter.Table), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new EntityCollection());
+        rig.Renewals = new RenewalInputsReader(rig.Rows.Service, new ServiceCollection().BuildServiceProvider(), rig.Eval.Time,
+            RenewalGuards.Switch(switchedOn), NullLogger<RenewalInputsReader>.Instance);
+        (await rig.Eval.RunAsync(new EvaluateActionPayload(EvaluationRig.ActionId, Right, FamilyId: RenewalWorld.Family))).Status.Should().Be(Sprk.Bff.Api.Services.Jobs.JobStatus.Completed);
+        return rig;
+    }
+
     /// <summary>The evaluator over <see cref="EvaluationRig"/>'s rows, recorder, facts and store; the run search answered over the rows.</summary>
     internal sealed class Rig
     {
         private Rig(EvaluationRig eval)
         {
             Eval = eval;
+            Renewals = new RenewalInputsDouble(eval.Rows.Service);
             SupportRunSearch(eval.Rows, Queries);
         }
 
@@ -454,8 +544,11 @@ public class ActionPlanEvaluatorTests
             };
         }
 
+        /// <summary>Records what a plan's renewal parts were made from.</summary>
+        public RenewalInputsReader Renewals { get; set; }
+
         public ActionPlanEvaluator Evaluator =>
-            new(Rows.Service, Eval.Recorder, Eval.Store.Store, Eval.Time, NullLogger<ActionPlanEvaluator>.Instance);
+            new(Rows.Service, Eval.Recorder, Eval.Store.Store, Eval.Time, Renewals, NullLogger<ActionPlanEvaluator>.Instance);
 
         /// <summary>Loads the release once, as the job does, and evaluates the Action against it as the background caller.</summary>
         public async Task<ActionPlanEvaluation> EvaluateAsync(Guid? actionId = null)
@@ -470,9 +563,9 @@ public class ActionPlanEvaluatorTests
         public int Writes => Rows.Calls.Count(c => c.StartsWith("create", StringComparison.Ordinal) || c.StartsWith("update", StringComparison.Ordinal)
                                                    || c.StartsWith("conditional", StringComparison.Ordinal));
 
-        public static async Task<Rig> CreateAsync(Guid? link)
+        public static async Task<Rig> CreateAsync(Guid? link, (byte[] Bundle, byte[] Manifest)? release = null)
         {
-            var rig = new Rig(await EvaluationRig.CreateAsync());
+            var rig = new Rig(await EvaluationRig.CreateAsync(release: release));
             var action = rig.Rows.AddAction(EvaluationRig.ActionId, Trigger, new DateTime(BaseDate.Year, BaseDate.Month, BaseDate.Day));
             if (link is { } right)
                 action[EngineEventRegardingLock.RightColumn] = new EntityReference("sprk_ipright", right);

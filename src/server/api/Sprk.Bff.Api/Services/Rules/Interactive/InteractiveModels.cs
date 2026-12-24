@@ -130,6 +130,12 @@ public static class InteractiveCodes
     public const string SyntheticFacts = "rules.interactive.synthetic_facts";
 
     /// <summary>
+    /// The plan has a renewal part, which only a background run applies (422; task 405n). The whole commit is refused, its other parts included: nothing
+    /// is recorded, executed or written. Preview is unaffected.
+    /// </summary>
+    public const string RenewalNotCommitted = "rules.interactive.renewal_not_committed";
+
+    /// <summary>
     /// The code of the constant notice on EVERY preview (never conditional: a notice shown only when something is hidden would reveal that hidden
     /// rights exist). Never on a background run's diagnostics.
     /// </summary>

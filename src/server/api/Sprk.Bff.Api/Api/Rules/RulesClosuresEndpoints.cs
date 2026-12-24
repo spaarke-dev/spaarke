@@ -82,7 +82,7 @@ public static partial class RulesEndpoints
             .AddRecordRouteAccessAuthorizationFilter(ClosureWriteOperation, ClosureTaskEventSet, "taskId")
             .WithName("ConfirmRulesTask")
             .WithSummary("Confirm a held Confirm-gated item into its Task")
-            .WithDescription("Internal users only; the caller needs Write on the item and Read and Write on the Action the item was raised by, asked as the caller. Turns a Pending Confirm: item into the Task its rules run's stored plan describes, in one write, and records who confirmed it. Confirming again is a 200 no-op that creates nothing twice. An item and an Action that are not about the same right are a 422 rules.closure.right_link_mismatch. An Action that no longer names the Action it came from and cannot be verified is a 422 rules.closure.source_action_unproven. A run that did not store its plan is a 409 (fails closed); the values come from the stored plan, never from the request.")
+            .WithDescription("Internal users only; the caller needs Write on the item and Read and Write on the Action the item was raised by, asked as the caller. Turns a Pending Confirm: item into the Task its rules run's stored plan describes, in one write, and records who confirmed it. Confirming again is a 200 no-op that creates nothing twice. An item and an Action that are not about the same right are a 422 rules.closure.right_link_mismatch. An Action that no longer names the Action it came from and cannot be verified is a 422 rules.closure.source_action_unproven. A run that did not store its plan is a 409 (fails closed); the values come from the stored plan, never from the request. An item of a renewal period needs the version the caller was looking at (400 rules.renewal.version_required); any other item may name it. An item that is at another version is a 409 rules.renewal.item_updated with its new version and dates. An item whose renewal plan is out of date is a 409 rules.renewal.item_out_of_date, and a period that already has the Task a 409 rules.renewal.period_task_exists or rules.renewal.period_task_unproven.")
             .Produces<TaskConfirmResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -210,9 +210,13 @@ public static partial class RulesEndpoints
             services.GetService<TimeProvider>() ?? TimeProvider.System, logger, ct);
         var probe = services.GetRequiredService<CallerRecordAccessProbe>();
         var filterLogger = services.GetService<ILogger<RecordRouteAccessAuthorizationFilter>>();
-        return new ClosureCaller(closer, today, async (rowId, token) =>
-            (await RecordRouteAccessAuthorizationFilter.DecideRouteRecordAsync(http, probe, ClosureWriteOperation, ClosureTaskEventSet, rowId, filterLogger, token))
-                .Access == RecordRouteAccessAuthorizationFilter.RouteRecordAccess.Allowed);
+        async Task<bool> MayAsync(string operation, Guid rowId, CancellationToken token) =>
+            (await RecordRouteAccessAuthorizationFilter.DecideRouteRecordAsync(http, probe, operation, ClosureTaskEventSet, rowId, filterLogger, token))
+                .Access == RecordRouteAccessAuthorizationFilter.RouteRecordAccess.Allowed;
+        return new ClosureCaller(closer, today, (rowId, token) => MayAsync(ClosureWriteOperation, rowId, token))
+        {
+            CanRead = (rowId, token) => MayAsync(HeldChangeReadOperation, rowId, token),
+        };
     }
 
     private static Guid? Closer(HttpContext http) =>
@@ -248,6 +252,8 @@ public static partial class RulesEndpoints
         var extensions = new Dictionary<string, object?> { ["errorCode"] = refusal.ErrorCode, ["traceId"] = http.TraceIdentifier };
         if (refusal.ReasonCode is not null)
             extensions["reasonCode"] = refusal.ReasonCode;
+        foreach (var (name, value) in refusal.Extensions ?? new Dictionary<string, object?>())
+            extensions[name] = value;
         return Results.Problem(statusCode: refusal.Status, detail: refusal.Detail, extensions: extensions);
     }
 }

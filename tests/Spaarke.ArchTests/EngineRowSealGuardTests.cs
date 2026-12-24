@@ -124,6 +124,7 @@ public sealed class EngineRowSealGuardTests
         [Rules + "Execution.EngineEventUpdate.Fields"] = "names the columns a write asks for; the writer checks the row",
         [Rules + "Execution.EngineEventWriter.CreateProvenanceColumns"] = "names the columns of a new row whose provenance is recorded",
         [Rules + "Execution.EngineEventWriter.CreateStampColumns"] = "writes: the stamp of a new row",
+        [Rules + "Execution.EngineEventWriter.HeldChangeRefreshed"] = "writes: the new run's stamp and seal of a held change its caller verified",
         [Rules + "Execution.EngineEventWriter.StampColumns"] = "writes: the stamp the writer's own conditional write stores, after its check",
         [Rules + "Execution.Outcomes.Events.CompletionActionEnqueuer.ClaimAndEnqueueAsync"] = "writes: a new Action's type code and base date",
         [Rules + "Execution.Outcomes.Events.CreateTaskHandler.ClaimColumns"] = "writes: a new Task's type code and base date",
@@ -142,7 +143,7 @@ public sealed class EngineRowSealGuardTests
         [Rules + "Evaluation.EvaluateActionJobHandler.ClaimsEngine"] = "narrows only: a row with any engine mark is held to the check",
         [Rules + "Execution.EngineEventColumns.StillNames"] = "refuses only: a changed row keeps the code it had; the writer's check follows",
         [Rules + "Execution.Outcomes.Events.EngineTaskOrigin.LostItsAction"] = "refuses only: chooses the words for a Task whose Action is gone",
-        [Rules + "Execution.Outcomes.Events.EngineTaskOrigin.IsHeldItem"] = "refuses only: the shape of a held item, asked of a row the caller verifies",
+        [Rules + "Execution.Outcomes.Events.EngineTaskOrigin.AwaitsAPerson"] = "refuses only: the shape of a held item, asked of a row the caller verifies",
         [Rules + "Closures.ClosureService.BlockPlan.CountNotAmong"] = "narrows only: adds to what a group close reports as not closed",
         [Rules + "Recalculation.RecalculationService.IsTypedEngineRow"] = "narrows only: adds to what recalculation counts as not selected",
         [Rules + "Recalculation.RecalculationService.NamedMemberOf"] = "narrows only: leaves the member of a refused row out of the plan's new Tasks",
@@ -151,7 +152,9 @@ public sealed class EngineRowSealGuardTests
         [Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.ReadPeriodRowsAsync"] = "a query's filter; Verified checks every row it answers",
         [Rules + "Recalculation.RecalculationJobHandler.AffectedActionsAsync"] = "narrows only: which Actions to look at; the service verifies their Tasks",
         [Rules + "Recalculation.RecalculationService.ReadTasksAsync"] = "a query's filter; the service verifies every row it answers",
-        [Rules + "Recalculation.RecalculationService.Changes"] = "names the column an item is about; the values come from the verified row",
+        [Rules + "Recalculation.RecalculationService.DateOf"] = "takes only a VerifiedEngineRow; reads one of its dates",
+        [Rules + "Recalculation.ChangeSetItem.IsGuardedPeriodTask"] = "compares the name of the column an item of a change set is about; reads no row",
+        [Rules + "Recalculation.RecalculationService.PlannedDates"] = "names the columns of the dates a plan gives; reads no row",
         [Rules + "Sweeps.Miss.MissQuery.Page"] = "a query's filter; MissDecision.Decide verifies every row it answers",
         [Rules + "Sweeps.Miss.MissNotifier.NotifyAsync"] = "the sweep's row, which MissDecision.Decide verified; the key is a notice's text",
         [Rules + "Evaluation.ActionPlanEvaluator.EvaluateAsync"] = "after TrustedRightOfAsync, which checks the same row",
@@ -177,7 +180,9 @@ public sealed class EngineRowSealGuardTests
             [Rules + "Execution.EngineRowSeal.ForCreate", Rules + "Execution.EngineRowSeal.Reseal", Rules + "Execution.EngineRowSeal.IsSealOf"],
         [Rules + "Execution.EngineRowSeal.IsSealOf"] = [Rules + "Execution.VerifiedEngineRow.Check", Rules + "Execution.SourceDeletedAction.ProveAsync"],
         [Rules + "Execution.EngineRowSeal.ForCreate"] = [Rules + "Execution.EngineEventCreator.CreateAsync"],
-        [Rules + "Execution.EngineRowSeal.Reseal"] = [Rules + "Execution.EngineEventWriter.UpdateAsync", Rules + "Execution.EngineEventWriter.ConfirmAsync"],
+        [Rules + "Execution.EngineRowSeal.Reseal"] =
+            [Rules + "Execution.EngineEventWriter.UpdateAsync", Rules + "Execution.EngineEventWriter.ConfirmAsync", Rules + "Execution.EngineEventWriter.HeldChangeRefreshed",
+             Rules + "Execution.EngineEventWriter.PlanHeldItemAgainAsync"], // task 405n: a held renewal Task that an evaluation plans again
 
         // Making a verified row.
         [Rules + "Execution.VerifiedEngineRow..ctor"] = [Rules + "Execution.VerifiedEngineRow.Check"],
@@ -236,6 +241,8 @@ public sealed class EngineRowSealGuardTests
             Rules + "Execution.EngineEventColumns..cctor", Rules + "Execution.EngineRowSeal..cctor", Rules + "Execution.EngineRowSeal.HasSeal",
             Rules + "Execution.EngineRowSeal.IsSealOf", Rules + "Execution.EngineEventCreator.CreateAsync", Rules + "Execution.EngineEventWriter.UpdateAsync",
             Rules + "Execution.EngineEventWriter.ConfirmAsync", Rules + "Execution.EngineEventRegardingLock.RefuseUpdateAsync",
+            Rules + "Execution.EngineEventWriter.HeldChangeRefreshed", // task 405n: a held change that takes the stamp of the run that proposed its date again
+            Rules + "Execution.EngineEventWriter.PlanHeldItemAgainAsync", // task 405n: a held renewal Task that an evaluation plans again
         ],
 
         // The columns that say who made a row: read with the check's own list only (CreatorPersonProvenanceOnlyGuardTests counts who names them).
@@ -255,6 +262,8 @@ public sealed class EngineRowSealGuardTests
         [
             Rules + "Execution.EngineEventColumns..cctor",
             Rules + "Execution.EngineEventWriter.UpdateAsync",
+            Rules + "Execution.EngineEventWriter.HeldChangeRefreshed",
+            Rules + "Execution.EngineEventWriter.PlanHeldItemAgainAsync", // task 405n: leaves them out of what it writes
         ],
         [WriterLists[0]] =
         [
@@ -277,6 +286,7 @@ public sealed class EngineRowSealGuardTests
             Rules + "Execution.Outcomes.Events.CompletionActionEnqueuer..cctor",
             Rules + "Execution.Outcomes.Events.CompletionActionEnqueuer.ReadTaskAsync",
             Rules + "Execution.Outcomes.Events.EngineTaskOrigin.TaskColumns",
+            Rules + "Execution.Outcomes.Fields.AcceptHeldChangeService.ReadTargetAsync", // task 405n: whether the held date is a renewal period's
             Rules + "Interactive.InteractiveRulesService..cctor",
         ],
         [ReadLists[1]] =
@@ -286,16 +296,20 @@ public sealed class EngineRowSealGuardTests
             Rules + "Evaluation.EngineOpenBlockReader..cctor",
             Rules + "Evaluation.EvaluateActionJobHandler..cctor",
             Rules + "Evaluation.RunRecorder.IsCurrentAsync",
+            Rules + "Execution.Core.RenewalPeriodTaskGuard.FindHeldAsync", // task 405n: the period's items that are still held for a person
             Rules + "Execution.EngineEventCreator.FindClaimAsync",
+            Rules + "Execution.EngineEventWriter.PlanHeldItemAgainAsync", // task 405n: the read its one write is bound to
             Rules + "Execution.EngineEventWriter.ReadAsync",
             Rules + "Execution.EngineEventWriter.ReadForCloseAsync",
             Rules + "Execution.EngineEventWriter.ReadForConfirmAsync",
+            Rules + "Execution.EngineEventWriter.ReplaceHeldChangesAsync", // task 405n: a recalculation's held change replaces the ones before it
             Rules + "Execution.Outcomes.Events.CompletionActionEnqueuer..cctor",
             Rules + "Execution.Outcomes.Events.CompletionActionEnqueuer.OwnMissActionBesideAsync",
             Rules + "Execution.Outcomes.Events.CompletionRegarding..cctor",
             Rules + "Execution.Outcomes.Events.TaskMissedRegarding..cctor",
             Rules + "Execution.Outcomes.Events.UndoService.ReadAsync",
             Rules + "Execution.Outcomes.Fields.AcceptHeldChangeService.ReadAsync",
+            Rules + "Execution.Outcomes.Fields.UpdateFieldHandler.SettledCodeAsync", // task 405n: how the held change a proposal found stands
             Rules + "Execution.Outcomes.Ip.EngineRenewalTaskConfirmation..cctor",
             Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake..cctor",
             Rules + "Recalculation.RecalculationService.ReadTasksAsync",

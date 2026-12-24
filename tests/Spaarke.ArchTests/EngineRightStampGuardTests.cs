@@ -99,10 +99,13 @@ public class EngineRightStampGuardTests
     /// <see cref="UpdateFieldHandler"/>, the one builder of a held change's request. No code re-points a request's right with a <c>with</c>.
     /// Task 405b part 2: a renewal period's completion takes its right from the intake (the right its verified claim row carries) or from the
     /// RaiseRenewal handler (the run's own right).
+    /// Task 405n: <c>RenewalTaskWrites</c> builds a request for the renewal guard's comparison only (no intents, never executed) from the matched Task's own
+    /// verified right (<c>TaskEngineRightAsync</c>, ruling C), the one its caller stamps with.
     /// </summary>
     private static readonly (Type Target, string Member, Type[] Allowed)[] RightOrigins =
     [
-        (typeof(PlanExecutionRequest), ".ctor", [typeof(EvaluateActionJobHandler), typeof(InteractiveRulesService)]),
+        (typeof(PlanExecutionRequest), ".ctor", [typeof(EvaluateActionJobHandler), typeof(InteractiveRulesService), typeof(RenewalTaskWrites),
+            typeof(Sprk.Bff.Api.Services.Rules.Evaluation.HeldRenewalItem)]), // task 405n slice 2c: the verified held item's own right; the request is compared, never executed
         (typeof(PlanExecutionRequest), "set_" + nameof(PlanExecutionRequest.RightId), []),
         (typeof(ClaimOnlyRow), nameof(ClaimOnlyRow.Create), [typeof(RecalculationService)]),
         (typeof(FieldWriteRequest), "set_" + nameof(FieldWriteRequest.EngineRightId), [typeof(RecalculationService)]),
@@ -468,6 +471,8 @@ public class EngineRightStampGuardTests
         typeof(RecalculationService),
         typeof(SourceDeletedAction), // task 405h: the right the key is for, and the one its answer gives the run (its readers: EngineRowSealGuardTests)
         typeof(Sprk.Bff.Api.Services.Rules.Execution.Core.RenewalPeriodTaskGuard), // task 405n: in the one method PeriodTaskLookUp names
+        typeof(Sprk.Bff.Api.Services.Rules.Evaluation.HeldRenewalItem), // task 405n (uac-r2 2026-12-24, item 1): the comparison is about the held item's own right
+        typeof(Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields.AcceptHeldChangeService), // task 405n: a held change and its Task must name the same right
     ];
 
     /// <summary>
@@ -476,17 +481,27 @@ public class EngineRightStampGuardTests
     /// </summary>
     internal static readonly IpCloseWriterCallSiteGuardTests.MemberSig PeriodTaskLookUp = IpCloseWriterCallSiteGuardTests.Sig(
         "Sprk.Bff.Api.Services.Rules.Execution.Core.RenewalPeriodTaskGuard", "FindAsync",
-        "Sprk.Bff.Api.Services.Rules.Evaluation.PlanExecutionRequest", "Spaarke.Rules.Plans.CreateTaskIntent", "System.Threading.CancellationToken");
+        "Sprk.Bff.Api.Services.Rules.Evaluation.PlanExecutionRequest", "Spaarke.Rules.Plans.CreateTaskIntent", "System.Nullable`1<System.Guid>", "System.Threading.CancellationToken");
 
-    [Fact(DisplayName = "405n (uac-r2 2026-12-22), 405h: the period Task look-up asks the shared check and reads the right in one method, pinned by its full signature")]
-    public void ThePeriodTaskLookUp_ReadsTheRightInOneMethod()
+    /// <summary>
+    /// The other one (task 405n, slices 2e and 2g). Reason: an evaluation plans a held renewal Task again only when it is a verified row. It asks for the
+    /// rows of one right, and answers verified rows.
+    /// </summary>
+    internal static readonly IpCloseWriterCallSiteGuardTests.MemberSig PeriodHeldItemLookUp = IpCloseWriterCallSiteGuardTests.Sig(
+        "Sprk.Bff.Api.Services.Rules.Execution.Core.RenewalPeriodTaskGuard", "FindHeldAsync",
+        "Sprk.Bff.Api.Services.Rules.Evaluation.PlanExecutionRequest", "Sprk.Bff.Api.Services.Rules.Evaluation.RenewalCheckPeriod", "System.Threading.CancellationToken");
+
+    private static readonly string[] PeriodLookUps = [PeriodTaskLookUp.ToString(), PeriodHeldItemLookUp.ToString()];
+
+    [Fact(DisplayName = "405n (uac-r2 2026-12-22), 405h: the period's two look-ups, for its Task and for its held items, each ask the shared check, and the first alone reads the right, pinned by full signature")]
+    public void ThePeriodLookUps_AskTheCheck()
     {
         using var module = Mono.Cecil.ModuleDefinition.ReadModule(typeof(Program).Assembly.Location);
         var references = IpCloseWriterCallSiteGuardTests.References(module).Where(r => r.Outer == PeriodTaskLookUp.Type).ToList();
         List<string> Askers(Type target, params string[] names) =>
             references.Where(r => r.TargetType == target.FullName && names.Contains(r.TargetName)).Select(r => r.Source).Distinct().ToList();
 
-        Assert.Equal([PeriodTaskLookUp.ToString()], Askers(typeof(EngineRowSeal), nameof(EngineRowSeal.Verify), nameof(EngineRowSeal.VerifyAndLog)));
+        Assert.Equal(PeriodLookUps.Order(StringComparer.Ordinal), Askers(typeof(EngineRowSeal), nameof(EngineRowSeal.Verify), nameof(EngineRowSeal.VerifyAndLog)).Order(StringComparer.Ordinal));
         Assert.Equal([PeriodTaskLookUp.ToString()], Askers(typeof(VerifiedEngineRow), "get_" + nameof(VerifiedEngineRow.RightId)));
         Assert.Empty(Askers(typeof(EngineEventColumns), nameof(EngineEventColumns.StillNames), nameof(EngineEventColumns.ReadEngineRight)));
     }

@@ -93,6 +93,7 @@ public class RunDiagnosticsTests
     [InlineData("rules.exec.period_row_untrusted", true)]
     [InlineData("rules.exec.period_outcome_unknown", true)]
     [InlineData("rules.exec.period_task_unproven", true)]
+    [InlineData("rules.exec.period_task_other_type", true)]
     [InlineData("rules.exec.renewal_inputs_not_comparable", true)]
     [InlineData("rules.exec.period_standing_abandoned", false)]
     [InlineData("rules.exec.period_settled", false)]

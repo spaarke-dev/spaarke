@@ -1,9 +1,14 @@
+using System.Globalization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Spaarke.Core.Auth;
 using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Infrastructure.DI;
 using Sprk.Bff.Api.Infrastructure.Errors;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Identity;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
 
 namespace Sprk.Bff.Api.Api.Rules;
@@ -82,8 +87,9 @@ public static partial class RulesEndpoints
             .AddRecordRouteAccessAuthorizationFilter(HeldChangeTargetWriteOperation, HeldChangeEventSet, "targetId")
             .WithName("AcceptRulesHeldFieldChange")
             .WithSummary("Accept a held field change: write its proposed value to the target row")
-            .WithDescription("Internal users only. The caller needs Read on the held-change Task and Write on the target row, both asked as the caller. A held change that does not exist or that the caller cannot read is the uniform 404. A row the caller can read that is not an acceptable held change (not a held change, not written by the engine, or naming another row) is a 409 held_change_not_acceptable; a closed held change, or one whose target value changed since it was raised, is a 409 too. Accepting again writes no new value.")
+            .WithDescription("Internal users only. The caller needs Read on the held-change Task and Write on the target row, both asked as the caller. A held change that does not exist or that the caller cannot read is the uniform 404. A row the caller can read that is not an acceptable held change (not a held change, not written by the engine, or naming another row) is a 409 held_change_not_acceptable; a closed held change, or one whose target value changed since it was raised, is a 409 too. Accepting again writes no new value. A held date of a renewal period's Task needs the version the caller was looking at (400 rules.renewal.version_required) and is a 409 rules.renewal.item_updated at another version, a 409 rules.renewal.item_out_of_date when what it was planned from has changed, and a 503 rules.renewal.unavailable when that cannot be checked now.")
             .Produces<HeldChangeAcceptResponse>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound)
@@ -203,7 +209,11 @@ public static partial class RulesEndpoints
         return decision.Access;
     }
 
-    internal static async Task<IResult> AcceptHeldChange(Guid targetId, Guid heldChangeId, HttpContext http, CancellationToken ct)
+    /// <summary>The 400 errorCode of a malformed version.</summary>
+    internal const string HeldChangeInvalidRequestCode = "rules.field.invalid_request";
+
+    internal static async Task<IResult> AcceptHeldChange(
+        Guid targetId, Guid heldChangeId, [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] HeldChangeAcceptRequest? body, HttpContext http, CancellationToken ct)
     {
         // Set by filter 1; absent only if the route lost that filter, which must refuse rather than write as nobody.
         if (!http.Items.TryGetValue(HeldChangeAcceptorItemKey, out var acceptor) || acceptor is not Guid acceptedBy || acceptedBy == Guid.Empty)
@@ -215,7 +225,10 @@ public static partial class RulesEndpoints
         if (!TryResolveAcceptHeldChange(http, out var service))
             return HeldChangeProblem(StatusCodes.Status503ServiceUnavailable, HeldChangeNotConfiguredCode, "The rules engine is not configured in this environment.", http);
 
-        var result = await service.AcceptAsync(heldChangeId, targetId, acceptedBy, ct);
+        if (body?.Version is { } version && !HeldRenewalItem.IsVersion(version))
+            return HeldChangeProblem(StatusCodes.Status400BadRequest, HeldChangeInvalidRequestCode, "The version must be the row version of the held change.", http);
+
+        var result = await service.AcceptAsync(heldChangeId, targetId, acceptedBy, body?.Version, ct);
         return HeldChangeAcceptResult(result, heldChangeId, targetId, http);
     }
 
@@ -231,7 +244,7 @@ public static partial class RulesEndpoints
         ArgumentNullException.ThrowIfNull(result);
         return result.Outcome switch
         {
-            FieldWriteOutcome.Written => Results.Ok(new HeldChangeAcceptResponse(heldChangeId, targetId, result.Field)),
+            FieldWriteOutcome.Written => Results.Ok(new HeldChangeAcceptResponse(heldChangeId, targetId, result.Field, result.Note)),
             FieldWriteOutcome.NotFound => ProblemDetailsHelper.UniformRecordNotFound(http),
             FieldWriteOutcome.Refused when result.Code is AcceptHeldChangeService.NotAHeldChangeCode or AcceptHeldChangeService.HeldChangeTargetMismatchCode
                 or AcceptHeldChangeService.HeldChangeNotIntactCode =>
@@ -240,6 +253,24 @@ public static partial class RulesEndpoints
                 HeldChangeProblem(StatusCodes.Status409Conflict, result.Code, "This held change is already closed.", http),
             FieldWriteOutcome.Refused when result.Code is AcceptHeldChangeService.HeldChangeStaleCode =>
                 HeldChangeProblem(StatusCodes.Status409Conflict, result.Code, "The value changed since this held change was raised, so it was not applied.", http),
+            // Task 405n: a held date change of a renewal period.
+            FieldWriteOutcome.Refused when result.Code is RenewalItemCodes.VersionRequired =>
+                HeldChangeProblem(StatusCodes.Status400BadRequest, result.Code, RenewalItemCodes.VersionRequiredText, http),
+            FieldWriteOutcome.Refused when result.Code is RenewalItemCodes.Updated =>
+                HeldChangeProblem(StatusCodes.Status409Conflict, result.Code, RenewalItemCodes.UpdatedAcceptText, http, new Dictionary<string, object?>
+                {
+                    ["currentVersion"] = result.Now?.Version,
+                    ["field"] = result.Field,
+                    ["proposedDate"] = result.Now?.ProposedDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                }),
+            FieldWriteOutcome.Refused when result.Code is RenewalItemCodes.OutOfDate =>
+                HeldChangeProblem(StatusCodes.Status409Conflict, result.Code, RenewalItemCodes.OutOfDateText, http, new Dictionary<string, object?>
+                {
+                    ["heldChangeId"] = result.Now?.Id,
+                    ["heldChangeName"] = result.Now?.Name,
+                }),
+            FieldWriteOutcome.Refused when result.Code is RenewalItemCodes.Unavailable =>
+                HeldChangeProblem(StatusCodes.Status503ServiceUnavailable, result.Code, RenewalItemCodes.UnavailableText, http),
             FieldWriteOutcome.Conflict =>
                 HeldChangeProblem(StatusCodes.Status409Conflict, result.Code ?? HeldChangeRowChangedCode, "The record changed while the held change was applied. Try again.", http),
             FieldWriteOutcome.Refused =>
@@ -268,12 +299,27 @@ public static partial class RulesEndpoints
         }
     }
 
-    private static IResult HeldChangeProblem(int status, string errorCode, string detail, HttpContext http) =>
-        Results.Problem(
-            statusCode: status,
-            detail: detail,
-            extensions: new Dictionary<string, object?> { ["errorCode"] = errorCode, ["traceId"] = http.TraceIdentifier });
+    private static IResult HeldChangeProblem(int status, string errorCode, string detail, HttpContext http, IReadOnlyDictionary<string, object?>? more = null)
+    {
+        var extensions = new Dictionary<string, object?> { ["errorCode"] = errorCode, ["traceId"] = http.TraceIdentifier };
+        foreach (var (name, value) in more ?? new Dictionary<string, object?>())
+            extensions[name] = value;
+        return Results.Problem(statusCode: status, detail: detail, extensions: extensions);
+    }
 }
 
+/// <summary>An acceptance's optional body (task 405n).</summary>
+/// <param name="Version">
+/// The held change's row version (<c>versionnumber</c>, its digits) from the read the person was looking at. Required when the target is a Task of a renewal
+/// period; optional otherwise. When given, the held change is accepted at that version only.
+/// </param>
+public sealed record HeldChangeAcceptRequest(string? Version);
+
 /// <summary>An accepted held change: the held change, the row written and the field (a column name; never its value, ADR-015).</summary>
-public sealed record HeldChangeAcceptResponse(Guid HeldChangeId, Guid TargetId, string Field);
+/// <param name="Note">
+/// Task 405n: a code when a renewal date was accepted while the renewal switch is off and what it was planned from is no longer so
+/// (<c>rules.renewal.item_out_of_date</c>), or that could not be checked (<c>rules.renewal.unavailable</c>). Omitted otherwise.
+/// </param>
+public sealed record HeldChangeAcceptResponse(
+    Guid HeldChangeId, Guid TargetId, string Field,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Note = null);

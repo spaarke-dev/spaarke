@@ -14,6 +14,7 @@ using Spaarke.Scheduling;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
+using Sprk.Bff.Api.Services.Rules.Closures;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
@@ -90,21 +91,24 @@ internal sealed class RenewalWorld : IEngineEventCreator
                     .Select(r => Projected(r, q.ColumnSet)).ToList());
             });
         Entities.Setup(e => e.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
-            .Returns((string table, Guid id, string[] columns, CancellationToken _) => Table(table).TryGetValue(id, out var row)
-                ? Task.FromResult(Projected(row, new ColumnSet(columns)))
-                : Task.FromException<Entity>(new System.ServiceModel.FaultException<OrganizationServiceFault>(
-                    new OrganizationServiceFault { ErrorCode = -2147220969, Message = "Does Not Exist" })));
-        Entities.Setup(e => e.UpdateIfRowVersionMatchesAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
-            .Returns((string table, Guid id, string version, Dictionary<string, object> fields, CancellationToken _) =>
+            .Returns(async (string table, Guid id, string[] columns, CancellationToken _) =>
             {
-                var row = Table(table)[id];
-                if (row.RowVersion != version)
-                    return Task.FromException(new System.Data.DBConcurrencyException("version mismatch"));
-                foreach (var (column, value) in fields)
-                    row[column] = value is DBNull ? null : value;
-                row["modifiedby"] = new EntityReference("systemuser", App);
-                row.RowVersion = Next();
-                return Task.CompletedTask;
+                if (BeforeRow is { } hook)
+                    await hook(table, id);
+                return Table(table).TryGetValue(id, out var row)
+                    ? Projected(row, new ColumnSet(columns))
+                    : throw new System.ServiceModel.FaultException<OrganizationServiceFault>(
+                        new OrganizationServiceFault { ErrorCode = -2147220969, Message = "Does Not Exist" });
+            });
+        Entities.Setup(e => e.UpdateIfRowVersionMatchesAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .Returns((string table, Guid id, string version, Dictionary<string, object> fields, CancellationToken _) => UpdateAt(table, [(id, fields, version)]));
+        Entities.Setup(e => e.BulkUpdateIfRowVersionsMatchAsync(It.IsAny<string>(), It.IsAny<List<(Guid id, Dictionary<string, object> fields, long rowVersion)>>(), It.IsAny<CancellationToken>()))
+            .Returns((string table, List<(Guid id, Dictionary<string, object> fields, long rowVersion)> updates, CancellationToken _) => UpdateAt(table, updates.Select(u => (u.id, u.fields, u.rowVersion.ToString(CultureInfo.InvariantCulture))).ToList()));
+        Entities.Setup(e => e.CreateAsync(It.Is<Entity>(r => r.LogicalName == RunRecorder.RunEntity), It.IsAny<CancellationToken>()))
+            .Returns((Entity row, CancellationToken _) =>
+            {
+                Runs.Add(row.Id, Stored(row, App));
+                return Task.FromResult(row.Id);
             });
         Entities.Setup(e => e.ExecuteTransactionAsync(It.IsAny<IReadOnlyList<OrganizationRequest>>(), It.IsAny<CancellationToken>()))
             .Returns((IReadOnlyList<OrganizationRequest> requests, CancellationToken _) =>
@@ -125,6 +129,11 @@ internal sealed class RenewalWorld : IEngineEventCreator
 
     public Dictionary<Guid, Entity> Records { get; } = [];
 
+    public Dictionary<Guid, Entity> ClosedReasons { get; } = [];
+
+    /// <summary>The rows of the runs that stored their plan (<see cref="Store"/>).</summary>
+    public Dictionary<Guid, Entity> Runs { get; } = [];
+
     public ExpiringLease Lease { get; } = new();
 
     /// <summary>What happened, in order: the reads by kind, "facts", "renew" (the right's own lease), "create", "w3 write".</summary>
@@ -132,6 +141,9 @@ internal sealed class RenewalWorld : IEngineEventCreator
 
     /// <summary>Runs before a query answers: another run, or a fault.</summary>
     public Func<QueryExpression, Task>? BeforeRead { get; set; }
+
+    /// <summary>Runs before one row is read by its id (the table and the id): a fault.</summary>
+    public Func<string, Guid, Task>? BeforeRow { get; set; }
 
     /// <summary>Runs before an engine row is created.</summary>
     public Func<EngineEventCreate, Task>? BeforeCreate { get; set; }
@@ -147,6 +159,9 @@ internal sealed class RenewalWorld : IEngineEventCreator
 
     /// <summary>The faults of the inputs read.</summary>
     public Exception? InputsFault { get; set; }
+
+    /// <summary>The type codes that a test gives an Action, for the inputs of its plans and for a read of them alike; the others have one type.</summary>
+    public Dictionary<Guid, string> ActionTypes { get; } = [];
 
     /// <summary>What a test changes about the inputs besides the grant date (the Action's own values); null: the Action is gone.</summary>
     public Func<RenewalInputsRead, RenewalInputsRead?> Changed { get; set; } = n => n;
@@ -172,16 +187,62 @@ internal sealed class RenewalWorld : IEngineEventCreator
     public RenewalRightGuard Guard() => RenewalGuards.Guard(Entities.Object, new Inputs(this), Lease);
 
     public RaiseRenewalHandler Raise(bool switchedOn = true) => new(
-        Entities.Object, Writer(), new CompletionActionEnqueuer(Entities.Object, this, RenewalReleaseTestData.Jobs([], () => false),
-            new ReleaseRulesReader(null!, null!, NullLogger<ReleaseRulesReader>.Instance), Evaluation.TrustedRightTestSupport.Over(Entities.Object),
-            NullLogger<CompletionActionEnqueuer>.Instance),
+        Entities.Object, Writer(), Completions(),
         Microsoft.Extensions.Options.Options.Create(new IpRenewalsOptions { Enabled = switchedOn }), NullLogger<RaiseRenewalHandler>.Instance);
 
     public IpRenewalPeriodWriter Writer() => new(
-        Entities.Object, new RecordOwnershipResolverDouble(), Lease,
-        new IpRenewalDecisionWriter(Entities.Object, Lease, new NoEngineRenewalTaskConfirmation(), _ => Task.FromResult(RecordWriter),
-            _standing.WriteAsync, TimeProvider.System, NullLogger<IpRenewalDecisionWriter>.Instance),
-        Shared.Ip.IpReinstatementSamples.NoneReader(), NullLogger<IpRenewalPeriodWriter>.Instance);
+        Entities.Object, new RecordOwnershipResolverDouble(), Lease, Decisions(), Shared.Ip.IpReinstatementSamples.NoneReader(), NullLogger<IpRenewalPeriodWriter>.Instance);
+
+    /// <summary>IP's writer of a period's decision, and its answer about how a period stands, over the same rows and lease.</summary>
+    public IpRenewalDecisionWriter Decisions() => new(
+        Entities.Object, Lease, new NoEngineRenewalTaskConfirmation(), _ => Task.FromResult(RecordWriter),
+        _standing.WriteAsync, TimeProvider.System, NullLogger<IpRenewalDecisionWriter>.Instance);
+
+    /// <summary>What <see cref="Closures"/> logged.</summary>
+    public Recalculation.CapturedLog ClosureLog { get; } = new();
+
+    /// <summary>The service that confirms a held item, over the same rows, lease and inputs as the executor.</summary>
+    public ClosureService Closures() => new(
+        Entities.Object, RenewalGuards.Events(Entities.Object), Completions(),
+        new RunRecorder(Entities.Object, new RecordOwnershipResolverDouble(), TimeProvider.System, NullLogger<RunRecorder>.Instance),
+        new ServiceCollection().AddSingleton(Guard()).AddSingleton(new RenewalPeriodTaskGuard(Entities.Object, NullLogger<RenewalPeriodTaskGuard>.Instance))
+            .AddSingleton(Decisions()).BuildServiceProvider(),
+        ClosureLog.For<ClosureService>())
+    { RightSource = ClosureRight.Over(Entities.Object) };
+
+    private CompletionActionEnqueuer Completions() => new(Entities.Object, this, RenewalReleaseTestData.Jobs([], () => false),
+        new ReleaseRulesReader(null!, null!, NullLogger<ReleaseRulesReader>.Instance), Evaluation.TrustedRightTestSupport.Over(Entities.Object),
+        NullLogger<CompletionActionEnqueuer>.Instance);
+
+    /// <summary>The run row of <paramref name="plan"/>, as the evaluation job leaves it: its plan, the plan's hash and what its renewal parts were made from.</summary>
+    /// <returns>The run's id.</returns>
+    public Guid Store(MadePlan plan, string passKey, bool planStored = true, Guid? right = null)
+    {
+        var action = Guid.Parse(plan.Plan.Source!.ActionId);
+        var id = RunRecorder.RunIdFor(action, right ?? RightId, passKey);
+        using var document = System.Text.Json.JsonDocument.Parse(PlanJson.Canonical(plan.Plan));
+        var state = new RulesRunState
+        {
+            RunId = id,
+            ActionEventId = action,
+            RightId = right ?? RightId,
+            PassKey = passKey,
+            AsOf = "2026-01-01",
+            EvaluatedAt = "2026-01-01T09:00:00Z",
+            Status = RulesRunStatus.Completed,
+            PlanHash = PlanJson.Hash(plan.Plan),
+            PlanStored = planStored,
+            Plan = planStored ? document.RootElement.Clone() : null,
+            RenewalInputs = plan.Inputs,
+            FactSource = nameof(Sprk.Bff.Api.Services.Rules.Facts.FactSource.Ip),
+        };
+        Runs[id] = Stored(new Entity(RunRecorder.RunEntity, id)
+        {
+            [RunRecorder.JobTypeColumn] = new OptionSetValue((int)Sprk.Bff.Api.Models.ProcessingJobType.RulesEvaluation),
+            [RunRecorder.ResultColumn] = state.Serialize(),
+        }, App);
+        return id;
+    }
 
     // ── Plans ──
 
@@ -238,8 +299,10 @@ internal sealed class RenewalWorld : IEngineEventCreator
             Intents = intents,
             Diagnostics = [],
         };
-        return new MadePlan(plan, RenewalInputsDouble.InputsOf(plan, RightId, n => n with { Facts = FactsOf(from), Rows = Rows() }));
+        return new MadePlan(plan, RenewalInputsDouble.InputsOf(plan, RightId, n => n with { ActionTypeCode = TypeOf(source), Facts = FactsOf(from), Rows = Rows() }));
     }
+
+    private string TypeOf(Guid action) => ActionTypes.GetValueOrDefault(action, "ASSET.GRANT.RECORDED");
 
     public static CreateTaskIntent TaskOf(Guid action, DerivationTrace trace, string member, string type, LocalDate due) => new()
     {
@@ -277,7 +340,7 @@ internal sealed class RenewalWorld : IEngineEventCreator
             if (world.InputsFault is { } fault)
                 throw fault;
             var rows = await IpRenewalRowReader.ReadRightAsync(world.Entities.Object, request.RightId, ct);
-            var read = world.Changed(RenewalInputsDouble.Now(request.RightId) with { Facts = FactsOf(world.Grant), Rows = rows });
+            var read = world.Changed(RenewalInputsDouble.Now(request.RightId) with { ActionTypeCode = world.TypeOf(request.ActionEventId), Facts = FactsOf(world.Grant), Rows = rows });
             if (world.AfterInputs is { } hook)
                 await hook();
             return read;
@@ -305,6 +368,23 @@ internal sealed class RenewalWorld : IEngineEventCreator
         row[column] = value;
         row["modifiedby"] = new EntityReference("systemuser", by ?? App);
         row.RowVersion = Next();
+    }
+
+    /// <summary>The application's conditional update: every row at the version named, or none is written.</summary>
+    private Task UpdateAt(string table, List<(Guid Id, Dictionary<string, object> Fields, string Version)> updates)
+    {
+        if (updates.Exists(u => Table(table)[u.Id].RowVersion != u.Version))
+            return Task.FromException(new System.Data.DBConcurrencyException("version mismatch"));
+        foreach (var (id, fields, _) in updates)
+        {
+            var row = Table(table)[id];
+            foreach (var (column, value) in fields)
+                row[column] = value is DBNull ? null : value;
+            row["modifiedby"] = new EntityReference("systemuser", App);
+            row.RowVersion = Next();
+        }
+
+        return Task.CompletedTask;
     }
 
     private string Next() => (++_version).ToString(CultureInfo.InvariantCulture);
@@ -368,6 +448,8 @@ internal sealed class RenewalWorld : IEngineEventCreator
         IpRenewalPeriodWriter.Table => Renewals,
         IpRenewalDecisionWriter.RecordTable => Records,
         "sprk_ipfamily" => [],
+        IpStatusRules.ClosedReasonTable => ClosedReasons,
+        RunRecorder.RunEntity => Runs,
         _ => throw new InvalidOperationException($"Unexpected table {name}"),
     };
 

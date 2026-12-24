@@ -150,7 +150,7 @@ public sealed class ClosureConfirmServiceTests
     [Fact(DisplayName = "409b binding for 406: the confirmer is the authenticated caller argument; the request body has no field that could carry one")]
     public async Task TheConfirmer_IsTheCaller_NeverTheBody()
     {
-        typeof(TaskConfirmRequest).GetProperties().Select(p => p.Name).Should().Equal(["RightId"]);
+        typeof(TaskConfirmRequest).GetProperties().Select(p => p.Name).Should().Equal(["RightId", "Version"], "task 405n adds the version the person looked at, and nobody");
 
         var result = await _rig.Service().ConfirmAsync(ClosureTestRig.HeldItem, ClosureTestRig.ConfirmRequest(), _rig.Caller(ClosureTestRig.Forger), CancellationToken.None);
 

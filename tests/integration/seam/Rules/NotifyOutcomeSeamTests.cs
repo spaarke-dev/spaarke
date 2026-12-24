@@ -477,6 +477,8 @@ public sealed class NotifyOutcomeSeamTests
             var services = new ServiceCollection().AddLogging();
             services.AddSingleton(dataverse.Object);
             services.AddSingleton<IEngineEventCreator>(Claims);
+            // The run recorder's create door resolves the owner (AddDataverseMetadataServices in the host).
+            services.AddSingleton<Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver>(new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble());
             services.AddSingleton(identities.Object);
             services.AddSingleton<Microsoft.Extensions.Configuration.IConfiguration>(new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build());
             services.AddSingleton(sp => new OutboxService(sp.GetRequiredService<IGenericEntityService>(), NullLogger<OutboxService>.Instance));

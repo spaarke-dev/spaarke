@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Moq;
+using NodaTime;
 using Spaarke.Dataverse;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
@@ -14,6 +15,7 @@ using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Execution.Core;
@@ -223,13 +225,47 @@ public sealed class RenewalGuardTests
 
             foreach (var asked in parts)
             {
-                var found = await new RenewalPeriodTaskGuard(_world.Entities.Object, NullLogger<RenewalPeriodTaskGuard>.Instance).FindAsync(request, TaskOf(asked, version: 4), CancellationToken.None);
+                var found = await new RenewalPeriodTaskGuard(_world.Entities.Object, NullLogger<RenewalPeriodTaskGuard>.Instance).FindAsync(request, TaskOf(asked, version: 4), null, CancellationToken.None);
                 found.Should().Be(new PeriodTaskLookup(asked == part ? existing : null, null), $"{state} {part}, asked for {asked}");
             }
 
-            (await new RenewalPeriodTaskGuard(_world.Entities.Object, NullLogger<RenewalPeriodTaskGuard>.Instance).FindAsync(request, TaskOf(part, version: 3), CancellationToken.None))
+            (await new RenewalPeriodTaskGuard(_world.Entities.Object, NullLogger<RenewalPeriodTaskGuard>.Instance).FindAsync(request, TaskOf(part, version: 3), null, CancellationToken.None))
                 .Should().Be(default(PeriodTaskLookup), "the same key is the claim's to answer");
         }
+    }
+
+    [Theory(DisplayName = "405n G1 must-fire: the same rule's Task for the member with another Task type is told apart, whatever its state, version and Action; must-not-fire: another rule's, another member's, a row with no Task type, one whose key is not a Task's, one under another right's Action, and one beside the period's own Task")]
+    [InlineData("an older version's", true)]
+    [InlineData("closed", true)]
+    [InlineData("inactive", true)]
+    [InlineData("another Action's of the same right", true)]
+    [InlineData("another rule's", false)]
+    [InlineData("another member's", false)]
+    [InlineData("it has no Task type", false)]
+    [InlineData("its key is not a Task's", false)]
+    [InlineData("its Action is about another right", false)]
+    [InlineData("beside the period's Task", false)]
+    public async Task ATaskOfAnotherType_IsToldApart(string what, bool found)
+    {
+        var source = what is "another Action's of the same right" or "its Action is about another right" ? RenewalWorld.OtherAction : RenewalWorld.ActionId;
+        var rule = RenewalWorld.RuleOf(what == "another rule's" ? "ANOTHER-RULE" : RenewalWorld.RuleKey, 3);
+        var trace = new DerivationTrace { Rule = rule, EffectiveDate = new LocalDate(2022, 6, 1), Steps = [], Facts = [], Authorities = [] };
+        var other = await SeedAsync(RenewalWorld.TaskOf(source, trace, what == "another member's" ? "period:4/grace" : "period:4/due", "PAT.OLD.TYPE", new LocalDate(2026, 6, 1)),
+            what is "closed" or "inactive" ? what : "open");
+        _world.Events[other][EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, source);
+        if (what == "it has no Task type")
+            _world.Events[other].Attributes.Remove(CreateTaskHandler.TypeCodeColumn);
+        if (what == "its key is not a Task's")
+            _world.Events[other][EngineEventColumns.IntentKey] = IntentId.Compute(source.ToString("D"), rule, IntentKind.UpdateField, "period:4/due");
+        _world.Events[other].Sealed();
+        if (what == "its Action is about another right")
+            _world.Events[RenewalWorld.OtherAction][EngineEventRegardingLock.RightColumn] = new EntityReference("sprk_ipright", RenewalWorld.OtherRight);
+        Guid? existing = what == "beside the period's Task" ? await SeedAsync(TaskOf("due", version: 2), "closed") : null;
+
+        var answer = await new RenewalPeriodTaskGuard(_world.Entities.Object, NullLogger<RenewalPeriodTaskGuard>.Instance)
+            .FindAsync(_world.RequestOf(_world.Make(), NewRun), TaskOf("due", version: 4), null, CancellationToken.None);
+
+        answer.Should().Be(new PeriodTaskLookup(existing, null, null, found ? other : null));
     }
 
     [Fact(DisplayName = "405h with 405n G1: a row that is not verified is logged once by each look-up with its id and the reason, never with a stamp; another member's look-up skips it and says so")]
@@ -242,14 +278,39 @@ public sealed class RenewalGuardTests
         var guard = new RenewalPeriodTaskGuard(_world.Entities.Object, logger.Object);
         var request = _world.RequestOf(_world.Make(), NewRun);
 
-        (await guard.FindAsync(request, TaskOf("grace", version: 4), CancellationToken.None)).Should().Be(default(PeriodTaskLookup));
+        (await guard.FindAsync(request, TaskOf("grace", version: 4), null, CancellationToken.None)).Should().Be(default(PeriodTaskLookup));
         var skipped = logger.Invocations.Where(i => i.Method.Name == nameof(ILogger.Log)).Should().ContainSingle().Subject.Arguments[2].ToString();
         skipped.Should().Contain("another member").And.Contain(existing.ToString()).And.Contain(EngineRowSeal.SealMismatch).And.NotContain("another-release");
         logger.Invocations.Clear();
 
-        (await guard.FindAsync(request, TaskOf("due", version: 4), CancellationToken.None)).Should().Be(new PeriodTaskLookup(null, null, existing));
+        (await guard.FindAsync(request, TaskOf("due", version: 4), null, CancellationToken.None)).Should().Be(new PeriodTaskLookup(null, null, existing));
         var line = logger.Invocations.Where(i => i.Method.Name == nameof(ILogger.Log)).Should().ContainSingle().Subject.Arguments[2].ToString();
         line.Should().Contain(existing.ToString()).And.Contain(EngineRowSeal.SealMismatch).And.NotContain("another-release");
+    }
+
+    [Theory(DisplayName = "405n G1 (uac-r2 2026-12-24): asked for a held item, the look-up leaves out that one row by its id: the Task with the plan's own key is the period's Task; must-not-fire: the item itself, another held item with that key and a row that holds only the claim, none of which has a Task type")]
+    [InlineData("the plan's own Task", true)]
+    [InlineData("the item itself", false)]
+    [InlineData("another held item", false)]
+    [InlineData("a claim", false)]
+    public async Task ForAHeldItem_OnlyItsOwnRowIsLeftOut(string what, bool found)
+    {
+        var plans = TaskOf("due", version: 4);
+        var row = await SeedAsync(plans, "open");
+        if (what != "the plan's own Task")
+        {
+            _world.Events[row].Attributes.Remove(CreateTaskHandler.TypeCodeColumn);
+            _world.Events[row][EngineEventColumns.ConfirmationState] = new OptionSetValue((int)EngineConfirmationState.Pending);
+        }
+
+        if (what == "a claim")
+            _world.Events[row].Attributes.Remove(EngineEventColumns.MemberKey);
+        _world.Events[row].Sealed();
+
+        var answer = await new RenewalPeriodTaskGuard(_world.Entities.Object, NullLogger<RenewalPeriodTaskGuard>.Instance)
+            .FindAsync(_world.RequestOf(_world.Make(), NewRun), plans, what == "the item itself" ? row : Guid.NewGuid(), CancellationToken.None);
+
+        answer.Should().Be(new PeriodTaskLookup(found ? row : null, null));
     }
 
     [Fact(DisplayName = "405n G1: an answer that is not whole is a fault, never 'none'")]
@@ -259,7 +320,7 @@ public sealed class RenewalGuardTests
         entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new EntityCollection { MoreRecords = true });
 
-        await FluentActions.Awaiting(() => new RenewalPeriodTaskGuard(entities.Object, NullLogger<RenewalPeriodTaskGuard>.Instance).FindAsync(_world.RequestOf(_world.Make(), Run), TaskOf("due", 3), CancellationToken.None))
+        await FluentActions.Awaiting(() => new RenewalPeriodTaskGuard(entities.Object, NullLogger<RenewalPeriodTaskGuard>.Instance).FindAsync(_world.RequestOf(_world.Make(), Run), TaskOf("due", 3), null, CancellationToken.None))
             .Should().ThrowAsync<InvalidOperationException>();
     }
 

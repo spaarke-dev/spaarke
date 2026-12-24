@@ -107,7 +107,12 @@ internal static class RenewalGuards
         OutcomeHandlerRegistry handlers, IEngineEventCreator creator, GateSettings? settings = null, ILogger<PlanExecutor>? logger = null,
         IGenericEntityService? entities = null, RenewalInputsReader? inputs = null, IScheduledJobLease? lease = null, IGenericEntityService? tasks = null) =>
         new(handlers, creator, settings ?? GateSettings.None, Guard(entities, inputs, lease), new RenewalPeriodTaskGuard(tasks ?? NoRows(), NullLogger<RenewalPeriodTaskGuard>.Instance),
+            Events(tasks ?? NoRows()), new RunRecorder(tasks ?? NoRows(), new RecordOwnershipResolverDouble(), TimeProvider.System, NullLogger<RunRecorder>.Instance),
             logger ?? NullLogger<PlanExecutor>.Instance);
+
+    /// <summary>The engine's Event writer over <paramref name="entities"/>.</summary>
+    public static EngineEventWriter Events(IGenericEntityService entities) =>
+        new(entities, FailClosedManualValueGuard.Instance, NullLogger<EngineEventWriter>.Instance);
 
     /// <summary>Raises the context's period as the executor does: one pass through the guard, then the handler with its proof.</summary>
     public static async Task<OutcomeApplyResult> RaiseAsync(

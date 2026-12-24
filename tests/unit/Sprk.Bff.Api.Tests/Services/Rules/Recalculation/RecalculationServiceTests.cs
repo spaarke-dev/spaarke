@@ -11,6 +11,7 @@ using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
+using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Recalculation;
 using Xunit;
 using W = Sprk.Bff.Api.Tests.Services.Rules.Recalculation.RecalculationWorld;
@@ -171,7 +172,7 @@ public class RecalculationServiceTests
         var set = await world.ComputeAsync(RecalcRun, V2(), W.Release2);
         var newIntent = W.TaskIntent("m1", 2, NewDue).IntentId;
 
-        var result = await world.Service().ApplyAsync(set, "corr-apply", CancellationToken.None);
+        var result = await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), "corr-apply", CancellationToken.None);
 
         result.RefusedCode.Should().BeNull();
         result.Items.Should().OnlyContain(i => i.State == RecalculationItemState.Written);
@@ -221,10 +222,10 @@ public class RecalculationServiceTests
         var task = world.TaskOf("m1").Id;
         var set = await world.ComputeAsync(RecalcRun, V2(), W.Release2);
 
-        await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
         Stamp(world.Rows[task]).Should().Be(("2", W.Release2, W.Hash2, "engine-2", "USPTO 2027.2"));
 
-        await world.Rollback().RollbackAsync(set, RollbackRun, null, CancellationToken.None);
+        await world.Rollback().RollbackAsync(set, RollbackRun, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
         Stamp(world.Rows[task]).Should().Be(("1", W.Release1, W.Hash1, "engine-1", "USPTO 2027.1"));
 
         static (string?, string?, string?, string?, string?) Stamp(Entity row) => (
@@ -238,7 +239,7 @@ public class RecalculationServiceTests
     {
         var world = await DocketAsync();
         var set = await world.ComputeAsync(RecalcRun, V2(), W.Release2);
-        await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
         var before = world.EngineRows.Count;
 
         var evaluated = await world.EvaluateAsync(V2(), EvaluationV2, W.Release2);
@@ -265,7 +266,7 @@ public class RecalculationServiceTests
     public async Task TheNextRecalculation_FindsExactlyOneMatch_TheClaimOnlyRowIsNeverMatched()
     {
         var world = await DocketAsync();
-        await world.Service().ApplyAsync(await world.ComputeAsync(RecalcRun, V2(), W.Release2), null, CancellationToken.None);
+        await world.Service().ApplyAsync(await world.ComputeAsync(RecalcRun, V2(), W.Release2), FactCaller.ForBackgroundRun(), null, CancellationToken.None);
 
         var next = await world.ComputeAsync(RecalcRun2, V2(), W.Release2);
 
@@ -280,7 +281,7 @@ public class RecalculationServiceTests
     public async Task D9_UndoAfterARecalculationApply_NeitherListsNorCancelsTheClaimOnlyRow_AndStillListsTheTasks()
     {
         var world = await DocketAsync("m1", "m2");
-        var result = await world.Service().ApplyAsync(await world.ComputeAsync(RecalcRun, V2("m1", "m2"), W.Release2), null, CancellationToken.None);
+        var result = await world.Service().ApplyAsync(await world.ComputeAsync(RecalcRun, V2("m1", "m2"), W.Release2), FactCaller.ForBackgroundRun(), null, CancellationToken.None);
         var claims = result.Claims.Select(c => c.ClaimEventId!.Value).ToList();
         claims.Should().HaveCount(2);
 
@@ -296,7 +297,7 @@ public class RecalculationServiceTests
     public async Task D9_AClaimOnlyRowAPersonTouched_IsStillCheckedAsTouched_FailClosed()
     {
         var world = await DocketAsync();
-        var result = await world.Service().ApplyAsync(await world.ComputeAsync(RecalcRun, V2(), W.Release2), null, CancellationToken.None);
+        var result = await world.Service().ApplyAsync(await world.ComputeAsync(RecalcRun, V2(), W.Release2), FactCaller.ForBackgroundRun(), null, CancellationToken.None);
         var claim = result.Claims.Single().ClaimEventId!.Value;
         world.Rows[claim]["modifiedby"] = new EntityReference("systemuser", Guid.Parse("413a3000-0000-4000-8000-0000000000e2"));
 
@@ -317,7 +318,7 @@ public class RecalculationServiceTests
     public async Task D9_ARowWithAnyOtherShape_IsNotAClaimOnlyRow(string shape)
     {
         var world = await DocketAsync();
-        var result = await world.Service().ApplyAsync(await world.ComputeAsync(RecalcRun, V2(), W.Release2), null, CancellationToken.None);
+        var result = await world.Service().ApplyAsync(await world.ComputeAsync(RecalcRun, V2(), W.Release2), FactCaller.ForBackgroundRun(), null, CancellationToken.None);
         var row = world.Rows[result.Claims.Single().ClaimEventId!.Value];
         ClaimOnlyRow.Is(row.Verified(W.App)).Should().BeTrue();
         switch (shape)
@@ -362,7 +363,7 @@ public class RecalculationServiceTests
         var set = await world.ComputeAsync(RecalcRun, sameDates, W.Release2);
         set.Items.Should().ContainSingle().Which.Kind.Should().Be(ChangeSetItemKind.ClaimOnly);
 
-        var applied = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        var applied = await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
         var rows = world.EngineRows.Count;
         var evaluated = await world.EvaluateAsync(sameDates, EvaluationV2, W.Release2);
 
@@ -396,10 +397,10 @@ public class RecalculationServiceTests
         var world = await DocketAsync();
         var sameDates = W.Plan(W.Release2, W.TaskIntent("m1", 2, Due, Final));
         var set = await world.ComputeAsync(RecalcRun, sameDates, W.Release2);
-        var claim = (await world.Service().ApplyAsync(set, null, CancellationToken.None)).Claims.Single().ClaimEventId!.Value;
+        var claim = (await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None)).Claims.Single().ClaimEventId!.Value;
 
         var next = await world.ComputeAsync(RecalcRun2, sameDates, W.Release2);
-        var rolledBack = await world.Rollback().RollbackAsync(set, RollbackRun, null, CancellationToken.None);
+        var rolledBack = await world.Rollback().RollbackAsync(set, RollbackRun, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
 
         next.Items.Should().BeEmpty("the new-version intent id is already claimed under the Action");
         next.UnchangedCount.Should().Be(1);
@@ -429,7 +430,7 @@ public class RecalculationServiceTests
         var before = world.EngineRows.Select(r => (r.Id, Due: W.DateOf(r, EventStateColumns.DueDate), State: r.GetAttributeValue<OptionSetValue>(EventStateColumns.StateCode)?.Value)).ToList();
 
         var set = await world.ComputeAsync(RecalcRun, V2("m1", "m2", "m3"), W.Release2);
-        var applied = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        var applied = await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
         var rows = world.EngineRows.Count;
         var evaluated = await world.EvaluateAsync(V2("m1", "m2", "m3"), EvaluationV2, W.Release2);
 
@@ -487,7 +488,7 @@ public class RecalculationServiceTests
         var rows = world.EngineRows.Count;
 
         var set = await world.ComputeAsync(RecalcRun, W.Plan(W.Release2, W.TaskIntent("m1", 2, Due, Final)), W.Release2);
-        var applied = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        var applied = await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
 
         set.Items.Should().BeEmpty();
         set.SecureWaiting.Should().Be(new SecureWaiting(1, 1));
@@ -500,10 +501,10 @@ public class RecalculationServiceTests
     {
         var world = await DocketAsync();
         var set = await world.ComputeAsync(RecalcRun, V2(), W.Release2);
-        await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
         var rows = world.EngineRows.Count;
 
-        var again = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        var again = await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
 
         again.Items.Should().OnlyContain(i => i.State == RecalculationItemState.Written, "a repeat finds its own after-value");
         again.Claims.Single().Outcome.Should().Be(EngineEventCreateOutcome.ClaimHeld);
@@ -515,15 +516,15 @@ public class RecalculationServiceTests
     {
         var world = await DocketAsync();
         var set = await world.ComputeAsync(RecalcRun, V2(), W.Release2);
-        var first = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        var first = await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
         var claim = world.Rows[first.Claims.Single().ClaimEventId!.Value];
 
         claim["modifiedby"] = new EntityReference("systemuser", W.Person);
-        (await world.Service().ApplyAsync(set, null, CancellationToken.None)).Claims.Single().Outcome
+        (await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None)).Claims.Single().Outcome
             .Should().Be(EngineEventCreateOutcome.ClaimHeld, "must not fire: a person's later edit leaves the engine's claim verified");
 
         claim["createdby"] = new EntityReference("systemuser", W.Person);
-        var refused = (await world.Service().ApplyAsync(set, null, CancellationToken.None)).Claims.Single();
+        var refused = (await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None)).Claims.Single();
         refused.Outcome.Should().Be(EngineEventCreateOutcome.Refused, "must fire: a holder a person created is never trusted");
         refused.Code.Should().Be(ExecutorCodes.ClaimHolderUnverified);
         refused.ClaimEventId.Should().BeNull();
@@ -539,7 +540,7 @@ public class RecalculationServiceTests
         world.PersonEdits(task.Id, EventStateColumns.DueDate, new DateOnly(2027, 3, 8)); // a person's value, before compute
         var set = await world.ComputeAsync(RecalcRun, V2(), W.Release2);
 
-        var result = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        var result = await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
 
         var due = result.Items.Single(i => i.Column == EventStateColumns.DueDate);
         due.State.Should().Be(RecalculationItemState.Held);
@@ -562,7 +563,7 @@ public class RecalculationServiceTests
         world.PersonEdits(task.Id, EventStateColumns.DueDate, new DateOnly(2027, 3, 8));
         var set = await world.ComputeAsync(RecalcRun, V2(), W.Release2);
 
-        var result = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        var result = await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
 
         result.Items.Should().Contain(i => i.State == RecalculationItemState.Held);
         world.Creator.Creates.Where(c => c.Route.Kind == EngineRunKind.Recalculation).Should().HaveCount(2, "one held change and one claim row")
@@ -583,7 +584,7 @@ public class RecalculationServiceTests
             row.Sealed();
         }
 
-        var result = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        var result = await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
 
         result.Items.Should().HaveCount(2).And.OnlyContain(i => i.State == RecalculationItemState.Refused && i.Code == RecalculationCodes.TaskEngineRightUntrusted);
         result.Claims.Should().ContainSingle("the claim-only Task m2 is refused too").Which.Should()
@@ -599,7 +600,7 @@ public class RecalculationServiceTests
         var set = await world.ComputeAsync(RecalcRun, V2(), W.Release2);
         world.TaskOf("m1").Attributes.Remove(EngineEventColumns.RuleKey);
 
-        var result = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        var result = await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
 
         result.Items.Should().NotBeEmpty().And.OnlyContain(i => i.State == RecalculationItemState.Refused && i.Code == EngineEventWriter.NotEngineEventCode);
         world.Updates.Should().BeEmpty();
@@ -614,14 +615,14 @@ public class RecalculationServiceTests
         var world = await DocketAsync();
         var set = await world.ComputeAsync(RecalcRun, V2(), W.Release2);
         if (rollback)
-            await world.Service().ApplyAsync(set, null, CancellationToken.None);
+            await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
         var row = world.Rows[world.TaskOf("m1").Id];
         row[EngineEventColumns.BlockId] = "another-block";
         var (updates, creates, seal) = (world.Updates.Count, world.Creator.Creates.Count, row[EngineEventColumns.EngineSeal]);
 
         var items = rollback
-            ? (await world.Rollback().RollbackAsync(set, RollbackRun, null, CancellationToken.None)).Items
-            : (await world.Service().ApplyAsync(set, null, CancellationToken.None)).Items;
+            ? (await world.Rollback().RollbackAsync(set, RollbackRun, FactCaller.ForBackgroundRun(), null, CancellationToken.None)).Items
+            : (await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None)).Items;
 
         items.Should().NotBeEmpty().And.OnlyContain(i => i.State == RecalculationItemState.Refused && i.Code == ExecutorCodes.SealRefused);
         world.Updates.Should().HaveCount(updates);
@@ -635,14 +636,14 @@ public class RecalculationServiceTests
         var world = await DocketAsync();
         var task = world.TaskOf("m1");
         var set = await world.ComputeAsync(RecalcRun, V2(), W.Release2);
-        await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
         world.PersonEdits(task.Id, EventStateColumns.DueDate, new DateOnly(2027, 3, 22)); // would be held
         world.Rows[task.Id].Attributes.Remove(EngineEventColumns.EngineRight);
         world.Rows[task.Id].Sealed();
         var updates = world.Updates.Count;
         var creates = world.Creator.Creates.Count;
 
-        var result = await world.Rollback().RollbackAsync(set, RollbackRun, null, CancellationToken.None);
+        var result = await world.Rollback().RollbackAsync(set, RollbackRun, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
 
         result.Items.Should().OnlyContain(i => i.State == RecalculationItemState.Refused && i.Code == RecalculationCodes.TaskEngineRightUntrusted);
         world.Updates.Should().HaveCount(updates);
@@ -658,7 +659,7 @@ public class RecalculationServiceTests
         var gone = world.TaskOf("m2").Id;
         world.Rows.Remove(gone).Should().BeTrue();
 
-        var result = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        var result = await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
 
         result.Claims.Should().ContainSingle(c => c.TaskId == gone).Which.Should()
             .Be(new RecalculationClaimOutcome(gone, EngineEventCreateOutcome.Refused, null, RecalculationCodes.TaskNotFound));
@@ -674,7 +675,7 @@ public class RecalculationServiceTests
         var set = await world.ComputeAsync(RecalcRun, V2(), W.Release2);
         world.PersonEdits(task.Id, EngineEventColumns.FinalDueDate, new DateOnly(2027, 6, 20)); // after compute, before apply
 
-        var result = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        var result = await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
 
         var final = result.Items.Single(i => i.Column == EngineEventColumns.FinalDueDate);
         final.State.Should().Be(RecalculationItemState.Held);
@@ -693,9 +694,9 @@ public class RecalculationServiceTests
         var world = await DocketAsync();
         var task = world.TaskOf("m1");
         var set = await world.ComputeAsync(RecalcRun, V2(), W.Release2);
-        var applied = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        var applied = await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
 
-        var result = await world.Rollback().RollbackAsync(set, RollbackRun, null, CancellationToken.None);
+        var result = await world.Rollback().RollbackAsync(set, RollbackRun, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
 
         result.Items.Should().HaveCount(2).And.OnlyContain(i => i.State == RecalculationItemState.Written);
         var row = world.Rows[task.Id];
@@ -719,10 +720,10 @@ public class RecalculationServiceTests
         var world = await DocketAsync();
         var task = world.TaskOf("m1");
         var set = await world.ComputeAsync(RecalcRun, V2(), W.Release2);
-        await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
         world.PersonEdits(task.Id, EventStateColumns.DueDate, new DateOnly(2027, 3, 22)); // the person's edit after the apply
 
-        var result = await world.Rollback().RollbackAsync(set, RollbackRun, null, CancellationToken.None);
+        var result = await world.Rollback().RollbackAsync(set, RollbackRun, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
 
         var due = result.Items.Single(i => i.Column == EventStateColumns.DueDate);
         due.State.Should().Be(RecalculationItemState.Held);
@@ -745,9 +746,9 @@ public class RecalculationServiceTests
         await world.EvaluateAsync(W.Plan(W.Release1, W.TaskIntent("m1", 1, Due)), EvaluationV1, W.Release1); // no statutory bar
         var set = await world.ComputeAsync(RecalcRun, V2(), W.Release2);
         set.Items.Single(i => i.Column == EngineEventColumns.FinalDueDate).Before.Should().BeNull();
-        await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
 
-        var result = await world.Rollback().RollbackAsync(set, RollbackRun, null, CancellationToken.None);
+        var result = await world.Rollback().RollbackAsync(set, RollbackRun, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
 
         var final = result.Items.Single(i => i.Column == EngineEventColumns.FinalDueDate);
         final.State.Should().Be(RecalculationItemState.EmptyBefore);
@@ -778,7 +779,7 @@ public class RecalculationServiceTests
         var rowsBefore = world.EngineRows.Count;
 
         var set = await world.ComputeAsync(RecalcRun, V2(), W.Release2);
-        var applied = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        var applied = await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
 
         set.Items.Should().BeEmpty("a secure Task is never listed");
         set.UnchangedCount.Should().Be(0);
@@ -846,9 +847,9 @@ public class RecalculationServiceTests
             new(W.OtherAction, W.PlanFor(W.OtherAction, W.Release2, W.TaskIntent("m9", 2, NewDue, NewFinal, W.OtherAction)), W.Release2, W.Right),
         ];
 
-        var first = ChangeSetReport.Write(await world.Service().ComputeAsync(RecalcRun, inputs, CancellationToken.None));
+        var first = ChangeSetReport.Write(await world.ComputeAsync(RecalcRun, inputs));
         world.ReverseReads = true;
-        var second = ChangeSetReport.Write(await world.Service().ComputeAsync(RecalcRun, [inputs[1], inputs[0]], CancellationToken.None));
+        var second = ChangeSetReport.Write(await world.ComputeAsync(RecalcRun, [inputs[1], inputs[0]]));
 
         second.Should().Equal(first);
         Encoding.UTF8.GetString(first).Should().Contain("\"kind\":\"superseded\"").And.Contain("\"kind\":\"created\"");
@@ -862,7 +863,7 @@ public class RecalculationServiceTests
         var world = await DocketAsync();
         var task = world.TaskOf("m1");
         world.PersonEdits(task.Id, EventStateColumns.DueDate, new DateOnly(2027, 3, 8));
-        await world.Service().ApplyAsync(await world.ComputeAsync(RecalcRun, V2(), W.Release2), null, CancellationToken.None); // raises a held change
+        await world.Service().ApplyAsync(await world.ComputeAsync(RecalcRun, V2(), W.Release2), FactCaller.ForBackgroundRun(), null, CancellationToken.None); // raises a held change
 
         world.EngineRows.Should().Contain(r => r.GetAttributeValue<string>("sprk_eventtypecode") == HeldFieldChange.TypeCode);
         var next = await world.ComputeAsync(RecalcRun2, V2(), W.Release2);
@@ -880,7 +881,7 @@ public class RecalculationServiceTests
         set.Items.Select(i => i.Kind).Should().BeEquivalentTo([ChangeSetItemKind.Created, ChangeSetItemKind.Superseded]);
         var rows = world.EngineRows.Count;
 
-        var result = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        var result = await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
 
         result.Items.Should().BeEmpty();
         result.Claims.Should().BeEmpty();
@@ -894,10 +895,10 @@ public class RecalculationServiceTests
         var world = await DocketAsync();
         var invalid = (await world.ComputeAsync(RecalcRun, V2(), W.Release2)) with { ReleaseId = "" };
 
-        (await world.Service().ApplyAsync(invalid, null, CancellationToken.None)).RefusedCode.Should().Be(ChangeSetStoreCodes.Invalid);
-        (await world.Rollback().RollbackAsync(invalid, RollbackRun, null, CancellationToken.None)).RefusedCode.Should().Be(ChangeSetStoreCodes.Invalid);
-        (await world.Service().ApplyAsync(ChangeSets.OfChanged(5001), null, CancellationToken.None)).RefusedCode.Should().Be(ChangeSetStoreCodes.TooLarge);
-        (await world.Rollback().RollbackAsync(ChangeSets.OfChanged(1), Guid.Empty, null, CancellationToken.None)).RefusedCode
+        (await world.Service().ApplyAsync(invalid, FactCaller.ForBackgroundRun(), null, CancellationToken.None)).RefusedCode.Should().Be(RecalculationCodes.CalculateAgain);
+        (await world.Rollback().RollbackAsync(invalid, RollbackRun, FactCaller.ForBackgroundRun(), null, CancellationToken.None)).RefusedCode.Should().Be(RecalculationCodes.CalculateAgain);
+        (await world.Service().ApplyAsync(ChangeSets.OfChanged(5001), FactCaller.ForBackgroundRun(), null, CancellationToken.None)).RefusedCode.Should().Be(ChangeSetStoreCodes.TooLarge);
+        (await world.Rollback().RollbackAsync(ChangeSets.OfChanged(1), Guid.Empty, FactCaller.ForBackgroundRun(), null, CancellationToken.None)).RefusedCode
             .Should().Be(EngineEventWriter.RouteUnknownCode);
         world.Updates.Should().BeEmpty();
     }
@@ -907,16 +908,15 @@ public class RecalculationServiceTests
     {
         var world = new W();
         var plan = V2();
-        var service = world.Service();
 
-        await service.Invoking(s => s.ComputeAsync(Guid.Empty, [new(W.Action, plan, W.Release2, W.Right)], CancellationToken.None)).Should().ThrowAsync<ArgumentException>();
-        await service.Invoking(s => s.ComputeAsync(RecalcRun, [], CancellationToken.None)).Should().ThrowAsync<ArgumentException>();
-        await service.Invoking(s => s.ComputeAsync(RecalcRun, [new(W.Action, plan, W.Release2, W.Right), new(W.Action, plan, W.Release2, W.Right)], CancellationToken.None))
+        await world.Invoking(s => s.ComputeAsync(Guid.Empty, [new(W.Action, plan, W.Release2, W.Right)])).Should().ThrowAsync<ArgumentException>();
+        await world.Invoking(s => s.ComputeAsync(RecalcRun, [])).Should().ThrowAsync<ArgumentException>();
+        await world.Invoking(s => s.ComputeAsync(RecalcRun, [new(W.Action, plan, W.Release2, W.Right), new(W.Action, plan, W.Release2, W.Right)]))
             .Should().ThrowAsync<ArgumentException>();
-        await service.Invoking(s => s.ComputeAsync(RecalcRun,
-                [new(W.Action, plan, W.Release2, W.Right), new(W.OtherAction, W.PlanFor(W.OtherAction, W.Release1), W.Release1, W.Right)], CancellationToken.None))
+        await world.Invoking(s => s.ComputeAsync(RecalcRun,
+                [new(W.Action, plan, W.Release2, W.Right), new(W.OtherAction, W.PlanFor(W.OtherAction, W.Release1), W.Release1, W.Right)]))
             .Should().ThrowAsync<ArgumentException>();
-        await service.Invoking(s => s.ComputeAsync(RecalcRun, [new(W.OtherAction, plan, W.Release2, W.Right)], CancellationToken.None))
+        await world.Invoking(s => s.ComputeAsync(RecalcRun, [new(W.OtherAction, plan, W.Release2, W.Right)]))
             .Should().ThrowAsync<ArgumentException>("the plan is another Action's");
     }
 

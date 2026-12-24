@@ -94,7 +94,8 @@ internal static class ActionEvaluationCodes
             ExecutorCodes.SealRefused, EvaluateActionJobHandler.EngineActionUntrustedCode]; // task 405h: an engine Action that is not verified
 
     internal static readonly IReadOnlyList<string> All =
-        [.. Final, SettingsUnavailable, ReleaseUnavailable, ReleaseChanged, OpenBlocksUnavailable, BaseDateUnavailable];
+        [.. Final, SettingsUnavailable, ReleaseUnavailable, ReleaseChanged, OpenBlocksUnavailable, BaseDateUnavailable,
+            ExecutorCodes.RenewalInputsUnavailable]; // task 405n: what the plan's renewal parts were made from cannot be read now
 }
 
 /// <summary>
@@ -114,6 +115,11 @@ internal sealed record ActionTrustedRight(Guid? RightId, Guid? FamilyId, LocalDa
 /// </summary>
 internal sealed record ActionPlanEvaluation(OutcomePlan? Plan, string? ReleaseId, string? Code, Guid? RightId = null)
 {
+    /// <summary>
+    /// Task 405n: what the plan's renewal parts were made from. Null: the plan has none, or (only while the renewal switch is off) they could not be read.
+    /// </summary>
+    public ActionRenewalInputs? Renewal { get; init; }
+
     public static ActionPlanEvaluation Evaluated(OutcomePlan plan, string releaseId, Guid rightId) => new(plan, releaseId, null, rightId);
 
     public static ActionPlanEvaluation Unevaluated(string code) => new(null, null, code);
@@ -157,6 +163,8 @@ internal sealed record ActionReleaseLoad(CompiledRuleIndex? Index, string? Code)
 /// (<c>RulesBackgroundFactCallerTests</c>), and a resolver that cannot be built here is the caller's configuration fault, not this class's.</para>
 /// <para><b>Passing versus final.</b> A read that throws (Dataverse, the facts, the file store) propagates: the caller retries and stores
 /// nothing. Only final answers come back as codes (<see cref="ActionEvaluationCodes.Final"/>).</para>
+/// <para><b>Renewal parts (task 405n).</b> What they were made from is recorded with the plan, as the evaluate job does, for the comparison before each
+/// renewal date is written. Not known now is a passing code while the renewal switch is on.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <c>EvaluateActionJobHandler</c> (evaluates for a right a job
 /// names, records a run, executes) and <c>InteractiveRulesService</c> (evaluates for the right a request names; its right seam answers
 /// Unavailable). (2) Extension: neither derives the right from the server's own record, and both are tied to their run recording and
@@ -182,6 +190,7 @@ internal sealed class ActionPlanEvaluator
     private readonly RunRecorder _runs;
     private readonly RuleStore _store;
     private readonly TimeProvider _time;
+    private readonly RenewalInputsReader _renewals;
     private readonly ILogger<ActionPlanEvaluator> _logger;
     private readonly DocketingRunSettingsLoader? _settings;
     private readonly EngineOpenBlockReader _openBlocks;
@@ -191,6 +200,7 @@ internal sealed class ActionPlanEvaluator
         RunRecorder runs,
         RuleStore store,
         TimeProvider time,
+        RenewalInputsReader renewals,
         ILogger<ActionPlanEvaluator> logger,
         DocketingRunSettingsLoader? settings = null,
         EngineOpenBlockReader? openBlocks = null)
@@ -199,6 +209,7 @@ internal sealed class ActionPlanEvaluator
         _runs = runs ?? throw new ArgumentNullException(nameof(runs));
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _time = time ?? throw new ArgumentNullException(nameof(time));
+        _renewals = renewals ?? throw new ArgumentNullException(nameof(renewals));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _settings = settings;
 
@@ -351,7 +362,16 @@ internal sealed class ActionPlanEvaluator
             return ActionPlanEvaluation.Unevaluated(ActionEvaluationCodes.EvaluationFault);
         }
 
-        return ActionPlanEvaluation.Evaluated(plan, content.ReleaseId, right);
+        var evaluated = ActionPlanEvaluation.Evaluated(plan, content.ReleaseId, right);
+        if (!RenewalInputsReader.HasRenewalPart(plan))
+            return evaluated;
+
+        // 4. Task 405n: what the renewal parts were made from, from the same facts. Not known now: retried, or, while the comparison decides nothing, not recorded.
+        var hash = release.Key.ContentHash;
+        var inputs = await _renewals.RecordAsync(plan, content, hash, snapshot, typeCode!, base0, right, ct).ConfigureAwait(false);
+        return inputs is not null
+            ? evaluated with { Renewal = new ActionRenewalInputs(actionId, trusted.FamilyId, hash, inputs) }
+            : _renewals.DecidesRecalculation(caller) ? ActionPlanEvaluation.Unevaluated(ExecutorCodes.RenewalInputsUnavailable) : evaluated;
     }
 
     private async Task<Entity?> ReadActionAsync(Guid actionId, CancellationToken ct)

@@ -8,7 +8,9 @@
  *    and every filter reason code has its own plain sentence, and the server's `detail` is never shown;
  *  - a failure arrives both ways: a thrown ApiError / AuthError and a returned non-2xx Response; a network fault is its own sentence;
  *  - a 200 that is not the contract's shape is never a success;
- *  - "Missed" is never user wording.
+ *  - "Missed" is never user wording;
+ *  - a held renewal item (task 405n): the version is sent only when given; the members of a 409 are kept only in their expected shape; every
+ *    `RenewalItemCodes` code has its own sentence, and a confirmation's note has wording of its own.
  */
 
 import * as fs from 'fs';
@@ -17,6 +19,7 @@ import {
   bulkItemState,
   createDocketClosingService,
   messageForBulkItem,
+  messageForConfirmNote,
   messageForFailure,
   outcomeLabel,
   closeNotes,
@@ -80,6 +83,108 @@ describe('docketClosingService wire contract', () => {
     expect(answer).toEqual({ ok: true, value: { taskId: TASK, confirmationState: 'Confirmed', repeated: false } });
     expect(fetchFn.mock.calls[0][0]).toBe(`https://bff.example.test/api/rules/tasks/${TASK}/confirm`);
     expect(JSON.parse(fetchFn.mock.calls[0][1].body)).toEqual({ rightId: RIGHT });
+  });
+
+  it('confirm sends the version only when given, and hands the note back', async () => {
+    const value = { taskId: TASK, confirmationState: 'Confirmed', repeated: false, note: 'rules.renewal.unavailable' };
+    const fetchFn = jest.fn().mockResolvedValue(json(200, value));
+    const service = createDocketClosingService({ fetch: fetchFn, baseUrl: BASE });
+    expect(await service.confirm({ itemId: TASK, rightId: RIGHT, version: '4815162342' })).toEqual({
+      ok: true,
+      value,
+    });
+    expect(JSON.parse(fetchFn.mock.calls[0][1].body)).toEqual({ rightId: RIGHT, version: '4815162342' });
+    await service.confirm({ itemId: TASK, rightId: RIGHT, version: undefined });
+    expect(Object.keys(JSON.parse(fetchFn.mock.calls[1][1].body))).toEqual(['rightId']);
+  });
+});
+
+describe('docketClosingService: the members of a held renewal item refusal', () => {
+  beforeEach(() => jest.spyOn(console, 'warn').mockImplementation(() => undefined));
+  afterEach(() => jest.restoreAllMocks());
+
+  const MEMBERS = ['currentVersion', 'dueDate', 'finalDueDate', 'baseDate', 'periodTaskId', 'periodTaskName'];
+  const ALL = {
+    currentVersion: '90210',
+    dueDate: '2027-03-01',
+    finalDueDate: '2027-09-01',
+    baseDate: '2026-09-01',
+    periodTaskId: TASK,
+    periodTaskName: 'Pay the renewal fee',
+  };
+
+  const answerTo = async (fetchFn: jest.Mock) => {
+    const answer = await createDocketClosingService({ fetch: fetchFn, baseUrl: BASE }).confirm({
+      itemId: TASK,
+      rightId: RIGHT,
+      version: '1',
+    });
+    if (answer.ok) throw new Error('expected a failure');
+    return answer;
+  };
+  const membersOf = async (status: number, code: string, extensions: Record<string, unknown>) => {
+    const answer = await answerTo(jest.fn().mockResolvedValue(json(status, { errorCode: code, ...extensions })));
+    return Object.fromEntries(Object.entries(answer).filter(([name]) => MEMBERS.includes(name)));
+  };
+  const UPDATED = 'rules.renewal.item_updated';
+  const UPDATED_MEMBERS = {
+    currentVersion: '90210',
+    dueDate: '2027-03-01',
+    finalDueDate: '2027-09-01',
+    baseDate: '2026-09-01',
+  };
+
+  it('item_updated carries the current version and the dates, from a returned response or a thrown error', async () => {
+    expect(await membersOf(409, UPDATED, ALL)).toEqual(UPDATED_MEMBERS);
+    const fetchFn = jest
+      .fn()
+      .mockRejectedValue(thrown('ApiError', { status: 409, problemDetails: { errorCode: UPDATED, ...ALL } }));
+    expect(await answerTo(fetchFn)).toMatchObject(UPDATED_MEMBERS);
+  });
+
+  it('item_updated leaves out what did not come', async () => {
+    expect(await membersOf(409, UPDATED, {})).toEqual({});
+    expect(await membersOf(409, UPDATED, { currentVersion: '7', dueDate: '2027-03-01' })).toEqual({
+      currentVersion: '7',
+      dueDate: '2027-03-01',
+    });
+  });
+
+  it.each([
+    ['a number', 90210],
+    ['text that is not digits', '90210a'],
+    ['an empty string', ''],
+    ['null', null],
+    ['an object', { value: '1' }],
+  ])('a current version that is %s is left out', async (_what, currentVersion) => {
+    expect(await membersOf(409, UPDATED, { currentVersion })).toEqual({});
+  });
+
+  it.each([
+    ['a number', 20270301],
+    ['a date with a time', '2027-03-01T00:00:00Z'],
+    ['another format', '03/01/2027'],
+    ['not a day of the calendar', '2027-02-30'],
+    ['other text', 'soon'],
+    ['null', null],
+    ['a list', ['2027-03-01']],
+  ])('a date that is %s is left out', async (_what, date) => {
+    expect(await membersOf(409, UPDATED, { dueDate: date, finalDueDate: date, baseDate: date })).toEqual({});
+  });
+
+  it.each(['rules.renewal.period_task_exists', 'rules.renewal.period_task_unproven'])(
+    '%s carries the Task when it came, and only in its expected shape',
+    async code => {
+      expect(await membersOf(409, code, ALL)).toEqual({ periodTaskId: TASK, periodTaskName: 'Pay the renewal fee' });
+      expect(await membersOf(409, code, {})).toEqual({});
+      expect(await membersOf(409, code, { periodTaskId: 12, periodTaskName: { name: 'x' } })).toEqual({});
+      expect(await membersOf(409, code, { periodTaskId: '', periodTaskName: null })).toEqual({});
+    }
+  );
+
+  it('no members are read from another status or another code', async () => {
+    expect(await membersOf(422, UPDATED, ALL)).toEqual({});
+    expect(await membersOf(409, 'rules.closure.row_changed', ALL)).toEqual({});
   });
 });
 
@@ -229,10 +334,21 @@ describe('documented codes', () => {
     'sdap.access.error.system_failure',
   ];
 
+  const renewalCodes = [
+    'version_required',
+    'item_updated',
+    'item_out_of_date',
+    'period_task_exists',
+    'period_task_unproven',
+    'unavailable',
+    'held_item_not_needed',
+    'held_item_not_planned',
+  ].map(code => `rules.renewal.${code}`);
+
   // Status 500 has no sentence of its own, so a code that is registered answers differently from the catch-all.
   const catchAll = messageForFailure(500, null, null);
 
-  it.each([...closureCodes, ...others])('%s has its own plain sentence', code => {
+  it.each([...closureCodes, ...others, ...renewalCodes])('%s has its own plain sentence', code => {
     const message = messageForFailure(500, code, null);
     expect(message).not.toBe(catchAll);
     expect(message).not.toMatch(/rules\.|errorCode|_/);
@@ -256,6 +372,26 @@ describe('documented codes', () => {
     ];
     const missing = defined.filter(code => !notErrors.includes(code) && !closureCodes.includes(code));
     expect(missing).toEqual([]);
+  });
+
+  it('every RenewalItemCodes code the server defines is covered here', () => {
+    if (!hasServerSource) return;
+    const source = fs.readFileSync(path.join(closuresDir, '../Evaluation/HeldRenewalItem.cs'), 'utf8');
+    const defined = [...source.matchAll(/internal const string \w+ = "(rules\.renewal\.[a-z_]+)"/g)].map(m => m[1]);
+    expect([...defined].sort()).toEqual([...renewalCodes].sort());
+  });
+
+  it("a confirmation's note says it was confirmed and to check the dates, never that nothing was written", () => {
+    expect(messageForConfirmNote('rules.renewal.item_out_of_date')).toBe(
+      'This item was confirmed, but what it was planned from has changed. Check its dates.'
+    );
+    expect(messageForConfirmNote('rules.renewal.unavailable')).toBe(
+      'This item was confirmed, but whether what it was planned from has changed could not be checked. Check its dates.'
+    );
+  });
+
+  it.each([undefined, null, '', 'rules.renewal.something_new', 'toString', 7])('no note sentence for %p', note => {
+    expect(messageForConfirmNote(note)).toBeNull();
   });
 
   it.each([

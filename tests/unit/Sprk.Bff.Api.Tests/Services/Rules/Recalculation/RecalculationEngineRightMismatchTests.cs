@@ -8,6 +8,7 @@ using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
+using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Recalculation;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
@@ -98,7 +99,7 @@ public class RecalculationEngineRightMismatchTests
         var task1 = world.TaskOf("m1").Id;
         world.PersonEdits(task1, EventStateColumns.DueDate, new DateOnly(2027, 3, 8)); // would be held, with the person's right on the held row
 
-        var result = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        var result = await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
 
         result.Items.Should().NotBeEmpty().And.OnlyContain(i => i.State == RecalculationItemState.Refused && i.Code == RecalculationCodes.TaskEngineRightMismatch);
         result.Claims.Should().ContainSingle("the claim-only Task m2").Which.Should()
@@ -116,7 +117,7 @@ public class RecalculationEngineRightMismatchTests
         var bare = set with { Items = set.Items.Select(i => i.WithActionRight(null)).ToList() };
         bare.Problem().Should().BeNull("an earlier report reads, and is refused at the write");
 
-        var result = await world.Service().ApplyAsync(bare, null, CancellationToken.None);
+        var result = await world.Service().ApplyAsync(bare, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
 
         result.Items.Should().NotBeEmpty().And.OnlyContain(i => i.Code == RecalculationCodes.TaskEngineRightMismatch);
         result.Claims.Should().ContainSingle().Which.Code.Should().Be(RecalculationCodes.TaskEngineRightMismatch);
@@ -131,7 +132,7 @@ public class RecalculationEngineRightMismatchTests
         var set = await world.ComputeAsync(RecalcRun, V2(), W.Release2);
         var other = set with { Items = set.Items.Select(i => i.WithActionRight(OtherRight)).ToList() };
 
-        var result = await world.Service().ApplyAsync(other, null, CancellationToken.None);
+        var result = await world.Service().ApplyAsync(other, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
 
         result.Items.Should().NotBeEmpty().And.OnlyContain(i => i.State == RecalculationItemState.Refused && i.Code == RecalculationCodes.TaskEngineRightMismatch);
         world.Updates.Should().BeEmpty();
@@ -144,13 +145,13 @@ public class RecalculationEngineRightMismatchTests
         var world = await DocketAsync();
         var task = world.TaskOf("m1");
         var set = await world.ComputeAsync(RecalcRun, V2(), W.Release2);
-        (await world.Service().ApplyAsync(set, null, CancellationToken.None)).Items.Should().Contain(i => i.State == RecalculationItemState.Written);
+        (await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None)).Items.Should().Contain(i => i.State == RecalculationItemState.Written);
         world.PersonEdits(task.Id, EventStateColumns.DueDate, new DateOnly(2027, 3, 22)); // would be held
         PersonSetsRight(world, "m1");
         var updates = world.Updates.Count;
         var creates = world.Creator.Creates.Count;
 
-        var result = await world.Rollback().RollbackAsync(set, RollbackRun, null, CancellationToken.None);
+        var result = await world.Rollback().RollbackAsync(set, RollbackRun, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
 
         result.Items.Should().NotBeEmpty().And.OnlyContain(i => i.State == RecalculationItemState.Refused && i.Code == RecalculationCodes.TaskEngineRightMismatch);
         world.Updates.Should().HaveCount(updates);
@@ -163,8 +164,8 @@ public class RecalculationEngineRightMismatchTests
         var world = await DocketAsync();
         var set = await world.ComputeAsync(RecalcRun, V2(), W.Release2);
 
-        var applied = await world.Service().ApplyAsync(set, null, CancellationToken.None);
-        var rolledBack = await world.Rollback().RollbackAsync(set, RollbackRun, null, CancellationToken.None);
+        var applied = await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
+        var rolledBack = await world.Rollback().RollbackAsync(set, RollbackRun, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
 
         applied.Items.Should().Contain(i => i.State == RecalculationItemState.Written).And.NotContain(i => i.Code == RecalculationCodes.TaskEngineRightMismatch);
         rolledBack.Items.Should().NotContain(i => i.Code == RecalculationCodes.TaskEngineRightMismatch);

@@ -9,7 +9,8 @@ namespace Sprk.Bff.Api.Services.Rules.Execution;
 /// The claim-only row (spaarke-rules-engine-r1 task 413, <c>notes/task-413-design-escalation.md</c> D7 and D9): the executor claim for a
 /// new-version intent id, held by an engine row that is nothing but the claim. Recalculation writes it so a later <c>rules.evaluate</c> of
 /// the Action is AlreadyApplied instead of a duplicate Task. Its shape is defined once, here: <see cref="Create"/> builds it and
-/// <see cref="Is"/> recognises it, so the two cannot drift apart.
+/// <see cref="Is"/> recognises it, so the two cannot drift apart. None is written for a renewal period's Task (task 405n, slice 2g): the executor looks for that
+/// Task before every create, under any key, and a claim that stays after the Task was deleted would keep the period without one.
 /// </summary>
 /// <remarks>
 /// <para><b>Shape.</b> Engine-stamped; confirmation state AutoCreated; its name exactly <see cref="NameOf"/> its rule key; NOT a Task (no
@@ -17,7 +18,7 @@ namespace Sprk.Bff.Api.Services.Rules.Execution;
 /// id or closure group (so the matching never takes it for a plan's Task), no date, no description. A held item (Pending) or an UpdateField
 /// claim row (another name) is not one.</para>
 /// <para><b>D9.</b> Undo (<see cref="UndoService"/>) leaves an untouched claim-only row out: releasing the claim would let the next evaluate
-/// create a duplicate. A row of this shape that a person has touched is still checked as touched (fail closed).</para>
+/// create a duplicate (such a row is never a renewal period's). A row of this shape that a person has touched is still checked as touched (fail closed).</para>
 /// </remarks>
 internal static class ClaimOnlyRow
 {

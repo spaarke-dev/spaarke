@@ -9,6 +9,7 @@ using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
+using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Recalculation;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
@@ -79,7 +80,7 @@ public class RecalculationWriteTimeRecheckTests
         MakeNotOpenWork(world, task, state);
         var before = DatesOf(world, task);
 
-        var applied = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        var applied = await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
 
         applied.Items.Should().HaveCount(2).And.OnlyContain(i => i.State == RecalculationItemState.Refused && i.Code == EngineEventWriter.NotOpenWorkCode);
         world.Updates.Should().BeEmpty("nothing is written to a Task that is not open work");
@@ -93,12 +94,12 @@ public class RecalculationWriteTimeRecheckTests
         var world = await DocketAsync();
         var task = world.TaskOf("m1").Id;
         var set = await world.ComputeAsync(RunA, V2(), W.Release2);
-        (await world.Service().ApplyAsync(set, null, CancellationToken.None)).Items.Should().OnlyContain(i => i.State == RecalculationItemState.Written);
+        (await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None)).Items.Should().OnlyContain(i => i.State == RecalculationItemState.Written);
         MakeNotOpenWork(world, task, state);
         var updates = world.Updates.Count;
         var before = DatesOf(world, task);
 
-        var rolledBack = await world.Rollback().RollbackAsync(set, RollbackRun, null, CancellationToken.None);
+        var rolledBack = await world.Rollback().RollbackAsync(set, RollbackRun, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
 
         rolledBack.Items.Should().HaveCount(2).And.OnlyContain(i => i.State == RecalculationItemState.Refused && i.Code == EngineEventWriter.NotOpenWorkCode);
         world.Updates.Should().HaveCount(updates, "nothing is written to a Task that is not open work");
@@ -141,7 +142,7 @@ public class RecalculationWriteTimeRecheckTests
         var rows = world.EngineRows.Count;
         var before = DatesOf(world, task);
 
-        var applied = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        var applied = await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
 
         applied.Items.Should().HaveCount(2).And.OnlyContain(i =>
             i.State == RecalculationItemState.HeldSecureWaiting && i.Code == UpdateFieldHandler.HeldSecureWaitingCode && i.HeldChangeId == null);
@@ -158,13 +159,13 @@ public class RecalculationWriteTimeRecheckTests
         var world = await DocketAsync();
         var task = world.TaskOf("m1").Id;
         var set = await world.ComputeAsync(RunA, V2(), W.Release2);
-        await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
         MakeSecure(world, task, shape);
         var rows = world.EngineRows.Count;
         var updates = world.Updates.Count;
         var before = DatesOf(world, task);
 
-        var rolledBack = await world.Rollback().RollbackAsync(set, RollbackRun, null, CancellationToken.None);
+        var rolledBack = await world.Rollback().RollbackAsync(set, RollbackRun, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
 
         rolledBack.Items.Should().HaveCount(2).And.OnlyContain(i =>
             i.State == RecalculationItemState.HeldSecureWaiting && i.Code == UpdateFieldHandler.HeldSecureWaitingCode);
@@ -194,7 +195,7 @@ public class RecalculationWriteTimeRecheckTests
         ChangeKey(world, task, key);
         var before = DatesOf(world, task);
 
-        var applied = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        var applied = await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
 
         applied.Items.Should().HaveCount(2).And.OnlyContain(i => i.State == RecalculationItemState.Refused && i.Code == EngineEventWriter.MatchKeyChangedCode);
         applied.Claims.Should().BeEmpty("a Task refused for its key is not claimed (coordinator 2026-12-11)");
@@ -209,11 +210,11 @@ public class RecalculationWriteTimeRecheckTests
         var world = await DocketAsync();
         var task = world.TaskOf("m1").Id;
         var set = await world.ComputeAsync(RunA, V2(), W.Release2);
-        await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
         ChangeKey(world, task, key);
         var updates = world.Updates.Count;
 
-        var rolledBack = await world.Rollback().RollbackAsync(set, RollbackRun, null, CancellationToken.None);
+        var rolledBack = await world.Rollback().RollbackAsync(set, RollbackRun, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
 
         rolledBack.Items.Should().HaveCount(2).And.OnlyContain(i => i.State == RecalculationItemState.Refused && i.Code == EngineEventWriter.MatchKeyChangedCode);
         world.Updates.Should().HaveCount(updates);
@@ -230,13 +231,13 @@ public class RecalculationWriteTimeRecheckTests
         // Run A moves the due date (a corrected anchor); run B then moves the statutory bar.
         var runA = await world.ComputeAsync(RunA, W.Plan(W.Release1, W.TaskIntent("m1", 1, NewDue, Final)), W.Release1);
         runA.Items.Should().ContainSingle().Which.Column.Should().Be(EventStateColumns.DueDate);
-        await world.Service().ApplyAsync(runA, null, CancellationToken.None);
+        await world.Service().ApplyAsync(runA, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
         var runB = await world.ComputeAsync(RunB, W.Plan(W.Release1, W.TaskIntent("m1", 1, NewDue, NewFinal)), W.Release1);
         runB.Items.Should().ContainSingle().Which.Column.Should().Be(EngineEventColumns.FinalDueDate);
-        await world.Service().ApplyAsync(runB, null, CancellationToken.None);
+        await world.Service().ApplyAsync(runB, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
         var updates = world.Updates.Count;
 
-        var rolledBack = await world.Rollback().RollbackAsync(runA, RollbackRun, null, CancellationToken.None);
+        var rolledBack = await world.Rollback().RollbackAsync(runA, RollbackRun, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
 
         rolledBack.Items.Should().ContainSingle().Which.Should().Be(
             new RecalculationItemOutcome(task, EventStateColumns.DueDate, RecalculationItemState.Refused, RecalculationCodes.RollbackSuperseded));
@@ -251,7 +252,7 @@ public class RecalculationWriteTimeRecheckTests
         var task = world.TaskOf("m1").Id;
         var set = await world.ComputeAsync(RunA, V2(), W.Release2);
 
-        var rolledBack = await world.Rollback().RollbackAsync(set, RollbackRun, null, CancellationToken.None);
+        var rolledBack = await world.Rollback().RollbackAsync(set, RollbackRun, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
 
         rolledBack.Items.Should().HaveCount(2).And.OnlyContain(i => i.State == RecalculationItemState.Refused && i.Code == RecalculationCodes.RollbackSuperseded);
         world.Updates.Should().BeEmpty("the evaluation's stamp is not rewritten by a rollback of a run that never wrote the Task");
@@ -263,11 +264,11 @@ public class RecalculationWriteTimeRecheckTests
     {
         var world = await DocketAsync();
         var set = await world.ComputeAsync(RunA, V2(), W.Release2);
-        await world.Service().ApplyAsync(set, null, CancellationToken.None);
-        (await world.Rollback().RollbackAsync(set, RollbackRun, null, CancellationToken.None)).Items
+        await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
+        (await world.Rollback().RollbackAsync(set, RollbackRun, FactCaller.ForBackgroundRun(), null, CancellationToken.None)).Items
             .Should().OnlyContain(i => i.State == RecalculationItemState.Written);
 
-        var again = await world.Rollback().RollbackAsync(set, RollbackRun, null, CancellationToken.None);
+        var again = await world.Rollback().RollbackAsync(set, RollbackRun, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
 
         again.Items.Should().HaveCount(2).And.OnlyContain(i => i.State == RecalculationItemState.Written, "the row is this rollback's own");
     }
@@ -322,7 +323,7 @@ public class RecalculationWriteTimeRecheckTests
         world.Rows[foreign][EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, W.Action); // a native PATCH
 
         var set = await world.ComputeAsync(RunA, W.Plan(W.Release2, W.TaskIntent("m1", 2, NewDue, NewFinal), W.TaskIntent("m7", 2, NewDue, NewFinal)), W.Release2);
-        var applied = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        var applied = await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
 
         set.Items.Should().NotContain(i => i.TaskId == foreign, "its intent key is the other Action's");
         set.Items.Single(i => i.Key.MemberKey == "m7").Kind.Should().Be(ChangeSetItemKind.Created);
@@ -344,7 +345,7 @@ public class RecalculationWriteTimeRecheckTests
         world.Rows[copy]["modifiedby"] = new EntityReference("systemuser", W.Person);
 
         var set = await world.ComputeAsync(RunA, V2Of("m1", "m2"), W.Release2);
-        await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
 
         set.Items.Should().NotContain(i => i.TaskId == copy);
         set.Items.Single(i => i.Key.MemberKey == "m2").Kind.Should().Be(ChangeSetItemKind.Created);
@@ -363,7 +364,7 @@ public class RecalculationWriteTimeRecheckTests
         world.Rows[task][EngineEventColumns.IntentKey] = "sha256:" + new string('c', 64);
         world.Rows[task].Sealed();
 
-        var applied = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        var applied = await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
 
         applied.Items.Should().HaveCount(2).And.OnlyContain(i => i.State == RecalculationItemState.Refused && i.Code == EngineEventWriter.NotEngineTaskCode);
         applied.Claims.Should().BeEmpty("a row refused as not an engine Task is not claimed (coordinator 2026-12-11)");
@@ -400,7 +401,7 @@ public class RecalculationWriteTimeRecheckTests
         var set = await world.ComputeAsync(RunA, V2(), W.Release2);
         MakeNotOpenWork(world, task, state);
 
-        var applied = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        var applied = await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
 
         applied.Items.Should().OnlyContain(i => i.State == RecalculationItemState.Refused && i.Code == EngineEventWriter.NotOpenWorkCode);
         var claim = applied.Claims.Should().ContainSingle().Which;
@@ -425,7 +426,7 @@ public class RecalculationWriteTimeRecheckTests
         var set = await world.ComputeAsync(RunA, V2(), W.Release2);
         world.PersonEdits(task, EventStateColumns.DueDate, new DateOnly(2027, 3, 9));
         world.PersonEdits(task, EngineEventColumns.FinalDueDate, new DateOnly(2027, 6, 9));
-        var applied = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        var applied = await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
         applied.Items.Should().HaveCount(2).And.OnlyContain(i => i.State == RecalculationItemState.Held && i.HeldChangeId != null);
         return (world, task, set, applied);
     }
@@ -436,7 +437,7 @@ public class RecalculationWriteTimeRecheckTests
         var (world, task, set, applied) = await AppliedAllHeldAsync();
         var updates = world.Updates.Count;
 
-        var rolledBack = await world.Rollback().RollbackAsync(set, RollbackRun, null, CancellationToken.None);
+        var rolledBack = await world.Rollback().RollbackAsync(set, RollbackRun, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
 
         rolledBack.Items.Should().BeEquivalentTo(applied.Items.Select(i =>
             new RecalculationItemOutcome(task, i.Column, RecalculationItemState.Refused, RecalculationCodes.RollbackNotApplied, i.HeldChangeId)));
@@ -451,10 +452,10 @@ public class RecalculationWriteTimeRecheckTests
         var task = world.TaskOf("m1").Id;
         var set = await world.ComputeAsync(RunA, V2(), W.Release2);
         world.PersonEdits(task, EngineEventColumns.FinalDueDate, new DateOnly(2027, 6, 20)); // after compute: the apply holds this column only
-        var applied = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        var applied = await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
         var heldId = applied.Items.Single(i => i.State == RecalculationItemState.Held).HeldChangeId!.Value;
 
-        var rolledBack = await world.Rollback().RollbackAsync(set, RollbackRun, null, CancellationToken.None);
+        var rolledBack = await world.Rollback().RollbackAsync(set, RollbackRun, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
 
         rolledBack.OpenHeldChangeIds.Should().Equal([heldId], "accepting it later would write the rolled-back value; the operator must see it");
         rolledBack.Items.Single(i => i.Column == EventStateColumns.DueDate).State.Should().Be(RecalculationItemState.Written);
@@ -465,9 +466,9 @@ public class RecalculationWriteTimeRecheckTests
     {
         var (world, _, set, applied) = await AppliedAllHeldAsync();
         var closed = applied.Items[0].HeldChangeId!.Value;
-        world.Rows[closed][EventStateColumns.StateCode] = new OptionSetValue(1);
+        world.Rows[closed][EventStateColumns.StatusCode] = new OptionSetValue(EventStatusCode.Closed); // task 405n: the status says it, and Closed is an Active row
 
-        var rolledBack = await world.Rollback().RollbackAsync(set, RollbackRun, null, CancellationToken.None);
+        var rolledBack = await world.Rollback().RollbackAsync(set, RollbackRun, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
 
         rolledBack.OpenHeldChangeIds.Should().Equal([applied.Items[1].HeldChangeId!.Value]);
     }
@@ -479,7 +480,7 @@ public class RecalculationWriteTimeRecheckTests
         foreach (var held in applied.Items.Select(i => i.HeldChangeId!.Value))
             world.Rows[held][RunRecorder.CreatedByColumn] = new EntityReference("systemuser", W.Person); // K3: the stamps are not field-secured
 
-        var rolledBack = await world.Rollback().RollbackAsync(set, RollbackRun, null, CancellationToken.None);
+        var rolledBack = await world.Rollback().RollbackAsync(set, RollbackRun, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
 
         rolledBack.OpenHeldChangeIds.Should().BeEmpty();
         rolledBack.Items.Should().HaveCount(2).And.OnlyContain(i => i.Code == RecalculationCodes.RollbackSuperseded && i.HeldChangeId == null);
@@ -492,7 +493,7 @@ public class RecalculationWriteTimeRecheckTests
         var (world, _, set, applied) = await AppliedAllHeldAsync();
         world.Rows[applied.Items[0].HeldChangeId!.Value][EngineEventColumns.ReleaseId] = "another-release";
 
-        var rolledBack = await world.Rollback().RollbackAsync(set, RollbackRun, null, CancellationToken.None);
+        var rolledBack = await world.Rollback().RollbackAsync(set, RollbackRun, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
 
         rolledBack.OpenHeldChangeIds.Should().Equal([applied.Items[1].HeldChangeId!.Value]);
     }
@@ -510,7 +511,7 @@ public class RecalculationWriteTimeRecheckTests
         world.Rows[forPerson][RecordCreatorPersonColumn.LogicalName] = new EntityReference("systemuser", W.Person);
 
         var set = await world.ComputeAsync(RunA, V2Of("m1", "m2"), W.Release2);
-        var applied = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        var applied = await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
 
         set.Items.Should().NotContain(i => i.TaskId == forPerson);
         set.NotSelectedCount.Should().Be(1);
@@ -526,7 +527,7 @@ public class RecalculationWriteTimeRecheckTests
         var set = await world.ComputeAsync(RunA, V2(), W.Release2);
         world.Rows[task][RecordCreatorPersonColumn.LogicalName] = new EntityReference("systemuser", W.Person);
 
-        var applied = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        var applied = await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
 
         applied.Items.Should().HaveCount(2).And.OnlyContain(i => i.State == RecalculationItemState.Refused && i.Code == EngineEventWriter.NotEngineTaskCode);
         applied.Claims.Should().BeEmpty();
@@ -542,7 +543,7 @@ public class RecalculationWriteTimeRecheckTests
         ChangeKey(world, task, "source Action");
         MakeNotOpenWork(world, task, "completed");
 
-        var applied = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        var applied = await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
 
         applied.Items.Should().HaveCount(2).And.OnlyContain(i => i.State == RecalculationItemState.Refused && i.Code == EngineEventWriter.MatchKeyChangedCode);
         applied.Claims.Should().BeEmpty("never a claim for an Action the row no longer belongs to");
@@ -557,10 +558,10 @@ public class RecalculationWriteTimeRecheckTests
         var task = world.TaskOf("m1").Id;
         var set = await world.ComputeAsync(RunA, V2(), W.Release2);
         world.PersonEdits(task, EngineEventColumns.FinalDueDate, new DateOnly(2027, 6, 20));
-        (await world.Service().ApplyAsync(set, null, CancellationToken.None)).Items.Should().Contain(i => i.State == RecalculationItemState.Held);
+        (await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None)).Items.Should().Contain(i => i.State == RecalculationItemState.Held);
         MakeSecure(world, task, shape);
 
-        var rolledBack = await world.Rollback().RollbackAsync(set, RollbackRun, null, CancellationToken.None);
+        var rolledBack = await world.Rollback().RollbackAsync(set, RollbackRun, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
 
         rolledBack.OpenHeldChangeIds.Should().BeEmpty("a secure Task's held change id would tell a reader the Task exists");
         rolledBack.Items.Should().OnlyContain(i => i.State == RecalculationItemState.HeldSecureWaiting);
@@ -575,7 +576,7 @@ public class RecalculationWriteTimeRecheckTests
         MakeSecure(world, W.Action, shape);
         var rows = world.EngineRows.Count;
 
-        var applied = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        var applied = await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
 
         applied.Items.Should().HaveCount(2).And.OnlyContain(i => i.State == RecalculationItemState.HeldSecureWaiting);
         applied.Claims.Should().BeEmpty();
@@ -589,11 +590,11 @@ public class RecalculationWriteTimeRecheckTests
     {
         var world = await DocketAsync();
         var set = await world.ComputeAsync(RunA, V2(), W.Release2);
-        await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
         MakeSecure(world, W.Action, shape);
         var updates = world.Updates.Count;
 
-        var rolledBack = await world.Rollback().RollbackAsync(set, RollbackRun, null, CancellationToken.None);
+        var rolledBack = await world.Rollback().RollbackAsync(set, RollbackRun, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
 
         rolledBack.Items.Should().HaveCount(2).And.OnlyContain(i => i.State == RecalculationItemState.HeldSecureWaiting);
         world.Updates.Should().HaveCount(updates);
@@ -612,7 +613,7 @@ public class RecalculationWriteTimeRecheckTests
             world.Rows[id].RowVersion = "90000"; // changed under the write
         };
 
-        var applied = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        var applied = await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
 
         applied.Items.Should().HaveCount(2).And.OnlyContain(i => i.State == RecalculationItemState.HeldSecureWaiting,
             "the retried item and every later item of the Task wait");
@@ -627,7 +628,7 @@ public class RecalculationWriteTimeRecheckTests
         var task = world.TaskOf("m1").Id;
         var set = await world.ComputeAsync(RunA, V2(), W.Release2);
         MakeNotOpenWork(world, task, "completed");
-        var claim = (await world.Service().ApplyAsync(set, null, CancellationToken.None)).Claims.Single().ClaimEventId!.Value;
+        var claim = (await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None)).Claims.Single().ClaimEventId!.Value;
         world.Rows[claim][EngineEventColumns.MemberKey] = "m1"; // a native PATCH: the claim row already carries m1's CreateTask intent key
         world.Rows[claim].Sealed();
 

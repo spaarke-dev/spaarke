@@ -53,6 +53,11 @@ public interface IPlanExecutor
 /// facts again as this caller, never as one of its own. Null, or a signed-in user: no renewal part is written, because facts read as a user never feed an
 /// engine write (uac-r2 ruling 2b). The interactive commit passes none until it evaluates with background facts (uac-r2's condition for wiring its right source).
 /// </param>
+/// <param name="CheckPeriod">
+/// Task 405n: set for a check pass, which finishes ONE renewal period: only the intents it covers (<see cref="RenewalCheckPeriod.Covers"/>) are applied, and every
+/// other one ends as "not in this pass" with nothing read or written for it. It alone shows held items whose Task it did not plan. Null: the whole plan, as for any
+/// evaluation.
+/// </param>
 public sealed record PlanExecutionRequest(
     Guid RunId,
     Guid ActionEventId,
@@ -65,7 +70,8 @@ public sealed record PlanExecutionRequest(
     bool FinalDelivery = false,
     IReadOnlyDictionary<string, string>? OfficeZones = null,
     RenewalInputs? RenewalInputs = null,
-    Sprk.Bff.Api.Services.Rules.Facts.FactCaller? Caller = null)
+    Sprk.Bff.Api.Services.Rules.Facts.FactCaller? Caller = null,
+    RenewalCheckPeriod? CheckPeriod = null)
 {
     /// <summary>
     /// Task 411-pre: calendar id to IANA zone id for every calendar of a release (<see cref="OfficeCalendar.TimeZone"/>, which the content loader
@@ -73,6 +79,31 @@ public sealed record PlanExecutionRequest(
     /// </summary>
     public static IReadOnlyDictionary<string, string> OfficeZonesOf(CalendarSet? calendars) =>
         (calendars?.Calendars ?? []).ToDictionary(c => c.CalendarId, c => c.TimeZone.Id, StringComparer.Ordinal);
+}
+
+/// <summary>The one renewal period a check pass is for (task 405n): the period, and the rule keys of its slot.</summary>
+/// <param name="Period">The period's own member key, <c>period:3</c>.</param>
+/// <param name="RuleKeys">The rule keys of the period's slot. The same period of a rule that is not among them is another slot's.</param>
+/// <remarks>
+/// Component justification (CLAUDE.md section 11). (1) Existing: <see cref="RenewalPeriodInput"/> names a rule, a slot and a period, with a fingerprint.
+/// (2) Extension: it is what a run recorded, one per rule; this is what a run is asked to do, for all the rules of a slot. (3) Cost of doing nothing: a pass
+/// for one period would create the Tasks of every other period and rule of its plan as well.
+/// </remarks>
+public sealed record RenewalCheckPeriod(string Period, IReadOnlyCollection<string> RuleKeys)
+{
+    /// <summary>Whether <paramref name="intent"/> belongs to the pass: a rule of the slot, and the period's own member key or one under it (<c>period:3/due</c>, not <c>period:30</c>).</summary>
+    public bool Covers(PlanIntent intent)
+    {
+        ArgumentNullException.ThrowIfNull(intent);
+        return CoversRule(intent.Rule.RuleKey) && CoversMember(intent.MemberKey);
+    }
+
+    /// <summary>Whether <paramref name="ruleKey"/> is a rule of the slot.</summary>
+    internal bool CoversRule(string? ruleKey) => ruleKey is not null && RuleKeys.Contains(ruleKey, StringComparer.Ordinal);
+
+    /// <summary>Whether <paramref name="memberKey"/> is the period's own, or one under it.</summary>
+    internal bool CoversMember(string? memberKey) =>
+        memberKey is not null && memberKey.StartsWith(Period, StringComparison.Ordinal) && (memberKey.Length == Period.Length || memberKey[Period.Length] == '/');
 }
 
 /// <summary>How an execution ended. Closed.</summary>
@@ -108,6 +139,7 @@ public sealed record PlanExecutionResult(
 /// <param name="EventId">The <c>sprk_event</c> row that holds the intent's claim, when there is one; for a renewal Task the period already has under
 /// another key, that Task (task 405n).</param>
 /// <param name="LookalikeEventId">Task 405n: a row that looks like the renewal period's Task and is not the engine's own, shown beside the Task that was
-/// created; or, when nothing was created, an engine Task whose source Action is empty, so that nobody can say whether it is the period's.</param>
+/// created; or, when nothing was created, an engine Task that cannot be verified as the period's, or that is the same rule's for the member with another Task
+/// type (<see cref="Execution.Core.ExecutorCodes.PeriodTaskOtherType"/>). <paramref name="Code"/> says which.</param>
 public sealed record IntentOutcome(
     string IntentId, string Kind, string Gate, string State, string? Code = null, Guid? EventId = null, Guid? LookalikeEventId = null);

@@ -1,4 +1,9 @@
+using Microsoft.Extensions.Logging;
 using Mono.Cecil;
+using Sprk.Bff.Api.Services.Ip.Renewals;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Xunit;
 using static Spaarke.ArchTests.IpCloseWriterCallSiteGuardTests;
@@ -10,15 +15,16 @@ namespace Spaarke.ArchTests;
 /// fact resolver for the managed-identity caller, <see cref="FactCaller.ForBackgroundRun"/>. That caller reads a walled right, so a
 /// request-path type (an endpoint, a service a user calls) that built one would read facts the signed-in user cannot. A request path asks
 /// as <see cref="FactCaller.ForUser"/>. An exception is named by full method signature (<see cref="NamedCallers"/>), under a uac-r2 ruling;
-/// today there is none.
+/// today there is one, and the methods that may call it are pinned too (<see cref="AskersOfTheNamedCaller"/>).
 /// </summary>
 /// <remarks>
 /// <para><b>How.</b> The compiled IL of every type of <c>Sprk.Bff.Api</c> (<see cref="IlCallScan"/>, so a call inside an async state
 /// machine counts for its declaring type): each type that references <c>FactCaller.ForBackgroundRun</c> must be, or be nested in, a type
 /// that implements the job-handler or the scheduled-job contract. The fact caller's own file is the definition and is exempt.</para>
-/// <para><b>Named callers.</b> None: the one there was (the closure's "is this period paid?", task 405b) reads IP's own row of the period instead
-/// (uac-r2, 2026-12-22, item 3). A new one is a uac-r2 review item: a request-path method that asks one yes-or-no question after its caller's own access
-/// check, and lets only a code out. A second method of the same type is a violation like any other.</para>
+/// <para><b>Named callers.</b> One (task 405n slice 2c; uac-r2 2026-12-24, item 1): <c>HeldRenewalItem.AskAsync</c> compares what a held renewal item was
+/// planned from with what is so now. It takes the verified item and no id of a request, and answers only equal, out of date or not available. The confirmation
+/// and the acceptance call it, each after its caller's own access checks, and nothing else does. A new one is a uac-r2 review item: a request-path method that
+/// asks one question after its caller's own access check, and lets only a code out. A second method of the same type is a violation like any other.</para>
 /// <para><b>Enforced by this test.</b> Must-fire controls (an endpoint-shaped type that calls it; another method, an overload and a lambda in a type
 /// with a named caller) and must-not-fire controls (a job handler that calls it; the named caller itself).</para>
 /// <para><b>Not covered:</b> a call through reflection or a delegate, and a job handler that hands its caller to a request-path type.</para>
@@ -27,8 +33,52 @@ public sealed class RulesBackgroundFactCallerTests
 {
     private static readonly string[] BackgroundInterfaces = ["IJobHandler", "IScheduledJob"];
 
-    /// <summary>The request-path methods allowed to ask, each under uac-r2 review. None today.</summary>
-    internal static readonly IReadOnlySet<MemberSig> NamedCallers = new HashSet<MemberSig>();
+    /// <summary>Task 405n (slice 2c): the comparison of one held renewal item, asked with the verified item.</summary>
+    internal static readonly MemberSig AskOfAHeldItem = Sig("Sprk.Bff.Api.Services.Rules.Evaluation.HeldRenewalItem", "AskAsync",
+        "Sprk.Bff.Api.Services.Rules.Execution.Core.RenewalRightGuard", "Sprk.Bff.Api.Services.Rules.Execution.VerifiedEngineRow",
+        "Sprk.Bff.Api.Services.Rules.Evaluation.HeldItemInputs", "System.String", "System.String", "System.Int32",
+        "System.Collections.Generic.IReadOnlyCollection`1<System.Guid>", "Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalDecisionWriter", "Microsoft.Extensions.Logging.ILogger", "System.Threading.CancellationToken");
+
+    /// <summary>The request-path methods allowed to ask, each under uac-r2 review.</summary>
+    internal static readonly IReadOnlySet<MemberSig> NamedCallers = new HashSet<MemberSig> { AskOfAHeldItem };
+
+    /// <summary>
+    /// The two methods that may call <see cref="AskOfAHeldItem"/> (uac-r2 2026-12-24, item 1): a person confirms a held Task (after the route's Write on the item and
+    /// the caller's Read and Write on its source Action) and a person accepts a held date (after the route's Read on the held change and Write on the Task).
+    /// </summary>
+    internal static readonly IReadOnlySet<MemberSig> AskersOfTheNamedCaller = new HashSet<MemberSig>
+    {
+        Sig("Sprk.Bff.Api.Services.Rules.Closures.ClosureService", "ConfirmCoreAsync", "System.Guid",
+            "Sprk.Bff.Api.Services.Rules.Closures.TaskConfirmRequest", "Sprk.Bff.Api.Services.Rules.Closures.ClosureCaller", "System.Threading.CancellationToken"),
+        Sig("Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields.AcceptHeldChangeService", "AcceptAsync",
+            "System.Guid", "System.Guid", "System.Guid", "System.String", "System.Threading.CancellationToken"),
+    };
+
+    [Fact(DisplayName = "405n (uac-r2 2026-12-24, item 1): exactly the confirmation and the acceptance ask about a held renewal item, pinned by full signature")]
+    public void OnlyTheConfirmationAndTheAcceptance_AskAboutAHeldItem()
+    {
+        using var module = ModuleDefinition.ReadModule(typeof(FactCaller).Assembly.Location);
+        var references = References(module);
+
+        var problems = IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, AskOfAHeldItem, AskersOfTheNamedCaller, module);
+        problems.AddRange(DeclarationProblems(module, AskOfAHeldItem, "pinned target"));
+
+        Assert.True(problems.Count == 0, "Only the confirmation and the acceptance ask about a held renewal item:\n  " + string.Join("\n  ", problems));
+    }
+
+    [Fact(DisplayName = "405n: a third method that asks about a held renewal item fires, as a call, in a lambda and as a method group (must-fire controls)")]
+    public void AThirdAsker_Fires()
+    {
+        using var module = ModuleDefinition.ReadModule(typeof(HeldItemAskControl).Assembly.Location);
+        var references = References(module).Where(r => r.Outer == typeof(HeldItemAskControl).FullName).ToList();
+
+        var problems = string.Join("\n", IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, AskOfAHeldItem, AskersOfTheNamedCaller));
+
+        Assert.Contains(nameof(HeldItemAskControl.Call), problems);
+        Assert.Contains(nameof(HeldItemAskControl.InALambda), problems);
+        Assert.Contains(nameof(HeldItemAskControl.AsAMethodGroup), problems);
+        Assert.DoesNotContain(nameof(HeldItemAskControl.NameOnly), problems);
+    }
 
     [Fact(DisplayName = "Task 401 (R4a-6): only job handlers and scheduled jobs call FactCaller.ForBackgroundRun")]
     public void OnlyBackgroundJobTypesBuildTheBackgroundCaller()
@@ -109,6 +159,21 @@ public sealed class RulesBackgroundFactCallerTests
 internal sealed class BackgroundCallerControlEndpoint
 {
     internal FactCaller Caller() => FactCaller.ForBackgroundRun();
+}
+
+/// <summary>Asks about a held renewal item from outside the two pinned methods: every method but <see cref="NameOnly"/> must be flagged. Never run.</summary>
+internal static class HeldItemAskControl
+{
+    internal static Task<HeldRenewalItem> Call(RenewalRightGuard guard, VerifiedEngineRow item, ILogger logger) =>
+        HeldRenewalItem.AskAsync(guard, item, default, "R", "period:1/due", 1, [], null, logger, CancellationToken.None);
+
+    internal static Func<Task<HeldRenewalItem>> InALambda(RenewalRightGuard guard, VerifiedEngineRow item, ILogger logger) =>
+        () => HeldRenewalItem.AskAsync(guard, item, default, "R", "period:1/due", 1, [], null, logger, CancellationToken.None);
+
+    internal static Func<RenewalRightGuard, VerifiedEngineRow, HeldItemInputs, string, string, int, IReadOnlyCollection<Guid>, IpRenewalDecisionWriter?, ILogger, CancellationToken, Task<HeldRenewalItem>>
+        AsAMethodGroup() => HeldRenewalItem.AskAsync;
+
+    internal static string NameOnly() => nameof(HeldRenewalItem.AskAsync);
 }
 
 /// <summary>A type with one named caller: every other method that builds the background caller must be flagged.</summary>

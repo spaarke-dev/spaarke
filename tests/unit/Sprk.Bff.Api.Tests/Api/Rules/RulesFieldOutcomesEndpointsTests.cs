@@ -8,6 +8,7 @@ using Spaarke.Core.Auth;
 using Sprk.Bff.Api.Api.Rules;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Identity;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
 using Xunit;
 
@@ -143,6 +144,27 @@ public sealed class RulesFieldOutcomesEndpointsTests
         body["heldChangeId"]!.GetValue<Guid>().Should().Be(HeldChange);
         body["targetId"]!.GetValue<Guid>().Should().Be(Target);
         body["field"]!.GetValue<string>().Should().Be("sprk_finalduedate");
+        body.AsObject().ContainsKey("note").Should().BeFalse("task 405n: a note is there only when there is one");
+    }
+
+    [Fact(DisplayName = "405n: a renewal date accepted while the comparison does not decide carries the comparison's code as a note")]
+    public async Task WrittenWithANote_Is200()
+    {
+        var answer = await BodyOf(new FieldWriteResult(FieldWriteOutcome.Written, null, "sprk_duedate") { Note = RenewalItemCodes.OutOfDate });
+
+        answer.Status.Should().Be(StatusCodes.Status200OK);
+        JsonNode.Parse(answer.Body)!["note"]!.GetValue<string>().Should().Be("rules.renewal.item_out_of_date");
+    }
+
+    [Fact(DisplayName = "405n: a renewal date whose comparison is not available is a 503 with its own code, and says nothing of being out of date")]
+    public async Task RenewalUnavailable_Is503()
+    {
+        var answer = await BodyOf(new FieldWriteResult(FieldWriteOutcome.Refused, RenewalItemCodes.Unavailable, "sprk_duedate"));
+
+        answer.Status.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        var body = JsonNode.Parse(answer.Body)!;
+        body["errorCode"]!.GetValue<string>().Should().Be("rules.renewal.unavailable");
+        body["detail"]!.GetValue<string>().Should().Be(RenewalItemCodes.UnavailableText).And.NotContain("out of date");
     }
 
     private void Resolves(Guid systemUserId) =>
