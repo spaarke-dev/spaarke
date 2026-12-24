@@ -46,7 +46,12 @@ import {
   type PcfShellNotice,
   readPcfManifestSettings,
 } from '@spaarke/communication-components/logic/pcf-host';
-import { resolveMessageTarget, resolveInternalOnlySeed, type IResolvedMessageTarget } from './hostContext';
+import {
+  describeSendOutcome,
+  resolveMessageTarget,
+  resolveInternalOnlySeed,
+  type IResolvedMessageTarget,
+} from './hostContext';
 import { getMsalClientId, getBffApiAppId, getApiBaseUrl, getTenantId } from '../../shared/utils/environmentVariables';
 
 /** The environment-variable readers the shared auth bootstrap resolves its settings with. */
@@ -116,7 +121,7 @@ export const CommunicationMessageActionsApp: React.FC<ICommunicationMessageActio
   const hostRecordId = React.useMemo(() => getHostRecordId(), []);
   const webApi = context.webAPI;
 
-  const [status, setStatus] = React.useState<string | null>(null);
+  const [status, setStatus] = React.useState<ReturnType<typeof describeSendOutcome> | null>(null);
   const [isSending, setIsSending] = React.useState(false);
 
   // Record fields only apply to the sprk_communication placement (the thread placement needs no
@@ -200,9 +205,12 @@ export const CommunicationMessageActionsApp: React.FC<ICommunicationMessageActio
       setIsSending(true);
       setStatus(null);
       try {
-        await sendCommunication(
+        const result = await sendCommunication(
           {
             to: payload.to,
+            cc: payload.cc,
+            bcc: payload.bcc,
+            subject: payload.subject,
             body: payload.body,
             bodyFormat: payload.bodyFormat === 'PlainText' ? 'text' : 'html',
             attachmentDocumentIds: payload.attachmentDocumentIds,
@@ -213,7 +221,7 @@ export const CommunicationMessageActionsApp: React.FC<ICommunicationMessageActio
           },
           { authenticatedFetch, bffBaseUrl }
         );
-        setStatus(target.mode === 'respond' ? 'Reply sent.' : 'Message sent.');
+        setStatus(describeSendOutcome(target.mode, result));
         await refreshHostForm();
       } finally {
         setIsSending(false);
@@ -244,7 +252,7 @@ export const CommunicationMessageActionsApp: React.FC<ICommunicationMessageActio
         {showVersionFooter && <PcfVersionText version={version} />}
       </div>
 
-      {status && <PcfNotice notice={{ kind: 'success', message: status }} />}
+      {status && <PcfNotice notice={status} />}
 
       <TimelineComposeBoxR16
         defaultTo={fromEmail ? [fromEmail] : undefined}

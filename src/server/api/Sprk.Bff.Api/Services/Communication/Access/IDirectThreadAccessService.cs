@@ -65,4 +65,17 @@ public interface IDirectThreadAccessService
     /// logged and swallowed — the message already persisted; a missed grant degrades to "not yet visible".
     /// </summary>
     Task GrantMessageAccessAsync(Guid communicationId, ThreadAssignment assignment, CancellationToken ct = default);
+
+    /// <summary>
+    /// #4501: grants Read on the stored attachments (the <c>sprk_communicationattachment</c> rows and their <c>sprk_document</c>
+    /// copies) of a Direct-joined message the Direct-message owner team does NOT own, to the users who hold Read on the message
+    /// itself. A message that team owns is covered by <see cref="GrantMessageAccessAsync"/>, so nothing is done for it here, nor for
+    /// a secure message or a join that is not Direct. Call it once the message's owner is settled (after the owner step).
+    /// Best-effort / non-fatal: no job repeats it, so each fault is retried once here and a file left unshared is logged as an Error.
+    /// </summary>
+    /// <remarks>Component Justification (CLAUDE.md §11): (1) Existing — <see cref="GrantMessageAccessAsync"/> shares only the
+    /// message row when the Direct team does not own it. (2) Extension — it also runs at the join, before the owner is settled,
+    /// when the thread's list is wider than the message's pair; sharing files there would leave those shares behind after the
+    /// message moves to the Direct team. (3) Cost of doing nothing — nobody, the sender included, can open the message's files.</remarks>
+    Task GrantMessageAttachmentAccessAsync(Guid communicationId, ThreadAssignment assignment, CancellationToken ct = default);
 }

@@ -1,5 +1,6 @@
 using System.Globalization;
 using NodaTime;
+using Spaarke.Rules.Bundles;
 using Spaarke.Rules.Dates;
 using Spaarke.Rules.Model;
 using Sprk.Bff.Api.Services.Dataverse;
@@ -25,7 +26,7 @@ internal enum ReminderRowKind
 /// <summary>One stored row, ids, codes and dates only.</summary>
 internal sealed record ReminderRow(
     Guid Id, Guid TaskId, ReminderRowKind Kind, string Offset, DateOnly DueDate, string RecipientKey, string? RecipientRole,
-    DateTimeOffset? SnoozeUntil, DateTimeOffset? DeliveredOn, DateTimeOffset ModifiedOn);
+    DateTimeOffset? SnoozeUntil, DateTimeOffset? DeliveredOn, DateTimeOffset ModifiedOn, string? Version = null);
 
 /// <summary>The rule's own reminders for one Task: the set its member names, and whether that member is Mandatory.</summary>
 internal sealed record RuleReminders(string? SetCode, bool Mandatory, IReadOnlyList<ParametersReminder> Reminders, RuleTaskAssignees? Assignees = null);
@@ -41,7 +42,7 @@ internal sealed record ResolvedReminder(ParametersPeriod Before, ParametersDeliv
 internal sealed record DueReminder(string Offset, IReadOnlyList<ResolvedReminder> Reminders, IReadOnlySet<Guid> SnoozedBy);
 
 /// <summary>A snoozed reminder that is due again, for the one person who snoozed it.</summary>
-internal sealed record DueSnooze(string Offset, IReadOnlyList<ResolvedReminder> Reminders, Guid Person, DateTimeOffset Until, Guid RowId);
+internal sealed record DueSnooze(string Offset, IReadOnlyList<ResolvedReminder> Reminders, Guid Person, DateTimeOffset Until, Guid RowId, string? RowVersion = null);
 
 /// <summary>What to send now for one Task, and what was left out, by code.</summary>
 internal sealed record ReminderPlan(IReadOnlyList<DueReminder> Due, IReadOnlyList<DueSnooze> Snoozes, IReadOnlyDictionary<string, int> Counts)
@@ -176,13 +177,22 @@ internal static class ReminderResolver
                 continue;
             }
 
-            var template = same.FirstOrDefault() ?? own.FirstOrDefault();
-            var role = string.IsNullOrWhiteSpace(row.RecipientRole) ? template?.RecipientRole ?? lastResort : row.RecipientRole;
+            // No role: the rule's own reminder at this offset stands as the rule has it, also when the tenant suppressed the whole set.
+            var ruled = rule.Reminders.Where(r => r.Before == before).ToList();
+            if (string.IsNullOrWhiteSpace(row.RecipientRole) && ruled.Count > 0)
+            {
+                if (same.Count == 0)
+                    own.AddRange(ruled.Select(r => new ResolvedReminder(r.Before, r.Delivery, r.RecipientRole, Mandatory: false)));
+                continue;
+            }
+
+            var template = own.FirstOrDefault()?.RecipientRole ?? rule.Reminders.Select(r => r.RecipientRole).FirstOrDefault();
+            var role = string.IsNullOrWhiteSpace(row.RecipientRole) ? template ?? lastResort : row.RecipientRole;
             if (same.Any(r => string.Equals(r.RecipientRole, role, StringComparison.Ordinal)))
                 continue;
             if (!rule.Mandatory)
                 own.RemoveAll(r => r.Before == before);
-            own.Add(new ResolvedReminder(before, same.FirstOrDefault()?.Delivery ?? settings.DefaultDelivery, role, Mandatory: false));
+            own.Add(new ResolvedReminder(before, ruled.Count > 0 ? ruled[0].Delivery : settings.DefaultDelivery, role, Mandatory: false));
         }
 
         return own;
@@ -246,7 +256,7 @@ internal static class ReminderResolver
             var named = resolved.Where(r => string.Equals(r.Offset, row.Offset, StringComparison.Ordinal)).ToList();
             if (named.Count == 0)
                 continue;
-            if (until > EndOf(dueDate, office) - SnoozeMargin)
+            if (until > LatestSnooze(dueDate, office))
             {
                 // It would never be sent, which for a Mandatory rule is a suppression: the reminder keeps its own time, for every rule class.
                 Count(counts, SnoozeTooLateCode);
@@ -265,7 +275,7 @@ internal static class ReminderResolver
         foreach (var _ in due.SelectMany(d => d.Reminders).Where(r => r.Delivery == ParametersDelivery.Email))
             Count(counts, EmailInAppCode);
         var again = snoozes.Where(s => s.Until <= now && (s.Row.DeliveredOn is not { } sent || sent < s.Until))
-            .Select(s => new DueSnooze(s.Row.Offset, s.Reminders, s.Person, s.Until, s.Row.Id)).ToList();
+            .Select(s => new DueSnooze(s.Row.Offset, s.Reminders, s.Person, s.Until, s.Row.Id, s.Row.Version)).ToList();
         return new ReminderPlan(due, again, counts);
     }
 
@@ -276,6 +286,9 @@ internal static class ReminderResolver
     /// <summary>The instant <paramref name="date"/> ends in the office.</summary>
     internal static DateTimeOffset EndOf(DateOnly date, DateTimeZone office) =>
         office.AtStartOfDay(LocalDate.FromDateOnly(date).PlusDays(1)).ToDateTimeOffset();
+
+    /// <summary>The latest time a snooze may end; a later one is ignored here and refused by the route that sets it.</summary>
+    internal static DateTimeOffset LatestSnooze(DateOnly dueDate, DateTimeZone office) => EndOf(dueDate, office) - SnoozeMargin;
 
     internal static void Count(IDictionary<string, int> counts, string code) => counts[code] = (counts.TryGetValue(code, out var n) ? n : 0) + 1;
 }

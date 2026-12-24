@@ -276,15 +276,23 @@ Describe 'prereqs.yaml recipes honour the exit-code contract' {
     }
 
     Context 'PRQ-E-09 platform vault secrets' {
-        It 'exits 1 when one of the three seeded secrets is missing' {
+        It 'exits 0 on a new environment, which holds only the seeded secret (case-insensitive)' {
+            Set-Rules $script:Dir az @(, @('secret list', '0', 'sidecar-shared-secret\r\n'))
+            (Invoke-Recipe 'PRQ-E-09' $script:Common $script:Dir).Exit | Should Be 0
+        }
+        It 'exits 1 when the seeded secret is missing, even if older secrets are there' {
             Set-Rules $script:Dir az @(, @('secret list', '0', 'Dataverse-ClientSecret\nBFF-API-ClientSecret\n'))
             $r = Invoke-Recipe 'PRQ-E-09' $script:Common $script:Dir
             $r.Exit | Should Be 1
             $r.Output | Should Match 'Sidecar-Shared-Secret'
         }
-        It 'exits 0 when all three are present (case-insensitive)' {
-            Set-Rules $script:Dir az @(, @('secret list', '0', 'dataverse-clientsecret\r\nBFF-API-ClientSecret\r\nSidecar-Shared-Secret\r\n'))
+        It 'exits 0 when older secrets are kept beside the seeded one' {
+            Set-Rules $script:Dir az @(, @('secret list', '0', 'Dataverse-ClientSecret\nBFF-API-ClientSecret\nSidecar-Shared-Secret\n'))
             (Invoke-Recipe 'PRQ-E-09' $script:Common $script:Dir).Exit | Should Be 0
+        }
+        It 'exits 1 when the vault cannot be listed' {
+            Set-Rules $script:Dir az @(, @('secret list', '1', ''))
+            (Invoke-Recipe 'PRQ-E-09' $script:Common $script:Dir).Exit | Should Be 1
         }
     }
 

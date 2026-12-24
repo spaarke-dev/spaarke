@@ -24,11 +24,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Task 017 (M4, M7): the real pure core, and the BFF's own bundle reader and index linked in as source (as tests/perf/docketing/Benchmarks does),
-         so the prototype evaluates with production code and does not reference the whole Sprk.Bff.Api project. NodaTime arrives with Spaarke.Rules. -->
+    <!-- Task 017 (M4, M7): the real pure core with its bundle reader and index, so the prototype evaluates with production code and does not reference the whole Sprk.Bff.Api project. NodaTime arrives with Spaarke.Rules. -->
     <ProjectReference Include="..\..\..\..\src\server\shared\Spaarke.Rules\Spaarke.Rules.csproj" />
-    <Compile Include="..\..\..\..\src\server\api\Sprk.Bff.Api\Services\Rules\Store\CompiledRuleIndex.cs" Link="Linked\CompiledRuleIndex.cs" />
-    <Compile Include="..\..\..\..\src\server\api\Sprk.Bff.Api\Services\Rules\Store\ReleaseBundleContent.cs" Link="Linked\ReleaseBundleContent.cs" />
   </ItemGroup>
 
   <ItemGroup>

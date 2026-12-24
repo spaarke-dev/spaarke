@@ -1,33 +1,25 @@
 # Current Task State — messaging-communication-app-r4
 
-> **Last Updated**: 2026-12-22 (task 030 done; 17/18 tasks done; only 090 left)
-> **Recovery**: self-contained; read this, then project `CLAUDE.md`, `tasks/TASK-INDEX.md`, `spec.md`.
+> **Last Updated**: 2026-12-23 (PR #4549 merged as 095fe54491)
+> **Recovery**: self-contained; read this, then project `CLAUDE.md`, `tasks/090-project-wrap-up.poml`.
 
 ## Quick Recovery
 
 | Field | Value |
 |---|---|
-| **Active task** | None. **Next: 090 project wrap-up** (FULL, opus/high; includes /test-diet). Not started. |
-| **Previously** | Task 030 done 2026-12-22: UAT passes in all three hosts; D15 (#4423) fixed (PCF 1.18.17, d50202c91b), imported by the owner and re-tested on dev. Evidence: notes/task-030-uat.md. |
-| **Branch / worktree** | `work/messaging-communication-app-r4` in `C:/code_files/spaarke-worktrees/demo-w2-ai-content-c381ab`. PR #4219 merged (447c149ce8), #4114 closed; dev runs candidate 81 (e919ae9070, gate PASS). |
-| **Portfolio** | Project Issue #3887, Board #2, Epic #431. Board says Tasks Completed = 12 (synced 2026-12-10); actual 16/18. Sync failed 2026-12-13: the gh token lacks `read:project`/`project` scope (`gh auth refresh -s project`). |
-| **Next action** | **Ask the owner to approve a PR to master for the D15 fix** (PCF 1.18.17 is live on dev but the source is only on this branch, so a panel build from master would undo it). Close #4423 when merged. Then task 090. Open defects: D13 #4421, D14 #4422. Board sync and Type for #4421–#4423 blocked: gh token lacks project scope. |
+| **Active task** | **090 project wrap-up**, in-progress. FULL, opus/high, prescriptive steps. |
+| **Current step** | Steps 1 to 6 done and merged. Waiting for the dev deploy, then the dev check, then steps 7 and 8. |
+| **Next action** | On the release coordinator's message: check #4501 and #4502 on dev and close them. If it asks for it, open a PR that bumps CommunicationMessageActions to 1.0.14 and CommunicationConversationPanel to 1.18.18 (`pcf-deploy` version table). |
 
-## Open with the owner / others
+## Left
+- Deploy request sent 2026-12-23 to the release coordinator (`docs/procedures/release-coordination.md`): BFF (on hold until PR #4397 is on master), the two controls, the Console, the conversation page. No order needed.
+- Step 8, ask the owner first: archive #3887 (board fields need `gh auth refresh -s project` by the owner); POML status, rework line, TASK-INDEX `[done]`.
+- #3885 closes with the archive (ACS removed); #3902 once ACME has a BFF deploy.
+- Checks and known limits: `notes/task-090-notes.md`.
 
-- 022 review F2 told to the owner: the new Direct thread for an unfiled unrouted send grants nobody beyond the owner (same as ACS); decision 2 gives each send its own thread, not wider visibility.
-- ADR-046 A1 kept `ICommunicationChannelIngestor` as a dormant seam (assessment recommendation); the owner may ask to delete it instead (then 023 deletes it).
-- word-add-in-r1: notice of the widened email types sent 2026-12-07, queued (that session was offline). Hold 003's merge if it reports a 4-type assumption.
-- Found issues: #3902 (ACME Message sends 500, fixed by 022), #3903 (r4 sites fixed in 004; email-send sites ~421/~3051/~3442 wait for PR #3907; sender sites go in 023), #3904, #3924 (materializer partial state, word-add-in-r1's create block) — `notes/defer-issues.md`.
-- word-add-in-r1 = `[126a86]` (owner confirmed 2026-12-08). Notice expired undelivered; relay from notes/handoffs/.
-- Known limits from the 004 review (no action yet): the `CommunicationMessageActions` PCF and `TimelineComposeBox` ignore `attachmentsNotAttached` (they send no ids today); tasks 010–013 do not name `CommunicationMessageActions` — decide in 010 whether it needs the attach UI.
+## Open with the owner
+- Older open defects: #4421, #4422, #3930, #3931, #4318, #4319, #4236; able to wait: #4503, #4504, #4505, #4522.
 
-## Agreements (do not re-derive)
-
-- **Owner decisions (2026-12-07)**: Q1 new r4 project; Q2 files AND existing documents; Q3 widen types (done in 003); Q4/Q5 Spaarke-native channel, drop ACS. Assessment confirmed ("Yes, confirm 020").
-- **word-add-in-r1 split**: it owns filing inside `MaterializeAsync` (#3880). r4 owns the caller, byte read, UI and `AllowedContentTypes`.
-- **provisioning-r1** reviews 024; **uac-r2** runs deploys and reviews access PRs (004, 005, 010–013, 022).
-- **Rules**: no deploys; no live Dataverse/Azure change without the owner's go here. Never run `python -` heredocs in Bash. Use absolute paths with `[IO.File]`.
-- **Environment**: the 4 `ComposeReadFidelityHarnessSeamTests.NumberingCharacterization_*` failures here are un-smudged Git LFS fixtures (`git lfs pull`); the shared UI package's tsc build lacks a built `@spaarke/auth` in this worktree.
-
-> **Task 030 note (2026-12-10):** Conversation Panel **1.18.16 is LIVE on dev** (theme-r3 commit 284ee8c530, PR #4084 not merged yet; owner go; import 100%; dark/light checked; attach/open NOT exercised). Task 030 builds/deploys no panel: it UAT-checks attach/open on that build.
+## Rules
+- No deploys; no live Dataverse/Azure change without the owner's go here. No `python -` heredocs in Bash. Every agent names a model. Never bare `git stash`.
+- The machine is often at 100% CPU from other sessions: heavy suites in the background, at most two at a time.

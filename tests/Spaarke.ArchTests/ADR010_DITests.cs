@@ -499,7 +499,19 @@ public class ADR010_DITests
         // (task 505 notes, "Wiring"). The second is the AI Null Object (ADR-018, ADR-032) for the last, suggestion-only asset step; task 508
         // registers the real one. Accepted. Falsifiable: each drops out of the list the moment its second implementation lands, and the ceiling
         // drops by 1 each time.
-        const int knownOneToOneCeiling = 181;
+        // ───────── Ceiling 181 → 182, 2026-12-06 (specialist-legal-agents-contracts-r2 task 011; applied after rules-engine 404, 500 and 505 at the 2026-12-11 and 2026-12-13 master merges) ─────────
+        // IAgentProfileToolAccess -> AgentProfileResolver. A Services/Ai/PublicContracts facade (ADR-013, CLAUDE.md §10 bullet 3): the MCP host
+        // narrows tools/list per caller and may name only PublicContracts types, so it cannot name the AI-internal resolver. Same category as
+        // IPlaybookRunAi and IAnalysisStartAi above. It carries only the compiled tool list and a refusal code, never a position or a tier.
+        // Doubled in tests (McpProfileNarrowingTests.ScriptedProfileAccess). Named further consumers: the contracts tools of tasks 020-025 read
+        // the same facade through the MCP host. Accepted. Falsifiable: if the contracts tools never consume it beyond the host's pre-filter,
+        // the host takes the concrete resolver through a PublicContracts static entry point and the ceiling drops by 1.
+        // ───────── Ceiling 182 → 183, 2026-12-11 (specialist-legal-agents-contracts-r2 task 020, counted at the 2026-12-11 master merge; renumbered 2026-12-13) ─────────
+        // IContractReviewAi -> ContractReviewService. A Services/Ai/PublicContracts facade (ADR-013, CLAUDE.md §10 bullet 3), same category as
+        // IAgentProfileToolAccess above: the MCP agreement tools may name only PublicContracts types, so they cannot name the AI-internal service.
+        // Doubled in tests (the agreement tool tests' scripted facade). Accepted. Falsifiable: when consolidation 063l moves the contract review onto
+        // the runner core and the tools reach it through a runner-owned contract instead, the ceiling drops by 1.
+        const int knownOneToOneCeiling = 183;
 
         Assert.True(
             oneToOneInterfaces.Count <= knownOneToOneCeiling,

@@ -815,7 +815,7 @@
       "count": 2
     },
     "@typescript-eslint/no-unnecessary-condition": {
-      "count": 4
+      "count": 2
     }
   },
   "src/client/shared/Spaarke.UI.Components/src/components/ConversationWorkspace/useThreadPaneLayout.ts": {

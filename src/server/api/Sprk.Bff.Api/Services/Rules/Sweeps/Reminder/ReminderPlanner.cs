@@ -2,6 +2,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using NodaTime;
 using Spaarke.Dataverse;
+using Spaarke.Rules.Bundles;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Store;
@@ -85,6 +86,10 @@ internal static class ReminderQuery
 /// <summary>One Task's plan. <see cref="Plan"/> is null when the release could not be read now: a fault to retry, never "nothing due".</summary>
 internal sealed record TaskReminderPlan(Entity Task, DateOnly DueDate, ReminderPlan? Plan, DateTimeZone? Office = null);
 
+/// <summary>What one open Task's reminders are computed from.</summary>
+internal sealed record TaskReminderBasis(
+    Entity Task, DateOnly DueDate, DateOnly Today, DateTimeZone Office, RuleReminders Rule, IReadOnlyList<ReminderRow> Rows, IReadOnlySet<string>? SlotRoles);
+
 /// <summary>
 /// spaarke-rules-engine-r1 task 412: what each Task's reminders are now, from the Task's stamps, its release and its rows. The sweep asks it to
 /// decide what to queue and the delivery job asks it AGAIN before sending, so a Task closed or moved in between sends nothing stale.
@@ -151,36 +156,53 @@ internal sealed class ReminderPlanner
         return plans;
     }
 
+    /// <summary>One Task's basis for a person's request, or the plan that says why it has none (see <see cref="TaskReminderPlan"/>).</summary>
+    internal async Task<(TaskReminderBasis? Basis, TaskReminderPlan? Without)> BasisAsync(
+        Entity task, ReminderSettings settings, Guid app, DateTimeOffset now, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(task);
+        ArgumentNullException.ThrowIfNull(settings);
+        return await BasisOfAsync(task, await _store.ReadAsync([task.Id], app, ct).ConfigureAwait(false), settings, app, now, ct).ConfigureAwait(false);
+    }
+
     private async Task<TaskReminderPlan> PlanOneAsync(
+        Entity task, IReadOnlyList<ReminderRow> rows, ReminderSettings settings, Guid app, DateTimeOffset now, CancellationToken ct)
+    {
+        var (basis, without) = await BasisOfAsync(task, rows, settings, app, now, ct).ConfigureAwait(false);
+        return basis is null ? without! : new TaskReminderPlan(task, basis.DueDate,
+            ReminderResolver.Plan(basis.Rule, settings, rows, basis.DueDate, basis.Today, now, basis.Office, basis.SlotRoles), basis.Office);
+    }
+
+    private async Task<(TaskReminderBasis? Basis, TaskReminderPlan? Without)> BasisOfAsync(
         Entity task, IReadOnlyList<ReminderRow> rows, ReminderSettings settings, Guid app, DateTimeOffset now, CancellationToken ct)
     {
         // The query is only an optimisation: every row is judged again here (K3, and a zone that does not read is skipped, never UTC).
         var zone = EngineEventColumns.ReadOfficeTimeZone(task, app);
         if (zone.Zone is not { } office)
-            return new TaskReminderPlan(task, default, ReminderPlan.Empty(zone.ReasonCode!));
+            return (null, new TaskReminderPlan(task, default, ReminderPlan.Empty(zone.ReasonCode!)));
         if (!EngineTaskRow.IsOpenWork(task))
-            return new TaskReminderPlan(task, default, ReminderPlan.Empty(NotOpenWorkCode));
+            return (null, new TaskReminderPlan(task, default, ReminderPlan.Empty(NotOpenWorkCode)));
         if (task.GetAttributeValue<DateTime?>(EventStateColumns.DueDate) is not { } stored)
-            return new TaskReminderPlan(task, default, ReminderPlan.Empty(NoDueDateCode));
+            return (null, new TaskReminderPlan(task, default, ReminderPlan.Empty(NoDueDateCode)));
 
         var due = DateOnly.FromDateTime(stored);
         var today = Instant.FromDateTimeOffset(now).InZone(office).Date.ToDateOnly();
         if (today > due)
-            return new TaskReminderPlan(task, due, new ReminderPlan([], [], new Dictionary<string, int>()));
+            return (null, new TaskReminderPlan(task, due, new ReminderPlan([], [], new Dictionary<string, int>())));
 
         var (content, unavailable) = await ContentOfAsync(task.GetAttributeValue<string>(EngineEventColumns.ReleaseId), ct).ConfigureAwait(false);
         if (unavailable)
-            return new TaskReminderPlan(task, due, null, office);
+            return (null, new TaskReminderPlan(task, due, null, office));
 
         var rule = content is null ? null : ReminderResolver.RuleOf(
             content, task.GetAttributeValue<string>(EngineEventColumns.RuleKey), task.GetAttributeValue<string>(EngineEventColumns.RuleVersion),
             task.GetAttributeValue<string>(EngineEventColumns.MemberKey));
         if (rule is null)
-            return new TaskReminderPlan(task, due, ReminderPlan.Empty(RuleUnresolvedCode), office);
+            return (null, new TaskReminderPlan(task, due, ReminderPlan.Empty(RuleUnresolvedCode), office));
         var slotRoles = MissNotifier.SlotContacts(task).Count == 0 ? null : ReminderResolver.SlotRolesOf(TaskAssigneeRoles.Effective(
             task.GetAttributeValue<string>(Execution.Outcomes.Events.CreateTaskHandler.TypeCodeColumn), task.GetAttributeValue<string>(EngineEventColumns.RuleKey),
             rule.Assignees, settings.Assignees ?? TaskAssigneeSettings.None));
-        return new TaskReminderPlan(task, due, ReminderResolver.Plan(rule, settings, rows, due, today, now, office, slotRoles), office);
+        return (new TaskReminderBasis(task, due, today, office, rule, rows, slotRoles), null);
     }
 
     private async Task<(ReleaseBundleContent? Content, bool Unavailable)> ContentOfAsync(string? releaseId, CancellationToken ct)

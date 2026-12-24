@@ -89,6 +89,8 @@
       <RootComponent type="1" schemaName="email" behavior="2" />
       <RootComponent type="1" schemaName="sprk_accounttype_ref" behavior="0" />
       <RootComponent type="1" schemaName="sprk_affinity" behavior="0" />
+      <RootComponent type="1" schemaName="sprk_agentprofile" behavior="0" />
+      <RootComponent type="1" schemaName="sprk_agentprofileversion" behavior="0" />
       <RootComponent type="1" schemaName="sprk_agreement" behavior="0" />
       <RootComponent type="1" schemaName="sprk_agreementtype" behavior="0" />
       <RootComponent type="1" schemaName="sprk_aiactiontype" behavior="0" />
@@ -542,6 +544,7 @@
       <RootComponent type="70" id="{ab28458b-2b8d-4662-bc08-81ba96f62389}" behavior="0" />
       <RootComponent type="70" id="{b710d90c-0f27-4d6a-a146-2769c8aa921f}" behavior="0" />
       <RootComponent type="70" id="{ec323a05-f95c-4308-aac5-6d899032691e}" behavior="0" />
+      <RootComponent type="70" id="{7d0c1c52-6c0b-4b6e-9a53-4f16d93f6c7f}" behavior="0" />
       <RootComponent type="70" id="{f4be217b-b38f-f111-b8db-7ced8ddc4a05}" behavior="0" />
       <RootComponent type="80" schemaName="sprk_MatterManagement" behavior="0" />
       <RootComponent type="80" schemaName="sprk_SpaarkeAdministration" behavior="0" />

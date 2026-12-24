@@ -219,6 +219,20 @@ export interface IAttachmentNotAttached {
 }
 
 /**
+ * One recipient a Message did NOT reach (messaging-communication-app-r4 task 022, #4502). The message was saved and its sender can
+ * read it; this person was given no access and was not notified. Only a Message sent without a `threadId` and filed under no
+ * record can have one.
+ */
+export interface IRecipientNotReached {
+  /** The address as the request named it. */
+  address: string;
+  /** A code such as `SEVERAL_RECIPIENTS` or `NOT_A_SPAARKE_USER`. An unknown code still means "not reached". */
+  reason: string;
+  /** The reason in words: the text to show. */
+  detail: string;
+}
+
+/**
  * Successful result of a Message send. Other BFF fields are discarded.
  *
  * `communicationId` is absent only if a 2xx Message response carries none. The server no longer produces that: since r4
@@ -233,6 +247,8 @@ export interface SendMessageResult {
    * attached, for every email send, and for a send with no attachment.
    */
   attachmentsNotAttached?: IAttachmentNotAttached[];
+  /** Message sends only: the recipients the message did not reach. Absent (not empty) when there are none. The caller must show them. */
+  recipientsNotReached?: IRecipientNotReached[];
 }
 
 /** Successful send result (Email, or any send whose type is not known to be a Message). Other BFF fields are discarded. */
@@ -571,10 +587,32 @@ export async function sendCommunication(
   }
 
   const notAttached = parseNotAttached(payload['attachmentsNotAttached'] ?? payload['AttachmentsNotAttached']);
+  const notReached = parseNotReached(payload['recipientsNotReached'] ?? payload['RecipientsNotReached']);
   return {
     ...(id ? { communicationId: id } : {}),
     ...(notAttached ? { attachmentsNotAttached: notAttached } : {}),
+    ...(notReached ? { recipientsNotReached: notReached } : {}),
   };
+}
+
+/** The `recipientsNotReached` entries of a send response; anything malformed is skipped, an empty list is absent. */
+function parseNotReached(raw: unknown): IRecipientNotReached[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: IRecipientNotReached[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const e = entry as Record<string, unknown>;
+    const address = e['address'] ?? e['Address'];
+    if (typeof address !== 'string' || !address) continue;
+    const reason = e['reason'] ?? e['Reason'];
+    const detail = e['detail'] ?? e['Detail'];
+    out.push({
+      address,
+      reason: typeof reason === 'string' ? reason : '',
+      detail: typeof detail === 'string' ? detail : '',
+    });
+  }
+  return out.length > 0 ? out : undefined;
 }
 
 /** The `attachmentsNotAttached` entries of a send response; anything malformed is skipped, an empty list is absent. */

@@ -1417,6 +1417,13 @@ public class ExternalDocumentNarrowingGuardTests
         ["Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore`1::MarkContinuationAsync"] = "Writes sprk_processingjob only (RunEntity): the run state's markers.",
         ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::WriteRequestStageAsync"] =
             "Writes sprk_servicerequest only (RequestEntity): sprk_intakestage and the sprk_currentrun lookup (to a run), built here.",
+        // specialist-legal-agents-contracts-r2 task 014-B: the playbook run store's one conditional writer (engine dispatch rows and the run's
+        // failure end). Its callers pass only payloads the store builds from its own column constants; it never writes a document.
+        ["Sprk.Bff.Api.Services.Ai.PlaybookRuns.PlaybookRunRecordStore::UpdateIfUnchangedAsync"] =
+            "Writes sprk_playbookrun (RunEntity: status, completed-on, error code) or sprk_playbooknoderun (NodeRunEntity: status, completed-on, " +
+            "duration, error code) only, literal keys built in the store, under the row version read. Task 020 adds callers on the same columns " +
+            "and no new one: a review's touch on each dispatch and completion (status Running only, so the staleness rule counts from the step), " +
+            "its end (status Completed and completed-on) and, unchanged, its failure end; each only while the run still reads Running.",
         // spaarke-intake-pipeline-r1 task 020: the status email's failure entry, in the run's state column on the run only.
         ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::RecordStatusEmailFailureAsync"] =
             "Writes sprk_processingjob only (RunEntity): the state column (a status-email-failed entry, codes only), under the row version read.",
@@ -1478,6 +1485,10 @@ public class ExternalDocumentNarrowingGuardTests
         // WriterOnlyColumns, which RefuseAppOnlyWrite refuses to every other writer, and this is their writer.
         ["Sprk.Bff.Api.Services.Rules.Execution.EngineEventWriter::UpdateAsync"] =
             "Writes only sprk_event's engine stamps and sprk_finalduedate (EngineEventColumns constants) on an engine-stamped Task, under the " +
+            "version just read (UpdateIfRowVersionMatchesAsync); never a document.",
+        // spaarke-rules-engine-r1 #4473: the reminder table's one conditional write. sprk_docketreminder is writer-only, and this is its writer.
+        ["Sprk.Bff.Api.Services.Rules.Sweeps.Reminder.ReminderStore::UpdateIfUnchangedAsync"] =
+            "Writes only sprk_docketreminder (Table, a constant), columns that ReminderStore's own three callers build from its constants, under the " +
             "version just read (UpdateIfRowVersionMatchesAsync); never a document.",
         // ebilling-r1 task 090 (found at the merge of master's #2253 guard): the Stored File store's verified flip. It cannot ask the
         // refusal: sprk_storedfile is itself refused whole (AccessTables, uac-r2 F4), and this is its typed writer.
@@ -1542,6 +1553,8 @@ public class ExternalDocumentNarrowingGuardTests
         ["Sprk.Bff.Api.Services.RecordCreation.RecordCreationService::CreateAsync"] =
             "Creates only (step 11, a fresh Guid upserted; an isolated root too): a link set in a create can only HIDE the new " +
             "row (D7 narrows, never widens), and no existing document is re-pointed or un-linked.",
+        ["Sprk.Bff.Api.Services.Communication.IncomingAssociationResolver::AddDeferredClassificationAsync"] =
+            "Writes sprk_communication only: one literal key, sprk_associationprovenance (spaarkeai-word-add-in-r1 task 167); no document column.",
         ["Sprk.Bff.Api.Services.Communication.EmailArchiveCommunicationLinkSweepJob::LinkAsync"] =
             "the BFF's own typed link writer: sets a NULL sprk_relatedcommunication to the exactly-one communication whose " +
             "internet message id ordinal-equals the document's recorded key; never clears or re-points; conditional on row " +

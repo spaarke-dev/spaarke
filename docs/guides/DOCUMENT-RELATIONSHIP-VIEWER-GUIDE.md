@@ -636,26 +636,9 @@ const { count, nodes: graphNodes, edges: graphEdges, isLoading, error, lastUpdat
 
 The PCF's MiniGraph uses 50 force simulation ticks (reduced from 80) for faster rendering with minimal visual difference.
 
-### Version Bumping (5 Locations)
+### Version, build, pack and deploy
 
-When updating the PCF version, all 5 files must match:
-
-1. `RelatedDocumentCount/ControlManifest.Input.xml` — `version="X.Y.Z"`
-2. `Solution/Controls/.../ControlManifest.xml` — `version="X.Y.Z"`
-3. `Solution/solution.xml` — `<Version>X.Y.Z</Version>`
-4. `Solution/pack.ps1` — `$version = "X.Y.Z"`
-5. `RelatedDocumentCount.tsx` — `data-pcf-version="X.Y.Z"`
-
-### Build and Pack
-
-```bash
-cd src/client/pcf/RelatedDocumentCount/RelatedDocumentCount
-npm run build
-cp out/controls/RelatedDocumentCount/bundle.js ../Solution/Controls/sprk_Spaarke.Pcf.RelatedDocumentCount.RelatedDocumentCount/bundle.js
-cd ../Solution
-powershell -File pack.ps1
-# Output: bin/SpaarkeRelatedDocumentCount_vX.Y.Z.zip
-```
+Follow the `pcf-deploy` skill (`.claude/skills/pcf-deploy/SKILL.md`), the only PCF deploy procedure. Specific to this control: the UI version is the `data-pcf-version` attribute in `RelatedDocumentCount.tsx`, and the solution is `SpaarkeRelatedDocumentCount`.
 
 ---
 

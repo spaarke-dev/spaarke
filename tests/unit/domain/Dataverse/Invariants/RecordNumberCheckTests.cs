@@ -474,7 +474,7 @@ public class RecordNumberCheckTests
         {
             [RecordNumberCheck.NumberKey("sprk_event", "ev-77")] = RecordNumberHolders.One(Guid.NewGuid()),
         });
-        var registry = new RecordInvariantRegistry(RecordInvariants.Entries, [loader]);
+        var registry = new RecordInvariantRegistry(RecordInvariants.Entries, [loader, .. OwnerFixture.Loaders()]);
 
         var decisions = await registry.EvaluateAsync(
             "sprk_event",
@@ -524,9 +524,9 @@ public class RecordNumberCheckTests
         {
             RecordNumberFixture.WithOwnerBind(Create(table, number: null)),
             RecordNumberFixture.WithOwnerBind(Create(table, prefix.ToLowerInvariant() + "000123")),
-            Update(table, "NEW-1", "OLD-1"),
-            Update(table, "old-1", "OLD-1"),
-            Update(table, "OLD-1", "OLD-1"),
+            OwnerFixture.AsLoaded(Update(table, "NEW-1", "OLD-1")),
+            OwnerFixture.AsLoaded(Update(table, "old-1", "OLD-1")),
+            OwnerFixture.AsLoaded(Update(table, "OLD-1", "OLD-1")),
             RecordNumberFixture.WithOwnerBind(Create(table, "LEGACY-0042")),
         };
 
@@ -612,7 +612,10 @@ internal static class RecordNumberFixture
     public static readonly InvariantWriteContext Context = new(
         new InvariantPrincipal.Migration("migration", Guid.Parse("30000000-0000-0000-0000-000000000003"),
             Guid.Parse("10000000-0000-0000-0000-000000000001"), null),
-        "corr-row-10");
+        "corr-row-10")
+    {
+        LoadingIdentityId = OwnerFixture.LoadingIdentity,
+    };
 
     /// <summary>A loader that finds no record holding any number.</summary>
     public static IReferenceFactLoader NoNumberTaken => new TakenLoader(new Dictionary<RecordNumberKey, RecordNumberHolders>());
@@ -620,8 +623,8 @@ internal static class RecordNumberFixture
     /// <summary>A loader that answers Standard for every record asked, for a test of another row that files under one.</summary>
     public static IReferenceFactLoader EveryParentStandard => new StandardLoader();
 
-    /// <summary>The registry over every entry, with <see cref="NoNumberTaken"/>.</summary>
-    public static RecordInvariantRegistry Registry { get; } = new(RecordInvariants.Entries, [NoNumberTaken]);
+    /// <summary>The registry over every entry, with <see cref="NoNumberTaken"/> and the owner facts.</summary>
+    public static RecordInvariantRegistry Registry { get; } = new(RecordInvariants.Entries, [NoNumberTaken, .. OwnerFixture.Loaders()]);
 
     /// <summary>The row with <see cref="LegacyNumber"/> on a number table's Create that has none, declared as the source's.</summary>
     public static InvariantRow WithLegacyNumber(InvariantRow row)
@@ -640,11 +643,12 @@ internal static class RecordNumberFixture
             : row;
     }
 
-    /// <summary>The Create seam: the writer binds its own <c>ownerid</c> after declaring the source's columns.</summary>
+    /// <summary>The Create seam: the writer binds the answered team after declaring the source's columns, and says who the row's
+    /// creator was mapped to.</summary>
     public static InvariantRow WithOwnerBind(InvariantRow row)
     {
-        row.Row["ownerid"] = new EntityReference("systemuser", Guid.Parse("10000000-0000-0000-0000-000000000001"));
-        return row;
+        row.Row["ownerid"] = OwnerFixture.Team(OwnerFixture.OwnerTeam);
+        return row with { MappedCreatorId = OwnerFixture.Creator };
     }
 
     /// <summary>A snapshot where <paramref name="number"/> of <paramref name="table"/> was loaded and no record holds it.</summary>
@@ -687,7 +691,7 @@ internal static class RecordNumberFixture
         protected override Task<IReadOnlyDictionary<InheritedPermissionKey, InheritedPermission>> LoadAsync(
             IReadOnlyCollection<InheritedPermissionKey> keys, InvariantWriteContext context, CancellationToken ct) =>
             Task.FromResult<IReadOnlyDictionary<InheritedPermissionKey, InheritedPermission>>(
-                keys.ToDictionary(k => k, _ => InheritedPermission.FromTops([AccessPermissionLevels.Standard])));
+                keys.ToDictionary(k => k, _ => InheritedPermission.FromTops([AccessPermissionLevels.Standard]) with { RowVersion = OwnerFixture.ParentVersion }));
     }
 
     /// <summary>A <see cref="RecordNumberCheck.RecordNumberTaken"/> loader over a fixed set of holders; it records the keys asked.</summary>

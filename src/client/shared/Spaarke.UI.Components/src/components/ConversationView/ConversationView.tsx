@@ -618,6 +618,9 @@ const ConversationComposeBar: React.FC<ConversationComposeBarProps> = ({
   // setState-after-unmount from the async continuation on the React-16.14 PCF
   // target (ADR-022).
   const inFlightRef = React.useRef(false);
+  // The text in the box now, for a send that settles after the user typed on (its closure holds the text it sent).
+  const draftRef = React.useRef(draft);
+  draftRef.current = draft;
   const mountedRef = React.useRef(true);
   React.useEffect(() => {
     mountedRef.current = true;
@@ -699,8 +702,13 @@ const ConversationComposeBar: React.FC<ConversationComposeBarProps> = ({
             n.fileName || sending.find(a => cleanGuid(a.documentId) === cleanGuid(n.documentId))?.fileName || 'A file'
         )
       );
-      setDraft('');
-      setInternalOnly(false);
+      // The box stays editable during a send: remove only the text that was sent and keep what was typed since. The
+      // visibility tag was locked during the send, so text typed under "Internal Only" must keep it (never flip it to
+      // External under an unsent draft).
+      const current = draftRef.current;
+      const remainder = current.startsWith(draft) ? current.slice(draft.length).trimStart() : current;
+      setDraft(remainder);
+      if (!remainder.trim()) setInternalOnly(false);
       setStatus(notAttached.length > 0 ? 'partial' : 'sent');
       onRefresh(); // optimistic refresh — see onRefresh doc
     } catch (err) {

@@ -7,6 +7,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
+using Spaarke.Rules.Bundles;
 using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Model;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
@@ -42,6 +43,8 @@ internal sealed class ReminderWorld
                 OnRowRead?.Invoke();
                 if (TableMissing)
                     return Task.FromException<EntityCollection>(Fault(0x80041102, "The entity was not found."));
+                if (q.Criteria.Conditions.All(c => c.AttributeName != "statecode"))
+                    return Task.FromResult(ByKey(q));
                 var tasks = q.Criteria.Conditions.Single(c => c.AttributeName == ReminderStore.EventColumn).Values.Cast<Guid>().ToHashSet();
                 var state = (int)q.Criteria.Conditions.Single(c => c.AttributeName == "statecode").Values.Single();
                 var app = (Guid)q.Criteria.Conditions.Single(c => c.AttributeName == "createdby").Values.Single();
@@ -62,11 +65,23 @@ internal sealed class ReminderWorld
 
                 return Task.FromResult(Add(row).Id);
             });
-        Base.Dataverse.Setup(d => d.UpdateAsync(ReminderStore.Table, It.IsAny<Guid>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
-            .Returns<string, Guid, Dictionary<string, object>, CancellationToken>((_, id, fields, _) =>
+        Base.Dataverse.Setup(d => d.UpdateIfRowVersionMatchesAsync(
+                ReminderStore.Table, It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .Returns<string, Guid, string, Dictionary<string, object>, CancellationToken>((_, id, version, fields, _) =>
             {
+                BeforeRowUpdate?.Invoke();
+                var row = Rows.Single(r => r.Id == id);
+                if (row.GetAttributeValue<long>(ReminderStore.VersionColumn).ToString() != version)
+                    return Task.FromException(new System.Data.DBConcurrencyException("Simulated version mismatch"));
                 foreach (var (column, value) in fields)
-                    Rows.Single(r => r.Id == id)[column] = value;
+                {
+                    if (value is DBNull)
+                        row.Attributes.Remove(column);
+                    else
+                        row[column] = value;
+                }
+
+                Touch(row);
                 return Task.CompletedTask;
             });
         Owners.Setup(o => o.ResolveOwnerAsync(It.IsAny<RecordOwnershipContext>(), It.IsAny<CancellationToken>())).ReturnsAsync(() => Owner);
@@ -95,6 +110,9 @@ internal sealed class ReminderWorld
     /// <summary>Runs when the reminder table is read (something changes while a delivery is running).</summary>
     public Action? OnRowRead { get; set; }
 
+    /// <summary>Runs right before a stored reminder row is changed (another request comes between the read and the write).</summary>
+    public Action? BeforeRowUpdate { get; set; }
+
     public Mock<IRecordOwnershipResolver> Owners { get; } = new();
 
     public RecordOwnerResolution Owner { get; set; } = RecordOwnerResolution.Owned(Guid.Parse("41200000-0000-4000-8000-0000000000aa"));
@@ -106,6 +124,9 @@ internal sealed class ReminderWorld
     public string SettingsBody { get; set; } = Body();
 
     public ReleaseContentRead Release { get; set; } = null!;
+
+    /// <summary>The applied release, when it is not the one the Tasks were made from.</summary>
+    public ReleaseContentRead? CurrentRelease { get; set; }
 
     public IReadOnlyList<Guid> Told => Base.Outbox.Select(o => o.GetAttributeValue<EntityReference>("ownerid").Id).ToList();
 
@@ -254,7 +275,7 @@ internal sealed class ReminderWorld
             case "log":
                 store.Setup(d => d.CreateAsync(It.Is<Entity>(e => e.LogicalName == ReminderStore.Table && fault.Reached()), It.IsAny<CancellationToken>()))
                     .ThrowsAsync(new TimeoutException("Simulated write fault"));
-                store.Setup(d => d.UpdateAsync(It.Is<string>(t => t == ReminderStore.Table && fault.Reached()), It.IsAny<Guid>(),
+                store.Setup(d => d.UpdateIfRowVersionMatchesAsync(It.Is<string>(t => t == ReminderStore.Table && fault.Reached()), It.IsAny<Guid>(), It.IsAny<string>(),
                     It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException("Simulated write fault"));
                 break;
             default:
@@ -277,6 +298,14 @@ internal sealed class ReminderWorld
         using var scope = Services(new FakeTimeProvider(now)).CreateScope();
         return await new ReminderDeliveryJobHandler(scope.ServiceProvider, new FakeTimeProvider(now), NullLogger<ReminderDeliveryJobHandler>.Instance)
             .ProcessAsync(job, CancellationToken.None);
+    }
+
+    /// <summary>One person's request at <paramref name="now"/>, in its own scope as a route call has.</summary>
+    public async Task<(ReminderRequestResponse? Value, ReminderRequestRefusal? Refusal)> AskAsync(
+        DateTimeOffset now, Func<ReminderRequestService, Task<(ReminderRequestResponse?, ReminderRequestRefusal?)>> ask)
+    {
+        using var scope = Services(new FakeTimeProvider(now)).CreateScope();
+        return await ask(scope.ServiceProvider.GetRequiredService<ReminderRequestService>());
     }
 
     /// <summary>One sweep run and every job it queued.</summary>
@@ -319,7 +348,7 @@ internal sealed class ReminderWorld
     /// <summary>The scopes the scheduled job runs in.</summary>
     public IServiceScopeFactory Scopes(TimeProvider time) => Services(time).GetRequiredService<IServiceScopeFactory>();
 
-    private ServiceProvider Services(TimeProvider time)
+    internal ServiceProvider Services(TimeProvider time)
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -341,10 +370,11 @@ internal sealed class ReminderWorld
             sp.GetRequiredService<ReminderStore>(), new ReleaseRulesReader(null!, null!, NullLogger<ReleaseRulesReader>.Instance))
         {
             ReleaseSource = (_, _) => Task.FromResult(Release),
-            CurrentSource = _ => Task.FromResult(Release),
+            CurrentSource = _ => Task.FromResult(CurrentRelease ?? Release),
         });
         services.AddScoped<ReminderNotifier>();
         services.AddScoped<ReminderSweepService>();
+        services.AddScoped<ReminderRequestService>();
         return services.BuildServiceProvider();
     }
 
@@ -354,9 +384,27 @@ internal sealed class ReminderWorld
         row["createdby"] = new EntityReference("systemuser", MissWorld.App);
         row["statecode"] = new OptionSetValue(0);
         row["statuscode"] = new OptionSetValue(1);
-        row["modifiedon"] = new DateTime(2027, 3, 1, 0, 0, 0, DateTimeKind.Utc).AddMinutes(Rows.Count);
+        Touch(row);
         Rows.Add(row);
         return row;
+    }
+
+    /// <summary>A write moves the row's version and its modified time.</summary>
+    public void Touch(Entity row)
+    {
+        row[ReminderStore.VersionColumn] = ++_version;
+        row["modifiedon"] = new DateTime(2027, 3, 1, 0, 0, 0, DateTimeKind.Utc).AddMinutes(_version);
+    }
+
+    private long _version;
+
+    /// <summary>The read by the whole key: an inactive row is found too, another writer's is not.</summary>
+    private EntityCollection ByKey(QueryExpression q)
+    {
+        object Of(string column) => q.Criteria.Conditions.Single(c => c.AttributeName == column).Values.Single();
+        var key = ((Guid)Of(ReminderStore.EventColumn), (string)Of(ReminderStore.OffsetColumn), (DateTime)Of(ReminderStore.DueDateColumn), (string)Of(ReminderStore.RecipientKeyColumn));
+        return new EntityCollection(Rows.Where(r => KeyOf(r) == key && r.GetAttributeValue<EntityReference>("createdby").Id == (Guid)Of("createdby"))
+            .Select(r => Project(r, q.ColumnSet)).ToList());
     }
 
     private static System.ServiceModel.FaultException<OrganizationServiceFault> Fault(uint code, string text) =>

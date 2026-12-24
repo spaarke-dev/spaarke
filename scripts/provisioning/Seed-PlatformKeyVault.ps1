@@ -48,7 +48,7 @@
        into the legacy chain gets its secret from the auth-v4 runbook, never
        from this script. Copies already in a vault are left exactly as they
        are -- never deleted (rule 2: Dataverse-ClientSecret is protected
-       until 2026-11-23).)
+       until 2027-03-23).)
       (Exchange-Connect-Cert is no longer seeded -- task 251: the Exchange
        sidecar holds no credential; the Worker signs in as 'Spaarke Exchange
        Admin' through its managed identity's federated credential. An existing

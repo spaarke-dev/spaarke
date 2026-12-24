@@ -1385,6 +1385,15 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
             using var request = await CreateAuthenticatedRequestAsync(HttpMethod.Post, action, ct, impersonateSystemUserId);
             request.Content = JsonContent.Create(payload);
             using var response = await _httpClient.SendAsync(request, ct);
+            if (!response.IsSuccessStatusCode)
+            {
+                // #4530: the exception below carries the status only. The code is logged, never the message: that can echo values. The
+                // body is already buffered, so reading it needs no token, and a caller that goes away now still gets the status.
+                _logger.LogWarning("Dataverse refused {Action} on {EntitySet} {RecordId}: HTTP {Status}, error code {Code}.",
+                    action, entitySetName, recordId, (int)response.StatusCode,
+                    await ReadLoggableErrorCodeAsync(response, CancellationToken.None) ?? "(none)");
+            }
+
             response.EnsureSuccessStatusCode();
         }
         finally

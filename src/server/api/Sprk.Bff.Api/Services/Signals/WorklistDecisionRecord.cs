@@ -45,7 +45,27 @@ public sealed record WorklistDecisionRecord(
     string? Reason,
     IReadOnlyList<WorklistDecisionStep>? Steps,
     IReadOnlyList<WorklistDecisionFollowOn> FollowOns,
-    string? Summary = null);
+    string? Summary = null)
+{
+    /// <summary>
+    /// The record as a narrowed caller (<see cref="NarrowedCaller"/>) is given it (#4478): a NEW record built from what such a caller may
+    /// see, never a copy with parts removed, so a member added later is withheld until it is named here. Kept: the record's id and number,
+    /// its class, outcome and date, its summary, and each step's code with whether it was taken (the summary already names the actions
+    /// taken, and an absent answer would read as "skipped"). The same for a decision the caller made. Pinned member by member by
+    /// <c>SignalReadRouteTests</c> (every member of this record and its parts is classified there as kept or withheld).
+    /// </summary>
+    internal WorklistDecisionRecord ForNarrowedCaller() => new(
+        RecordId: RecordId,
+        Number: Number,
+        RecordClass: RecordClass,
+        Outcome: Outcome,
+        DecidedOn: DecidedOn,
+        DecidedByName: null,
+        Reason: null,
+        Steps: Steps?.Select(s => new WorklistDecisionStep(Code: s.Code, Taken: s.Taken, Values: null, Status: null)).ToList(),
+        FollowOns: [],
+        Summary: Summary);
+}
 
 /// <summary>One offered action and what became of it. <paramref name="Values"/> is what was sent (null for a skipped step).</summary>
 public sealed record WorklistDecisionStep(string Code, bool Taken, JsonElement? Values, string? Status);

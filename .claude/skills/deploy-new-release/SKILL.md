@@ -1,4 +1,5 @@
 ---
+disable-model-invocation: true
 description: Interactive production release deployment — pre-flight, environment selection, change detection, confirmation gate, script execution, and release tagging
 tags: [deploy, release, production, operations]
 techStack: [powershell, azure, dataverse, pac-cli]

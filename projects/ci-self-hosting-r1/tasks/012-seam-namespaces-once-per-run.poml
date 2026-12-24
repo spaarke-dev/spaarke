@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="012" project="ci-self-hosting-r1">
+  <metadata>
+    <title>Seam namespaces run once per PR run (C2)</title>
+    <phase>2 Run less</phase>
+    <gate>blocked until 002 is complete</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies code files (.cs guard test) and test selection</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Single-component change with an existing guard test as reference</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>B</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>002</deps>
+    <tags>ci-cd, testing, unit-test</tags>
+  </metadata>
+
+  <prompt>Remove the seam namespaces from the Tier 2 `api-seam` shard on pull requests and master pushes, where the blocking Tier 1 `bff-seam-tests` job already runs them, keep them in the nightly matrix, and make the guard test assert the new rule.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in xUnit test filters and GitHub Actions matrices.</role>
+  <goal>On a PR or master push each test namespace runs in exactly one job; the nightly runs every namespace; TestShardFilterSyncGuardTests proves both.</goal>
+
+  <context>
+    <background>Since 2026-12-14 the seam namespaces run blocking in Tier 1 and again in the Tier 2 `api-seam` shard (about 1,650 minutes a week). Spec FR-02, design cut C2.</background>
+    <relevant-files>
+      <file role="modify">.github/workflows/ci-tier2-advisory.yml</file>
+      <file role="modify">tests/Spaarke.ArchTests/TestShardFilterSyncGuardTests.cs</file>
+      <file role="canonical-reference">.github/workflows/ci-tier1-blocking.yml</file>
+      <file role="canonical-reference">.github/workflows/nightly-health.yml</file>
+      <file role="canonical-reference">projects/ci-self-hosting-r1/notes/baseline-2026-12.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="002" status="pending">Runner-minutes script and baseline</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-038">No test is deleted, skipped or filtered out of every job by this task: each test that ran in a PR run before still runs in exactly one job of a PR run after.</constraint>
+    <constraint source="project">The Tier 1 `bff-seam-tests` job, its filter and its blocking status are not changed by this task.</constraint>
+    <constraint source="project">nightly-health.yml keeps running the seam namespaces in its `api-seam` leg; this task does not edit that file. The guard test is changed to allow exactly this difference and no other.</constraint>
+    <constraint source="project">If what remains of `api-seam` after the removal is under 3 minutes of tests, fold it into the smallest other shard in the same change and update the aggregator shard list (`full-unit-tests`) to match.</constraint>
+    <constraint source="project">This task does not weaken, skip or delete a test or a CI check to make something pass; a failing test is fixed in this task's PR (root CLAUDE.md section 6; spec NFR-01).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/ci-self-hosting-r1/CLAUDE.md</file>
+      <file>projects/ci-self-hosting-r1/spec.md</file>
+      <file>projects/ci-self-hosting-r1/design.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/skills/ci-cd/SKILL.md</file>
+    </files>
+    <patterns>
+      <pattern name="unit test structure" location=".claude/patterns/testing/unit-test-structure.md">Arrange-act-assert layout and naming for new test classes</pattern>
+      <pattern name="mocking" location=".claude/patterns/testing/mocking-patterns.md">How external calls are replaced in tests</pattern>
+      <pattern name="workflow-scanning guard" location="tests/Spaarke.ArchTests/TestShardFilterSyncGuardTests.cs">Reads workflow YAML from the repo root and asserts an invariant, with negative controls</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the `bff-seam-tests` filter in ci-tier1-blocking.yml and the `api-seam` and `rest` filters in ci-tier2-advisory.yml; list the namespaces in both.</step>
+    <step order="2">Change the Tier 2 `api-seam` filter to exclude the namespaces `bff-seam-tests` runs; confirm `rest` does not pick them up (its complement must exclude them too).</step>
+    <step order="3">Update TestShardFilterSyncGuardTests: (1) every test namespace is matched by exactly one of {Tier 1 seam filter, the Tier 2 shard filters}; (2) the nightly matrix covers the union; (3) the only allowed difference between the PR and nightly shard filters is the seam exclusion.</step>
+    <step order="4">Seeding proof for the guard: add a namespace to two filters, confirm the named test fails, restore. Record it in task notes.</step>
+    <step order="5">Compare the total test count of one PR run before and after (Tier 1 seam + six shards) with the baseline in notes/baseline-2026-12.md; it must be equal after de-duplication (each test counted once).</step>
+    <step order="6">Run `dotnet test tests/Spaarke.ArchTests --filter FullyQualifiedName~TestShardFilterSyncGuardTests` and verify all pass.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="8">If any deviations from plan, document in projects/ci-self-hosting-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>Ask for the owner's approval before removing or weakening any assertion in TestShardFilterSyncGuardTests other than the one replaced as described, because loosening a guard is a security-control change (root CLAUDE.md §6). Finish the workflow edit meanwhile.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="gh">GitHub CLI: read runs, jobs and settings; open PRs</tool>
+    <tool name="dotnet">Build and run ArchTests and unit tests</tool>
+    <tool name="terminal">pwsh, bash, az, actionlint</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">.github/workflows/ci-tier2-advisory.yml</output>
+    <output type="test">tests/Spaarke.ArchTests/TestShardFilterSyncGuardTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given a PR run, the set of tests executed across `bff-seam-tests` and the six shards equals the set executed before this change, with no test executed twice.</criterion>
+    <criterion testable="true">Negative: adding a namespace to two PR filters makes a named guard test fail (seeding proof recorded).</criterion>
+    <criterion testable="true">Negative: removing a namespace from every PR filter makes a named guard test fail.</criterion>
+    <criterion testable="true">The nightly matrix in nightly-health.yml is unchanged and the guard passes against it.</criterion>
+    <criterion testable="true">All ArchTests pass. Test scope: the three guard rules above and their negative cases. Anything beyond that needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>The comment block above `full-unit-tests-shard` records each earlier split; add one dated line for this one.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

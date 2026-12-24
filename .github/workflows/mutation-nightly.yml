@@ -48,11 +48,11 @@ name: mutation-nightly
 
 on:
   # Re-enabled for #1870: proof run 38601727169 completed end to end (2 files, 124 min), and the
-  # scope step now caps a night at `max_files` files. 05:00 UTC is an hour before nightly-health
-  # (06:00) so the two do not contend for runners, and early enough that the 24h window ends just
-  # before it.
+  # scope step now caps a night at `max_files` files. 09:30 UTC opens the quiet window
+  # (ci-self-hosting-r1 FR-05) and is the earliest of the nightlies, so this job (cap 190 min)
+  # ends before 13:00 UTC when it starts on time. nightly-health (09:40) overlaps it.
   schedule:
-    - cron: '0 5 * * *'
+    - cron: '30 9 * * *'
   workflow_dispatch:
     inputs:
       since:
