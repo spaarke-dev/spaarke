@@ -46,9 +46,11 @@ Panel rollback: see the deploy log.
 | contracts-r2 | OK once CI is complete with a real unit-test pass; no deploy during the owner's NDA test; expects 39 MCP tools afterwards (31 + 8, its own count) |
 | rules-engine (whole project), data-onboarding | OK once CI is green; rules switches unchanged |
 | uac-r2 (access review) | AGREE at the exact SHA, once Router says "pass". **Condition:** the published DLL holds `Sprk.Bff.Api.Widgets.record-card.html` and `Sprk.Bff.Api.Widgets.record-create.html` (the build script checks all 7) |
-| intake, word-add-in, messaging, ontology, ai-consolidation, field-mapping | waiting |
+| word-add-in, messaging, ai-consolidation, field-mapping | OK once CI is green (no "Failed!" in the logs); no re-seed |
+| intake | OK, also before the owner's NDA test. Open-run check last, BEFORE and LIVE. **After 100 is live: no further dev restart until intake reports the NDA test, or ask intake first** |
+| ontology | waiting |
 
-**Watch for:** uac-r2: MCP 4xx/5xx and saves with an unknown outcome, refused share codes, finance routes, start-up, switched-off jobs. After the new Console: one matter and one project created, linked, and the project filed under the matter (ask mcp-r3).
+**Watch for:** uac-r2: MCP 4xx/5xx and saves with an unknown outcome, refused share codes, finance routes, start-up, switched-off jobs. mcp-r3: start-up "widget is not embedded" or an exception naming RecordUpdateService, RecordDraftStore or RecordPrefill = stop; Redis memory and evictions. ai-consolidation: one matter and one project pre-fill. **Read-back extra:** an unauthenticated `PUT /api/v1/child-records/sprk_project/<guid>/matters/<guid>` answers 401, not 404 or 405. After the new Console: one matter and one project created, linked, and the project filed under the matter (ask mcp-r3).
 
 **Then the page with #4583** `033884f14d`: only after ebilling has checked build 99 with the first page.
 

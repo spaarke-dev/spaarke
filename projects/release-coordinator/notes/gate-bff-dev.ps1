@@ -25,6 +25,7 @@ $queries = [ordered]@{
   'finance, family, rules' = "requests | where $win | where name has_any ('api/finance','family','api/rules') | summarize n=count() by name, resultCode | order by n desc | take 40"
   'mcp and record links'   = "requests | where $win | where name has '/mcp/' or name has 'child-records' | summarize n=count(), p95ms=round(percentile(duration,95),0) by name, resultCode | order by n desc | take 30"
   'unknown outcomes'       = "traces | where $win | where message has_any ('_unknown','outcome unknown','outcome is unknown') | summarize n=count(), sample=take_any(substring(message,0,160)) by severityLevel | take 10"
+  'record tools messages'  = "union traces, exceptions | where $win | extend m=coalesce(message, outerMessage) | where m has_any ('widget is not embedded','RecordPrefill','RecordDraftStore','RecordUpdateService','[record.update]','[dataverse.update_record]') and (itemType == 'exception' or severityLevel >= 2) | summarize n=count(), sample=take_any(substring(m,0,180)) by itemType, severityLevel | take 15"
   'rate card messages'     = "traces | where $win and severityLevel >= 2 and message startswith 'Rate card' | summarize n=count(), firstAt=min(timestamp), sample=take_any(substring(message,0,160)) by severityLevel | take 10"
   'failed dependencies'    = "dependencies | where $win | where success == false | summarize n=count() by target, resultCode | order by n desc | take 20"
 }
