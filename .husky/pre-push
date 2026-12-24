@@ -1,3 +1,14 @@
 #!/bin/sh
 command -v git-lfs >/dev/null 2>&1 || { printf >&2 "\n%s\n\n" "This repository is configured for Git LFS but 'git-lfs' was not found on your path. If you no longer wish to use Git LFS, remove this hook by deleting the 'pre-push' file in the hooks directory (set by 'core.hookspath'; usually '.git/hooks')."; exit 2; }
-git lfs pre-push "$@"
+
+# Git sends the refs being pushed on stdin, once. Keep them so the secret scan and git-lfs both get them.
+refs=$(mktemp) || exit 2
+trap 'rm -f "$refs"' EXIT
+cat >"$refs"
+
+# Secret scan of the pushed commits (ci-self-hosting-r1 task 021). Same rules as .husky/pre-commit.
+if [ -f scripts/quality/secret-scan.sh ]; then
+  sh scripts/quality/secret-scan.sh push <"$refs" || exit 1
+fi
+
+git lfs pre-push "$@" <"$refs"
