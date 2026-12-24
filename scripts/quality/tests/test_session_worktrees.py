@@ -13,6 +13,7 @@ import sys
 import tempfile
 import time
 import unittest
+import uuid
 
 HOOK = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "session-worktrees.py")
 ENV = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
@@ -60,7 +61,8 @@ class SessionWorktreesTests(unittest.TestCase):
         return path
 
     def commit(self, path):
-        git(path, "commit", "-q", "--allow-empty", "-m", "work")
+        # a unique message: two empty commits made in the same second would otherwise be one and the same commit
+        git(path, "commit", "-q", "--allow-empty", "-m", f"work {uuid.uuid4()}")
 
     def merge(self, *names, branch=None):
         for name in names:
