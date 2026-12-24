@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using FluentAssertions;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Moq;
@@ -52,11 +53,49 @@ public partial class FieldMappingPushFamilyContractTests
         /// <summary>Lookup columns of the family, each with the table it references; the value is the id.</summary>
         public Dictionary<string, string> Lookups { get; } = [];
 
+        /// <summary>Every write that reached Dataverse as the person, saved or not; <see cref="Writes"/> are the saved ones.</summary>
+        public List<(Guid Id, Dictionary<string, object?> Payload, bool Confirming)> Attempts { get; } = [];
+
+        /// <summary>What a write answers instead of saving, by the right, the payload and the right's number of tries in this apply; null: it is saved.</summary>
+        public Func<Guid, Dictionary<string, object?>, int, Exception?>? OnWrite { get; set; }
+
+        /// <summary>The apply that runs now holds confirmations.</summary>
+        public bool Confirming { get; private set; }
+
+        public int AttemptsWhileConfirming(Guid id) => Attempts.Count(a => a.Id == id && a.Confirming);
+
+        public FamilyProbe Probe { get; private set; } = null!;
+
+        public IReadOnlyList<FieldMappingRuleEntity> Rules { get; private set; } = [];
+
+        /// <summary>What the push logged, each with the whole text of its exception.</summary>
+        public List<string> Logged { get; } = [];
+
+        private sealed class LogWithFaults(List<string> lines) : ILoggerProvider, ILogger
+        {
+            public ILogger CreateLogger(string categoryName) => this;
+
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            {
+                lock (lines)
+                    lines.Add($"{formatter(state, exception)} {exception}");
+            }
+
+            public void Dispose()
+            {
+            }
+        }
+
         public static async Task<FamilyPushWorld> StartAsync(
             string caller = CallerVerdictServices.Internal, AccessRights rights = AccessRights.Read | AccessRights.Write,
             Entity? family = null, Guid[]? writable = null, params FieldMappingRuleEntity[] rules)
         {
-            var world = new FamilyPushWorld();
+            var world = new FamilyPushWorld { Rules = rules };
+            world.Probe = new FamilyProbe(writable ?? [ChildA, ChildB, ChildC]) { SourceRights = rights, SourceId = FamilyId, Asked = world.Asked };
             var application = world.Rights.Application;
             application.Setup(e => e.GetEntitySetNameAsync("sprk_ipfamily", It.IsAny<CancellationToken>())).ReturnsAsync("sprk_ipfamilies");
             application.Setup(e => e.GetEntitySetNameAsync("contact", It.IsAny<CancellationToken>())).ReturnsAsync("contacts");
@@ -67,10 +106,11 @@ public partial class FieldMappingPushFamilyContractTests
             application.Setup(e => e.RetrieveAsync("sprk_ipright", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((string table, Guid id, string[] _, CancellationToken _) => new Entity(table, id) { ["ownerid"] = AnOwner });
             world._host = await PushHost.StartAsync(configure: services => services
+                .AddSingleton<ILoggerProvider>(new LogWithFaults(world.Logged))
                 .AddSingleton<IImpersonatedCommunicationQuery>(world)
                 .AddSingleton<IAppOnlyCommunicationQuery>(world)
                 .AddSingleton(application.Object)
-                .AddSingleton<CallerRecordAccessProbe>(new FamilyProbe(writable ?? [ChildA, ChildB, ChildC]) { SourceRights = rights, SourceId = FamilyId, Asked = world.Asked })
+                .AddSingleton<CallerRecordAccessProbe>(world.Probe)
                 .AddSingleton(new RecordFamilyReader(world, new EphemeralDataProtectionProvider(), NullLogger<RecordFamilyReader>.Instance))
                 .AddCallerVerdict(caller, CallerSystemUserId));
             world._host.FieldMappings
@@ -87,8 +127,11 @@ public partial class FieldMappingPushFamilyContractTests
             world._host.FieldMappings
                 .Setup(f => f.UpdateExistingRecordFieldsAsync(
                     "sprk_ipright", It.IsAny<Guid>(), It.IsAny<Dictionary<string, object?>>(), CallerSystemUserId, It.IsAny<CancellationToken>()))
-                .Callback((string _, Guid id, Dictionary<string, object?> payload, Guid? _, CancellationToken _) =>
+                .Returns((string _, Guid id, Dictionary<string, object?> payload, Guid? _, CancellationToken _) =>
                 {
+                    world.Attempts.Add((id, new Dictionary<string, object?>(payload), world.Confirming));
+                    if (world.OnWrite?.Invoke(id, payload, world.Attempts.Count(a => a.Id == id && a.Confirming == world.Confirming)) is { } failure)
+                        return Task.FromException(failure);
                     world._host.Writes.Add((id, payload));
                     foreach (var (key, value) in payload)
                     {
@@ -97,8 +140,9 @@ public partial class FieldMappingPushFamilyContractTests
                             ? new EntityReference(world.Rights.Lookups[column], FieldMappingPushFamily.LookupIdOf((string)value!)!.Value)
                             : value);
                     }
-                })
-                .Returns(Task.CompletedTask);
+
+                    return Task.CompletedTask;
+                });
             return world;
         }
 
@@ -115,19 +159,25 @@ public partial class FieldMappingPushFamilyContractTests
             PushAsync(new { sourceEntity = source, sourceRecordId = FamilyId, targetEntity = "sprk_ipright", includeAssignedTo, childIds = new[] { ChildA, ChildB, ChildC } });
 
         /// <summary>The apply with every Confirm item of <paramref name="asked"/> confirmed.</summary>
-        public Task<(HttpStatusCode Status, JsonNode Body)> ConfirmAsync(JsonNode asked, params Guid[] ids) => PushAsync(new
+        public async Task<(HttpStatusCode Status, JsonNode Body)> ConfirmAsync(JsonNode asked, params Guid[] ids)
         {
-            sourceEntity = "sprk_ipfamily",
-            sourceRecordId = FamilyId,
-            targetEntity = "sprk_ipright",
-            childIds = ids.Length > 0 ? ids : [ChildA, ChildB, ChildC],
-            confirmedOverwrites = (asked["confirmItems"]?.AsArray() ?? []).Select(c => new
+            Confirming = true;
+            var answer = await PushAsync(new
             {
-                recordId = c!["recordId"]!.GetValue<Guid>(),
-                column = c["column"]!.GetValue<string>(),
-                token = c["token"]!.GetValue<string>(),
-            }),
-        });
+                sourceEntity = "sprk_ipfamily",
+                sourceRecordId = FamilyId,
+                targetEntity = "sprk_ipright",
+                childIds = ids.Length > 0 ? ids : [ChildA, ChildB, ChildC],
+                confirmedOverwrites = (asked["confirmItems"]?.AsArray() ?? []).Select(c => new
+                {
+                    recordId = c!["recordId"]!.GetValue<Guid>(),
+                    column = c["column"]!.GetValue<string>(),
+                    token = c["token"]!.GetValue<string>(),
+                }),
+            });
+            Confirming = false;
+            return answer;
+        }
 
         public List<(Guid Id, Dictionary<string, object?> Payload)> Writes => _host.Writes;
 
@@ -667,6 +717,404 @@ public partial class FieldMappingPushFamilyContractTests
 
         preview["changes"]!.AsArray().Should().BeEmpty();
         world.Writes.Should().BeEmpty();
+    }
+
+    // ───────────────────────── a confirmed one that cannot be written: the answer of a family that holds nothing ─────────────────────────
+
+    private const string UnseenWarning = "A field whose new value you can't see may not have changed.";
+    private const string DataverseSays = "DATAVERSE-SAYS: ";
+    private static readonly string Failed = FieldMappingEndpoints.ChildUpdateFailedMessage;
+
+    /// <summary>A failure of the person's write or of the application's mark, as each is thrown; its text holds a value.</summary>
+    private static Exception FailureOf(string what) => what switch
+    {
+        "no permission on the column" or "no Append To on the record" =>
+            new HttpRequestException(DataverseSays + Given, null, HttpStatusCode.Forbidden) { Data = { [DataverseWebApiClient.ErrorCodeDataKey] = "0x80040220" } },
+        "too long" => new InvalidOperationException(DataverseSays + Given,
+            new System.ServiceModel.FaultException<OrganizationServiceFault>(new OrganizationServiceFault { ErrorCode = unchecked((int)0x80044331), Message = DataverseSays + Given }, DataverseSays)),
+        "timed out" => new TaskCanceledException(DataverseSays + Given),
+        "changed meanwhile" => new System.Data.DBConcurrencyException(DataverseSays + Given),
+        "not there" => new KeyNotFoundException(DataverseSays + Given),
+        _ => throw new ArgumentOutOfRangeException(nameof(what)),
+    };
+
+    private static string CodeOf(string what) => what switch
+    {
+        "too long" => "0x80044331",
+        "timed out" => nameof(TaskCanceledException),
+        "changed meanwhile" => nameof(System.Data.DBConcurrencyException),
+        "not there" => nameof(KeyNotFoundException),
+        _ => "0x80040220",
+    };
+
+    private static string[] WarningsIn(JsonNode answer) => [.. answer["warnings"]!.AsArray().Select(w => w!.GetValue<string>())];
+
+    /// <summary>The log names the right, the column, the rule and the code; never a value or the text of the failure.</summary>
+    private static void TheLogSaysWhatFailed(FamilyPushWorld world, string column, string? code)
+    {
+        world.Logged.Should().NotContain(l => l.Contains(DataverseSays) || l.Contains(Given));
+        if (code is null)
+            return;
+        var rule = world.Rules.Single(r => string.Equals(r.TargetField, column, StringComparison.Ordinal)).Id.ToString("D");
+        foreach (var id in new[] { ChildA, ChildB, ChildC })
+        {
+            world.Logged.Should().ContainSingle(l => l.Contains(id.ToString("D")) && l.Contains("once more without"))
+                .Which.Should().Contain(column).And.Contain(rule).And.Contain(code);
+        }
+    }
+
+    [Theory]
+    [InlineData("no permission on the column")]
+    [InlineData("no Append To on the record", true)]
+    [InlineData("not there", true)]
+    [InlineData("too long")]
+    [InlineData("timed out")]
+    [InlineData("changed meanwhile")]
+    [InlineData("not there")]
+    public async Task IpFamilySource_AConfirmedHiddenColumnAlone_ThatIsNotSaved_GetsTheAnswerOfAnEmptyFamily(string what, bool lookup = false)
+    {
+        var column = lookup ? Applicant : Column;
+        var answers = await OneAnswerAsync(
+            lookup ? Guid.NewGuid() : Given,
+            world =>
+            {
+                if (lookup)
+                {
+                    world.Family[Applicant] = null;
+                    world.Lookups[Applicant] = world.Rights.Lookups[Applicant] = "contact";
+                }
+
+                world.OnWrite = (_, _, _) => FailureOf(what);
+            },
+            (world, holds) =>
+            {
+                world.Attempts.Should().HaveCount(holds ? 3 : 0, "it is tried once, and there is nothing else to write");
+                world.Writes.Should().BeEmpty();
+                world.Rights.Order.Should().Equal(holds ? ["mark", "mark", "mark"] : [], "nothing is recorded");
+                world.Rights.Entry(ChildB, column).Should().Be(holds ? IpFamilyValues.ChangedSince : null);
+                TheLogSaysWhatFailed(world, column, holds ? CodeOf(what) : null);
+            },
+            column,
+            rules: RuleOf(column, column, type: lookup ? 1 : 0));
+
+        SavedForAll(answers[2]);
+    }
+
+    private static void SavedForAll(JsonNode answer)
+    {
+        (CountOf(answer, "updatedCount"), CountOf(answer, "failedCount"), CountOf(answer, "skippedCount")).Should().Be((3, 0, 0));
+        answer["errors"]!.AsArray().Should().BeEmpty();
+        answer["success"]!.GetValue<bool>().Should().BeTrue();
+        WarningsIn(answer).Should().Equal(UnseenWarning);
+    }
+
+    [Theory]
+    [InlineData("changed meanwhile")]
+    [InlineData("timed out")]
+    [InlineData("too long")]
+    public async Task IpFamilySource_AConfirmedHiddenColumnAlone_WhoseMarkFails_GetsTheAnswerOfAnEmptyFamily(string what)
+    {
+        var marks = 0;
+        var answers = await OneAnswerAsync(
+            Given,
+            world => world.Rights.BeforeMark = _ => { marks++; throw FailureOf(what); },
+            (world, holds) =>
+            {
+                world.Attempts.Should().BeEmpty();
+                TheLogSaysWhatFailed(world, Column, holds ? CodeOf(what) : null);
+            },
+            rules: RuleOf(Column, Column));
+
+        marks.Should().Be(3, "a right with nothing else to write is not started again");
+        SavedForAll(answers[2]);
+    }
+
+    /// <summary>A hidden column between two the person sees; each right holds its own value in all three, so all three are confirmed.</summary>
+    private static Task<JsonNode[]> BesideSeenOnesAsync(
+        Action<FamilyPushWorld> arrange, Action<FamilyPushWorld, bool> check, bool lookup = false) => OneAnswerAsync(
+        lookup ? Guid.NewGuid() : Given,
+        world =>
+        {
+            (world.Family["sprk_title"], world.Family["sprk_other"]) = ("SEEN-TITLE", "SEEN-OTHER");
+            foreach (var id in new[] { ChildA, ChildB, ChildC })
+            {
+                world.Rights.Recorded(id, Own, Before, "sprk_title");
+                world.Rights.Recorded(id, Own, Before, "sprk_other");
+            }
+
+            if (lookup)
+            {
+                world.Family[Applicant] = null;
+                world.Lookups[Applicant] = world.Rights.Lookups[Applicant] = "contact";
+            }
+
+            world.Rights.Order.Clear();
+            arrange(world);
+        },
+        check,
+        lookup ? Applicant : Column,
+        rules: [RuleOf("sprk_title", "sprk_title", 1), RuleOf(lookup ? Applicant : Column, lookup ? Applicant : Column, 2, lookup ? 1 : 0), RuleOf("sprk_other", "sprk_other", 3)]);
+
+    private static bool Holds(Dictionary<string, object?> payload, string column) =>
+        payload.Keys.Select(FieldMappingPushFamilyValues.ColumnOfKey).Contains(column);
+
+    [Theory]
+    [InlineData("no permission on the column")]
+    [InlineData("no Append To on the record", true)]
+    [InlineData("not there", true)]
+    [InlineData("too long")]
+    [InlineData("timed out")]
+    [InlineData("timed out", false, true)]
+    public async Task IpFamilySource_AConfirmedHiddenColumnBesideSeenOnes_ThatIsNotSaved_IsLeftOut_AndTheOthersAreWritten(
+        string what, bool lookup = false, bool landed = false)
+    {
+        var column = lookup ? Applicant : Column;
+        var answers = await BesideSeenOnesAsync(
+            world =>
+            {
+                world.OnWrite = (id, payload, _) =>
+                {
+                    if (!Holds(payload, column) || world.Writes.Any(w => w.Id == id))
+                        return null;
+                    if (landed)
+                        world.Rights.Set(id, column, Given);
+                    return FailureOf(what);
+                };
+            },
+            (world, holds) =>
+            {
+                world.Rights[ChildB, "sprk_title"].Should().Be("SEEN-TITLE");
+                world.Rights[ChildB, "sprk_other"].Should().Be("SEEN-OTHER");
+                foreach (var seen in new[] { "sprk_title", "sprk_other" })
+                    world.Rights.Entry(ChildB, seen).Should().Be(Print(ChildB, world.Family[seen], seen));
+                world.Rights.Order.Count(o => o == "mark").Should().Be(3, "each right is marked once");
+                if (!holds)
+                    return;
+
+                foreach (var id in new[] { ChildA, ChildB, ChildC })
+                {
+                    world.Attempts.Where(a => a.Id == id).Select(a => a.Payload.Count).Should().Equal(3, 2);
+                    world.Attempts.Last(a => a.Id == id).Payload.Should().Equal(
+                        new Dictionary<string, object?> { ["sprk_title"] = "SEEN-TITLE", ["sprk_other"] = "SEEN-OTHER" });
+                }
+
+                world.Rights.Entry(ChildB, column).Should().Be(IpFamilyValues.ChangedSince, "it is not known to be the family's");
+                TheLogSaysWhatFailed(world, column, CodeOf(what));
+                world.Logged.Should().NotContain(l => l.Contains("without the caller's column read"), "it was copied into no right");
+            },
+            lookup);
+
+        SavedForAll(answers[2]);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // a hidden lookup: the record that is not there may be the one it names
+    public async Task IpFamilySource_ARightThatIsNotThere_StaysNotFound_WithAConfirmedHiddenColumnBesideSeenOnes(bool lookup)
+    {
+        var answers = await BesideSeenOnesAsync(
+            world => world.OnWrite = (id, _, _) => id == ChildB ? FailureOf("not there") : null,
+            (world, _) =>
+            {
+                world.AttemptsWhileConfirming(ChildB).Should().Be(lookup ? 2 : 1);
+                world.Logged.Should().NotContain(l => l.Contains(Given) || l.Contains(DataverseSays));
+            },
+            lookup);
+
+        answers[2]["errors"]!.AsArray().Select(e => (e!["recordId"]!.GetValue<Guid>(), e["error"]!.GetValue<string>())).Should().ContainSingle()
+            .Which.Should().Match<(Guid Id, string Text)>(e => e.Id == ChildB && e.Text.StartsWith("Not written: the record was not found"));
+        (CountOf(answers[2], "updatedCount"), CountOf(answers[2], "failedCount")).Should().Be((2, 1));
+        WarningsIn(answers[2]).Should().Equal(UnseenWarning);
+    }
+
+    [Theory]
+    [InlineData("changed meanwhile", "Not written: the record changed while it was updated; try again.")]
+    [InlineData("too long", FieldMappingPushFamilyValues.UnreadableMessage)]
+    public async Task IpFamilySource_ARightThatCannotBeMarked_StaysNotWritten_WithAConfirmedHiddenColumnBesideSeenOnes(string what, string text)
+    {
+        var answers = await BesideSeenOnesAsync(
+            world => world.Rights.BeforeMark = id =>
+            {
+                if (id == ChildB && world.Confirming)
+                    throw FailureOf(what);
+            },
+            (world, _) => world.Attempts.Should().NotContain(a => a.Id == ChildB).And.HaveCount(2));
+
+        answers[2]["errors"]!.AsArray().Select(e => (e!["recordId"]!.GetValue<Guid>(), e["error"]!.GetValue<string>())).Should().Equal((ChildB, text));
+        (CountOf(answers[2], "updatedCount"), CountOf(answers[2], "failedCount")).Should().Be((2, 1));
+    }
+
+    [Fact]
+    public async Task IpFamilySource_ARightEditedInAnotherFieldBeforeItsMark_IsDecidedAgain_WithItsConfirmedHiddenColumn()
+    {
+        var answers = await BesideSeenOnesAsync(
+            world => world.Rights.BeforeMark = id =>
+            {
+                if (!world.Confirming)
+                    return;
+                world.Rights.BeforeMark = null;
+                world.Rights.Set(id, "sprk_unmapped", "X");
+            },
+            (world, holds) =>
+            {
+                world.Attempts.Select(a => a.Payload.Count).Should().Equal(Enumerable.Repeat(holds ? 3 : 2, 3));
+                world.Rights.Entry(ChildA, Column).Should().Be(holds ? Print(ChildA, Given) : null);
+            });
+
+        SavedForAll(answers[2]);
+    }
+
+    [Theory]
+    [InlineData(1, true)] // the first write of a right fails and the next one is saved, whatever they hold
+    [InlineData(2, false)] // the second one fails too: its answer is the answer
+    public async Task IpFamilySource_ARightWithAConfirmedHiddenColumnBesideSeenOnes_IsTriedTwiceAtMost(int failing, bool saved)
+    {
+        var answers = await BesideSeenOnesAsync(
+            world => world.OnWrite = (id, _, attempt) => id == ChildB && world.Confirming && attempt <= failing ? FailureOf("timed out") : null,
+            (world, _) =>
+            {
+                world.AttemptsWhileConfirming(ChildB).Should().Be(2);
+                world.AttemptsWhileConfirming(ChildA).Should().Be(1);
+                world.Rights.Entry(ChildB, "sprk_other").Should().Be(saved ? Print(ChildB, "SEEN-OTHER", "sprk_other") : IpFamilyValues.ChangedSince);
+                world.Logged.Should().NotContain(l => l.Contains(Given) || l.Contains(DataverseSays));
+            });
+
+        answers[2]["errors"]!.AsArray().Select(e => (e!["recordId"]!.GetValue<Guid>(), e["error"]!.GetValue<string>()))
+            .Should().Equal(saved ? [] : [(ChildB, Failed)]);
+        (CountOf(answers[2], "updatedCount"), CountOf(answers[2], "failedCount")).Should().Be(saved ? (3, 0) : (2, 1));
+        WarningsIn(answers[2]).Should().Equal(UnseenWarning);
+    }
+
+    [Fact]
+    public async Task IpFamilySource_ASeenColumnThatCannotBeSaved_WithoutAConfirmedHiddenOne_IsTriedOnce()
+    {
+        await using var world = await FamilyPushWorld.StartAsync();
+        world.OnWrite = (_, _, _) => FailureOf("too long");
+
+        var (_, applied) = await world.ApplyAsync();
+
+        world.Attempts.Should().HaveCount(3);
+        CountOf(applied, "failedCount").Should().Be(3);
+        WarningsIn(applied).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task IpFamilySource_TheUnseenWarning_IsGivenOnce_ForAConfirmedHiddenColumnOnly()
+    {
+        var answers = await OneAnswerAsync(Given, rules: RuleOf(Column, Column));
+
+        WarningsIn(answers[0]).Should().NotContain(UnseenWarning, "a preview confirms nothing");
+        WarningsIn(answers[1]).Should().NotContain(UnseenWarning, "nothing was confirmed");
+        SavedForAll(answers[2]);
+    }
+
+    [Theory]
+    [InlineData("the token is no longer valid")]
+    [InlineData("no Write on the right")]
+    [InlineData("the source rule refuses it")]
+    [InlineData("the person sees the value")]
+    public async Task IpFamilySource_TheUnseenWarning_IsNotGiven_WhenNoSuchConfirmationCounted(string why)
+    {
+        foreach (var held in new[] { Given, null })
+        {
+            await using var asking = await FamilyPushWorld.StartAsync();
+            await using var world = await FamilyPushWorld.StartAsync(
+                family: why == "the source rule refuses it" ? AFamily(secure: true) : null,
+                writable: why == "no Write on the right" ? [] : null);
+            foreach (var each in new[] { asking, world })
+            {
+                each.Family[Column] = held;
+                each.Rights.Recorded(ChildB, Own, Before);
+                if (why != "the person sees the value")
+                    each.SecuredForThePerson.Add(Column);
+            }
+
+            var asked = (await asking.PreviewAsync()).Body;
+            if (why == "the token is no longer valid")
+                world.Rights.Set(ChildB, Column, "EDITED-AGAIN");
+
+            var (_, applied) = await world.ConfirmAsync(asked, ChildB);
+
+            WarningsIn(applied).Should().NotContain(UnseenWarning);
+        }
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(-1)]
+    public async Task IpFamilySource_RightsAnswersOfAnotherNumberThanTheRights_AreNoWriteForAny(int more)
+    {
+        await using var world = await FamilyPushWorld.StartAsync();
+        world.SecuredForThePerson.Add(Column);
+        var asked = (await world.PreviewAsync()).Body;
+        world.Probe.Answers = answers => more > 0 ? [.. answers, AccessRights.Read | AccessRights.Write] : [.. answers.Skip(1)];
+
+        var (status, preview) = await world.PreviewAsync();
+        var (_, applied) = await world.ConfirmAsync(asked);
+
+        status.Should().Be(HttpStatusCode.OK, "{0}", preview.ToJsonString());
+        CountOf(preview, "skippedNoWriteCount").Should().Be(3);
+        preview["changes"]!.AsArray().Should().BeEmpty();
+        AskedIn(preview).Should().BeEmpty();
+        applied["errors"]!.AsArray().Select(e => e!["reasonCode"]!.GetValue<string>())
+            .Should().Equal(Enumerable.Repeat(FieldMappingEndpoints.ChildNotWritableCode, 3));
+        world.Attempts.Should().BeEmpty();
+        world.Rights.Order.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(-1)]
+    public async Task AnotherTable_RightsAnswersOfAnotherNumberThanTheChildren_AreNoWriteForAny(int more)
+    {
+        await using var world = await World.StartAsync([ChildA, ChildB, ChildC], configure: services => services.AddSingleton<CallerRecordAccessProbe>(
+            new FamilyProbe([ChildA, ChildB, ChildC]) { Answers = answers => more > 0 ? [.. answers, AccessRights.Write] : [.. answers.Skip(1)] }));
+
+        var response = await world.PostAsync(new { sourceEntity = "sprk_matter", sourceRecordId = MatterId, targetEntity = "sprk_event", preview = true });
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var preview = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
+        CountOf(preview, "skippedNoWriteCount").Should().Be(3);
+        preview["changes"]!.AsArray().Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Ip_ARequestThePersonCancels_IsNotTriedAgain_WithAConfirmedHiddenColumn()
+    {
+        var rights = OnlyB(Own, Before);
+        var asked = (await PreviewIp(rights, hiddenSource: true)).ConfirmItems;
+        using var request = new CancellationTokenSource();
+        var tries = 0;
+
+        var apply = () => ApplyIp(rights, asked, hiddenSource: true, ct: request.Token, beforeValues: _ =>
+        {
+            tries++;
+            request.Cancel();
+            throw new OperationCanceledException(request.Token);
+        });
+
+        await apply.Should().ThrowAsync<OperationCanceledException>();
+        tries.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Ip_TheTimeBudget_EndsAfterARight_NotBetweenItsTwoTries()
+    {
+        var rights = OnlyB(Own, Before);
+        var asked = (await PreviewIp(rights, hiddenSource: true)).ConfirmItems;
+        var spent = false;
+        var budget = new FieldMappingEndpoints.PushChildBudget(() => spent);
+
+        var applied = await ApplyIp(rights, asked, hiddenSource: true, budget: budget, beforeValues: id =>
+        {
+            if (id != ChildB)
+                return;
+            spent = true;
+            throw FailureOf("timed out");
+        });
+
+        (applied.Updated, applied.Failed, applied.Skipped).Should().Be((2, 0, 0));
+        budget.NotAttempted.Should().Equal(ChildC);
     }
 
     [Fact]

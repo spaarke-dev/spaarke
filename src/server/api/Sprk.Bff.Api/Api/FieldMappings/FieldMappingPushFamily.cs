@@ -120,10 +120,12 @@ internal static class FieldMappingPushFamily
             var childSet = await entityService.GetEntitySetNameAsync(input.TargetEntity, ct);
 
             // Only a child the caller may write is listed; the rest are counted. The rights are the caller's own, asked in one
-            // batch; an answer that cannot be had reads as no Write (fail closed).
+            // batch; an answer that cannot be had reads as no Write (fail closed), and so does every one when their number is not that of
+            // the children: which answer is whose is not known then.
             var rights = await probe.GetCallerRightsForRecordsAsync(
                 callerToken, input.Children.Select(c => (childSet, c.Id)).ToList(), ct);
-            var writable = input.Children.Where((_, i) => OperationAccessPolicy.HasRequiredRights(rights[i], "write")).ToList();
+            var answered = rights.Count == input.Children.Count;
+            var writable = input.Children.Where((_, i) => answered && OperationAccessPolicy.HasRequiredRights(rights[i], "write")).ToList();
             skippedNoWrite = input.Children.Count - writable.Count;
 
             if (writable.Count > 0 && planned.Count > 0)

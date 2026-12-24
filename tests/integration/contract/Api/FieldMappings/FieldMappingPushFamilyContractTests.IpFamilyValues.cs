@@ -245,7 +245,8 @@ public partial class FieldMappingPushFamilyContractTests
     private static async Task<IpApplied> ApplyIp(
         RightsWorld rights, IEnumerable<PushConfirmItem>? confirmed = null, string? value = Given, string source = "sprk_ipfamily",
         bool withCallerQuery = true, Action<Guid>? afterValues = null, Guid[]? writable = null, string[]? columns = null, CancellationToken ct = default,
-        Action<Guid>? beforeValues = null, bool rightsFault = false, bool hiddenSource = false, Guid? sourceId = null)
+        Action<Guid>? beforeValues = null, bool rightsFault = false, bool hiddenSource = false, Guid? sourceId = null,
+        FieldMappingEndpoints.PushChildBudget? budget = null)
     {
         var writes = new Dictionary<Guid, Dictionary<string, object?>>();
         var writer = new Mock<IFieldMappingDataverseService>();
@@ -285,7 +286,8 @@ public partial class FieldMappingPushFamilyContractTests
                 : Task.FromResult<IReadOnlyCollection<Guid>>([.. ids.Intersect(writable)]),
             confirmedOverwrites: confirmed?.Select(c => new PushConfirmedOverwrite { RecordId = c.RecordId, Column = c.Column, Token = c.Token }).ToArray(),
             confirmItems: confirmList,
-            hiddenSourceFields: hiddenSource ? new HashSet<string> { Column } : null);
+            hiddenSourceFields: hiddenSource ? new HashSet<string> { Column } : null,
+            budget: budget);
         return new IpApplied(updated, failed, skipped, errors, results, writes, confirmList);
     }
 

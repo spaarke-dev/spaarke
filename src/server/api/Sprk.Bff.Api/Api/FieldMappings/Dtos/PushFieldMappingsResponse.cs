@@ -53,6 +53,8 @@ public record PushFieldMappingsResponse
     /// <summary>
     /// Warning messages for non-fatal issues during processing.
     /// </summary>
+    /// <remarks>spaarke-ip-module-r1: a push into IP rights that confirmed a field whose new value the caller can't see says once, with a fixed
+    /// text that names no column, that it may not have changed; always, whatever became of it.</remarks>
     public string[] Warnings { get; init; } = [];
 
     /// <summary>

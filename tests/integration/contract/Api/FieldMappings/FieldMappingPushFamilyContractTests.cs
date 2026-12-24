@@ -970,8 +970,11 @@ public partial class FieldMappingPushFamilyContractTests
 
         public override Task<IReadOnlyList<AccessRights>> GetCallerRightsForRecordsAsync(
             string? callerBearerToken, IReadOnlyList<(string EntitySet, Guid RecordId)> targets, CancellationToken ct = default)
-            => Task.FromResult<IReadOnlyList<AccessRights>>(
-                targets.Select(t => _writable.Contains(t.RecordId) ? AccessRights.Read | AccessRights.Write : AccessRights.Read).ToList());
+            => Task.FromResult(Answers(
+                targets.Select(t => _writable.Contains(t.RecordId) ? AccessRights.Read | AccessRights.Write : AccessRights.Read).ToList()));
+
+        /// <summary>The answers of one question about several records, as they come back.</summary>
+        public Func<IReadOnlyList<AccessRights>, IReadOnlyList<AccessRights>> Answers { get; set; } = answers => answers;
     }
 
     /// <summary>

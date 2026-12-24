@@ -26,6 +26,9 @@ namespace Sprk.Bff.Api.Api.FieldMappings;
 /// holds a value or not, before and after the confirmation (<see cref="ApplyRule"/>, <see cref="Nothing"/>). A person who may read the column
 /// and finds it empty gets the same item. Accepted limit: after a confirmed push, a person who may see the right's own field sees what it
 /// holds, and the right's modified date and audit say whether it was written.</para>
+/// <para><b>A confirmed one that cannot be written</b> gets the answer of a family that holds nothing (<see cref="UnseenWrite"/>): the right is
+/// done once more without it, on the same decision. Every push that confirmed one says so once (<see cref="UnseenWarning"/>). Its failure is
+/// logged by ids, column, rule and code only (<see cref="FaultOf"/>).</para>
 /// <para><b>Who reads and writes (ADR-002).</b> The person's own query decides which rights are looked at and which old values may be shown. The
 /// values compared, and the record of what the family gave, are read AS THE APPLICATION (<see cref="IpFamilyValueWriter"/>), for those rights
 /// only: a value the person can't see is never taken for an empty one. The values are written by the push's own write as the person. Around
@@ -50,6 +53,9 @@ internal static class FieldMappingPushFamilyValues
 
     /// <summary>Shown for a family's column that the person can't see: the same whatever it holds, also nothing.</summary>
     internal const string HiddenValue = "Nothing, or a value you can't see";
+
+    /// <summary>The one warning of a push that confirmed a field whose new value the person can't see, whatever became of it. Names no column.</summary>
+    internal const string UnseenWarning = "A field whose new value you can't see may not have changed.";
 
     /// <summary>
     /// Stands in a payload for a hidden column the family has no value for that could be written, so the column is decided, asked about and
@@ -157,12 +163,11 @@ internal static class FieldMappingPushFamilyValues
             ? payload
             : payload.ToDictionary(e => e.Key, e => hiddenKeys.Contains(e.Key) ? Nothing : e.Value, StringComparer.Ordinal);
 
-    /// <summary>Takes every <see cref="Nothing"/> out of a payload that is about to be written; <c>true</c> when there was one.</summary>
-    internal static bool RemoveNothing(Dictionary<string, object?> payload)
+    /// <summary>Takes every <see cref="Nothing"/> out of a payload that is about to be written.</summary>
+    internal static void RemoveNothing(Dictionary<string, object?> payload)
     {
-        var keys = payload.Where(e => ReferenceEquals(e.Value, Nothing)).Select(e => e.Key).ToList();
-        keys.ForEach(k => payload.Remove(k));
-        return keys.Count > 0;
+        foreach (var key in payload.Where(e => ReferenceEquals(e.Value, Nothing)).Select(e => e.Key).ToList())
+            payload.Remove(key);
     }
 
     /// <summary>
@@ -281,6 +286,84 @@ internal static class FieldMappingPushFamilyValues
         IpFamilyValueWriter.Right? Right)
     {
         internal static Gate Failed { get; } = new(UnreadableMessage, [], [], [], [], null);
+    }
+
+    /// <summary>
+    /// One right that is written with at least one field the person confirmed without seeing its new value, whether the family holds one or not.
+    /// Whatever keeps the right from being written with it, the answer must be that of a family that holds nothing: the right is done once more
+    /// without such a field, on the same decision (<see cref="Payload"/>, <see cref="Gate"/>). With nothing else to write there is then no write
+    /// and it counts as updated. Otherwise the second try's answer is the answer. A mark set by the first try stays: the field left out is not
+    /// recorded, so the next push asks about it.
+    /// </summary>
+    internal sealed class UnseenWrite
+    {
+        private readonly IReadOnlySet<string> _keys;
+
+        /// <param name="keys">The confirmed payload keys the person can't see the new value of.</param>
+        /// <param name="payload">What is written to the right in the first try.</param>
+        /// <param name="updated">The push's counts and the number of its errors, before this right.</param>
+        internal UnseenWrite(
+            IReadOnlySet<string> keys, IReadOnlyDictionary<string, object?> payload, Gate gate, Dictionary<string, object?> alreadyTheSame,
+            List<FieldMappingResultDto> results, List<FieldMappingRuleDto> rules, int updated, int failed, int errors)
+        {
+            _keys = keys;
+            Columns = [.. keys.Select(ColumnOfKey)];
+            Payload = payload.Where(e => !keys.Contains(e.Key)).ToDictionary(e => e.Key, e => e.Value, StringComparer.Ordinal);
+            Gate = gate with { Give = [.. gate.Give.Where(g => !Columns.Contains(g.Column))] };
+            (AlreadyTheSame, Results, Rules) = (alreadyTheSame, results, rules);
+            (Updated, Failed, Errors) = (updated, failed, errors);
+        }
+
+        internal IReadOnlyList<string> Columns { get; }
+
+        /// <summary>The second try's payload and decision: without the fields the person can't see the new value of.</summary>
+        internal Dictionary<string, object?> Payload { get; }
+
+        internal Gate Gate { get; }
+
+        internal Dictionary<string, object?> AlreadyTheSame { get; }
+
+        internal List<FieldMappingResultDto> Results { get; }
+
+        internal List<FieldMappingRuleDto> Rules { get; }
+
+        internal int Updated { get; }
+
+        internal int Failed { get; }
+
+        internal int Errors { get; }
+
+        /// <summary>There is nothing else to write to the right.</summary>
+        internal bool OnlyUnseen => Payload.Count == 0;
+
+        /// <summary>One of them is a lookup, so a record that is not found may be the one it names.</summary>
+        internal bool NamesARecord => _keys.Any(IsBind);
+
+        internal IEnumerable<Guid> RuleIds =>
+            Rules.Where(r => Columns.Contains(ColumnOfKey(r.TargetField), StringComparer.Ordinal)).Select(r => r.Id);
+
+        /// <summary>The application marked the right's columns already.</summary>
+        internal bool IsMarked { get; set; }
+
+        internal bool IsSecondTry { get; set; }
+
+        /// <summary>The first try's answer has nothing to do with these fields, so it is the answer.</summary>
+        internal bool IsFinal { get; set; }
+
+        /// <summary>Why the first try failed, for the log: a code or an exception's type, never its text.</summary>
+        internal string Fault { get; set; } = "refused";
+    }
+
+    /// <summary>What the log says of the failure of a write with a field confirmed unseen: Dataverse's error code, else the exception's type.</summary>
+    internal static string FaultOf(Exception failure)
+    {
+        for (var current = failure; current is not null; current = current.InnerException)
+        {
+            if (current is System.ServiceModel.FaultException<Microsoft.Xrm.Sdk.OrganizationServiceFault> { Detail: { } detail })
+                return $"0x{detail.ErrorCode:X8}";
+        }
+
+        return DataverseWebApiClient.ErrorCodeOf(failure) ?? failure.GetType().Name;
     }
 
     /// <summary>The columns of a right could not be marked, so its values were not written.</summary>
