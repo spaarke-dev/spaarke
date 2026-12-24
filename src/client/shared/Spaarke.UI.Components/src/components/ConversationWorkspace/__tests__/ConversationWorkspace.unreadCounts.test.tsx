@@ -155,6 +155,21 @@ describe('ConversationWorkspace — unread counts', () => {
     expect(screen.getAllByLabelText('2 unread messages')).toHaveLength(11);
   });
 
+  it('a further page loaded after every earlier count was answered gets its counts too', async () => {
+    const { asked, answer } = renderList(ids(1, 8), ids(9, 16));
+    await waitFor(() => expect(asked).toHaveLength(AT_ONCE));
+    for (const id of ids(1, 8)) await answer(id, 2);
+    await waitFor(() => expect(reportInView).toBeDefined());
+    await act(async () => reportInView?.());
+    await screen.findByText('Thread t16');
+
+    await waitFor(() => expect(asked).toEqual(ids(1, 8 + AT_ONCE)));
+    for (const id of ids(9, 16)) await answer(id, 2);
+
+    expect(asked).toEqual(ids(1, 16));
+    expect(screen.getAllByLabelText('2 unread messages')).toHaveLength(16);
+  });
+
   it('a badge the user cleared is not brought back by a count that arrives later', async () => {
     const { asked, answer } = renderList(ids(1, 2));
     await waitFor(() => expect(asked).toEqual(['t1', 't2']));
