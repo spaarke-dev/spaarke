@@ -16,6 +16,8 @@
 
 After: the union is all 41,049 unique discovered names and no two jobs overlap.
 
+**Repeated before merge** on the tree combined with master 35ec5014ab: all 42,091 unique discovered names run in exactly one job. On master 2,085 of them (the seam tests) run in two.
+
 ## Seeding proofs (each restored, then green)
 
 | Seed | Failing test | Message |
