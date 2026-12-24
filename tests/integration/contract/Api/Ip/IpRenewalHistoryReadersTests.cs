@@ -28,7 +28,7 @@ namespace Sprk.Bff.Api.Tests.Contract.Api.Ip;
 /// state (<see cref="IpRenewalHistoryCases"/>). The in-memory Dataverse
 /// returns only the columns a query names, so a column either reader leaves out is seen here.
 /// </summary>
-public sealed class IpRenewalHistoryReadersTests
+public sealed partial class IpRenewalHistoryReadersTests
 {
     private static readonly Guid Right = IpFactsScenario.Open;
     private static readonly Guid Parent = Guid.Parse("a0610000-0000-4000-8000-0000000000c9");
@@ -53,20 +53,21 @@ public sealed class IpRenewalHistoryReadersTests
     {
         var read = await Source(scenario).ReadAsync(right ?? Right, Now, FactCaller.ForBackgroundRun());
         read.Status.Should().Be(IpFactReadStatus.Found);
-        IpFactDocument.Read(read.Document!.Value).ContractVersion.Should().Be("1.8.0", "the engine's reader reads it");
+        IpFactDocument.Read(read.Document!.Value).ContractVersion.Should().Be("1.9.0", "the engine's reader reads it");
         return read.Document!.Value;
     }
 
     private IpFactSource Source(IpFactsScenario scenario) => new(
         scenario.World.Entities.Object, new CallerRecordAccessProbeDouble(),
         new IpWizardRunWriter(scenario.World.Entities.Object, new RecordOwnershipResolverDouble(), TimeProvider.System, NullLogger<IpWizardRunWriter>.Instance),
-        _factLog);
+        IpReinstatementSamples.Reader(scenario.World.Entities.Object), _factLog);
 
     /// <summary>W3 over the scenario's rows. Its Dataverse takes no transaction, so an answer other than a fault says nothing was sent.</summary>
     private IpRenewalPeriodWriter Writer(IpFactsScenario scenario)
     {
         var lease = new ProcessLocalScheduledJobLease();
-        return new IpRenewalPeriodWriter(scenario.World.Entities.Object, new RecordOwnershipResolverDouble(), lease, Decisions(scenario, lease), _w3Log);
+        return new IpRenewalPeriodWriter(scenario.World.Entities.Object, new RecordOwnershipResolverDouble(), lease, Decisions(scenario, lease),
+            IpReinstatementSamples.Reader(scenario.World.Entities.Object), _w3Log);
     }
 
     private static IpRenewalDecisionWriter Decisions(IpFactsScenario scenario, IScheduledJobLease lease) =>
@@ -437,7 +438,7 @@ public sealed class IpRenewalHistoryReadersTests
         var row = IpRenewalDecisionWriter.RowOf(read!);
 
         (row.PeriodNumber, row.PeriodsCovered, row.DesignItemId).Should().Be((4, 3, null));
-        var history = IpRenewalHistory.Judge([row], Right, IpRenewalHistoryCases.Me, new Dictionary<Guid, IpRenewalCreatorKind>())
+        var history = IpRenewalHistory.Judge([row], Right, IpRenewalHistoryCases.Me, new Dictionary<Guid, IpRenewalCreatorKind>(), skippedThroughPeriod: null)
             .Should().BeOfType<IpRenewalJudgedHistory<IpRenewalDecisionRow>.Readable>().Subject;
         IpRenewalHistory.LastPaid(history, null, r => r.PaidOn)!.Value.Period.Should().Be(6);
         (await DocumentAsync(scenario)).GetProperty("renewal").GetProperty("lastPaidPeriod").GetInt32().Should().Be(6);

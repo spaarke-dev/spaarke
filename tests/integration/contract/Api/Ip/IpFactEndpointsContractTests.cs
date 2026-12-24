@@ -129,7 +129,7 @@ public class IpFactEndpointsContractTests
 
         endpoint.Metadata.GetMetadata<IEndpointSummaryMetadata>()!.Summary.Should().Contain($"contract {IpFactReadModel.ContractVersion})");
         endpoint.Metadata.GetMetadata<IEndpointDescriptionMetadata>()!.Description.Should().ContainAll(
-            "linksPending", "unavailableFacts", "renewal history cannot be read", "parent.lastPaidPeriod", "parent.lastPaidOn");
+            "linksPending", "unavailableFacts", "renewal history cannot be read", "parent.lastPaidPeriod", "parent.lastPaidOn", IpFactReadModel.ReinstatementPath);
     }
 
     [Fact]
@@ -144,7 +144,7 @@ public class IpFactEndpointsContractTests
         response.Headers.CacheControl!.NoStore.Should().BeTrue();
         using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         var document = body.RootElement;
-        document.GetProperty("contractVersion").GetString().Should().Be("1.8.0");
+        document.GetProperty("contractVersion").GetString().Should().Be("1.9.0");
         document.GetProperty("rightId").GetString().Should().Be(IpFactsScenario.Open.ToString("D"));
         document.GetProperty("ipType").GetString().Should().Be("PATENT");
         document.GetProperty("filingType").GetProperty("routeCode").GetString().Should().Be("PCT_NATIONAL_PHASE");

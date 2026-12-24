@@ -51,6 +51,14 @@ public static class IpModule
         services.AddScoped<Sprk.Bff.Api.Services.Jobs.IJobHandler, Sprk.Bff.Api.Services.Ip.IpWizardRunCompletionJobHandler>();
         services.AddScoped<Sprk.Bff.Api.Services.Ip.IpWizardLinkWriter>();
 
+        // Task 064 slice R1b: THE reader of a right's lasting reinstatement, for the fact source and W3 alike. A factory, because the identities its trust
+        // check compares with come from the server: the Decision Record writer's own, and the BFF's configured application ids (as W5's below).
+        // Justification (CLAUDE.md section 11) in its remarks.
+        services.AddScoped(sp => new Sprk.Bff.Api.Services.Ip.IpReinstatementReader(
+            sp.GetRequiredService<Spaarke.Dataverse.IGenericEntityService>(),
+            sp.GetRequiredService<Sprk.Bff.Api.Services.Signals.DecisionRecordWriter>().WriterUserIdAsync,
+            Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.BffApplicationIdsFrom(sp.GetRequiredService<IConfiguration>())));
+
         // Task 061 (FR-21): the ONE adapter that reads an IP right's facts. It implements the rules engine's port IIpFactSource and serves
         // GET /api/ip/rights/{id}/facts from the same code. A plain AddScoped, not TryAdd: AddIpModule runs before AddRulesModule, whose
         // TryAddSingleton of the "not wired" UnavailableIpFactSource then finds this registration and keeps it. Scoped, because it asks
@@ -85,6 +93,7 @@ public static class IpModule
             sp.GetRequiredService<Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver>(),
             sp.GetRequiredService<Spaarke.Scheduling.IScheduledJobLease>(),
             sp.GetRequiredService<Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalDecisionWriter>(),
+            sp.GetRequiredService<Sprk.Bff.Api.Services.Ip.IpReinstatementReader>(),
             sp.GetRequiredService<ILogger<Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriodWriter>>()));
 
         // Task 064a (contract §3.6 W5): THE writer of a renewal's decision and outcome columns, app-only, no principal. Concrete and scoped, no

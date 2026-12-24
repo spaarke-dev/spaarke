@@ -437,6 +437,8 @@ internal static partial class IpStageChange
     }
 
     /// <summary>The right's renewal history, read as the application and judged as W3 and the fact document judge it, or the retryable refusal.</summary>
+    /// <remarks>One difference, on purpose: no skip limit of an earlier reinstatement is passed. A right can lapse a second time, and this route has to
+    /// see every row of that lapse as it is stored.</remarks>
     private static async Task<(IpRenewalJudgedHistory<IpRenewalDecisionRow>.Readable? History, IResult? Refusal)> RenewalHistoryAsync(
         Guid id, IGenericEntityService entities, ILogger logger, string traceId, CancellationToken ct)
     {
@@ -446,7 +448,7 @@ internal static partial class IpStageChange
             var rows = (await IpRenewalHistorySource.ReadRowsAsync(entities, [id], IpRenewalDecisionWriter.RowColumns, ct).ConfigureAwait(false))
                 .Select(IpRenewalDecisionWriter.RowOf).ToList();
             var creators = await IpRenewalHistorySource.CreatorKindsAsync(entities, rows, me, logger, ct).ConfigureAwait(false);
-            var history = IpRenewalHistory.Judge(rows, id, me, creators);
+            var history = IpRenewalHistory.Judge(rows, id, me, creators, skippedThroughPeriod: null);
             IpRenewalHistorySource.LogPersonRowsWithApplication(logger, id, history);
             if (history is IpRenewalJudgedHistory<IpRenewalDecisionRow>.Readable readable)
                 return (readable, null);

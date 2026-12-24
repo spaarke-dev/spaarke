@@ -155,6 +155,44 @@ public class IpRenewalHistoryTests
         IpRenewalHistory.OpenPeriod(Readable(Row(5), Row(7)), null).Should().Be(5);
     }
 
+    /// <summary>One open row, and the lapsed period of the right's reinstatement: null when the right has none, or its record states that none was found.</summary>
+    [Theory]
+    [InlineData(4, null, false, 5, null)] // below it
+    [InlineData(5, null, false, 5, null)] // at it
+    [InlineData(6, null, false, 5, 6)]    // above it
+    [InlineData(4, 2, false, 5, null)]    // a block that ends at it
+    [InlineData(4, 3, false, 5, 4)]       // a block that ends above it
+    [InlineData(5, null, true, 5, 5)]     // a design item's row at it
+    [InlineData(4, null, true, 5, 4)]     // and below it
+    [InlineData(5, null, false, null, 5)] // no lapsed period
+    public void AnOpenRowUpToTheLapsedPeriod_IsNotOpen_UnlessItHasADesignItem(int period, int? covered, bool ofItem, int? lapsedPeriod, int? open)
+    {
+        var item = ofItem ? Item : (Guid?)null;
+        foreach (var outcome in new long?[] { null, IpFactCodes.OutcomeOnHold })
+        {
+            var history = IpRenewalSamples.Judge([Row(period, outcome, item, covered)], Right, Me, lapsedPeriod)
+                .Should().BeOfType<IpRenewalJudgedHistory<IpRenewalRow>.Readable>().Subject;
+
+            IpRenewalHistory.OpenPeriod(history, item).Should().Be(open);
+            history.Series(item).Should().ContainSingle("the row stays in the history").Which.Period.Should().Be(period);
+        }
+    }
+
+    [Fact]
+    public void AReinstatement_LeavesTheNextOpenPeriod_AndTheLastRecordedAndLastPaidPeriodAsTheyWere()
+    {
+        IpRenewalRow[] rows = [Row(2, IpFactCodes.OutcomePaid, covered: 2), Row(4, IpFactCodes.OutcomeAbandoned), Row(5), Row(6)];
+        var with = (IpRenewalJudgedHistory<IpRenewalRow>.Readable)IpRenewalSamples.Judge(rows, Right, Me, lapsedPeriod: 5);
+        var without = Readable(rows);
+
+        (IpRenewalHistory.OpenPeriod(without, null), IpRenewalHistory.OpenPeriod(with, null)).Should().Be((5, 6));
+        foreach (var history in new[] { with, without })
+        {
+            IpRenewalHistory.LastRecordedPeriod(history, null).Should().Be(4);
+            IpRenewalHistory.LastPaid(history, null, _ => null)!.Value.Period.Should().Be(3);
+        }
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -202,11 +240,11 @@ public class IpRenewalHistoryTests
         var none = new Dictionary<Guid, IpRenewalCreatorKind>();
         var persons = Row(4) with { CreatedBy = Person };
 
-        FluentActions.Invoking(() => IpRenewalHistory.Judge([persons], Right, Me, none)).Should().Throw<InvalidOperationException>("the creator's kind is unknown");
+        FluentActions.Invoking(() => IpRenewalHistory.Judge([persons], Right, Me, none, null)).Should().Throw<InvalidOperationException>("the creator's kind is unknown");
         FluentActions.Invoking(() => IpRenewalHistory.Judge([persons with { CreatedOnBehalfBy = App }], Right, Me,
-            new Dictionary<Guid, IpRenewalCreatorKind> { [Person] = IpRenewalCreatorKind.Person })).Should().Throw<InvalidOperationException>("nor the other user's");
-        FluentActions.Invoking(() => IpRenewalHistory.Judge([Row(4) with { CreatedBy = null }], Right, Me, none)).Should().Throw<InvalidOperationException>("no creator");
-        FluentActions.Invoking(() => IpRenewalHistory.Judge([Row(4)], Right, Guid.Empty, none)).Should().Throw<InvalidOperationException>("no identity");
+            new Dictionary<Guid, IpRenewalCreatorKind> { [Person] = IpRenewalCreatorKind.Person }, null)).Should().Throw<InvalidOperationException>("nor the other user's");
+        FluentActions.Invoking(() => IpRenewalHistory.Judge([Row(4) with { CreatedBy = null }], Right, Me, none, null)).Should().Throw<InvalidOperationException>("no creator");
+        FluentActions.Invoking(() => IpRenewalHistory.Judge([Row(4)], Right, Guid.Empty, none, null)).Should().Throw<InvalidOperationException>("no identity");
         IpRenewalHistory.CountedPeriod(Row(4) with { CreatedBy = Guid.Empty }, Guid.Empty).Should().BeNull();
     }
 }

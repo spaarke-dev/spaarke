@@ -93,7 +93,7 @@ internal static class RenewalGuards
         return new IpRenewalPeriodWriter(entities, new RecordOwnershipResolverDouble(), lease,
             new IpRenewalDecisionWriter(entities, lease, new NoEngineRenewalTaskConfirmation(), _ => throw new InvalidOperationException("reads only"),
                 (_, _) => throw new InvalidOperationException("reads only"), TimeProvider.System, NullLogger<IpRenewalDecisionWriter>.Instance),
-            NullLogger<IpRenewalPeriodWriter>.Instance);
+            Shared.Ip.IpReinstatementSamples.NoneReader(), NullLogger<IpRenewalPeriodWriter>.Instance);
     }
 
     public static RenewalRightGuard Guard(IGenericEntityService? entities = null, RenewalInputsReader? inputs = null, IScheduledJobLease? lease = null)

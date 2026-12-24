@@ -374,7 +374,8 @@ internal class RenewalInputsReader
         // Every row is this application's own (IpRenewalRowReader.ReadRightAsync), so its creator is the application and no other kind is looked up.
         var known = rows.Select(r => r.Row).Where(r => IpFactCodes.IsKnownOutcome(r.Outcome)).ToList();
         var app = known.Select(r => r.CreatedBy).FirstOrDefault() ?? Guid.Empty;
-        return IpRenewalHistory.Judge(known, rightId, app, new Dictionary<Guid, IpRenewalCreatorKind>()) is IpRenewalJudgedHistory<IpRenewalDecisionRow>.Readable history
+        return IpRenewalHistory.Judge(known, rightId, app, new Dictionary<Guid, IpRenewalCreatorKind>(),
+                facts.TryGet("asset.renewal.reinstatement.skippedThroughPeriod", out var skipped) ? (int?)skipped.Integer : null) is IpRenewalJudgedHistory<IpRenewalDecisionRow>.Readable history
             && Says(facts, "asset.renewal.lastRecordedPeriod", IpRenewalHistory.LastRecordedPeriod(history, designItemId: null))
             && Says(facts, "asset.renewal.lastPaidPeriod", IpRenewalHistory.LastPaid(history, designItemId: null, r => r.PaidOn)?.Period)
             && Says(facts, "asset.renewal.openPeriodNumber", IpRenewalHistory.OpenPeriod(history, designItemId: null));

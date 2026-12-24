@@ -34,7 +34,7 @@ public sealed class IpReinstatementRulesTests
         };
 
     private static IpRenewalJudgedHistory<IpRenewalDecisionRow>.Readable History(params IpRenewalDecisionRow[] rows) =>
-        IpRenewalHistory.Judge(rows, Right, App, new Dictionary<Guid, IpRenewalCreatorKind>())
+        IpRenewalHistory.Judge(rows, Right, App, new Dictionary<Guid, IpRenewalCreatorKind>(), skippedThroughPeriod: null)
             .Should().BeOfType<IpRenewalJudgedHistory<IpRenewalDecisionRow>.Readable>().Subject;
 
     private static IpLapsedPeriod Lapsed(params IpRenewalDecisionRow[] rows) => IpReinstatementRules.LapsedPeriod(History(rows), ReinstatedOn);

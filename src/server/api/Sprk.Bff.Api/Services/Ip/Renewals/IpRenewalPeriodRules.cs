@@ -99,6 +99,13 @@ internal static class IpRenewalPeriodRules
     /// (<see cref="IpRenewalHistory"/>). Nothing is written, the right's next renewal date included. W5's code for its own row too.</summary>
     internal const string HistoryUnreadableCode = "ip_renewal.history_unreadable";
 
+    /// <summary>Final: the right's latest reinstatement record is not one to be used (<see cref="IpLastingReinstatement.NotTrusted"/>), so it cannot be
+    /// told which periods lapsed. Nothing is written, on every path. The reason is logged.</summary>
+    internal const string ReinstatementNotTrustedCode = "ip_renewal.reinstatement_not_trusted";
+
+    /// <summary>Retryable: the right's reinstatement records could not be read or checked now. Nothing was written.</summary>
+    internal const string ReinstatementUnavailableCode = "ip_renewal.reinstatement_unavailable";
+
     /// <summary>The intent names a design item; until rules task 405 resolves its key to an id, W3 takes none.</summary>
     internal const string DesignItemUnsupportedCode = "ip_renewal.design_item_unsupported";
 
@@ -318,7 +325,10 @@ internal static class IpRenewalPeriodRules
         // 064g, D-21a) on each one's CURRENT decision.
         if (series.Any(t => t.Period < period.PeriodNumber && IsCurrentlyAbandoned(t.Row)))
             return new IpRenewalDecision(IpRenewalDecisionKind.Refuse, AfterAbandonCode);
-        if (series.Any(t => IpFactCodes.IsOpenOutcome(t.Row.Outcome)))
+
+        // One open period. The period a reinstatement counts as lapsed is not open (IpRenewalHistory.OpenPeriod), but no new row is made at or below
+        // it: that row would not count as open either.
+        if (IpRenewalHistory.OpenPeriod(history, period.DesignItemId) is not null || period.PeriodNumber <= history.SkippedThroughPeriod)
             return new IpRenewalDecision(IpRenewalDecisionKind.Refuse, PeriodNotOpenCode);
 
         return new IpRenewalDecision(IpRenewalDecisionKind.Create, WrittenCode);

@@ -22,7 +22,7 @@ public sealed partial class IpRenewalPeriodWriterTests
         var noLease = new Mock<IScheduledJobLease>(MockBehavior.Strict).Object;
         var decisions = new IpRenewalDecisionWriter(
             _entities.Object, noLease, new NoEngineRenewalTaskConfirmation(), _ => Task.FromResult(RecordWriter), _standing.WriteAsync, TimeProvider.System, _decisionLog);
-        return new IpRenewalPeriodWriter(_entities.Object, _resolver, noLease, decisions, _log).WouldCreateAsync(period, ct);
+        return new IpRenewalPeriodWriter(_entities.Object, _resolver, noLease, decisions, Shared.Ip.IpReinstatementSamples.Reader(_entities.Object), _log).WouldCreateAsync(period, ct);
     }
 
     private void AssertOnlyRead()
@@ -79,6 +79,17 @@ public sealed partial class IpRenewalPeriodWriterTests
         ["recorded, a later period"] = new(IpRenewalPeriodRules.PeriodRecordedCode, IpRenewalSamples.Period(3), t => t.StoreRow("paid, same values")),
         ["not open, at the id"] = new(IpRenewalPeriodRules.PeriodNotOpenCode, IpRenewalSamples.Period(4), t => t.StoreRow("cancelled, other values")),
         ["another period open"] = new(IpRenewalPeriodRules.PeriodNotOpenCode, IpRenewalSamples.Period(5), t => t.StoreRow("already written")),
+        ["reinstatement not trusted, the row at the id"] = new(IpRenewalPeriodRules.ReinstatementNotTrustedCode, IpRenewalSamples.Period(4), t =>
+        {
+            t.StoreRow("updated");
+            t.StoreUntrustedReinstatement();
+        }),
+        ["reinstatement not trusted, before an unreadable history"] = new(IpRenewalPeriodRules.ReinstatementNotTrustedCode, IpRenewalSamples.Period(4), t =>
+        {
+            t.StoreRow("unreadable");
+            t.StoreUntrustedReinstatement();
+        }),
+        ["a period that lapsed"] = new(IpRenewalPeriodRules.PeriodNotOpenCode, IpRenewalSamples.Period(5), t => t.StoreReinstatement(5)),
         ["after an abandon"] = new(IpRenewalPeriodRules.AfterAbandonCode, IpRenewalSamples.Period(5),
             t => t._renewals[IdOf(4)] = WithOutcome(StoredRowFor(IpRenewalSamples.Period(4), Me), IpFactCodes.OutcomeAbandoned)),
     };
@@ -108,6 +119,7 @@ public sealed partial class IpRenewalPeriodWriterTests
             // Not refusals: the write's results, its retryable codes and its warnings.
             IpRenewalPeriodRules.WrittenCode, IpRenewalPeriodRules.UpdatedCode, IpRenewalPeriodRules.AlreadyWrittenCode, IpRenewalPeriodRules.BusyCode,
             IpRenewalPeriodRules.UnavailableCode, IpRenewalPeriodRules.ChangedCode, IpRenewalPeriodRules.LeaseLostCode, IpRenewalPeriodRules.StandingPendingCode,
+            IpRenewalPeriodRules.ReinstatementUnavailableCode,
             IpRenewalPeriodRules.EngineValueRestoredCode, IpRenewalPeriodRules.ClosedPeriodReplannedCode,
             // About the caller's state, which the read takes none of; and the owner, resolved only at the write.
             IpRenewalPeriodRules.RowStateMismatchCode, IpRenewalPeriodRules.OwnerUnresolvedCode,
@@ -157,10 +169,17 @@ public sealed partial class IpRenewalPeriodWriterTests
         SetScope(null, IpFactCodes.RenewalScopeEngineManaged);
         _renewals[IdOf(9)] = StoredRowFor(IpRenewalSamples.Period(9), Person);
         var reads = 0;
-        _beforeRead = _ => reads++;
+        var ofReinstatement = 0;
+        _beforeRead = q =>
+        {
+            reads++;
+            if (IsReinstatementSearch(q))
+                ofReinstatement = reads;
+        };
         (await WouldCreate(IpRenewalSamples.Period(4))).Should().Be(new IpRenewalWouldCreate.Yes(), "the control: every read answers");
         var total = reads;
-        total.Should().BeGreaterThanOrEqualTo(6, "the identity, the right, the scope's right and family, the right's rows and their creator");
+        total.Should().BeGreaterThanOrEqualTo(7, "the identity, the right, the scope's right and family, the right's rows, their creator and its reinstatement");
+        ofReinstatement.Should().BePositive();
 
         for (var faulted = 1; faulted <= total; faulted++)
         {
@@ -173,12 +192,14 @@ public sealed partial class IpRenewalPeriodWriterTests
             };
 
             (await WouldCreate(IpRenewalSamples.Period(4))).Should().Be(
-                new IpRenewalWouldCreate.Unavailable(IpRenewalPeriodRules.UnavailableCode), $"read {at} of {total} faulted");
+                new IpRenewalWouldCreate.Unavailable(at == ofReinstatement ? IpRenewalPeriodRules.ReinstatementUnavailableCode : IpRenewalPeriodRules.UnavailableCode),
+                $"read {at} of {total} faulted");
             reads.Should().Be(at, "nothing is read after a fault");
         }
 
         AssertOnlyRead();
-        _log.Entries.Count(e => e.Message.Contains(IpRenewalPeriodRules.UnavailableCode)).Should().Be(total);
+        _log.Entries.Count(e => e.Message.Contains(IpRenewalPeriodRules.UnavailableCode)).Should().Be(total - 1);
+        _log.Entries.Count(e => e.Message.Contains(IpRenewalPeriodRules.ReinstatementUnavailableCode)).Should().Be(1);
         _log.Entries.Should().NotContain(e => e.Message.Contains("must not be logged"));
     }
 

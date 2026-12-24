@@ -158,14 +158,15 @@ internal static class IpReinstatementRecord
     internal const string OnBehalfCode = "ip_reinstate_record.on_behalf";
     internal const string ChangedCode = "ip_reinstate_record.changed";
 
-    private const string Table = "sprk_decisionrecord";
+    internal const string Table = "sprk_decisionrecord";
     private const string IdColumn = "sprk_decisionrecordid";
-    private const string ActionColumn = "sprk_actioncode";
-    private const string RightColumn = "sprk_regardingipright";
+    internal const string ActionColumn = "sprk_actioncode";
+    internal const string RightColumn = "sprk_regardingipright";
     private const string ConfirmedByColumn = "sprk_confirmedby";
     private const string SnapshotColumn = "sprk_factsnapshot";
 
-    private static readonly string[] Columns =
+    /// <summary>The columns <see cref="CheckAsync"/> reads.</summary>
+    internal static readonly string[] Columns =
     [
         ActionColumn, RightColumn, ConfirmedByColumn, SnapshotColumn, .. ApplicationDecisionRecord.Columns,
     ];
@@ -196,11 +197,22 @@ internal static class IpReinstatementRecord
         if (row is null)
             return new IpReinstatementTrust.NotTrusted(NotFoundCode);
 
+        return await CheckAsync(row, recordId, rightId, new ApplicationRecordIdentities(entities, writerIdentity, bffApplicationIds), ct).ConfigureAwait(false);
+    }
+
+    /// <summary>The check of a record that was already read with <see cref="Columns"/>, as the one at <paramref name="recordId"/> and of right
+    /// <paramref name="rightId"/>. The one check: <see cref="ReadAsync"/> ends here too. Throws only for the caller's own cancellation.</summary>
+    /// <param name="identities">The identities it compares with, looked up once for all the records of one read.</param>
+    internal static async Task<IpReinstatementTrust> CheckAsync(
+        Entity row, Guid recordId, Guid rightId, ApplicationRecordIdentities identities, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+
         // This record's own code, right, facts and id; then the check every application-written record shares.
         var own = Judge(row, recordId, rightId);
         if (own is not IpReinstatementTrust.Trusted)
             return own;
-        return await ApplicationDecisionRecord.CheckAsync(row, entities, writerIdentity, bffApplicationIds, ct).ConfigureAwait(false) switch
+        return await ApplicationDecisionRecord.CheckAsync(row, identities, ct).ConfigureAwait(false) switch
         {
             ApplicationDecisionRecordAnswer.Trusted => own,
             ApplicationDecisionRecordAnswer.OtherCreator => new IpReinstatementTrust.NotTrusted(NotTheWriterCode),
@@ -208,6 +220,13 @@ internal static class IpReinstatementRecord
             ApplicationDecisionRecordAnswer.ChangedByAnother => new IpReinstatementTrust.NotTrusted(ChangedCode),
             _ => new IpReinstatementTrust.Unavailable(),
         };
+    }
+
+    /// <summary>The date a record's own facts state, trusted or not; null when they cannot be read.</summary>
+    internal static DateOnly? StatedDateOf(Entity row)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        return IpReinstatementFacts.Parse(row.GetAttributeValue<string>(SnapshotColumn))?.Answers.ReinstatedOn;
     }
 
     /// <summary>What makes the row as read the reinstatement of <paramref name="rightId"/>: Trusted here means only that. Who wrote it is decided by

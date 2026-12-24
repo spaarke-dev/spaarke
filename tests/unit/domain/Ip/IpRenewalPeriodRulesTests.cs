@@ -392,6 +392,19 @@ public class IpRenewalPeriodRulesPass1Tests
             .Invoking(h => IpRenewalHistory.LastRecordedPeriod(h, null)).Invoke().Should().BeNull("not counted as recorded");
     }
 
+    /// <summary>Period 5 lapsed and its row is still open. The next period can be written once the right was reinstated; no new row is made for a period
+    /// that lapsed, and a row above it still stands in the way.</summary>
+    [Theory]
+    [InlineData(6, 5, null, IpRenewalPeriodRules.PeriodNotOpenCode)]
+    [InlineData(6, 5, 5, IpRenewalPeriodRules.WrittenCode)]
+    [InlineData(6, 5, 4, IpRenewalPeriodRules.PeriodNotOpenCode)]
+    [InlineData(5, 3, 5, IpRenewalPeriodRules.PeriodNotOpenCode)]
+    [InlineData(4, 3, 5, IpRenewalPeriodRules.PeriodNotOpenCode)]
+    [InlineData(7, 6, 5, IpRenewalPeriodRules.PeriodNotOpenCode)]
+    public void AfterAReinstatement_TheOpenRowOfTheLapsedPeriod_DoesNotStandInTheWayOfTheNext(int period, int openRow, int? lapsedPeriod, string code) =>
+        IpRenewalSamples.Decide(IpRenewalSamples.Period(period), Me, null, [IpRenewalSamples.RowFor(IpRenewalSamples.Period(openRow))], lapsedPeriod)
+            .Code.Should().Be(code);
+
     [Fact]
     public void TheRestoreWarning_FiresWhenOnlyModifiedOnBehalfOfIsSet()
     {
@@ -464,15 +477,16 @@ internal static class IpRenewalSamples
 
     /// <summary>The history of <paramref name="right"/> as W3 judges it: every other creator but <see cref="OtherApplication"/> is a person,
     /// and <see cref="MissingUser"/> is not found.</summary>
-    internal static IpRenewalJudgedHistory<T> Judge<T>(IReadOnlyList<T> rows, Guid right, Guid me)
+    internal static IpRenewalJudgedHistory<T> Judge<T>(IReadOnlyList<T> rows, Guid right, Guid me, int? lapsedPeriod = null)
         where T : IIpRenewalHistoryRow =>
         IpRenewalHistory.Judge(rows, right, me, rows.SelectMany(r => new[] { r.CreatedBy, r.CreatedOnBehalfBy }).OfType<Guid>().Distinct()
             .ToDictionary(u => u, u => u == OtherApplication ? IpRenewalCreatorKind.Application
-                : u == MissingUser ? IpRenewalCreatorKind.NotKnown : IpRenewalCreatorKind.Person));
+                : u == MissingUser ? IpRenewalCreatorKind.NotKnown : IpRenewalCreatorKind.Person), lapsedPeriod);
 
     /// <summary>W3's decision over stored rows: the row at the period's id (if any) and the right's others, judged together.</summary>
-    internal static IpRenewalDecision Decide(IpRenewalPeriod period, Guid me, IpRenewalRow? atId, IReadOnlyList<IpRenewalRow> others) =>
-        IpRenewalPeriodRules.Decide(period, me, atId, Judge(others.Where(r => r.Id != atId?.Id).Concat(atId is null ? [] : [atId]).ToList(), period.RightId, me));
+    internal static IpRenewalDecision Decide(
+        IpRenewalPeriod period, Guid me, IpRenewalRow? atId, IReadOnlyList<IpRenewalRow> others, int? lapsedPeriod = null) =>
+        IpRenewalPeriodRules.Decide(period, me, atId, Judge(others.Where(r => r.Id != atId?.Id).Concat(atId is null ? [] : [atId]).ToList(), period.RightId, me, lapsedPeriod));
 
     /// <summary>A period as the engine raises it: by default year 4 of an annuity, basis grant date 2022-06-01, due 2026-06-01.</summary>
     internal static IpRenewalPeriod Period(

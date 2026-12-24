@@ -54,7 +54,7 @@ public class IpFactSourceRowMappingTests
             ("createdby", InMemoryEntityWorld.Ref("systemuser", InMemoryEntityWorld.ApplicationIdentity)));
         var source = new IpFactSource(w.Entities.Object, new CallerRecordAccessProbeDouble(),
             new IpWizardRunWriter(w.Entities.Object, new RecordOwnershipResolverDouble(), TimeProvider.System, NullLogger<IpWizardRunWriter>.Instance),
-            NullLogger<IpFactSource>.Instance);
+            IpReinstatementSamples.Reader(w.Entities.Object), NullLogger<IpFactSource>.Instance);
 
         var result = await source.ReadAsync(IpFactsScenario.Open, Now, FactCaller.ForBackgroundRun());
 
@@ -92,7 +92,7 @@ public class IpFactSourceRowMappingTests
         w.Row("sprk_ipfamily", IpFactsScenario.FamilyId)["sprk_renewalscope"] = InMemoryEntityWorld.Opt(659490002); // Off
         var source = new IpFactSource(w.Entities.Object, new CallerRecordAccessProbeDouble(),
             new IpWizardRunWriter(w.Entities.Object, new RecordOwnershipResolverDouble(), TimeProvider.System, NullLogger<IpWizardRunWriter>.Instance),
-            NullLogger<IpFactSource>.Instance);
+            IpReinstatementSamples.Reader(w.Entities.Object), NullLogger<IpFactSource>.Instance);
 
         var result = await source.ReadAsync(IpFactsScenario.Open, Now, FactCaller.ForBackgroundRun());
 
@@ -129,7 +129,7 @@ public class IpFactSourceRowMappingTests
             ("createdby", InMemoryEntityWorld.Ref("systemuser", person)));
         var source = new IpFactSource(w.Entities.Object, new CallerRecordAccessProbeDouble(),
             new IpWizardRunWriter(w.Entities.Object, new RecordOwnershipResolverDouble(), TimeProvider.System, NullLogger<IpWizardRunWriter>.Instance),
-            NullLogger<IpFactSource>.Instance);
+            IpReinstatementSamples.Reader(w.Entities.Object), NullLogger<IpFactSource>.Instance);
 
         var doc = (await source.ReadAsync(IpFactsScenario.Open, Now, FactCaller.ForBackgroundRun())).Document!.Value;
 
@@ -153,7 +153,7 @@ public class IpFactSourceRowMappingTests
             ("sprk_linkspending", true), ("sprk_regardingipfamily", InMemoryEntityWorld.Ref("sprk_ipfamily", IpFactsScenario.FamilyId)));
         var source = new IpFactSource(scenario.World.Entities.Object, new CallerRecordAccessProbeDouble(),
             new IpWizardRunWriter(scenario.World.Entities.Object, new RecordOwnershipResolverDouble(), TimeProvider.System, NullLogger<IpWizardRunWriter>.Instance),
-            NullLogger<IpFactSource>.Instance);
+            IpReinstatementSamples.Reader(scenario.World.Entities.Object), NullLogger<IpFactSource>.Instance);
 
         var doc = (await source.ReadAsync(IpFactsScenario.Open, Now, FactCaller.ForBackgroundRun())).Document!.Value;
 
