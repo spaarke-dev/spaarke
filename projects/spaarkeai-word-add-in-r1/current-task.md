@@ -7,9 +7,9 @@
 | Field | Value |
 |-------|-------|
 | **Task** | 170 (HTML email body text, #4448; owner 2026-12-24 "Yes, fix it"). 169 waits for an Acme update |
-| **Step** | 170: worktree `C:\wt170`, branch `task/wai-170-html-body-text`, base 2e832e1017, fix committed (not pushed). 5 new tests fail on the old code; 5,035 related tests pass with the fix. One Opus review running |
-| **Status** | in progress |
-| **Next Action** | 170: fix review findings, full run, publish size, PR, merge under the merge rule. 169: when the Release coordinator reports an Acme update containing #4462, #4488, #4515, #4569, time one save and one Change there (approved; made-up email through the API), then ask about option A |
+| **Step** | 170: worktree `C:\wt170`, branch `task/wai-170-html-body-text`, base 2e832e1017, commit d66fd6efb0 (not pushed). 5 new tests fail on the old code; 5,035 related tests pass with the fix. Opus review done: no blocker, three effects to settle |
+| **Status** | waiting for the owner: add the three safeguards to 170? (recommended yes) |
+| **Next Action** | 170: on the owner's yes, add the safeguards (details: `word-add-in-170-review.md` in the session group's shared notes, private), add a test for the in-app message path, re-check the fix diff, full run, publish size, PR, merge under the merge rule. 169: when the Release coordinator reports an Acme update containing #4462, #4488, #4515, #4569, time one save and one Change there (approved; made-up email through the API), then ask about option A |
 
 PR #4605 (shared UI library in the add-in build paths) is merged, 36e1782103. The dev add-ins are LIVE at master 95ed14b0dc since 2026-12-24 13:45Z (run 51597106896; Release coordinator: all 65 files match the build; rollback 6cca022eba). Not checked in Outlook or Word; the owner can check the Email tab after reopening the pane (.md attachment; remove a file during upload, then Send).
 
