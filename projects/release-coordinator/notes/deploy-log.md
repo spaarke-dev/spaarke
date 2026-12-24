@@ -18,7 +18,7 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Checks before:** PR checks 33 passed, 12 skipped, 0 failed; a fresh build in a clean worktree equals the committed bundles; dev served the previously committed bundles exactly; messaging agreed, for dev only.
 - **Import (scoped publish):** 15:47:46Z and 15:48:36Z. Both solutions at the new version, import jobs 100, no failure in the job data.
 - **Read-back:** live bundles identical to the build: `7b925673…` (15:48:25Z) and `8cab47b1…` (15:49:04Z).
-- **Browser (~19:05Z, a test message):** on the Message form the timeline loads its messages. The control's version number was not seen on screen (the live bundle is byte-identical). Not checked: switching threads mid-load (covered by #4385's automated tests), and CommunicationTimelineRegarding, which I found on no form.
+- **Browser (the quality-alert session's report, 2026-12-24):** PASS for CommunicationTimeline: v1.0.14 shown and messages load on the Message and Communication Thread forms, polling continues, and moving to another thread while the first response was held back showed only the second thread's messages. Limits: moving between records rebuilds the control, so #4385's in-place switch is covered by unit tests only; CommunicationTimelineRegarding 1.0.12 not checked, no main form uses it (custom pages not searched).
 - **Rollback target:** solutions 1.0.13 and 1.0.11, packed from the commit before `45996df8f8`. Live files saved in `C:\code_files\spaarke-restore-points\dev\pcf\20261224T152138Z-timeline`.
 
 ## 2026-12-24 — `sprk_procedurespage` at master `6b3637be4d`: LIVE
