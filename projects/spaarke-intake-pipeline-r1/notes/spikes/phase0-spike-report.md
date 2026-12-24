@@ -164,3 +164,12 @@ The BFF was **not** deployed by this task (owned by the main session's gated coo
 6. **Replica start ≈ 47–50 s** per execution on Consumption is the main latency; a run (segment + redline) is about 2.2–2.5 minutes end to end. Acceptable for r1 (asynchronous, attorney-reviewed); if task 014 or the UX needs faster, options are a single execution doing both operations, a shorter polling interval, or a dedicated workload profile.
 7. Pre-existing dev catalog drift (section 8) belongs to its owners; not filed by this task.
 8. `#3210` (customer-provisioning-orchestration-r1): the three-step flow worked as designed; differences are listed in section 1.
+
+## 11. Closed 2026-12-24 (read-only check of section 10 on dev)
+
+- Item 1: Binding row `agreement-edit-plan` is active (created 2026-12-02); `/healthz/catalog` answers Healthy.
+- Item 2: `ServiceBus__IntakeEngineCompletionQueueName` is `intake-engine-completions`.
+- Item 3: the BFF carries this content; dev builds since then were deployed and read back by the release coordinator, now build 100. That replaces the task's own `/bff-deploy` run.
+- Item 4: the spike image was replaced by CI image 2026.12.10-68 (sha256:81b77e8e...), B1 in `notes/021-front-door-door.md`.
+- Item 5: ebilling-r1 recorded the shared lifecycle policy in its CLAUDE.md on 2026-11-27.
+- Items 6-8 need no action here. RQST-0030 ran segment and redline on this image on 2026-12-24.

@@ -103,3 +103,5 @@ Console, owner's account, submitted by the intake session under root CLAUDE.md Â
 - RQST-0029 (`Synthetic-NDA-Larkmere-Pellbrook.docx`, submitted 16:02:26Z): segment and analysis passed, redline failed with `engine_failed` on every delivery and was dead-lettered. Cause: the hand-built file has no `word/_rels/document.xml.rels`, which `ooxml_redline.py` assumes. Reproduced locally; filed as #4617 (low; Word files not affected; also in the engine on master). The dispatch timeout should hold the run about 30 minutes after 16:06:26Z.
 - The owner's `nda-01-bluefin-harbor-mutual3.docx` passes the same engine steps locally with a one-edit plan.
 - Not covered: Front Door, status emails, the approval and return steps, the requester's view. Those are the owner's Tony Howe checks.
+- RQST-0029 was held at 16:36:27Z with `intake.engine_timeout`, 30 minutes after dispatch, as designed. It stays held.
+- Owner decisions on the Console, read afterwards: RQST-0030 rejected 16:39Z (DR-1423; run Cancelled, request back to In review, Work Item Resolved) and RQST-0028 triage completed 16:38Z (DR-1422; request In review, Work Item Resolved). One Decision Record each.
