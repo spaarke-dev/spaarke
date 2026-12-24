@@ -134,9 +134,27 @@ internal static class MissDecision
 
     /// <summary>
     /// Task 405h (uac-r2, 2026-12-24): the row says it is an engine Task, is open work and is overdue by its own stored due date and zone, and it is not
-    /// verified. It is not marked and nothing else is done with it; a person is shown it once (<see cref="MissSweepService"/>).
+    /// verified. It is not marked; a person is shown it once, and the people assigned to it are told (<see cref="MissSweepService"/>).
     /// </summary>
     internal const string TaskUnprovenCode = "miss.task_unproven";
+
+    /// <summary>
+    /// Task 405ac: the review item's code while none of the people assigned to that Task can be told: nobody is assigned, or no assignee is a person who can
+    /// read the Task. Never the code of a read that failed.
+    /// </summary>
+    internal const string TaskUnprovenNobodyToldCode = "miss.task_unproven.nobody_told";
+
+    /// <summary>
+    /// What a person is told for <see cref="TaskUnprovenCode"/>. Review items hold codes only and nothing shows their words yet, so the words are kept
+    /// beside the code (as <see cref="SourceDeletedAction.SourceLinkEmptyDetail"/>).
+    /// </summary>
+    internal const string TaskUnprovenDetail =
+        "This Task appears to be overdue, but its record could not be verified, so it was not marked Date passed. Open the Task and check it. " +
+        "This item stays when the Task is verified later; the Task is then handled as any other.";
+
+    /// <summary>What a person is told for <see cref="TaskUnprovenNobodyToldCode"/>.</summary>
+    internal const string TaskUnprovenNobodyToldDetail =
+        "Nobody assigned to this Task could be told about it: it has no assignee, or no assignee who can be notified and can open it. Assign a person who can. " + TaskUnprovenDetail;
 
     /// <summary>The decision for <paramref name="row"/> at <paramref name="now"/>, trusting the zone only through <see cref="EngineEventColumns.ReadOfficeTimeZone"/>.</summary>
     internal static MissVerdict Decide(Entity row, Guid app, Instant now)

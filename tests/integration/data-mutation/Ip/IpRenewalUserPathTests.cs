@@ -51,7 +51,7 @@ public sealed class IpRenewalUserPathTests
                      "sprk_rightid", "sprk_designitemid", "sprk_decidedbyid", "sprk_regardingipfamily", "sprk_createdbyperson",
                      "sprk_decision", "sprk_decisionreason", "sprk_outcome", "sprk_pipeline", "sprk_paidon", "sprk_invoiceid",
                      "sprk_periodnumber", "sprk_periodscovered", "sprk_basisdate", "sprk_duedate", "sprk_instructiondeadline",
-                     "sprk_engineruleref", "sprk_manuallypinned", "sprk_name", "sprk_nextrenewaldate", "ownerid", "statecode",
+                     "sprk_engineruleref", "sprk_basiskind", "sprk_originalduedate", "sprk_engineruleversion", "sprk_manuallypinned", "sprk_name", "sprk_nextrenewaldate", "ownerid", "statecode",
                      // Look-alikes of allowed columns: the allow-list is an exact match, never a prefix (uac-r2 pass 2, mutant A2).
                      "sprk_officialfee_base", "sprk_payerkindx",
                  }.Concat(IpLanding.Columns))
@@ -141,6 +141,13 @@ public sealed class IpRenewalUserPathTests
     [InlineData("sprk_paidon")]
     [InlineData("sprk_duedate")]
     [InlineData("sprk_periodscovered")]
+    // W3's other engine values: only the allow-list answers for them.
+    [InlineData("sprk_basisdate")]
+    [InlineData("sprk_basiskind")]
+    [InlineData("sprk_instructiondeadline")]
+    [InlineData("sprk_originalduedate")]
+    [InlineData("sprk_engineruleref")]
+    [InlineData("sprk_engineruleversion")]
     public async Task TheUpdateRecordNode_IsRefused(string column)
     {
         foreach (var value in new[] { "x", "" })

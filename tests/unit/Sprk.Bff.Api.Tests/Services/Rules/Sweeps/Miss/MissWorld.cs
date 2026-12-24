@@ -187,12 +187,19 @@ internal sealed class MissWorld
     /// <summary>The fallback's role reads (table and id), in order.</summary>
     public List<(string Table, Guid Id)> RoleReads { get; } = [];
 
+    /// <summary>Task 405ac: runs before a stored event row is read by its id (a change since the sweep's page was read, or a fault).</summary>
+    public Action<Guid>? OnRowRead { get; set; }
+
+    /// <summary>Task 405ac: runs once, inside the next access check (another sweep at the same moment, past its look-up).</summary>
+    public Func<Task>? BeforeAccess { get; set; }
+
     private Task<Entity> RoleRead(string table, Guid id, string[] columns)
     {
         // Task 411c-3: the K-1 check's trusted-right read of a person's source Action (ActionPlanEvaluator reads its type code, base date and
         // link by id) is not a role read: answered from the store, not recorded, never failed by FailRoleRead.
         if (table == EngineEventColumns.Table && columns.Contains("sprk_eventtypecode"))
         {
+            OnRowRead?.Invoke(id);
             return Rows.TryGetValue(id, out var stored)
                 ? System.Threading.Tasks.Task.FromResult(Project(Clone(stored), new ColumnSet(columns)))
                 : System.Threading.Tasks.Task.FromException<Entity>(new InvalidOperationException("Does Not Exist"));
@@ -255,11 +262,17 @@ internal sealed class MissWorld
     private sealed class RecordingAccess(MissWorld world)
         : NotificationRecipientAccess(null!, null!, null!, null!, null!, null!, null!, NullLogger<NotificationRecipientAccess>.Instance)
     {
-        public override Task<NotificationRecipientDecision> CheckAsync(Guid recipientId, string? recordTable, Guid recordId, CancellationToken ct)
+        public override async Task<NotificationRecipientDecision> CheckAsync(Guid recipientId, string? recordTable, Guid recordId, CancellationToken ct)
         {
             world.Journal.Add("access");
             world.AccessAsked.Add((recipientId, recordTable!, recordId));
-            return System.Threading.Tasks.Task.FromResult(world.AccessOf.GetValueOrDefault(recipientId, NotificationRecipientDecision.Allowed));
+            if (world.BeforeAccess is { } before)
+            {
+                world.BeforeAccess = null;
+                await before();
+            }
+
+            return world.AccessOf.GetValueOrDefault(recipientId, NotificationRecipientDecision.Allowed);
         }
     }
 

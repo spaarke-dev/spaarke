@@ -25,6 +25,19 @@ public sealed record RulesNoticeEnvelope
     /// </summary>
     public const string TaskMissedOutcomeKind = "task-missed";
 
+    /// <summary>
+    /// The outcome kind of the notice that an overdue Task could not be verified (task 405ac; uac-r2, 2026-12-24). The notice names only that Task
+    /// (<c>sprk_event</c>); <see cref="RuleKey"/> is empty, because a rule the Task states is not proven.
+    /// </summary>
+    public const string TaskUnverifiedOutcomeKind = "task-unverified";
+
+    /// <summary>
+    /// What a person reads for <see cref="TaskUnverifiedOutcomeKind"/>, word for word. Never part of an envelope, which holds ids and codes only: a surface
+    /// that shows the notice shows these words. They name no date, right, rule or reason.
+    /// </summary>
+    public const string TaskUnverifiedText =
+        "This Task appears to be overdue, but its record could not be verified. Please check it with your docketing team.";
+
     /// <summary>Discriminator. MUST be <see cref="NotificationKind.RulesNotice"/> (enforced by <see cref="Validate"/>).</summary>
     [JsonPropertyName("kind")]
     public required NotificationKind Kind { get; init; }
@@ -37,11 +50,11 @@ public sealed record RulesNoticeEnvelope
     [JsonPropertyName("regardingRecordType")]
     public required string RegardingRecordType { get; init; }
 
-    /// <summary>The rule key of the rule that planned the notice (a content code, never rule text).</summary>
+    /// <summary>The rule key of the rule that planned the notice (a content code, never rule text). Empty for <see cref="TaskUnverifiedOutcomeKind"/>.</summary>
     [JsonPropertyName("ruleKey")]
     public required string RuleKey { get; init; }
 
-    /// <summary>The outcome kind (<see cref="NotifyOutcomeKind"/> or <see cref="TaskMissedOutcomeKind"/>).</summary>
+    /// <summary>The outcome kind (<see cref="NotifyOutcomeKind"/>, <see cref="TaskMissedOutcomeKind"/> or <see cref="TaskUnverifiedOutcomeKind"/>).</summary>
     [JsonPropertyName("outcomeKind")]
     public required string OutcomeKind { get; init; }
 
