@@ -231,7 +231,7 @@ public sealed class ExternalTeamFamilyWalkTests
 
     /// <summary>
     /// #1821: a walk that stops at its cap logs only the queries that FAULTED. The ones asked at the same time that answered are not
-    /// reported, or every capped walk would warn about faults that did not happen.
+    /// reported, or a capped walk of the filing route would warn about faults that did not happen.
     /// </summary>
     [Fact]
     public async Task DescendantsAsync_WhenTheCapEndsTheWalk_AndEveryQueryAnswered_LogsNoFault()
