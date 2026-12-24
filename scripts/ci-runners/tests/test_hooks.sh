@@ -67,7 +67,7 @@ done
 
 # What an Azure VM has and the container image lacks.
 export DEBIAN_FRONTEND=noninteractive
-apt-get -q update >/dev/null && apt-get -q -y install --no-install-recommends sudo openssh-server systemd >/dev/null 2>&1 ||
+apt-get -q update >/dev/null && apt-get -q -y install --no-install-recommends sudo openssh-server systemd python3-yaml >/dev/null 2>&1 ||
     { echo "FAIL - packages for the test could not be installed"; exit 1; }
 
 # --- The bootstrap under test ----------------------------------------------------------------------------------------
@@ -133,6 +133,26 @@ check "second bootstrap run reports no change" has "$out" "spaarke-ci bootstrap:
 check "second bootstrap run lists no change" lacks "$out" "changed:"
 modified=$(find /etc /opt /home /mnt /usr/local -newer /tmp/after-first-run 2>/dev/null)
 check "second bootstrap run modifies no file (${modified:0:300})" test -z "$modified"
+
+# --- benchmark.sh: the plan, and what it refuses -----------------------------------------------------------------------
+sha=0123456789abcdef0123456789abcdef01234567
+out=$(bash "$SRC/benchmark.sh" "$sha" --dry-run 2>&1)
+rc=$?
+check "benchmark --dry-run succeeds" test "$rc" -eq 0
+check "and shows the filters of the workflow file" has "$out" "filter FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Office."
+check "and the estimated duration" has "$out" "Estimated duration: "
+refute "and leaves nothing behind" test -e /var/lib/spaarke-ci/benchmark -o -e /mnt/ci-benchmark
+refused() { out=$(bash "$SRC/benchmark.sh" "$sha" 2>&1) && return 1; has "$out" "$1"; }
+check "benchmark refuses more parallel runs than the VM has heavy slots" refused "need 8 heavy slots; this VM has 2"
+"${S2[@]}" sleep 300 &
+other=$!
+sleep 1
+check "benchmark refuses while a slot is busy" refused "slot ci-heavy-2 is busy"
+kill "$other"
+wait "$other" 2>/dev/null
+touch "$RUNNERS/ci-light-1/.runner"
+check "benchmark refuses when a runner is registered" refused "a runner is registered on this VM"
+rm "$RUNNERS/ci-light-1/.runner"
 
 # --- Toolchain and slots ---------------------------------------------------------------------------------------------
 if ((full)); then
