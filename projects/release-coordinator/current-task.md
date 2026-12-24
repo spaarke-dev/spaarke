@@ -8,11 +8,11 @@
 | Field | Value |
 |---|---|
 | **Active** | Nothing is deploying. Dev: BFF build 100 `437893234b`, Console `3442e94243`, `sprk_procedurespage` `6b3637be4d`, add-ins `95ed14b0dc` |
-| **Next action** | (1) The owner's answer in THIS session on the new duty "keep project sessions moving" (PR #4609, open; claimed by the parent session, asked here ~14:45Z). Until a yes here: message no session to continue it, set up no recurring check. (2) Wait for the owner's look at the add-ins' Email tab, mcp-r3's live checks, and the owner's NDA test. **No dev BFF restart before intake reports that test, except a rollback.** When it passes: the engine image swap (approved, steps below), then the next BFF build |
+| **Next action** | (1) Keep project sessions moving: approved by the owner in this session, 2026-12-24 ~14:39Z (rule: PR #4609, `docs/procedures/release-coordination.md`). The check runs every two hours at :17 plus an offset, from a schedule that lives only in this session (CronList; ends after 30 days; set it again after a restart). (2) Wait for the owner's look at the add-ins' Email tab, mcp-r3's live checks, and the owner's NDA test. **No dev BFF restart before intake reports that test, except a rollback.** When it passes: the engine image swap (approved, steps below), then the next BFF build |
 | **Console** | Only the coordinator publishes it, once the server it needs is live: `gh workflow run deploy-spaarke-ai.yml -f environment=dev`. A merge only builds (checked on #4581's merge run 51592604394: both deploy jobs skipped, live Console unchanged) |
 | **Ribbons (#4570)** | NOT live in the app (feed still old at 13:08Z). The owner answered "later" (2026-12-24) on Regenerate ribbon metadata: do not ask again unprompted. When they say it is done: `scripts/Test-RibbonAppFeed.ps1 -Entity sprk_procedureversion -Rules @{ 'sprk.sprk_procedureversion.FormExisting.DisplayRule'=$true; 'sprk.sprk_procedure.FormExisting.DisplayRule'=$true }`, then ebilling checks in a browser without saved data |
 | **Cleanup** | None. Only build 99's rollback copy is left in `deploy/rollback` |
-| **Background jobs** | None that matter |
+| **Background jobs** | The two-hourly session check (this session's schedule) |
 | **Uncommitted** | None |
 
 Panel rollback: see the deploy log.
@@ -66,6 +66,7 @@ Keep one row per surface; add the order it needs (usually BFF first; when a serv
 |---|---|---|
 | Console | `3442e94243` | Nothing |
 | Office add-ins | `95ed14b0dc` (2026-12-24 13:45Z) | Nothing |
+| BFF | `437893234b` | #4607 `1a08045aec` (two access columns never copied between records); uac-r2 and field-mapping agreed to it, notices for the build still to be asked |
 | BFF | `437893234b` | #4592 `1e5e79a593` (rules-engine): order does not matter; the field lock is live on dev (read 13:20Z), run by uac-r2 on the owner's go. rules-engine OK, no rules switch changes. No BFF restart before the owner's NDA test |
 | `sprk_agentprofile`, `sprk_rulereviewpage` | Before #4598 | #4598 `e9ee1c1f5c`: a refactor with no behaviour change. Goes out with the next deploy of either page |
 
