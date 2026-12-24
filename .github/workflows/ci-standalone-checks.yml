@@ -553,7 +553,7 @@ jobs:
           if ($r.FailedCount -gt 0 -or $r.FailedContainersCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
 
       # The mutation-nightly verdict (scripts/ci/summarize-mutation-report.py): only mutants on changed lines count,
-      # an unreadable diff fails closed (#1821). Temp git repos, no network. Also the fix-status column of the
+      # an unreadable diff fails closed (#1821), and scripts/ci/mutation-scope.py: split, cap and carry-over. Temp git repos, no network. Also the fix-status column of the
       # pinned dashboard (scripts/ci/render-issues-dashboard.py, #1820): pure functions, no network. And the
       # runner-minutes report (scripts/ci/runner-minutes.py, tests/test_runner_minutes.py): `gh` is faked.
       - name: scripts/ci controls (unittest)

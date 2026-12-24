@@ -12,6 +12,7 @@
  */
 
 import { isApiError, isAuthFailure, problemOf, type AuthenticatedFetchFn } from '@spaarke/auth';
+import { createJsonCaller } from '../../../_ebilling-shared/jsonCaller';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Wire types
@@ -216,20 +217,7 @@ export function createProfileApi(fetchFn: AuthenticatedFetchFn, bffBaseUrl: stri
   const base = `${bffBaseUrl.replace(/\/+$/, '')}${ROUTE}`;
   const enc = encodeURIComponent;
 
-  async function call<T>(url: string, init?: RequestInit): Promise<ApiResult<T>> {
-    try {
-      const res = await fetchFn(url, init);
-      return { ok: true, value: (await res.json()) as T };
-    } catch (err) {
-      return { ok: false, failure: toFailure(err) };
-    }
-  }
-
-  const json = (method: string, body: unknown): RequestInit => ({
-    method,
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
+  const { call, json } = createJsonCaller(fetchFn, toFailure);
 
   const layerUrl = (kind: EditableKind, matterId: string | undefined, suffix = ''): string =>
     kind === 'matter' && matterId ? `${base}/matter/${enc(matterId)}${suffix}` : `${base}/person${suffix}`;
