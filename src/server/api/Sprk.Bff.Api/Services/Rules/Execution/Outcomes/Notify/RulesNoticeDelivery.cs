@@ -10,8 +10,8 @@ namespace Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Notify;
 /// <param name="RowId">The deterministic outbox row id (<see cref="NotifyHandler.OutboxRowIdFor"/>).</param>
 /// <param name="Recipient">The recipient's systemuser (already resolved to one enabled person by the caller).</param>
 /// <param name="Record">The record the notice names and links to; the access check is asked on it.</param>
-/// <param name="RuleKey">The rule's key (ids and codes only).</param>
-/// <param name="OutcomeKind">The envelope's outcome kind (<see cref="RulesNoticeEnvelope.NotifyOutcomeKind"/> or <see cref="RulesNoticeEnvelope.TaskMissedOutcomeKind"/>).</param>
+/// <param name="RuleKey">The rule's key (ids and codes only); empty for a notice that names no rule (<see cref="RulesNoticeEnvelope.TaskUnverifiedOutcomeKind"/>).</param>
+/// <param name="OutcomeKind">The envelope's outcome kind (<see cref="RulesNoticeEnvelope.NotifyOutcomeKind"/>, <see cref="RulesNoticeEnvelope.TaskMissedOutcomeKind"/> or <see cref="RulesNoticeEnvelope.TaskUnverifiedOutcomeKind"/>).</param>
 /// <param name="RunId">The run the log lines name.</param>
 /// <param name="FinalDelivery">True on the last attempt: a fault is then a counted drop, not a retry.</param>
 /// <param name="ExternalFaultIsTransient">

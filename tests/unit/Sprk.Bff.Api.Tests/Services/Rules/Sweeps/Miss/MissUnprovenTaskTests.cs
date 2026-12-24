@@ -7,6 +7,7 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Notify;
 using Sprk.Bff.Api.Services.Rules.Sweeps.Miss;
 using Sprk.Bff.Api.Tests.Services.Rules.Admin;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
@@ -16,8 +17,8 @@ namespace Sprk.Bff.Api.Tests.Services.Rules.Sweeps.Miss;
 
 /// <summary>
 /// spaarke-rules-engine-r1 task 405h (uac-r2, 2026-12-24): an open engine Task that is overdue by its own stored due date and zone and is not verified. The
-/// sweep does nothing with it, and a person is shown it once: one run row with one review item, whatever happens to the Task and however often the sweep
-/// runs. Must-fire and must-not-fire.
+/// sweep does not mark it, and a person is shown it once: one run row with one review item, whatever happens to the Task and however often the sweep
+/// runs. Must-fire and must-not-fire. The notice to its assignees is in <see cref="MissUnverifiedNoticeTests"/>.
 /// </summary>
 public sealed class MissUnprovenTaskTests
 {
@@ -50,7 +51,7 @@ public sealed class MissUnprovenTaskTests
 
     private int RunWrites => _world.Runs.Calls.Count(c => !c.StartsWith("retrieve", StringComparison.Ordinal));
 
-    [Fact(DisplayName = "405h must-fire: the Task is not marked and nothing is sent or recorded for it; one review item with its own code, and a warning with ids and codes only")]
+    [Fact(DisplayName = "405h must-fire: the Task is not marked, no miss notice is sent and no Action recorded for it; one review item with its own code, and a warning with ids and codes only")]
     public async Task AnOverdueTaskThatIsNotVerified_IsShownOnce()
     {
         var task = Unproven(Yesterday);
@@ -60,8 +61,7 @@ public sealed class MissUnprovenTaskTests
         run.Should().BeEquivalentTo(new { Ran = true, Read = 1, Marked = 0, Failed = 0 }, o => o.ExcludingMissingMembers());
         run.Counts.Should().Equal(new Dictionary<string, int> { ["miss.task_unproven"] = 1 });
         _world.Writes.Should().BeEmpty();
-        _world.Outbox.Should().BeEmpty();
-        _world.AccessAsked.Should().BeEmpty();
+        _world.Outbox.Select(o => o.Id).Should().NotContain(NotifyHandler.OutboxRowIdFor(MissNotifier.IntentKeyOf(task.Id, Yesterday), MissWorld.UserA));
         _world.MissedActions.Should().BeEmpty();
         _world.Submitted.Should().BeEmpty();
 
@@ -178,6 +178,7 @@ public sealed class MissUnprovenTaskTests
             "closed" => _world.AddTask(Yesterday, status: EventStatusCode.Closed),
             _ => _world.AddTask(Yesterday),
         };
+        _world.Assign(task, MissWorld.ContactA);
         task[EngineEventColumns.RuleVersion] = "9";
         switch (@case)
         {
@@ -203,6 +204,7 @@ public sealed class MissUnprovenTaskTests
         (await SweepAsync()).Marked.Should().Be(0);
         _world.Runs.Calls.Should().BeEmpty();
         _world.Writes.Should().BeEmpty();
+        _world.Journal.Should().BeEmpty("nobody is told either (task 405ac)");
     }
 
     [Fact(DisplayName = "405h must-fire: an item that could not be created is counted and holds no other Task back; the next sweep writes it")]
@@ -279,7 +281,7 @@ public sealed class MissUnprovenTaskTests
         var run = await SweepAsync();
 
         run.Marked.Should().Be(1);
-        _world.Outbox.Should().ContainSingle();
+        _world.Outbox.Select(o => o.Id).Should().Contain(NotifyHandler.OutboxRowIdFor(MissNotifier.IntentKeyOf(task.Id, Yesterday), MissWorld.UserA));
         _world.Status(task.Id).Should().Be(EventStatusCode.Closed);
         TheItem().Diagnostics.Should().ContainSingle();
     }

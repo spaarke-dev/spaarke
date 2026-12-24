@@ -194,7 +194,7 @@ public sealed class MissFallbackTests
         _world.Outbox.Should().BeEmpty();
     }
 
-    [Fact(DisplayName = "405h (must fire): a Task whose source Action was deleted (Dataverse empties the link) is not verified: no notice, no fallback, no mark; a person is shown it once")]
+    [Fact(DisplayName = "405h (must fire): a Task whose source Action was deleted (Dataverse empties the link) is not verified: no miss notice, no fallback, no mark; a person is shown it once, and its assignee is told that it could not be verified")]
     public async Task ATaskWhoseSourceActionWasDeleted_IsShownToAPerson()
     {
         var task = _world.AddTask(Due);
@@ -206,7 +206,7 @@ public sealed class MissFallbackTests
         run.Counts.Should().Equal(new Dictionary<string, int> { [MissDecision.TaskUnprovenCode] = 1 });
         _world.Runs.Runs.Should().ContainSingle();
         _world.RoleReads.Should().BeEmpty();
-        _world.Outbox.Should().BeEmpty();
+        _world.Outbox.Select(o => o.Id).Should().Equal(NotifyHandler.OutboxRowIdFor(MissNotifier.UnverifiedKeyOf(task.Id), MissWorld.UserA));
         _world.MissedActions.Should().BeEmpty();
         _world.Status(task.Id).Should().Be(EventStatusCode.Open);
     }
