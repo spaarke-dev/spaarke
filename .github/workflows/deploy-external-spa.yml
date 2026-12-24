@@ -1,4 +1,6 @@
 name: Deploy External SPA (Static Web App)
+# scripts/deploy/Open-ProdDeployWindow.ps1 reads this title to tell a production run from a dev run.
+run-name: Deploy external SPA to ${{ inputs.environment }}
 
 # Phase 0 scaffold - task 003 (spaarke-SPA-external-access-platform-r1); environment split - task 043
 # (spaarke-SPA-external-access-platform-r3, FR-20, design actions A1/A4).

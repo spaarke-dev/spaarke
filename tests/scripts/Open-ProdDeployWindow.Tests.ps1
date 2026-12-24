@@ -497,6 +497,38 @@ Describe 'Open-ProdDeployWindow' {
         }
     }
 
+    Context 'deploy-external-spa.yml deploys to dev and to production from the same commit' {
+        BeforeAll { $script:Spa = @{ RunId = 0; Workflow = 'deploy-external-spa.yml'; Commit = $script:Sha; MaxMinutes = 10 } }
+        It 'with -Commit: does not take a dev deployment for the production run' {
+            $script:RunAppearsAt = $T0.AddMinutes(6)
+            $script:RunCompletesAt = $T0.AddMinutes(7)
+            $script:Title = 'Deploy external SPA to dev'
+            Invoke-ProdDeployWindow -Options (New-Options $Spa) | Should -Be 2
+            $RemovedAt | Should -Be $T0.AddMinutes(15)
+            (Get-Content -LiteralPath $Log)[-1] | Should -Match 'run none seen; .*result: timeout'
+        }
+        It 'with -Commit: holds the window for the production run' {
+            $script:RunAppearsAt = $T0.AddMinutes(6)
+            $script:Title = 'Deploy external SPA to prod'
+            Invoke-ProdDeployWindow -Options (New-Options $Spa) | Should -Be 0
+            $RemovedAt | Should -BeGreaterOrEqual $RunCompletesAt
+        }
+        It 'with -RunId: refuses a dev deployment and accepts a production one' {
+            $script:RunPath = '.github/workflows/deploy-external-spa.yml'
+            $script:Title = 'Deploy external SPA to dev'
+            Invoke-ProdDeployWindow -Options (New-Options) | Should -Be 1
+            $GrantedAt | Should -BeNullOrEmpty
+            ($Screen -join "`n") | Should -Match 'is not a deployment to production'
+            $script:Title = 'Deploy external SPA to prod'
+            Invoke-ProdDeployWindow -Options (New-Options) | Should -Be 0
+        }
+        It 'has the run title the window script reads' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '../../.github/workflows/deploy-external-spa.yml'))) {
+            $yaml = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../.github/workflows/deploy-external-spa.yml') -Raw
+            $line = [regex]::Match($yaml, '(?m)^run-name: (.*?)\r?$').Groups[1].Value
+            $line.Replace('${{ inputs.environment }}', 'prod') | Should -BeExactly $ProductionTitles['deploy-external-spa.yml']
+        }
+    }
+
     # Needs the workflow file: skipped where the checkout leaves .github out.
     Context 'The build check in deploy-promote.yml' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '../../.github/workflows/deploy-promote.yml'))) {
         BeforeAll {
