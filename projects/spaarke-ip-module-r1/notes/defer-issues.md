@@ -741,7 +741,7 @@ Read only, on DEV, in uac-r2's session, on the owner's go (uac-r2, 2026-12-22). 
 
 ## DEF-47: record a period as Not payable or Cancelled (https://github.com/spaarke-dev/spaarke/issues/4475)
 
-Asked by rules-engine-r1, 2026-12-22. Both outcomes exist on `sprk_iprenewal` and close the period, but no route sets them. **Paid by another channel, set by a person, belongs here too (2026-12-23):** engine 405b part 2 only covers a period W3 creates that way (the service-start rule). A person's entry raises `COMPLETED` (contract §2.4). Required before a customer relies on renewals; not for DEV. A short shape goes to uac-r2 first, after DEF-46's or together with it.
+Asked by rules-engine-r1, 2026-12-22. Both outcomes exist on `sprk_iprenewal` and close the period, but no route sets them. **Paid by another channel, set by a person, belongs here too (2026-12-23):** engine 405b part 2 only covers a period W3 creates that way (the service-start rule). A person's entry raises `COMPLETED` (contract §2.4). Required before a customer relies on renewals; not for DEV. The shape went to uac-r2 and rules-engine-r1 on 2026-12-24, together with DEF-46's. **Required (2026-12-24):** after a period closed as Not payable the next period starts; this needs an agreed change of the fact contract on both sides before the route is available.
 
 ## DEF-48: consistent answers when a change could not be confirmed (https://github.com/spaarke-dev/spaarke/issues/4491)
 
