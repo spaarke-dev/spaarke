@@ -229,7 +229,7 @@ public sealed class RateCardImportRosterRenewalAndPublishChunkingTests
     // ═══ K1: a timeout is not a client cancel ═══════════════════════════════════════════════════════════════════
 
     [Fact]
-    public async Task Import_AnOperationCanceledException_ThatIsNotTheCallersCancellation_CleansUpAndAnswersImportFailed()
+    public async Task Import_AnOperationCanceledException_ThatIsNotTheCallersCancellation_CleansUpAndAnswersImportUnknown()
     {
         var h = new RateCardImportServiceTests.Harness();
         h.FailCreateWhen = e => e.LogicalName == "sprk_ratecard";
@@ -239,7 +239,7 @@ public sealed class RateCardImportRosterRenewalAndPublishChunkingTests
 
         outcome.Kind.Should().Be(RateCardOutcomeKind.Refused);
         outcome.StatusCode.Should().Be(500);
-        outcome.ErrorCode.Should().Be(RateCardImportService.CodeImportFailed);
+        outcome.ErrorCode.Should().Be(RateCardImportService.CodeImportUnknown, "#4533: the card's create got no answer, so the card may be saved");
         h.Rows["sprk_timekeeper"].Should().BeEmpty("what the import created is removed");
         h.Files.Dataverse.Writes.Should().Be(0, "task 116: the workbook is written last, so none was stored");
     }
