@@ -158,6 +158,27 @@ public sealed class ClosureSealTests
             _rig.Status(ClosureTestRig.SiblingB).Should().Be(EventStatusCode.Open);
     }
 
+    [Theory(DisplayName = "405h: several rows left for different reasons are all counted, and the one code is the first reason that applies: not verified, then no longer in the block")]
+    [InlineData(true, 0, "rules.exec.seal_refused")]
+    [InlineData(false, 1, "rules.closure.sibling_not_found")]
+    public async Task AGroupClose_WithSeveralReasons_GivesTheFirst(bool unverified, int closed, string code)
+    {
+        _rig.Rows.Remove(ClosureTestRig.ClosedSiblingC, out _).Should().BeTrue("a member the plan names is deleted");
+        if (unverified)
+        {
+            _rig.Rows[ClosureTestRig.SiblingB].Attributes.Remove(EngineEventColumns.EngineSeal);
+        }
+        else
+        {
+            var joined = Guid.Parse("40900000-0000-4000-8000-0000000000f5");
+            _rig.Rows[joined] = ClosureTestRig.TaskRow(joined, "ext1", intentKey: ClosureTestRig.IntentKeyOf("ext1", ruleKey: "US-TM-OTHER"));
+        }
+
+        var result = await CloseAsync();
+
+        (result.Value!.SiblingsClosed, result.Value.SiblingsNotClosed, result.Value.SiblingsNotClosedCode).Should().Be((closed, 2, code));
+    }
+
     [Fact(DisplayName = "405h must-not-fire: the same group untouched closes whole, reports nothing, and both rows still match their seals")]
     public async Task AnUntouchedGroup_ClosesWhole()
     {
