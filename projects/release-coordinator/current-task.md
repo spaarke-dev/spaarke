@@ -1,19 +1,19 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-24 ~00:50Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-24 ~01:10Z. State, not history: rewrite at every checkpoint.
 > Deployed work: `notes/deploy-log.md`. How-to, and uac-r2's handover: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |---|---|
-| **Active** | PCF CommunicationConversationPanel 1.18.19 (#4574, `31c3b40c7d`, asked by field-mapping-r1, messaging-r4 agrees). Background build in `C:\wtpcf-31c3b40c`; not imported |
-| **Next action** | 1. When the build ends: the fresh bundle must equal the committed one apart from CR and hold "Couldn't load more threads.". Copy `bundle.js`, `ControlManifest.xml`, `styles.css` from `out/controls/*/` to `Solution/Controls/*/`; `cd Solution; pwsh -File pack.ps1`; `scripts/Import-SolutionScoped.ps1 -EnvironmentUrl https://spaarkedev1.crm.dynamics.com -ZipPath <zip> -SolutionUniqueName CommunicationConversationPanelSolution`. Verify solution 1.18.19, job 100%, live bundle sha256 = build (ignore the `customcontrols` row). Log, then tell field-mapping (`local_ea19e2cc-fbe1-4041-ac63-449ed8cccf6b`) and messaging (`local_200a8a1d-f1a7-42d0-8e6b-76cf53c42dca`) |
+| **Active** | Nothing is deploying. Waiting for #4397 to merge (see its section) |
+| **Next action** | 1. When contracts-r2 sends the merge SHA of #4397: release the holds, then "Then: the BFF deploy" below |
 | **Then** | 2. From ~05:20Z on 2026-12-24 (session cron b9b080a0, lost if the session ends): `scripts/ebilling/Deploy-EbillingProcedureRibbon.ps1 -Table <sprk_procedureversion, sprk_procedure> -Verify`, 8 times each, read-only. All pass: log it, tell ebilling (`local_30cf05b5-ae55-4588-9fbb-b39b1093d5f6`). Otherwise wait; never re-import |
-| **Cleanup** | Remove `C:\wtrr-7252a4c7` now and `C:\wtpcf-31c3b40c` after the import, with `Remove-WorktreeSafe.ps1` |
+| **Cleanup** | Remove `C:\wtpcf-31c3b40c` with `Remove-WorktreeSafe.ps1` if it is still there |
 | **Uncommitted** | None |
 
-Panel rollback: solution 1.18.18 (source `b6e96807ac`); live bytes `cc_Spaarke.Controls.CommunicationConversationPanel__bundle.js-20261223T221109Z` in the restore folder.
+Panel rollback: see the deploy log.
 
 **Browser checks still to come:** ebilling for #4573 and #4570; field-mapping for #4565 (needs the owner's sign-in to dev in that session, and the owner's go for the rename step).
 
@@ -35,7 +35,7 @@ Panel rollback: solution 1.18.18 (source `b6e96807ac`); live bytes `cc_Spaarke.C
 | `sprk_communicationconversationpage.html` | `668569bc6b` (2026-12-24 00:17Z) | Restore points |
 | `sprk_recorddecisions` | `28fa3ef6a6` (19:45Z) | Restore points |
 | Other web resources | No single commit; full read-back of 301 on 2026-12-23 ~19:00Z | Restore points, `drift-20261223T1900Z` |
-| PCF | 24 controls, own versions; newest CommunicationMessageActions 1.0.14 and CommunicationConversationPanel 1.18.18 (`b6e96807ac`) | Previous solution version |
+| PCF | 24 controls, own versions; newest CommunicationConversationPanel 1.18.19 (`31c3b40c7d`) and CommunicationMessageActions 1.0.14 (`b6e96807ac`) | Previous solution version |
 
 ## Waiting for the first master BFF build
 
@@ -65,7 +65,7 @@ Not BFF: #4521 (Dataverse solution, rules engine), #4519 (provisioning control p
 - **#4525:** its reminder table must exist on dev before the feature is used (schema change: owner's go).
 - **IP branch:** needs rules tasks 408b-1 and 405n part 1 together, IP's live steps on dev, a master merge uac-r2 has read, and the owner's go.
 - **Task 405h:** the BFF application user must be in "Spaarke Rules Engine Field Writers" first; engine jobs off during deploy or rollback of that build. Steps come with its PR.
-- **ci-self-hosting tasks 024 and 025** (wide workflow PRs): sequence them when announced.
+- **ci-self-hosting:** #4579 (secret scan, CI changes) merges after #4397, on my word; then tell open PRs to merge master in. Two more PRs ask first; the production deploy window one needs the owner's go.
 
 ## Small items
 

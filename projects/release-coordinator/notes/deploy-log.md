@@ -2,6 +2,15 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-24 — PCF CommunicationConversationPanel 1.18.19 at master `31c3b40c7d` (#4574)
+
+- **Asked by:** field-mapping-r1. messaging-r4 agreed. Brings the #4565 thread list to the panel.
+- **Build:** detached worktree `C:\wtpcf-31c3b40c`, fresh shared libraries and `build:prod`; equal to the committed bundle apart from CR; paging marker present.
+- **Import:** `Import-SolutionScoped.ps1`, solution 1.18.19, job 01:04:06Z 100%, no failures. The live bundle before it was the saved 1.18.18.
+- **Read-back:** `cc_Spaarke.Controls.CommunicationConversationPanel/bundle.js` modified 01:04:29Z, 806,011 bytes, sha256 `9c95cf99…0b707ec6` = the build.
+- **Check after deploy:** field-mapping's. Not seen in a browser from here.
+- **Rollback target:** solution 1.18.18 (source `b6e96807ac`); live bytes `C:\code_files\spaarke-restore-points\dev\webresources\cc_Spaarke.Controls.CommunicationConversationPanel__bundle.js-20261223T221109Z`.
+
 ## 2026-12-24 — `sprk_rulereviewpage` at master `7252a4c725` (#4573)
 
 - **Asked by:** ebilling-r1. ontology-r1 and uac-r2 agreed at the merged head (reported by ebilling). No BFF, schema, form or role change.
