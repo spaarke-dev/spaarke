@@ -1172,6 +1172,8 @@ public partial class FieldMappingPushFamilyContractTests
 
         (await world.PreviewAsync("sprk_ipright")).Status.Should().Be(HttpStatusCode.NotFound);
         (await world.ApplyAsync("sprk_ipright", includeAssignedTo: true)).Status.Should().Be(HttpStatusCode.NotFound);
+        (await world.PushAsync(new { sourceEntity = "sprk_ipright", sourceRecordId = FamilyId, targetEntity = "sprk_ipright" }))
+            .Status.Should().Be(HttpStatusCode.NotFound, "an ordinary push too");
 
         world.Asked.Should().BeEmpty();
         world.NothingWasReadOrWritten();

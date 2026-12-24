@@ -3698,11 +3698,16 @@ internal sealed class RecordCreationMapping
     /// <param name="purpose">Task 034: the field-mapping purpose the creating flow names, if any.</param>
     /// <param name="callerIsInternal">The route's answer to whether the caller is an internal user, for an IP family source
     /// (<see cref="MappingSourceReader.CallerIsInternal"/>); none means a family source maps nothing.</param>
+    /// <param name="includeIpRight">Whether an IP right may be the source (<see cref="MappingSourceReader.IncludeIpRight"/>): the family
+    /// wizard's member create only.</param>
     internal static RecordCreationMapping ForCaller(
         CallerRecordAccessProbe probe, string? callerBearerToken, string? sourceTable = null, Guid? sourceId = null,
         Func<Guid, CancellationToken, Task<bool>>? documentShown = null, string? purpose = null,
-        Func<CancellationToken, Task<bool>>? callerIsInternal = null) =>
-        new(MappingSourceReader.ForCaller(probe, callerBearerToken, documentShown, callerIsInternal: callerIsInternal), sourceTable, sourceId, purpose);
+        Func<CancellationToken, Task<bool>>? callerIsInternal = null, bool includeIpRight = false) =>
+        new(
+            MappingSourceReader.ForCaller(
+                probe, callerBearerToken, documentShown, callerIsInternal: callerIsInternal, includeIpRight: includeIpRight),
+            sourceTable, sourceId, purpose);
 }
 
 /// <summary>

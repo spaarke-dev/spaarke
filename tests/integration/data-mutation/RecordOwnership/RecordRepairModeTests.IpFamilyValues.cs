@@ -159,6 +159,24 @@ public sealed partial class RecordRepairModeTests
     }
 
     [Fact]
+    public async Task ARightsRestrictedParentRight_IsNoSourceOfRepair()
+    {
+        var parent = Guid.NewGuid();
+        var id = RightUnderItsFamily(values: new() { ["sprk_parentrightid"] = new EntityReference("sprk_ipright", parent) });
+        _world.Directory.WithRecord("sprk_ipright", parent, OwnershipDirectory.ChildBu, owningTeam: OwnershipDirectory.IpOwnerTeam, extra: new()
+        {
+            ["sprk_title"] = "The parent right's",
+            ["sprk_accesspermission"] = new OptionSetValue(InheritedAccessPermission.Restricted),
+        });
+        _world.Map("sprk_ipright", "sprk_ipright", RepairWorld.Copy("sprk_title", "sprk_title", 1));
+
+        var outcome = await _world.RepairAsync("sprk_ipright", id);
+
+        outcome.Status.Should().Be(RecordRepairStatus.Repaired);
+        OnlyWrite()["sprk_title"].Should().Be("The family's", "a right is filed under its family, not under its parent right");
+    }
+
+    [Fact]
     public async Task AColumnTheCreateLeftOut_HasNoEntry_AndIsFilled()
     {
         var id = RightUnderItsFamily(

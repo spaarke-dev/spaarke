@@ -870,6 +870,8 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
                 ("sprk_familyid", "sprk_ipfamily", "sprk_FamilyId"),
                 ("sprk_officeid", "sprk_countryregion_ref", "sprk_OfficeId"),
                 ("sprk_filingtypeid", "sprk_ipfilingtype_ref", "sprk_FilingTypeId"),
+                // a member's procedural parent, bound by IpWizardMemberWriter (Set-IpRecordSchema.ps1's navigation property).
+                ("sprk_parentrightid", "sprk_ipright", "sprk_ParentRightId"),
                 // task 023: the stage and closed reason a right is created at (Set-IpRecordSchema.ps1's navigation properties).
                 ("sprk_stageid", "sprk_ipstage_ref", "sprk_StageId"),
                 ("sprk_closedreasonid", "sprk_ipclosedreason_ref", "sprk_ClosedReasonId"),

@@ -451,7 +451,7 @@ public class MappingSourceReadProbeTests
         _events.Should().BeEmpty();
     }
 
-    // ── spaarke-ip-module-r1: an IP family is a mapping source for internal users; an IP right is none ────────────────
+    // ── spaarke-ip-module-r1: an IP family is a mapping source for internal users; an IP right only for the read that asks ──
 
     private const string Family = "sprk_ipfamily";
     private const string Right = "sprk_ipright";
@@ -558,6 +558,31 @@ public class MappingSourceReadProbeTests
         _events.Should().BeEmpty();
     }
 
+    [Theory]
+    [InlineData(AccessRights.Read, true)]
+    [InlineData(AccessRights.Write, false)]
+    public async Task ReadAsync_ARight_ForTheReadThatAsksForIt_IsReadOnlyAfterTheCallersRead(AccessRights rights, bool readable)
+    {
+        var probe = new RightsProbe(rights, _events);
+
+        var result = await Read(MappingSourceReader.ForCaller(probe, "caller-token", includeIpRight: true), Right, Readable);
+
+        result.Readable.Should().Be(readable);
+        string[] asked = [$"probe sprk_iprights({Readable})"];
+        _events.Should().Equal(readable ? [.. asked, $"read sprk_ipright({Readable})"] : asked);
+    }
+
+    [Fact]
+    public async Task ReadAsync_AFamily_IsNotOpenedByTheRightsChoice()
+    {
+        var probe = new RightsProbe(AccessRights.Read, _events);
+
+        var result = await Read(MappingSourceReader.ForCaller(probe, "caller-token", includeIpRight: true), Family, Readable);
+
+        result.Should().BeSameAs(MappingSourceRead.Unavailable);
+        _events.Should().BeEmpty();
+    }
+
     [Fact]
     public async Task PushSourceCheck_ARightAsTheSource_IsDenied_AndNeverAsksTheCallersRights()
     {
@@ -596,7 +621,7 @@ public class MappingSourceReadProbeTests
     private static IServiceProvider CallerServices(string caller) => new ServiceCollection().AddCallerVerdict(caller).BuildServiceProvider();
 
     [Fact]
-    public void TryResolveSourceEntitySet_AddsTheFamily_AndNoRight()
+    public void TryResolveSourceEntitySet_AddsTheFamily_AndTheRightOnlyWhenAsked()
     {
         MappingSourceReadProbe.TryResolveSourceEntitySet(" SPRK_IpFamily ", out var families).Should().BeTrue("trimmed, any case");
         families.Should().Be("sprk_ipfamilies");
@@ -604,6 +629,10 @@ public class MappingSourceReadProbeTests
         MappingSourceReadProbe.TryResolveSourceEntitySet("sprk_ipfamilies", out _).Should().BeFalse("only the logical name, no alias");
         MappingSourceReadProbe.TryResolveSourceEntitySet(Right, out var none, includeAnalysis: true).Should().BeFalse();
         none.Should().BeEmpty();
+        MappingSourceReadProbe.TryResolveSourceEntitySet(" SPRK_IpRight ", out var rights, includeIpRight: true).Should().BeTrue("trimmed, any case");
+        rights.Should().Be("sprk_iprights");
+        foreach (var alias in new[] { "ipright", "sprk_iprights", "sprk_iprightlink" })
+            MappingSourceReadProbe.TryResolveSourceEntitySet(alias, out _, includeIpRight: true).Should().BeFalse("only the logical name, no alias");
         foreach (var table in new[] { Family, Right })
         {
             Sprk.Bff.Api.Api.Filters.EntityAccessFilter.TryResolveEntitySet(table, out _).Should().BeFalse(
