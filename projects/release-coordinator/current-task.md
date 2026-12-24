@@ -66,7 +66,7 @@ Keep one row per surface; add the order it needs (usually BFF first; when a serv
 |---|---|---|
 | Console | `3442e94243` | Nothing |
 | Office add-ins | `95ed14b0dc` (2026-12-24 13:45Z) | Nothing |
-| BFF | `437893234b` | #4608 `5663dfd408` (no file names in Office save logs); check with word-add-in |
+| BFF | `437893234b` | #4608 `5663dfd408` (no file names in Office save logs); word-add-in agrees |
 | BFF | `437893234b` | #4607 `1a08045aec` (two access columns never copied between records); uac-r2 and field-mapping agreed to it, notices for the build still to be asked |
 | BFF | `437893234b` | #4592 `1e5e79a593` (rules-engine): order does not matter; the field lock is live on dev (read 13:20Z), run by uac-r2 on the owner's go. rules-engine OK, no rules switch changes. No BFF restart before the owner's NDA test |
 | `sprk_agentprofile`, `sprk_rulereviewpage` | Before #4598 | #4598 `e9ee1c1f5c`: a refactor with no behaviour change. Goes out with the next deploy of either page |
@@ -98,10 +98,10 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 1. intake: look at RQST-0025 as Tony Howe, then submit the test NDA. Holds up the engine image and the next BFF build. Intake may first submit one synthetic NDA itself (§6); no image change while its engine run is going.
 2. mcp-r3: sign in to the dev Console in its browser pane. The test matters and projects are covered by §6.
 3. field-mapping: make both fixes now (mapping: needs uac-r2 and a BFF build; unread marks: page only)? Recommend both.
-4. ci-self-hosting: open the PR with the VM setup fix now or after the benchmark? Recommend now. The benchmark runs ~5.5 h: PC awake, app open.
+4. ci-self-hosting: nothing to answer (#4615 merged). Benchmark VM in `rg-spaarke-ci-runners` runs until ~21:00Z: leave it alone; PC awake, app open.
 5. system-monitor: delete all 38 old worktrees or only the 35 clean ones? Recommend the 35.
 6. messaging: archive the project? Recommend yes, after the timeline browser check.
-7. word-add-in: time one test save and one Change on Acme?
+7. (Answered) word-add-in times a save and a Change on Acme after Acme's next update. When the owner approves an Acme server update: the commit must contain #4462, #4488, #4515, #4569; tell word-add-in the commit and time.
 8. mcp-r2: go for its browser checks (019, 029, 039) and wrap-up 090.
 9. accelerator-claude-r2: run L1 in Claude (since 2026-12-22).
 10. quality-alert session (`local_57dd8900-9bf9-4033-82d6-4a3a864bb0d9`): sign in to dev in its browser pane, or do the timeline check: open a Message form, the timeline loads and shows 1.0.14 / 1.0.12, switch threads mid-load. Messaging's archive waits for it.
