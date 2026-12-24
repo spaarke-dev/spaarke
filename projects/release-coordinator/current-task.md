@@ -7,8 +7,8 @@
 
 | Field | Value |
 |---|---|
-| **Active** | Build 98 `35ec5014ab` is live on the dev BFF; watch PASSED 02:53Z. Nothing is deploying |
-| **Next action** | Build 99 `d5723217e0`: all OKs in, settings and content gates passed 03:1xZ, rollback snapshot of build 98 taken (`deploy/rollback/wwwroot-20261224T030605Z`, 190 files). Still needed: its master CI green (run 51495071132; read every job log for failures) and Router "pass". Then: BEFORE notices to word-add-in and intake, check open intake runs LAST, deploy from `C:\wtbffe-d5723217`, read back, log, LIVE notices, 30-minute watch. Then `sprk_procedurespage` from the same worktree (save live bytes first) |
+| **Active** | Build 98 `35ec5014ab` is live on the dev BFF. **Build 99 `d5723217e0` is BUILDING (from ~03:20Z) in `C:\wtbffe-d5723217b`; nothing is deployed yet** |
+| **Next action** | CI green (19 job logs, 0 failed, 89,188 passed), Router "pass", all OKs, settings and content gates passed; rollback `deploy/rollback/wwwroot-20261224T030605Z` (build 98, 190 files). When the build says BUILD OK and both schema verifies exit 0 (`C:\tmp\v99a.log`, `v99b.log`): BEFORE notices to word-add-in and intake; LAST, no open intake run (`sprk_processingjobs`, `sprk_jobtype` 7, `sprk_status` 0 or 1, last hour; if there is one, ask intake); then from `C:\wtbffe-d5723217b`: `scripts/Deploy-BffApi.ps1 -Environment dev -SkipBuild`. Read back, log, LIVE notices, 30-minute watch. Then `sprk_procedurespage`, built in `C:\wtbffe-d5723217` (save live bytes first) |
 | **Then** | 2. From ~05:20Z on 2026-12-24 (session cron b9b080a0, lost if the session ends): `scripts/ebilling/Deploy-EbillingProcedureRibbon.ps1 -Table <sprk_procedureversion, sprk_procedure> -Verify`, 8 times each, read-only. All pass: log it, tell ebilling (`local_30cf05b5-ae55-4588-9fbb-b39b1093d5f6`). Otherwise wait; never re-import |
 | **Cleanup** | `C:\wtbffe-35ec5014` is being removed by `Remove-WorktreeSafe.ps1`; confirm it is gone. When #4579 turns green, message ci-self-hosting |
 | **Uncommitted** | None |
