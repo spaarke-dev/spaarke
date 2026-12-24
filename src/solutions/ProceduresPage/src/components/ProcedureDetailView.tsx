@@ -244,11 +244,15 @@ export const ProcedureDetailView: React.FC<ProcedureDetailViewProps> = ({
     };
   }, [view, lookups]);
 
-  const closeDialog = () => {
-    setDialog({ kind: 'none' });
+  const clearDialogAnswer = () => {
     setDialogNotice(null);
     setFieldErrors([]);
     setRowErrors([]);
+  };
+
+  const closeDialog = () => {
+    setDialog({ kind: 'none' });
+    clearDialogAnswer();
   };
 
   /** One failed write: the decision of `afterWriteFailure`, then the reload and what changed. */
@@ -442,7 +446,7 @@ export const ProcedureDetailView: React.FC<ProcedureDetailViewProps> = ({
     if (result.ok) {
       closeDialog();
       const after = await reload();
-      setNotice(publishResultNotice(result.value, after));
+      setNotice(publishResultNotice(result.value, after, viewRef.current?.type));
     } else {
       // Never a blind retry: an unknown outcome reloads and shows the state; Retry is offered only for a refusal made before anything
       // was written (a non-billing-admin 403), as afterWriteFailure decides.
@@ -548,9 +552,7 @@ export const ProcedureDetailView: React.FC<ProcedureDetailViewProps> = ({
   };
 
   const openRatesDialog = (next: Dialog) => {
-    setDialogNotice(null);
-    setFieldErrors([]);
-    setRowErrors([]);
+    clearDialogAnswer();
     setDialog(next);
   };
 
@@ -734,6 +736,7 @@ export const ProcedureDetailView: React.FC<ProcedureDetailViewProps> = ({
         notice={dialogNotice}
         onRetry={dialogRetry}
         onClose={closeDialog}
+        onFileChosen={clearDialogAnswer}
         onUpload={f => dialog.kind === 'upload' && void upload(dialog.version, f)}
       />
       <RateImportModal
@@ -744,6 +747,7 @@ export const ProcedureDetailView: React.FC<ProcedureDetailViewProps> = ({
         notice={dialogNotice}
         onRetry={dialogRetry}
         onClose={closeDialog}
+        onFileChosen={clearDialogAnswer}
         onImport={(name, file) => dialog.kind === 'importRates' && void importRates(dialog.version, name, file)}
         onDownloadTemplate={() => void downloadTemplate()}
       />

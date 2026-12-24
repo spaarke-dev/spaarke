@@ -200,6 +200,35 @@ describe('FileUploadZone - the extension decides, MIME only for a file with no e
   });
 });
 
+describe('FileUploadZone - the size text', () => {
+  const textOf = (maxFileSizeBytes?: number) =>
+    render(
+      <FileUploadZone
+        onFilesAccepted={() => undefined}
+        onValidationErrors={() => undefined}
+        validationConfig={{ acceptedExtensions: ['.xlsx'], maxFileSizeBytes }}
+      />
+    ).container.textContent;
+
+  it('shows the limit, or no size at all when the caller leaves it to the server', () => {
+    expect(textOf(25 * 1024 * 1024)).toContain('Supported: XLSX (max 25.0 MB each)');
+    cleanup();
+    expect(textOf()).toContain('(max 10.0 MB each)');
+    cleanup();
+    expect(textOf(Infinity)).toContain('Supported: XLSX');
+    expect(textOf(Infinity)).not.toContain('max');
+  });
+
+  it('refuses no file for its size with no limit', () => {
+    const { accepted, errors } = pick(new File(['x'.repeat(2048)], 'rates.xlsx'), {
+      acceptedExtensions: ['.xlsx'],
+      maxFileSizeBytes: Infinity,
+    });
+    expect(errors).toEqual([]);
+    expect(accepted).toHaveLength(1);
+  });
+});
+
 describe('FileUploadZone - the file picker filter (inputAccept)', () => {
   const acceptOf = (config?: IFileValidationConfig): string => {
     const { container } = render(

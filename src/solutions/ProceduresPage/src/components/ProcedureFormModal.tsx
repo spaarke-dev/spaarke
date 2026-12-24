@@ -10,7 +10,7 @@ import { Dropdown, Field, Input, Option, Text, Textarea, makeStyles, tokens } fr
 import { DataverseLookupField, FormModal, type ILookupItem } from '@spaarke/ui-components';
 import { NoticeBar } from './Notices';
 import { APPLIES_TO, APPLIES_TO_LABEL, PROCEDURE_TYPES, TYPE_LABEL, type FieldError } from '../services/procedureApi';
-import { fieldMessage, fieldsAnsweredBy, standingErrors, type Notice } from '../services/procedureActions';
+import { dialogRetryAction, fieldMessage, fieldsAnsweredBy, standingErrors, type Notice } from '../services/procedureActions';
 import { CONTACT_TABLE, FIRM_TABLE, type Lookups } from '../services/lookups';
 import type { ProcedureFormValues } from '../services/procedureForm';
 
@@ -186,7 +186,7 @@ export const ProcedureFormModal: React.FC<ProcedureFormModalProps> = ({
       <Field label="Notes" validationState={err('notes') ? 'error' : 'none'} validationMessage={err('notes')}>
         <Textarea value={values.notes} onChange={(_, d) => set('notes', d.value)} resize="vertical" />
       </Field>
-      {notice && <NoticeBar notice={notice} onRetry={onRetry} hideFieldErrors />}
+      {notice && <NoticeBar notice={notice} onRetry={dialogRetryAction(notice, busy ? undefined : onRetry, submit)} hideFieldErrors />}
     </FormModal>
   );
 };
