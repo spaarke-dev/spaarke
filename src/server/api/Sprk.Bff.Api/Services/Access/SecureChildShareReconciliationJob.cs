@@ -579,7 +579,8 @@ public sealed partial class SecureChildShareReconciliationJob : IScheduledJob
             ct.ThrowIfCancellationRequested();
             var outcome = await reconciler.ReconcileAsync(id, team, ct).ConfigureAwait(false);
             granted += outcome.Granted.Count;
-            revoked += outcome.Revoked.Count + (outcome.HiddenRevoked?.Count ?? 0); // 197b: flagged participants on hidden rows too
+            revoked += outcome.Revoked.Count + (outcome.HiddenRevoked?.Count ?? 0) // 197b: flagged participants on hidden rows too
+                + (outcome.FilesRevoked?.Count ?? 0); // #4501: non-participants on the message's files
             if (gateRecords is not null && outcome.Granted.Any(g => g.Table == DirectMessageParticipantShares.CommunicationTable))
                 await gateRecords.MirrorCommunicationSharesAsync(id, ct).ConfigureAwait(false); // never throws (cancellation is logged)
             if (outcome.Complete)

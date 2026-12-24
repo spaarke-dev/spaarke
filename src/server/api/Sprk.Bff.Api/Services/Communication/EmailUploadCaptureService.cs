@@ -389,7 +389,7 @@ public sealed class EmailUploadCaptureService
     /// envelope — the SINGLE upload→envelope boundary (mirrors <see cref="GraphMessageNormalizer.Normalize"/>).
     /// Direction=Incoming (a received email being filed).
     /// </summary>
-    private static NormalizedMessage BuildEnvelope(EmailMetadata email)
+    internal static NormalizedMessage BuildEnvelope(EmailMetadata email)
     {
         var isHtml = email.IsBodyHtml;
         var body = email.Body;
@@ -424,14 +424,16 @@ public sealed class EmailUploadCaptureService
     /// </summary>
     private static AssociationContext BuildContext(SaveEntityReference? target)
     {
+        // Task 167: the AI labels (rung 5) are added by the enrichment job; they name no record, so the filing is the same.
+        var unselected = new AssociationContext { DeferClassification = true };
         if (target is null)
-            return new AssociationContext();
+            return unselected;
 
         var logicalName = ToLogicalName(target.EntityType);
         if (logicalName is null)
-            return new AssociationContext();
+            return unselected;
 
-        return new AssociationContext
+        return unselected with
         {
             CallerSuppliedRegarding = new[]
             {

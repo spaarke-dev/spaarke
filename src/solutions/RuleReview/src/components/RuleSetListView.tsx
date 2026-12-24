@@ -23,8 +23,9 @@ import {
 import { ArrowClockwiseRegular } from '@fluentui/react-icons';
 import { thinScrollbarStyle } from '@spaarke/ui-components';
 import { RuleSetStatusBadge } from './Notices';
-import { describeScope } from './useFirmNames';
+import { describeAppliesTo } from './useFirmNames';
 import type { RuleSetSummary } from '../services/ruleSetApi';
+import type { ProcedureLinkMap } from '../services/procedureLinks';
 
 const useStyles = makeStyles({
   root: {
@@ -41,12 +42,14 @@ const useStyles = makeStyles({
 export interface RuleSetListViewProps {
   /** Null while the first load is in flight. */
   ruleSets: RuleSetSummary[] | null;
+  /** The Procedures the rule sets belong to. */
+  procedures: ProcedureLinkMap;
   firmNames: Record<string, string>;
   onOpen: (ruleSetId: string) => void;
   onRefresh: () => void;
 }
 
-export const RuleSetListView: React.FC<RuleSetListViewProps> = ({ ruleSets, firmNames, onOpen, onRefresh }) => {
+export const RuleSetListView: React.FC<RuleSetListViewProps> = ({ ruleSets, procedures, firmNames, onOpen, onRefresh }) => {
   const s = useStyles();
 
   const columns = React.useMemo<TableColumnDefinition<RuleSetSummary>[]>(
@@ -59,7 +62,7 @@ export const RuleSetListView: React.FC<RuleSetListViewProps> = ({ ruleSets, firm
       createTableColumn<RuleSetSummary>({
         columnId: 'scope',
         renderHeaderCell: () => 'Applies to',
-        renderCell: r => <TableCellLayout truncate>{describeScope(r.scope, r.firmId, firmNames)}</TableCellLayout>,
+        renderCell: r => <TableCellLayout truncate>{describeAppliesTo(r, procedures, firmNames)}</TableCellLayout>,
       }),
       createTableColumn<RuleSetSummary>({
         columnId: 'status',
@@ -82,7 +85,7 @@ export const RuleSetListView: React.FC<RuleSetListViewProps> = ({ ruleSets, firm
         renderCell: r => <TableCellLayout>{r.ruleCount}</TableCellLayout>,
       }),
     ],
-    [firmNames]
+    [firmNames, procedures]
   );
 
   return (
