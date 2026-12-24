@@ -68,6 +68,32 @@ It wins over every other section, section 0 included. uac-r2 read the code and r
 
 **Passes:** PR 1 one, plus field-mapping-r1's review; PR 2 two on the final head; PR 3 one. `ClosedToLoads` stays until uac-r2 agrees to open a table.
 
+## 0b. field-mapping-r1's review (2026-12-24, on c2cfcdb14f): F0 to F3 AGREED, with these conditions
+
+Read on master 437893234b; no tests run. It wins over the later sections.
+
+**The shared member (PR 1)**
+
+1. **(F0) A fixed floor inside the member that no caller can shrink:** `ProtectedFromMapping`, `AccessColumnsNeverMapped`, the pair and resolver columns, display copies, search-index columns and the app-only refusals. The parameter is "also never fill", with a reason per column. Repair adds the conferring columns (canonical and bound); the load adds none on Create.
+2. **The operation is an argument.** `MappedTargetFit.Check` asks `IsValidForUpdate` only. `ColumnMetadata` gains `IsValidForCreate`, and the caller says Create or Update.
+3. **(F2) `MappingSourceResolver` tells a record-type read fault (undecided) apart from several parents, a bad pair id or no type (definite).** Repair may treat both the same.
+4. **(F2) `ApplyFillOnly` exposes the faulted rules** as an optional parameter, as `ApplyAll` has. Undecided for the load; Repair does not pass it.
+
+**The load (PR 2 and 3)**
+
+5. **On Update the load leaves the conferring columns out**, except as uac-r2's rule 9 allows. An environment can add conferring columns without the `sprk_assigned` prefix, so the job needs the bound list for Update rows; a missing list is undecided there. **This disagrees with uac-r2's rule 4 (U3, drop the list): asked of uac-r2, open.**
+6. The copy gate's Unknown is undecided and Secure is the check's refusal: call the gate, not Repair's wrapper, which merges them. An empty Access Permission on the source is Standard (definite); only an unknown value is unreadable.
+7. **(F1) A pair naming a contact or organization maps nothing and is reported.** `non_filing_source` stays for any other non-filing table. A normal create does map from one when an environment has such a profile (none is seeded), so the validation report shows how many rows that leaves unfilled. Stated exception to D-ON-27, for the owner to hear. Contract row 3 and the C1 row in section 3 are corrected.
+8. Row 11's event default runs after order 290 and sees the mapped value.
+
+**(F3) The rules hash** covers every source and target pair the load can use: the profile id or "no profile"; every active rule's id, source and target field, both field types, mapping type, default value, expression and execution order, in a fixed order. Validation is refused when a pair has more than one active profile. The hash is compared with the same read whose rules are then used, at the start of every run, on a resume and in each later stage. Secured flags are not in it; they are read fresh per load.
+
+**Verify (061)** asks with the operation the load used. Only "would fill now" fails a row. When a parent changed after the load, the shared member fills the row under uac-r2's rule 9 and Verify runs again.
+
+**Parity corpus** names one more difference: a create may fill an Access Permission on a document or communication from a rule; Repair and the load never do (uac-r2 to confirm).
+
+**PR 1 review:** field-mapping-r1 gets the exact head. It looks for no behaviour change in Repair, create or push, existing tests unedited apart from the guard, the exemption moved with `Uses = 1`, the caller pin with must-fire, and the size delta.
+
 ## Summary
 
 - Move the pure middle of Repair's mapping step into one shared member. Repair and the bulk load both call it, so they cannot drift.
