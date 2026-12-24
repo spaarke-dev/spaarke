@@ -7,12 +7,12 @@
 
 | Field | Value |
 |---|---|
-| **Active** | Build 100 `437893234b` is LIVE on the dev BFF, application started 2026-12-24 05:28:30Z, read-back passed. Watch runs to 05:58:30Z |
-| **Next action** | LIVE notices to all peers; at 05:59Z run `notes/gate-bff-dev.ps1 -Start 2026-12-24T05:28:30Z`; then, one at a time, publish the Console and `sprk_procedurespage`, both from `437893234b`. On failure: `scripts/Deploy-BffApi.ps1 -Environment dev -SkipBuild -PublishPath deploy/rollback/wwwroot-20261224T043812Z` from this worktree, then tell the owner and peers |
-| **After build 100** | Publish the Console again (restored to `35ec5014ab` at 04:18:45Z, see the deploy log). Before that: no publish of `sprk_creatematterwizard` or `sprk_createprojectwizard` from `3442e94243` or later; count matters and projects created on dev since 03:55Z once more (0 at 04:19Z; an open tab can still run the faulty page) |
+| **Active** | Nothing is deploying. Build 100 `437893234b` is live on the dev BFF, watch PASSED 05:58:30Z. Console and `sprk_procedurespage` from the same source are live since 06:05Z |
+| **Next action** | Wait for: mcp-r3 (one matter and one project created, linked, filed), ebilling (page), intake (the owner's NDA test). **No dev BFF restart before intake reports that test, except a rollback.** When it passes: the engine image swap (approved, steps below). #4581: dev is clear; ci-self-hosting sends its head commit |
+| **Console** | The coordinator publishes it after merges, once the server it needs is live. Until the publish-on-merge trigger is gone, check the live Console after every merge that touches the workflow's paths |
 | **Ribbon recheck** | At 05:25Z NOT ready: `sprk_procedureversion` 5 of 8, `sprk_procedure` 2 of 8. Check again from ~07:30Z: `scripts/ebilling/Deploy-EbillingProcedureRibbon.ps1 -Table <table> -Verify`, 8 times each, read-only. All pass: log it, tell ebilling. Otherwise wait; never re-import or republish |
 | **Cleanup** | `C:\wtbffe-d5723217b` is being removed by the build job; confirm. After build 100's watch: `C:\wtbffe-43789323b`, `C:\wtpage-43789323`, and the rollback folders older than build 99 |
-| **Background jobs** | Lost if the session ends: BFF build 100, then the page build (ends with a sha256 line) |
+| **Background jobs** | None that matter |
 | **Uncommitted** | None |
 
 Panel rollback: see the deploy log.
@@ -33,7 +33,8 @@ Panel rollback: see the deploy log.
 | Surface | Commit / version | Rollback |
 |---|---|---|
 | BFF | Build 100 `437893234b` (master), since 2026-12-24 05:28:30Z, 245 settings | Build 99 `d5723217e0`: snapshot `deploy/rollback/wwwroot-20261224T043812Z`. OpenAI key rotated 2026-12-23 22:05Z: never restore those two settings from an older settings snapshot |
-| Console `sprk_spaarkeai` | `35ec5014ab`, restored 2026-12-24 04:18:45Z, sha `c8b40fc1…` | Restore points |
+| Console `sprk_spaarkeai` | `3442e94243` (same inputs as `437893234b`), 2026-12-24 06:05:12Z, sha `c482fef0…` | `sprk_spaarkeai-20261224T041845Z.html` |
+| `sprk_procedurespage` | `437893234b`, 2026-12-24 06:05:34Z, sha `21739acf…` | `sprk_procedurespage-20261224T042846Z.html` |
 | `sprk_communicationconversationpage.html` | `668569bc6b` (2026-12-24 00:17Z) | Restore points |
 | `sprk_recorddecisions` | `28fa3ef6a6` (19:45Z) | Restore points |
 | Other web resources | No single commit; full read-back of 301 on 2026-12-23 ~19:00Z | Restore points, `drift-20261223T1900Z` |
@@ -51,11 +52,11 @@ Panel rollback: see the deploy log.
 | intake | OK, also before the owner's NDA test. Open-run check last, BEFORE and LIVE. **After 100 is live: no further dev restart until intake reports the NDA test, or ask intake first** |
 | ontology | OK at the exact SHA; no infrastructure step belongs to this deploy |
 
-**Rolling back 100 to 99 after the new Console is published: restore the Console too** (`sprk_spaarkeai-20261224T012852Z.html`).
+**Rolling back 100 to 99 after the new Console is published: restore the Console too** (`sprk_spaarkeai-20261224T041845Z.html`).
 
 **Watch for:** uac-r2: MCP 4xx/5xx and saves with an unknown outcome, refused share codes, finance routes, start-up, switched-off jobs. mcp-r3: start-up "widget is not embedded" or an exception naming RecordUpdateService, RecordDraftStore or RecordPrefill = stop; Redis memory and evictions. ai-consolidation: one matter and one project pre-fill. **Read-back extra:** an unauthenticated `PUT /api/v1/child-records/sprk_project/<guid>/matters/<guid>` answers 401, not 404 or 405. After the new Console: one matter and one project created, linked, and the project filed under the matter (ask mcp-r3).
 
-**Then the page with #4583:** ebilling said go (04:44Z). It is built from `437893234b` in `C:\wtpage-43789323` after the BFF build; publish it, save the live bytes first, tell ebilling.
+**The page with #4583** is live (06:05:34Z).
 
 ## Merges and the next build
 
