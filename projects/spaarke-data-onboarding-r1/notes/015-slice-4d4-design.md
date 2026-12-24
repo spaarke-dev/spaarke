@@ -242,7 +242,7 @@ This is stricter than Repair, which writes nothing and can be asked again. Loade
 - **May be filled:** only a column absent from the source row and, on Update, `KnownEmpty` in the stored row (`INV/IRecordInvariantRegistry.cs:136-190`).
 - **Never overwritten:** the writer rejects the whole row if a derivation touches a supplied, stored, unread, owner or landing column (`BulkRecordWriter.cs:900-965`). The derivation therefore leaves such columns out itself: a bad rule costs one column, not the row.
 - **Unread stored target:** left out and reported.
-- **A blank in the file:** the writer drops blanks (:777), so the column counts as not supplied and may be filled. Repair does the same to a stored empty column.
+- **A blank in the file:** the writer drops blanks (:777), so the column counts as not supplied and may be filled. Repair does the same to a stored empty column. The judgment fills no column in `InvariantRow.SuppliedColumns`, a blank one included, so the writer (PR 3) declares only columns that hold a value.
 - **A person's later edit:** check 207 refuses the whole Update (`invariant.update.changed_since_load`), and the row version guards the send.
 - **Re-load:** same input, same result. A still-empty column may be filled if the parent has gained a value. A column filled earlier is not refreshed.
 - **A value a later check would refuse:** misfits, server-owned, app-only, search-index and supply-governed columns are filtered first. If a check still refuses, the row is refused with that check's code; the value is not dropped to make the row pass.
