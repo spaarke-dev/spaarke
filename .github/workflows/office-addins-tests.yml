@@ -492,7 +492,7 @@ jobs:
       # while this job failed. It surfaced only once the errexit defect below was
       # fixed and the classifier could finally run.
       #
-      # Mirrors deploy-office-addins.yml:47-51, the established pattern. Must stay
+      # Mirrors deploy-office-addins.yml:87-93, the established pattern. Must stay
       # AHEAD of the add-in install: npm resolves the file: link at install time.
       - name: "Build @spaarke/auth (file: dependency — dist/ is gitignored)"
         working-directory: src/client/shared/Spaarke.Auth

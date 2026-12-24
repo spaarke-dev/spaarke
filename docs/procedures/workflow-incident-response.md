@@ -31,7 +31,7 @@ This runbook is **specific to GitHub Actions workflow failures**. For broader pr
 | `adr-audit.yml` | ADR architecture audit | weekly + manual |
 | `deploy-bff-api.yml` | BFF API staging-slot deploy | push to `master` (api paths) + manual |
 | `deploy-infrastructure.yml` | "Validate Bicep Infrastructure" — Bicep lint + compile only; deploys nothing (what-if/deploy retired by task 249, 2026-10-02) | PR/push to `master` (infra paths) + manual |
-| `deploy-office-addins.yml` | Office Add-ins to Azure Static Web App | push to `master` (add-in paths) + manual |
+| `deploy-office-addins.yml` | Office Add-ins to Azure Static Web App | push to `master` (add-in paths): build only; upload: manual (`commit_sha`, release coordinator) |
 | `deploy-promote.yml` | dev → staging → prod promotion | manual (`workflow_dispatch` only) |
 | `workflows-validate.yml` | actionlint on `.github/workflows/**` | PR/push touching workflows |
 | `report-workflow-health.yml` | Weekly CI health snapshot issue | schedule (Mon 09:00 UTC) + manual |
