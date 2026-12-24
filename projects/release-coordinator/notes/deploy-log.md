@@ -2,6 +2,15 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-24 — PCF CommunicationConversationPanel 1.18.20 at master `3a9fd07b69`: LIVE
+
+- **Asked by:** field-mapping (#4629, bundle replaced by #4637). **Contents:** unread marks no longer late on long lists (#4618), `@spaarke/auth` 2.1.0. No server change.
+- **Not published:** the bundle of `678c7c78b9`. It was built without the lock files (webpack 5.114.3 instead of 5.108.4) and differed from a clean build. #4637 replaces only `bundle.js`; field-mapping's build and mine are equal (`e5ae0b21f8fb…`, without CR). Lock file drift: #4638.
+- **Checks before:** #4637: 33 passed, 12 skipped, 0 failed. Dev served 1.18.19 (`9c95cf9940ed…`), equal to the restore point.
+- **Import (scoped publish):** 22:31:01Z; solution 1.18.20, import job 100, no failure in the job data. Live bundle equals the build.
+- **Browser (Matter form, Overview tab):** PASS. Shows v1.18.20, threads and messages load, no sign-in prompt. Not checked: the unread marks themselves (field-mapping, after the owner's sign-in), the Project and Work Assignment forms.
+- **Rollback:** solution 1.18.19 from `31c3b40c7d`; live files in restore points `dev\pcf\20261224T195724Z-conversationpanel`.
+
 ## 2026-12-24 — Console `sprk_spaarkeai` and `sprk_communicationconversationpage.html` at master `2e832e1017`: LIVE
 
 - **Asked by:** field-mapping (#4618, unread marks appear as they arrive). **Also in it:** #4118 (a sign-in button when silent sign-in fails, `@spaarke/auth` 2.1.0). No server change.
