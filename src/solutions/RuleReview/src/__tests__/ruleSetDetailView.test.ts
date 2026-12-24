@@ -11,6 +11,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { detail, proposal, mockApi } from './testKit';
 import { NO_PERMISSIONS, type PageAccess, type RuleSetPermissions } from '../services/ruleSetApi';
 import type { FirmLookup } from '../services/firmLookup';
+import type { ProcedureLinks, ProcedureOf } from '../services/procedureLinks';
 
 jest.mock(
   '@spaarke/ui-components',
@@ -40,6 +41,9 @@ const only = (flag: keyof RuleSetPermissions): RuleSetPermissions => ({ ...NO_PE
 const ALL: RuleSetPermissions = { canEditRule: true, canDecideRule: true, canPublish: true, canAssign: true, canSetVisibility: true };
 
 const firmLookup: FirmLookup = { navigationService: undefined, search: jest.fn(async () => []), names: jest.fn(async () => ({})) };
+const procedureLinks: ProcedureLinks = { all: jest.fn(async () => ({})), of: jest.fn(async () => null) };
+
+const PROCEDURE = { name: 'P', appliesTo: 'All records', firmId: null };
 
 /**
  * The control is offered: in the markup (by test id) and, for the ones that are always there but can be disabled, not disabled. Save and
@@ -55,24 +59,30 @@ function offered(html: string, testId: string): boolean {
  * The page on a rule set with a rule to decide (the one shown) and an accepted rule to publish, as the caller whose flags are `permissions`,
  * and the write controls it offers (present, and enabled where the control can be disabled).
  */
-function controlsOffered(permissions: RuleSetPermissions, access: PageAccess = 'unknown'): string[] {
+function controlsOffered(permissions: RuleSetPermissions, access: PageAccess = 'unknown', procedure: ProcedureOf = null): string[] {
+  const html = render(permissions, access, procedure);
+  return ['save-edit', 'accept', 'reject', 'publish', 'assign-save', 'visibility-switch'].filter(id => offered(html, id)).sort();
+}
+
+function render(permissions: RuleSetPermissions, access: PageAccess, procedure: ProcedureOf): string {
   const read = detail(
     [proposal(), proposal({ policyId: '33333333-3333-3333-3333-333333333333', policyCode: 'POL-2', state: 'Accepted', versionId: 'v-2' })],
     { permissions }
   );
-  const html = renderToStaticMarkup(
+  return renderToStaticMarkup(
     React.createElement(RuleSetDetailView, {
       api: mockApi(),
       firmLookup,
+      procedureLinks,
       ruleSetId: read.ruleSet.id,
       access,
       onBack: jest.fn(),
       onFailure: jest.fn(),
       onListChanged: jest.fn(),
       initialDetail: read,
+      initialProcedure: procedure,
     })
   );
-  return ['save-edit', 'accept', 'reject', 'publish', 'assign-save', 'visibility-switch'].filter(id => offered(html, id)).sort();
 }
 
 describe('RuleSetDetailView offers each write control only for its own flag (ISS-076 review F3)', () => {
@@ -97,5 +107,40 @@ describe('RuleSetDetailView offers each write control only for its own flag (ISS
 
   it('must-fire: after a billing-admin 403 (readOnly) nothing is offered, whatever the flags say', () => {
     expect(controlsOffered(ALL, 'readOnly')).toEqual([]);
+  });
+
+  it.each([
+    ['a Procedure\'s rule set with a Draft version', { ...PROCEDURE, hasDraftVersion: true }, ['accept', 'reject', 'save-edit']],
+    ['a Procedure\'s rule set, Draft version not known', PROCEDURE, ['accept', 'reject', 'save-edit']],
+    ['a rule set whose Procedure could not be read', 'unknown', ['accept', 'publish', 'reject', 'save-edit']],
+  ] as [string, ProcedureOf, string[]][])(
+    'must-fire: %s offers no assignment and no visibility change, and keeps the rule controls (#4531)',
+    (_, procedure, expected) => {
+      expect(controlsOffered(ALL, 'unknown', procedure)).toEqual(expected);
+    }
+  );
+
+  it('must-fire: a Procedure with no Draft version offers no change the server would refuse, and says where to make it (#4571)', () => {
+    const none: ProcedureOf = { ...PROCEDURE, hasDraftVersion: false };
+    expect(controlsOffered(ALL, 'unknown', none)).toEqual([]);
+    const html = render(ALL, 'unknown', none);
+    expect(html).toContain('data-testid="detail-no-draft"');
+    expect(html).toContain('Add a version in the Procedures page');
+    expect(html).not.toContain('Edit it to draft a new version');
+    expect(html).not.toContain('publish-in-procedures');
+  });
+
+  it('a Procedure\'s rules say where they are published, only to a caller who may publish (#4571)', () => {
+    const draft: ProcedureOf = { ...PROCEDURE, hasDraftVersion: true };
+    expect(render(ALL, 'unknown', draft)).toContain('publish-in-procedures');
+    expect(render(only('canEditRule'), 'unknown', draft)).not.toContain('publish-in-procedures');
+    expect(render(ALL, 'unknown', draft)).not.toContain('detail-no-draft');
+    expect(render(ALL, 'unknown', null)).not.toContain('publish-in-procedures');
+  });
+
+  it('a reader sees the read-only line, not the Draft version one', () => {
+    const html = render(NO_PERMISSIONS, 'unknown', { ...PROCEDURE, hasDraftVersion: false });
+    expect(html).toContain('detail-readonly');
+    expect(html).not.toContain('detail-no-draft');
   });
 });

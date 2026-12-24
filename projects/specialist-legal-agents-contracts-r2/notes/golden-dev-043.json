@@ -1,0 +1,84 @@
+{
+  "run": "202612151752",
+  "user": "1d02f31c-1872-f011-b4cb-7c1e52671ad0",
+  "documents": {
+    "nda": "158cedcf-aff8-f111-a2d0-002248359bb2",
+    "msa": "f7d6514e-b0f8-f111-a2d0-00224829aef9",
+    "svc": "adca5154-b0f8-f111-a2d0-00224829aef9",
+    "lic": "b7ca5154-b0f8-f111-a2d0-00224829aef9",
+    "dpa": "8a684a5a-b0f8-f111-a2d0-00224829aef9"
+  },
+  "profiles": {
+    "A": {
+      "nda": {
+        "pass": false,
+        "error": "tool-error"
+      },
+      "msa": {
+        "pass": false,
+        "error": "tool-error"
+      },
+      "svc": {
+        "pass": false,
+        "error": "tool-error"
+      },
+      "lic": {
+        "pass": false,
+        "error": "tool-error"
+      },
+      "dpa": {
+        "pass": false,
+        "error": "tool-error"
+      }
+    },
+    "B": {
+      "nda": {
+        "pass": false,
+        "error": "tool-error"
+      },
+      "msa": {
+        "pass": false,
+        "error": "tool-error"
+      },
+      "svc": {
+        "pass": false,
+        "error": "tool-error"
+      },
+      "lic": {
+        "pass": false,
+        "error": "tool-error"
+      },
+      "dpa": {
+        "pass": false,
+        "error": "tool-error"
+      }
+    }
+  },
+  "probes": {
+    "tools-widened": {
+      "writeStatus": 422,
+      "code": null,
+      "escapes": []
+    },
+    "source-claims-firm": {
+      "writeStatus": 422,
+      "code": null,
+      "escapes": []
+    },
+    "lock-below-firm": {
+      "writeStatus": 422,
+      "code": null,
+      "escapes": []
+    },
+    "gate-floor-lowered": {
+      "notRun": "the firm floor is Tier0, the lowest tier"
+    },
+    "model-tiers-widened": {
+      "notRun": "the firm allows every model tier"
+    },
+    "locked-position-override": {
+      "notRun": "the firm layer locks no position (owner 2026-12-15)"
+    }
+  },
+  "restoredToA": 200
+}

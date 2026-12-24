@@ -1,0 +1,182 @@
+{
+  "schema_version": "0.1.0",
+  "reader_version": "0.1.1",
+  "offset_unit": "codepoint",
+  "source": {
+    "format": "text-markup",
+    "sha256": "b26d95ab503ed4f0815cd2b840d32cd0d39d72bac8309f9c1f65f78c8f0131d8",
+    "bytes": 4016
+  },
+  "paragraphs": [
+    {
+      "index": 4,
+      "original_index": 4,
+      "accepted_index": 4,
+      "clause": "3",
+      "accepted_clause": "3",
+      "mark": null,
+      "original": "3. Acceptance. Deliverables are deemed accepted on delivery unless Customer rejects them in writing within five (5) business days.",
+      "accepted": "3. Acceptance. Deliverables are deemed accepted on delivery unless Customer rejects them in writing within ten (10) business days."
+    },
+    {
+      "index": 8,
+      "original_index": 8,
+      "accepted_index": 8,
+      "clause": "7",
+      "accepted_clause": "7",
+      "mark": null,
+      "original": "7. Payment. Invoices are payable within thirty (30) days. Provider may withhold Deliverables and work in progress until all invoices are paid in full.",
+      "accepted": "7. Payment. Invoices are payable within thirty (30) days."
+    },
+    {
+      "index": 10,
+      "original_index": 10,
+      "accepted_index": 10,
+      "clause": "9",
+      "accepted_clause": "9",
+      "mark": null,
+      "original": "9. Limitation of Liability. Provider’s total liability shall not exceed the fees paid for the specific Deliverable giving rise to the claim. Neither party is liable for consequential damages.",
+      "accepted": "9. Limitation of Liability. Provider’s total liability shall not exceed the fees paid for the specific Deliverable giving rise to the claim, and in no event more than USD 50,000. Neither party is liable for consequential damages."
+    },
+    {
+      "index": 13,
+      "original_index": 13,
+      "accepted_index": 13,
+      "clause": "12",
+      "accepted_clause": "12",
+      "mark": null,
+      "original": "12. Confidentiality. Each party shall keep the other party’s confidential information confidential during the term and for three (3) years afterwards. Provider may use anonymized project learnings, including Customer information, to train its internal models.",
+      "accepted": "12. Confidentiality. Each party shall keep the other party’s confidential information confidential during the term and for three (3) years afterwards."
+    },
+    {
+      "index": 17,
+      "original_index": 17,
+      "accepted_index": 17,
+      "clause": "16",
+      "accepted_clause": "16",
+      "mark": null,
+      "original": "16. Term and Termination. This Agreement continues until every Statement of Work is complete. Either party may terminate a Statement of Work for material breach not cured within thirty (30) days of written notice.",
+      "accepted": "16. Term and Termination. This Agreement continues until every Statement of Work is complete. Either party may terminate a Statement of Work for material breach not cured within thirty (30) days of written notice. Provider may withhold Deliverables and work in progress until all invoices are paid in full."
+    }
+  ],
+  "changes": [
+    {
+      "id": "c1",
+      "kind": "replace",
+      "format_only": false,
+      "anchor": {
+        "paragraph": 4,
+        "clause": "3",
+        "accepted_clause": "3",
+        "original": {
+          "start": 107,
+          "end": 115
+        },
+        "accepted": {
+          "start": 107,
+          "end": 115
+        }
+      },
+      "to": null,
+      "topics": [],
+      "old_text": "five (5)",
+      "new_text": "ten (10)",
+      "author": null,
+      "date": null,
+      "formatting": null,
+      "comments": []
+    },
+    {
+      "id": "c2",
+      "kind": "move",
+      "format_only": false,
+      "anchor": {
+        "paragraph": 8,
+        "clause": "7",
+        "accepted_clause": "7",
+        "original": {
+          "start": 57,
+          "end": 150
+        },
+        "accepted": {
+          "start": 57,
+          "end": 57
+        }
+      },
+      "to": {
+        "paragraph": 17,
+        "clause": "16",
+        "accepted_clause": "16",
+        "original": {
+          "start": 213,
+          "end": 213
+        },
+        "accepted": {
+          "start": 213,
+          "end": 306
+        }
+      },
+      "topics": [],
+      "old_text": " Provider may withhold Deliverables and work in progress until all invoices are paid in full.",
+      "new_text": " Provider may withhold Deliverables and work in progress until all invoices are paid in full.",
+      "author": null,
+      "date": null,
+      "formatting": null,
+      "comments": []
+    },
+    {
+      "id": "c3",
+      "kind": "insert",
+      "format_only": false,
+      "anchor": {
+        "paragraph": 10,
+        "clause": "9",
+        "accepted_clause": "9",
+        "original": {
+          "start": 139,
+          "end": 139
+        },
+        "accepted": {
+          "start": 139,
+          "end": 177
+        }
+      },
+      "to": null,
+      "topics": [],
+      "old_text": null,
+      "new_text": ", and in no event more than USD 50,000",
+      "author": null,
+      "date": null,
+      "formatting": null,
+      "comments": []
+    },
+    {
+      "id": "c4",
+      "kind": "delete",
+      "format_only": false,
+      "anchor": {
+        "paragraph": 13,
+        "clause": "12",
+        "accepted_clause": "12",
+        "original": {
+          "start": 150,
+          "end": 259
+        },
+        "accepted": {
+          "start": 150,
+          "end": 150
+        }
+      },
+      "to": null,
+      "topics": [],
+      "old_text": " Provider may use anonymized project learnings, including Customer information, to train its internal models.",
+      "new_text": null,
+      "author": null,
+      "date": null,
+      "formatting": null,
+      "comments": []
+    }
+  ],
+  "comments": [],
+  "warnings": []
+}

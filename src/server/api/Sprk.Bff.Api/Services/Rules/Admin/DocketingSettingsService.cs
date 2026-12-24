@@ -62,7 +62,8 @@ public sealed record SettingsResult<T>(T? Value, int Status, string? ErrorCode =
 /// code (domain Docketing) and never created again; a policy left without a current version is completed only when it has the seeder's id.</para>
 /// <para><b>Preview.</b> Needed when the proposal changes <c>profile</c>, <c>ruleApplicability</c> or <c>killSwitches</c> (the settings
 /// that switch rules or engine parts off). A preview passes only when the <c>sprk_rulesimulation</c> row is kind Settings change, status
-/// Completed, domain Docketing, cites the proposal, was asked for by the caller, and completed less than <see cref="PreviewValidity"/> ago.</para>
+/// Completed, domain Docketing, cites the proposal, was asked for by the caller, was created and last changed by this application on
+/// nobody's behalf, and completed less than <see cref="PreviewValidity"/> ago.</para>
 /// <para>§11: (1) Existing: <c>OntologyAdminAuthoringService</c> (Ontology policy versions as the caller) and the H12b seeder (version 1).
 /// (2) Extension: the ontology service refuses every non-Ontology domain and asks the caller's own Write, which a docketing administrator
 /// does not hold; the seeder runs in the control plane. (3) Cost of doing nothing: the docketing settings cannot be changed (FR-26).</para>
@@ -88,11 +89,15 @@ public sealed class DocketingSettingsService
 
     private static readonly string[] SimulationColumns =
         ["sprk_rulesimulationid", RuleDomains.PolicyDomainColumn, "sprk_kind", "sprk_status", "sprk_settingsversion", "sprk_createdbyperson", "sprk_completedon",
-            PreviewCreatedByColumn, PreviewCreatedOnBehalfByColumn];
+            PreviewCreatedByColumn, PreviewCreatedOnBehalfByColumn, PreviewModifiedByColumn, PreviewModifiedOnBehalfByColumn];
 
     private const string PreviewCreatedByColumn = "createdby";
 
     private const string PreviewCreatedOnBehalfByColumn = "createdonbehalfby";
+
+    private const string PreviewModifiedByColumn = "modifiedby";
+
+    private const string PreviewModifiedOnBehalfByColumn = "modifiedonbehalfby";
 
     private readonly DocketingSettingsStore _store;
     private readonly IGenericEntityService _entities;
@@ -413,14 +418,16 @@ public sealed class DocketingSettingsService
         query.Criteria.AddCondition("sprk_rulesimulationid", ConditionOperator.Equal, id);
         var row = (await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.FirstOrDefault();
 
-        // The preview table is written only by the BFF's own writer (CreatedOnlyByItsWriter), but its owning team can still create a row
-        // in Dataverse directly, and the columns below are just values. So the row counts only when this application created it, not on
-        // anyone's behalf (uac-r2 pass 1 K5; RunRecorder.IntegrityOf's rule). An unknown application identity fails closed.
+        // The preview table is written only by the BFF's own writer (CreatedOnlyByItsWriter); its owning team's role holds Read only. The
+        // row counts only when this application created it and was the last to change it, neither on anyone's behalf (uac-r2 pass 1 K5;
+        // RunRecorder.IntegrityOf's rule). An unknown application identity, or a row that names no creator or modifier, fails closed.
         var app = row is null ? Guid.Empty : await _entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
         if (row is null
             || app == Guid.Empty
             || row.GetAttributeValue<EntityReference>(PreviewCreatedByColumn)?.Id != app
             || row.GetAttributeValue<EntityReference>(PreviewCreatedOnBehalfByColumn) is not null
+            || row.GetAttributeValue<EntityReference>(PreviewModifiedByColumn)?.Id != app
+            || row.GetAttributeValue<EntityReference>(PreviewModifiedOnBehalfByColumn) is not null
             || !RuleDomains.IsDomainRow(row, RuleDomains.PolicyDomainDocketing)
             || row.GetAttributeValue<OptionSetValue>("sprk_kind")?.Value != SimulationKindSettingsChange
             || row.GetAttributeValue<OptionSetValue>("sprk_status")?.Value != SimulationStatusCompleted

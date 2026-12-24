@@ -913,3 +913,41 @@ Describe 'Procedures sitemap entry (task 196)' {
         }
     }
 }
+
+# ebilling-r1 task 196 step 6: a Procedure and its versions change only through ProcedureService, so 'Lock' disables every field on both forms.
+Describe 'Lock mode makes the Procedure forms read-only (196)' {
+    BeforeAll {
+        $lockPath = Join-Path (Resolve-Path (Join-Path $PSScriptRoot '..' '..')).Path 'scripts' 'ebilling' 'Deploy-EbillingFormsViews.ps1'
+        $tokens = $null; $errors = $null
+        $lockAst = [System.Management.Automation.Language.Parser]::ParseFile($lockPath, [ref]$tokens, [ref]$errors)
+        foreach ($fn in $lockAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false)) { Invoke-Expression $fn.Extent.Text }
+        function Invoke-Dv {
+            param([string]$Path, [string]$Method = 'GET', $Body, $ExtraHeaders)
+            if ($Method -eq 'GET' -and $Path -like 'systemforms?*') { return [pscustomobject]@{ value = @($script:FakeForm) } }
+            if ($Method -eq 'PATCH' -and $Path -like 'systemforms(*)') { $script:FakePatches += , $Body.formxml; $script:FakeForm.formxml = $Body.formxml; return $null }
+            throw "fake Invoke-Dv: unexpected call $Method $Path"
+        }
+        function Invoke-Lock([string]$Table, [string]$FormXml) {
+            $script:FakeForm = [pscustomobject]@{ formid = '9cfef404-1098-43ab-9350-e46206eda08c'; name = 'Information'; formxml = $FormXml }
+            $script:FakePatches = @(); $script:Metas = @{ $Table = $null }
+            $script:EditedIds = [System.Collections.Generic.HashSet[string]]::new(); $script:Touched = [System.Collections.Generic.HashSet[string]]::new()
+            $script:Changes = [System.Collections.Generic.List[string]]::new(); $script:Unchanged = [System.Collections.Generic.List[string]]::new(); $script:Evidence = [ordered]@{}
+            Sync-Form $Table $script:Spec[$Table] 6>$null
+        }
+        $script:Form = '<form><header id="h"><rows><row><cell id="c0"><control id="header_ownerid" datafieldname="ownerid" /></cell></row></rows></header><tabs><tab id="t"><columns><column><sections><section id="s"><rows><row><cell id="c1"><control id="sprk_name" datafieldname="sprk_name" disabled="false" /></cell><cell id="c2"><control id="grid" /></cell></row></rows></section></sections></column></columns></tab></tabs></form>'
+    }
+
+    It '<table>: disables every field control, header included, and changes nothing else; a second run writes nothing' -ForEach @(@{ table = 'sprk_procedure' }, @{ table = 'sprk_procedureversion' }) {
+        Invoke-Lock $table $script:Form
+        $script:FakePatches.Count | Should -Be 1
+        $want = $script:Form.Replace('datafieldname="ownerid"', 'datafieldname="ownerid" disabled="true"').Replace('disabled="false"', 'disabled="true"')
+        ([xml]$script:FakePatches[0]).OuterXml | Should -Be ([xml]$want).OuterXml
+        Invoke-Lock $table $script:FakePatches[0]
+        $script:FakePatches.Count | Should -Be 0
+    }
+
+    It 'refuses a form with no field control, and writes nothing' {
+        { Invoke-Lock 'sprk_procedure' '<form><tabs><tab id="t" /></tabs></form>' } | Should -Throw '*no field control*'
+        $script:FakePatches.Count | Should -Be 0
+    }
+}

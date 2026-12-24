@@ -136,13 +136,16 @@ public class UploadSessionManager
         // Task 093 (#1084 follow-on): tags go on the CALLER's request Activity, as always — `using` here
         // disposed it the moment this method returned, ending the request's own trace span early (resultCode
         // 0, success false, a truncated duration). This method did not start the Activity and must not end it.
+        // #4249 (owner option A): the path IS the file name, and legal file names carry client and matter names —
+        // so neither the tag nor the log line names it. Drive id, size and extension only.
         var activity = Activity.Current;
         activity?.SetTag("operation", "UploadSmall");
         activity?.SetTag("driveId", driveId);
-        activity?.SetTag("filePath", path);
+        activity?.SetTag("fileExtension", ExtensionOf(path));
 
-        _logger.LogInformation("Uploading small file to drive {DriveId} at path {Path} (app-only)",
-            driveId, path);
+        _logger.LogInformation(
+            "Uploading small file to drive {DriveId} (app-only): size={Size} extension={Extension}",
+            driveId, SizeOf(content), ExtensionOf(path));
 
         // Ownership before the core's try: a refusal is a 404 spe_container_not_owned, never swallowed into a null
         // result (task 227d).
@@ -240,12 +243,14 @@ public class UploadSessionManager
 
             if (uploadedItem == null)
             {
-                _logger.LogError("Upload failed for path {Path} in container {ContainerId}", path, containerId);
+                _logger.LogError("Upload failed in container {ContainerId}: extension={Extension}",
+                    containerId, ExtensionOf(path));
                 return null;
             }
 
-            _logger.LogInformation("Successfully uploaded file to {Path} in container {ContainerId}, item ID: {ItemId}",
-                path, containerId, uploadedItem.Id);
+            _logger.LogInformation(
+                "Successfully uploaded file in container {ContainerId}, item ID: {ItemId}, size={Size} extension={Extension}",
+                containerId, uploadedItem.Id, uploadedItem.Size, ExtensionOf(path));
 
             // Map Graph SDK DriveItem to SDAP DTO (ADR-007 compliance)
             return new FileHandleDto(
@@ -273,11 +278,19 @@ public class UploadSessionManager
         //    instead of the typed 412 ProblemDetails the caller already knows how to render. ADR-007: the
         //    Microsoft.Graph type is caught + translated HERE, inside Infrastructure.Graph — only the
         //    domain exceptions cross the ISpeFileOperations facade.
+        // #4249 (owner option A): from here on no log line, exception message or trace tag names the file. The upload
+        //    path IS the file name, and Graph's own error text may repeat it, so: no `path` in any template, no
+        //    exception OBJECT logged (its Message is Graph's text), Graph's text only through WithoutFileName, and
+        //    the typed exceptions get a container label (UploadTargetIn) where they used to get the path. Exception
+        //    types, statuses, codes and the conflict behaviour are unchanged; the inner Graph error still rides on
+        //    the thrown exception for callers that translate it.
         catch (ODataError ex) when (ex.ResponseStatusCode == 403)
         {
-            _logger.LogError(ex, "SPE create (upload-small): access denied for container={ContainerId} path={Path}",
-                containerId, path);
-            throw new UnauthorizedAccessException($"Access denied to container {containerId}: {ex.Error?.Message ?? ex.Message}", ex);
+            _logger.LogError(
+                "SPE create (upload-small): access denied for container={ContainerId} extension={Extension} code={Code}",
+                containerId, ExtensionOf(path), ex.Error?.Code);
+            throw new UnauthorizedAccessException(
+                $"Access denied to container {containerId}: {WithoutFileName(ex.Error?.Message ?? ex.Message, path)}", ex);
         }
         catch (ODataError ex) when (ex.ResponseStatusCode == 409)
         {
@@ -286,19 +299,23 @@ public class UploadSessionManager
             // UNTOUCHED, which is the whole point: the caller can now ask the user to rename or save a
             // new version. Surfaced as SpaarkeStorageException (409 + Graph's own code, typically
             // "nameAlreadyExists") because the OBO endpoints already translate that to ProblemDetails —
-            // no new exception type for a case the existing one models exactly.
+            // no new exception type for a case the existing one models exactly. The message names no file
+            // (#4249): every caller that shows the collision to a user already knows the name it sent (the
+            // shared upload client builds its own "A file named ..." text from the file it uploaded).
             _logger.LogInformation(
-                "SPE create (upload-small): name collision on path {Path} in container {ContainerId}; " +
-                "existing item left intact (conflictBehavior=fail)", path, containerId);
+                "SPE create (upload-small): name collision in container {ContainerId} (extension={Extension}); " +
+                "existing item left intact (conflictBehavior=fail)", containerId, ExtensionOf(path));
             throw new SpaarkeStorageException(
-                $"A file named '{path}' already exists in this location.",
+                "A file with this name already exists in this location.",
                 statusCode: 409,
                 errorCode: ex.Error?.Code ?? "nameAlreadyExists",
                 innerException: ex);
         }
         catch (ODataError ex) when (ex.ResponseStatusCode == 413)
         {
-            _logger.LogWarning("SPE create (upload-small): content too large for path {Path} in container {ContainerId}", path, containerId);
+            _logger.LogWarning(
+                "SPE create (upload-small): content too large in container {ContainerId}: size={Size} extension={Extension}",
+                containerId, SizeOf(content), ExtensionOf(path));
             throw new ArgumentException("Content size exceeds limit. Use chunked upload for large files.", ex);
         }
         catch (ODataError ex) when (ex.ResponseStatusCode == 412)
@@ -309,15 +326,17 @@ public class UploadSessionManager
             // Graph response, already mapped by ComposeEndpoints.ExecuteSaveAsync to a clean 412
             // ProblemDetails ("This document changed since you opened it — reload and reapply"), never a
             // 500 and never a misleadingly-generic InvalidOperationException.
-            _logger.LogWarning(ex, "SPE create (upload-small): precondition failed for container={ContainerId} path={Path}",
-                containerId, path);
-            throw new EtagPreconditionFailedException(path, ifMatch: null, ex);
+            _logger.LogWarning(
+                "SPE create (upload-small): precondition failed for container={ContainerId} extension={Extension} code={Code}",
+                containerId, ExtensionOf(path), ex.Error?.Code);
+            throw new EtagPreconditionFailedException(UploadTargetIn(containerId), ifMatch: null, ex);
         }
         catch (ODataError ex) when (ex.ResponseStatusCode == 423 || IsResourceLockedCode(ex.Error?.Code))
         {
-            _logger.LogWarning(ex, "SPE create (upload-small): resource locked for container={ContainerId} path={Path} code={Code}",
-                containerId, path, ex.Error?.Code);
-            throw new DocumentLockedByWordException(path, ex);
+            _logger.LogWarning(
+                "SPE create (upload-small): resource locked for container={ContainerId} extension={Extension} code={Code}",
+                containerId, ExtensionOf(path), ex.Error?.Code);
+            throw new DocumentLockedByWordException(UploadTargetIn(containerId), ex);
         }
         catch (ODataError ex) when (ex.ResponseStatusCode == 429)
         {
@@ -325,29 +344,33 @@ public class UploadSessionManager
             // back-off, not a generic InvalidOperationException that reaches the endpoint's catch-all and
             // becomes an HTTP 500. Nothing was written; the caller's document is intact.
             var retryAfter = ReadRetryAfter(ex.ResponseHeaders);
-            _logger.LogWarning(ex,
-                "SPE create (upload-small): Graph throttling for container={ContainerId} path={Path} retryAfter={RetryAfter}",
-                containerId, path, retryAfter);
-            throw new GraphThrottledException(path, retryAfter, ex);
+            _logger.LogWarning(
+                "SPE create (upload-small): Graph throttling for container={ContainerId} extension={Extension} retryAfter={RetryAfter}",
+                containerId, ExtensionOf(path), retryAfter);
+            throw new GraphThrottledException(UploadTargetIn(containerId), retryAfter, ex);
         }
         catch (ODataError ex)
         {
-            _logger.LogError(ex, "SPE create (upload-small) Graph error for container={ContainerId} path={Path}: {Message}",
-                containerId, path, ex.Error?.Message ?? ex.Message);
-            throw new InvalidOperationException($"Failed to upload file: {ex.Error?.Message ?? ex.Message}", ex);
+            var graphMessage = WithoutFileName(ex.Error?.Message ?? ex.Message, path);
+            _logger.LogError(
+                "SPE create (upload-small) Graph error for container={ContainerId} extension={Extension}: HTTP {StatusCode} {Code} - {Message}",
+                containerId, ExtensionOf(path), ex.ResponseStatusCode, ex.Error?.Code, graphMessage);
+            throw new InvalidOperationException($"Failed to upload file: {graphMessage}", ex);
         }
         // ── Belt-and-suspenders: the legacy ServiceException path is retained in case a non-Kiota code
         //    path (or a future SDK) raises it. Harmless; the ODataError filters above are the primary
         //    surface (mirrors ReplaceFileContentAsUserAsync's identical belt-and-suspenders comment).
         catch (ServiceException ex) when (ex.ResponseStatusCode == 403)
         {
-            _logger.LogError(ex, "Access denied uploading to container {ContainerId}: HTTP {StatusCode} - {Message}",
-                containerId, ex.ResponseStatusCode, ex.Message);
-            throw new UnauthorizedAccessException($"Access denied to container {containerId}: {ex.Message}", ex);
+            var graphMessage = WithoutFileName(ex.Message, path);
+            _logger.LogError("Access denied uploading to container {ContainerId}: HTTP {StatusCode} - {Message}",
+                containerId, ex.ResponseStatusCode, graphMessage);
+            throw new UnauthorizedAccessException($"Access denied to container {containerId}: {graphMessage}", ex);
         }
         catch (ServiceException ex) when (ex.ResponseStatusCode == 413)
         {
-            _logger.LogWarning("Content too large for path {Path}", path);
+            _logger.LogWarning("Content too large in container {ContainerId}: size={Size} extension={Extension}",
+                containerId, SizeOf(content), ExtensionOf(path));
             throw new ArgumentException("Content size exceeds limit. Use chunked upload for large files.", ex);
         }
         catch (ServiceException ex) when (ex.ResponseStatusCode == 429)
@@ -355,18 +378,22 @@ public class UploadSessionManager
             // FR-S09 item 6 (r8 task 016): same typed refusal as the ODataError filter above. Kept in
             // step with it so the belt-and-suspenders path cannot report a throttle differently.
             var retryAfter = ex.ResponseHeaders?.RetryAfter?.Delta;
-            _logger.LogWarning(ex, "Graph API throttling, retry after {RetryAfter}", retryAfter);
-            throw new GraphThrottledException(path, retryAfter, ex);
+            _logger.LogWarning("Graph API throttling for container {ContainerId}, retry after {RetryAfter}",
+                containerId, retryAfter);
+            throw new GraphThrottledException(UploadTargetIn(containerId), retryAfter, ex);
         }
         catch (ServiceException ex)
         {
-            _logger.LogError(ex, "Graph API error uploading file: HTTP {StatusCode} - {Message}",
-                ex.ResponseStatusCode, ex.Message);
-            throw new InvalidOperationException($"Failed to upload file: HTTP {ex.ResponseStatusCode} - {ex.Message}", ex);
+            var graphMessage = WithoutFileName(ex.Message, path);
+            _logger.LogError("Graph API error uploading file to container {ContainerId}: HTTP {StatusCode} - {Message}",
+                containerId, ex.ResponseStatusCode, graphMessage);
+            throw new InvalidOperationException($"Failed to upload file: HTTP {ex.ResponseStatusCode} - {graphMessage}", ex);
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to upload to path {Path} in container {ContainerId}", path, containerId);
+            _logger.LogError(
+                "Failed to upload in container {ContainerId} (extension={Extension}): {ExceptionType} - {Message}",
+                containerId, ExtensionOf(path), ex.GetType().Name, WithoutFileName(ex.Message, path));
             throw;
         }
     }
@@ -601,6 +628,86 @@ public class UploadSessionManager
         return null;
     }
 
+    // =============================================================================
+    // #4249 (owner option A, spaarkeai-mcp-bff-api-r3): what the upload paths may say about a file. The upload path
+    // is the file name, and legal file names carry client and matter names; these logs go to shared telemetry. Logs,
+    // trace tags and the exceptions built here carry the drive/container id, item id, size and extension — never the
+    // name. Pinned by tests/integration/regression/Issue4249_UploadLogsCarryNoFileNameTests.cs.
+    // =============================================================================
+
+    /// <summary>
+    /// The file's extension when it is a known file type (<see cref="LoggableExtensions"/>, lower-cased), <c>"(other)"</c> for any
+    /// other final dot-segment, and <c>"(none)"</c> without one — so a name like <c>"J.Smith"</c> or <c>"Acme Inc.Holdings"</c>
+    /// cannot leak its tail as an "extension".
+    /// </summary>
+    internal static string ExtensionOf(string? path)
+    {
+        var name = path ?? "";
+        var dot = name.LastIndexOf('.');
+        if (dot < 0 || dot < name.LastIndexOf('/'))
+        {
+            return "(none)";
+        }
+
+        var ext = name[(dot + 1)..].ToLowerInvariant();
+        return LoggableExtensions.Contains(ext) ? "." + ext : "(other)";
+    }
+
+    /// <summary>The file types an upload log may name: a closed list, so no part of a file's own name is ever logged as one.</summary>
+    private static readonly HashSet<string> LoggableExtensions = new(StringComparer.Ordinal)
+    {
+        "pdf", "doc", "docx", "docm", "dot", "dotx", "rtf", "txt", "md", "odt",
+        "xls", "xlsx", "xlsm", "xlsb", "csv", "ods",
+        "ppt", "pptx", "pptm", "odp",
+        "eml", "msg", "ics", "vcf",
+        "png", "jpg", "jpeg", "gif", "bmp", "tif", "tiff", "heic", "webp", "svg",
+        "zip", "7z", "json", "xml", "html", "htm", "vsdx", "one",
+        "mp3", "mp4", "m4a", "wav", "mov",
+    };
+
+    /// <summary>
+    /// <paramref name="text"/> (Graph's error text, an exception message) with the upload path and its file name —
+    /// plain and URL-escaped — replaced by <c>[file name]</c>.
+    /// </summary>
+    internal static string WithoutFileName(string? text, string? path)
+    {
+        if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(path))
+        {
+            return text ?? "";
+        }
+
+        var fileName = path[(path.LastIndexOf('/') + 1)..];
+        var result = text;
+        foreach (var form in new[] { path, Uri.EscapeDataString(path), fileName, Uri.EscapeDataString(fileName) }
+                     .Where(f => f.Length > 0)
+                     .Distinct()
+                     .OrderByDescending(f => f.Length))
+        {
+            result = result.Replace(form, "[file name]", StringComparison.OrdinalIgnoreCase);
+        }
+
+        return result;
+    }
+
+    /// <summary>The label the typed upload exceptions carry instead of the path: no item exists yet, so the container.</summary>
+    private static string UploadTargetIn(string containerId) => $"new item in container {containerId}";
+
+    private static string GraphMessageOf(Exception ex)
+        => ex is ODataError odata ? odata.Error?.Message ?? odata.Message : ex.Message;
+
+    private static long? SizeOf(Stream content)
+    {
+        try
+        {
+            return content.CanSeek ? content.Length : null;
+        }
+        catch (Exception)
+        {
+            // A stream that reports CanSeek but cannot give its length (or is disposed) only costs the log its size.
+            return null;
+        }
+    }
+
     /// <summary>
     /// Creates an upload session for large files APP-ONLY (broker).
     /// </summary>
@@ -643,12 +750,14 @@ public class UploadSessionManager
 
             if (session == null || string.IsNullOrEmpty(session.UploadUrl))
             {
-                _logger.LogError("Failed to create upload session for path {Path}", path);
+                _logger.LogError("Failed to create upload session for drive {DriveId} (extension={Extension})",
+                    driveId, ExtensionOf(path));
                 return null;
             }
 
-            _logger.LogInformation("Created upload session for drive {DriveId}, path {Path}, conflict behavior {ConflictBehavior}, expires at {ExpirationDateTime}",
-                driveId, path, conflictBehavior, session.ExpirationDateTime);
+            // #4249: drive, extension and expiry only — never the path (the file name) or the session URL.
+            _logger.LogInformation("Created upload session for drive {DriveId}, extension {Extension}, conflict behavior {ConflictBehavior}, expires at {ExpirationDateTime}",
+                driveId, ExtensionOf(path), conflictBehavior, session.ExpirationDateTime);
 
             return new UploadSessionResponse(
                 session.UploadUrl,
@@ -660,7 +769,10 @@ public class UploadSessionManager
             // An ODataError propagates unchanged: the route runs this inside GraphCallScope, which translates it to
             // SpaarkeStorageException with Graph's own status and code (the dead ServiceException-403 filter that
             // stood here never fired under Kiota, which raises ODataError).
-            _logger.LogError(ex, "Failed to create upload session for drive {DriveId}, path {Path}", driveId, path);
+            // #4249: the exception OBJECT is not logged — Graph's error text may name the file.
+            _logger.LogError(
+                "Failed to create upload session for drive {DriveId} (extension={Extension}): {ExceptionType} - {Message}",
+                driveId, ExtensionOf(path), ex.GetType().Name, WithoutFileName(GraphMessageOf(ex), path));
             throw;
         }
     }
@@ -721,8 +833,8 @@ public class UploadSessionManager
             // Handle response based on status code
             if (response.StatusCode == System.Net.HttpStatusCode.Accepted) // 202 - more chunks expected
             {
-                _logger.LogInformation("Uploaded chunk {Start}-{End} for session {UploadUrl}",
-                    range.Start, range.End, uploadSessionUrl);
+                // #4249: the session URL is not logged (pre-authenticated; it can carry the item path).
+                _logger.LogInformation("Uploaded chunk {Start}-{End}", range.Start, range.End);
                 return new ChunkUploadResponse(202);
             }
             else if (response.StatusCode == System.Net.HttpStatusCode.Created ||
@@ -750,8 +862,8 @@ public class UploadSessionManager
                     Folder: null
                 );
 
-                _logger.LogInformation("Completed upload session {UploadUrl}, item ID: {ItemId}",
-                    uploadSessionUrl, completedItemDto.Id);
+                _logger.LogInformation("Completed upload session, item ID: {ItemId}, size={Size}",
+                    completedItemDto.Id, completedItemDto.Size);
 
                 return new ChunkUploadResponse(201, completedItemDto);
             }
@@ -768,7 +880,7 @@ public class UploadSessionManager
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to upload chunk for session {UploadUrl}", uploadSessionUrl);
+            _logger.LogError("Failed to upload chunk: {ExceptionType}", ex.GetType().Name);
             return new ChunkUploadResponse(500);
         }
     }

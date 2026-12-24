@@ -49,6 +49,13 @@ public static class JobProcessingModule
         // AI-coupled handlers relocated to Services/Ai/Jobs/ per task 051 (FR-E3); JobType strings unchanged
         services.AddScoped<Sprk.Bff.Api.Services.Jobs.IJobHandler, Sprk.Bff.Api.Services.Ai.Jobs.AppOnlyDocumentAnalysisJobHandler>();
 
+        // spaarkeai-mcp-bff-api-r3 task 023 (FR-03, ADR-052: queue -> ADR-004 IJobHandler): the Copilot record pre-fill job, which reads a
+        // draft's staged files from RecordDraftStore (WorkspaceModule, singleton) and calls the pre-fill services (WorkspaceModule,
+        // scoped); IIdempotencyService is WorkersModule's. All unconditional, so IJobHandler enumeration never fails. The queue is the
+        // producer tasks 024 (create) and 042 (update) call; concrete, no interface (ADR-010).
+        services.AddScoped<Sprk.Bff.Api.Services.Jobs.IJobHandler, Sprk.Bff.Api.Services.Records.Jobs.RecordPrefillJobHandler>();
+        services.AddScoped<Sprk.Bff.Api.Services.Records.Jobs.RecordPrefillQueue>();
+
         // Insights Engine Phase 1 — D-P8 SPE-upload consumer (task 050).
         // Zone B IJobHandler per SPEC §3.5 (Services/Jobs/Insights/) — injects
         // IInsightsAi only (the Zone-A → Zone-B facade) and routes JobType
@@ -121,6 +128,37 @@ public static class JobProcessingModule
         services.AddScoped<Sprk.Bff.Api.Services.Intake.Engine.IntakeEngineDispatcher>();
         services.AddScoped<Sprk.Bff.Api.Services.Jobs.IJobHandler, Sprk.Bff.Api.Services.Intake.Engine.IntakeEngineTimeoutJobHandler>();
         services.AddScoped<Sprk.Bff.Api.Services.Intake.Engine.IntakeEngineCompletionJobHandler>();
+        //  - and its claim (a static descriptor, nothing constructed): the processor routes a completion by operation to the one handler
+        //    type that claims it, built once at startup; startup fails when segment or redline is unclaimed (task 014 of
+        //    specialist-legal-agents-contracts-r2).
+        Sprk.Bff.Api.Services.Intake.Engine.EngineCompletionClaims.ClaimEngineCompletions<Sprk.Bff.Api.Services.Intake.Engine.IntakeEngineCompletionJobHandler>(
+            services,
+            Sprk.Bff.Api.Services.Intake.Engine.IntakeEngineOperations.Segment,
+            Sprk.Bff.Api.Services.Intake.Engine.IntakeEngineOperations.Redline);
+
+        // The contract agents' engine operations (specialist-legal-agents-contracts-r2 task 014 part B; ADR-032, ADR-052). Their own switch
+        // ContractAgents:EngineOperations:Enabled (off by default) is read per call by the three types below; intake's switches never
+        // affect it and it never affects intake. Registration is UNCONDITIONAL and symmetric: every constructor dependency is registered on
+        // every stamp (options, the scope's provider, the clock, intake's dispatcher and staging), and the run records, which exist only
+        // where the AI services do, are resolved lazily after the switch. No Null peer is needed: with the switch off nothing is written,
+        // staged or sent.
+        //  - the dispatch service is called by a review function (task 020 onwards);
+        //  - the timeout handler is an IJobHandler of its own job type on the jobs queue (not intake's IntakeEngineTimeout);
+        //  - the completion handler is concrete only, claimed by operation like intake's, so a fault constructing it cannot touch
+        //    an intake completion.
+        services.Configure<Sprk.Bff.Api.Configuration.ContractEngineOptions>(
+            configuration.GetSection(Sprk.Bff.Api.Configuration.ContractEngineOptions.SectionName));
+        services.AddScoped<Sprk.Bff.Api.Services.Ai.ContractEngine.ContractEngineDispatchService>();
+        services.AddScoped<Sprk.Bff.Api.Services.Jobs.IJobHandler, Sprk.Bff.Api.Services.Ai.ContractEngine.ContractEngineTimeoutJobHandler>();
+        //  - the general contract review's ONE follow-up job (task 020; owner decision 2026-12-09, intake-r1 and consolidation-r1 conditions): the
+        //    completion handler sends it through the sender when a review-segment completes, and its own IJobHandler runs the position plan, so the
+        //    model call never runs on intake's completion processor. The handler never sends, submits or builds a job (ContractReviewJobNeverSendsGuardTests).
+        services.AddScoped<Sprk.Bff.Api.Services.Ai.ContractEngine.ContractReviewJobSender>();
+        services.AddScoped<Sprk.Bff.Api.Services.Jobs.IJobHandler, Sprk.Bff.Api.Services.Ai.ContractEngine.ContractReviewJobHandler>();
+        services.AddScoped<Sprk.Bff.Api.Services.Ai.ContractEngine.ContractEngineCompletionHandler>();
+        Sprk.Bff.Api.Services.Intake.Engine.EngineCompletionClaims.ClaimEngineCompletions<Sprk.Bff.Api.Services.Ai.ContractEngine.ContractEngineCompletionHandler>(
+            services,
+            [.. Sprk.Bff.Api.Services.Ai.ContractEngine.ContractEngineCompletionHandler.ClaimedOperations]);
 
         // The completion consumer is the ONE hosted service this adds, and only on a stamp that deploys the engine: no queue name,
         // no processor (ADR-032 conditional registration; the engine's queues exist only where it is deployed).

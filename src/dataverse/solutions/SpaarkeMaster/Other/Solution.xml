@@ -89,6 +89,8 @@
       <RootComponent type="1" schemaName="email" behavior="2" />
       <RootComponent type="1" schemaName="sprk_accounttype_ref" behavior="0" />
       <RootComponent type="1" schemaName="sprk_affinity" behavior="0" />
+      <RootComponent type="1" schemaName="sprk_agentprofile" behavior="0" />
+      <RootComponent type="1" schemaName="sprk_agentprofileversion" behavior="0" />
       <RootComponent type="1" schemaName="sprk_agreement" behavior="0" />
       <RootComponent type="1" schemaName="sprk_agreementtype" behavior="0" />
       <RootComponent type="1" schemaName="sprk_aiactiontype" behavior="0" />

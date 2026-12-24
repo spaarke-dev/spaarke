@@ -1,10 +1,10 @@
 # sprk_docketreminder (Docket Reminder)
 
 > **Project**: spaarke-rules-engine-r1, task 306 (FR-22; design 8.3 and 15.1 M8)
-> **Last Updated**: 2026-12-22
+> **Last Updated**: 2026-12-23
 > **Status**: Specified and scripted. **Not live anywhere.** Task 700 applies it, with the owner's go.
 > **Script**: `scripts/rules/Deploy-RulesReminderTable.ps1` (idempotent, additive; `-PlanOnly`, `-WhatIf`, `-Apply`, `-Verify`). Proof: `tests/scripts/Deploy-RulesReminderTable.Tests.ps1` (in-memory Dataverse, 23 tests).
-> **Reader and writer**: `ReminderStore`, used by the reminder sweep and its delivery job (task 412, built, off by default). It runs only after task 700 has applied the table; without it a run fails with `reminder.table_missing`.
+> **Reader and writer**: `ReminderStore`, used by the reminder sweep and its delivery job (task 412, built, off by default). It runs only after task 700 has applied the table; without it a run fails with `reminder.table_missing`. A person's snooze, suppression or override is written through the same store by the routes below (#4473).
 
 ## Purpose
 
@@ -41,6 +41,21 @@ The delivery job **sends first, then logs**:
 
 A job that crashes part way is retried under the same ADR-004 key and writes only the notices that are missing. Claiming the log row before sending would lose a notice if the job crashed between the two. An upsert by the alternate key is never a guard: it updates an existing row and refuses nothing.
 
+### A person's requests (#4473)
+
+`PUT /api/rules/tasks/{taskId}/reminders/{offset}/snooze`, `/suppress` and `/override`. Each writes the one row of its key: it creates it, or changes the row that holds the key, active or not. A changed row is active again and its delivery columns are cleared. Every change of an existing row is conditional on its version. For a person's request the last one wins (after three clashes: 409). When the delivery job settles a snooze that was set again meanwhile, it writes nothing, so the new snooze stays due.
+
+| Request | Refused when |
+|---|---|
+| Any | The offset is not a canonical period (400); reminders are switched off, or the settings, the release or the table cannot be read (503); the Task is not an open engine Task with a due date from today on (422) |
+| Snooze | The time has no UTC offset (400); it is past, before the reminder's own day, or less than two hours before the due date ends in the Task's office; the Task has no such reminder, or it is a digest reminder, which is never sent (422) |
+| Suppress | It is a Mandatory rule's own reminder, or the Task has no such reminder (422) |
+| Override | The role is not an assignee role or a mapped notice group, or it is the external assignee, who gets no rule notices; the offset is further ahead than both `dispatchHorizon` and the longest reminder in the applied release (422); on an assigned Task the role is one that fills its slots (it means the people assigned now, who are already told); the reminder is a digest one; its day has passed and a nearer reminder took its place (422); it was already sent for the current due date (409) |
+
+An override with no role restores the rule's own reminder with its own recipients, which is how a suppression is taken back. That is accepted at any time, also after the delivery, because it holds for the next due date too. A person who may read the Task but is not a recipient of the reminder can snooze it. Nobody else's reminder changes, and nothing is sent to that person at the snoozed time, unless they are the Task's Assigned Paralegal 1: as the person a reminder falls back to, they are told at the snoozed time in any case.
+
+**What an inactive Snooze row means:** the snooze is over without a delivery. The sweep ended it because that person could not be told at the snoozed time. The sweep ignores the row, and the person's next snooze makes it active again.
+
 ## Table type: standard (M8)
 
 | Item | Value |
@@ -70,7 +85,7 @@ Every column is written only by the BFF (the server write path). Ids, codes and 
 | Delivered On | `sprk_deliveredon` | Date and time (UserLocal, explicit) | Empty until the reminder is delivered. |
 | Delivery Job Id | `sprk_deliveryjobid` | Text (36) | The ADR-004 delivery job id, a GUID in D form. |
 | Channel | `sprk_channel` | Choice (local) | In app 100000000, Email 100000001, Digest 100000002, in the order of `Spaarke.Rules.Model.ParametersDelivery`. |
-| Created By (Person) | `sprk_createdbyperson` | Lookup -> `systemuser`, **RemoveLink** | The person who snoozed, suppressed or overrode the reminder, resolved server-side (`createdby` is the BFF application user). Empty when the sweep wrote the row: set only when a person started the chain (uac-r2 absent-record rule 2). |
+| Created By (Person) | `sprk_createdbyperson` | Lookup -> `systemuser`, **RemoveLink** | The person who last snoozed, suppressed or overrode the reminder, resolved server-side (`createdby` is the BFF application user). Empty when the sweep wrote the row: set only when a person started the chain (uac-r2 absent-record rule 2). |
 
 The four key columns are created application-required (what a create body honours) and raised to **SystemRequired**, which Dataverse enforces on every write. A row with a null key column would escape the unique key. `-Verify` checks the level.
 
@@ -89,7 +104,7 @@ The four key columns are created application-required (what a create body honour
 
 The Task relationship is not parental: only delete cascades. The BFF sets the row's owner itself (see Security), so a Task reassign or share never cascades onto the reminder rows.
 
-`statecode` and `statuscode` keep the platform values. The sweep reads **active** rows only. It makes a Snooze row inactive when that person may not be told at the snoozed time (no access, no longer a recipient), so the reminder itself judges them again and can fall back. An inactive row still holds its key: the snooze route must reactivate that row, not create a second one.
+`statecode` and `statuscode` keep the platform values. The sweep reads **active** rows only. It makes a Snooze row inactive when that person may not be told at the snoozed time (no access, no longer a recipient), so the reminder itself judges them again and can fall back. An inactive row still holds its key, so the snooze route reactivates that row instead of creating a second one.
 
 No form, view, ribbon, plugin, business rule, calculated or rollup column, or flow (ADR-002).
 
@@ -103,7 +118,7 @@ No form, view, ribbon, plugin, business rule, calculated or rollup column, or fl
 | Writer-only in code | `RecordTableRules` registers the table with `GenericCreateRefused` and all of its columns writer-only, so the generic create path and the client guard refuse it. | Task 412 |
 | Field security | None. Nobody but the BFF holds Create or Write, so a column mask would add nothing. | n/a |
 | Follow the Task | Not needed: no person reads the table, so a row does not move when its Task turns Secure or is re-owned. A notice is access-checked on the Task for each recipient when it is sent. Giving any person Read on this table reopens this ruling. | - |
-| Person routes | Snooze, suppress and override routes check the caller's own access to the Task, as the caller, before writing (Write, unless the owner rules Read). An unreadable Task answers exactly like an absent one (NFR-01). `sprk_createdbyperson` is the WhoAmI of the OBO token, never taken from the request body. | Follow-up to task 412 (not built) |
+| Person routes | Internal users only, then the caller's own access to the Task, asked as the caller before anything is read: **Read to snooze** (owner ruling 2026-12-23), **Write to suppress or override**. An unreadable Task answers exactly like an absent one (NFR-01). The snooze's recipient key and `sprk_createdbyperson` are the caller's `systemuserid`, resolved from their token, never taken from the request. | #4473 (built) |
 | Team recipients | Trimmed per member at send time. A snooze is per person (owner ruling 2026-12-22): one member's snooze never defers the reminder for the others. | Task 412 |
 | Delivery log content | Ids and codes only: no rendered content and no recipient names. | Task 412 |
 

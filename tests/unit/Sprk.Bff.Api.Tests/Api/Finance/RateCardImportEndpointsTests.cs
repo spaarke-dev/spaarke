@@ -52,6 +52,7 @@ public sealed class RateCardImportEndpointsTests
         { "GET", Template },
         { "POST", $"{Import}?procedureVersionId={VersionId}&name=Card" },
         { "POST", $"/api/finance/ratecards/{CardId}/publish" },
+        { "DELETE", $"/api/finance/ratecards/{CardId}" },
     };
 
     internal sealed class Host : IAsyncDisposable
@@ -315,6 +316,44 @@ public sealed class RateCardImportEndpointsTests
         (await Json(response))["reasonCode"]!.GetValue<string>().Should().Be(FinanceAuthorizationFilter.InsufficientPrivilegeReasonCode);
         host.Probe.Calls.Should().Contain(c => c.Privilege == missing && c.HasToken, "asked of Dataverse as the caller");
         host.Service.VerifyNoOtherCalls();
+    }
+
+    [Theory(DisplayName = "ISS-083 must-fire: the delete of a draft with one table privilege missing is 403 insufficient_privilege and never reaches the service")]
+    [InlineData("prvCreatesprk_ratecard")]
+    [InlineData("prvCreatesprk_Timekeeper")]
+    [InlineData("prvWritesprk_ruleset")]
+    public async Task DeleteDraft_NeedsEveryTablePrivilege(string missing)
+    {
+        await using var host = await Host.StartAsync();
+        host.CardOfProcedure(CardId, VersionId, ProcedureId);
+        host.Probe.Release(missing);
+
+        var response = await host.Client.SendAsync(Req("DELETE", $"/api/finance/ratecards/{CardId}"));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await Json(response))["reasonCode"]!.GetValue<string>().Should().Be(FinanceAuthorizationFilter.InsufficientPrivilegeReasonCode);
+        host.Service.VerifyNoOtherCalls();
+    }
+
+    [Theory(DisplayName = "ISS-083 (uac-r2): what a delete answers by what the caller may read; only a readable card and Procedure say more than 'not found'")]
+    [InlineData(AccessRights.None, AccessRights.Read | AccessRights.Write, HttpStatusCode.NotFound)]
+    [InlineData(AccessRights.Read, AccessRights.None, HttpStatusCode.NotFound)]
+    [InlineData(AccessRights.Read, AccessRights.Read, HttpStatusCode.Forbidden)]
+    [InlineData(AccessRights.Read, AccessRights.Read | AccessRights.Write, HttpStatusCode.NoContent)]
+    public async Task DeleteDraft_ByWhatTheCallerMayRead(AccessRights onCard, AccessRights onProcedure, HttpStatusCode expected)
+    {
+        await using var host = await Host.StartAsync();
+        host.CardOfProcedure(CardId, VersionId, ProcedureId);
+        host.Access.Grant("sprk_ratecards", CardId, onCard);
+        host.Access.Grant("sprk_procedures", ProcedureId, onProcedure);
+        host.Service.Setup(s => s.DeleteDraftAsync(CardId, VersionId, ProcedureId, It.IsAny<Guid?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(RateCardOutcome<RateCardDeleted>.Done(new RateCardDeleted(CardId)));
+
+        var response = await host.Client.SendAsync(Req("DELETE", $"/api/finance/ratecards/{CardId}"));
+
+        response.StatusCode.Should().Be(expected);
+        host.Service.Verify(s => s.DeleteDraftAsync(CardId, VersionId, ProcedureId, It.IsAny<Guid?>(), It.IsAny<CancellationToken>()),
+            expected == HttpStatusCode.NoContent ? Times.Once() : Times.Never());
     }
 
     [Fact(DisplayName = "ISS-084 must-fire: a caller holding only the three Create markers cannot publish")]

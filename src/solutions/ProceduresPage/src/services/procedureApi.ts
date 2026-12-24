@@ -6,6 +6,8 @@
  *   Procedures is the only read that does not come from here (owner choice A1: `procedureList.ts`, `Xrm.WebApi`, read only).
  * - `GET /api/finance/rulesets/{id}` (task 076): the drafting job's StatusUrl, read while a drafting run is pending (`drafting.ts`).
  * - `GET /api/finance/files/{fileId}/content` (task 090): the bytes of a version's document (owner choice B1).
+ * - `/api/finance/ratecards/...` (task 078, #4465; `RateCardImportEndpoints.cs`): the import template, the import of a rate workbook into a
+ *   Draft version, and publish / delete of a Draft rate card. Each is one call, like every other write.
  *
  * The `call` / {@link ApiResult} pattern is RuleReview's `ruleSetApi.ts`; the failure shape and `toFailure` are shared with it
  * (`_ebilling-shared/problemFailure.ts`, #2866). `authenticatedFetch` THROWS on any non-2xx (`ApiError`, with the parsed ProblemDetails)
@@ -13,7 +15,7 @@
  * `@spaarke/auth` guards. Authorization, validation and every lifecycle rule (I-P1..I-P5) live in the server.
  */
 
-import type { AuthenticatedFetchFn } from '@spaarke/auth';
+import { problemOf, type AuthenticatedFetchFn } from '@spaarke/auth';
 import { toFailure, type ApiFailure, type ApiResult } from '../../../_ebilling-shared/problemFailure';
 
 // The failure shape is the e-billing pages' shared one (#2866), re-exported so the page's imports stay where they were.
@@ -72,6 +74,21 @@ export interface ProcedureVersionView {
   canUploadFile?: boolean | null;
   /** May the caller start drafting this version's rules. Set on Draft versions only; missing, null or false hides the button. */
   canDraft?: boolean | null;
+  /**
+   * The version's rate cards the caller may read, on a Rate card Procedure (#4465; see the Procedure's `rateCardsHidden`). Null or missing on
+   * any other Procedure; on a Rate card one it means they could not be read.
+   */
+  rateCards?: RateCardView[] | null;
+}
+
+/** One rate card of a version. */
+export interface RateCardView {
+  id: string;
+  name: string | null;
+  /** `Draft` or `Published`. */
+  status: string;
+  effectiveFrom: string | null;
+  effectiveTo: string | null;
 }
 
 /** The permission flags a version carries itself (the rest are on the Procedure, {@link ProcedurePermissions}). */
@@ -92,6 +109,8 @@ export interface ProcedureView {
   notes: string | null;
   ruleSetId: string | null;
   versions: ProcedureVersionView[];
+  /** True when at least one rate card is left out of the versions' `rateCards` because the caller may not read it (#4465). */
+  rateCardsHidden?: boolean | null;
   /** The caller's write permissions on this Procedure (owner option A). May be null or missing: then every write button is hidden. */
   permissions?: ProcedurePermissions | null;
 }
@@ -107,6 +126,10 @@ export interface ProcedurePermissions {
   canPublish?: boolean | null;
   canRetireVersion?: boolean | null;
   canRetire?: boolean | null;
+  /** Import a rate workbook (#4465). */
+  canImportRateCards?: boolean | null;
+  /** Publish and delete Draft rate cards (#4465). */
+  canManageRateCards?: boolean | null;
 }
 
 /** `GET /api/finance/procedures/permissions`: whether the caller may create a Procedure (a hint; `POST /procedures` decides). */
@@ -190,6 +213,54 @@ export interface ProcedureVersionFileStored {
   fileId: string;
 }
 
+/** `201` of the rate workbook import. */
+export interface RateCardImported {
+  rateCardId: string;
+  sourceFileId: string;
+  status: string;
+  rateCount: number;
+  timekeepersCreated: number;
+  timekeepersReused: number;
+}
+
+export interface RateCardPublished {
+  rateCardId: string;
+  status: string;
+  timekeepersApproved: number;
+}
+
+/** One problem of a refused workbook (400 `ratecard.import_invalid`, `errors[]`). */
+export interface RateRowError {
+  sheet: string | null;
+  row: number | null;
+  column: string | null;
+  message: string;
+}
+
+/**
+ * The import's result. Its failure also carries the workbook rows: the shared `toFailure` keeps only the `errors` members the other routes
+ * send (policy, rule, field), so the sheet, row and column are read here from the same ProblemDetails.
+ */
+export type RateImportResult =
+  | { ok: true; value: RateCardImported }
+  | { ok: false; failure: ApiFailure & { rowErrors: RateRowError[] } };
+
+/** The `errors` of a refused import; `[]` for any other failure. */
+export function rowErrorsOf(err: unknown): RateRowError[] {
+  const errors = problemOf(err)?.errors;
+  if (!Array.isArray(errors)) return [];
+  const text = (v: unknown) => (typeof v === 'string' && v.length > 0 ? v : null);
+  return errors
+    .filter((e): e is Record<string, unknown> => typeof e === 'object' && e !== null)
+    .map(e => ({
+      sheet: text(e.sheet),
+      row: typeof e.row === 'number' ? e.row : null,
+      column: text(e.column),
+      message: text(e.message) ?? '',
+    }))
+    .filter(e => e.message !== '' || e.sheet !== null || e.column !== null);
+}
+
 /**
  * The part of the rule set read (`RuleSetDetail`, task 076) the page uses while a drafting run is pending. `notConverted` is null until
  * the drafting run of the Procedure's highest-numbered version has finished (the drafted marker); `[]` for a run that left nothing out.
@@ -221,6 +292,11 @@ export const CODE_SOURCE_MISSING = 'ruleset.source_missing';
 export const CODE_ALREADY_DRAFTED = 'ruleset.already_drafted';
 export const CODE_DRAFTING_IN_PROGRESS = 'ruleset.drafting_in_progress';
 export const CODE_DRAFTING_STATE_UNKNOWN = 'ruleset.drafting_state_unknown';
+export const CODE_RATE_IMPORT_FAILED = 'ratecard.import_failed';
+/** 503 of a rate import (and a file upload) in an environment without a file store: refused before anything is written. */
+export const CODE_FILE_STORE_NOT_CONFIGURED = 'stored_file.store_not_configured';
+/** 503 of the version's and a rate card's publish: the published rates could not be read, so nothing was published. */
+export const CODES_RATES_UNKNOWN = ['procedure.rates_unknown', 'ratecard.rates_unknown'] as const;
 
 /** One line for a failure: the server's detail, as returned, with its stable code. */
 export function describeFailure(f: ApiFailure): string {
@@ -258,10 +334,19 @@ export interface ProcedureApi {
   readRuleSet(ruleSetId: string, statusUrl?: string): Promise<ApiResult<RuleSetRead>>;
   /** The bytes of a version's document, from the content route. */
   fetchFile(fileId: string): Promise<ApiResult<FetchedFile>>;
+  /** The rate workbook template (.xlsx). */
+  rateCardTemplate(): Promise<ApiResult<FetchedFile>>;
+  /** Imports a workbook as a Draft rate card of the version; the workbook becomes the version's document. */
+  importRateCard(versionId: string, name: string, file: Blob, fileName: string): Promise<RateImportResult>;
+  publishRateCard(rateCardId: string): Promise<ApiResult<RateCardPublished>>;
+  /** Deletes a Draft rate card (204, no body). */
+  deleteRateCard(rateCardId: string): Promise<ApiResult<void>>;
 }
 
 export const PROCEDURES_ROUTE = '/api/finance/procedures';
 export const RULESETS_ROUTE = '/api/finance/rulesets';
+export const RATECARDS_ROUTE = '/api/finance/ratecards';
+export const RATE_TEMPLATE_FILE_NAME = 'rate-card-import-template.xlsx';
 const RULESET_READ_PATH = /^\/api\/finance\/rulesets\/[0-9a-fA-F-]{36}$/;
 
 export function createProcedureApi(fetchFn: AuthenticatedFetchFn, bffBaseUrl: string): ProcedureApi {
@@ -315,5 +400,24 @@ export function createProcedureApi(fetchFn: AuthenticatedFetchFn, bffBaseUrl: st
     },
 
     fetchFile: fileId => call<FetchedFile>(`${host}/api/finance/files/${enc(fileId)}/content`, GET, async res => ({ blob: await res.blob() })),
+
+    rateCardTemplate: () => call<FetchedFile>(`${host}${RATECARDS_ROUTE}/import-template`, GET, async res => ({ blob: await res.blob() })),
+
+    importRateCard: async (versionId, name, file, fileName) => {
+      // Multipart: the browser sets the boundary, so no Content-Type header is given here.
+      const form = new FormData();
+      form.append('file', file, fileName);
+      const url = `${host}${RATECARDS_ROUTE}/import?procedureVersionId=${enc(versionId)}&name=${encodeURIComponent(name)}`;
+      try {
+        const res = await fetchFn(url, { method: 'POST', body: form });
+        return { ok: true, value: (await res.json()) as RateCardImported };
+      } catch (err) {
+        return { ok: false, failure: { ...toFailure(err), rowErrors: rowErrorsOf(err) } };
+      }
+    },
+
+    publishRateCard: id => json<RateCardPublished>(`${host}${RATECARDS_ROUTE}/${enc(id)}/publish`, POST),
+    // 204: there is no body, so none is read.
+    deleteRateCard: id => call<void>(`${host}${RATECARDS_ROUTE}/${enc(id)}`, { method: 'DELETE' }, async () => undefined),
   };
 }

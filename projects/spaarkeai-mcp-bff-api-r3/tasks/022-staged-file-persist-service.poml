@@ -1,0 +1,145 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="022" project="spaarkeai-mcp-bff-api-r3">
+  <metadata>
+    <title>Server-side staged-file save to a record (StagedDocumentPersistService)</title>
+    <phase>1 Create</phase>
+    <gate>Startable. Step 1's reuse decision is recorded in notes/decisions.md before any code (see the planning finding in &lt;background&gt;).</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags include bff-api; new service composing SPE writes, sprk_document creation and indexing as the caller (security-relevant write path)</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Cross-cutting composition of four existing write-path components (container resolver, SpeFileStore, document create + pointer attach, indexing) whose security checks must be reused, not copied; reuse target differs from the spec's assumption</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>B</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>bff-api, refactoring, integration-test, tenant-isolation</tags>
+    <estimated-effort>5-7 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Create an injectable StagedDocumentPersistService in BFF/Services/Documents/ that saves one staged file (bytes held by the server) to an existing matter or project as the signed-in caller exactly as the Console Create wizard's upload pipeline does: record-keyed SPE upload through SpeFileStore into the container derived from the record, a sprk_document linked to the record, the file attached to it server-side, and RAG indexing queued. Tasks 026 (commit create) and 043 (save changes) call it.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the BFF document write path (RecordContainerResolver, SpeFileStore, UploadAttribution, DocumentContainerRelocator, post-upload indexing) and caller-scoped authorization.</role>
+  <goal>One service method, called with explicit inputs (tenant, caller oid, target record table + id, file name, content type, bytes, correlation id), produces the same SPE item, sprk_document row, pointer and indexing job the wizard pipeline produces for the same file, or a coded failure; no existing route's behaviour changes.</goal>
+
+  <context>
+    <background>Spec FR-06 (c)(f), FR-12 (file on Yes), reuse-scan.md row 7 ("extend the chat persist path, moved into a shared service if needed").
+PLANNING FINDING (2026-12-12, verified in code): ChatDocumentEndpoints.PersistDocumentAsync (:1221) does NOT do what FR-06 needs. It uploads to the configured EmailProcessing:DefaultContainerId through SpeFileStore.UploadSmallToStagingAsUserAsync (:1359), creates no sprk_document, and queues no indexing ("triggered client-side", :1378). The wizard's pipeline is the one FR-06 describes: EntityCreationService.uploadAndCreateDocuments (UIC services/EntityCreationService.ts:523) → PUT /api/obo/records/{entity}/{recordId}/files/{path} (OBOEndpoints.cs:102: RecordContainerResolver.ResolveForRecordAsync, SpeFileStore.UploadSmallAsync app-only after the record route filter, UploadAttribution record of the uploader :191) → sprk_document create through POST /api/v1/child-records/sprk_document (RecordTableRules.cs:362) → POST /api/v1/documents/{id}/file (DataverseDocumentsEndpoints.cs:266 / :1000: DocumentContainerRelocator.AttachFileAsync :534 with explicit callerObjectId and tenant, then EnqueueAttachedFileIndexingAsync :1123 via IRelocatedFileIndexing) → POST /api/documents/{id}/analyze (Document Profile). This task composes those server components; the chat persist endpoint is left unchanged unless step 1 shows it can move onto the service with byte-identical behaviour.</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Documents/StagedDocumentPersistService.cs (+ its request/result records)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/DocumentsModule.cs (one Scoped registration beside DocumentContainerRelocator, :64-66)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/DataverseDocumentsEndpoints.cs (only if EnqueueAttachedFileIndexingAsync :1123 is moved to a shared internal helper the service also calls; route behaviour unchanged)</file>
+      <file role="new">tests/integration/data-mutation/DocumentContainer/StagedDocumentPersistServiceTests.cs</file>
+      <file role="new">tests/integration/auth/Documents/StagedDocumentPersistServiceAuthTests.cs (caller without access to the record; other tenant)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/OBOEndpoints.cs (:102-200 record-keyed upload; TryRecordUploadAsync)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Infrastructure/Dataverse/RecordContainerResolver.cs (ResolveForRecordAsync :205)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Documents/DocumentContainerRelocator.cs (AttachFileAsync :534)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Documents/UploadAttribution.cs (RecordItemAsync :68)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordCreationService.cs (CreateAsync :147 for the sprk_document row, as the child-records route builds it: Api/ChildRecordEndpoints.cs:326-390)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Ai/ChatDocumentEndpoints.cs (PersistDocumentAsync :1221 — read for the staging pattern; see background)</file>
+      <file role="canonical-reference">tests/integration/data-mutation/DocumentContainer/DocumentContainerRelocatorTests.cs and RelocatedFileIndexingTests.cs (test shape)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="none" status="complete">No project task dependency. Consumers: 026, 043.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-007">Every SPE write in this service goes through SpeFileStore; the container comes from RecordContainerResolver.ResolveForRecordAsync for the target record, never from configuration or the caller (a secure record with no container fails closed, as the OBO route does).</constraint>
+    <constraint source="ADR-028">The service authorizes as the caller with the existing decisions the wizard's routes use (the record route filter's decision on the target record — RecordRouteAccessAuthorizationFilter.DecideRouteRecordAsync or the filter the OBO route applies; RecordCreationService's caller checks for the sprk_document; AttachFileAsync's creator/uploader/container checks with the explicit callerObjectId). It copies no check and adds no app-only bypass; a missing caller oid or tenant is refused before any write.</constraint>
+    <constraint source="ADR-052">The service takes explicit inputs and no HttpContext; where an existing callee still needs request state, pass the current request's values explicitly or refactor that callee to take them — never construct a detached HttpContext, never carry a user token past the request.</constraint>
+    <constraint source="ADR-002">The sprk_document row is created only through RecordCreationService (the child-records route's request shape); the pointer columns are written only by DocumentContainerRelocator.AttachFileAsync. No new write path for either.</constraint>
+    <constraint source="project">Failure semantics for callers: a file that fails at any step returns a coded warning result (never throws to the tool); a document row whose file could not be attached is removed or left as the wizard leaves it (match the wizard's _deleteUnattachedDocument behaviour; record which). Indexing and Document Profile are queued as the wizard's pipeline queues them; a queue failure is a warning.</constraint>
+    <constraint source="ADR-015">Logs carry document id, sizes, outcome codes, correlation id and opaque oid/tid only — never file names or content (the chat endpoint's existing Filename log line is not copied).</constraint>
+    <constraint source="ADR-010">One concrete Scoped registration in DocumentsModule.cs; no interface unless a test seam needs one (state which).</constraint>
+    <constraint source="project">No existing route changes behaviour: ChatDocumentEndpoints persist, PUT /api/obo/records/.../files, POST /api/v1/documents/{id}/file. If a private helper is moved to be shared, characterization tests of the route are written first and pass unchanged after.</constraint>
+    <constraint source="project">uac-r2 reviews the caller path before merge (SendMessage local_94feedd9-4df1-43b0-b64b-8f530ca3626a with the PR link); record the outcome in the task notes.</constraint>
+    <constraint source="ADR-029">Every change this task makes under src/server/api/Sprk.Bff.Api/ is listed in the PR with a Placement Justification citing .claude/constraints/bff-extensions.md (spec "Placement &amp; New Components"); the PR records the publish-size delta against a fresh master build (+5 MB or more needs justification; 55 MB total triggers architecture review; 60 MB is a hard stop); dotnet list package --vulnerable --include-transitive shows no new HIGH CVE.</constraint>
+    <constraint source="ADR-038">Every test this task adds lives on a KEEP path (tests/integration/{auth,contract,regression,data-mutation}/** or tests/unit/domain/**); mocks only at module boundaries (Graph/SpeFileStore operations, Dataverse client); no Mock&lt;HttpMessageHandler&gt; or Mock&lt;IServiceClient&gt;.</constraint>
+    <constraint source="project">Before starting, merge origin/master into the branch (merge, never rebase). Before each push run bash scripts/quality/check-changed-cs-format.sh origin/master. CS0618 is a build error: migrate, never suppress.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarkeai-mcp-bff-api-r3/spec.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/CLAUDE.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/notes/reuse-scan.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>docs/architecture/DOCUMENT-PROFILE-AND-AI-EXECUTION-MODELS.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>.claude/patterns/auth/uac-access-control.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-007-spefilestore.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/adr/ADR-029-bff-publish-hygiene.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+    <patterns>
+      <pattern name="Record-keyed upload + attach + index (the wizard pipeline)" location="src/client/shared/Spaarke.UI.Components/src/services/EntityCreationService.ts">uploadAndCreateDocuments :523 — the client order this service reproduces on the server</pattern>
+      <pattern name="SPE read/write" location="src/server/api/Sprk.Bff.Api/Infrastructure/Graph/SpeFileStore.cs">CAPABILITY-INDEX row 13</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Merge origin/master. Trace the wizard pipeline end to end on the server (OBO record-keyed upload, sprk_document child-records create, attach route, indexing enqueue, analyze route) and the chat persist endpoint; write the reuse decision to notes/decisions.md: which components the service calls, whether the chat persist endpoint moves onto it (only if byte-identical), and how each caller check is reached without HttpContext.</step>
+    <step order="2">Where a needed step is private to a route (e.g. EnqueueAttachedFileIndexingAsync), write characterization tests of that route first, then move the logic to an internal shared helper both call.</step>
+    <step order="3">Implement StagedDocumentPersistService.SaveAsync(StagedDocumentSaveRequest, CancellationToken) → StagedDocumentSaveResult {DocumentId?, Warning code?}; register it in DocumentsModule.cs.</step>
+    <step order="4">Write data-mutation tests (container from the record, document linked, pointer attached, indexing queued, profile queued as the wizard does, failure → warning, unattached row handled) and auth tests (unreadable record, other tenant, missing oid).</step>
+    <step order="5">Run Documents/DocumentContainer suites, ArchTests (SpeWriteSinkContainerProvenanceGuardTests must classify the new sink — add its row if the guard requires it), build; measure publish-size delta and CVE check; send uac-r2 the PR link.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory: task-create Step 5, FAILURE-MODES G-16), set the POML &lt;status&gt; to completed, and run pwsh scripts/check-task-status-drift.ps1</step>
+    <step order="7">If any deviations from plan, document in projects/spaarkeai-mcp-bff-api-r3/notes/ (decisions go to notes/decisions.md)</step>
+  </steps>
+
+  <escalation>
+    <trigger>If AttachFileAsync's "the caller uploaded it" check cannot be met for a server-side upload on the caller's behalf without weakening it (UploadAttribution must record the caller as uploader exactly as the OBO route does), STOP and escalate to the owner and uac-r2 (security-sensitive, root CLAUDE.md §6).</trigger>
+    <trigger>If any authorization step depends on request or session state that cannot be passed explicitly, STOP and escalate rather than building an HttpContext.</trigger>
+    <trigger>If SpeWriteSinkContainerProvenanceGuardTests or another ArchTest refuses the new SPE write sink, STOP and escalate with the guard's message; do not add a baseline exemption.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan.md row 7 (verdict: extend the chat persist path through SpeFileStore; this task found the chat path saves to a config staging container with no sprk_document, so the reuse target is the wizard pipeline's server components); CAPABILITY-INDEX row 13 (SpeFileStore) and row 4 (RecordCreationService for the sprk_document row); OBOEndpoints.cs:102, DocumentContainerRelocator.cs:534, DataverseDocumentsEndpoints.cs:1123.</existing>
+    <extension>No single existing component does the four steps server-side for bytes the server holds: today the browser orchestrates them across three routes. The service composes the existing components and adds no new check, store or upload stack.</extension>
+    <cost-of-doing-nothing>Files staged in Copilot cannot be saved as documents on the new or updated record (FR-06 c/f, FR-12 file on Yes, success criteria 1 and 6), because the widget holds no token and must not upload bytes itself.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">dotnet build src/server/api/Sprk.Bff.Api/; dotnet test tests/integration (DocumentContainer, Documents suites); dotnet test tests/Spaarke.ArchTests</tool>
+    <tool name="terminal">bash scripts/quality/check-changed-cs-format.sh origin/master</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Documents/StagedDocumentPersistService.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Infrastructure/DI/DocumentsModule.cs</output>
+    <output type="test">tests/integration/data-mutation/DocumentContainer/StagedDocumentPersistServiceTests.cs</output>
+    <output type="test">tests/integration/auth/Documents/StagedDocumentPersistServiceAuthTests.cs</output>
+    <output type="docs">projects/spaarkeai-mcp-bff-api-r3/notes/decisions.md (reuse decision)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given a matter the caller can write and a staged PDF, SaveAsync uploads the bytes through SpeFileStore into the container RecordContainerResolver derives for that matter, creates one sprk_document linked to the matter through RecordCreationService, attaches the file through AttachFileAsync, and queues RAG indexing (and Document Profile if the wizard queues it); the same holds for a project.</criterion>
+    <criterion testable="true">A secure record with no container of its own is refused with the resolver's code and nothing is uploaded (fail closed).</criterion>
+    <criterion testable="true">An upload, document-create or attach failure returns a coded warning result and does not throw; the unattached document row is handled as the wizard handles it.</criterion>
+    <criterion testable="true">Negative: a caller without access to the target record, or a record in another tenant, gets the same not-found/refused outcome as the record route and nothing is uploaded or created.</criterion>
+    <criterion testable="true">Negative: a missing caller oid or tenant is refused before any Graph or Dataverse call.</criterion>
+    <criterion testable="true">Existing route tests for chat persist, the OBO record-keyed upload and the document attach route pass unchanged; any moved helper has characterization tests written before the move.</criterion>
+    <criterion testable="true">No log line of the service contains the file name or content (sentinel file name asserted); SpeWriteSinkContainerProvenanceGuardTests and other ArchTests pass; publish-size delta and CVE check recorded.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named in these criteria; anything beyond that needs a one-line justification in the task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Spec FR-06, FR-12. The brief and spec named ChatDocumentEndpoints.PersistDocumentAsync as the source; planning found it does not target the record's container or create a document (see background) — record the confirmed decision in notes/decisions.md and tell the main session. Two adversarial-verifier passes (tenant-isolation tag). DocumentsModule.cs is this wave's only editor of that module.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

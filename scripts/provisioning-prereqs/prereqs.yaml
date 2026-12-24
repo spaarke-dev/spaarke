@@ -31,9 +31,13 @@
 # increment `manifest_version` for content changes only.
 
 schema_version: 1
-manifest_version: 18
-last_updated: 2026-12-11
+manifest_version: 19
+last_updated: 2026-12-23
 author_task: customer-provisioning-orchestration-r1 / task 202
+# manifest_version 19 (2026-12-23, customer-provisioning-orchestration-r1, owner directive 2026-12-23): PRQ-E-09 requires only
+# Sidecar-Shared-Secret, the one secret Seed-PlatformKeyVault.ps1 creates since T252. It still demanded the two retired client
+# secrets, which must never be created in a new environment, so no new environment could pass it. Copies kept in an existing
+# vault do not fail it. What a new environment contains: SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md section 6.0.
 # manifest_version 18 (2026-12-11, messaging-communication-app-r4 task 024): PRQ-S-03 no longer checks Microsoft.EventGrid or
 # Microsoft.Communication - the ACS module (the only user of both) is retired with the native message channel (ADR-046 amendment);
 # H1's default list dropped them too.
@@ -610,7 +614,7 @@ prereqs:
     related_findings: [FR-38, DS-8-uami-dv-appuser-maturity, spec.md-MUST-path-x]
 
   - id: PRQ-E-09
-    name: Platform KV secrets pre-seeded (fresh envs)
+    name: Platform KV secret pre-seeded (fresh envs)
     scope: once_per_env
     frequency: once per env, on drift
     owner: Spaarke platform admin (via `scripts/provisioning/Seed-PlatformKeyVault.ps1`)
@@ -621,13 +625,13 @@ prereqs:
         vault="sprk-controlplane-{env}-kv"
         names=$(az keyvault secret list --vault-name "$vault" --query "[].name" -o tsv | tr -d '\r') || { echo "cannot list secrets in $vault (does it exist, and does the operator hold data-plane list rights?)"; exit 1; }
         failed=0
-        for s in Dataverse-ClientSecret BFF-API-ClientSecret Sidecar-Shared-Secret; do
+        for s in Sidecar-Shared-Secret; do
           echo "$names" | grep -qix "$s" || { echo "MISSING platform KV secret $s in $vault"; failed=1; }
         done
         [ "$failed" = 0 ] || exit 1
         echo ok
-      expect: '`ok` - the platform vault `sprk-controlplane-{env}-kv` holds the three secrets `Seed-PlatformKeyVault.ps1` seeds (`Dataverse-ClientSecret`, `BFF-API-ClientSecret`, `Sidecar-Shared-Secret`); names only - values are never read. (`scripts/canonical-secret-catalog/manifest.yaml` describes the customer vaults, not this one)'
-    remediation: Author + run `Seed-PlatformKeyVault.ps1` (audit-gap-09; task 084 canonical manifest already provides source-of-truth).
+      expect: '`ok` - the platform vault `sprk-controlplane-{env}-kv` holds the one secret `Seed-PlatformKeyVault.ps1` seeds, `Sidecar-Shared-Secret`; names only - values are never read. Older secrets kept in the vault are ignored. (`scripts/canonical-secret-catalog/manifest.yaml` describes the customer vaults, not this one)'
+    remediation: Run `scripts/provisioning/Seed-PlatformKeyVault.ps1 -Environment {env}`. Never add a client secret to the platform vault by hand to satisfy a check (deployment guide section 6.0).
     related_findings: [audit-gap-09-platform-kv-secrets-unseeded]
 
   - id: PRQ-E-10
