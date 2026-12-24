@@ -442,7 +442,7 @@ public class RateCardImportService
     /// Published, then the timekeepers it made. A card that is Published, changed meanwhile or cannot be deleted is kept, and the clean-up stops there, because its
     /// rates name those timekeepers. A failed clean-up is logged and never masks the original failure.
     /// </summary>
-    /// <returns>True when the card is gone.</returns>
+    /// <returns>True when everything it knew of is gone: the card and every timekeeper.</returns>
     private async Task<bool> CompensateAsync(CreatedRows created)
     {
         if (created.CardId is { } cardId)
@@ -473,6 +473,7 @@ public class RateCardImportService
             }
         }
 
+        var removed = true;
         foreach (var id in Enumerable.Reverse(created.TimekeeperIds))
         {
             try
@@ -482,10 +483,11 @@ public class RateCardImportService
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Rate card import cleanup could not delete timekeeper {TimekeeperId}; it is Pending", id);
+                removed = false;
             }
         }
 
-        return true;
+        return removed;
     }
 
     private static DeleteRequest DeleteOnRowVersion(Guid cardId, string rowVersion) => new()
