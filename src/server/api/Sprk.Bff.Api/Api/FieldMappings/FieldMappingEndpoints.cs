@@ -961,7 +961,7 @@ public static class FieldMappingEndpoints
             }
 
             // Step 4: For each child, apply mapping rules and update
-            var writtenTargets = new HashSet<string>(StringComparer.Ordinal);
+            var writtenRules = new HashSet<Guid>();
             var emailDocumentSkips = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
             var confirmList = new List<PushConfirmItem>();
             var confirmedUnseen = new HashSet<Guid>();
@@ -988,7 +988,7 @@ public static class FieldMappingEndpoints
                 impersonatedQuery,
                 // #2799: a locked invoice-family column is checked as the caller (this probe, naming them) and written as the app.
                 lockedWriteProbe: probe,
-                writtenTargets: writtenTargets,
+                writtenRules: writtenRules,
                 emailDocumentSkippedColumns: emailDocumentSkips,
                 confirmedUnseen: confirmedUnseen,
                 // Task 080 (UAC-r2 condition 1): the email-document markers are read only for children the caller may write.
@@ -1018,7 +1018,7 @@ public static class FieldMappingEndpoints
             // Task 067 (C7): one Information line per rule that wrote, into at least one child, a value of the filing parent the
             // caller's own read did not return: the rule id and the source and target column names, never the value. Only after
             // the writes, so a refused, previewed or unwritten push logs nothing.
-            foreach (var rule in rules.Where(r => liftedFields.Contains(r.SourceField) && writtenTargets.Contains(r.TargetField)))
+            foreach (var rule in rules.Where(r => liftedFields.Contains(r.SourceField) && writtenRules.Contains(r.Id)))
             {
                 logger.LogInformation(
                     "[FIELD-MAPPING-SOURCE] push: rule {RuleId} copied {SourceTable}.{SourceColumn} into {TargetColumn} from " +
@@ -1665,7 +1665,7 @@ public static class FieldMappingEndpoints
     /// column (InternalsVisibleTo).
     /// <para>Task 022 fix round 4: <paramref name="sourceGate"/> is the mapping-source rule for the push's source. It is a
     /// required, non-nullable parameter, so the compiler holds every caller to pass one.</para>
-    /// <para>Task 067 (C7): when <paramref name="writtenTargets"/> is given, the target column of each rule that a WRITTEN child's
+    /// <para>Task 067 (C7): when <paramref name="writtenRules"/> is given, the id of each rule that a WRITTEN child's
     /// write carried is added to it (a rule mapped on a child that was refused, or whose key was dropped, is not).</para>
     /// <para>DI-045 (#2098): when <paramref name="budget"/> says it is spent before a child other than the first, no child from that
     /// one on is started; their ids are added to <see cref="PushChildBudget.NotAttempted"/> and are in none of the counts. With no
@@ -1689,7 +1689,7 @@ public static class FieldMappingEndpoints
         IGenericEntityService? appOnlyEntities = null,
         IImpersonatedCommunicationQuery? callerQuery = null,
         CallerRecordAccessProbe? lockedWriteProbe = null,
-        ISet<string>? writtenTargets = null,
+        ISet<Guid>? writtenRules = null,
         ISet<string>? emailDocumentSkippedColumns = null,
         ISet<Guid>? confirmedUnseen = null,
         Func<IReadOnlyList<Guid>, CancellationToken, Task<IReadOnlyCollection<Guid>>>? writableAmong = null,
@@ -1924,12 +1924,14 @@ public static class FieldMappingEndpoints
                     }
 
                     FieldMappingResultDto fieldResult;
+                    var gaveNothing = false;
                     if (IpFamilyValues.Tracks(targetEntity))
                     {
                         (fieldResult, var key, var wire, var hidden) =
                             FieldMappingPushFamilyValues.ApplyRule(rule, sourceValues, hiddenSourceFields, lookupBinds, logger);
                         if (key is not null)
                             FieldMappingPushFamilyValues.Put(updatePayload, hiddenKeys, key, wire, hidden);
+                        gaveNothing = FieldMappingPushFamilyValues.IsNothing(wire);
                     }
                     else
                     {
@@ -1937,7 +1939,7 @@ public static class FieldMappingEndpoints
                     }
 
                     recordFieldResults.Add(fieldResult);
-                    if (fieldResult.Status == FieldMappingStatus.Mapped)
+                    if (fieldResult.Status == FieldMappingStatus.Mapped && !gaveNothing)
                         mappedRules.Add(rule);
                 }
 
@@ -2492,13 +2494,13 @@ public static class FieldMappingEndpoints
                     if (familyValues is not null)
                         await FieldMappingPushFamilyValues.RecordAsync(appOnlyEntities, sourceGate, childRecordId, familyValues, logger);
 
-                    if (writtenTargets is not null)
+                    if (writtenRules is not null)
                     {
-                        foreach (var mapped in mappedRules)
+                        foreach (var mapped in mappedRules.GroupBy(m => m.TargetField, StringComparer.Ordinal).Select(g => g.Last())) // the last rule on a column is the one that wrote it
                         {
                             var bindKey = lookupBinds is not null && lookupBinds.TryGetValue(mapped, out var plan) ? plan.BindKey : null;
                             if (updatePayload.ContainsKey(mapped.TargetField) || (bindKey is not null && updatePayload.ContainsKey(bindKey)))
-                                writtenTargets.Add(mapped.TargetField);
+                                writtenRules.Add(mapped.Id);
                         }
                     }
 
@@ -2567,9 +2569,11 @@ public static class FieldMappingEndpoints
                 fieldResults.AddRange(recordFieldResults);
 
                 // Task 080: a column is named only from a child whose results are reported (a child refused whole is not).
-                if (emailDocumentSkippedColumns is not null && emailDocuments.Contains(childRecordId))
+                // Only for that reason: a field that is kept on an IP right is a skip of its own.
+                if (emailDocumentSkippedColumns is not null)
                 {
-                    foreach (var skip in recordFieldResults.Where(r => r.RecordId is not null && r.Status == FieldMappingStatus.Skipped))
+                    foreach (var skip in recordFieldResults.Where(r => r.RecordId is not null && r.Status == FieldMappingStatus.Skipped
+                                 && EmailDocumentMappingTargets.Refuses(targetEntity, r.TargetField, emailDocuments.Contains(childRecordId))))
                         emailDocumentSkippedColumns.Add(skip.TargetField);
                 }
             }

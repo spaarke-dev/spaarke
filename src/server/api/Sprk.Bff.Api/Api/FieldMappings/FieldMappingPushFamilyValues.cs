@@ -63,6 +63,8 @@ internal static class FieldMappingPushFamilyValues
     /// </summary>
     private static readonly object Nothing = new();
 
+    internal static bool IsNothing(object? wire) => ReferenceEquals(wire, Nothing);
+
     /// <summary>What stands for a side the person can't see in the token. No canonical form of a value reads like it.</summary>
     private const string HiddenInToken = "?";
 

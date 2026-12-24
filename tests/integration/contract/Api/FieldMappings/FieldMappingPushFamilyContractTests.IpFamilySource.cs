@@ -596,6 +596,21 @@ public partial class FieldMappingPushFamilyContractTests
         CountOf(answers[0][1], "updatedCount").Should().Be(3);
     }
 
+    [Fact]
+    public async Task IpFamilySource_AHiddenValueThatDoesNotFit_IsNotLoggedAsCopied_WhenAnEarlierRuleFilledTheColumn()
+    {
+        await OneAnswerAsync(
+            "NOT-A-NUMBER",
+            world => WithTwoSources(world, Column, "SEEN", lookup: false),
+            (world, _) =>
+            {
+                HeldBy(world, ChildB, Column).Should().Be("SEEN");
+                world.Logged.Should().NotContain(l => l.Contains(PushLogMarker));
+            },
+            Column,
+            rules: [RuleOf("sprk_seen", Column, 1), RuleOf(Column, Column, 2, targetType: 3)]);
+    }
+
     private static void WithTwoSources(FamilyPushWorld world, string column, object seen, bool lookup)
     {
         world.Family[column] = null;

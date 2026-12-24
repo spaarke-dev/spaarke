@@ -347,6 +347,26 @@ public class DataverseWebApiServiceImpersonationTests
         await act.Should().ThrowAsync<HttpRequestException>();
     }
 
+    /// <summary>The failure carries Dataverse's error code, and nothing of its message.</summary>
+    [Fact]
+    public async Task UpdateExistingRecordFieldsAsync_OnARefusal_TheExceptionCarriesTheErrorCodeOnly()
+    {
+        var handler = new RecordingHandler(r => r.Method == HttpMethod.Patch
+            ? new HttpResponseMessage(HttpStatusCode.Forbidden)
+            {
+                Content = new StringContent("{\"error\":{\"code\":\"0x80040220\",\"message\":\"says renamed\"}}", System.Text.Encoding.UTF8, "application/json"),
+            }
+            : EntitySetNameResponse(r));
+        var sut = new OfflineService(handler);
+
+        var act = () => sut.UpdateExistingRecordFieldsAsync("sprk_matter", Guid.NewGuid(), RenamedField, CallerSystemUserId);
+
+        var thrown = (await act.Should().ThrowAsync<HttpRequestException>()).Which;
+        thrown.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        DataverseWebApiClient.ErrorCodeOf(thrown).Should().Be("0x80040220");
+        thrown.ToString().Should().NotContain("renamed");
+    }
+
     // ── unified-access-control-r2 task 159 (#1098): the trimmed GET /api/v1/events ──────────────────────────────
 
     /// <summary>The caller-scoped event query runs AS the caller: exactly one MSCRMCallerID, and it still counts.</summary>
