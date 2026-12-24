@@ -3164,3 +3164,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-23 field-mapping #4578: AGREE carries over to bb7be93e5df3bfbc0b4cd6622ea5f7b6198c83e6 (clean merge of master 35ec5014ab, same changed lines). Not in the build at 35ec5014ab.
 - 2026-12-23 rules 412 #4525 (#4473): AGREE moves to d7185a4ecc95263148786babf7be3f7013d6b90c (merge of 35ec5014ab, one conflict in the route ledger count, both entries kept, 170 files). They merge on clean ArchTests and CI. Not in the build at 35ec5014ab.
 - 2026-12-23 mcp-r3 #4566: AGREE at 0f06529fd12f720cae660c74f6e05bbb060dbd05 (35ec5014ab merged in; both sides kept in the two tool lists; the profile narrowing of #4397 does not reach the record tools). They merge on clean complete runs and CI; carries over a clean master merge.
+- 2026-12-23 IP reinstatement R1a, final head 0b49e7230c4e1cb43fcaa568c859c2b90d083351 (base 4b33f2ddfe): complete run accepted, Opus pass 1 of 2 started.
