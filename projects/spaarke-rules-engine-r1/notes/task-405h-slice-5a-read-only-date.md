@@ -38,7 +38,7 @@ Web resource, `eventSidePaneForm.baseDate.test.ts` (17 tests):
 | W6 a new record is treated as saved | new record; new record after an engine event |
 | W7 a form without the field is not handled | form without the field |
 | W8 a control the form disabled is taken over | form-disabled control; same form goes on; new record after an engine event |
-| W9 another field is read too | touches no other field |
+| W9 another field is disabled too | touches no other field |
 | W10 only the first place is locked | every place; late answer |
 | W11 a late answer is applied | late answer |
 | W12 an earlier lock is not released on the next load | new record after an engine event |
@@ -141,7 +141,7 @@ Tests:       10 failed, 435 passed, 445 total
 Time:        364.834 s, estimated 386 s
 ```
 
-This change adds one test file to that package and changes no source in it; none of the failed suites is the new one or imports it. In the in-band run: three suites do not load (`Must use import to load ES Module: ...d3-force.mjs`); the theme guard names `thin-scrollbar ... IpRightActions/IpRightActionsDialog.tsx`; the failed tests are in `BulkQuickClose`, `QuickCloseButton`, `RecordCommandBar`, `WizardShell.characterization`, `DataGrid.ipSection`, `DecisionWizard` and `DecisionWizard.displayDi186`. These suites were not run on the base commit on their own.
+After the whole-package runs, the fake form in the new web resource suite was corrected to hand out the other fields too (so that disabling one is seen); the two-suite run and the W seeds above were repeated on it. This change adds one test file to that package and changes no source in it; none of the failed suites is the new one or imports it. In the in-band run: three suites do not load (`Must use import to load ES Module: ...d3-force.mjs`); the theme guard names `thin-scrollbar ... IpRightActions/IpRightActionsDialog.tsx`; the failed tests are in `BulkQuickClose`, `QuickCloseButton`, `RecordCommandBar`, `WizardShell.characterization`, `DataGrid.ipSection`, `DecisionWizard` and `DecisionWizard.displayDi186`. These suites were not run on the base commit on their own.
 
 Type check (`tsc --noEmit`):
 

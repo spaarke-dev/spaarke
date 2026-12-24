@@ -40,8 +40,10 @@ function control(disabled = false) {
 function formWith(controls = [control()], recordId = `{${ID.toUpperCase()}}`) {
   const others = { sprk_duedate: control(), sprk_eventname: control(), sprk_completeddate: control(true) };
   const state = { recordId };
-  const attribute = { controls: { forEach: (fn: (c: any) => void) => controls.forEach(fn) } };
-  const getAttribute = jest.fn((name: string) => (name === 'sprk_basedate' ? attribute : null));
+  const attributeOf = (shown: any[]) => ({ controls: { forEach: (fn: (c: any) => void) => shown.forEach(fn) } });
+  const attributes: Record<string, unknown> = { sprk_basedate: attributeOf(controls) };
+  for (const [name, other] of Object.entries(others)) attributes[name] = attributeOf([other]);
+  const getAttribute = jest.fn((name: string) => attributes[name] ?? null);
   const formContext = { getAttribute, data: { entity: { getId: () => state.recordId } } };
   return { executionContext: { getFormContext: () => formContext }, controls, others, state, getAttribute };
 }
@@ -186,8 +188,8 @@ describe('sprk_event_sidepane_form.js: onLoadBaseDateLock', () => {
     ns.onLoadBaseDateLock(form.executionContext);
     await settle();
 
-    expect(form.getAttribute.mock.calls).toEqual([['sprk_basedate']]);
     Object.values(form.others).forEach(c => expect(c.setDisabled).not.toHaveBeenCalled());
+    expect(disabledStates(Object.values(form.others))).toEqual([false, false, true]);
   });
 
   it("is editable again when the same form goes on to a person's event", async () => {
