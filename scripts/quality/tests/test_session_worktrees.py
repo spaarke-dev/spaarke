@@ -55,7 +55,7 @@ class SessionWorktreesTests(unittest.TestCase):
 
     def add(self, name, branch=None, session=ME, command=None):
         """Create a worktree the way a session does, then let the hook see the command."""
-        path = os.path.join(self.tmp, name)
+        path = os.path.normpath(os.path.join(self.tmp, name))
         git(self.repo, "worktree", "add", "-q", "-b", branch or "task/" + name, path)
         self.hook("PostToolUse", command or f'git worktree add -b x "{path}"', session)
         return path
@@ -110,6 +110,8 @@ class SessionWorktreesTests(unittest.TestCase):
                 ("two-b", "git -C C:/somewhere worktree add --detach \"$root\\two-b\" origin/master"),
                 ("three", "cd /x && git worktree add -q " + os.path.join(self.tmp, "three").replace("\\", "/")),
                 ("wt-var", f'wt="{os.path.join(self.tmp, "wt-var")}"; git worktree add --detach "$wt" x'),
+                ("cont", "git worktree add --detach \\\n  ../cont origin/master"),
+                ("tick", "git worktree add --detach `\r\n  ../tick origin/master"),
                 ("m", f"git worktree add -q {os.path.join(self.tmp, 'm')}")):
             with self.subTest(command):
                 path = self.merged(name, command=command)
@@ -136,6 +138,20 @@ class SessionWorktreesTests(unittest.TestCase):
             with self.subTest(command):
                 self.merged(f"b{i}/review", command=command)
                 self.assertEqual(self.hook("SessionStart"), "")
+
+    def test_a_branch_name_after_combined_flags_is_not_the_path(self):
+        self.merged("z/feature", command="git status")
+        path = self.merged("wt-1", command="git worktree add -qb feature ../wt-1")
+        text = self.hook("SessionStart")
+        self.assertIn(path, text)
+        self.assertNotIn("feature", text)
+
+    def test_a_relative_path_is_resolved_from_the_git_c_folder(self):
+        self.merged("same", command="git status")                # what ../same means from the session's own folder
+        path = self.merged("other/same", command=f'git -C "{os.path.join(self.tmp, "other", "x")}" worktree add ../same')
+        text = self.hook("SessionStart")
+        self.assertIn(path, text)
+        self.assertNotIn(os.path.join(self.tmp, "same"), text)
 
     def test_claims_nothing_when_two_worktrees_fit(self):
         self.merged("p/same", command="git status")

@@ -114,15 +114,17 @@ def save_owner(admin, data):
 
 
 def added_paths(command):
-    """The path argument of every `git worktree add` in the command, as written."""
+    """(path argument, `git -C` folder or "") of every `git worktree add` in the command, as written."""
+    command = re.sub(r"[\\`]\r?\n", " ", command)  # a line continued with \ or a backtick
     for m in WORKTREE_ADD.finditer(command):
         rest = re.split(r"[;&|\n)]", command[m.end():], maxsplit=1)[0]
         tokens = iter(re.findall(r"\"[^\"]*\"|'[^']*'|\S+", rest))
         for token in tokens:
-            if token in ("-b", "-B", "--reason"):
+            if token == "--reason" or re.fullmatch(r"-[A-Za-z]*[bB]", token):  # -b, -B, -qb, -fB: a value follows
                 next(tokens, None)
             elif not token.startswith("-"):
-                yield token.strip("\"'")
+                folder = re.search(r"\s-C\s+(\"[^\"]*\"|'[^']*'|\S+)", m[0])
+                yield token.strip("\"'"), folder[1].strip("\"'") if folder else ""
                 break
 
 
@@ -162,8 +164,8 @@ def claim(common, command, cwd, session, now):
         path = worktree_path(admin)
         if path and now - added <= CLAIM_WINDOW_SECONDS:
             recent[norm(path)] = (admin, path)
-    for written in added_paths(command):
-        hit = pick(written, command, cwd, list(recent))
+    for written, folder in added_paths(command):
+        hit = pick(written, command, os.path.join(cwd, to_native(folder)), list(recent))
         if hit:
             admin, path = recent.pop(hit)
             save_owner(admin, {"session": session, "path": path, "claimedAt": int(now)})
