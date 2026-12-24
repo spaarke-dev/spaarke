@@ -10,7 +10,9 @@
  *   - `PATCH /api/ip/sprk_ipright/{id}/key-fields` — the key fields the route's closed set accepts for a right (`ParseChange`):
  *                                                a lookup as a bare GUID or `null`, a choice as its number or `null`, text or `null`.
  *
- * None of the routes takes an If-Match or a row version: each reads the right's `versionnumber` itself and writes conditional on it
+ * The reinstatement of a right closed as lapsed has its own pair of routes and its own file, `ipReinstatementService.ts`.
+ *
+ * None of the three routes takes an If-Match or a row version: each reads the right's `versionnumber` itself and writes conditional on it
  * (a change in between is 409 `ip_change_conflict`). Only the columns that changed are sent.
  *
  * Reads are as the caller through the data service (the right, its stage list and the closed reasons are reference reads, as the
@@ -146,6 +148,8 @@ export interface IIpRightCurrent {
 /** A stage of the right's IP type, closing stages included (the stage route closes a right). */
 export interface IIpStageChoice {
   id: string;
+  /** The stage's code, `''` when it was not read. */
+  code: string;
   name: string;
   lifecycle: number;
   order: number;
@@ -169,14 +173,16 @@ export interface IIpActionProblem {
   code?: string;
 }
 
-/** Thrown by the change calls: the problem, verbatim. */
+/** Thrown by the calls: the problem, verbatim, and what the fetch threw when it threw. */
 export class IpRightActionError extends Error {
   readonly problem: IIpActionProblem;
+  readonly thrown?: unknown;
 
-  constructor(problem: IIpActionProblem) {
+  constructor(problem: IIpActionProblem, thrown?: unknown) {
     super(problem.detail ?? problem.title);
     this.name = 'IpRightActionError';
     this.problem = problem;
+    this.thrown = thrown;
   }
 }
 
@@ -259,7 +265,7 @@ export async function readIpRightForActions(dataService: IDataService, rightId: 
 export async function fetchIpRightStageChoices(dataService: IDataService, ipType: number): Promise<IIpStageChoice[]> {
   const result = await dataService.retrieveMultipleRecords(
     'sprk_ipstage_ref',
-    `?$select=sprk_ipstage_refid,sprk_name,sprk_lifecycle,sprk_order&$filter=statecode eq 0 and sprk_iptype eq ${Number(ipType)}&$orderby=sprk_order asc`
+    `?$select=sprk_ipstage_refid,sprk_code,sprk_name,sprk_lifecycle,sprk_order&$filter=statecode eq 0 and sprk_iptype eq ${Number(ipType)}&$orderby=sprk_order asc`
   );
   const stages: IIpStageChoice[] = [];
   for (const row of result.entities) {
@@ -269,6 +275,7 @@ export async function fetchIpRightStageChoices(dataService: IDataService, ipType
     if (!id || !name || typeof lifecycle !== 'number') continue;
     stages.push({
       id,
+      code: text(row['sprk_code']),
       name,
       lifecycle,
       order: typeof row['sprk_order'] === 'number' ? (row['sprk_order'] as number) : 0,
@@ -420,42 +427,80 @@ function joinUrl(bffBaseUrl: string, path: string): string {
   return `${bffBaseUrl.replace(/\/+$/, '')}${path}`;
 }
 
-function problemFromBody(status: number, problem: Record<string, unknown> | null | undefined): IIpActionProblem {
+/** The titles for a failure the BFF gave none for: an answer that is a failure, and a request that got no answer. */
+export interface IIpFailureTitles {
+  failed: string;
+  notSent: string;
+}
+
+const CHANGE_TITLES: IIpFailureTitles = { failed: 'The change failed', notSent: 'The change could not be sent' };
+
+function problemFromBody(
+  status: number,
+  problem: Record<string, unknown> | null | undefined,
+  titles: IIpFailureTitles
+): IIpActionProblem {
   const title = typeof problem?.['title'] === 'string' && problem['title'] ? (problem['title'] as string) : '';
   const detail =
     typeof problem?.['detail'] === 'string' && problem['detail'] ? (problem['detail'] as string) : undefined;
   const code = problem?.['errorCode'] ?? problem?.['reasonCode'];
   return {
     status,
-    title: title || `The change failed (HTTP ${status})`,
+    title: title || `${titles.failed} (HTTP ${status})`,
     detail,
     code: typeof code === 'string' ? code : undefined,
   };
 }
 
-async function problemOfResponse(response: Response): Promise<IIpActionProblem> {
+async function problemOfResponse(response: Response, titles: IIpFailureTitles): Promise<IIpActionProblem> {
   // An unreadable body, or one that is not ProblemDetails (it could carry anything): the status alone.
   const parsed = await response
     .text()
     .then(raw => JSON.parse(raw) as unknown)
     .catch(() => null);
   const body = typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : null;
-  return problemFromBody(response.status, body);
+  return problemFromBody(response.status, body, titles);
 }
 
 /** The problem a thrown fetch error carries; anything that is not an HTTP failure becomes a status-0 problem with its message. */
-export function problemOfThrown(err: unknown): IIpActionProblem {
+export function problemOfThrown(err: unknown, titles: IIpFailureTitles = CHANGE_TITLES): IIpActionProblem {
   if (err instanceof IpRightActionError) return err.problem;
-  if (isApiError(err)) return problemFromBody(err.status, problemOf(err) as Record<string, unknown> | null);
+  if (isApiError(err)) return problemFromBody(err.status, problemOf(err), titles);
   const message = err instanceof Error && err.message ? err.message : undefined;
-  return { status: 0, title: 'The change could not be sent', detail: message };
+  return { status: 0, title: titles.notSent, detail: message };
 }
 
 /** The right's id for a route path; an id that is not a GUID is refused here, before any request. */
-function rightPathId(rightId: string): string {
+export function rightPathId(rightId: string): string {
   const id = bareGuidOrEmpty(rightId);
   if (!id) throw new IpRightActionError({ status: 0, title: NO_RIGHT_NAMED });
   return id;
+}
+
+/** One request to an IP route: the successful response, or an {@link IpRightActionError}. */
+export async function sendIpRequest(
+  authenticatedFetch: ResponseFetchFn,
+  bffBaseUrl: string,
+  method: 'GET' | 'PATCH' | 'POST',
+  path: string,
+  body?: unknown,
+  titles: IIpFailureTitles = CHANGE_TITLES
+): Promise<Response> {
+  let response: Response;
+  try {
+    response = await authenticatedFetch(joinUrl(bffBaseUrl, path), {
+      method,
+      headers:
+        body === undefined
+          ? { Accept: 'application/json' }
+          : { 'Content-Type': 'application/json', Accept: 'application/json' },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+  } catch (err) {
+    throw new IpRightActionError(problemOfThrown(err, titles), err);
+  }
+  if (!response.ok) throw new IpRightActionError(await problemOfResponse(response, titles));
+  return response;
 }
 
 async function patch(
@@ -464,17 +509,7 @@ async function patch(
   path: string,
   body: Record<string, unknown>
 ): Promise<void> {
-  let response: Response;
-  try {
-    response = await authenticatedFetch(joinUrl(bffBaseUrl, path), {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify(body),
-    });
-  } catch (err) {
-    throw new IpRightActionError(problemOfThrown(err));
-  }
-  if (!response.ok) throw new IpRightActionError(await problemOfResponse(response));
+  await sendIpRequest(authenticatedFetch, bffBaseUrl, 'PATCH', path, body);
 }
 
 /** `PATCH /api/ip/rights/{id}/stage`. Rejects with an {@link IpRightActionError}: nothing was changed. */

@@ -61,9 +61,9 @@ const current = (over: Partial<IIpRightCurrent> = {}): IIpRightCurrent => ({
 });
 
 const STAGES: IIpStageChoice[] = [
-  { id: G(20), name: 'Draft', lifecycle: PLANNED, order: 10 },
-  { id: G(21), name: 'Filed', lifecycle: PENDING, order: 20 },
-  { id: G(29), name: 'Abandoned', lifecycle: CLOSED, order: 90 },
+  { id: G(20), code: 'DRAFT', name: 'Draft', lifecycle: PLANNED, order: 10 },
+  { id: G(21), code: 'FILED', name: 'Filed', lifecycle: PENDING, order: 20 },
+  { id: G(29), code: 'ABANDONED', name: 'Abandoned', lifecycle: CLOSED, order: 90 },
 ];
 
 const ok = () => ({ ok: true, status: 204, text: async () => '', json: async () => ({}) }) as unknown as Response;

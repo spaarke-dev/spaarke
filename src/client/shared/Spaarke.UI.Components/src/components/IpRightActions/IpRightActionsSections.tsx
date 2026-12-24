@@ -9,7 +9,7 @@
 import * as React from 'react';
 import { Button, Field, Input, MessageBar, MessageBarBody, Select, Spinner, Text, makeStyles, tokens } from '@fluentui/react-components';
 
-import { IP_LIFECYCLE } from '../CreateIpRightWizard/ipRightService';
+import { IP_LIFECYCLE, isActiveIpLifecycle } from '../CreateIpRightWizard/ipRightService';
 import { describeIpParent, type IIpFilingTypeOption, type IIpOffice, type IIpParentOption } from '../CreateIpRightWizard/ipRightService';
 import {
   IP_ENTITY_SIZE_OPTIONS,
@@ -69,6 +69,8 @@ export const StageSection: React.FC<IStageSectionProps> = ({ current, stages, re
   const reason = reasons.items.find(r => r.id === form.closedReasonId);
   const leavingPlanned =
     current.lifecycle === IP_LIFECYCLE.Planned && target !== undefined && target.lifecycle !== IP_LIFECYCLE.Planned && !closing;
+  // Closed for another reason than a lapse: whether renewals follow depends on a decision this dialog does not read.
+  const reopening = current.lifecycle === IP_LIFECYCLE.Closed && target !== undefined && isActiveIpLifecycle(target.lifecycle);
   const currentText = [current.stage.name || 'none', lifecycleLabel(current.lifecycle)].filter(Boolean).join(' · ');
 
   return (
@@ -129,6 +131,11 @@ export const StageSection: React.FC<IStageSectionProps> = ({ current, stages, re
         <Text className={styles.hint}>
           Leaving Planned needs the base date the filing type names (filing date or national-phase entry date) already on the
           right. Set it under Set dates first.
+        </Text>
+      )}
+      {reopening && (
+        <Text className={styles.hint}>
+          If the last renewal period was abandoned, no renewals are planned until that decision is changed.
         </Text>
       )}
     </div>
