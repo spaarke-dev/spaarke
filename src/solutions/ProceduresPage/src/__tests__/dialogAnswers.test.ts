@@ -109,7 +109,7 @@ describe('Retry in each dialog', () => {
 
   it('publish does not go round its own checks', () => {
     const publish = jest.fn();
-    const rates = { hidden: false, draftNames: [], ratesMissing: true };
+    const rates = { hidden: false, draftNames: [], ratesMissing: true, document: null };
     renderToStaticMarkup(React.createElement(PublishModal, { ...common, fieldErrors: [], onRetry: nothing, onPublish: publish, rates }));
     shownRetry()();
     expect(publish).not.toHaveBeenCalled();

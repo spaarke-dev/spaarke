@@ -9,7 +9,8 @@
  * - {@link PublishModal} (`FormModal`): publish a Draft version (`POST .../versions/{vid}/publish`), optional "publish from" date; says
  *   existing invoices are not re-checked; a 400 `procedure.publish_invalid` lists the errors grouped by rule, with "Open rules" for a rule
  *   still Proposed (ontology-r1 point 4). On a Rate card Procedure it warns about Draft rates left out, and is off until the version has
- *   published rates; when some rates are hidden from the caller it says the server checks them, and stays on (#4465).
+ *   published rates; when some rates are hidden from the caller it says the server checks them, and stays on (#4465). It also names the version's document,
+ *   which may be the workbook of other rates (#4602).
  */
 
 import * as React from 'react';
@@ -23,6 +24,7 @@ import {
   PUBLISH_RATES_FIRST,
   PUBLISH_RATES_HIDDEN,
   RATE_NAME_MAX,
+  checkDocumentLine,
   defaultRateName,
   dialogRetryAction,
   draftLeftOutLine,
@@ -369,6 +371,11 @@ export const PublishModal: React.FC<PublishModalProps> = ({
               </span>
             ))}
           </MessageBarBody>
+        </MessageBar>
+      )}
+      {rates.document && !rates.ratesMissing && (
+        <MessageBar intent="info" layout="multiline" data-testid="publish-check-document">
+          <MessageBarBody>{checkDocumentLine(rates.document)}</MessageBarBody>
         </MessageBar>
       )}
       <Field
