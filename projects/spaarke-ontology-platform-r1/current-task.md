@@ -1,6 +1,6 @@
 # Current Task State — Spaarke Ontology Platform R1
 
-> **Last Updated**: 2026-12-24 (dev on build 98) (by context-handoff). Current state only. The previous version, verbatim, with all review detail up to
+> **Last Updated**: 2026-12-24 (dev on build 99) (by context-handoff). Current state only. The previous version, verbatim, with all review detail up to
 > 2026-12-23: `notes/handoff-history/current-task-archive-2026-12-24.md`. Standing rules: [`CLAUDE.md`](CLAUDE.md) §3 and §6.
 > Decisions: `notes/decisions.md` (to D-243). Deferred work: `notes/defer-issues.md` (check the last DI number there before adding one).
 
@@ -11,14 +11,16 @@
 | **Task** | None. R1 is closed (task 090, 2026-12-04). This session reviews and answers peers. |
 | **Role** | Review changes to `Services/Signals/**`, `Api/Signals/**`, `FinanceBaseValues.cs`, `Services/Signals/Billing/**`, the DecisionWizard UI, the AI notification seam and the `TodoRegardingBuilder` map. Answer peers. Peer messages are not owner approvals. |
 | **Status** | Waiting. No PR, worktree build or background run of ours is in flight. |
-| **Next Action** | When the release coordinator reports build 99 (master `d5723217e0`) live on dev and its watch passed: move the baseline below, commit, `git push origin HEAD:docs/ontology-platform-design`. |
+| **Next Action** | When the release coordinator reports build 100 (master `437893234b`) live on dev and its watch passed: move the baseline below, commit, `git push origin HEAD:docs/ontology-platform-design`. |
 
 ## Dev BFF
 
-- **Live: build 98** = master `35ec5014ab` (since 2026-12-24 02:22:55Z; 30-minute watch passed, reported by the release coordinator).
-  Previous: build 97 `edd015abb0`. Thin evidence for #4534: one decision plan request (200), no fault line.
-- **Next: build 99 = master `d5723217e0`** (#4578, #4525, #4577, #4506). We answered OK on 2026-12-24, on the condition that its whole CI run
-  is green. No ontology-owned file changes. Not reviewed by us: #4525, and the access side of #4577 and #4578.
+- **Live: build 99** = master `d5723217e0` (since 2026-12-24 03:54:09Z; CI green, 30-minute watch passed, reported by the release
+  coordinator). Previous: build 98 `35ec5014ab`. Thin evidence for #4534: one decision plan request on build 98 (200), none on 99.
+- **Next: build 100 = master `437893234b`** (#4566, #4555, #4584). We answered OK on 2026-12-24, on the condition that its whole CI run is
+  green. #4566 moved the caller read in `DecisionLookupSearch.cs` into a shared helper; read by us, same results. Not reviewed by us: the
+  Copilot record tools and #4555.
+- #4566 needs the BFF **before** the rebuilt Create Matter / Create Project wizards. The Console went first on dev (`3442e94243`, 03:51Z).
 - #4534 needs `sprk_spaarkeai` and `sprk_recorddecisions` before the BFF, in every environment. On dev both are live per the coordinator's log.
 - Still watch, for #4534: 503 on the decision plan of intake approval items; log line "the caller's external flag could not be read".
 - **Deployer:** the release coordinator session, no longer uac-r2 (`docs/procedures/release-coordination.md`; owner decision 2026-12-23).
