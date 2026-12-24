@@ -1068,6 +1068,46 @@ public sealed class RateCardImportServiceTests
         h.Rows["sprk_timekeeper"].Should().HaveCount(2);
     }
 
+    [Theory(DisplayName = "#4533 must-fire: a card or timekeeper whose create got no answer may be saved, so the answer does not say nothing was saved")]
+    [InlineData("sprk_ratecard", true)]
+    [InlineData("sprk_ratecard", false)]
+    [InlineData("sprk_timekeeper", true)]
+    public async Task Import_WhenACreateGetsNoAnswer_SaysTheOutcomeIsUnknown(string table, bool saved)
+    {
+        var h = new Harness();
+        h.FailCreateWhen = e =>
+        {
+            if (e.LogicalName != table) return false;
+            if (saved) h.Seed(new Entity(table, Guid.NewGuid()));
+            return true;
+        };
+        h.CreateFailure = new InvalidOperationException("wrapped", new TimeoutException("simulated: no answer"));
+
+        var outcome = await h.Service().ImportAsync(Request(), ValidWorkbook(), default);
+
+        outcome.StatusCode.Should().Be(500);
+        outcome.ErrorCode.Should().Be(RateCardImportService.CodeImportUnknown);
+        outcome.Detail.Should().NotContain("nothing was saved");
+        h.Deleted.Select(d => d.Id).Should().BeEquivalentTo(h.Created.Select(e => e.Id), "what it knows of is still removed");
+        h.Files.Dataverse.Writes.Should().Be(0);
+    }
+
+    [Theory(DisplayName = "#4533 must-not-fire: a create Dataverse refused saved nothing, and the answer says so")]
+    [InlineData("sprk_ratecard")]
+    [InlineData("sprk_timekeeper")]
+    public async Task Import_WhenACreateIsRefused_SaysNothingWasSaved(string table)
+    {
+        var h = new Harness { FailCreateWhen = e => e.LogicalName == table };
+        h.CreateFailure = new InvalidOperationException("wrapped",
+            new System.ServiceModel.FaultException<OrganizationServiceFault>(new OrganizationServiceFault(), "simulated refusal"));
+
+        var outcome = await h.Service().ImportAsync(Request(), ValidWorkbook(), default);
+
+        outcome.ErrorCode.Should().Be(RateCardImportService.CodeImportFailed);
+        outcome.Detail.Should().Contain("nothing was saved");
+        h.Rows.GetValueOrDefault("sprk_timekeeper").Should().BeNullOrEmpty();
+    }
+
     [Fact]
     public async Task Import_WhenTheRequestIsCancelledPartWay_RemovesWhatItCreated_AndStillCancels()
     {

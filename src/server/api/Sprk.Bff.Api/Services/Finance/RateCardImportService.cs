@@ -6,6 +6,7 @@ using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Documents;
 using Sprk.Bff.Api.Services.Finance.Files;
 using Sprk.Bff.Api.Services.Finance.Procedures;
 using Sprk.Bff.Api.Services.Finance.Resolution;
@@ -299,7 +300,9 @@ public class RateCardImportService
                 }
 
                 owner.ApplyTo(row);
+                created.AwaitingAnswer = true;
                 var id = await _entities.CreateAsync(row, ct);
+                created.AwaitingAnswer = false;
                 created.TimekeeperIds.Add(id);
                 timekeeperIds[NormalizeName(tk.Name)] = id;
                 createdTimekeepers++;
@@ -320,7 +323,9 @@ public class RateCardImportService
             }
 
             owner.ApplyTo(card);
+            created.AwaitingAnswer = true;
             var cardId = await _entities.CreateAsync(card, ct);
+            created.AwaitingAnswer = false;
             created.CardId = cardId;
 
             foreach (var rate in validated.Rates)
@@ -394,7 +399,8 @@ public class RateCardImportService
         {
             // The client went away mid-import: the half-written rows must not outlive the request. (A timeout surfaces as an
             // OperationCanceledException too, with the token NOT cancelled: it falls to the catch below, which also cleans up and answers
-            // ratecard.import_failed.) The file store withdraws its own file when its write does not complete.
+            // ratecard.import_failed, or ratecard.import_unknown when the timed-out write may have been saved.)
+            // The file store withdraws its own file when its write does not complete.
             _logger.LogWarning("Rate card import cancelled; removing what it created (card {RateCardId})", created.CardId);
             await CompensateAsync(created);
             throw;
@@ -403,7 +409,10 @@ public class RateCardImportService
         {
             _logger.LogError(ex, "Rate card import failed; removing what it created (card {RateCardId})", created.CardId);
             var removed = await CompensateAsync(created);
-            if (!removed)
+
+            // #4533: a card or timekeeper whose create got no answer may be saved, and the clean-up does not know its id.
+            var mayBeLeft = created.AwaitingAnswer && !DocumentContainerRelocator.IsDefiniteWriteRejection(ex);
+            if (!removed || mayBeLeft)
             {
                 return RateCardOutcome<RateCardImportResult>.Refused(
                     StatusCodes.Status500InternalServerError, CodeImportUnknown,
@@ -423,6 +432,9 @@ public class RateCardImportService
     {
         public Guid? CardId { get; set; }
         public List<Guid> TimekeeperIds { get; } = new();
+
+        /// <summary>The create of a timekeeper or the card was sent and has not answered with its id. (A rate needs none: it goes with the card.)</summary>
+        public bool AwaitingAnswer { get; set; }
     }
 
     /// <summary>
