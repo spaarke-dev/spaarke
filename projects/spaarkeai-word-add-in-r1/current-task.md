@@ -8,8 +8,8 @@
 |-------|-------|
 | **Task** | 169 (DESIGN ONLY: finish part of a Change in the background). 168 is done |
 | **Step** | 169: design written, uac-r2 ruled, regions looked up (only dev is far from Dataverse) |
-| **Status** | Acme timing approved (owner 2026-12-24) but stopped before any write: Acme lacks the speed fixes |
-| **Next Action** | Acme's last server swap was 2026-12-17 18:40Z, before the speed fixes merged (see the 169 design). Owner to choose: time it after Acme's next update (recommended) or time the old version now. An Acme update is a production deploy: owner's go through the Release coordinator. The script saves a made-up email through the API; no real email is sent |
+| **Status** | 169 on hold until Acme is updated (owner 2026-12-24: "After its update") |
+| **Next Action** | When the Release coordinator reports an Acme update that contains #4462, #4488, #4515 and #4569: time one save and one Change there (approved; the script saves a made-up email through the API, no real email), record it in the 169 design, then ask the owner about option A. Until then: the open owner questions below |
 
 PR #4605 (shared UI library in the add-in build paths) is merged, 36e1782103. The dev add-ins are LIVE at master 95ed14b0dc since 2026-12-24 13:45Z (run 51597106896; Release coordinator: all 65 files match the build; rollback 6cca022eba). Not checked in Outlook or Word; the owner can check the Email tab after reopening the pane (.md attachment; remove a file during upload, then Send).
 
