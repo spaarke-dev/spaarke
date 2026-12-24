@@ -826,11 +826,12 @@ SpaarkeMaster 1.5.0.0 is released from master 3d6231a1c1 without this branch's r
 - `IpRoleSecureRecordDepthGuardTests.LastReleaseBeforeTheGrant` becomes the last published release without the grant (1.5.0.0 at least), and its controls use later versions. The requirement itself stays: the release that carries the grant also secures stage and closed reason.
 - `Other/FieldSecurityProfiles.xml`: keep master's version and this branch's profiles. `Entity.xml` of `sprk_ipright` and `sprk_ipfamily`: `sprk_accesspermission` stays locked (`IsSecured` 1, #4228).
 
-## Merge of master: Repair's mapping member moves (data-onboarding-r1, 2026-12-24)
+## Merge of master: Repair's mapping member moved (data-onboarding-r1, on master 2026-12-24, f4b7a5aa9a, PR 4614)
 
-data-onboarding's slice 4d-4, PR 1, moves the body of `RepairMappingAsync` into a shared member (planned name `FilingParentMapping.Map`) and is expected on master before this branch. In the merge of master:
-- The emptied columns of a right (DEF-31) go into its required "also never fill" map (column to reason), per row, with their own reason code.
-- An ArchTest there pins that Repair passes the `ColumnsRepairNeverMaps` set. If this rule needs a line in it, uac-r2 sees that change.
+The body of `RepairMappingAsync` is now `Spaarke.Dataverse.FieldMapping.FilingParentMapping.PlanFill`. In the merge of master:
+- Take master's `RepairMappingAsync`; keep our one argument there: `ColumnsRepairNeverMaps(table, row)`. The emptied columns of a right come from it, per row, with their own reason code, so `neverFilled` needs no further line.
+- Run `MappingSourceCallerMaskGuardTests`: its pin wants `AlsoNeverFill` built from the whole `ColumnsRepairNeverMaps(...)` set, which this is. If it refuses the second argument, use `neverFilled.TryAdd(column, reason)` as master's code does for its own columns; a change of the guard itself goes to uac-r2.
+- Known: the engine's general warning text appears beside our reason code; its owners change it later.
 - Open for onboarding 4f or task 070: whether an import writes the `sprk_familyvalues` entries of the rights it loads. Without them the first family push asks about each field that differs.
 
 ## DEF-55: the family window and the questions of a family push (https://github.com/spaarke-dev/spaarke/issues/4613)
