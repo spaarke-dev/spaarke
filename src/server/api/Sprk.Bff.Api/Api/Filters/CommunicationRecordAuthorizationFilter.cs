@@ -24,7 +24,7 @@ namespace Sprk.Bff.Api.Api.Filters;
 /// </summary>
 public enum CommunicationRecordRoute
 {
-    /// <summary><c>POST /api/communications/send</c> — every body id: attachments (Read), thread (visibility), inherit-from communication (visibility + AppendTo on each copied regarding record), associations (AppendTo).</summary>
+    /// <summary><c>POST /api/communications/send</c> — every body id: attachments (Read), thread (visibility), inherit-from communication (visibility + AppendTo on each copied regarding record), associations (AppendTo), and the thread's own regarding record: AppendTo when the send files under it, and always Read + AppendTo for a Message (#4319).</summary>
     Send,
 
     /// <summary><c>POST /api/communications/send-bulk</c> — attachments (Read) and associations (AppendTo), once for the whole request.</summary>
@@ -864,10 +864,11 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
             //      thread's regarding record (CommunicationService.ApplyTargetThreadAsync). The record written is the
             //      record checked: the thread's anchor, read as the caller, in the priority order the send uses. A thread
             //      that cannot be read is a deny (fail closed); a thread with no regarding adds no target.
-            //      #4319: a MESSAGE also needs Read on that record: it is read through the record it is filed under, so a sender
-            //      with AppendTo alone could not see their own message. An email's sender has it in their mailbox, so an email
-            //      keeps AppendTo. Known limit: the thread may be filed under another record between this check and the join.
-            if (threadId is { } regardingThreadId && associations is not { Length: > 0 })
+            //      #4319: a MESSAGE needs Read as well as AppendTo on that record, whether or not it names an association of its
+            //      own: it joins the thread, and is read through the record that thread is filed under, so a sender with AppendTo
+            //      alone could not see their own message. An email's sender has it in their mailbox, so an email keeps AppendTo.
+            //      Known limit: the thread may be filed under another record between this check and the join.
+            if (threadId is { } regardingThreadId && (isMessage || associations is not { Length: > 0 }))
             {
                 CommunicationThreadReadService.ThreadRegardingTarget? threadRegarding = null;
                 var threadRead = await Safely("thread regarding read", async () =>

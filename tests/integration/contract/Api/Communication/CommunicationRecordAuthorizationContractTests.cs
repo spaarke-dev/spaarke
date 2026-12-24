@@ -1211,10 +1211,41 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
         // No rights at all on the thread's matter: the send does not file under it (the request's association wins).
 
         var response = await _host.SendAsync(Request(HttpMethod.Post, "/api/communications/send",
-            SendBody(type: "Message", threadId: thread, association: ("sprk_matter", ownMatter))));
+            SendBody(type: "Email", threadId: thread, association: ("sprk_matter", ownMatter))));
 
         response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
         _host.Probe.Calls.Should().NotContain($"rights {MatterSet}({threadMatter})");
+    }
+
+    /// <summary>
+    /// #4319: a Message joins the thread even when it names an association of its own, so the thread's record is always checked. The
+    /// new-conversation window sends the thread together with the record it was created on (the first two cases).
+    /// </summary>
+    [Theory]
+    [InlineData(true, AccessRights.AppendTo, HttpStatusCode.Forbidden)]
+    [InlineData(true, AccessRights.Read | AccessRights.AppendTo, HttpStatusCode.OK)]
+    [InlineData(false, AccessRights.AppendTo, HttpStatusCode.Forbidden)]
+    [InlineData(false, AccessRights.Read, HttpStatusCode.Forbidden)]
+    [InlineData(false, AccessRights.Read | AccessRights.AppendTo, HttpStatusCode.OK)]
+    public async Task Send_AMessageIntoARecordThreadWithAnAssociation_NeedsReadAndAppendToOnTheThreadsRecord(
+        bool associatedToTheThreadsRecord, AccessRights onTheThreadsRecord, HttpStatusCode expected)
+    {
+        var thread = Guid.NewGuid();
+        var threadMatter = Guid.NewGuid();
+        var associated = associatedToTheThreadsRecord ? threadMatter : Guid.NewGuid();
+        VisibleThreadAnchoredTo(thread, ("sprk_regardingmatter", threadMatter));
+        _host.Probe.Grant(MatterSet, associated, AccessRights.AppendTo); // an association needs AppendTo only
+        _host.Probe.Grant(MatterSet, threadMatter, onTheThreadsRecord);
+
+        var response = await _host.SendAsync(Request(HttpMethod.Post, "/api/communications/send",
+            SendBody(type: "Message", threadId: thread, association: ("sprk_matter", associated))));
+
+        response.StatusCode.Should().Be(expected, await response.Content.ReadAsStringAsync());
+        if (expected == HttpStatusCode.Forbidden)
+        {
+            await ShouldCarryReasonCode(response, CommunicationRecordAuthorizationFilter.SendDenyReasonCode);
+            AssertNothingSent();
+        }
     }
 
     [Fact]

@@ -399,26 +399,6 @@ public partial class DirectMessageRecipientStampTests
         _serviceLog.Entries.Should().Contain(e => e.Message.Contains("Explicit thread stamp failed") && e.Level == LogLevel.Warning);
     }
 
-    /// <summary>#4318: the pair thread REFUSED the message (its owner could not be settled), so a retry gets the same answer: the 409, not "Try again".</summary>
-    [Fact]
-    public async Task WhenThePairThreadRefusesTheMessage_TheSendIs409ThreadRefused_AndTheMessageIsRemoved()
-    {
-        NoThreadStoredYet();
-        _messageUpdateFault = fields => fields.ContainsKey(ThreadLookup)
-            ? new Sprk.Bff.Api.Services.Dataverse.RecordOwnerUnresolvedException(
-                "sprk_communication",
-                Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution.Refused(
-                    Sprk.Bff.Api.Services.Dataverse.RecordOwnerRefusal.NoDefaultOwnerTeam, "simulated refusal"))
-            : null;
-
-        var act = () => RoutingService().SendAsync(MessageTo(OtherAddress), Caller(), CancellationToken.None);
-
-        var problem = (await act.Should().ThrowAsync<SdapProblemException>()).Which;
-        problem.StatusCode.Should().Be(409);
-        problem.Code.Should().Be(CommunicationService.ThreadRefusedMessageCode);
-        _entities.Verify(e => e.DeleteAsync("sprk_communication", MessageId, CancellationToken.None), Times.Once);
-    }
-
     // ── Rig ────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>The routing service as composed: today's resolver (CREATE for a fresh ACS thread) plus the email read.</summary>

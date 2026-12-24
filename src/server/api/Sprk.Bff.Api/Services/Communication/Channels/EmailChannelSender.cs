@@ -452,6 +452,10 @@ public sealed class EmailChannelSender : ICommunicationChannelSender
             [SendOutcomeExtension] = outcome
         };
         if (request.UserMode) extensions["sendMode"] = "User";
+        // Whatever failed, an attempt whose answer never settled it may have been delivered: never say it was not sent.
+        var unconfirmed = outcome == SendOutcomeNotSent
+            ? null
+            : $"The mail service did not confirm that the email was sent. Reference: {request.CorrelationId}";
 
         if (ex is ODataError odata)
         {
@@ -460,9 +464,7 @@ public sealed class EmailChannelSender : ICommunicationChannelSender
                 code: "GRAPH_SEND_FAILED",
                 title: "Email Send Failed",
                 // #4505: Graph's own text stays in the log (it can name addresses and tenant detail); graphErrorCode says which error.
-                detail: outcome == SendOutcomeNotSent
-                    ? $"The email was not sent: the mail service refused it. Reference: {request.CorrelationId}"
-                    : $"The mail service did not confirm that the email was sent. Reference: {request.CorrelationId}",
+                detail: unconfirmed ?? $"The email was not sent: the mail service refused it. Reference: {request.CorrelationId}",
                 statusCode: odata.ResponseStatusCode > 0 ? odata.ResponseStatusCode : 502,
                 extensions: extensions);
         }
@@ -472,7 +474,7 @@ public sealed class EmailChannelSender : ICommunicationChannelSender
         return new SdapProblemException(
             code: "GRAPH_SEND_FAILED",
             title: "Email Send Failed",
-            detail: $"The email could not be sent because of an unexpected error. Reference: {request.CorrelationId}",
+            detail: unconfirmed ?? $"The email could not be sent because of an unexpected error. Reference: {request.CorrelationId}",
             statusCode: 500,
             extensions: extensions);
     }
