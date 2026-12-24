@@ -1,5 +1,6 @@
 # Workflow Incident Response
 
+> **Last Reviewed**: 2026-12-24 (only the `deploy-office-addins.yml` row)
 > **Last updated**: 2026-10-14 — retired `sdap-ci.yml` (task CICD-077): workflow-set table and `gh run list` examples now name `ci-router.yml` / `ci-standalone-checks.yml`. Earlier: 2026-09-10 — corrected required-status-check claims (live ruleset 21824191 requires exactly ONE check, `Router`; the "4 contexts" classic-branch-protection description was stale); added `office-addins-tests.yml`, `client-tests.yml`, `css-reset-gate.yml` to the workflow-set table. Originally 2026-06-01 (github-actions-rationalization-r1)
 > **Purpose**: Runbook for responding to a failed GitHub Actions workflow run
 > **Audience**: On-call operator / Platform engineer
