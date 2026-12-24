@@ -24,6 +24,7 @@ import {
   PUBLISH_RATES_HIDDEN,
   RATE_NAME_MAX,
   defaultRateName,
+  dialogRetryAction,
   draftLeftOutLine,
   fieldMessage,
   groupPublishErrors,
@@ -75,13 +76,16 @@ export const VersionDatesModal: React.FC<VersionDatesModalProps> = ({ open, mode
   const fromOk = validDate(values.effectiveFrom);
   const toOk = values.clearEffectiveTo || validDate(values.effectiveTo);
   const fromMessage = fieldMessage(fieldErrors, 'effectiveFrom') ?? (fromOk ? undefined : 'Enter a date.');
+  const submit = () => {
+    if (fromOk && toOk) onSubmit(values);
+  };
   const toMessage = fieldMessage(fieldErrors, 'effectiveTo') ?? (toOk ? undefined : 'Enter a date.');
 
   return (
     <FormModal
       open={open}
       onClose={busy ? () => undefined : onClose}
-      onSubmit={() => onSubmit(values)}
+      onSubmit={submit}
       title={mode === 'add' ? 'Add version' : `Change dates of version ${version?.versionNumber ?? ''}`}
       size="sm"
       submitLabel={mode === 'add' ? 'Add version' : 'Save dates'}
@@ -112,7 +116,7 @@ export const VersionDatesModal: React.FC<VersionDatesModalProps> = ({ open, mode
           onChange={(_, d) => setValues(v => ({ ...v, clearEffectiveTo: d.checked === true }))}
         />
       )}
-      {notice && <NoticeBar notice={notice} onRetry={onRetry} hideFieldErrors />}
+      {notice && <NoticeBar notice={notice} onRetry={dialogRetryAction(notice, busy ? undefined : onRetry, submit)} hideFieldErrors />}
     </FormModal>
   );
 };
@@ -121,10 +125,10 @@ export const VersionDatesModal: React.FC<VersionDatesModalProps> = ({ open, mode
 // Upload
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** The extensions the server stores with a known type (`RuleSetService.MimeTypeOf`). The size limit is the server's (413 says it). */
+/** The extensions the server stores with a known type (`RuleSetService.MimeTypeOf`). The size limit is the server's (413 says it), so none is shown. */
 export const DOCUMENT_EXTENSIONS = ['.pdf', '.docx', '.xlsx', '.txt'];
 export const RATE_WORKBOOK_EXTENSIONS = ['.xlsx'];
-const NO_CLIENT_SIZE_LIMIT = 2 * 1024 * 1024 * 1024;
+const NO_CLIENT_SIZE_LIMIT = Infinity;
 
 export interface UploadModalProps {
   open: boolean;
@@ -134,10 +138,12 @@ export interface UploadModalProps {
   /** Retry the submit (shown only when the notice offers it). */
   onRetry?: () => void;
   onClose: () => void;
+  /** A file was chosen: the answer about the file before it no longer applies. */
+  onFileChosen: () => void;
   onUpload: (file: File) => void;
 }
 
-export const UploadModal: React.FC<UploadModalProps> = ({ open, version, busy, notice, onRetry, onClose, onUpload }) => {
+export const UploadModal: React.FC<UploadModalProps> = ({ open, version, busy, notice, onRetry, onClose, onFileChosen, onUpload }) => {
   const s = useStyles();
   const [file, setFile] = React.useState<IUploadedFile | null>(null);
   const [errors, setErrors] = React.useState<IFileValidationError[]>([]);
@@ -149,11 +155,15 @@ export const UploadModal: React.FC<UploadModalProps> = ({ open, version, busy, n
     }
   }, [open]);
 
+  const submit = () => {
+    if (file) onUpload(file.file);
+  };
+
   return (
     <FormModal
       open={open}
       onClose={busy ? () => undefined : onClose}
-      onSubmit={() => file && onUpload(file.file)}
+      onSubmit={submit}
       title={`${version?.fileId ? 'Replace' : 'Upload'} the document of version ${version?.versionNumber ?? ''}`}
       size="sm"
       submitLabel={busy ? 'Uploading…' : 'Upload'}
@@ -169,6 +179,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({ open, version, busy, n
         onFilesAccepted={files => {
           setFile(files[files.length - 1] ?? null);
           setErrors([]);
+          onFileChosen();
         }}
         onValidationErrors={setErrors}
         validationConfig={{ acceptedExtensions: DOCUMENT_EXTENSIONS, maxFileSizeBytes: NO_CLIENT_SIZE_LIMIT }}
@@ -180,7 +191,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({ open, version, busy, n
           {e.fileName}: {e.reason}
         </Text>
       ))}
-      {notice && <NoticeBar notice={notice} onRetry={onRetry} />}
+      {notice && <NoticeBar notice={notice} onRetry={dialogRetryAction(notice, busy ? undefined : onRetry, submit)} />}
     </FormModal>
   );
 };
@@ -199,12 +210,14 @@ export interface RateImportModalProps {
   /** Retry the submit (shown only when the notice offers it). */
   onRetry?: () => void;
   onClose: () => void;
+  /** A file was chosen: the answer about the file before it no longer applies. */
+  onFileChosen: () => void;
   onImport: (name: string, file: File) => void;
   onDownloadTemplate: () => void;
 }
 
 export const RateImportModal: React.FC<RateImportModalProps> = ({
-  open, version, busy, rowErrors, notice, onRetry, onClose, onImport, onDownloadTemplate,
+  open, version, busy, rowErrors, notice, onRetry, onClose, onFileChosen, onImport, onDownloadTemplate,
 }) => {
   const s = useStyles();
   const [file, setFile] = React.useState<IUploadedFile | null>(null);
@@ -224,12 +237,15 @@ export const RateImportModal: React.FC<RateImportModalProps> = ({
 
   const problem = rateNameProblem(name);
   const shownProblem = file || name ? problem : undefined;
+  const submit = () => {
+    if (file && !problem) onImport(name.trim(), file.file);
+  };
 
   return (
     <FormModal
       open={open}
       onClose={busy ? () => undefined : onClose}
-      onSubmit={() => file && !problem && onImport(name.trim(), file.file)}
+      onSubmit={submit}
       title={`Import rates into version ${version?.versionNumber ?? ''}`}
       size="sm"
       submitLabel={busy ? 'Importing…' : 'Import rates'}
@@ -250,6 +266,7 @@ export const RateImportModal: React.FC<RateImportModalProps> = ({
           const chosen = files[files.length - 1];
           setFile(chosen);
           setErrors([]);
+          onFileChosen();
           const before = offered.current;
           const next = defaultRateName(chosen.name);
           offered.current = next;
@@ -268,7 +285,7 @@ export const RateImportModal: React.FC<RateImportModalProps> = ({
       <Field label="Name" required validationState={shownProblem ? 'error' : 'none'} validationMessage={shownProblem}>
         <Input value={name} maxLength={RATE_NAME_MAX} disabled={busy} onChange={(_, d) => setName(d.value)} data-testid="rates-name" />
       </Field>
-      {notice && <NoticeBar notice={notice} onRetry={onRetry} hideFieldErrors />}
+      {notice && <NoticeBar notice={notice} onRetry={dialogRetryAction(notice, busy ? undefined : onRetry, submit)} hideFieldErrors />}
       {rowErrors.length > 0 && (
         <ul className={s.list} data-testid="rates-row-errors">
           {rowErrors.map((e, i) => (
@@ -312,11 +329,14 @@ export const PublishModal: React.FC<PublishModalProps> = ({
 
   const valid = validDate(date);
   const groups = groupPublishErrors(fieldErrors);
+  const submit = () => {
+    if (valid && !rates.ratesMissing) onPublish(date || null);
+  };
   return (
     <FormModal
       open={open}
       onClose={busy ? () => undefined : onClose}
-      onSubmit={() => onPublish(date || null)}
+      onSubmit={submit}
       title={`Publish version ${version?.versionNumber ?? ''}`}
       size="sm"
       submitLabel="Publish"
@@ -359,7 +379,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
       >
         <Input type="date" value={date} onChange={(_, d) => setDate(d.value)} data-testid="publish-date" />
       </Field>
-      {notice && <NoticeBar notice={notice} onRetry={onRetry} hideFieldErrors />}
+      {notice && <NoticeBar notice={notice} onRetry={dialogRetryAction(notice, busy ? undefined : onRetry, submit)} hideFieldErrors />}
       {groups.length > 0 && (
         <div className={s.groups} data-testid="publish-errors">
           {groups.map((g, i) => (
