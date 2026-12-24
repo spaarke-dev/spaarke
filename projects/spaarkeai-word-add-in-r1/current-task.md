@@ -11,6 +11,8 @@
 | **Status** | in progress |
 | **Next Action** | 168: read the results (logs in scratchpad `r168/`), fix review findings, run the size check (`size168.ps1`), open the PR, merge under the merge rule. 169: wait for uac-r2's answer and the owner's choice |
 
+Also open: a small CI PR from `task/wai-addin-build-paths` (`C:\wt170`): Spaarke.UI.Components/src added to the push paths of deploy-office-addins.yml; merge under the merge rule. Release coordinator has our content OK to upload the add-ins from 95ed14b0dc; it will send a file comparison, then the owner can check the Email tab (.md attachment; remove a file during upload, then Send).
+
 ### Files modified (168, committed, all in `C:\wt168`)
 - `src/server/api/Sprk.Bff.Api/`: `Services/Office/{OfficeStorageUploader,OfficeEmailEnricher,OfficeDocumentPersistence,OfficeService}.cs`, `Api/Office/OfficeEndpoints.cs`, `Workers/Office/UploadFinalizationWorker.cs`, `Services/Documents/ContentDedupDetector.cs`, `Services/Email/AttachmentFilterService.cs`: ids + extension instead of names.
 - Tests: new `tests/integration/regression/OfficeSaveLogsCarryNoFileNameTests.cs`, new `tests/Spaarke.ArchTests/OfficeLogFileNameGuardTests.cs`; `UploadFinalizationSameNameAttachmentsTests.World` gained a logger constructor.
