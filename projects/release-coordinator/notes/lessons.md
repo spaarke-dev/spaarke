@@ -70,6 +70,11 @@ After the #4570 import, repeated reads of the effective ribbon returned three st
 **Next time:** judge a ribbon import by the stored `ribbonrules`, `ribboncommands` and `ribbondiffs` rows and the import job. Import all related ribbons together, tell the requester to wait, and recheck with 8 reads after about 7.5 hours (measured on #4570: imports 00:00Z and 00:13Z, still 5 of 8 and 2 of 8 at 05:25Z, 8 of 8 at 07:34Z). The "about 75 s" in `ribbon-edit` and the deploy scripts is too short.
 **Recurring pattern:** twice in one day (PCF registry row, ribbon lag) another project had already written the answer down. Search `projects/*/notes` for the surface before a deploy, and before reacting to an odd read-back.
 
+## 2026-12-24 — I called a ribbon ready while the app still served the old one
+
+`-Verify` reads `RetrieveEntityRibbon` and passed 16 of 16, so I told ebilling and the owner that the #4570 buttons were live. The app reads `GetClientMetadata`, which still had the old rules more than 7 hours after the import. Two projects had already written this down, in notes I had cited for the lag.
+**Next time:** a ribbon is live only when `notes/Test-RibbonAppFeed.ps1` passes and someone has seen it in the app. After a ribbon import, ask the owner for Command checker (`&ribbondebug=true`) > Regenerate ribbon metadata right away, instead of waiting hours; then check the app feed; then clear the browser cache or use a private window.
+
 ## 2026-12-24 — A failed folder lookup made `npm install` run at the repo root
 
 A script looked up the page folder, got `.`, and installed at the root of a temporary worktree, which runs husky and writes the git hooks setting shared by all worktrees. The value is `.husky/_`, the tracked folder; I had not recorded it beforehand.
