@@ -13,6 +13,7 @@
  */
 
 import type { AuthenticatedFetchFn } from '@spaarke/auth';
+import { createJsonCaller } from '../../../_ebilling-shared/jsonCaller';
 import { isBillingAdminRefusal, toFailure, type ApiFailure, type ApiResult } from '../../../_ebilling-shared/problemFailure';
 
 // The failure shape is the e-billing pages' shared one (#2866), re-exported so the page's imports stay where they were.
@@ -262,20 +263,7 @@ export function createRuleSetApi(fetchFn: AuthenticatedFetchFn, bffBaseUrl: stri
   const base = `${bffBaseUrl.replace(/\/+$/, '')}${ROUTE}`;
   const enc = encodeURIComponent;
 
-  async function call<T>(url: string, init?: RequestInit): Promise<ApiResult<T>> {
-    try {
-      const res = await fetchFn(url, init);
-      return { ok: true, value: (await res.json()) as T };
-    } catch (err) {
-      return { ok: false, failure: toFailure(err) };
-    }
-  }
-
-  const json = (method: string, body: unknown): RequestInit => ({
-    method,
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
+  const { call, json } = createJsonCaller(fetchFn, toFailure);
 
   return {
     list: () => call<RuleSetSummary[]>(base),
