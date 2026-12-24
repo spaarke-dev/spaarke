@@ -8,6 +8,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Moq;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.FieldMapping;
 using Sprk.Bff.Api.Api.FieldMappings;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Communication;
@@ -213,6 +214,34 @@ public partial class FieldMappingPushFamilyContractTests
         body["reasonCode"]!.GetValue<string>().Should().Be(FieldMappingEndpoints.AssignedToNeedsSourceWriteReasonCode);
         world.NothingWasReadOrWritten();
         (await world.ApplyAsync()).Status.Should().Be(HttpStatusCode.OK, "Write on the family is asked for the Assigned-To rules only");
+    }
+
+    [Theory]
+    [InlineData(CreateTimeFieldMapping.MappingTypeCopy, " SPRK_FamilyValues ", null, "sprk_goodsnotes")]
+    [InlineData(CreateTimeFieldMapping.MappingTypeConcat, "", "{sprk_title}{ sprk_familyvalues }", "sprk_goodsnotes")]
+    [InlineData(CreateTimeFieldMapping.MappingTypeTemplate, "", "Holds {sprk_familyvalues}", "sprk_goodsnotes")]
+    [InlineData(CreateTimeFieldMapping.MappingTypeCopy, Column, null, IpFamilyValues.Column)]
+    public async Task IpFamilySource_ARuleThatNamesTheValueRecord_IsNeverPushed_AndIsNamed_AndTheOtherRuleIsPushed(
+        int type, string source, string? expression, string target)
+    {
+        var named = PushHost.Rule(source, 0, target, 0);
+        named.MappingType = type;
+        named.Expression = expression;
+        await using var world = await FamilyPushWorld.StartAsync(rules: [PushHost.Rule(Column, 0, Column, 0), named]);
+        world.Family[IpFamilyValues.Column] = "1;x:0123456789abcdef";
+
+        var (_, preview) = await world.PreviewAsync();
+        var (_, applied) = await world.ApplyAsync();
+
+        preview["changes"]!.AsArray().Select(c => c!["column"]!.GetValue<string>()).Distinct().Should().Equal(Column);
+        foreach (var answer in new[] { preview, applied })
+        {
+            answer["skippedRuleCount"]!.GetValue<int>().Should().Be(1);
+            answer["warnings"]!.AsArray().Select(w => w!.GetValue<string>()).Should().ContainSingle(w => w.Contains($"\"{target}\""));
+            answer.ToJsonString().Should().NotContain("0123456789abcdef");
+        }
+
+        world.Writes.Should().HaveCount(3).And.OnlyContain(w => w.Payload.Keys.Single() == Column);
     }
 
     [Fact]

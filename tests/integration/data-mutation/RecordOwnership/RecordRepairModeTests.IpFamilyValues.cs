@@ -117,6 +117,36 @@ public sealed partial class RecordRepairModeTests
         outcome.Fields.Should().Contain(f => f.Part == RecordRepairPart.Mapping && f.ReasonCode == reason);
     }
 
+    [Theory]
+    [InlineData("copy")]
+    [InlineData("concat")]
+    [InlineData("template")]
+    [InlineData("target")]
+    public async Task ARuleThatNamesTheValueRecord_IsNotApplied_AndIsNamed_AndTheOtherRuleIs(string shape)
+    {
+        var id = RightUnderItsFamily();
+        _world.Directory.Row("sprk_ipfamily", RightsFamily)[IpFamilyValues.Column] = "1;x:0123456789abcdef";
+        _world.Map("sprk_ipfamily", "sprk_ipright",
+            RepairWorld.Copy("sprk_title", "sprk_title", 1),
+            shape switch
+            {
+                "copy" => RepairWorld.Copy(" SPRK_FamilyValues ", "sprk_goodsnotes", 2),
+                "concat" => RepairWorld.Expression(CreateTimeFieldMapping.MappingTypeConcat, "{sprk_title}{ sprk_familyvalues }", "sprk_goodsnotes", 2),
+                "template" => RepairWorld.Expression(CreateTimeFieldMapping.MappingTypeTemplate, "Holds {sprk_familyvalues}", "sprk_goodsnotes", 2),
+                _ => RepairWorld.Copy("sprk_goods", IpFamilyValues.Column, 2),
+            });
+
+        var outcome = await _world.RepairAsync("sprk_ipright", id);
+
+        var write = OnlyWrite();
+        write.Keys.Should().BeEquivalentTo("sprk_title", IpFamilyValues.Column);
+        write[IpFamilyValues.Column].Should().Be($"1;{Entry(id, "sprk_title", "The family's")}");
+        if (shape == "target")
+            Field(outcome, RecordRepairPart.Mapping, IpFamilyValues.Column).State.Should().Be(RecordRepairFieldState.Skipped);
+        else
+            outcome.Warnings.Should().ContainSingle(w => w.Contains("\"sprk_goodsnotes\"")).Which.Should().Be(IpFamilyValues.RuleSkippedWarning("sprk_goodsnotes"));
+    }
+
     [Fact]
     public async Task AColumnTheCreateLeftOut_HasNoEntry_AndIsFilled()
     {

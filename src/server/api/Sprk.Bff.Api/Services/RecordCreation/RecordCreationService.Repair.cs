@@ -1225,6 +1225,9 @@ internal sealed partial class RecordCreationService
             }
 
             var rules = (profile?.Rules ?? []).Select(NormalizedRule).ToList();
+            // spaarke-ip-module-r1: a rule that reads a right's value record is not applied, and its target is named.
+            warnings.AddRange(rules.Where(IpFamilyValues.IsReadBy).Select(r => IpFamilyValues.RuleSkippedWarning(r.TargetField)));
+            rules.RemoveAll(IpFamilyValues.IsReadBy);
             if (rules.Count == 0)
             {
                 report.Add(RecordRepairField.Skipped(RecordRepairPart.Mapping, null, RecordRepairReason.MappingNoRules));

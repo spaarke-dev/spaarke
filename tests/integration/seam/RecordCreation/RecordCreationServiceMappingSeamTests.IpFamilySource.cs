@@ -3,6 +3,7 @@ using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.FieldMapping;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.RecordCreation;
@@ -118,6 +119,37 @@ public sealed partial class RecordCreationServiceMappingSeamTests
         NothingWasMapped(result, right, MappingSourceReadProbeWarning);
         _probe.Asked.Should().NotContain(a => a.Id == basis);
         _sourceReads.Should().NotContain(r => r.Id == basis);
+    }
+
+    /// <summary>A rule that names a right's value record: as its source, in a placeholder, or as its target.</summary>
+    private static FieldMappingRuleEntity RuleNamingTheRecord(string shape) => shape switch
+    {
+        "copy" => Rule(" SPRK_FamilyValues ", "sprk_goodsnotes", Memo),
+        "concat" => Expression("{sprk_title}{ sprk_familyvalues }", "sprk_goodsnotes", CreateTimeFieldMapping.MappingTypeConcat),
+        "template" => Expression("Holds {sprk_familyvalues}", "sprk_goodsnotes", CreateTimeFieldMapping.MappingTypeTemplate),
+        _ => Rule("sprk_goods", IpFamilyValues.Column, Memo),
+    };
+
+    [Theory]
+    [InlineData("copy")]
+    [InlineData("concat")]
+    [InlineData("template")]
+    [InlineData("target")]
+    public async Task CreateAsync_ARuleThatNamesTheValueRecord_IsSkippedWithAWarning_AndTheOtherRulesAreApplied(string shape)
+    {
+        var named = RuleNamingTheRecord(shape);
+
+        var (outcome, right) = await CreateRightUnderItsFamily(
+            new() { ["sprk_title"] = "The family's", ["sprk_goods"] = "Bolts", [IpFamilyValues.Column] = "1;sprk_title:0123456789abcdef" },
+            [Rule("sprk_title", "sprk_title", Text), named]);
+
+        outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
+        right.Values.Should().ContainSingle().Which.Should().Be(new KeyValuePair<string, object>("sprk_title", "The family's"));
+        right.Record.Should().StartWith("1;sprk_title:").And.NotContain("goods").And.NotContain("0123456789abcdef");
+        var warning = outcome.MappingWarnings.Should().ContainSingle().Subject;
+        warning.Code.Should().Be(RecordCreationWarning.MappingRuleSkippedCode);
+        warning.Column.Should().Be(named.TargetField);
+        _sourceReads.Should().NotContain(r => r.Columns.Any(c => c.Contains("familyvalues", StringComparison.OrdinalIgnoreCase)));
     }
 
     private static string MappingSourceReadProbeWarning =>
