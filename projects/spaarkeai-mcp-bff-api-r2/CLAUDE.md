@@ -8,7 +8,7 @@ This project removes the legacy "Spaarke AI" declarative agent (`src/solutions/C
 
 Status: see `tasks/TASK-INDEX.md` and `current-task.md`. Spec: `spec.md`. Design: `design.md` (v0.3). Plan: `plan.md`.
 
-Tasks (2026-11-25, 35 POMLs): Phase 0 removal, prerequisites and seams 001–012 + deploy 019 · Phase 1 read tools 020–026 + deploy 029 · Phase 2 long-running, AI, widgets, task writes 030–036 + deploy 039 · Phase 3 email, eval, E2E 040–043 + deploy 049 · wrap-up 090. **Next action:** Phase 0 Wave 1 — 001, 002, 005, 006, 008, 009 in parallel (`tasks/TASK-INDEX.md` "Parallel Execution Plan").
+Tasks (2026-11-25, 35 POMLs): Phase 0 removal, prerequisites and seams 001–012 + deploy 019 · Phase 1 read tools 020–026 + deploy 029 · Phase 2 long-running, AI, widgets, task writes 030–036 + deploy 039 · Phase 3 email, eval, E2E 040–043 + deploy 049 · wrap-up 090. Phases 0–3 are merged and live on dev. Open (2026-12-24): 019, 029, 039 (browser-pane parts only) and 090. **Next action:** see `current-task.md`.
 
 ## 2. Binding rules for this project
 
@@ -65,7 +65,7 @@ Full log: `notes/decisions.md`.
 - **unified-access-control-r2** — reviews every caller-path diff (001, 006, 007, 008, 009, each tool task, 040) and the ledger restructure in 020. Dev BFF deploys run through its session with the owner's per-SHA go.
 - **ebilling-r1** — reviews 008 (finance authorization move) and 033 (finance tool); EB-D-194: no invoice review in Copilot.
 - **ontology-platform-r1** — reviews capability extractions (006 events, 007 playbook, 008 finance), as in r1.
-- **specialist-legal-agents-r1** — future `/mcp/patents` on the same host; reuses FR-13 run records (its D-A18 adds profile-version and parent-run lookups on top).
+- **specialist-legal-agents-r1** — contracts, then patents, as functions of the one Spaarke agent on `/mcp/legal-operations`, filtered by the caller's profile (no `/mcp/patents` route; `docs/architecture/SPAARKE-AI-PLATFORM-MODEL.md` §6.1, on master); reuses FR-13 run records (its D-A18 adds profile-version and parent-run lookups on top).
 - **customer-provisioning-orchestration-r1** — owns the control-plane "shared Spaarke Copilot Agent app" (T257; `infrastructure/bicep/platform-controlplane.bicep`, `SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md` §7.12). Task 002 leaves those untouched and files a coordination issue.
 - **copilot-platform-coordination** — tenant registration changes (retiring Spaarke AI), runbook E1/E2.
 - Don't edit other projects' worktrees; coordinate by message.
