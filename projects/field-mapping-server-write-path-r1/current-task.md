@@ -23,6 +23,7 @@
 4. Design #4343 (DI-068) with uac-r2. It changes `Mapping.cs`: wait until 4d-4 PR 1 is merged. Details are in the side-session notes folder, not the repo.
 5. When the IP branch merges: name `sprk_regardingipright` and `sprk_regardingipfamily` in `DirectMessageOwnerStepPrivateFilingTests`.
 6. data-onboarding-r1's 4d-4 (field mappings on a bulk load): design at c2cfcdb14f AGREED 2026-12-24 with conditions (F0 to F3, sent by message). Review its PR 1 at the exact head: no behaviour change in Repair, create or push. 4d-3/4e only if they touch this project's files.
+7. IP module (`spaarke-ip-module-r1`), family-value fingerprints for `sprk_ipright` in push, create and Repair: design agreed 2026-12-24 with conditions (sent by message). Its Repair commit needs our agreement on the diff before it merges to the IP branch; read the push and create diffs too.
 
 ## Peers
 
