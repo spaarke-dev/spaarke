@@ -3,6 +3,7 @@ using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Infrastructure.Errors;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Rules.Facts;
+using static Sprk.Bff.Api.Api.Rules.RulesEndpoints;
 
 namespace Sprk.Bff.Api.Api.Ip;
 
@@ -14,13 +15,14 @@ namespace Sprk.Bff.Api.Api.Ip;
 /// code (<see cref="IpFactSource"/>); there is no second adapter.
 /// </summary>
 /// <remarks>
-/// <para><b>Authorization, in order.</b> The group requires an authenticated caller (401). The record filter, in its fixed-entity-set form
+/// <para><b>Authorization, in order.</b> The group requires an authenticated caller (401) who is an internal user (403 for any other, whatever the right;
+/// <see cref="RequireInternalCallerAsync"/>, as on every group under <c>/api/ip</c>). The record filter, in its fixed-entity-set form
 /// (<see cref="RecordRouteAccessAuthorizationFilterExtensions"/>, operation <c>read</c>, entity set <c>sprk_iprights</c>, route key <c>id</c>),
 /// asks the caller's own Read on the right: a caller who cannot read the right, an id that names no right and a probe fault are ONE answer, the
 /// uniform 404 (<see cref="ProblemDetailsHelper.UniformRecordNotFound"/>; nothing shows whether a walled right exists; uac-r2 §3c). The handler
 /// then reads the right as the application, and REQUIRES the filter's published answer for this right (<see cref="IpFactSource.ReadAfterAccessCheckAsync"/>):
 /// without it, or when a related read is refused (no person, the family unreadable, a question unanswered), it answers the same uniform 404,
-/// byte for byte. A right the caller cannot read is therefore never a 403. Every related right the document would show (an ancestor, a child or
+/// byte for byte. For an internal user, a right the caller cannot read is therefore never a 403. Every related right the document would show (an ancestor, a child or
 /// designation, the other end of a link) is held to its own Read check, in the same family or another; what the caller cannot read is absent, as
 /// if it did not exist, and nothing in the document appears only because something was hidden.</para>
 /// <para><b>Always the current moment.</b> The route reads <c>as of now</c>; a point-in-time read is the engine's port, which takes
@@ -38,13 +40,14 @@ public static class IpFactEndpoints
         var group = app.MapGroup("/api/ip/rights")
             .WithTags("IP")
             .RequireRateLimiting("dataverse-query")
-            .RequireAuthorization();
+            .RequireAuthorization()
+            .AddEndpointFilter(RequireInternalCallerAsync);
 
         group.MapGet("/{id:guid}/facts", GetFactsAsync)
             .AddRecordRouteAccessAuthorizationFilter("read", RightEntitySet, "id")
             .WithName("GetIpRightFacts")
             .WithSummary($"The fact document of one IP right (contract {IpFactReadModel.ContractVersion})")
-            .WithDescription("Returns the IpRightFacts document of the right as of now: contractVersion, classification, office, status, dates, " +
+            .WithDescription("Internal users only (403 otherwise). Returns the IpRightFacts document of the right as of now: contractVersion, classification, office, status, dates, " +
                 "classes, design items, parent and parent chain, designations, links, current ownership, family, numbers, filing plan, renewal " +
                 "instruction and renewal state, and linksPending (true while the creating wizard run's links are not yet written). " +
                 "unavailableFacts names the facts the document cannot give, and is present only when there is one: links and " +
@@ -55,6 +58,7 @@ public static class IpFactEndpoints
                 "it did not exist.")
             .Produces<System.Text.Json.JsonElement>()
             .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status500InternalServerError);
     }

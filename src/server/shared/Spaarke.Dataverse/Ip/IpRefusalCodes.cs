@@ -279,8 +279,13 @@ public static class IpRefusalCodes
     /// <summary>Task 064: the right's renewal history could not be read, so what lapsed is not known. A retry may succeed. Nothing was written. 503.</summary>
     public const string RenewalHistoryUnreadable = "ip_reinstatement.history_unreadable";
 
-    /// <summary>Task 064: whether the reinstatement is already recorded could not be read. A retry may succeed. Nothing was written. 503.</summary>
+    /// <summary>Task 064: whether the reinstatement is already recorded could not be read. A retry may succeed. This request wrote nothing; an
+    /// earlier try of it may have. 503.</summary>
     public const string ReinstatementRecordUnreadable = "ip_reinstatement.record_unreadable";
+
+    /// <summary>Task 064: the reinstatement was sent and its outcome is not known: the right MAY already be reinstated. Send the identical request
+    /// again (the same row version and answers): it is never recorded twice. 500.</summary>
+    public const string ReinstatementNotConfirmed = "ip_reinstatement.not_confirmed";
 
     /// <summary>Whether <paramref name="code"/> is an IP code (carries <see cref="Prefix"/>).</summary>
     public static bool IsIpCode(string? code) => code is not null && code.StartsWith(Prefix, StringComparison.Ordinal);

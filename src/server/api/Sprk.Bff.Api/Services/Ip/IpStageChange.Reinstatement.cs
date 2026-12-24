@@ -314,6 +314,9 @@ internal static partial class IpStageChange
         try
         {
             var record = await records.BuildIpReinstateDecisionAsync(facts, person, now, ct).ConfigureAwait(false);
+            // The writer's connection and identity first: without them nothing is sent, so that failure is known to have changed nothing.
+            if (!await WriterAnswersAsync(id, records, logger, traceId, ct).ConfigureAwait(false))
+                return CheckFailed(NotRecordedDetail, traceId);
             // Never the request's token: the checks are done, and a caller who disconnects stops neither the write nor what follows it.
             await records.CommitIpReinstateAsync(record, BuildCloseUpdate(id, write.RowVersion, write.Fields), CancellationToken.None).ConfigureAwait(false);
             logger.LogInformation("{Tag} {Id}: reinstated to stage {Stage} by {ActingUserId} with Decision Record {RecordId} (traceId={TraceId})",
@@ -322,7 +325,7 @@ internal static partial class IpStageChange
         }
         catch (DecisionRecordRefusedException ex)
         {
-            logger.LogWarning("{Tag} {Id}: not reinstated: {Reason} (traceId={TraceId})", ReinstateTag, id, ex.Reason, traceId);
+            logger.LogWarning("{Tag} {Id}: the reinstatement is refused or not confirmed: {Reason} (traceId={TraceId})", ReinstateTag, id, ex.Reason, traceId);
             if (ex.Reason is DecisionRecordRefusalReason.IpReinstateAlreadyRecorded or DecisionRecordRefusalReason.IpReinstateRightChanged)
             {
                 // Another try of this request may have committed while this one was being checked: its record answers, as for any repeat.
@@ -333,9 +336,30 @@ internal static partial class IpStageChange
                     : repeat.Refusal ?? Refuse(id, StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict, ConflictDetail, logger, traceId);
             }
 
-            return CheckFailed(ex.Reason == DecisionRecordRefusalReason.CreateFailed
-                ? "The reinstatement could not be confirmed. Reload the record to see whether it was saved before trying again."
-                : "The reinstatement could not be recorded as a Decision, so nothing was changed.", traceId);
+            // CreateFailed is the transaction that was sent and gave no answer that says it was refused: it may have committed.
+            return ex.Reason == DecisionRecordRefusalReason.CreateFailed
+                ? Refuse(id, StatusCodes.Status500InternalServerError, IpErrorCodes.ReinstatementNotConfirmed,
+                    "The reinstatement could not be confirmed, so the right may already be reinstated. Send the same answers again: it is never recorded twice.",
+                    logger, traceId)
+                : CheckFailed(NotRecordedDetail, traceId);
+        }
+    }
+
+    private const string NotRecordedDetail = "The reinstatement could not be recorded as a Decision, so nothing was changed.";
+
+    /// <summary>Whether the identity that writes the Decision Record can be reached now. False: nothing was sent.</summary>
+    private static async Task<bool> WriterAnswersAsync(Guid id, DecisionRecordWriter records, ILogger logger, string traceId, CancellationToken ct)
+    {
+        try
+        {
+            await records.WriterUserIdAsync(ct).ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            logger.LogError("{Tag} {Id}: not reinstated: the Decision Record writer does not answer ({ExceptionType}) (traceId={TraceId})",
+                ReinstateTag, id, ex.GetType().Name, traceId);
+            return false;
         }
     }
 
@@ -376,7 +400,7 @@ internal static partial class IpStageChange
                 }
 
                 return (false, Refuse(id, StatusCodes.Status503ServiceUnavailable, IpErrorCodes.ReinstatementRecordUnreadable,
-                    "Whether this right is already reinstated could not be checked, so nothing was changed. Try again in a few minutes.", logger, traceId));
+                    "Whether this right is already reinstated could not be checked. Try again in a few minutes.", logger, traceId));
         }
     }
 

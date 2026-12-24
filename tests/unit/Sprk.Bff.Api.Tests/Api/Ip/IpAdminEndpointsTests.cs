@@ -10,20 +10,24 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api.Filters;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Spaarke.Dataverse.Ip;
 using Spaarke.Dataverse.Ip.Registration;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Tests.Domain.Ip;
 using Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api.Ip;
@@ -32,11 +36,55 @@ namespace Sprk.Bff.Api.Tests.Api.Ip;
 /// spaarke-ip-module-r1 task 027 (FR-04, FR-15, FR-27): the IP administrator routes under <c>/api/ip/admin</c>.
 /// Three groups: (1) the role gate (<see cref="IpAdministratorAuthority"/> and its filter: the role name comes from configuration, every
 /// failure is the one 403); (2) the three operations through <see cref="IpAdminService"/> over scripted Dataverse doubles (filing-type
-/// firm columns only, numbering pattern, audited renumber with alias); (3) the HTTP surface (401 without a token, 403 for a caller whose
-/// role cannot be established, on every route).
+/// firm columns only, numbering pattern, audited renumber with alias); (3) the HTTP surface (401 without a token, 403 for a caller who is not an
+/// internal user and for one whose role cannot be established, on every route).
 /// </summary>
-public class IpAdminEndpointsTests : IClassFixture<CustomWebAppFactory>
+public class IpAdminEndpointsTests : SharedHostTest<IpAdminEndpointsTests.AdminHostFixture>, IClassFixture<IpAdminEndpointsTests.AdminHostFixture>
 {
+    /// <summary>One BFF host for the class. The access probe (which also answers who the caller is, for the role) is the host's own unless a test sets one;
+    /// a call to the caller's or the application's Dataverse throws unless a test sets it.</summary>
+    public sealed class AdminHostFixture : CustomWebAppFactory, ISharedHostFixture
+    {
+        public AdminHostFixture()
+        {
+            SharedHost = new SharedHostFixture(GetType());
+            ProbeSlot = SharedHost.CreateSlot<CallerRecordAccessProbe>();
+            UserSlot = SharedHost.CreateSlot<IDataverseUserClient>();
+            AppSlot = SharedHost.CreateSlot<IGenericEntityService>();
+            SharedHost.Register(() => CallerKind = StepZeroCallerKind.FlagFalse);
+        }
+
+        public SharedHostFixture SharedHost { get; }
+
+        public Slot<CallerRecordAccessProbe> ProbeSlot { get; }
+
+        public Slot<IDataverseUserClient> UserSlot { get; }
+
+        public Slot<IGenericEntityService> AppSlot { get; }
+
+        /// <summary>Who the signed-in caller is, for the shared internal-caller filter; internal again before every test.</summary>
+        public StepZeroCallerKind CallerKind { get; set; }
+
+        /// <summary>The stated caller, with the lookups the filter made.</summary>
+        public StatedCaller Caller { get; private set; } = null!;
+
+        protected override void ConfigureWebHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder)
+        {
+            base.ConfigureWebHost(builder);
+            builder.ConfigureTestServices(services =>
+            {
+                var defaultProbe = RegisteredDefault.Of<CallerRecordAccessProbe>(services);
+                services.RemoveAll<CallerRecordAccessProbe>();
+                services.AddTransient(sp => ProbeSlot.IsSet ? ProbeSlot.Current : defaultProbe(sp));
+                services.RemoveAll<IDataverseUserClient>();
+                services.AddScoped(_ => UserSlot.Proxy);
+                services.RemoveAll<IGenericEntityService>();
+                services.AddSingleton(AppSlot.Proxy);
+                Caller = StatedCaller.Register(services, normaliseOid: true, kindSource: () => CallerKind);
+            });
+        }
+    }
+
     private static readonly Guid FilingType = Guid.Parse("a0270000-0000-4000-8000-000000000001");
     private static readonly Guid Family = Guid.Parse("a0270000-0000-4000-8000-000000000002");
     private static readonly Guid Right = Guid.Parse("a0270000-0000-4000-8000-000000000003");
@@ -44,7 +92,7 @@ public class IpAdminEndpointsTests : IClassFixture<CustomWebAppFactory>
     private static readonly Guid Staff = Guid.Parse("a0270000-0000-4000-8000-0000000000a2");
     private const long Version = 11;
 
-    private readonly CustomWebAppFactory _factory;
+    private readonly AdminHostFixture _factory;
     private readonly IpKeyFieldChangeTests.ScriptedCaller _caller = new();
     private readonly IpNumberStore _store = new();
     private readonly Mock<IGenericEntityService> _entities = new();
@@ -52,7 +100,7 @@ public class IpAdminEndpointsTests : IClassFixture<CustomWebAppFactory>
     private readonly List<(string Table, Guid Id, Dictionary<string, object> Fields)> _updated = [];
     private readonly CapturingLogger _log = new();
 
-    public IpAdminEndpointsTests(CustomWebAppFactory factory)
+    public IpAdminEndpointsTests(AdminHostFixture factory) : base(factory)
     {
         _factory = factory;
         _entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), It.IsAny<CancellationToken>()))
@@ -591,6 +639,34 @@ public class IpAdminEndpointsTests : IClassFixture<CustomWebAppFactory>
         body.RootElement.GetProperty("errorCode").GetString().Should().Be(IpAdministratorAuthorizationFilter.AdministratorRequiredReasonCode);
     }
 
+    [Theory]
+    [MemberData(nameof(AllRoutes))]
+    public async Task EveryAdminRoute_ForACallerWhoIsNotAnInternalUser_Is403_BeforeTheRoleIsAsked_AndNothingIsRead(string method, string path)
+    {
+        var user = new Mock<IDataverseUserClient>(MockBehavior.Strict);
+        var application = new Mock<IGenericEntityService>(MockBehavior.Strict);
+        _factory.ProbeSlot.Set(_probe);
+        _factory.UserSlot.Set(user.Object);
+        _factory.AppSlot.Set(application.Object);
+
+        foreach (var kind in StatedCaller.RefusedKinds)
+        {
+            _factory.CallerKind = kind;
+            await _factory.Caller.AssertRefusedAsync(await _factory.CreateClient().SendAsync(Request(method, path, withToken: true)), kind, uniformNotFound: false);
+        }
+
+        _probe.Asked.Should().Be(0);
+        user.Invocations.Should().BeEmpty();
+        application.Invocations.Should().BeEmpty();
+
+        // The control: an internal user's same request comes to the role check, which refuses it with its own code.
+        _factory.CallerKind = StepZeroCallerKind.FlagFalse;
+        var response = await _factory.CreateClient().SendAsync(Request(method, path, withToken: true));
+        (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errorCode").GetString()
+            .Should().Be(IpAdministratorAuthorizationFilter.AdministratorRequiredReasonCode);
+        _probe.Asked.Should().Be(1);
+    }
+
     [Fact]
     public void TheAdminRoutes_AreExactlyTheFive_InTheAuthorizedGroup_AndNoneCreatesAFilingType()
     {
@@ -634,7 +710,14 @@ public class IpAdminEndpointsTests : IClassFixture<CustomWebAppFactory>
 
         public Guid? Answer { get; set; }
 
-        public override Task<Guid?> GetCallerSystemUserIdAsync(string? callerBearerToken, CancellationToken ct = default) => Task.FromResult(Answer);
+        /// <summary>How many times it was asked.</summary>
+        public int Asked { get; private set; }
+
+        public override Task<Guid?> GetCallerSystemUserIdAsync(string? callerBearerToken, CancellationToken ct = default)
+        {
+            Asked++;
+            return Task.FromResult(Answer);
+        }
     }
 
     /// <summary><c>roles</c>, interpreting the production filter: the role name AND the direct-assignment leg against <see cref="Holders"/>.</summary>

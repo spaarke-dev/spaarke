@@ -304,10 +304,10 @@ public sealed partial class IpReinstatementTests
         return body;
     }
 
-    private Task<IResult> Reinstate(Dictionary<string, object?>? body = null, bool wired = true, CancellationToken ct = default) =>
+    private Task<IResult> Reinstate(Dictionary<string, object?>? body = null, bool wired = true, CancellationToken ct = default, DecisionRecordWriter? writer = null) =>
         IpStageChange.ReinstateAsync(RightId, JsonSerializer.SerializeToElement(body ?? Body()), _caller, _appOnly.Object,
             new IpBaseDateChange.WriteAccess(_probe.Object, "caller-token"), _log, "trace-064", ct,
-            new FakeTimeProvider(Now), wired ? _writer : null, Confirmed, () => _gateway.Object,
+            new FakeTimeProvider(Now), wired ? writer ?? _writer : null, Confirmed, () => _gateway.Object,
             _bffUsers.Keys.ToHashSet());
 
     private IpStageChange.ConfirmedRaise Confirmed => new(
@@ -335,6 +335,11 @@ public sealed partial class IpReinstatementTests
         problem.StatusCode.Should().Be(status);
         return problem;
     }
+
+    /// <summary>Whether this version was already reinstated could not be read. The text does not say that nothing was changed: an earlier try of the request may have been recorded.</summary>
+    private static void NotReadNow(IResult result) =>
+        Problem(result, StatusCodes.Status503ServiceUnavailable, IpErrorCodes.ReinstatementRecordUnreadable).ProblemDetails.Detail
+            .Should().Contain("could not be checked").And.Contain("Try again").And.NotContain("nothing was changed");
 
     private static void Done(IResult result) => result.Should().BeOfType<NoContent>();
 
@@ -847,7 +852,7 @@ public sealed partial class IpReinstatementTests
         Renewal(5);
         TransactionFaults(Generic);
 
-        Problem(await Reinstate(), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed);
+        Problem(await Reinstate(), StatusCodes.Status500InternalServerError, IpErrorCodes.ReinstatementNotConfirmed);
 
         _transactions.Should().ContainSingle().Which.Requests.Should().HaveCount(2, "both writes rode in the transaction that failed");
         _h.Org.Verify(o => o.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -855,12 +860,14 @@ public sealed partial class IpReinstatementTests
         NoOtherWriteOrRaise();
     }
 
-    /// <summary>After a failed transaction it is not known whether it committed; after any other refusal nothing was sent or Dataverse took nothing.</summary>
+    /// <summary>After a failed transaction it is not known whether it committed, and the answer has a code of its own; after any other refusal nothing was
+    /// sent or Dataverse took nothing, and the answer says so.</summary>
     [Theory]
     [InlineData("the transaction fails", false)]
     [InlineData("the transaction times out", false)]
     [InlineData("Dataverse refuses for lack of a privilege", true)]
     [InlineData("the record's owner is refused", true)]
+    [InlineData("the writer cannot be reached", true)]
     public async Task AFailedReinstatement_SaysThatNothingWasChanged_OnlyWhenThatIsKnown(string what, bool known)
     {
         Renewal(5);
@@ -871,19 +878,54 @@ public sealed partial class IpReinstatementTests
                 _h.Org.Setup(o => o.ExecuteAsync(It.IsAny<ExecuteTransactionRequest>(), It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException("scripted"));
                 break;
             case "Dataverse refuses for lack of a privilege": TransactionFaults(unchecked((int)0x80040220)); break;
+            case "the writer cannot be reached": _h.WhoAmIFault = new HttpRequestException("scripted"); break;
             default:
                 _h.Ownership.Setup(r => r.ResolveOwnerAsync(It.IsAny<RecordOwnershipContext>(), It.IsAny<CancellationToken>()))
                     .ReturnsAsync(RecordOwnerResolution.Refused(RecordOwnerRefusal.SecureOwnerTeamUnresolved, "scripted"));
                 break;
         }
 
-        var detail = Problem(await Reinstate(), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed).ProblemDetails.Detail;
+        var detail = Problem(await Reinstate(), StatusCodes.Status500InternalServerError, known ? IpErrorCodes.CheckFailed : IpErrorCodes.ReinstatementNotConfirmed)
+            .ProblemDetails.Detail;
 
         if (known)
-            detail.Should().Contain("nothing was changed").And.NotContain("could not be confirmed");
+            detail.Should().Contain("nothing was changed").And.NotContain("may already be reinstated");
         else
-            detail.Should().Contain("could not be confirmed").And.NotContain("nothing was changed");
+            detail.Should().Contain("may already be reinstated").And.NotContain("nothing was changed");
+        if (what is "the writer cannot be reached" or "the record's owner is refused")
+            _transactions.Should().BeEmpty("nothing was sent");
+        _log.Entries.Should().NotContain(e => e.Message.Contains("scripted"), "a log line carries ids and codes");
         NoOtherWriteOrRaise();
+    }
+
+    /// <summary>The answer to a commit is lost, whether or not Dataverse took it. The identical request, sent again, succeeds, and there is one record.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ACommitWhoseAnswerIsLost_IsNotConfirmed_AndTheIdenticalRequestAgainSucceeds_WithOneRecord(bool landed)
+    {
+        Renewal(5);
+        _h.Org.Setup(o => o.ExecuteAsync(It.IsAny<ExecuteTransactionRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<OrganizationRequest, CancellationToken>((sent, _) =>
+            {
+                _transactions.Add((ExecuteTransactionRequest)sent);
+                if (landed)
+                    Committed((ExecuteTransactionRequest)sent);
+            })
+            .ThrowsAsync(new TimeoutException("scripted"));
+
+        Problem(await Reinstate(), StatusCodes.Status500InternalServerError, IpErrorCodes.ReinstatementNotConfirmed);
+        _transactions.Should().ContainSingle();
+        _records.Should().HaveCount(landed ? 1 : 0, "the test's premise");
+        NoOtherWriteOrRaise();
+
+        TransactionsCommit();
+        Done(await Reinstate());
+
+        _transactions.Should().HaveCount(landed ? 1 : 2, "a reinstatement that is recorded is not written again");
+        var record = _records.Should().ContainSingle().Subject;
+        _raises.Should().Equal((record.Id, RightId, ActingUser));
+        _confirmedRaises.Should().Be(1);
     }
 
     [Fact]
@@ -1174,7 +1216,7 @@ public sealed partial class IpReinstatementTests
         else
             _bffUsers.Clear();
 
-        Problem(await Reinstate(), StatusCodes.Status503ServiceUnavailable, IpErrorCodes.ReinstatementRecordUnreadable);
+        NotReadNow(await Reinstate());
         NoOtherWriteOrRaise();
     }
 
@@ -1199,7 +1241,7 @@ public sealed partial class IpReinstatementTests
             default: _faultedTable = "systemuser"; break;
         }
 
-        Problem(await Reinstate(), StatusCodes.Status503ServiceUnavailable, IpErrorCodes.ReinstatementRecordUnreadable);
+        NotReadNow(await Reinstate());
 
         NoOtherWriteOrRaise();
         var logged = _log.Entries.Where(e => e.Message.Contains("application_decision_record.no_bff_identity")).ToList();
@@ -1213,7 +1255,7 @@ public sealed partial class IpReinstatementTests
         Renewal(5);
         _faultedTable = "sprk_decisionrecord";
 
-        Problem(await Reinstate(), StatusCodes.Status503ServiceUnavailable, IpErrorCodes.ReinstatementRecordUnreadable);
+        NotReadNow(await Reinstate());
         NothingWrittenOrRaised();
     }
 
@@ -1228,8 +1270,9 @@ public sealed partial class IpReinstatementTests
         (await IpReinstatementRecord.ReadAsync(_appOnly.Object, noIdentity.GetWriterUserIdAsync, _bffUsers.Keys.ToHashSet(), _records.Single().Id, RightId, default))
             .Should().Be(new IpReinstatementTrust.Unavailable());
 
+        // A writer that has not read its identity yet (it keeps it once read): another instance of the BFF answers the repeat.
         _h.WhoAmIFault = new HttpRequestException("scripted");
-        Problem(await Reinstate(), StatusCodes.Status503ServiceUnavailable, IpErrorCodes.ReinstatementRecordUnreadable);
+        NotReadNow(await Reinstate(writer: WriterOver(_h)));
         NoOtherWriteOrRaise();
     }
 

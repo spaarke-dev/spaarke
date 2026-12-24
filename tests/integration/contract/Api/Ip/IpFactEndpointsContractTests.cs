@@ -27,7 +27,8 @@ using Xunit;
 namespace Sprk.Bff.Api.Tests.Contract.Api.Ip;
 
 /// <summary>
-/// spaarke-ip-module-r1 task 061: <c>GET /api/ip/rights/{id}/facts</c> as hosted. 401 without a token; ONE uniform 404, byte for byte (apart from
+/// spaarke-ip-module-r1 task 061: <c>GET /api/ip/rights/{id}/facts</c> as hosted. 401 without a token; 403 for a caller who is not an internal user,
+/// whatever the right, with nothing read; for an internal user ONE uniform 404, byte for byte (apart from
 /// the trace ids), for a caller who cannot read the right, an id that names no right, a right that is gone after the access check and a read the
 /// handler refuses (no person, an external-flagged user, the family unreadable): nothing shows whether a walled right exists; 200 with the
 /// contract's document and version; a linked right of another family the caller cannot read is absent from <c>links</c>; and the engine's port
@@ -54,6 +55,7 @@ public class IpFactEndpointsContractTests
             SharedHost = new SharedHostFixture(GetType());
             ProbeSlot = SharedHost.CreateSlot<CallerRecordAccessProbe>();
             AppSlot = SharedHost.CreateSlot<IGenericEntityService>();
+            SharedHost.Register(() => CallerKind = StepZeroCallerKind.FlagFalse);
         }
 
         public SharedHostFixture SharedHost { get; }
@@ -62,6 +64,12 @@ public class IpFactEndpointsContractTests
 
         public Slot<IGenericEntityService> AppSlot { get; }
 
+        /// <summary>Who the signed-in caller is, for the shared internal-caller filter; internal again before every test.</summary>
+        public StepZeroCallerKind CallerKind { get; set; }
+
+        /// <summary>The stated caller, with the lookups the filter made.</summary>
+        public StatedCaller Caller { get; private set; } = null!;
+
         protected override void ConfigureWebHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder)
         {
             base.ConfigureWebHost(builder);
@@ -69,6 +77,8 @@ public class IpFactEndpointsContractTests
             {
                 services.AddTransient<CallerRecordAccessProbe>(_ => ProbeSlot.Current);
                 services.AddSingleton<IGenericEntityService>(AppSlot.Proxy);
+                Caller = StatedCaller.Register(services, kindSource: () => CallerKind);
+                Caller.ExpectedOid = IpFactsScenario.CallerOid;
 
                 // The host has no Ontology writer to ask who it is; the records themselves are read from the application's Dataverse above.
                 services.AddScoped(_ => IpReinstatementSamples.Reader(AppSlot.Proxy));
@@ -120,8 +130,29 @@ public class IpFactEndpointsContractTests
         endpoint.Metadata.GetOrderedMetadata<IAuthorizeData>().Should().NotBeEmpty();
         endpoint.Metadata.GetMetadata<EnableRateLimitingAttribute>()!.PolicyName.Should().Be("dataverse-query");
         endpoint.Metadata.GetOrderedMetadata<IProducesResponseTypeMetadata>().Select(m => m.StatusCode)
-            .Should().Contain([StatusCodes.Status200OK, StatusCodes.Status401Unauthorized, StatusCodes.Status404NotFound])
-            .And.NotContain(StatusCodes.Status403Forbidden, "a caller who cannot read the right is answered 404, never 403");
+            .Should().Contain([StatusCodes.Status200OK, StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden, StatusCodes.Status404NotFound]);
+    }
+
+    /// <summary>A caller who is not an internal user is 403 before the access question: the same answer for a right that exists and an id that names none.</summary>
+    [Theory]
+    [InlineData(StepZeroCallerKind.FlagTrue)]
+    [InlineData(StepZeroCallerKind.NoSystemUserRow)]
+    [InlineData(StepZeroCallerKind.LookupFault)]
+    public async Task GetFacts_ForACallerWhoIsNotAnInternalUser_Returns403_WhateverTheRight_AndNothingIsRead(StepZeroCallerKind kind)
+    {
+        var scenario = new IpFactsScenario();
+        var probe = scenario.Insider().Answer(Set, IpFactsScenario.Open, AccessRights.Read);
+        var client = ClientFor(scenario, probe);
+        _factory.CallerKind = kind;
+
+        foreach (var right in new[] { IpFactsScenario.Open, IpFactsScenario.Unknown })
+            await _factory.Caller.AssertRefusedAsync(await client.GetAsync($"/api/ip/rights/{right:D}/facts"), kind, uniformNotFound: false);
+
+        probe.Calls.Should().BeEmpty();
+        scenario.World.Queried.Should().BeEmpty();
+
+        _factory.CallerKind = StepZeroCallerKind.FlagFalse;
+        (await client.GetAsync($"/api/ip/rights/{IpFactsScenario.Open:D}/facts")).StatusCode.Should().Be(HttpStatusCode.OK, "the control: an internal user's same request is answered");
     }
 
     [Fact]
@@ -198,7 +229,7 @@ public class IpFactEndpointsContractTests
             .AnswerAppOnly(IpFactsScenario.CallerSystemUser, "sprk_ipfamilies", IpFactsScenario.FamilyId, AccessRights.None);
         var family = await GetAsync(familyScenario, familyProbe, IpFactsScenario.Open);
 
-        // The caller is flagged external.
+        // The handler's own read of the caller says external, although the route's filter let them in: it does not rely on that answer.
         var externalScenario = new IpFactsScenario();
         externalScenario.World.Row("systemuser", IpFactsScenario.CallerSystemUser)["sprk_isexternal"] = true;
         var external = await GetAsync(externalScenario, externalScenario.Insider().Answer(Set, IpFactsScenario.Open, AccessRights.Read), IpFactsScenario.Open);

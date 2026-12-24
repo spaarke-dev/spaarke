@@ -11,7 +11,8 @@ namespace Sprk.Bff.Api.Api.Ip;
 
 /// <summary>
 /// spaarke-ip-module-r1 task 021: the IP module's route group, <c>/api/ip</c> (ADR-001), behind authorization on every route
-/// (ADR-008; root CLAUDE.md §9). IP records are CREATED through the shared child-records route
+/// (ADR-008; root CLAUDE.md §9) and for internal users only: the one shared filter (<see cref="RequireInternalCallerAsync"/>) is on this group and on
+/// every other group under <c>/api/ip</c>, and answers 403 before anything about the request is read. IP records are CREATED through the shared child-records route
 /// (<c>POST /api/v1/child-records/{table}</c>, <c>RecordCreationService</c> with the IP table rules), not here.
 /// </summary>
 /// <remarks>
@@ -19,8 +20,7 @@ namespace Sprk.Bff.Api.Api.Ip;
 /// <see cref="IpKeyFieldChange"/>). <c>PATCH /api/ip/rights/{id}/stage</c>: the typed stage change (task 023, FR-14;
 /// <see cref="IpStageChange"/>). <c>PATCH /api/ip/rights/{id}/base-date</c>: the typed base-date change (B4;
 /// <see cref="IpBaseDateChange"/>). <c>GET /api/ip/rights/{id}/reinstatement</c> and <c>POST /api/ip/rights/{id}/reinstate</c>: the reinstatement of a
-/// lapsed right and its preview (task 064; <see cref="IpStageChange"/>), for internal users only (<see cref="RequireInternalCallerAsync"/>, the one shared
-/// filter). Later IP tasks add their routes to this group.</para>
+/// lapsed right and its preview (task 064; <see cref="IpStageChange"/>). Later IP tasks add their routes to this group.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: <c>ChildRecordEndpoints</c> (the create and re-file of child
 /// records). Extension: its update core is the generic path the owner locked the key fields out of, so the typed change cannot
 /// live there without becoming the second update pipeline the owner rejected (E1, option A3). Cost of doing nothing: no route
@@ -38,7 +38,8 @@ public static class IpEndpoints
         var group = app.MapGroup("/api/ip")
             .WithTags("IP")
             .RequireRateLimiting("dataverse-query")
-            .RequireAuthorization();
+            .RequireAuthorization()
+            .AddEndpointFilter(RequireInternalCallerAsync);
 
         group.MapPatch("/{table}/{id:guid}/key-fields", ChangeKeyFieldsAsync)
             .WithName("ChangeIpKeyFields")
@@ -116,9 +117,8 @@ public static class IpEndpoints
             .ProducesProblem(StatusCodes.Status500InternalServerError)
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
-        // Task 064 slice R1a: the reinstatement of a right closed as lapsed, and its preview. Internal users only, on these two routes.
+        // Task 064 slice R1a: the reinstatement of a right closed as lapsed, and its preview.
         group.MapGet("/rights/{id:guid}/reinstatement", PreviewReinstatementAsync)
-            .AddEndpointFilter(RequireInternalCallerAsync)
             .WithName("PreviewIpRightReinstatement")
             .WithSummary("What a reinstatement of a lapsed IP right would record")
             .WithDescription("Internal users only. For a right that is closed as lapsed (400 ip_reinstatement.not_lapsed otherwise). Query: reinstatedOn, the date of the " +
@@ -137,7 +137,6 @@ public static class IpEndpoints
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
         group.MapPost("/rights/{id:guid}/reinstate", ReinstateAsync)
-            .AddEndpointFilter(RequireInternalCallerAsync)
             .WithName("ReinstateIpRight")
             .WithSummary("Reinstate a lapsed IP right")
             .WithDescription("Internal users only. Puts a right that is closed as lapsed back in an active stage and records the decision, both in one transaction. Body: " +
@@ -146,7 +145,9 @@ public static class IpEndpoints
                 "period the preview answered, null when none was found) and rowVersion (the version the preview answered). Every check of the stage " +
                 "change runs first, as the caller. A lapsed period that is no longer the one shown is 409 ip_reinstatement.period_changed, and a right " +
                 "that changed is 409 ip_change_conflict. The same request sent again by the same person answers 204 and writes nothing; any other " +
-                "request for the same version is 409 ip_reinstatement.already_reinstated.")
+                "request for the same version is 409 ip_reinstatement.already_reinstated. 500 ip_reinstatement.not_confirmed: the right may already be " +
+                "reinstated; send the same request again, which never records it twice. 503 ip_reinstatement.record_unreadable: whether it is already " +
+                "reinstated could not be read; try again later.")
             .Produces(StatusCodes.Status204NoContent)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
