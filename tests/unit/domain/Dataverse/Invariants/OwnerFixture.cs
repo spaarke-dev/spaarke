@@ -63,8 +63,8 @@ internal static class OwnerFixture
     }
 
     /// <summary>The row's stored row as a load left it and the writer reads it back: changed last by <see cref="LoadingIdentity"/>,
-    /// owned by <see cref="OwnerTeam"/>, explicitly not Secure, its filing read, its creator mapped. A Create is returned as
-    /// it is.</summary>
+    /// owned by <see cref="OwnerTeam"/>, explicitly not Secure, its filing read, a message's thread read too, its creator mapped. A
+    /// Create is returned as it is.</summary>
     public static InvariantRow AsLoaded(InvariantRow row)
     {
         if (row.Operation.StoredRow is not { } held)
@@ -78,7 +78,8 @@ internal static class OwnerFixture
         stored["ownerid"] = Team(OwnerTeam);
         if (RecordColumnSets.R1SecureRootTables.Contains(held.LogicalName))
             stored["sprk_issecure"] = false;
-        foreach (var column in FilingColumns(held.LogicalName).Where(c => !stored.Contains(c)))
+        string[] thread = held.LogicalName == RecordThreadFiling.CommunicationTable ? ["sprk_communicationthread"] : [];
+        foreach (var column in FilingColumns(held.LogicalName).Concat(thread).Where(c => !stored.Contains(c)))
             stored[column] = null;
 
         return row with

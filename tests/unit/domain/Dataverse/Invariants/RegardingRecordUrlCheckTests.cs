@@ -498,9 +498,10 @@ public class RegardingRecordUrlCheckTests
             ],
             Context);
 
-        // Slice 4e: a changed pair is refused before its URL is judged, and a project's pair waits for the re-file pass.
+        // Slice 4e: a changed pair is refused before its URL is judged; a project's URL is judged first, and then its pair waits for
+        // the re-file pass.
         decisions.Select(d => d.Code).Should().Equal(table == "sprk_project"
-            ? [ProjectPairCheck.RefileCode, ProjectPairCheck.RefileCode]
+            ? [ProjectPairCheck.RefileCode, Differs]
             : [null, FilingNotMovedCheck.ReparentCode]);
         Check(table, Update(table, Pair(table, OtherId, Type()), stored, StoredColumns.All), MatterNamed).Code.Should().Be(Differs);
     }
@@ -588,7 +589,7 @@ public class RegardingRecordUrlCheckTests
 
         decisions.Select(d => d.Code).Should().Equal(
             table == "sprk_project" ? ProjectPairCheck.RefileCode : null, // slice 4e: a project is loaded unfiled
-            table == "sprk_project" ? ProjectPairCheck.RefileCode : Mismatch,
+            Mismatch,
             TypeOnlyRegardingPairCheck.TypeOnlyPairCode, TypeOnlyRegardingPairCheck.IdOnlyPairCode);
         loader.Asked.Should().Equal([MatterType], "one set read for the chunk, one distinct key");
     }

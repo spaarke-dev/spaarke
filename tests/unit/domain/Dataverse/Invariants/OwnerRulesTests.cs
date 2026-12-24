@@ -26,6 +26,7 @@ public class OwnerRulesTests
     private const string IdColumn = RecordColumnSets.RegardingPairIdColumn;
     private const string Owner = "ownerid";
     private const string SecureFlag = "sprk_issecure";
+    private const string Thread = "sprk_communicationthread";
 
     private static readonly Guid MatterId = Guid.Parse("a1000000-0000-0000-0000-00000000000a");
     private static readonly Guid ProjectId = Guid.Parse("a2000000-0000-0000-0000-00000000000a");
@@ -112,28 +113,116 @@ public class OwnerRulesTests
         byKey.Code.Should().Be("invariant.I-6.parent_not_by_id");
     }
 
-    // ── 208: a project is loaded unfiled ──────────────────────────────────────────────────────────────────────────────
-
-    [Fact]
-    public async Task AProjectNamingARecord_WaitsForTheRefilePass()
+    [Theory]
+    [MemberData(nameof(Lookups))]
+    public async Task ALookupThatDecidesTheOwner_NamesARecordOfItsOwnTable(string table, string column, string target)
     {
-        (string, object?)[] pair = Pair(MatterTable, MatterId);
-        foreach (var row in new[]
-                 {
-                     New(ProjectTable, pair), Update(ProjectTable, pair), Update(ProjectTable, [("sprk_description", "d")], pair),
-                     Update(ProjectTable, [pair[0]], [pair[1]]),
-                 })
+        foreach (var value in new[] { Ref("account", OtherId), Ref(" ", OtherId), new EntityReference { Id = OtherId } })
         {
-            var world = new World();
-            var decision = await world.Decide(ProjectTable, row);
+            foreach (var row in new[] { New(table, (column, value)), Update(table, [(column, value)]), Update(table, [("sprk_description", "d")], [(column, value)]) })
+            {
+                var world = new World();
+                var direct = new ParentByIdCheck(table).Check(row, OwnerFixture.Context, ReferenceSnapshot.Empty);
+                (direct.Code, direct.Column).Should().Be(("invariant.I-6.parent_not_by_id", column));
+                direct.Reason.Should().Contain($"must name a record of '{target}'");
+                world.Questions(table, row).Should().BeEmpty();
 
-            decision.Code.Should().Be("invariant.I-2.project_refile");
-            decision.Reason.Should().Contain("without the regarding pair").And.Contain("re-file pass");
-            world.Answers.Asked.Should().BeEmpty();
+                // The document's email and version rules answer first for their own two lookups.
+                if (table == Document && column is "sprk_parentdocument" or "sprk_relatedcommunication")
+                    continue;
+                var decision = await world.Decide(table, row);
+                (decision.Code, decision.Column).Should().Be((ParentByIdCheck.NotByIdCode, column));
+            }
         }
 
+        var inAnotherCase = (column, (object?)Ref(target.ToUpperInvariant(), OtherId));
+        foreach (var row in new[] { New(table, inAnotherCase), Update(table, [inAnotherCase]) })
+            new ParentByIdCheck(table).Check(row, OwnerFixture.Context, ReferenceSnapshot.Empty).IsAccepted.Should().BeTrue();
+    }
+
+    // ── 276: a project is loaded unfiled, once it is known not to be Secure ───────────────────────────────────────────
+
+    /// <summary>A project whose merged row names the matter: a new one, a stored one the load files, and one filed already.</summary>
+    private static InvariantRow[] ProjectsWithAPair(params (string, object?)[] stored)
+    {
+        var pair = Pair(MatterTable, MatterId);
+        InvariantRow[] updates = [Update(ProjectTable, pair, stored), Update(ProjectTable, [("sprk_description", "d")], [.. pair, .. stored])];
+        return stored.Length > 0 ? updates : [New(ProjectTable, pair), .. updates];
+    }
+
+    [Fact]
+    public async Task AnOrdinaryProjectNamingARecord_WaitsForTheRefilePass()
+    {
+        (string, object?)[] pair = Pair(MatterTable, MatterId);
+        var type = Types.Single(t => t.Value == MatterTable).Key;
+        foreach (var listed in new (string, Guid)[][] { [], [(MatterTable, MatterId)] })
+        {
+            foreach (var row in ProjectsWithAPair())
+            {
+                var world = new World { Answer = _ => OwnerAnswer.Owned(OwnerFixture.OwnerTeam, listed) };
+                var decision = await world.Decide(ProjectTable, row);
+
+                decision.Code.Should().Be("invariant.I-2.project_refile");
+                decision.Reason.Should().Contain("without the regarding pair").And.Contain("re-file pass");
+                world.Answers.Asked.Should().Equal(new OwnerQuestion(ProjectTable, [], type, MatterId, OwnerFixture.Creator));
+            }
+        }
+
+        // Half a pair in the payload is refused as one, whatever is stored.
+        (await new World().Decide(ProjectTable, Update(ProjectTable, [pair[0]], [pair[1]]))).Code.Should().Be("invariant.NEW-7.type_only_pair");
         (await new World().Decide(ProjectTable, New(ProjectTable))).Code.Should().BeNull();
         (await new World().Decide(ProjectTable, Update(ProjectTable, [("sprk_description", "d")]))).Code.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task AProjectNamingASecureRecord_IsSecure()
+    {
+        foreach (var listed in new (string, Guid)[][] { [], [(MatterTable, MatterId)] })
+        {
+            foreach (var row in ProjectsWithAPair())
+                ShouldBeSecure(await new World { Answer = _ => OwnerAnswer.Secure(listed) }.Decide(ProjectTable, row));
+        }
+    }
+
+    [Fact]
+    public async Task AProjectNamingARecord_WhoseOwnerIsUndecidedOrRefused_KeepsThatAnswer()
+    {
+        foreach (var row in ProjectsWithAPair())
+        {
+            foreach (var (world, code) in new (World, string)[]
+                     {
+                         (new World { LoadsAnswers = false }, "invariant.I-6.owner_undecided"),
+                         (new World { AnswersAreAbsent = true }, "invariant.I-6.owner_undecided"),
+                         (new World { Answer = _ => OwnerAnswer.Undecided }, "invariant.I-6.owner_undecided"),
+                         (new World { Answer = _ => OwnerAnswer.Refused("sdap.x", []) }, "invariant.I-6.owner_refused"),
+                     })
+            {
+                var decision = await world.Decide(ProjectTable, row);
+                decision.Code.Should().Be(code);
+                decision.Reason.Should().NotContain("regarding pair").And.NotContain("re-file");
+                if (code == OwnerCheck.RefusedCode)
+                    decision.Reason.Should().Contain("sdap.x");
+            }
+        }
+    }
+
+    [Fact]
+    public async Task ASecureFlagOnAProjectNamingARecord_IsSecure_WhateverTheAnswer()
+    {
+        foreach (var world in new[] { new World(), new World { LoadsAnswers = false } })
+        {
+            foreach (var row in ProjectsWithAPair((SecureFlag, true)))
+            {
+                var decision = await world.Decide(ProjectTable, row);
+                ShouldBeSecure(decision);
+                decision.Column.Should().Be(SecureFlag);
+            }
+
+            // Through the registry row 2 answers first: no source names the flag.
+            (string, object?)[] flagged = [.. Pair(MatterTable, MatterId), (SecureFlag, true)];
+            foreach (var row in new[] { New(ProjectTable, flagged), Update(ProjectTable, flagged) })
+                DirectWith(world, new SecureSinglePathCheck(ProjectTable), row).Code.Should().Be("invariant.I-2.secure_single_path");
+        }
     }
 
     [Fact]
@@ -151,8 +240,11 @@ public class OwnerRulesTests
     [InlineData(IdColumn)]
     public async Task AProjectsPairThatWasNotRead_IsUndecided_AndAnIdWithNoTypeIsToo(string half)
     {
-        var unread = await new World().Decide(ProjectTable, Update(ProjectTable, [("sprk_description", "d")], unread: [half]));
-        (unread.Code, unread.Column).Should().Be((FilingNotMovedCheck.UndecidedCode, half));
+        var row = Update(ProjectTable, [("sprk_description", "d")], unread: [half]);
+        var unread = await new World().Decide(ProjectTable, row);
+        (unread.Code, unread.Column).Should().Be((OwnerCheck.UndecidedCode, half), "whether it is Secure is asked first");
+        var direct = new ProjectPairCheck().Check(row, OwnerFixture.Context, ReferenceSnapshot.Empty);
+        (direct.Code, direct.Column).Should().Be((FilingNotMovedCheck.UndecidedCode, half));
 
         (string Column, object? Value) named = Pair(MatterTable, MatterId).Single(p => p.Item1 == half);
         (await new World().Decide(ProjectTable, New(ProjectTable, named))).Code.Should().StartWith("invariant.NEW-7.");
@@ -229,6 +321,25 @@ public class OwnerRulesTests
         Direct(Update(table, [(column, new EntityReference(target, "sprk_name", "k"))], payload)).Code.Should().Be(FilingNotMovedCheck.UndecidedCode);
         var unread = Direct(Update(table, payload, unread: [column]));
         (unread.Code, unread.Column).Should().Be(("invariant.I-2.undecided", column));
+    }
+
+    [Theory]
+    [MemberData(nameof(Lookups))]
+    public async Task TwoReferencesToDifferentTables_AreNotTheSameRecord_WhateverTheirIds(string table, string column, string target)
+    {
+        CheckResult Direct(params object[] values) => new FilingNotMovedCheck(table).Check(
+            Update(table, [(column, values[0])], [(column, values[1])]), OwnerFixture.Context, ReferenceSnapshot.Empty);
+        EntityReference its = Ref(target, OtherId), another = Ref("account", OtherId);
+
+        foreach (var moved in new[] { Direct(its, another), Direct(another, its) })
+            (moved.Code, moved.Column).Should().Be(("invariant.I-2.reparent_single_path", column));
+        foreach (var blank in new[] { Direct(its, new EntityReference { Id = OtherId }), Direct(Ref(" ", OtherId), its) })
+            blank.Code.Should().Be(FilingNotMovedCheck.UndecidedCode);
+        Direct(its, Ref(target.ToUpperInvariant(), OtherId)).IsAccepted.Should().BeTrue("a table's name has no case");
+
+        if (table == Document && column is "sprk_parentdocument" or "sprk_relatedcommunication")
+            return; // no load files a document there (EmailDocumentLinkCheck)
+        (await new World().Decide(table, Update(table, [(column, its)], [(column, another)]))).Code.Should().Be(FilingNotMovedCheck.ReparentCode);
     }
 
     [Theory]
@@ -331,6 +442,74 @@ public class OwnerRulesTests
             DirectWith(new World(), new SecureSinglePathCheck(table), Row("yes")).Code.Should().Be(SecureSinglePathCheck.SecureCode);
             DirectWith(new World(), new SecureSinglePathCheck(table), Row(false)).Code.Should().BeNull();
             DirectWith(new World(), new SecureSinglePathCheck(table), Row(null)).Code.Should().BeNull();
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(RootTables))]
+    public void ASuppliedNo_OverAStoredYes_IsSecure(string table)
+    {
+        // Through the registry row 2 answers first: no source names the flag.
+        var check = new SecureSinglePathCheck(table);
+
+        var result = DirectWith(new World(), check, Update(table, [(SecureFlag, false)], [(SecureFlag, true)]));
+        (result.Code, result.Column).Should().Be(("invariant.I-2.secure_single_path", SecureFlag));
+        DirectWith(new World(), check, Update(table, [(SecureFlag, false)], [(SecureFlag, false)])).IsAccepted.Should().BeTrue();
+    }
+
+    // ── A message in a thread is not asked about ──────────────────────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AMessageThatHoldsAThread_OrWhoseThreadWasNotRead_IsUndecided(bool holdsOne)
+    {
+        (string, object?) matter = ("sprk_regardingmatter", Ref(MatterTable, MatterId));
+        InvariantRow Message((string, object?)[] payload, params (string, object?)[] stored) => holdsOne
+            ? Update(Communication, payload, [.. stored, (Thread, Ref(RecordFilingLookups.ThreadTable, OtherId))])
+            : Update(Communication, payload, stored, [Thread]);
+        InvariantRow unfiled = Message([("sprk_description", "d")]), filed = Message([("sprk_description", "d")], matter), filling = Message([matter]);
+
+        foreach (var row in new[] { unfiled, filed, filling })
+        {
+            var world = new World();
+            var decision = await world.Decide(Communication, row);
+            (decision.Code, decision.Column).Should().Be(("invariant.I-6.owner_undecided", Thread));
+            world.Answers.Asked.Should().BeEmpty("no question says which thread");
+            world.Questions(Communication, row).Should().BeEmpty();
+            DirectWith(world, new SecureSinglePathCheck(Communication), row).Code.Should().Be(OwnerCheck.UndecidedCode);
+        }
+
+        DirectWith(new World(), new OwnerCheck(Communication), filling).Code.Should().Be(OwnerCheck.UndecidedCode);
+
+        // What is known of the row is still reported first.
+        ShouldBeSecure(await new World { Scope = _ => OwnerTeamScope.SecureRecord }.Decide(Communication, unfiled));
+        (await new World().Decide(Communication, Message([("sprk_description", "d")], ("modifiedby", Ref("systemuser", OtherId)))))
+            .Code.Should().Be(UnchangedSinceLoadCheck.ChangedCode);
+    }
+
+    [Fact]
+    public async Task AMessageKnownToHoldNoThread_IsAskedAbout()
+    {
+        (string, object?) matter = ("sprk_regardingmatter", Ref(MatterTable, MatterId));
+        foreach (var row in new[] { New(Communication, matter), Update(Communication, [matter], [(Thread, null)]), Update(Communication, [("sprk_description", "d")], [matter, (Thread, null)]) })
+        {
+            var world = new World();
+            (await world.Decide(Communication, row)).Code.Should().BeNull();
+            world.Answers.Asked.Should().ContainSingle();
+        }
+    }
+
+    [Fact]
+    public void ANewMessageThatNamesAThread_IsUndecidedByBothRules()
+    {
+        // Through the registry row 1 answers first: no source names the thread.
+        var row = New(Communication, (Thread, Ref(RecordFilingLookups.ThreadTable, OtherId)));
+
+        foreach (var check in new IRowCheck[] { new SecureSinglePathCheck(Communication), new OwnerCheck(Communication) })
+        {
+            var result = DirectWith(new World(), check, row);
+            (result.Code, result.Column).Should().Be((OwnerCheck.UndecidedCode, Thread));
         }
     }
 
@@ -599,6 +778,33 @@ public class OwnerRulesTests
         (await world.Decide(table, Update(table, Pair(MatterTable, MatterId), [("sprk_regardingmatter", Ref(MatterTable, MatterId))])))
             .Code.Should().Be(OwnerCheck.WouldChangeCode);
         (await new World().Decide(table, Update(table, Pair(MatterTable, MatterId)))).Code.Should().BeNull();
+    }
+
+    [Theory]
+    [MemberData(nameof(PairTables))]
+    public async Task AnUpdateNamingTheSameInvoice_WhichHasSinceGainedAMatter_ComparesTheOwner(string table)
+    {
+        // The matter is in no payload and in no stored lookup: the stamp derivation fills it from the invoice.
+        (string, object?) invoice = ("sprk_regardinginvoice", Ref("sprk_invoice", InvoiceId));
+        InvariantRow Row() => Update(table, [invoice], [invoice]);
+        World Of(Guid team, bool gained)
+        {
+            var world = new World();
+            if (gained)
+            {
+                world.Rows[new("sprk_invoice", InvoiceId)] = new(
+                    CoreAncestorRowKind.Derived, [new CoreAncestorStamp(MatterTable, "sprk_regardingmatter", MatterId)])
+                { RowVersion = OwnerFixture.ParentVersion };
+            }
+
+            world.Answer = q => OwnerAnswer.Owned(team, OwnerFixture.ParentsAtTheEnd(q, Types, world.Rows));
+            return world;
+        }
+
+        var changed = await Of(OtherTeam, gained: true).Decide(table, Row());
+        (changed.Code, changed.Column).Should().Be(("invariant.I-6.owner_would_change", Owner));
+        (await Of(OwnerFixture.OwnerTeam, gained: true).Decide(table, Row())).Code.Should().BeNull("the same team");
+        (await Of(OtherTeam, gained: false).Decide(table, Row())).Code.Should().BeNull("nothing is filled");
     }
 
     // ── 310: the owner's team is one the load may write for ───────────────────────────────────────────────────────────

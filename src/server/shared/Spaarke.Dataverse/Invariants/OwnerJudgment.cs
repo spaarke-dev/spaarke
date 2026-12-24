@@ -11,6 +11,10 @@ namespace Spaarke.Dataverse.Invariants;
 /// have been decided over the parents of the row as every derivation left it, or it says nothing about the row to be written.</para>
 /// <para><b>A pair may name a party</b> (a contact, an organization), which is no ownership parent: it is in the question, and
 /// neither the row's parents nor the answer's list it.</para>
+/// <para><b>A project's pair</b> has no lookup beside it, so its record is never among the row's parents. The question names the pair,
+/// and its answer is read without comparing parents.</para>
+/// <para><b>A message in a thread is not asked about</b>: the question carries neither the row's id nor its thread, so its owner is
+/// undecided, and so is that of a message whose thread was not read.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: the BFF's <c>RecordOwnershipResolver</c>, which decides.
 /// Extension: it reads Dataverse and lives where the job cannot reference it. Cost of doing nothing: a load could write a row for an
 /// owner decided about another one.</para>
@@ -25,6 +29,9 @@ internal sealed class OwnerJudgment
 
     private const string IdColumn = RecordColumnSets.RegardingPairIdColumn;
 
+    /// <summary>The lookup to a message's thread; null on a table that has none.</summary>
+    private readonly string? _threadColumn;
+
     private readonly bool _holdsPair;
 
     /// <summary>The judgment for <paramref name="table"/>, a key of <see cref="OwnershipLookups.ByTable"/>.</summary>
@@ -37,6 +44,9 @@ internal sealed class OwnerJudgment
             ? lookups
             : throw new ArgumentException($"'{table}' is not a table whose owner a load asks for.", nameof(table));
         _holdsPair = RecordColumnSets.R1RegardingPairTables.Contains(Table);
+        _threadColumn = RecordFilingLookups.ByTable.TryGetValue(Table, out var filing)
+            ? filing.FirstOrDefault(l => l.Target == RecordFilingLookups.ThreadTable).Column
+            : null;
     }
 
     /// <summary>The table, lower case.</summary>
@@ -52,7 +62,8 @@ internal sealed class OwnerJudgment
     /// <summary>The row as handed to the registry, before any derivation.</summary>
     internal static InvariantRow AsHandedIn(InvariantRow row) => row.HandedIn is { } handed ? row with { Row = handed } : row;
 
-    /// <summary>The ownership parents of the merged row; a refusal when a lookup was not read, or names no record by its id alone.</summary>
+    /// <summary>The ownership parents of the merged row; a refusal when a lookup was not read, or does not name a record of its
+    /// own table by id alone.</summary>
     internal CheckResult ReadParents(InvariantRow row, out List<OwnerQuestionParent> parents)
     {
         parents = [];
@@ -68,11 +79,13 @@ internal sealed class OwnerJudgment
                 continue;
             }
 
-            if (value is not EntityReference reference || !RegardingPair.NamesById(reference))
+            if (value is not EntityReference reference
+                || !RegardingPair.NamesById(reference)
+                || !string.Equals(reference.LogicalName, target, StringComparison.OrdinalIgnoreCase))
             {
                 return CheckResult.Reject(ParentByIdCheck.NotByIdCode, column,
-                    $"'{column}' decides who owns this {Table}, so it must name its record by id alone, without a key. Correct it in the "
-                    + "staged row and load the row again.");
+                    $"'{column}' decides who owns this {Table}, so it must name a record of '{target}' by id alone, without a key. Correct "
+                    + "it in the staged row and load the row again.");
             }
 
             parents.Add(new OwnerQuestionParent(column, target, reference.Id));
@@ -96,14 +109,22 @@ internal sealed class OwnerJudgment
             return fault;
         }
 
+        if (_threadColumn is { } threadColumn)
+        {
+            if (!InheritedAccessPermissionJudgment.TryMerge(asked, threadColumn, out var thread))
+            {
+                return Undecided(threadColumn, $"the stored value of '{threadColumn}' was not read");
+            }
+
+            if (thread is not null)
+            {
+                return Undecided(threadColumn, $"it belongs to a thread ('{threadColumn}'), which a load cannot ask about");
+            }
+        }
+
         var pair = default(RegardingPair);
         if (_holdsPair)
         {
-            if (Table == ProjectPairCheck.TableName && ProjectPairCheck.Judge(asked) is { IsAccepted: false } filedProject)
-            {
-                return filedProject;
-            }
-
             if (!InheritedAccessPermissionJudgment.TryMerge(asked, TypeColumn, out var type))
             {
                 return Undecided(TypeColumn, $"the stored value of '{TypeColumn}' was not read");
@@ -141,8 +162,8 @@ internal sealed class OwnerJudgment
 
     /// <summary>
     /// The answer to <paramref name="question"/>, when it may be used for <paramref name="row"/>: loaded, decided, no refusal, and
-    /// decided over exactly the ownership parents the row will hold. <see cref="OwnerAnswerState.Owned"/> or
-    /// <see cref="OwnerAnswerState.Secure"/> when accepted.
+    /// decided over exactly the ownership parents the row will hold (not compared for a project's pair, which no lookup holds).
+    /// <see cref="OwnerAnswerState.Owned"/> or <see cref="OwnerAnswerState.Secure"/> when accepted.
     /// </summary>
     internal CheckResult Use(InvariantRow row, OwnerQuestion question, IReferenceSnapshot refs, out OwnerAnswer answer)
     {
@@ -163,7 +184,8 @@ internal sealed class OwnerJudgment
             return fault;
         }
 
-        if (!parents.Select(p => (p.Table, p.Id)).ToHashSet().SetEquals(answer.Parents))
+        var isProjectsPair = Table == ProjectPairCheck.TableName && question.PairRecordId is not null;
+        if (!isProjectsPair && !parents.Select(p => (p.Table, p.Id)).ToHashSet().SetEquals(answer.Parents))
         {
             return Undecided(OwnerColumn, "the owner was decided over other records than the row is filed under");
         }

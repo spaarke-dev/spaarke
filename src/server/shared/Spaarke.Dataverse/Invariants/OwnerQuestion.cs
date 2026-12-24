@@ -15,8 +15,8 @@ public readonly record struct OwnerQuestionParent(string Column, string Table, G
 /// </summary>
 /// <remarks>
 /// <para><b>Built from the row as supplied</b>, merged with the stored row: facts are asked before any derivation. A regarding pair
-/// whose lookup is empty is therefore in it as a pair, and whoever answers fills the lookup first. The pair may name a party, which
-/// owns nothing, so the acting user stands beside it.</para>
+/// whose lookup is empty is therefore in it as a pair, and whoever answers fills the lookup first; a project has no lookup, so its
+/// pair is all that names the record. The pair may name a party, which owns nothing, so the acting user stands beside it.</para>
 /// <para><b>Value equality</b>, whatever order the parents are given in.</para>
 /// </remarks>
 public sealed class OwnerQuestion : IEquatable<OwnerQuestion>

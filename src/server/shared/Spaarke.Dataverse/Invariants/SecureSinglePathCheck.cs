@@ -10,7 +10,7 @@ namespace Spaarke.Dataverse.Invariants;
 /// <para><b>The flag.</b> A supplied one that is anything but an explicit no counts as Secure, and so does a stored one, an empty one
 /// included, as the BFF reads it.</para>
 /// <para><b>Never ordinary by default.</b> A flag, owner, unit or answer that was not read is undecided. On an Update the question is
-/// asked whenever the merged row names a parent, also when the load does not touch the filing.</para>
+/// asked whenever the merged row names a parent or a pair, also when the load does not touch the filing.</para>
 /// </remarks>
 public sealed class SecureSinglePathCheck : IRowCheck
 {
@@ -19,7 +19,8 @@ public sealed class SecureSinglePathCheck : IRowCheck
 
     /// <summary>Its position among a table's checks: after the private message rule
     /// (<see cref="PrivateMessageNeverFiledCheck.Order"/>) and before the inherited Access Permission
-    /// (<see cref="InheritedAccessPermissionCheck.Order"/>), so a Secure row goes to the Secure pass, not to the re-file pass.</summary>
+    /// (<see cref="InheritedAccessPermissionCheck.Order"/>) and the project's pair (<see cref="ProjectPairCheck.Order"/>), so a Secure
+    /// row goes to the Secure pass, not to the re-file pass.</summary>
     public const int Order = 275;
 
     /// <summary>The row is Secure.</summary>

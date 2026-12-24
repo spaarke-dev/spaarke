@@ -11,8 +11,9 @@ namespace Spaarke.Dataverse.Invariants;
 /// <para><b>What is in it.</b> The filing lookups (<see cref="RecordFilingLookups"/>), less the message's thread; the service request
 /// of an event, a communication and a document, which is an ownership parent the Secure lineage does not list; and a contact's
 /// invoice. A matter and a project have none.</para>
-/// <para><b>The thread.</b> Its table owns nothing. A load never supplies one (contract row 2, <see cref="AccessColumnsCheck"/>),
-/// and the BFF reads the record thread of a stored message itself.</para>
+/// <para><b>The thread.</b> Its table owns nothing, so it is no parent; but the record it is filed under is one of the message's. The
+/// owner question carries neither the row's id nor its thread, so the owner of a message that holds a thread, or whose thread was not
+/// read, is undecided (<see cref="OwnerCheck.UndecidedCode"/>) and no question is asked.</para>
 /// <para><b>Secure-only lookups</b> (<see cref="IsSecureOnly"/>): the row is Secure when the record is, but the record never decides
 /// whose the row is.</para>
 /// <para><b>Enforced by:</b> a BFF test, which reads the schema and <c>RecordOwnershipResolver</c>: a new lookup to an

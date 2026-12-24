@@ -21,7 +21,7 @@ namespace Spaarke.Dataverse.Invariants;
 /// and <see cref="InheritedAccessPermissionCheck"/>) for the tables in <see cref="RecordFilingLookups"/>, after the private message rule, and the email
 /// document rule (<see cref="EmailDocumentLinkCheck"/>) for the document, before row 1; slice 4e registers the owner and Secure rules
 /// (contract rows 5, 6 and 15, and NEW-5 for the project): <see cref="ParentByIdCheck"/>, <see cref="UnchangedSinceLoadCheck"/>,
-/// <see cref="ProjectPairCheck"/>, <see cref="FilingNotMovedCheck"/>, <see cref="SecureSinglePathCheck"/>,
+/// <see cref="FilingNotMovedCheck"/>, <see cref="SecureSinglePathCheck"/>, <see cref="ProjectPairCheck"/>,
 /// <see cref="OwnerCheck"/> and <see cref="OwnerScopeCheck"/>; later slices add their rows here.
 /// </summary>
 /// <remarks>
@@ -41,10 +41,10 @@ public static class RecordInvariants
         RecordColumnSets.R1TableColumnPolicies.Keys.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Every entry: per R1 table, in ordinal table order, the email document check (the document only), the row-1 check, the owner rules' first four checks (205, 207, 208, 209, where the table has them), the row-2 check, the column-supply check, then (where
+    /// Every entry: per R1 table, in ordinal table order, the email document check (the document only), the row-1 check, the owner rules' first three checks (205, 207, 209, where the table has them), the row-2 check, the column-supply check, then (where
     /// the table has them) the row-9, row-10, row-NEW-7 and row-NEW-8 checks, the row-4 derivation and check, the private message
-    /// check, the Secure check, the row-7 derivation and check, and the owner and owner-scope checks, in their order (190, 200, 205, 207,
-    /// 208, 209, 210, 215, 220, 230, 240, 250, 260, 260, 270, 275, 280, 280, 300, 310). Immutable (uac-r2 condition iv):
+    /// check, the Secure check, the project's pair check, the row-7 derivation and check, and the owner and owner-scope checks, in their
+    /// order (190, 200, 205, 207, 209, 210, 215, 220, 230, 240, 250, 260, 260, 270, 275, 276, 280, 280, 300, 310). Immutable (uac-r2 condition iv):
     /// an <see cref="ImmutableArray{T}"/>, so no caller can cast it back to a list and add, remove or replace an entry.
     /// </summary>
     public static IReadOnlyList<InvariantEntry> Entries { get; } =
@@ -72,11 +72,6 @@ public static class RecordInvariants
         }
 
         yield return new InvariantEntry(table, UnchangedSinceLoadCheck.Order, new UnchangedSinceLoadCheck());
-        if (string.Equals(table, ProjectPairCheck.TableName, StringComparison.OrdinalIgnoreCase))
-        {
-            yield return new InvariantEntry(table, ProjectPairCheck.Order, new ProjectPairCheck());
-        }
-
         if (isFiled)
         {
             yield return new InvariantEntry(table, FilingNotMovedCheck.Order, new FilingNotMovedCheck(table));
@@ -116,6 +111,11 @@ public static class RecordInvariants
         }
 
         yield return new InvariantEntry(table, SecureSinglePathCheck.Order, new SecureSinglePathCheck(table));
+        if (string.Equals(table, ProjectPairCheck.TableName, StringComparison.OrdinalIgnoreCase))
+        {
+            yield return new InvariantEntry(table, ProjectPairCheck.Order, new ProjectPairCheck());
+        }
+
         if (RecordFilingLookups.ByTable.ContainsKey(table))
         {
             yield return new InvariantEntry(

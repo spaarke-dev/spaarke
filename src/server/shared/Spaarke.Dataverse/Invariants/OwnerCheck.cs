@@ -10,7 +10,8 @@ namespace Spaarke.Dataverse.Invariants;
 /// needs no creator: it belongs to the customer's own team.</para>
 /// <para><b>Update.</b> A load never changes an owner. Only one that fills an empty filing is compared, a lookup the stamp derivation
 /// fills included.</para>
-/// <para><b>The answer must be about this row:</b> decided over exactly the ownership parents of the derived row.</para>
+/// <para><b>The answer must be about this row:</b> decided over exactly the ownership parents of the derived row. A project with a
+/// pair does not get here (<see cref="ProjectPairCheck"/>).</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> As the judgment's.</para>
 /// </remarks>
 public sealed class OwnerCheck : IRowCheck

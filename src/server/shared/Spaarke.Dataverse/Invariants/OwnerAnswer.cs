@@ -26,7 +26,9 @@ public enum OwnerAnswerState
 /// <para><b>What a loader answers.</b> Every question gets an entry. A call that failed is <see cref="Undecided"/>, never an owner.</para>
 /// <para><b>The parents it lists.</b> Every ownership parent of the row in the sense of <see cref="OwnershipLookups"/>, a lookup
 /// filled from the pair or from an intermediate included, and so are a document's canonical document and a contact's invoice. A
-/// parent reached through a message's thread is left out. A refusal is reported whatever parents it lists.</para>
+/// project has no such lookup: the answer about one with a pair may list the pair's record, and its parents are not compared. A
+/// message that holds a thread is never asked about, so no answer lists a parent reached through one. A refusal is reported
+/// whatever parents it lists.</para>
 /// <para><b>Value equality</b>, whatever order the parents are given in.</para>
 /// </remarks>
 public readonly struct OwnerAnswer : IEquatable<OwnerAnswer>

@@ -8,8 +8,8 @@ namespace Spaarke.Dataverse.Invariants;
 /// and goes to the re-file pass.
 /// </summary>
 /// <remarks>
-/// Judged on the payload as handed in. Filling an empty one goes on to the owner rule (<see cref="OwnerCheck"/>); one that was not
-/// read, or that cannot be compared, is undecided.
+/// Judged on the payload as handed in. Two references name the same record when both their table and their id are the same. Filling
+/// an empty one goes on to the owner rule (<see cref="OwnerCheck"/>); one that was not read, or that cannot be compared, is undecided.
 /// </remarks>
 public sealed class FilingNotMovedCheck : IRowCheck
 {
@@ -68,9 +68,9 @@ public sealed class FilingNotMovedCheck : IRowCheck
             return _judgment.SecureUndecided(column, $"the stored value of '{column}' was not read");
         }
 
-        if (IdOf(column, supplied) is not { } next || IdOf(column, stored.Value) is not { } held)
+        if (RecordOf(column, supplied) is not { } next || RecordOf(column, stored.Value) is not { } held)
         {
-            return _judgment.SecureUndecided(column, $"'{column}' does not name its record by id");
+            return _judgment.SecureUndecided(column, $"'{column}' does not name its record by table and id");
         }
 
         return next == held
@@ -80,9 +80,17 @@ public sealed class FilingNotMovedCheck : IRowCheck
                 + "pass takes the row.");
     }
 
-    /// <summary>The id a lookup, or the pair's id half, names; null when it names none by id alone.</summary>
-    private static Guid? IdOf(string column, object? value) =>
-        column == RecordColumnSets.RegardingPairIdColumn
-            ? RegardingPair.TryReadId(value, out var id) ? id : null
-            : value is EntityReference reference && RegardingPair.NamesById(reference) ? reference.Id : null;
+    /// <summary>The record a lookup names, its table lower case, or the id the pair's id half names, with no table; null when it names
+    /// none by table and id alone.</summary>
+    private static (string Table, Guid Id)? RecordOf(string column, object? value)
+    {
+        if (column == RecordColumnSets.RegardingPairIdColumn)
+        {
+            return RegardingPair.TryReadId(value, out var id) ? (string.Empty, id) : null;
+        }
+
+        return value is EntityReference reference && RegardingPair.NamesById(reference) && !string.IsNullOrWhiteSpace(reference.LogicalName)
+            ? (reference.LogicalName.ToLowerInvariant(), reference.Id)
+            : null;
+    }
 }
