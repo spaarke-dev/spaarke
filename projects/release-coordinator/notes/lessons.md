@@ -74,3 +74,8 @@ After the #4570 import, repeated reads of the effective ribbon returned three st
 
 A script looked up the page folder, got `.`, and installed at the root of a temporary worktree, which runs husky and writes the git hooks setting shared by all worktrees. The value is `.husky/_`, the tracked folder; I had not recorded it beforehand.
 **Next time:** stop when a looked-up path is empty or `.`.
+
+## 2026-12-24 — A zero from a check that did not run is not a pass
+
+Reading CI logs for "Failed!", `grep -P` refused the locale in Git Bash, no log was downloaded, and the count still printed 0. I noticed only because the same output said "logs 0".
+**Next time:** print how many inputs a check read, and require the positive evidence too (each shard's "Failed: 0, Passed: N"). Use `awk -F'\t'` instead of `grep -P` in Git Bash.

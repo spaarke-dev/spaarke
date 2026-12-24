@@ -7,8 +7,8 @@
 
 | Field | Value |
 |---|---|
-| **Active** | Dev BFF deploy of master `35ec5014ab` (merge of #4397) in preparation. **Not deployed yet.** Worktree `C:\wtbffe-35ec5014`; snapshot of build 97 into this worktree's `deploy/rollback/` |
-| **Next action** | 1. Master CI run 51482362215 green with Router "pass" (25 of 28 jobs done, none failed, ~01:50Z). 2. All OKs are in. 3. Right before the deploy: no `sprk_processingjob` with `sprk_jobtype` 7 and `sprk_status` 0 or 1 created in the last hour (else ask intake). 4. Notices "before", deploy from `C:\wtbffe-35ec5014`, read back, 30-minute watch, log, notices |
+| **Active** | **Dev BFF deploy of master `35ec5014ab` (build 98) STARTED 2026-12-24 ~01:50Z**, in the background from `C:\wtbffe-35ec5014`, log `deploy-run.log` there. Check the live ProductVersion before doing anything else |
+| **Next action** | Read back (`scripts/Test-BffDevDeployReadback.ps1`, 245 settings, four switches absent); "live" notices; watch 30 minutes from "Application started" with uac-r2's `notes/gate-bff-dev.ps1 -Start <ISO>`; log; "watch passed" notices. On failure: `scripts/Deploy-BffApi.ps1 -Environment dev -SkipBuild -PublishPath deploy/rollback/wwwroot-20261224T013108Z` from this worktree, then tell the owner and peers |
 | **Then** | 2. From ~05:20Z on 2026-12-24 (session cron b9b080a0, lost if the session ends): `scripts/ebilling/Deploy-EbillingProcedureRibbon.ps1 -Table <sprk_procedureversion, sprk_procedure> -Verify`, 8 times each, read-only. All pass: log it, tell ebilling (`local_30cf05b5-ae55-4588-9fbb-b39b1093d5f6`). Otherwise wait; never re-import |
 | **Cleanup** | None |
 | **Uncommitted** | None |
@@ -52,7 +52,7 @@ Not BFF: #4521 (Dataverse solution, rules engine), #4519 (provisioning control p
 | intake, data-onboarding, word-add-in, rules-engine, messaging, field-mapping, ebilling, ontology | OK (messaging and ontology: once CI is green). intake: BFF only, no engine image or setting |
 | ai-consolidation (`local_f1dc2d00-b5fb-4521-a8b0-dc3eca6ef66f`) | OK, once CI is green with no "Failed!" in the logs |
 
-Gates passed ~01:40Z: 245 settings; the four switches absent; both schema verifies PASS; content checks clean; role files equal to build 97's. Snapshot `deploy/rollback/wwwroot-20261224T013108Z` (build 97, 190 files).
+All gates passed: CI green, Router UNIT_TESTS pass, 0 failed in every job log, no open intake runs; 245 settings; the four switches absent; both schema verifies PASS; content checks clean; role files equal to build 97's. Snapshot `deploy/rollback/wwwroot-20261224T013108Z` (build 97, 190 files).
 
 **Watch for (peers):** uac-r2: Dataverse codes of refused share writes (#4530), Outlook filing calls and seconds (97: 239 calls/20 s per filing change, 64/16.5 s per new save), 401/403/5xx per route (agent-profile, office/todo, communication), start-up registrations, switched-off jobs idle. ontology: steady 503s on the decision plan, "the caller's external flag could not be read". rules: `[RULES-` exceptions; reminder sweep sends nothing. intake: engine dispatch/completion errors. Rules:Extraction, OfficeNotice and Facts:SyntheticPortfolio switches unchanged.
 
