@@ -25,16 +25,30 @@ The library column is read from the solution source in the repository.
 
 ### Order
 
-1. Deploy and publish the web resource:
+The live steps run only after this code is on `master`, so that the web resource that `master` deploys has the function the forms call. The owner's go is for one exact commit.
+
+1. Deploy and publish the web resource, through the Release coordinator:
 
    ```powershell
    pwsh -File scripts/Deploy-WebResourceInline.ps1 -DataverseUrl <environment> -WebResourceName sprk_event_sidepane_form.js -FilePath src/client/webresources/js/sprk_event_sidepane_form.js -WebResourceType 3
    ```
 
 2. `pwsh -File scripts/Register-EventBaseDateLockOnForms.ps1 -EnvironmentUrl <environment>` (dry run; review the plan).
-3. The same with `-Apply`. It writes a snapshot under `scripts/logs/`, patches the forms, publishes `sprk_event` and reads back. If it stops part way, run `-Apply` again.
-4. The same with `-Verify` (must exit 0).
-5. The browser checks below.
+3. Compare the unpublished and the published XML of each form (read-only). The script reads the published XML, so an unpublished edit of a form would be replaced by its write. Every line must say `same`; if one says `DIFFERS`, stop and find out whose edit it is.
+
+   ```powershell
+   $e = '<environment>'; $h = @{ Authorization = "Bearer $(az account get-access-token --resource $e --query accessToken -o tsv)" }
+   foreach ($i in '835b8ee8-ba1d-f111-88b3-7ced8d1dc988', '90d2eff7-6703-f111-8407-7ced8d1dc988', 'c4c2a2ba-c302-f111-8407-7c1e520aa4df', 'eaf22dcb-9aff-f011-8406-7c1e525abd8b') {
+       $p = Invoke-RestMethod "$e/api/data/v9.2/systemforms($i)?`$select=formxml" -Headers $h -ErrorAction Stop
+       $u = Invoke-RestMethod "$e/api/data/v9.2/systemforms($i)/Microsoft.Dynamics.CRM.RetrieveUnpublished()?`$select=formxml" -Headers $h -ErrorAction Stop
+       "$i $(if ($p.formxml -and $p.formxml -ceq $u.formxml) { 'same' } else { 'DIFFERS' })"
+   }
+   ```
+
+   The publish of the next step covers the whole `sprk_event` table: any other unpublished change of that table, by anyone, goes live with it. Ask before going on.
+4. The same script with `-Apply`. It writes a snapshot under `scripts/logs/`, patches the forms, publishes `sprk_event` and reads back. If it stops before the publish, run `-Apply` again, not `-RestoreFrom`: until the publish the script reads the old published XML, so a restore would skip those forms while their unpublished change stays.
+5. The same with `-Verify` (must exit 0).
+6. The browser checks below.
 
 No other form XML writer may run against the environment at the same time.
 
