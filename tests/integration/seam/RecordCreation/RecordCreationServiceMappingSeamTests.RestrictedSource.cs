@@ -121,6 +121,72 @@ public sealed partial class RecordCreationServiceMappingSeamTests
         outcome.MappingWarnings.Should().NotContain(w => w.Code == RecordCreationWarning.MappingSourceRestrictedCode);
     }
 
+    /// <summary>
+    /// A document and a communication filed under the Restricted matter by a caller who cannot read the matter's Access
+    /// Permission, with and without a mapping rule that copies it: the row is created Restricted by the create's own decision
+    /// (a server value, with its record), and a field-secured business column of the matter is still copied.
+    /// </summary>
+    [Theory]
+    [InlineData("sprk_document", "sprk_documentdescription", true)]
+    [InlineData("sprk_document", "sprk_documentdescription", false)]
+    [InlineData("sprk_communication", "sprk_body", true)]
+    [InlineData("sprk_communication", "sprk_body", false)]
+    public async Task RestrictedSource_TheCallerCannotReadItsAccessPermission_TheChildIsStillCreatedRestricted(
+        string table, string businessTarget, bool withAccessRule)
+    {
+        TheRestrictedMatter();
+        _stamps.WithColumn("sprk_communication", AccessInheritance.Column);
+        _user.Columns["sprk_communication"] = new()
+        {
+            ["sprk_subject"] = ("String", true),
+            ["sprk_body"] = ("Memo", true),
+            ["sprk_regardingmatter"] = ("Lookup", true),
+            [InheritedAccessPermission.Column] = ("Picklist", true),
+        };
+        var rules = new List<FieldMappingRuleEntity> { Rule("sprk_matterdescription", businessTarget, Memo) };
+        if (withAccessRule)
+            rules.Add(Rule(InheritedAccessPermission.Column, InheritedAccessPermission.Column, OptionSet));
+        Profile("sprk_matter", table, [.. rules]);
+        _scripted.SecuredColumns.Add("sprk_matterdescription");
+        _callerRead.Secured.Add("sprk_matterdescription");
+        _callerRead.Secured.Add(InheritedAccessPermission.Column);
+
+        var body = table == "sprk_document"
+            ? new Dictionary<string, object?>
+            {
+                ["sprk_documentname"] = "Brief.docx",
+                ["sprk_Matter@odata.bind"] = $"/sprk_matters({RestrictedMatter:D})",
+            }
+            : new Dictionary<string, object?>
+            {
+                ["sprk_subject"] = "Status",
+                ["sprk_RegardingMatter@odata.bind"] = $"/sprk_matters({RestrictedMatter:D})",
+            };
+
+        var outcome = await Service().CreateAsync(Request(table, body), AsCaller(), CancellationToken.None);
+
+        outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
+        var fields = _creates.Should().ContainSingle().Subject.Fields;
+        ServerInt(fields, InheritedAccessPermission.Column).Should().Be(InheritedAccessPermission.Restricted,
+            "the value is the create's own decision from the filing parent, not a copy");
+        var record = TheCreatedRecord();
+        record.FloorPermission.Should().Be(InheritedAccessPermission.Restricted);
+        record.OwnPermission.Should().BeNull();
+        StringOf(fields, businessTarget).Should().Be("From the restricted matter",
+            "a field-secured business column of the filing parent is copied");
+        if (withAccessRule)
+        {
+            outcome.MappingWarnings.Should().ContainSingle().Which.Should().Be(new RecordCreationWarning(
+                RecordCreationWarning.MappingRuleSkippedCode, InheritedAccessPermission.Column,
+                Sprk.Bff.Api.Services.Dataverse.FieldMapping.AccessModelSourceColumns.ReadAsTheCallerWarning(
+                    InheritedAccessPermission.Column)));
+        }
+        else
+        {
+            outcome.MappingWarnings.Should().BeEmpty();
+        }
+    }
+
     /// <summary>AC2 + AC3: a document filed under the Restricted matter maps, and its create request carries Restricted with
     /// its own-narrowing record — decided by the document decision, in the same create.</summary>
     [Fact]

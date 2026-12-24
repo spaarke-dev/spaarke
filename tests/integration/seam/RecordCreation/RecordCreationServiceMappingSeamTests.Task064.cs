@@ -157,11 +157,14 @@ public sealed partial class RecordCreationServiceMappingSeamTests
     [InlineData("sprk_identitycollisionnote")]
     [InlineData("sprk_vendororg")]      // an invoice's firm
     [InlineData("sprk_primarycontact")] // a user's own contact
+    [InlineData("sprk_isinternalonly")]
     public async Task CreateAsync_FromTheFilingParent_ARuleReadingAnAccessModelColumn_KeepsTheCallersView_AndIsNamed(string accessColumn)
     {
         _sources[("sprk_matter", OrdinaryMatter)][accessColumn] = "not-to-be-copied";
         MatterEventTypeToEventProfile(Rule(accessColumn, "sprk_location", Text));
         _callerRead.Secured.Add(accessColumn);
+        _scripted.SecuredColumns.Add("sprk_matterdescription"); // a field-secured business column the caller cannot read either
+        _callerRead.Secured.Add("sprk_matterdescription");
 
         var outcome = await Service().CreateAsync(EventUnder(OrdinaryMatter), AsCaller(), CancellationToken.None);
 
