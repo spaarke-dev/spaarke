@@ -1486,6 +1486,10 @@ public class ExternalDocumentNarrowingGuardTests
         ["Sprk.Bff.Api.Services.Rules.Execution.EngineEventWriter::UpdateAsync"] =
             "Writes only sprk_event's engine stamps and sprk_finalduedate (EngineEventColumns constants) on an engine-stamped Task, under the " +
             "version just read (UpdateIfRowVersionMatchesAsync); never a document.",
+        // spaarke-rules-engine-r1 #4473: the reminder table's one conditional write. sprk_docketreminder is writer-only, and this is its writer.
+        ["Sprk.Bff.Api.Services.Rules.Sweeps.Reminder.ReminderStore::UpdateIfUnchangedAsync"] =
+            "Writes only sprk_docketreminder (Table, a constant), columns that ReminderStore's own three callers build from its constants, under the " +
+            "version just read (UpdateIfRowVersionMatchesAsync); never a document.",
         // ebilling-r1 task 090 (found at the merge of master's #2253 guard): the Stored File store's verified flip. It cannot ask the
         // refusal: sprk_storedfile is itself refused whole (AccessTables, uac-r2 F4), and this is its typed writer.
         ["Sprk.Bff.Api.Services.Finance.Files.StoredFileService::FlipToServableAsync"] =

@@ -51,6 +51,10 @@ public readonly record struct InheritedPermission
     /// <summary>Found, no parent, or undetermined.</summary>
     public InheritedPermissionState State { get; }
 
+    /// <summary>The row version of the parent this was read from. When the parent's stamps are loaded too
+    /// (<see cref="CoreAncestorRowDerivation.RowVersion"/>), both must come from one version of it.</summary>
+    public string? RowVersion { get; init; }
+
     /// <summary>The level.</summary>
     /// <exception cref="InvalidOperationException">The state is not <see cref="InheritedPermissionState.Found"/>.</exception>
     public int Level => State == InheritedPermissionState.Found

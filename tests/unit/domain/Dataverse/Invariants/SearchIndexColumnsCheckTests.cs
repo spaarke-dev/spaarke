@@ -268,7 +268,7 @@ public class SearchIndexColumnsCheckTests
         {
             var create = RecordNumberFixture.WithOwnerBind(RecordNumberFixture.WithLegacyNumber(Create(table, column)));
 
-            var decisions = await RecordNumberFixture.Registry.EvaluateAsync(table, [create, Update(table, column)], Context);
+            var decisions = await RecordNumberFixture.Registry.EvaluateAsync(table, [create, OwnerFixture.AsLoaded(Update(table, column))], Context);
 
             decisions.Should().AllSatisfy(d =>
             {
@@ -309,7 +309,7 @@ public class SearchIndexColumnsCheckTests
     {
         var decisions = await RecordNumberFixture.Registry.EvaluateAsync(
             "sprk_document",
-            [RecordNumberFixture.WithOwnerBind(Create("sprk_document", "sprk_description")), Update("sprk_document", "sprk_description")],
+            [RecordNumberFixture.WithOwnerBind(Create("sprk_document", "sprk_description")), OwnerFixture.AsLoaded(Update("sprk_document", "sprk_description"))],
             Context);
 
         decisions.Should().AllSatisfy(d => d.IsAccepted.Should().BeTrue());
