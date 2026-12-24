@@ -132,6 +132,8 @@ $script:SettleSeconds = 30
 # (run-name in the workflow) carries the target and the build's commit, and the workflow refuses any other build.
 $script:PromoteWorkflow = 'deploy-promote.yml'
 $script:PromoteTitlePattern = '^Promote to production: artifact ([0-9a-f]{40})$'
+# The workflows that also deploy to other targets: the title (run-name) of a run to production.
+$script:ProductionTitles = @{ $script:PromoteWorkflow = 'Promote to production:*'; 'deploy-external-spa.yml' = 'Deploy external SPA to prod' }
 $script:GuidPattern = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
 $script:ConsoleGuardActive = $false
 
@@ -411,7 +413,11 @@ function Get-WorkflowRun([string]$Repo, [long]$Id) {
 
 # The commit a run ships.
 function Get-ShippedCommit($Run) {
-    if ($Run.path -notmatch "/$([regex]::Escape($script:PromoteWorkflow))(@|$)") { return $Run.head_sha }
+    if ($Run.path -notmatch "/$([regex]::Escape($script:PromoteWorkflow))(@|$)") {
+        $title = $script:ProductionTitles[($Run.path -replace '^.*/' -replace '@.*$')]
+        if ($title -and $Run.display_title -cnotlike $title) { throw "Run $($Run.id) is not a deployment to production ('$($Run.display_title)')." }
+        return $Run.head_sha
+    }
     if ($Run.display_title -cmatch $script:PromoteTitlePattern) { return $Matches[1] }
     throw "Run $($Run.id) of $script:PromoteWorkflow is not a promotion to production that names its build ('$($Run.display_title)')."
 }
@@ -419,11 +425,12 @@ function Get-ShippedCommit($Run) {
 function Find-WorkflowRun([string]$Repo, [string]$File, [string]$Sha, [DateTime]$Since) {
     # A promotion is found by its target, not by its commit, so that one that ships another build is seen too.
     $promote = $File -eq $script:PromoteWorkflow
+    $title = $script:ProductionTitles[$File]
     $filter = if ($promote) { 'event=workflow_dispatch' } else { "head_sha=$Sha" }
     $found = Get-ToolJson 'gh' @('api', "repos/$Repo/actions/workflows/$File/runs?$filter&per_page=20") 'Looking for the workflow run'
     @($found.workflow_runs) |
         Where-Object { $_ -and ([DateTime]$_.run_started_at).ToUniversalTime() -ge $Since } |
-        Where-Object { -not $promote -or $_.display_title -clike 'Promote to production:*' } |
+        Where-Object { -not $title -or $_.display_title -clike $title } |
         Sort-Object { [DateTime]$_.run_started_at } -Descending | Select-Object -First 1
 }
 
