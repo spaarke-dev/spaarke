@@ -1,7 +1,11 @@
 using FluentAssertions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
+using NodaTime;
+using Spaarke.Dataverse.Ip;
 using Spaarke.Scheduling;
+using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Tests.Domain.Ip;
 using Sprk.Bff.Api.Tests.Shared.Ip;
@@ -10,7 +14,8 @@ using Xunit;
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 
 /// <summary>
-/// spaarke-ip-module-r1 task 064 slice R1b: W3 after a reinstatement: the open row of the period that lapsed does not stand in the way of the next one.
+/// spaarke-ip-module-r1 task 064 slice R1b: W3 after a reinstatement: a row of a period that lapsed is closed history. It does not stand in the way
+/// of a later period, open or abandoned, and it is never written again.
 /// </summary>
 public sealed partial class IpRenewalPeriodWriterTests
 {
@@ -42,6 +47,105 @@ public sealed partial class IpRenewalPeriodWriterTests
 
         // The new period is open: one open period, as always.
         (await Writer().WriteFreshAsync(IpRenewalSamples.Period(6), CancellationToken.None)).Code.Should().Be(IpRenewalPeriodRules.PeriodNotOpenCode);
+    }
+
+    [Theory]
+    [InlineData("sprk_outcome", true)]
+    [InlineData("sprk_decision", false)]
+    public async Task AfterAReinstatement_AnAbandonedSkippedPeriod_DoesNotRefuseTheNext(string column, bool byOutcome)
+    {
+        await Writer().WriteFreshAsync(IpRenewalSamples.Period(5), CancellationToken.None);
+        _renewals[IdOf(5)][column] = new OptionSetValue((int)(byOutcome ? IpFactCodes.OutcomeAbandoned : IpRenewalDecisionRules.DecisionAbandon));
+        var before = Copy(_renewals[IdOf(5)]);
+        _transactions.Clear();
+        var next = IpRenewalSamples.Period(6, due: new LocalDate(2027, 6, 1));
+
+        (await Writer().WriteFreshAsync(next, CancellationToken.None)).Code.Should().Be(IpRenewalPeriodRules.AfterAbandonCode, "no reinstatement");
+        var record = StoreReinstatement(4);
+        (await Writer().WriteFreshAsync(next, CancellationToken.None)).Code.Should().Be(IpRenewalPeriodRules.AfterAbandonCode, "period 5 is above the limit");
+        _transactions.Should().BeEmpty();
+
+        _records.Remove(record.Id);
+        StoreReinstatement(5);
+        (await WouldCreate(next)).Should().Be(new IpRenewalWouldCreate.Yes());
+        (await Writer().WriteFreshAsync(next, CancellationToken.None)).Outcome.Should().Be(IpRenewalWriteOutcome.Written);
+        _renewals[IdOf(5)].Attributes.Should().BeEquivalentTo(before.Attributes);
+    }
+
+    [Fact]
+    public async Task AfterAReinstatement_AnAbandonedBlockThatEndsAboveTheLimit_StillRefuses()
+    {
+        await Writer().WriteFreshAsync(IpRenewalSamples.Period(4, through: 6), CancellationToken.None);
+        _renewals[IdOf(4)]["sprk_outcome"] = new OptionSetValue((int)IpFactCodes.OutcomeAbandoned);
+        StoreReinstatement(5);
+        _transactions.Clear();
+
+        (await Writer().WriteFreshAsync(IpRenewalSamples.Period(7), CancellationToken.None)).Code.Should().Be(IpRenewalPeriodRules.AfterAbandonCode);
+        _transactions.Should().BeEmpty();
+    }
+
+    /// <summary>Row 5 lapsed and is still open; period 6 was written after the reinstatement, so the right's next renewal date is period 6's.</summary>
+    private async Task<IpRenewalPeriod> ASkippedOpenRowAndItsSuccessor()
+    {
+        await Writer().WriteFreshAsync(IpRenewalSamples.Period(5), CancellationToken.None);
+        StoreReinstatement(5);
+        var next = IpRenewalSamples.Period(6, due: new LocalDate(2027, 6, 1));
+        (await Writer().WriteFreshAsync(next, CancellationToken.None)).Outcome.Should().Be(IpRenewalWriteOutcome.Written);
+        _transactions.Clear();
+        return next;
+    }
+
+    private DateTime RightsNextRenewalDate() => _rights[Right].GetAttributeValue<DateTime>(IpRenewalPeriodWriter.NextRenewalDateColumn);
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(PayAutoInstruction)]
+    [InlineData(DoNotRenewInstruction)]
+    public async Task AReSendOfASkippedOpenRow_WritesNothing_WhateverTheRightsInstruction(long? instruction)
+    {
+        await ASkippedOpenRowAndItsSuccessor();
+        if (instruction is { } standing)
+            InstructRight(standing);
+        var before = Copy(_renewals[IdOf(5)]);
+
+        var result = await Writer().WriteFreshAsync(IpRenewalSamples.Period(5, zone: "Europe/London"), CancellationToken.None);
+
+        result.Should().Be(new IpRenewalWriteResult(
+            IpRenewalWriteOutcome.AlreadyWritten, IdOf(5), IpRenewalPeriodRules.AlreadyWrittenCode, IpRenewalPeriodStanding.Settled));
+        _transactions.Should().BeEmpty();
+        _records.Should().ContainSingle("the reinstatement's record only: no standing instruction is applied to a lapsed period");
+        _renewals[IdOf(5)].Attributes.Should().BeEquivalentTo(before.Attributes);
+        RightsNextRenewalDate().Should().Be(new DateTime(2027, 6, 1));
+        _log.Entries.Should().Contain(e => e.Level == LogLevel.Warning && e.Message.Contains(IpRenewalPeriodRules.ClosedPeriodReplannedCode));
+    }
+
+    [Fact]
+    public async Task ASkippedOpenRow_WithOtherValues_IsRefused_AndNothingIsWritten()
+    {
+        await ASkippedOpenRowAndItsSuccessor();
+        var before = Copy(_renewals[IdOf(5)]);
+
+        var result = await Writer().WriteFreshAsync(IpRenewalSamples.Period(5, due: new LocalDate(2026, 7, 1)), CancellationToken.None);
+
+        (result.Outcome, result.Code).Should().Be((IpRenewalWriteOutcome.Refused, IpRenewalPeriodRules.PeriodNotOpenCode));
+        _transactions.Should().BeEmpty();
+        _renewals[IdOf(5)].Attributes.Should().BeEquivalentTo(before.Attributes);
+        RightsNextRenewalDate().Should().Be(new DateTime(2027, 6, 1));
+    }
+
+    [Fact]
+    public async Task AfterAReinstatement_TheRowAboveTheLimit_IsUpdatedAndItsDateRestored()
+    {
+        var next = await ASkippedOpenRowAndItsSuccessor();
+        _rights[Right][IpRenewalPeriodWriter.NextRenewalDateColumn] = new DateTime(2031, 1, 1);
+
+        (await Writer().WriteFreshAsync(next, CancellationToken.None)).Outcome.Should().Be(IpRenewalWriteOutcome.Updated);
+        RightsNextRenewalDate().Should().Be(new DateTime(2027, 6, 1));
+
+        var moved = IpRenewalSamples.Period(6, due: new LocalDate(2027, 7, 1));
+        (await Writer().WriteFreshAsync(moved, CancellationToken.None)).Outcome.Should().Be(IpRenewalWriteOutcome.Updated);
+        _renewals[IdOf(6)].GetAttributeValue<DateTime>("sprk_duedate").Should().Be(new DateTime(2027, 7, 1));
+        RightsNextRenewalDate().Should().Be(new DateTime(2027, 7, 1));
     }
 
     [Fact]
