@@ -839,6 +839,34 @@ public class DirectMessageParticipantSharesTests
         Holds("sprk_communicationattachment", attachment, Outsider).Should().BeFalse();
     }
 
+    /// <summary>
+    /// #1821: the owner is read again right before a share is written. A row that moved to another team is refused, and the refusal
+    /// is logged with the row, the step, and both owners; an unmoved row is confirmed and logs nothing. The read asks for the owner
+    /// alone, with <c>NoLock</c> as every read here. That pins the query as sent; Dataverse documents the setting as no longer needed.
+    /// </summary>
+    [Fact]
+    public async Task RowOwnedBy_ARowReownedBeforeTheWrite_IsRefusedAndNamedInTheLog_AnUnmovedOneIsNot()
+    {
+        var (message, _) = DirectMessage();
+        var log = new RecordingLogger<DirectMessageParticipantShares>();
+        var dataverse = SecureChildShareWorld.EntitiesOver(() => _world).Object;
+        Task<bool> StillOwnedAsync() => DirectMessageParticipantShares.RowOwnedByAsync(
+            dataverse, "sprk_communication", message, DirectTeam, "revoke", log, CancellationToken.None);
+
+        (await StillOwnedAsync()).Should().BeTrue();
+        log.Entries.Should().BeEmpty("nothing changed");
+
+        _world.MoveOwner("sprk_communication", message, DataversePrincipalRef.Team(SecureChildShareWorld.GeneralTeam));
+        (await StillOwnedAsync()).Should().BeFalse();
+
+        var refusal = log.Entries.Should().ContainSingle().Which;
+        refusal.Level.Should().Be(Microsoft.Extensions.Logging.LogLevel.Warning);
+        refusal.Message.Should().Contain("its owner changed before its revoke").And.Contain($"sprk_communication {message}")
+            .And.Contain($"was {DirectTeam}").And.Contain($"now {SecureChildShareWorld.GeneralTeam}");
+        _world.Queries.Should().HaveCount(2)
+            .And.OnlyContain(q => q.NoLock && q.ColumnSet.Columns.Count == 1 && q.ColumnSet.Columns.Contains("owningteam"));
+    }
+
     [Fact(DisplayName = "198 C must-fire: a secure exit back to the Direct team leaves exactly the participants")]
     public async Task Refile_ASecureExitBackToDirect_LeavesExactlyTheParticipants()
     {
