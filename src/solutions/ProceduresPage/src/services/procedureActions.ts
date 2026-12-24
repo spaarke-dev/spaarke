@@ -349,6 +349,9 @@ export function groupPublishErrors(errors: readonly FieldError[]): RuleErrorGrou
   return [...groups.entries()].sort(([a], [b]) => (a === '' ? -1 : b === '' ? 1 : 0)).map(([, g]) => g);
 }
 
+/** The fields whose message a change of `key` ends: its own, and the firm's when the server's firm rule reads it (type, appliesTo). */
+export const fieldsAnsweredBy = (key: string): string[] => (key === 'type' || key === 'appliesTo' ? [key, 'firmId'] : [key]);
+
 /** Answers to the fields `edited` since the server's answer no longer stand: they are left out until the next answer. */
 export function standingErrors(errors: FieldError[], edited: readonly string[]): FieldError[] {
   const changed = new Set(edited.map(f => f.toLowerCase()));

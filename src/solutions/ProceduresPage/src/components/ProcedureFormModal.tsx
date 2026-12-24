@@ -10,7 +10,7 @@ import { Dropdown, Field, Input, Option, Text, Textarea, makeStyles, tokens } fr
 import { DataverseLookupField, FormModal, type ILookupItem } from '@spaarke/ui-components';
 import { NoticeBar } from './Notices';
 import { APPLIES_TO, APPLIES_TO_LABEL, PROCEDURE_TYPES, TYPE_LABEL, type FieldError } from '../services/procedureApi';
-import { fieldMessage, standingErrors, type Notice } from '../services/procedureActions';
+import { fieldMessage, fieldsAnsweredBy, standingErrors, type Notice } from '../services/procedureActions';
 import { CONTACT_TABLE, FIRM_TABLE, type Lookups } from '../services/lookups';
 import type { ProcedureFormValues } from '../services/procedureForm';
 
@@ -66,8 +66,7 @@ export const ProcedureFormModal: React.FC<ProcedureFormModalProps> = ({
 
   const set = <K extends keyof ProcedureFormValues>(key: K, value: ProcedureFormValues[K]) => {
     setValues(prev => ({ ...prev, [key]: value }));
-    // Whether a firm is needed depends on the type.
-    touch(key, ...(key === 'type' ? ['firmId'] : []));
+    touch(...fieldsAnsweredBy(key));
   };
   const pick = (field: string, setItem: (value: ILookupItem | null) => void) => (value: ILookupItem | null) => {
     setItem(value);

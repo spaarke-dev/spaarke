@@ -8,7 +8,7 @@ import * as path from 'path';
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ProcedureFormModal, type ProcedureFormModalProps } from '../components/ProcedureFormModal';
-import { fieldMessage, standingErrors } from '../services/procedureActions';
+import { fieldMessage, fieldsAnsweredBy, standingErrors } from '../services/procedureActions';
 import type { FieldError } from '../services/procedureApi';
 import { EMPTY_PROCEDURE_FORM } from '../services/procedureForm';
 
@@ -32,6 +32,15 @@ describe('the messages of the last answer', () => {
     expect(left).toEqual([]);
     expect(fieldMessage(standingErrors(errors, ['firmId']), 'firmId')).toBeUndefined();
     expect(fieldMessage(standingErrors(errors, ['firmId']), 'name')).toBe('name may not be blank');
+  });
+
+  it.each(['type', 'appliesTo'])('a new %s drops the firm message too: whether a firm is needed depends on it', key => {
+    const left = standingErrors([...errors, error(key, 'choose another')], fieldsAnsweredBy(key));
+    expect(left.map(e => e.field)).toEqual(['Name']);
+  });
+
+  it.each(['name', 'firmFacingName', 'notes'])('a new %s leaves the firm message', key => {
+    expect(fieldMessage(standingErrors(errors, fieldsAnsweredBy(key)), 'firmId')).toBe(FIRM);
   });
 
   it('with nothing changed every message stands', () => {
@@ -68,12 +77,12 @@ describe('the form', () => {
     expect(pane.match(/Choose a contact/g)).toHaveLength(2);
   });
 
-  it('every picker and input reports its change, and a new Type also drops the firm message', () => {
+  it('every picker and input reports its change, through the rule above', () => {
     const code = fs.readFileSync(path.join(__dirname, '../components/ProcedureFormModal.tsx'), 'utf8');
     const handlers = [...code.matchAll(/(?:onChange|onOptionSelect)=\{(.+)\}/g)].map(m => m[1]);
     expect(handlers).toHaveLength(9);
     for (const h of handlers) expect(h).toMatch(/pick\('\w+Id', set\w+\)|set\('\w+', d\.\w+\)/);
     for (const id of ['firmId', 'issuedById', 'externalContactId', 'internalContactId']) expect(code).toContain(`pick('${id}'`);
-    expect(code).toMatch(/touch\(key, \.\.\.\(key === 'type' \? \['firmId'\] : \[\]\)\)/);
+    expect(code).toContain('touch(...fieldsAnsweredBy(key))');
   });
 });
