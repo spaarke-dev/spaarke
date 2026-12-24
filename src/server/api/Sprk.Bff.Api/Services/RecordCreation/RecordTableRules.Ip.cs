@@ -110,9 +110,8 @@ internal static partial class RecordTableRules
             Kind = RecordTableKind.Child,
             TableServerOwnedColumns = Columns([familyStamp, .. rightAccessColumns]),
             // FR-14 (task 023): the lifecycle and the ST.27 state and stage are derived from the stage, never written directly.
-            // Task 035 (FR-13, FR-20): the list of local fields is the server's alone (IpFieldOwnership): a caller's create or update
-            // never sets or clears it, and a mapping rule never targets it; a user's edit adds to it and a confirmed push removes from it.
-            // DEF-31: so is the record of the values its family gave it (IpFamilyValues): the application alone writes it.
+            // DEF-31: the record of the values its family gave it (IpFamilyValues) is the application's alone: a caller's create or update never
+            // sets or clears it, and a mapping rule never targets it.
             // Task 037b (uac-r2 b2b pass 1, F4 (b)): the family wizard's run key (IpWizardRunKeyRoute.Columns) is the member writer's alone:
             // refused to every generic create and update and never mapped; the member create reaches it through the typed route only.
             // Task 063 (uac-r2 pass 1 F3): the next renewal date is the W3 renewal writer's alone (IpRenewalPeriodWriter, with the period's row
@@ -122,12 +121,12 @@ internal static partial class RecordTableRules
             // "Last changed by" (uac-r2 2026-12-23): the person is the server's checked caller (IpKeyChangePerson), never a request or mapped value.
             WriterOnlyColumns = Columns(
             [
-                .. IpStatusRules.DerivedColumns, IpStatusRules.ClosedReasonColumn, .. referenceNumber, IpFieldOwnership.LocalFieldsColumn, IpFamilyValues.Column, .. landing, .. IpWizardRunKeyRoute.Columns,
+                .. IpStatusRules.DerivedColumns, IpStatusRules.ClosedReasonColumn, .. referenceNumber, IpFamilyValues.Column, .. landing, .. IpWizardRunKeyRoute.Columns,
                 Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriodWriter.NextRenewalDateColumn, .. renewalInstruction, IpKeyChangePerson.Column,
             ]),
             MappingProtectedColumns = Columns(
             [
-                .. IpStatusRules.DerivedColumns, IpStatusRules.ClosedReasonColumn, familyStamp, .. referenceNumber, .. IpIdentity.DerivedColumns, IpFieldOwnership.LocalFieldsColumn,
+                .. IpStatusRules.DerivedColumns, IpStatusRules.ClosedReasonColumn, familyStamp, .. referenceNumber, .. IpIdentity.DerivedColumns,
                 IpFamilyValues.Column, .. landing, .. IpWizardRunKeyRoute.Columns, Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriodWriter.NextRenewalDateColumn,
                 .. renewalInstruction, IpKeyChangePerson.Column,
             ]),

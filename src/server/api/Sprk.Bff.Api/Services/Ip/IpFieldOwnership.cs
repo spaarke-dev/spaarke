@@ -1,115 +1,25 @@
 namespace Sprk.Bff.Api.Services.Ip;
 
 /// <summary>
-/// spaarke-ip-module-r1 task 035 (FR-13, FR-20; design §5.6, §8 "Copied fields declare ownership"): the ONE owner of which copied
-/// fields of a right are INHERITED (they follow the family or parent) and which are LOCAL (a user edited them on the right), and
-/// of the rule that a family push never overwrites a local value without a Confirm that shows the old and new values (ADR-002:
-/// server-side, one owner, never silent). Also the pure planner that says what a change to the family's inventor links or
-/// ownership rows does to a right's inherited copies.
+/// spaarke-ip-module-r1 task 035 (FR-13, FR-20; design §5.6, §8 "Copied fields declare ownership"): the ONE owner of which party rows of a
+/// right (inventor links, ownership) are INHERITED copies that follow the family and which are the right's own, and the pure planner that says
+/// what a change to the family's rows does to a right's copies. A local row is never overwritten without a Confirm that shows the old and new
+/// values (ADR-002: server-side, one owner, never silent). Which FIELDS of a right follow its family is <see cref="IpFamilyValues"/>.
 /// </summary>
 /// <remarks>
-/// <para><b>Storage (decided in this task, the smaller of the two options the task named).</b> ONE optional text column on the
-/// right, <see cref="LocalFieldsColumn"/> (<c>sprk_localfields</c>), holds the comma-separated logical names of the fields that are
-/// local. A field not on the list is inherited, so a right created by the wizard (which copies every field) starts with an empty
-/// list and nothing needs writing at create. Per-field flags would have added one column per copied field (the right has about
-/// sixty) and a schema change for each new copied field. The list is the server's: writer-only (a caller cannot set or clear it),
-/// refused to mapping, and written only by the application (<see cref="IpLocalFieldMarks"/>): <see cref="WithLocal"/> on a user's edit,
-/// <see cref="WithoutLocal"/> when a Confirm overwrites a field. A party row (inventor link, ownership) has its own flag,
-/// <c>sprk_inheritedfromfamily</c> (docs/data-model/sprk_ipownership.md), cleared when a user changes the row (the typed change, <see cref="IpPartyChange"/>).</para>
+/// <para><b>Storage.</b> A party row has its own flag, <c>sprk_inheritedfromfamily</c> (docs/data-model/sprk_ipownership.md), cleared when a
+/// user changes the row (the typed change, <see cref="IpPartyChange"/>).</para>
 /// <para><b>Pure.</b> Every decision here is a function of its arguments: no caller, no reader, no I/O, so onboarding's bulk path
 /// (#4043) and the rules engine's <c>UpdateRecordFamily</c> can call the same code (invariant-registry contract: one implementation
 /// per invariant). The push (<c>FieldMappingPushFamily</c>) does the reads and the writes and asks this class what they mean.</para>
-/// <para><b>Privacy (ADR-015, NFR-04).</b> Nothing here logs. The values carried by <see cref="Candidate"/> and
+/// <para><b>Privacy (ADR-015, NFR-04).</b> Nothing here logs. The values carried by
 /// <see cref="PartyConfirm"/> exist to be shown to the person who confirms; they are never written to a log.</para>
 /// <para>ADR-010: a static class; no DI registration.</para>
 /// </remarks>
 internal static class IpFieldOwnership
 {
-    /// <summary>The right's list of local fields: logical names, comma-separated, lower case, sorted.</summary>
-    internal const string LocalFieldsColumn = "sprk_localfields";
-
-    /// <summary>The length of <see cref="LocalFieldsColumn"/> in Dataverse (single-line text maximum).</summary>
-    internal const int LocalFieldsLength = 4000;
-
-    /// <summary>The right table: the only table that carries a local-fields list.</summary>
+    /// <summary>The right table.</summary>
     internal const string RightTable = "sprk_ipright";
-
-    /// <summary>Whether <paramref name="table"/> carries a local-fields list (<see cref="RightTable"/> only).</summary>
-    internal static bool TracksLocalFields(string? table) =>
-        string.Equals(table?.Trim(), RightTable, StringComparison.OrdinalIgnoreCase);
-
-    // ── The list ──────────────────────────────────────────────────────────────────────────────────────────────────────
-
-    /// <summary>
-    /// The local fields a stored list names: trimmed, lower-cased, de-duplicated. Commas, semicolons and white space separate names.
-    /// An empty or missing list is the empty set (every field inherited).
-    /// </summary>
-    internal static IReadOnlySet<string> Parse(string? stored)
-    {
-        var names = new HashSet<string>(StringComparer.Ordinal);
-        if (string.IsNullOrWhiteSpace(stored))
-            return names;
-
-        foreach (var name in stored.Split([',', ';', ' ', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-            names.Add(name.ToLowerInvariant());
-        return names;
-    }
-
-    /// <summary>The stored form of <paramref name="columns"/>: sorted, comma-separated, <c>null</c> when empty (a cleared column).</summary>
-    internal static string? Format(IEnumerable<string> columns)
-    {
-        ArgumentNullException.ThrowIfNull(columns);
-        var sorted = columns
-            .Where(c => !string.IsNullOrWhiteSpace(c))
-            .Select(c => c.Trim().ToLowerInvariant())
-            .Distinct(StringComparer.Ordinal)
-            .Order(StringComparer.Ordinal)
-            .ToList();
-        return sorted.Count == 0 ? null : string.Join(',', sorted);
-    }
-
-    /// <summary>
-    /// The list after a user edited <paramref name="edited"/>: the stored names plus these. The list itself and a column no user may
-    /// edit are never added (<see cref="LocalFieldsColumn"/>). When the result would not fit the column the whole edit is refused by
-    /// <see cref="TryWithLocal"/>; this form returns the longer text for callers that have already checked.
-    /// </summary>
-    internal static string? WithLocal(string? stored, IEnumerable<string> edited)
-    {
-        ArgumentNullException.ThrowIfNull(edited);
-        var names = new HashSet<string>(Parse(stored), StringComparer.Ordinal);
-        foreach (var column in edited)
-        {
-            var name = column?.Trim().ToLowerInvariant();
-            if (!string.IsNullOrEmpty(name) && name != LocalFieldsColumn)
-                names.Add(name);
-        }
-
-        return Format(names);
-    }
-
-    /// <summary>
-    /// <see cref="WithLocal"/>, or <c>false</c> when the list would not fit <see cref="LocalFieldsLength"/> (the edit is then refused
-    /// rather than the list truncated: a name dropped from the list would be overwritten silently, so this fails closed).
-    /// </summary>
-    internal static bool TryWithLocal(string? stored, IEnumerable<string> edited, out string? list)
-    {
-        list = WithLocal(stored, edited);
-        return list is null || list.Length <= LocalFieldsLength;
-    }
-
-    /// <summary>The list after a Confirm overwrote <paramref name="confirmed"/>: those names are inherited again.</summary>
-    internal static string? WithoutLocal(string? stored, IEnumerable<string> confirmed)
-    {
-        ArgumentNullException.ThrowIfNull(confirmed);
-        var names = new HashSet<string>(Parse(stored), StringComparer.Ordinal);
-        foreach (var column in confirmed)
-            names.Remove(column?.Trim().ToLowerInvariant() ?? string.Empty);
-        return Format(names);
-    }
-
-    /// <summary>Whether <paramref name="column"/> is local on a right whose stored list is <paramref name="stored"/>.</summary>
-    internal static bool IsLocal(string? stored, string column) =>
-        Parse(stored).Contains(column.Trim().ToLowerInvariant());
 
     // ── A user's edit marks local ─────────────────────────────────────────────────────────────────────────────────────
 
@@ -127,8 +37,8 @@ internal static class IpFieldOwnership
     /// <summary>
     /// What a user's edit of <paramref name="edited"/> on <paramref name="table"/> adds to the same write so the row says it is local
     /// (FR-13, FR-20): on a party row the flag <see cref="InheritedFromFamilyColumn"/> cleared when an edited column is one that follows
-    /// the family. Empty when the edit changes nothing the family could overwrite, and always on a right: its list is the application's
-    /// own write (<see cref="IpLocalFieldMarks"/>), never part of a person's. Pure.
+    /// the family. Empty when the edit changes nothing the family could overwrite, and always on a right: an edit of a field needs no mark
+    /// (<see cref="IpFamilyValues"/>). Pure.
     /// </summary>
     internal static IReadOnlyDictionary<string, object?> LocalMarksFor(string table, IEnumerable<string> edited)
     {
@@ -148,76 +58,11 @@ internal static class IpFieldOwnership
     /// <see cref="LocalMarksFor"/> computes — and so one the re-file core adds to a user's update AFTER it has refused every column the
     /// caller named (<c>OwnedChildWrite.WithServerMarks</c>). The CLOSED list of what the server may add that a caller may not set:
     /// a party row's <see cref="InheritedFromFamilyColumn"/> set to <c>false</c> (never <c>true</c>: a row that is local does not
-    /// become inherited again by an edit; only a confirmed push does that). Nothing else, on any table: a right's
-    /// <see cref="LocalFieldsColumn"/> is never in a person's write. Pure.
+    /// become inherited again by an edit; only a confirmed push does that). Nothing else, on any table. Pure.
     /// </summary>
     internal static bool IsServerMark(string? table, string? column, object? value)
     {
         return PartyValueColumnsOf(table) is not null && column?.Trim().ToLowerInvariant() == InheritedFromFamilyColumn && value is false;
-    }
-
-    // ── The push decision (fields) ────────────────────────────────────────────────────────────────────────────────────
-
-    /// <summary>
-    /// One value a push would write to one right, as the push read it: the column, what it holds now (<see cref="Old"/>, as text for
-    /// the person who confirms), what the family would give it (<see cref="New"/>), and whether they are already the same.
-    /// </summary>
-    internal sealed record Candidate(string Column, string? Old, string? New, bool Same);
-
-    /// <summary>
-    /// What a push does to one right: the columns to write (inherited ones, and local ones the person confirmed), the local ones it
-    /// leaves alone because their value differs (the Confirm items), and the ones that follow the family again once written.
-    /// </summary>
-    /// <param name="Write">Columns to write, in the candidates' order.</param>
-    /// <param name="Confirm">Local columns left unchanged whose value differs from the family's: each is a Confirm item.</param>
-    /// <param name="Flipped">Local columns a confirmed item overwrites: they become inherited.</param>
-    internal sealed record PushDecision(
-        IReadOnlyList<string> Write,
-        IReadOnlyList<Candidate> Confirm,
-        IReadOnlyList<string> Flipped);
-
-    /// <summary>
-    /// The decision for one right (pure). An inherited column is written. A local column is NEVER written unless
-    /// <paramref name="confirmed"/> names it, and then it is written and becomes inherited; an unconfirmed local column whose value
-    /// already equals the family's is left alone without a Confirm item (nothing to overwrite). A column named twice is decided once.
-    /// </summary>
-    /// <param name="stored">The right's stored list (<see cref="LocalFieldsColumn"/>).</param>
-    /// <param name="confirmed">The columns the person confirmed for THIS right.</param>
-    /// <param name="candidates">What the push would write to this right.</param>
-    internal static PushDecision DecidePush(
-        string? stored, IReadOnlyCollection<string>? confirmed, IEnumerable<Candidate> candidates)
-    {
-        ArgumentNullException.ThrowIfNull(candidates);
-        var local = Parse(stored);
-        var confirmedSet = new HashSet<string>(
-            (confirmed ?? []).Select(c => c.Trim().ToLowerInvariant()), StringComparer.Ordinal);
-
-        var write = new List<string>();
-        var confirm = new List<Candidate>();
-        var flipped = new List<string>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var candidate in candidates)
-        {
-            var column = candidate.Column.Trim().ToLowerInvariant();
-            if (!seen.Add(column))
-                continue;
-
-            if (!local.Contains(column))
-            {
-                write.Add(candidate.Column);
-            }
-            else if (confirmedSet.Contains(column))
-            {
-                write.Add(candidate.Column);
-                flipped.Add(column);
-            }
-            else if (!candidate.Same)
-            {
-                confirm.Add(candidate);
-            }
-        }
-
-        return new PushDecision(write, confirm, flipped);
     }
 
     // ── The party rows (inventor links, ownership) ────────────────────────────────────────────────────────────────────

@@ -13,8 +13,8 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 /// spaarke-ip-module-r1 task 035, uac-r2 review F1: the ONE mechanism that lets the server add its own marks (a party row's inherited flag
 /// cleared) to a caller's update without the re-file core's column refusals meeting them. The core refuses on the caller's item alone; the
 /// marks join the write after, and ONLY the exact marks <see cref="IpFieldOwnership.IsServerMark"/> lists can join it — a caller's own value
-/// is refused as before, whether or not the server also has a mark for it. A right's list of local fields is never one of them: it is the
-/// application's own write around the caller's PATCH (<see cref="IpLocalFieldMarks"/>), on a re-file too.
+/// is refused as before, whether or not the server also has a mark for it. A right's record of its family's values is never one of them: it
+/// is the application's own write (<see cref="IpFamilyValueWriter"/>).
 /// </summary>
 public class IpServerMarksTests
 {
@@ -30,9 +30,9 @@ public class IpServerMarksTests
     // ── The closed list ────────────────────────────────────────────────────────────────────────────────────────────────
 
     [Theory]
-    // A right's list is never in a person's write.
-    [InlineData("sprk_ipright", "sprk_localfields", "sprk_name", false)]
-    [InlineData("SPRK_IPRIGHT", " SPRK_LocalFields ", "sprk_a,sprk_b", false)]
+    // A right's record is never in a person's write.
+    [InlineData("sprk_ipright", "sprk_familyvalues", "sprk_name", false)]
+    [InlineData("SPRK_IPRIGHT", " SPRK_FamilyValues ", "sprk_a,sprk_b", false)]
     [InlineData("sprk_ipinventorlink", "sprk_inheritedfromfamily", false, true)]
     [InlineData("sprk_ipownership", "sprk_inheritedfromfamily", false, true)]
     // The flag is only ever cleared by an edit: a row never becomes inherited again here.
@@ -40,12 +40,12 @@ public class IpServerMarksTests
     [InlineData("sprk_ipownership", "sprk_inheritedfromfamily", true, false)]
     [InlineData("sprk_ipinventorlink", "sprk_inheritedfromfamily", null, false)]
     [InlineData("sprk_ipownership", "sprk_inheritedfromfamily", "false", false)]
-    // The flag belongs to a party row, and the list is no table's mark.
-    [InlineData("sprk_ipinventorlink", "sprk_localfields", "sprk_name", false)]
-    [InlineData("sprk_ipownership", "sprk_localfields", "sprk_name", false)]
+    // The flag belongs to a party row, and the record is no table's mark.
+    [InlineData("sprk_ipinventorlink", "sprk_familyvalues", "sprk_name", false)]
+    [InlineData("sprk_ipownership", "sprk_familyvalues", "sprk_name", false)]
     [InlineData("sprk_ipright", "sprk_inheritedfromfamily", false, false)]
-    [InlineData("sprk_ipright", "sprk_localfields", "", false)]
-    [InlineData("sprk_ipright", "sprk_localfields", null, false)]
+    [InlineData("sprk_ipright", "sprk_familyvalues", "", false)]
+    [InlineData("sprk_ipright", "sprk_familyvalues", null, false)]
     // No other column, on any table, is ever a mark.
     [InlineData("sprk_ipright", "sprk_name", "x", false)]
     [InlineData("sprk_ipright", "sprk_familyid", "x", false)]
@@ -53,8 +53,8 @@ public class IpServerMarksTests
     [InlineData("sprk_ipinventorlink", "sprk_sortorder", 1L, false)]
     [InlineData("sprk_ipinventorlink", "sprk_sharepercent", 5L, false)]
     [InlineData("sprk_iprightlink", "sprk_inheritedfromfamily", false, false)]
-    [InlineData("sprk_matter", "sprk_localfields", "sprk_name", false)]
-    [InlineData(null, "sprk_localfields", "sprk_name", false)]
+    [InlineData("sprk_matter", "sprk_familyvalues", "sprk_name", false)]
+    [InlineData(null, "sprk_familyvalues", "sprk_name", false)]
     [InlineData("sprk_ipright", null, "sprk_name", false)]
     public void IsServerMark_IsTheClosedListOfWhatTheServerAdds(string? table, string? column, object? value, bool expected)
     {
@@ -95,13 +95,13 @@ public class IpServerMarksTests
     }
 
     [Theory]
-    [InlineData("sprk_ipright", "sprk_localfields", "sprk_name")]
+    [InlineData("sprk_ipright", "sprk_familyvalues", "sprk_name")]
     [InlineData("sprk_ipright", "sprk_name", "x")]
     [InlineData("sprk_ipright", "sprk_familyid", "x")]
     [InlineData("sprk_ipinventorlink", "sprk_inheritedfromfamily", true)]
     [InlineData("sprk_ipinventorlink", "sprk_sortorder", 1L)]
-    [InlineData("sprk_ipinventorlink", "sprk_localfields", "sprk_name")]
-    [InlineData("sprk_matter", "sprk_localfields", "sprk_name")]
+    [InlineData("sprk_ipinventorlink", "sprk_familyvalues", "sprk_name")]
+    [InlineData("sprk_matter", "sprk_familyvalues", "sprk_name")]
     public void WithServerMarks_AnythingThatIsNotOneOfTheServersMarks_IsRefused_NeverWritten(string table, string column, object value)
     {
         var marks = new Dictionary<string, object?> { [column] = value };
@@ -125,11 +125,11 @@ public class IpServerMarksTests
     }
 
     [Fact]
-    public async Task RefileCore_ACallerWhoNamesTheList_IsRefused()
+    public async Task RefileCore_ACallerWhoNamesTheRecord_IsRefused()
     {
         var user = new ThrowingCaller();
 
-        var outcome = await Refile(user, "sprk_ipright", Item("""{"sprk_localfields":"sprk_name"}""", "sprk_localfields"), null);
+        var outcome = await Refile(user, "sprk_ipright", Item("""{"sprk_familyvalues":"sprk_name"}""", "sprk_familyvalues"), null);
 
         outcome.Invalid.Should().Contain(RecordTableRules.ChangedOnlyByItsWriterColumnReasonCode);
         (outcome.Written, outcome.NotARefile).Should().Be((false, false));
@@ -162,65 +162,11 @@ public class IpServerMarksTests
         await refile.Should().ThrowAsync<ArgumentException>();
     }
 
-    /// <summary>A resolver that files the row under nothing and runs the caller's write, as a cleared lookup does (a cleared column may be a parent).</summary>
-    private static IRecordOwnershipResolver RunsTheWrite()
-    {
-        var ownership = new Mock<IRecordOwnershipResolver>(MockBehavior.Strict);
-        ownership
-            .Setup(o => o.ReparentAsync(It.IsAny<RecordReparent>(), It.IsAny<Func<CancellationToken, Task>>(), It.IsAny<CancellationToken>()))
-            .Returns(async (RecordReparent _, Func<CancellationToken, Task> apply, CancellationToken token) =>
-            {
-                await apply(token);
-                return RecordOwnerResolution.Unchanged("the clear files the row under nothing");
-            });
-        return ownership.Object;
-    }
-
-    private static DataverseWriteItemMapper.MappedItem ClearsTheAgent() =>
-        Item("""{"sprk_name":"New","sprk_AgentId@odata.bind":null}""", "sprk_name") with { ClearedColumns = ["sprk_agentid"] };
-
     [Fact]
-    public async Task RefileCore_WhenTheEditOfARightIsAReFile_TheStepRunsAroundTheCallersPatch_WhichHoldsNoList()
+    public async Task RefileCore_WhenTheEditIsAReFile_ACallerWhoNamesTheRecord_IsStillRefusedBeforeAnyRead()
     {
         var user = new ReFileCaller();
-        var order = new List<string>();
-
-        var outcome = await OwnedChildWrite.RefileAsync(
-            user, RunsTheWrite(), "sprk_ipright", Row, "sprk_iprights", "sprk_iprightid", ClearsTheAgent(), callerObjectId: null, CancellationToken.None,
-            aroundPatch: async (patch, token) =>
-            {
-                order.Add($"before:{user.Patches.Count}");
-                var written = await patch(token);
-                order.Add($"after:{user.Patches.Count}");
-                return written;
-            });
-
-        outcome.Written.Should().BeTrue();
-        order.Should().Equal("before:0", "after:1");
-        using var body = JsonDocument.Parse(user.Patches.Single().Body);
-        body.RootElement.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo("sprk_name", "sprk_AgentId@odata.bind");
-    }
-
-    [Fact]
-    public async Task RefileCore_WhenTheStepRefuses_TheCallerGetsItsAnswer_AndNothingIsWritten()
-    {
-        var user = new ReFileCaller();
-        var refusal = DataverseUserResponse.Fail(503, "a.code", "Not saved.");
-
-        var outcome = await OwnedChildWrite.RefileAsync(
-            user, RunsTheWrite(), "sprk_ipright", Row, "sprk_iprights", "sprk_iprightid", ClearsTheAgent(), callerObjectId: null, CancellationToken.None,
-            aroundPatch: (_, _) => Task.FromResult(new InvoiceFamilyLockedWrite.CallerPatch(InvoiceFamilyLockedWrite.CallerPatchKind.ClientFailure, refusal)));
-
-        outcome.Written.Should().BeFalse();
-        outcome.ClientFailure.Should().BeSameAs(refusal);
-        user.Patches.Should().BeEmpty();
-    }
-
-    [Fact]
-    public async Task RefileCore_WhenTheEditIsAReFile_ACallerWhoNamesTheList_IsStillRefusedBeforeAnyRead()
-    {
-        var user = new ReFileCaller();
-        var clear = Item("""{"sprk_localfields":"x","sprk_AgentId@odata.bind":null}""", "sprk_localfields") with { ClearedColumns = ["sprk_agentid"] };
+        var clear = Item("""{"sprk_familyvalues":"x","sprk_AgentId@odata.bind":null}""", "sprk_familyvalues") with { ClearedColumns = ["sprk_agentid"] };
 
         var outcome = await OwnedChildWrite.RefileAsync(
             user, ownership: null!, "sprk_ipright", Row, "sprk_iprights", "sprk_iprightid", clear, callerObjectId: null, CancellationToken.None);
