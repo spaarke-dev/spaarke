@@ -9,6 +9,7 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Build:** ahead in `C:\wtbffe-43789323b`, 185 files, all 7 widgets embedded (record-card and record-create included, uac-r2's condition). Deployed with `-SkipBuild` 05:26:46Z to 05:29:04Z.
 - **Read-back:** ProductVersion exact; healthz and healthz/dataverse 200; `/api/me` 401; the new project-to-matter link route 401 without a token; 245 settings; four switches absent. Application started 05:28:30Z. First messages: no 5xx, no exception, no widget or record tool error.
 - **Watch:** RUNNING, 05:28:30Z to 05:58:30Z.
+- **Peers' checks:** contracts-r2, read-only: PASS (agent and matter profiles, 401 without a token, 39 MCP tools as expected). Not checked by it: tool calls, profile writes, a non-admin caller, contract reviews.
 - **Rollback target:** build 99, `deploy/rollback/wwwroot-20261224T043812Z`.
 
 ## 2026-12-24 — Console `sprk_spaarkeai` at `3442e94243` (merge workflow, #4566): ahead of the BFF, RESTORED to `35ec5014ab`
