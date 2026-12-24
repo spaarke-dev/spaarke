@@ -7,6 +7,15 @@ This file tracks changes to the agent-procedure surface — `.claude/skills/`, `
 Format follows [Keep a Changelog](https://keepachangelog.com/) conventions.
 
 ---
+###### 2026-12-24 - Sessions remove their own merged worktrees
+
+Root `CLAUDE.md` +279 bytes (one sentence in §16).
+
+- **Each session removes the temporary worktrees it created** once their PR has merged (owner, 2026-12-24: C: keeps filling up). Steps: `docs/procedures/parallel-claude-sessions.md` "Remove your temporary worktrees"; pointers in `task-execute` Step 11 and `merge-to-master` Step 6. Enforced by: prose for the removal, because no hook can judge that a worktree is no longer needed.
+- **New hook `scripts/quality/session-worktrees.py`** records which session ran `git worktree add` and lists its merged worktrees still on disk. Advisory; it never deletes. Controls: `scripts/quality/tests/test_session_worktrees.py`.
+- **`Clean-DevMachine.ps1`**: temporary worktrees now wait 3 days (was 14), project worktrees still 14; the home folder of a Claude desktop session that is not archived is kept; one folder walk per removed worktree instead of two, and far fewer `git` calls.
+- Four documents that still recommended plain `git worktree remove`, or named no removal step, now name `Remove-WorktreeSafe.ps1`.
+
 ###### 2026-12-24 - Test data on dev needs no approval
 
 Root `CLAUDE.md` +505 bytes (one paragraph in §6).

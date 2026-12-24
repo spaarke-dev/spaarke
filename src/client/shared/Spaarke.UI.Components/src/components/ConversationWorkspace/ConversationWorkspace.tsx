@@ -200,6 +200,16 @@ export interface ConversationWorkspaceProps {
   className?: string;
 }
 
+/** How many unread-count calls run at once. A page has 50 rows; asking for all of them together stalled the server's answers. */
+const UNREAD_COUNT_CONCURRENCY = 6;
+
+/** The unread counts still to ask for, and how many calls are running. One per client. */
+interface IUnreadLoader {
+  queue: string[];
+  active: number;
+  stopped: boolean;
+}
+
 /** Shown under the loaded rows when the next page fails; the loaded rows stay. */
 const LOAD_MORE_FAILED = "Couldn't load more threads.";
 
@@ -499,49 +509,57 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
   // The rows whose count was asked for in this scope. Each is asked once: a further page asks for its own rows only, so it
   // neither repeats the earlier calls nor brings back a badge the user cleared (#2936).
   const unreadAskedRef = React.useRef<Set<string>>(new Set());
-  const unreadGenerationRef = React.useRef(0);
+  const unreadLoaderRef = React.useRef<IUnreadLoader>({ queue: [], active: 0, stopped: false });
+  // Threads whose badge the user cleared: an answer still on its way does not bring it back.
+  const unreadClearedRef = React.useRef<Set<string>>(new Set());
 
   // A new scope asks again for its rows. Answers still on their way are kept: a count belongs to its thread, not to the scope,
   // and the new scope can hold the same rows, which would not be asked for again.
   React.useEffect(() => {
     unreadAskedRef.current = new Set();
   }, [regardingKey, client]);
-  React.useEffect(
-    () => () => {
-      unreadGenerationRef.current += 1;
-    },
-    [client]
-  );
+  React.useEffect(() => {
+    const loader: IUnreadLoader = { queue: [], active: 0, stopped: false };
+    unreadLoaderRef.current = loader;
+    return () => {
+      loader.stopped = true;
+    };
+  }, [client]);
 
   React.useEffect(() => {
     const asked = unreadAskedRef.current;
     const newRows = visibleRows.filter(r => !asked.has(r.threadId));
     if (newRows.length === 0) return;
     newRows.forEach(r => asked.add(r.threadId));
-    const generation = unreadGenerationRef.current;
+    newRows.forEach(r => unreadClearedRef.current.delete(r.threadId));
 
-    (async () => {
-      const results = await Promise.allSettled(newRows.map(r => getThreadUnreadCount(r.threadId, client)));
-      if (generation !== unreadGenerationRef.current) return;
-      setUnreadCounts(prev => {
-        const next = { ...prev };
-        results.forEach((res, idx) => {
-          if (res.status === 'fulfilled') {
-            next[newRows[idx].threadId] = res.value.unreadCount;
-          } else {
-            // Soft-fail per row (code-review Suggestion, task 012): don't block or
-            // error the whole list on one thread's unread-count call failing — just
-            // leave that row's indicator absent and surface the failure for
-            // telemetry/debugging visibility instead of swallowing it entirely.
-            console.warn(
-              `ConversationWorkspace: unread-count fetch failed for thread ${newRows[idx].threadId}`,
-              res.reason
-            );
-          }
-        });
-        return next;
-      });
-    })();
+    // The newest page goes first: its rows are the ones the user just scrolled to.
+    const loader = unreadLoaderRef.current;
+    const newIds = newRows.map(r => r.threadId);
+    loader.queue = [...newIds, ...loader.queue.filter(id => !newIds.includes(id))];
+
+    const loadNext = async (): Promise<void> => {
+      const threadId = loader.stopped ? undefined : loader.queue.shift();
+      if (threadId === undefined) return;
+      loader.active += 1;
+      try {
+        const { unreadCount } = await getThreadUnreadCount(threadId, client);
+        if (!loader.stopped && !unreadClearedRef.current.has(threadId)) {
+          setUnreadCounts(prev => ({ ...prev, [threadId]: unreadCount }));
+        }
+      } catch (err) {
+        // Soft-fail per row: one failed count leaves that row without a badge and never blocks the list.
+        if (!loader.stopped) {
+          console.warn(`ConversationWorkspace: unread-count fetch failed for thread ${threadId}`, err);
+        }
+      } finally {
+        loader.active -= 1;
+      }
+      return loadNext();
+    };
+    for (let free = UNREAD_COUNT_CONCURRENCY - loader.active; free > 0; free--) {
+      void loadNext();
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rowIdsKey, client]);
 
@@ -701,6 +719,7 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
     // Optimistic local clear — no persisted per-user watermark endpoint exists
     // for the list pane (see communicationThreadListApi.ts note); the true
     // incremental unread mechanic lives in the open-thread timeline.
+    unreadClearedRef.current.add(threadId);
     setUnreadCounts(prev => ({ ...prev, [threadId]: 0 }));
   }, []);
 
