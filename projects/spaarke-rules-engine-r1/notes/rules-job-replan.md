@@ -31,6 +31,7 @@ One Container Apps Job per customer stamp, `Sprk.Rules.Job`, does the heavy read
 | Start and stop | Only through BFF routes with the rules administrator check. The job accepts a message only if the BFF's staged run manifest exists and matches it. Stop is a marker the BFF writes and the job checks between chunks |
 | Result rows | §3 |
 | #4435, #4471 | Still preconditions: #4435 before the job evaluates at volume, #4471 before any docket build is applied |
+| Who writes the run row | Only the BFF application user, from the create to the last change, on nobody's behalf. The create sets `sprk_createdbyperson` from the signed-in caller, never from the request. The job never writes the row. A settings apply refuses a preview that breaks this (PR 4592). Accepted limit: deleting a row that a preview points to may change its `modifiedby`; the preview must then be run again |
 
 ## 3. Where results are stored
 

@@ -55,7 +55,7 @@ The rules administrator role gives no extra access here, and is not needed to re
 | Where | Rule |
 |---|---|
 | List and report routes | A person with nothing to see gets an empty list. A report that exists but is not theirs, one that has expired and one that never existed give the same answer, word for word |
-| `sprk_rulesimulation` | One row per restricted run, with status and rule versions only. No native user can read the table. Count columns stay empty; no family, file or error that depends on a family |
+| `sprk_rulesimulation` | One row per restricted run, with status and rule versions only. No native user can read the table. It names no person, because nobody asked for it; so it can never count as the preview that a settings apply needs. The BFF application user writes it, as every run row. Count columns stay empty; no family, file or error that depends on a family |
 | Administrator's pages | Never show that a restricted run is waiting, running, finished or failed. An administrator who opens the list sees what everyone sees. The general report is complete before the restricted run starts |
 | File names | Random, never a record id. Only the index links them |
 | Files in the container | Only the job and the BFF get data access by default. The customer deployment guide says so |
@@ -112,6 +112,7 @@ The first text replaces "Restricted rights are never included in previews." It n
 - A run that fails twice raises one alert and shows the same line to every caller.
 - A changed index or family file is refused; an expired report is refused while its file still exists.
 - A restricted run is started when no right is restricted, and its messages, logs and row have the same shape.
+- A settings apply refuses a restricted run's row as its preview.
 - The notice holds no record name, id or number, and a person gets at most one for the same set of rule versions, also after several previews.
 - A run killed part-way and resumed gives the same results and no second notice.
 
