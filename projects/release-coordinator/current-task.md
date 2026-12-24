@@ -10,7 +10,7 @@
 | **Active** | Nothing is deploying. Build 100 `437893234b` is live on the dev BFF, watch PASSED 05:58:30Z. Console and `sprk_procedurespage` from the same source are live since 06:05Z |
 | **Next action** | Wait for: mcp-r3 (one matter and one project created, linked, filed), ebilling (page), intake (the owner's NDA test). **No dev BFF restart before intake reports that test, except a rollback.** When it passes: the engine image swap (approved, steps below). #4581: dev is clear; ci-self-hosting sends its head commit |
 | **Console** | The coordinator publishes it after merges, once the server it needs is live. Until the publish-on-merge trigger is gone, check the live Console after every merge that touches the workflow's paths |
-| **Ribbon recheck** | At 05:25Z NOT ready: `sprk_procedureversion` 5 of 8, `sprk_procedure` 2 of 8. Check again from ~07:30Z: `scripts/ebilling/Deploy-EbillingProcedureRibbon.ps1 -Table <table> -Verify`, 8 times each, read-only. All pass: log it, tell ebilling. Otherwise wait; never re-import or republish |
+| **Ribbons (#4570)** | PASS 07:36Z, 8 of 8 both tables. ebilling does its browser check |
 | **Cleanup** | Build 100's worktrees are removed. Left: rollback folders older than build 99 in `deploy/rollback` |
 | **Background jobs** | None that matter |
 | **Uncommitted** | None |

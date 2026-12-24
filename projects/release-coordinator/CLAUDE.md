@@ -22,6 +22,6 @@ You are the release coordinator (`docs/procedures/release-coordination.md`). You
 - A cancelled CI job is not a failure and not a pass: re-run the failed jobs.
 - Until the IP module is on master, `sprk_wizard_commands`, `sprk_ipadministration` and `sprk_ipright_form.js` on dev are that project's branch versions: never overwrite them, and never run `scripts/Deploy-WizardCodePages.ps1` as a batch (it writes `sprk_wizard_commands`). One page: `scripts/Deploy-WebResourceInline.ps1`.
 - PCF: `customcontrols.version` stays old after a good import. Verify by solution version, import job and the live bundle's sha256.
-- Ribbon: servers serve old commands and rules for about 5 hours after an import. Verify by the stored rows and the import job, tell the requester to wait, recheck later; never re-import or republish to hurry it.
+- Ribbon: servers serve old commands and rules for 5 to 7.5 hours after an import. Verify by the stored rows and the import job, tell the requester to wait, recheck later; never re-import or republish to hurry it.
 - Before a deploy, and before reacting to an odd read-back, search `projects/*/notes` for that surface.
 - Peers' post-deploy steps (a re-seed, an import) are theirs to run, in their own session.
