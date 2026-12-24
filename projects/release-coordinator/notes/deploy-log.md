@@ -2,6 +2,24 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-24 — `sprk_communicationconversationpage.html` at master `668569bc6b` (#4565)
+
+- **Asked by:** field-mapping-r1. messaging-r4 (page owner) agreed, dev only.
+- **Build:** detached worktree `C:\wtcp-668569bc` (Auth and UI.Components built, Communication.Components installed, then the page). The paging marker "Couldn't load more threads." is new; #4549's marker `RecipientsNotReached` is still there.
+- **Read-back:** modified 00:17:42Z, 1,556,969 bytes, sha256 `6a77bfd5…c22fec28` = the build.
+- **`sprk_spaarkeai` (merge workflow):** modified 2026-12-23 23:30:39Z, 6,688,985 bytes, sha256 `237ea0da…b4cd8f`, paging marker present.
+- **Check after deploy:** field-mapping's. Not seen in a browser from here.
+- **Rollback target:** `C:\code_files\spaarke-restore-points\dev\webresources\sprk_communicationconversationpage-20261223T200737Z.html`.
+- **Still open for #4565:** the CommunicationConversationPanel PCF, after a bump to 1.18.19.
+
+## 2026-12-24 — Procedure ribbons at master `febf5ce7b1` (#4570): imported, not yet served by every server
+
+- **Asked by:** ebilling-r1. uac-r2 and ontology-r1 agreed at the merged head (reported by ebilling).
+- **Import:** `Deploy-EbillingProcedureRibbon.ps1`, both dry runs clean. `sprk_procedureversion` 00:00:31Z (its `-Apply` verified once, later `-Verify` runs failed); `sprk_procedure` 00:13:18Z (`-Apply` exit 1 on its own check, after the import). Both jobs 100%, no failures. One extra scoped publish of the version table at ~00:10Z changed nothing.
+- **Stored on dev (correct):** both display rules are the checked-in ones; the five New hides on Procedure; the three Assign hides on the version; Name and Owner still locked on both forms.
+- **Served:** `RetrieveEntityRibbon` still returns older rules on some servers. Known per-server cache lag, about 5 hours (`notes/lessons.md`). Recheck from ~05:20Z. No re-import: it restarts the wait.
+- **Rollback target** (`C:\code_files\spaarke-restore-points\dev`): `ProcedureVersionRibbons-rollback-20261223T235747Z`, `ProcedureRibbons-rollback-20261223T235825Z`.
+
 ## 2026-12-23 — `sprk_rulereviewpage` at master `1d7c008fdf` (#4567)
 
 - **Asked by:** ebilling-r1. ontology-r1 and uac-r2 agreed at the merged head (reported by ebilling). No BFF, schema or role change.

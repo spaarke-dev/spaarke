@@ -63,3 +63,14 @@ After a good import, `customcontrols.version` stayed at the old value for both m
 
 #4562's version-form button passed `-Verify` and my own effective-ribbon check, but users did not see it: its display rule is false on a read-only form, and that same deploy made the form read-only.
 **Next time:** report a ribbon read-back as "defined", never "visible", and read the command's display and enable rules against the form's state, above all when the same change locks the form.
+
+## 2026-12-24 — Ribbon commands and rules lag for hours, server by server
+
+After the #4570 import, repeated reads of the effective ribbon returned three states: the new rule, the previous import's rule, and no command at all. The stored rows were right. I republished the table, which did nothing. Already recorded in `projects/spaarke-intake-pipeline-r1/notes/018-record-decisions.md` and `projects/spaarke-mda-darkmode-theme-r3/notes/deploy-041-theme-ribbon.md`: servers converge about 5 hours after the last import; publishing, regenerating and identical re-imports do not help, and a re-import restarts the wait. The app reads a further cache (`GetClientMetadata`), so users can see the change later still.
+**Next time:** judge a ribbon import by the stored `ribbonrules`, `ribboncommands` and `ribbondiffs` rows and the import job. Import all related ribbons together, tell the requester to wait, and recheck with 8 reads after about 5 hours. The "about 75 s" in `ribbon-edit` and the deploy scripts is too short.
+**Recurring pattern:** twice in one day (PCF registry row, ribbon lag) another project had already written the answer down. Search `projects/*/notes` for the surface before a deploy, and before reacting to an odd read-back.
+
+## 2026-12-24 — A failed folder lookup made `npm install` run at the repo root
+
+A script looked up the page folder, got `.`, and installed at the root of a temporary worktree, which runs husky and writes the git hooks setting shared by all worktrees. The value is `.husky/_`, the tracked folder; I had not recorded it beforehand.
+**Next time:** stop when a looked-up path is empty or `.`.
