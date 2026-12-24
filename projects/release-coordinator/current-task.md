@@ -43,7 +43,8 @@ Panel rollback: see the deploy log.
 | Project | Answer |
 |---|---|
 | mcp-r3, ebilling, rre-414 (their own merges); provisioning (standing) | OK |
-| uac-r2 (access review), rules-engine, intake, contracts-r2, word-add-in, messaging, ontology, ai-consolidation, field-mapping, data-onboarding | waiting |
+| contracts-r2 | OK once CI is complete with a real unit-test pass; no deploy during the owner's NDA test; expects 39 MCP tools afterwards (31 + 8, its own count) |
+| uac-r2 (access review), rules-engine, intake, word-add-in, messaging, ontology, ai-consolidation, field-mapping, data-onboarding | waiting |
 
 **Then the page with #4583** `033884f14d`: only after ebilling has checked build 99 with the first page.
 
