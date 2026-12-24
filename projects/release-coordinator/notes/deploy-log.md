@@ -2,6 +2,12 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-24 — Console `sprk_spaarkeai` at `3442e94243` (merge workflow, #4566): LIVE, AHEAD OF THE BFF
+
+- Published by run 51504065906; modified 03:55:04Z, 6,690,636 bytes, sha256 `c482fef0…ea6209e`. Found at ~04:13Z; nobody was told before.
+- **Problem:** the Create Matter and Create Project dialogs now link a project and a matter with `PUT /api/v1/child-records/sprk_project/{id}/matters/{id}`, which build 99 does not have. By the code, the record is created and only the link fails (not tried on dev). mcp-r3's stated order was BFF first; the workflow does not know it.
+- **Decision:** restore the previous Console (`35ec5014ab`, `sprk_spaarkeai-20261224T012852Z.html`) after build 99's watch; #4566 is the only change between the two. Publish this version again after build 100 (`sprk_spaarkeai-20261224T035504Z.html`, or newer).
+
 ## 2026-12-24 — Dev BFF build 99 at master `d5723217e0` (merge of #4506): LIVE, 30-minute watch running
 
 - **Content since build 98:** #4578, #4525, #4577, #4506.

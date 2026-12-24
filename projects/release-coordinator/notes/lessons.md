@@ -79,3 +79,8 @@ A script looked up the page folder, got `.`, and installed at the root of a temp
 
 Reading CI logs for "Failed!", `grep -P` refused the locale in Git Bash, no log was downloaded, and the count still printed 0. I noticed only because the same output said "logs 0".
 **Next time:** print how many inputs a check read, and require the positive evidence too (each shard's "Failed: 0, Passed: N"). Use `awk -F'\t'` instead of `grep -P` in Git Bash.
+
+## 2026-12-24 — The Console publishes itself on merge, so a "BFF first" order is broken at the merge
+
+#4566 said "BFF before any rebuilt Create Matter or Create Project bundle". Its merge published the Console (which bundles both dialogs) before any BFF with the new route could go out, and I found it only by listing the runs on the commit.
+**Next time:** before telling a session to merge, check whether the PR touches `src/solutions/SpaarkeAi`, `src/client/shared` or the workflow, and whether that code needs a server route dev lacks. If so, hold the merge until the BFF build is ready, or plan the restore. After every such merge, read back `sprk_spaarkeai`.

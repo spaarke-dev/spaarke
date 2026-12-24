@@ -9,6 +9,7 @@
 |---|---|
 | **Active** | Build 99 `d5723217e0` is LIVE on the dev BFF since 03:54:09Z; 30-minute watch until 04:24:10Z |
 | **Next action** | After 04:24:10Z: `notes/gate-bff-dev.ps1 -Start 2026-12-24T03:54:09Z -End 2026-12-24T04:24:10Z`, judge, log, tell the peers. On failure: `scripts/Deploy-BffApi.ps1 -Environment dev -SkipBuild -PublishPath deploy/rollback/wwwroot-20261224T030605Z` from this worktree, then tell the owner and peers. Then `sprk_procedurespage`: built, `C:\wtbffe-d5723217\src\solutions\ProceduresPage\dist\sprk_procedurespage.html`, 1,331,087 bytes, sha `3f904e2f…db2272`; live copy saved as `sprk_procedurespage-20261216T040501Z.html`. **Then #4583 `033884f14d` (page only): deploy the page again, but only after ebilling has checked build 99 with the first page.** |
+| **Right after the watch** | Restore the Console: `scripts/Deploy-WebResourceInline.ps1`, `sprk_spaarkeai` from `C:\code_files\spaarke-restore-points\dev\webresources\sprk_spaarkeai-20261224T012852Z.html`; read back sha `c8b40fc1…`. Reason and re-publish after build 100: deploy log |
 | **Then** | 2. From ~05:20Z on 2026-12-24 (session cron b9b080a0, lost if the session ends): `scripts/ebilling/Deploy-EbillingProcedureRibbon.ps1 -Table <sprk_procedureversion, sprk_procedure> -Verify`, 8 times each, read-only. All pass: log it, tell ebilling (`local_30cf05b5-ae55-4588-9fbb-b39b1093d5f6`). Otherwise wait; never re-import |
 | **Cleanup** | After build 99's watch: remove `C:\wtbffe-d5723217` and `C:\wtbffe-d5723217b` |
 | **Uncommitted** | None |
@@ -31,7 +32,7 @@ Panel rollback: see the deploy log.
 | Surface | Commit / version | Rollback |
 |---|---|---|
 | BFF | Build 99 `d5723217e0` (master), since 2026-12-24 03:54:09Z, 245 settings | Build 98 `35ec5014ab`: snapshot `deploy/rollback/wwwroot-20261224T030605Z`. OpenAI key rotated 2026-12-23 22:05Z: never restore those two settings from an older settings snapshot |
-| Console `sprk_spaarkeai` | `35ec5014ab` (merge workflow, 2026-12-24 01:28Z) | Restore points |
+| Console `sprk_spaarkeai` | `3442e94243` (merge workflow, 03:55:04Z), AHEAD of the BFF: to be restored to `35ec5014ab` | Restore points |
 | `sprk_communicationconversationpage.html` | `668569bc6b` (2026-12-24 00:17Z) | Restore points |
 | `sprk_recorddecisions` | `28fa3ef6a6` (19:45Z) | Restore points |
 | Other web resources | No single commit; full read-back of 301 on 2026-12-23 ~19:00Z | Restore points, `drift-20261223T1900Z` |
@@ -73,7 +74,7 @@ Procedure: `docs/procedures/dev-bff-deploy-coordination.md`. Plus: read "Failed:
 - **ci-self-hosting** (`local_2bd1e4d1-f78e-4e18-93de-aeb33d98fc82`): #4579 merged `963f2e75e7` (CI and tooling only; nothing to deploy); the active PRs (#4566, #4555, #4583, #4559) are told. #4580 merged `4ba4dee2f7` (files only; Azure resources need the owner's go). Next from it: task 024, a PR that puts the runner setting on the Linux CI workflows; it asks me before merging. #4581 (production deploy window) only after the owner's go and my word that dev is free; merging it deploys the Console, so save the live page first and read back after. Later a `deploy-office-addins` change, with word-add-in's agreement.
 - **Merged, for the build after 99:** #4555 `ccb136968f` (rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`; no setting; the rules job stays off, `deployRulesJob = false`, and its first deployment needs the owner's go). Its first secret scan is master CI run 51502393855: send any finding to rre-414.
 - **Also for that build:** #4584 `437893234b` (ebilling, #4533; server only, one file, no other step, page order does not matter).
-- **Also for that build:** #4566 `3442e94243` (mcp-r3): BFF before any rebuilt Create Matter or Create Project bundle; the deploy script now builds 7 widgets; no setting found. No restart while the owner's NDA test or messaging's #4501 check runs.
+- **Also for that build:** #4566 `3442e94243` (mcp-r3): BFF before any rebuilt Create Matter or Create Project bundle; the deploy script now builds 7 widgets; no setting found. No restart while the owner's NDA test or messaging's #4501 check runs. **Publish the Console again after it.** Any merge touching the Console or shared client code before then republishes it: read back and restore.
 - **mcp-r3** (`local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`): tell it when the build with #4566 is live. Dev Redis (`spaarke-bff-redis-dev`, Balanced_B0, AllKeysLRU, about 1% used) is small for its 42 MB, 4-hour drafts: small files first.
 
 ## Small items
