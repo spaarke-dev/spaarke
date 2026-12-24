@@ -446,6 +446,8 @@ git rebase --abort
 
 ### Cleaning Up After Project Completion
 
+This is for a project's own long-lived worktree, when its owner is finished with it.
+
 ```powershell
 # After PR is merged, remove the worktree. Use the safe script, not a bare git worktree remove / rm -rf
 cd C:\code_files\spaarke
@@ -458,6 +460,39 @@ git branch -d work/project-a
 git push origin --delete work/project-a
 ```
 
+#### Remove your temporary worktrees
+
+Each session removes the temporary worktrees it created (task, review, measurement, deploy) once they are finished with.
+On 2026-12-24 one PC held about 290 of them and C: was filling up.
+
+Do it when the pull request has merged, and again before the session ends. For each worktree, all of these must hold:
+
+1. **This session created it**, by its own command or through one of its sub-agents. If you are not sure, leave it.
+2. **Its work is merged at the same head.** `gh pr view <number> --json state,headRefOid` shows `MERGED`, and `headRefOid`
+   equals `git -C <path> rev-parse HEAD`. A detached checkout that never had a pull request (a measurement or a deploy of
+   `origin/master`) is finished when the measurement or deploy is, provided nothing was committed in it.
+3. **It is clean.** `git -C <path> status --short --ignored` lists nothing except build output (`node_modules`, `bin`, `obj`,
+   `dist`, logs). `git` deletes ignored files such as `.env` without a warning, so look for them here.
+4. **Nothing is using it**: no running sub-agent, dev server or build.
+
+Then run this from another folder, one path per call and never with `-Force`:
+
+```powershell
+pwsh scripts/worktree/Remove-WorktreeSafe.ps1 -Path C:\wt-example
+```
+
+Never remove the main checkout, a project's long-lived worktree (`spaarke-wt-*`, or on a `work/*` branch), a session's home
+folder (your own included), or a folder another session created. If the script refuses, leave the worktree and say so.
+
+Two things back this up:
+
+- **Reminder.** The hook `scripts/quality/session-worktrees.py` notes which session ran `git worktree add` and lists that
+  session's merged worktrees still on disk at session start, on a prompt (each at most every 4 hours), and after a fetch or
+  merge. It never deletes. It misses worktrees added by a script file or through a variable that holds the whole path, and
+  squash merges. Tests: `scripts/quality/tests/test_session_worktrees.py`.
+- **Safety net.** `scripts/worktree/Clean-DevMachine.ps1` runs from a Windows scheduled task. It removes merged, clean,
+  unused worktrees idle for 3 days (14 for a project's worktree), and never the home folder of a Claude desktop session that
+  is not archived. `-WhatIf` previews.
 
 #### Never link between worktrees, never delete a worktree root recursively
 

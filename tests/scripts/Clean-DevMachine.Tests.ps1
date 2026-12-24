@@ -4,7 +4,7 @@
 # worktrees and publish-size scratch folders removed by hand).
 #
 # Technique: a real temp git repo with a bare origin and one worktree per rule, plus a fake "C:\tmp" and a fake "C:\".
-# EVERY call passes -RepoRoot, -ScratchRoot and -DriveRoot into the fixture: the defaults are the real machine.
+# EVERY call passes -RepoRoot, -ScratchRoot, -DriveRoot and -SessionRoot into the fixture: the defaults are the real machine.
 # `gh` is a stand-in gh.ps1 first on PATH. Pester 5 (5.7.1 in CI).
 # Run: Invoke-Pester tests/scripts/Clean-DevMachine.Tests.ps1
 # ---------------------------------------------------------------------------
@@ -47,12 +47,17 @@ BeforeAll {
         return $p
     }
 
+    function Add-Session { param($f, [string]$Name, [hashtable]$Record)
+        Add-File "$($f.Sessions)\account\org\local_$Name.json" ($Record | ConvertTo-Json)
+    }
+
     function New-Fixture {
         $temp = $env:RUNNER_TEMP ? $env:RUNNER_TEMP : [IO.Path]::GetTempPath()
         $root = Join-Path $temp ('cdm-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
         $f = @{ Root = $root; Main = "$root\main"; Wts = "$root\wts"; Tmp = "$root\tmp"; Drive = "$root\drive"
-                Victim = "$root\victim"; FakeGh = "$root\fakegh"; Sleepers = @() }
-        New-Item -ItemType Directory -Path $f.Main, $f.Wts, $f.Tmp, $f.Drive, $f.Victim, $f.FakeGh | Out-Null
+                Sessions = "$root\sessions"; Victim = "$root\victim"; FakeGh = "$root\fakegh"; Sleepers = @() }
+        New-Item -ItemType Directory -Path $f.Main, $f.Wts, $f.Tmp, $f.Drive, $f.Victim, $f.FakeGh, $f.Sessions | Out-Null
+        Add-Session $f 'main' @{ cwd = $f.Main; originCwd = $f.Main; isArchived = $false }
         Set-Content -LiteralPath "$($f.Victim)\precious.txt" -Value 'keep me'
         Invoke-Git $f.Main @('init', '-q', '-b', 'master') | Out-Null
         Set-Content -LiteralPath "$($f.Main)\.gitignore" -Value @(
@@ -73,9 +78,12 @@ exit 1
         return $f
     }
 
-    function Invoke-Clean { param($f, [int]$MinIdleDays = 0, [int]$ScratchMinIdleDays = 0, [switch]$WhatIf)
+    function Invoke-Clean { param($f, [int]$MinIdleDays = 0, [int]$ScratchMinIdleDays = 0, [switch]$WhatIf, [string[]]$More = @())
         $a = @('-NoProfile', '-NonInteractive', '-File', $script:Script, '-RepoRoot', $f.Main, '-ScratchRoot', $f.Tmp,
                '-DriveRoot', $f.Drive, '-MinIdleDays', "$MinIdleDays", '-ScratchMinIdleDays', "$ScratchMinIdleDays")
+        if ('-ProjectMinIdleDays' -notin $More) { $a += '-ProjectMinIdleDays', "$MinIdleDays" }
+        if ('-SessionRoot' -notin $More) { $a += '-SessionRoot', $f.Sessions }
+        $a += $More
         if ($WhatIf) { $a += '-WhatIf' }
         $path = $env:PATH
         try {
@@ -266,6 +274,116 @@ Describe 'Clean-DevMachine.ps1 recent activity on an old commit' {
     AfterAll { Remove-Fixture $script:F }
 
     It 'keeps it' { Test-Reported $script:R $script:Fresh 'active 0 day' }
+}
+
+Describe 'Clean-DevMachine.ps1 project worktrees wait longer' {
+    BeforeAll {
+        $script:F = New-Fixture
+        # created today: temporary worktrees wait 0 days here, project worktrees 14
+        $script:Temporary = New-Worktree $script:F 'temporary'
+        $script:Folder = New-Worktree $script:F 'spaarke-wt-paused'
+        $script:Branch = New-Worktree $script:F 'other'
+        Invoke-Git $script:Branch @('checkout', '-q', '-b', 'work/paused') | Out-Null
+        $script:R = Invoke-Clean $script:F -More '-ProjectMinIdleDays', '14'
+    }
+    AfterAll { Remove-Fixture $script:F }
+
+    It 'removes the temporary worktree and reports its size' {
+        $script:R.Code | Should -Be 0 -Because $script:R.Out
+        Test-Path -LiteralPath $script:Temporary | Should -BeFalse -Because $script:R.Out
+        $script:R.Out | Should -Match ('removed worktree: ' + [regex]::Escape($script:Temporary) + ' \(\d')
+    }
+
+    It 'keeps a project worktree, known by its folder or its branch' {
+        Test-Reported $script:R $script:Folder 'active 0 day\(s\) ago \(< 14\)'
+        Test-Reported $script:R $script:Branch 'active 0 day\(s\) ago \(< 14\)'
+    }
+}
+
+Describe 'Clean-DevMachine.ps1 size of a removed worktree' {
+    BeforeAll {
+        $script:F = New-Fixture
+        $p = New-Worktree $script:F 'big'
+        New-Item -ItemType Directory -Path "$p\bin" | Out-Null
+        [IO.File]::WriteAllBytes("$p\bin\a.dll", [byte[]]::new(30MB))
+        $script:R = Invoke-Clean $script:F -WhatIf
+    }
+    AfterAll { Remove-Fixture $script:F }
+
+    It 'comes from the scan Remove-WorktreeSafe.ps1 makes' {
+        $script:R.Out | Should -Match 'would free 0[.,]03 GB \(worktrees 0[.,]03 GB'
+    }
+}
+
+Describe 'Clean-DevMachine.ps1 home folders of Claude sessions' {
+    BeforeAll {
+        $f = $script:F = New-Fixture
+        $script:Home1 = New-Worktree $f 'home-cwd'
+        Add-Session $f 'a' @{ cwd = $script:Home1; originCwd = $f.Main; isArchived = $false }
+        $script:Home2 = New-Worktree $f 'home-moved'
+        Add-Session $f 'b' @{ cwd = $f.Main; originCwd = "$($script:Home2)\src" -replace '\\', '/'; isArchived = $false }
+        $script:Home3 = New-Worktree $f 'home-noflag'
+        Add-Session $f 'c' @{ worktreePath = $script:Home3 }
+        # must remove: the session is archived; and a folder that only shares a home folder's prefix
+        $script:Archived = New-Worktree $f 'home-archived'
+        Add-Session $f 'd' @{ cwd = $script:Archived; isArchived = $true }
+        $script:Sibling = New-Worktree $f 'home-cwd2'
+        $script:R = Invoke-Clean $f
+    }
+    AfterAll { Remove-Fixture $script:F }
+
+    It 'keeps the folder of a session that is not archived' {
+        foreach ($p in $script:Home1, $script:Home2, $script:Home3) {
+            Test-Reported $script:R $p 'home folder of a Claude session that is not archived'
+        }
+    }
+
+    It 'removes the folder of an archived session, and one that is nobody''s home' {
+        $script:R.Code | Should -Be 0 -Because $script:R.Out
+        Test-Path -LiteralPath $script:Archived | Should -BeFalse -Because $script:R.Out
+        Test-Path -LiteralPath $script:Sibling | Should -BeFalse -Because $script:R.Out
+    }
+}
+
+Describe 'Clean-DevMachine.ps1 unreadable session records' {
+    BeforeAll {
+        $script:F = New-Fixture
+        $script:Done = New-Worktree $script:F 'done'
+        $script:Record = "$($script:F.Sessions)\account\org\local_main.json"
+        $script:Good = Get-Content -LiteralPath $script:Record -Raw
+    }
+    AfterAll { Remove-Fixture $script:F }
+
+    It 'keeps every worktree and exits 1: <name>' -ForEach @(
+        @{ name = 'broken file'; text = '{"cwd": ' }
+        @{ name = 'renamed fields'; text = '{"folder": "C:\\x"}' }
+        @{ name = 'no records'; text = $null }) {
+        if ($null -eq $text) { Remove-Item -LiteralPath $script:Record } else { Set-Content -LiteralPath $script:Record -Value $text }
+        $r = Invoke-Clean $script:F
+        $r.Code | Should -Be 1 -Because $r.Out
+        $r.Out | Should -Match 'WORKTREES SKIPPED: cannot tell which folders are home'
+        Test-Reported $r $script:Done 'cannot tell which folders are home'
+    }
+
+    It 'removes it once the records are readable again' {
+        Set-Content -LiteralPath $script:Record -Value $script:Good
+        (Invoke-Clean $script:F).Code | Should -Be 0
+        Test-Path -LiteralPath $script:Done | Should -BeFalse
+    }
+}
+
+Describe 'Clean-DevMachine.ps1 without the desktop app' {
+    BeforeAll {
+        $script:F = New-Fixture
+        $script:Done = New-Worktree $script:F 'done'
+        $script:R = Invoke-Clean $script:F -More '-SessionRoot', ''
+    }
+    AfterAll { Remove-Fixture $script:F }
+
+    It 'an empty -SessionRoot turns the check off' {
+        $script:R.Code | Should -Be 0 -Because $script:R.Out
+        Test-Path -LiteralPath $script:Done | Should -BeFalse -Because $script:R.Out
+    }
 }
 
 Describe 'Clean-DevMachine.ps1 failed removal' {

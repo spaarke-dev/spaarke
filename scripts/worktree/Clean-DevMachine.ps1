@@ -9,14 +9,17 @@
 
     WORKTREES (every registered worktree of the repository, wherever it is). Removed only when ALL hold:
       1. not the main checkout, not locked, not holding the folder this script runs from, no other worktree inside it;
-      2. idle at least -MinIdleDays (newest of the HEAD commit and the newest reflog entry);
-      3. HEAD is on origin/master, or GitHub shows a MERGED pull request that contains it (`gh api`). A detached
+      2. not the home folder of a Claude desktop session that is not archived (read from the app's session records;
+         when those cannot be read, every worktree is kept and the run exits 1);
+      3. idle at least -MinIdleDays, or -ProjectMinIdleDays for a project worktree (folder spaarke-wt-* or branch
+         work/*): newest of the HEAD commit and the newest reflog entry;
+      4. HEAD is on origin/master, or GitHub shows a MERGED pull request that contains it (`gh api`). A detached
          worktree also keeps when its HEAD history holds a commit that no branch or tag has;
-      4. `git status` succeeds without warnings and shows no uncommitted or untracked files;
-      5. every git-ignored file in it is build output. Anything else (.env*, media, .vscode, rollback or backup
+      5. `git status` succeeds without warnings and shows no uncommitted or untracked files;
+      6. every git-ignored file in it is build output. Anything else (.env*, media, .vscode, rollback or backup
          folders, local config, data) keeps the worktree and is listed. One exception: a .claude\settings.local.json
          identical to the main checkout's copy, which Claude Code creates in each worktree;
-      6. no process has its current folder, executable or command line inside it.
+      7. no process has its current folder, executable or command line inside it.
     Removal goes ONLY through Remove-WorktreeSafe.ps1 (never -Force). The branch is kept.
 
     SCRATCH FOLDERS: every folder directly under -ScratchRoot, and the folders directly under -DriveRoot whose name
@@ -41,6 +44,8 @@
       - processes of other users or elevated processes cannot be inspected; a process that only holds an open file
         (current folder and command line elsewhere) is not seen, so its delete fails and is reported;
       - files hidden with `git update-index --assume-unchanged / --skip-worktree` are not seen;
+      - session homes come from files of the Claude desktop app whose format is not documented. A session started in a
+        terminal has no such record: only the process, idle and merge rules protect its folder;
       - -WhatIf does not fetch origin/master, so a real run can remove a few more worktrees than the preview listed.
 
 .PARAMETER RepoRoot
@@ -53,7 +58,14 @@
     Folder whose scratch-NAMED subfolders are scratch. Default C:\. Pass '' to skip.
 
 .PARAMETER MinIdleDays
-    Minimum idle days for a worktree. Default 14.
+    Minimum idle days for a temporary worktree (every worktree that is not a project worktree). Default 3.
+
+.PARAMETER ProjectMinIdleDays
+    Minimum idle days for a project worktree (folder spaarke-wt-* or branch work/*). Default 14.
+
+.PARAMETER SessionRoot
+    Folder holding the Claude desktop app's session records (local_*.json, at any depth). Default: the app's own data
+    folders. Pass '' to skip the session-home check, on a machine without the desktop app.
 
 .PARAMETER ScratchMinIdleDays
     Minimum idle days for a scratch folder. Default 7.
@@ -68,7 +80,9 @@ param(
     [string]$RepoRoot = $PSScriptRoot,
     [AllowEmptyString()][string]$ScratchRoot = 'C:\tmp',
     [AllowEmptyString()][string]$DriveRoot = 'C:\',
-    [ValidateRange(0, 3650)][int]$MinIdleDays = 14,
+    [ValidateRange(0, 3650)][int]$MinIdleDays = 3,
+    [ValidateRange(0, 3650)][int]$ProjectMinIdleDays = 14,
+    [AllowEmptyString()][string]$SessionRoot = 'auto',
     [ValidateRange(0, 3650)][int]$ScratchMinIdleDays = 7
 )
 
@@ -261,6 +275,33 @@ function Get-LocalIgnored([string]$worktree, [string]$main) {
     }
 }
 
+# --- home folders of Claude desktop sessions -------------------------------------------------------------------------
+function Get-SessionHome([string]$root) {
+    # Folders of every session that is not archived. Throws when the records cannot be found or read: a home folder we
+    # cannot see is one we could delete.
+    $roots = if ($root -ne 'auto') { @($root) } else {
+        @(Get-Item -Path "$env:LOCALAPPDATA\Claude-Data\*\claude-code-sessions", "$env:APPDATA\Claude\claude-code-sessions" -ErrorAction SilentlyContinue |
+            ForEach-Object { $_.FullName })
+    }
+    $records = @($roots | Where-Object { Test-Path -LiteralPath $_ } |
+        ForEach-Object { [IO.Directory]::EnumerateFiles($_, 'local_*.json', [IO.SearchOption]::AllDirectories) })
+    if (-not $records) { throw 'no session records found' }
+    $homes = 0
+    foreach ($file in $records) {
+        $session = $null
+        foreach ($attempt in 1..3) {                                                # the app may be rewriting the file
+            try { $session = [IO.File]::ReadAllText($file) | ConvertFrom-Json -AsHashtable; break }
+            catch { if ($attempt -eq 3) { throw "cannot read $(Split-Path -Leaf $file)" }; Start-Sleep -Milliseconds 200 }
+        }
+        if ($session -isnot [Collections.IDictionary]) { throw "unexpected content in $(Split-Path -Leaf $file)" }
+        $folders = @($session['cwd'], $session['originCwd'], $session['worktreePath'] | Where-Object { $_ -is [string] -and $_ })
+        $homes += $folders.Count
+        if ($session['isArchived'] -is [bool] -and $session['isArchived']) { continue }
+        foreach ($folder in $folders) { ConvertTo-NormalPath $folder }
+    }
+    if (-not $homes) { throw 'no session record names a folder (has the format changed?)' }
+}
+
 # Each line is printed as it happens, so a run that is cut off has still said what it removed.
 $verb = if ($WhatIfPreference) { 'would remove' } else { 'removed' }
 $count = @{ Worktrees = 0; Scratch = 0; Kept = 0; Failed = 0 }
@@ -277,7 +318,8 @@ $porcelain = & git -C $RepoRoot worktree list --porcelain 2>$null
 if ($LASTEXITCODE -ne 0) { Write-Output "git worktree list failed in $RepoRoot - nothing touched."; exit 2 }
 $worktrees = [Collections.Generic.List[hashtable]]::new()
 foreach ($line in $porcelain) {
-    if ($line -like 'worktree *') { $worktrees.Add(@{ Path = ConvertTo-NormalPath $line.Substring(9); Head = $null; Locked = $false; Prunable = $false }) }
+    if ($line -like 'worktree *') { $worktrees.Add(@{ Path = ConvertTo-NormalPath $line.Substring(9); Head = $null; Locked = $false; Branch = ''; Prunable = $false }) }
+    elseif ($line -like 'branch *') { $worktrees[-1].Branch = $line.Substring(7) }
     elseif ($line -like 'HEAD *') { $worktrees[-1].Head = $line.Substring(5) }
     elseif ($line -eq 'locked' -or $line -like 'locked *') { $worktrees[-1].Locked = $true }
     elseif ($line -eq 'prunable' -or $line -like 'prunable *') { $worktrees[-1].Prunable = $true }
@@ -289,10 +331,28 @@ $pwsh = (Get-Process -Id $PID).Path
 
 if (-not $WhatIfPreference) { & git -C $main fetch -q origin master 2>$null | Out-Null }   # a stale ref only keeps more
 
+$sessionHomes = @()
+$sessionProblem = $null
+if ($SessionRoot) {
+    try { $sessionHomes = @(Get-SessionHome $SessionRoot | Select-Object -Unique) }
+    catch { $sessionProblem = "cannot tell which folders are home to a Claude session: $($_.Exception.Message)" }
+}
+
+# Every commit of any worktree that origin/master lacks, from one git call instead of one per worktree. $null when git
+# cannot answer (a HEAD whose commit is missing): each worktree is then asked separately.
+$notOnMaster = $null
+$heads = @($worktrees | ForEach-Object { $_.Head } | Where-Object { $_ -and $_ -notmatch '^0+$' } | Select-Object -Unique)
+$lines = @($heads + '^refs/remotes/origin/master' | & git -C $main rev-list --stdin 2>$null)
+if ($LASTEXITCODE -eq 0) { $notOnMaster = [Collections.Generic.HashSet[string]]::new([string[]]$lines) }
+
 function Test-Merged([string]$head) {
     # $null when HEAD is on origin/master or in a merged pull request; otherwise why it is not.
-    & git -C $main merge-base --is-ancestor $head refs/remotes/origin/master 2>$null
-    if ($LASTEXITCODE -eq 0) { return $null }
+    if ($null -ne $notOnMaster -and $head -in $heads) { $onMaster = -not $notOnMaster.Contains($head) }
+    else {
+        & git -C $main merge-base --is-ancestor $head refs/remotes/origin/master 2>$null
+        $onMaster = $LASTEXITCODE -eq 0
+    }
+    if ($onMaster) { return $null }
     if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { return 'not on origin/master (gh is not available to check pull requests)' }
     Push-Location -LiteralPath $main
     try { $json = & gh api "repos/{owner}/{repo}/commits/$head/pulls" 2>$null | Out-String; $code = $LASTEXITCODE }
@@ -302,6 +362,20 @@ function Test-Merged([string]$head) {
     return 'not on origin/master and in no merged pull request'
 }
 
+function Get-IdleDays([long]$unixTime) { ([DateTimeOffset]::UtcNow - [DateTimeOffset]::FromUnixTimeSeconds($unixTime)).TotalDays }
+
+function Get-ReflogTime([string]$worktree) {
+    # Unix time of the newest reflog ENTRY, read from the file's last line (no git process); 0 when there is none.
+    # Not the file time, which `git gc` rewrites.
+    $pointer = Join-Path $worktree '.git'
+    if (-not [IO.File]::Exists($pointer) -or [IO.File]::ReadAllText($pointer) -notmatch '^gitdir:\s*(.+?)\s*$') { return 0 }
+    $log = Join-Path ([IO.Path]::GetFullPath($Matches[1], $worktree)) 'logs/HEAD'
+    if (-not [IO.File]::Exists($log)) { return 0 }
+    $last = [IO.File]::ReadLines($log) | Select-Object -Last 1
+    if ("$last" -match '> (\d+) [+-]\d{4}(?:\t|$)') { return [long]$Matches[1] }
+    return 0
+}
+
 function Get-WorktreeKeepReason([hashtable]$wt) {
     if ($wt.Prunable -or -not (Test-Path -LiteralPath $wt.Path)) { return 'folder is missing (see git worktree prune)' }
     if ($wt.Locked) { return 'locked' }
@@ -309,14 +383,19 @@ function Get-WorktreeKeepReason([hashtable]$wt) {
     if ($worktrees | Where-Object { $_.Path -ine $wt.Path -and (Test-AtOrUnder $_.Path $wt.Path) }) { return 'another worktree is inside it' }
     if ((Get-Item -LiteralPath $wt.Path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { return 'the folder is a link' }
 
-    # reflog ENTRY time, not the logs/HEAD file time, which `git gc` rewrites
-    $ct = & git -C $wt.Path log -1 --format=%ct 2>$null
-    if ($LASTEXITCODE -ne 0 -or -not $ct) { return 'cannot read its last commit' }
-    $newest = [long]$ct
-    $gd = & git -C $wt.Path reflog -1 --date=unix --format=%gd 2>$null
-    if ($LASTEXITCODE -eq 0 -and "$gd" -match '\{(\d+)\}') { $newest = [Math]::Max($newest, [long]$Matches[1]) }
-    $idle = ([DateTimeOffset]::UtcNow - [DateTimeOffset]::FromUnixTimeSeconds($newest)).TotalDays
-    if ($idle -lt $MinIdleDays) { return "active {0:N0} day(s) ago (< {1})" -f [Math]::Floor($idle), $MinIdleDays }
+    if ($sessionProblem) { return $sessionProblem }
+    if ($sessionHomes | Where-Object { Test-AtOrUnder $_ $wt.Path }) { return 'home folder of a Claude session that is not archived' }
+
+    $project = (Split-Path -Leaf $wt.Path) -like 'spaarke-wt-*' -or $wt.Branch -like 'refs/heads/work/*'
+    $minimum = if ($project) { $ProjectMinIdleDays } else { $MinIdleDays }
+    $newest = Get-ReflogTime $wt.Path
+    $idle = Get-IdleDays $newest
+    if ($idle -ge $minimum) {                                # a recent reflog entry settles it without starting git
+        $ct = & git -C $wt.Path log -1 --format=%ct 2>$null
+        if ($LASTEXITCODE -ne 0 -or -not $ct) { return 'cannot read its last commit' }
+        $idle = Get-IdleDays ([Math]::Max($newest, [long]$ct))
+    }
+    if ($idle -lt $minimum) { return "active {0:N0} day(s) ago (< {1})" -f [Math]::Floor($idle), $minimum }
 
     $merged = Test-Merged $wt.Head
     if ($merged) { return $merged }
@@ -353,12 +432,13 @@ foreach ($wt in ($worktrees | Select-Object -Skip 1)) {
     try {
         $reason = Get-WorktreeKeepReason $wt
         if ($reason) { Write-Kept "worktree $($wt.Path) : $reason"; continue }
-        $size = (Get-Tree $wt.Path).Bytes
         $a = @('-NoProfile', '-NonInteractive', '-File', $safe, '-Path', $wt.Path)
         if ($WhatIfPreference) { $a += '-WhatIf' }
         elseif (-not $PSCmdlet.ShouldProcess($wt.Path, 'Remove finished worktree')) { Write-Kept "worktree $($wt.Path) : declined"; continue }
         $out = & $pwsh @a 2>&1 | Out-String
         if ($LASTEXITCODE -ne 0) { Write-Problem worktree $wt.Path ($out.Trim() -replace '\s+', ' '); continue }
+        # its scan has already added up the files: a second walk took minutes in a worktree with node_modules
+        $size = if ($out -match '(?m)^.* : (\d+) bytes scanned') { [long]$Matches[1] } else { [long]0 }
         "  $verb worktree: $($wt.Path) ($(Format-GB $size))"
         $count.Worktrees++
         $bytes.Worktrees += $size
@@ -414,5 +494,7 @@ Write-Output ("Worktrees: {0} {1} of {2}. Scratch folders: {3} {4} of {5}. Kept 
     $verb, $count.Worktrees, ($worktrees.Count - 1), $verb, $count.Scratch, $candidates.Count, $count.Kept, $count.Failed)
 Write-Output ("Disk: {0} {1} (worktrees {2}, scratch {3})." -f
     $freed, (Format-GB ($bytes.Worktrees + $bytes.Scratch)), (Format-GB $bytes.Worktrees), (Format-GB $bytes.Scratch))
-if ($count.Failed) { exit 1 }
+if ($sessionProblem) { Write-Output "WORKTREES SKIPPED: $sessionProblem" }
+elseif ($SessionRoot) { Write-Output "Claude session home folders protected: $($sessionHomes.Count)." }
+if ($count.Failed -or $sessionProblem) { exit 1 }
 exit 0

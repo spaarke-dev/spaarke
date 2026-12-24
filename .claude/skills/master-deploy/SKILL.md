@@ -82,7 +82,7 @@ State to record at the start of the run (use TodoWrite):
 - Branch we're on (must be on master or have master fully merged in)
 - Open PRs (sanity check — are we forgetting anyone?)
 
-**Deploy from a clean, detached worktree of `origin/master`** — never from a project branch or the main checkout: `git worktree add --detach C:/wtdeploy origin/master` (or, if it exists, `git -C C:/wtdeploy fetch origin && git -C C:/wtdeploy checkout --detach origin/master` — that worktree is only ever detached). Record its SHA.
+**Deploy from a clean, detached worktree of `origin/master`** — never from a project branch or the main checkout: `git worktree add --detach C:/wtdeploy origin/master` (or, if it exists, `git -C C:/wtdeploy fetch origin && git -C C:/wtdeploy checkout --detach origin/master` — that worktree is only ever detached). Record its SHA. `C:/wtdeploy` is reused, so it stays; remove any other worktree you add for the deploy when it is done (`docs/procedures/parallel-claude-sessions.md` "Remove your temporary worktrees").
 
 **Hard stops:**
 - Any tracked-file modification in the deploy worktree before building → stop and find out why. **Never `git stash`** (the stash stack is shared by every worktree). `npm install` rewriting `package-lock.json` *during* the build is expected: restore those files with `git restore -- <paths>` after the deploy.
