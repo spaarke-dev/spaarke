@@ -135,6 +135,8 @@ The rule is confirmed; seven small fixes come before the merge. Rulings: an acco
 
 **The access-conferring list (uac-r2, same day):** its data moves to `RecordColumnSets`; the BFF member is built from it, unchanged. The check in `PlanFill` covers the canonical list only: columns an environment adds in its `Membership` options are the caller's duty. Before a load ever maps a matter, project or work assignment, the B2 design must answer for those.
 
+**With its AGREE at 9adeaaf5cc (condition 1 is done there):** a linked record whose name really is blank refuses the row where a rule writes the name as text; PR 3's report groups such rows by source column. A missing `MaxLength` does not refuse (Dataverse refuses a text that is too long); PR 3 names it in `MappingPlan`'s contract as the one part that may be missing.
+
 ## 0e. Conditions for PR 3 (field-mapping-r1, 2026-12-24, with its AGREE on PR #4630 at 8eeadec4b8)
 
 Both before any load runs. `FieldMappingFromFilingParentJudgment.Apply` drops two things `PlanFill` returns:
