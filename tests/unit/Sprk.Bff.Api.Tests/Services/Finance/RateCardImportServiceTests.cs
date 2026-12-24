@@ -1068,6 +1068,74 @@ public sealed class RateCardImportServiceTests
         h.Rows["sprk_timekeeper"].Should().HaveCount(2);
     }
 
+    [Theory(DisplayName = "#4533 must-fire: a card or timekeeper whose create got no answer may be saved, so the answer does not say nothing was saved")]
+    [InlineData("sprk_ratecard", true)]
+    [InlineData("sprk_ratecard", false)]
+    [InlineData("sprk_timekeeper", true)]
+    public async Task Import_WhenACreateGetsNoAnswer_SaysTheOutcomeIsUnknown(string table, bool saved)
+    {
+        var h = new Harness();
+        h.FailCreateWhen = e =>
+        {
+            if (e.LogicalName != table) return false;
+            if (saved) h.Seed(new Entity(table, Guid.NewGuid()));
+            return true;
+        };
+        h.CreateFailure = new InvalidOperationException("wrapped", new TimeoutException("simulated: no answer"));
+
+        var outcome = await h.Service().ImportAsync(Request(), ValidWorkbook(), default);
+
+        outcome.StatusCode.Should().Be(500);
+        outcome.ErrorCode.Should().Be(RateCardImportService.CodeImportUnknown);
+        outcome.Detail.Should().NotContain("nothing was saved");
+        h.Deleted.Select(d => d.Id).Should().BeEquivalentTo(h.Created.Select(e => e.Id), "what it knows of is still removed");
+        h.Files.Dataverse.Writes.Should().Be(0);
+    }
+
+    [Theory(DisplayName = "#4533 must-not-fire: a create Dataverse refused saved nothing, and the answer says so")]
+    [InlineData("sprk_ratecard")]
+    [InlineData("sprk_timekeeper")]
+    public async Task Import_WhenACreateIsRefused_SaysNothingWasSaved(string table)
+    {
+        var h = new Harness { FailCreateWhen = e => e.LogicalName == table };
+        h.CreateFailure = new InvalidOperationException("wrapped",
+            new System.ServiceModel.FaultException<OrganizationServiceFault>(new OrganizationServiceFault(), "simulated refusal"));
+
+        var outcome = await h.Service().ImportAsync(Request(), ValidWorkbook(), default);
+
+        outcome.ErrorCode.Should().Be(RateCardImportService.CodeImportFailed);
+        outcome.Detail.Should().Contain("nothing was saved");
+        h.Rows.GetValueOrDefault("sprk_timekeeper").Should().BeNullOrEmpty();
+    }
+
+    [Fact(DisplayName = "#4533 must-fire (ontology-r1 F1): a timekeeper the clean-up could not delete is still there, so the answer does not say nothing was saved")]
+    public async Task Import_WhenATimekeeperCannotBeRemoved_SaysTheOutcomeIsUnknown_AndStillRemovesTheRest()
+    {
+        var h = new Harness { FailCreateWhen = e => e.LogicalName == "sprk_ratecardrate" };
+        var attempts = 0;
+        Guid kept = default;
+        h.Entities.Setup(e => e.DeleteAsync("sprk_timekeeper", It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .Returns((string _, Guid id, CancellationToken _) =>
+            {
+                if (++attempts == 1)
+                {
+                    kept = id;
+                    throw new InvalidOperationException("simulated: the delete failed");
+                }
+
+                h.Rows["sprk_timekeeper"].RemoveAll(r => r.Id == id);
+                return Task.CompletedTask;
+            });
+
+        var outcome = await h.Service().ImportAsync(Request(), ValidWorkbook(), default);
+
+        outcome.ErrorCode.Should().Be(RateCardImportService.CodeImportUnknown);
+        outcome.Detail.Should().NotContain("nothing was saved");
+        attempts.Should().Be(2, "one failed delete does not stop the others");
+        h.Rows["sprk_timekeeper"].Should().ContainSingle().Which.Id.Should().Be(kept);
+        h.Rows["sprk_ratecard"].Should().BeEmpty();
+    }
+
     [Fact]
     public async Task Import_WhenTheRequestIsCancelledPartWay_RemovesWhatItCreated_AndStillCancels()
     {
@@ -1076,7 +1144,7 @@ public sealed class RateCardImportServiceTests
         h.FailCreateWhen = e =>
         {
             if (e.LogicalName != "sprk_ratecard") return false;
-            cts.Cancel(); // the client went away (a cancellation that is not the caller's goes to ratecard.import_failed)
+            cts.Cancel(); // the client went away (a cancellation that is not the caller's is answered, not rethrown)
             return true;
         };
         h.CreateFailure = new OperationCanceledException();
