@@ -196,6 +196,12 @@ public sealed class EngineRowSealGuardTests
             Rules + "Evaluation.EvaluateActionJobHandler.ActionRightInRunAsync", Rules + "Closures.ClosureRight.SourceDeletedProblemAsync",
             Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.SourceDeletedProblemAsync",
         ],
+        // Each of them first asks whether the question is one for the row, so no other Action is asked about.
+        [Rules + "Execution.SourceDeletedAction.IsAbout"] =
+        [
+            Rules + "Evaluation.EvaluateActionJobHandler.ActionRightInRunAsync", Rules + "Closures.ClosureRight.SourceDeletedProblemAsync",
+            Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.SourceDeletedProblemAsync",
+        ],
         [Rules + "Execution.SourceDeletedAction.RightId"] =
         [
             Rules + "Evaluation.EvaluateActionJobHandler.ActionRightInRunAsync", Rules + "Execution.Outcomes.Events.CompletionRegarding.ResolveAsync",

@@ -1,4 +1,5 @@
 using FluentAssertions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Execution;
@@ -103,7 +104,9 @@ public sealed partial class IpRenewalCompletionIntakeTests
         (await RaiseAsync(Raise())).Should().Be(new IpRenewalCompletionResult(IpRenewalCompletionState.Unavailable, IpRenewalCompletionCodes.Unavailable));
 
         NothingWritten(task);
-        _log.ValuesOf("ActionEventId").Should().Contain(MissWorld.SourceAction);
+        var line = _log.Entries.Should().ContainSingle(e => e.Values.Any(v => v.Key == "ExceptionType")).Subject;
+        line.Level.Should().Be(LogLevel.Warning);
+        line.Values.Should().Contain(v => v.Key == "ActionEventId" && Equals(v.Value, MissWorld.SourceAction));
         _log.Text.Should().NotContain("prvRead").And.NotContain(SourceDeletedTestData.Source.ToString("D"));
 
         SourceDeletedTestData.Answers(_world.Dataverse, SourceDeletedTestData.NotFound);
