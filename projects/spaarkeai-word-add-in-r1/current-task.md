@@ -7,11 +7,11 @@
 | Field | Value |
 |-------|-------|
 | **Task** | 168 (no file names in Office save logs) and 169 (DESIGN ONLY: finish part of a Change in the background). Owner 2026-12-24: "1. Yes design it 2. Yes remove them" |
-| **Step** | 168: code, regression test and guard written, first build with them running. 169: facts gathered, not written |
-| **Status** | in progress; nothing committed for 168 |
-| **Next Action** | 168 in `C:\wt168` (branch `task/wai-168-office-log-file-names`, from master 3d6231a1c1): build `tests/unit/Sprk.Bff.Api.Tests`, run the new tests (check they fail without the fix), then ArchTests, the BFF suites, publish size vs fresh master, code-review + adr-check, PR; merge under the merge rule. Then write `notes/169-change-background-finish-design.md`, check it against the code, send to uac-r2, take to the owner. No build of 169 without the owner's go AND uac-r2's agreement |
+| **Step** | 168: committed as dfc913ba79 on `task/wai-168-office-log-file-names`; new tests pass, and fail on the old code. Full suites and one review running. 169: design written, sent to uac-r2 |
+| **Status** | in progress |
+| **Next Action** | 168: read the results (logs in scratchpad `r168/`), fix review findings, run the size check (`size168.ps1`), open the PR, merge under the merge rule. 169: wait for uac-r2's answer and the owner's choice |
 
-### Files modified (168, uncommitted, all in `C:\wt168`)
+### Files modified (168, committed, all in `C:\wt168`)
 - `src/server/api/Sprk.Bff.Api/`: `Services/Office/{OfficeStorageUploader,OfficeEmailEnricher,OfficeDocumentPersistence,OfficeService}.cs`, `Api/Office/OfficeEndpoints.cs`, `Workers/Office/UploadFinalizationWorker.cs`, `Services/Documents/ContentDedupDetector.cs`, `Services/Email/AttachmentFilterService.cs`: ids + extension instead of names.
 - Tests: new `tests/integration/regression/OfficeSaveLogsCarryNoFileNameTests.cs`, new `tests/Spaarke.ArchTests/OfficeLogFileNameGuardTests.cs`; `UploadFinalizationSameNameAttachmentsTests.World` gained a logger constructor.
 
@@ -31,7 +31,7 @@ Local tests on this PC: check that no other session runs `Spaarke.ArchTests` bef
 - Expected Change (estimates): build 97 about 244 calls; build 98 about 195-205 calls, 18-20 s, from 264 calls / 28.2 s.
 
 ## Open owner questions (none answered yet)
-1. #4593 (add-in uploads only by hand): the owner's yes to merge is still open
+1. 169: check the Dataverse region and moving the server first, or build option A? (recommended: region first)
 2. Look into moving the dev BFF closer to Dataverse? (78 ms floor per call; Dataverse region inferred, not confirmed)
 3. Save attachments that were not stored with a saved email on their own? (recommended yes)
 4. Write up the multi-record design (one document, one main record, link table to others) and the naming design (rules-based per customer, AI only suggests, own project)?

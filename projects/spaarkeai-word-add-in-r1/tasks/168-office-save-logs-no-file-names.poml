@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="168" project="spaarkeai-word-add-in-r1">
+  <metadata>
+    <title>No file names in the logs of an Office save</title>
+    <phase>Phase 7: email filing alignment (owner UAT follow-ups, 2026-12-24)</phase>
+    <status>in-progress</status>
+    <rigor>FULL</rigor>
+    <model-tier>opus</model-tier>
+    <effort>high</effort>
+    <parallel-safe>true</parallel-safe>
+    <tags>bff-api, worker, testing</tags>
+  </metadata>
+  <goal>An Office add-in save, its background worker, the duplicate check and the attachment filter log ids, sizes and the known extension, never a file or attachment name.</goal>
+  <acceptance-criteria>
+    <criterion>No log line of a save, a refused name collision, a failed upload or an attachment child carries the name, including in values and exception text.</criterion>
+    <criterion>Negative: what the user is shown and what is stored does not change; the name-collision message still names the file.</criterion>
+    <criterion>An ArchTest refuses file-name placeholders in the Office save code, with must-fire and must-not-fire controls.</criterion>
+  </acceptance-criteria>
+  <notes>Owner 2026-12-24: "Yes remove them". Out of scope and reported to the owner: the shared indexing and text-extraction steps still log names.</notes>
+</task>

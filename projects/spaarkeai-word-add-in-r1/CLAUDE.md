@@ -112,9 +112,8 @@ For tasks modifying 4+ files: group by module, parallelize where files are indep
 - **There is no `build:prod` script** in `src/client/office-addins` — `npm run build` *is* the production build (the module `CLAUDE.md` says so too; corrected 2026-10-06).
 - **There is no concise `ADR-038`** in `.claude/adr/` — point at [`docs/adr/ADR-038-testing-strategy.md`](../../docs/adr/ADR-038-testing-strategy.md).
 - **`ADR-049`** (Compose Shadow Document) governs the other `.docx` write path and was missing from the spec's ADR table. Read it before touching any `.docx` save path.
-- **`deploy-office-addins.yml` runs on every push to `master`** (and on `workflow_dispatch`); a branch build needs `workflow_dispatch` (corrected 2026-10-06).
+- **Office add-in deploy**: The dev add-in site is published only by hand (PR #4593, merged 2026-12-24): a push to master only builds. The release coordinator starts the upload with `gh workflow run deploy-office-addins.yml -f commit_sha=<full SHA on master>`; a merge is NOT live until then, and branch builds cannot be uploaded.
 - **`npm install` needs `--legacy-peer-deps --no-audit --no-fund`** — a bare install fails with ERESOLVE (`@testing-library/react@14` peer-requires React 18; the project is on React 19).
-- **The add-in site deploys from CI on every master merge** — confirm with `gh run list --workflow=deploy-office-addins.yml`. An agent-triggered `workflow_dispatch` only with the owner's go (corrected 2026-10-06; the old "never run it as an agent" line predated the owner authorizing it case by case).
 
 ---
 
@@ -398,7 +397,7 @@ CLAUDE.md §11 applies: every entry must name a concrete behavior or contract th
 - **`scripts/check-task-status-drift.ps1` and this TASK-INDEX** (2026-09-30 / 2026-10-06): status sits in cell 3. Fix `233ff9341` (customer-provisioning) is on master and the script now parses all 105 rows here with no drift (verified 2026-10-06) — trust it.
 
 ### Deploy
-- **The add-in site follows master** (2026-10-05/06): every PR merge runs `deploy-office-addins.yml` on master. A branch build still needs `workflow_dispatch`.
+- **The add-in site no longer follows master** (2026-12-24): see "Office add-in deploy" under Gotchas.
 - **BFF deploys only from master, from a fresh `origin/master` worktree** (2026-09-30 / 2026-10-02): `spaarke-bff-dev` is shared and other projects' branch deploys overwrite it.
   - **Dev BFF deploys run through UAC-r2** (since 2026-11): the owner gives the go per SHA in UAC-r2's session (Claude Desktop session `uac-r2` since 2026-11-08). This project sends content OKs and after-notice checks there: verify the SHA's ancestry, list any Office / Finance / document-save server change in the range, and record it in `current-task.md`. Procedure: `docs/procedures/dev-bff-deploy-coordination.md`. Merge origin/master into the work branch before any shared dev deploy.
   - **A deploy notice is not proof of a deploy** (2026-12-04): uac-r2 sent a "BEFORE ace5b6e053" over its own Remote Control route (`bridge:session_…`, the same session as its local `uds:` pipe) without an owner go, then withdrew it; dev was unchanged. Both routes are uac-r2. Record a BEFORE as "announced", and treat a deploy as happened only on a LIVE notice plus our own signed-in probe. If a notice conflicts with what we know, confirm it with uac-r2 before recording it.

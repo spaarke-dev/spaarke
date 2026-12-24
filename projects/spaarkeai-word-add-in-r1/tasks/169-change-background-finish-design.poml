@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="169" project="spaarkeai-word-add-in-r1">
+  <metadata>
+    <title>Design: finish part of a Change in the background</title>
+    <phase>Phase 7: email filing alignment (owner UAT follow-ups, 2026-12-24)</phase>
+    <status>in-progress</status>
+    <rigor>MINIMAL</rigor>
+    <model-tier>opus</model-tier>
+    <effort>high</effort>
+    <parallel-safe>true</parallel-safe>
+    <tags>documentation</tags>
+  </metadata>
+  <goal>A design the owner and uac-r2 can decide on. No code.</goal>
+  <acceptance-criteria>
+    <criterion>notes/169-change-background-finish-design.md says which steps may move, why the others may not, what happens on failure, and the expected gain.</criterion>
+    <criterion>uac-r2 has answered its four questions, and the owner has chosen.</criterion>
+    <criterion>Negative: no build starts from this task.</criterion>
+  </acceptance-criteria>
+  <notes>Owner 2026-12-24: "Yes design it". Finding: the background alone saves about 4 s; distance to Dataverse is the larger cause.</notes>
+</task>
