@@ -8,7 +8,7 @@
 | Field | Value |
 |---|---|
 | **Active** | Nothing is deploying. Build 100 `437893234b` is live on the dev BFF, watch PASSED 05:58:30Z. Console and `sprk_procedurespage` from the same source are live since 06:05Z |
-| **Next action** | Wait for: word-add-in's answer on uploading the add-ins from `95ed14b0dc` (asked ~13:35Z), mcp-r3 (one matter and one project created, linked, filed) and intake (the owner's NDA test). **No dev BFF restart before intake reports that test, except a rollback.** When it passes: the engine image swap (approved, steps below), then the next BFF build |
+| **Next action** | Merge PR #4601 when its checks are green, then push the later notes. Wait for: the owner's look at the add-ins' Email tab, mcp-r3 (one matter and one project created, linked, filed) and intake (the owner's NDA test). **No dev BFF restart before intake reports that test, except a rollback.** When it passes: the engine image swap (approved, steps below), then the next BFF build |
 | **Console** | Only the coordinator publishes it, once the server it needs is live: `gh workflow run deploy-spaarke-ai.yml -f environment=dev`. A merge only builds (checked on #4581's merge run 51592604394: both deploy jobs skipped, live Console unchanged) |
 | **Ribbons (#4570)** | NOT live in the app (feed still old at 13:08Z). The owner answered "later" (2026-12-24) on Regenerate ribbon metadata: do not ask again unprompted. When they say it is done: `scripts/Test-RibbonAppFeed.ps1 -Entity sprk_procedureversion -Rules @{ 'sprk.sprk_procedureversion.FormExisting.DisplayRule'=$true; 'sprk.sprk_procedure.FormExisting.DisplayRule'=$true }`, then ebilling checks in a browser without saved data |
 | **Cleanup** | None. Only build 99's rollback copy is left in `deploy/rollback` |
@@ -50,7 +50,7 @@ The branch's notes and the deploy-procedure fixes are in the open PR "deploy che
 
 **Publishing on merge is removed: #4581 merged `9841eea94c` (13:14Z), #4593 merged `95ed14b0dc` (13:17Z), 2026-12-24.**
 - Console: publish as in the table above.
-- Office add-ins: `gh workflow run deploy-office-addins.yml -f commit_sha=<full SHA on master>`, always from master, without `--ref`. **Its inputs are more than the workflow's `paths:`**: they include `Spaarke.UI.Components` (EmailComposer and others). Compare the build artifact `spaarke-addin-static-site` with the live site file by file; the build date and file hashes always differ. The first upload is also the first use of this path. After it: tell the other projects.
+- Office add-ins: `gh workflow run deploy-office-addins.yml -f commit_sha=<full SHA on master>`, always from master, without `--ref`. **Its inputs are more than the workflow's `paths:`**: they include `Spaarke.UI.Components` (EmailComposer and others). Compare the build artifact `spaarke-addin-static-site` with the live site file by file; the build date and file hashes always differ. First used 2026-12-24, works. word-add-in adds the missing path in its own PR.
 - Checked, left as they are: `deploy-infrastructure.yml` only validates; the engine image, sidecar and ARM template workflows publish artifacts only.
 - #4587 merged `53d8b14e25`: CI files only, nothing to deploy. A new CI job needs the runner expression or an entry in `WorkflowRunnerPolicyGuardTests`; #4589 was told.
 
@@ -65,7 +65,7 @@ Keep one row per surface; add the order it needs (usually BFF first; when a serv
 | Surface | On dev | Waiting on master |
 |---|---|---|
 | Console | `3442e94243` | Nothing |
-| Office add-ins | `6cca022eba` (last upload) | `js/821` (EmailView): messaging-r4's composer fixes `dcfb6872ae`, `deca377cb1`. Asked word-add-in |
+| Office add-ins | `95ed14b0dc` (2026-12-24 13:45Z) | Nothing |
 | BFF | `437893234b` | #4592 `1e5e79a593` (rules-engine): order does not matter; the field lock is live on dev (read 13:20Z), run by uac-r2 on the owner's go. rules-engine OK, no rules switch changes. No BFF restart before the owner's NDA test |
 | `sprk_agentprofile`, `sprk_rulereviewpage` | Before #4598 | #4598 `e9ee1c1f5c`: a refactor with no behaviour change. Goes out with the next deploy of either page |
 

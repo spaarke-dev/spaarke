@@ -2,6 +2,15 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-24 — Office add-ins at master `95ed14b0dc`: LIVE
+
+- **Contents since `6cca022eba`:** messaging-r4's composer fixes `dcfb6872ae` and `deca377cb1` (Email tab: a file without a browser type is judged by its extension; removing a file during upload no longer blocks Send). No change in `src/client/office-addins` code.
+- **Checks before:** master CI green (86,207 passed, 0 failed, unit tests "pass"); word-add-in agrees on the content; nothing in it needs a newer BFF than build 100.
+- **Upload:** first use of the manual path from #4593: run 51597106896, 13:42:25Z to 13:45:20Z, success.
+- **Read-back 13:46Z:** all 65 public files identical to the run's own build; both task panes and their scripts answer 200.
+- **Not checked:** nobody has opened the add-ins in Outlook or Word yet. A pane left open from before needs to be reopened: the old script files are gone (404), as after every upload.
+- **Rollback target:** the same workflow with `6cca022eba` (full SHA). A copy of the old live files is in `C:\code_files\spaarke-restore-points\dev\office-addins\20261222T195009Z-6cca022eba` (66 files; the site settings file cannot be downloaded).
+
 ## 2026-12-24 — Dev BFF build 100: `437893234b` (master)
 
 - **Contents since 99:** #4555, #4566, #4584. No setting, schema or infrastructure step.
