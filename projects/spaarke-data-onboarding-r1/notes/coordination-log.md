@@ -776,3 +776,9 @@ ip-module-r1 agreed, with no conflict and no system-principal path. It records t
 ## 2026-12-23: uac-r2 AGREES on the 4e design; 4e-1 can start
 
 - Conditions: `015-slice-4e-design.md` §13. Binding on other tasks: 034 and 035 (rows per owner team and refusals by reason before the approval; no created-by-person from the map), 062 (the release check on raised rows), 037 and the writer (a loaded row that a person deleted is never created again).
+
+## 2026-12-23: take turns running ArchTests on this PC (system monitor)
+
+- Still run every test, in full and as often. Only the timing changes, because overlapping ArchTests runs nearly filled the memory.
+- Before a local ArchTests run, count the others: `@(Get-CimInstance Win32_Process -Filter "Name='testhost.exe'" | Where-Object CommandLine -match 'Spaarke\.ArchTests').Count`. Start at 0. After about 30 minutes of waiting, go ahead once 12 GB of memory is free.
+- One ArchTests process at a time from this project too, so no more parallel halves. Never stop another session's run. Put this in every brief for an agent that runs tests.
