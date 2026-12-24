@@ -127,6 +127,18 @@ public sealed partial class RecordRepairModeTests
     }
 
     [Fact]
+    public async Task ARepairThatFillsNoMappedColumn_LeavesTheRecordOutOfItsWrite()
+    {
+        var id = RightUnderItsFamily(
+            right => $"1;{Entry(right, "sprk_title", "The family's")}", new() { ["sprk_title"] = "The family's", ["sprk_goodsnotes"] = "Bolts" });
+        _world.Directory.Row("sprk_ipright", id)["ownerid"] = new EntityReference("systemuser", Guid.NewGuid());
+
+        await _world.RepairAsync("sprk_ipright", id);
+
+        OnlyWrite().Should().ContainKey("ownerid").And.NotContainKey(IpFamilyValues.Column);
+    }
+
+    [Fact]
     public async Task ARightThatChangedAfterItWasRead_GetsNeitherTheValueNorItsEntry()
     {
         var id = RightUnderItsFamily();
