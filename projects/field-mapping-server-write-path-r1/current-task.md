@@ -9,9 +9,9 @@
 |---|---|
 | **Worktree / branch** | `C:\code_files\spaarke-wt-field-mapping-server-write-path-r1`, `work/field-mapping-server-write-path-r1` (docs branch; reaches master with the next project-branch merge) |
 | **Status** | Every task ✅ (090 closed 2026-12-08). Owner 2026-12-23: "continue with next work items" (the project's open issues). |
-| **Merged 2026-12-23/24** | #4565 (#2936) 668569bc6b; #4568 (#2539) 1e60f7f28e; #4574 (panel PCF 1.18.19) 31c3b40c7d; #4572 (#2137) d10f535eb7. All sent to the Release coordinator. #4568 and #4572 are in the dev BFF deploy of 35ec5014ab (OK given, no re-seed). |
-| **#4575 (#2612)** | Merged 9ec0d094eb, #2612 closed: `scripts/Test-SignalWriterRoles.ps1`. uac-r2 will ask for one more read-only run on dev. |
-| **#4578** | Merged 062ad7bfae (2026-12-24): the record family read uses the shared Read check. For the dev BFF build after 35ec5014ab. No open PR of ours. |
+| **Merged 2026-12-23/24** | #4565 (#2936) 668569bc6b; #4568 (#2539) 1e60f7f28e; #4574 (panel PCF 1.18.19) 31c3b40c7d; #4572 (#2137) d10f535eb7. All sent to the Release coordinator. #4568 and #4572 are live on dev in build 98 (35ec5014ab), watch passed. |
+| **#4575 (#2612)** | Merged 9ec0d094eb, #2612 closed: `scripts/Test-SignalWriterRoles.ps1`. No further run on dev is planned. |
+| **#4578** | Merged 062ad7bfae (2026-12-24): the record family read uses the shared Read check. Live on dev since build 99 (d5723217e0), watch passed; build 100 (437893234b) is live too. No open PR of ours. |
 | **Browser check on dev** | Console, conversation page and record panel (1.18.19) have #4565. Needs the owner's sign-in in the browser pane: scroll past 50 threads in All and in Messages (read only). Renaming a thread from a later page is a live write: only on the owner's go. Send the Release coordinator the result. |
 | **Dev deploys** | Owner rule 2026-12-23: the Release coordinator session decides dev deploys (`docs/procedures/release-coordination.md`); no other session deploys. |
 | **Review for mcp-r3** | PR #4566: AGREE sent at c4f21ed40c for the wizard and child-records parts (condition: BFF live before the new wizard bundles). |
