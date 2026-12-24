@@ -44,7 +44,8 @@ Panel rollback: see the deploy log.
 |---|---|
 | mcp-r3, ebilling, rre-414 (their own merges); provisioning (standing) | OK |
 | contracts-r2 | OK once CI is complete with a real unit-test pass; no deploy during the owner's NDA test; expects 39 MCP tools afterwards (31 + 8, its own count) |
-| uac-r2 (access review), rules-engine, intake, word-add-in, messaging, ontology, ai-consolidation, field-mapping, data-onboarding | waiting |
+| rules-engine (whole project), data-onboarding | OK once CI is green; rules switches unchanged |
+| uac-r2 (access review), intake, word-add-in, messaging, ontology, ai-consolidation, field-mapping | waiting |
 
 **Then the page with #4583** `033884f14d`: only after ebilling has checked build 99 with the first page.
 
@@ -73,7 +74,7 @@ Procedure: `docs/procedures/dev-bff-deploy-coordination.md`. Plus: read "Failed:
 - **Merged, for the build after 99:** #4555 `ccb136968f` (rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`; no setting; the rules job stays off, `deployRulesJob = false`, and its first deployment needs the owner's go). Its first secret scan is master CI run 51502393855: send any finding to rre-414.
 - **Also for that build:** #4584 `437893234b` (ebilling, #4533; server only, one file, no other step, page order does not matter).
 - **Also for that build:** #4566 `3442e94243` (mcp-r3): BFF before any rebuilt Create Matter or Create Project bundle; the deploy script now builds 7 widgets; no setting found. No restart while the owner's NDA test or messaging's #4501 check runs. **Publish the Console again after it.** Any merge touching the Console or shared client code before then republishes it: read back and restore.
-- **mcp-r3** (`local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`): tell it when the build with #4566 is live. Dev Redis (`spaarke-bff-redis-dev`, Balanced_B0, AllKeysLRU, about 1% used) is small for its 42 MB, 4-hour drafts: small files first.
+- **mcp-r3** (`local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`): tell it when the build with #4566 is live. Dev Redis (`spaarke-bff-redis-dev`, Balanced_B0, AllKeysLRU, about 1% used) is small for its 42 MB, 4-hour drafts: small files first. Its MCP route now takes 48 MiB requests (owner decision 2026-12-12; sign-in and rate limit run before the body is read); one such call can use about 250 to 420 MiB of BFF memory (#4242), so it tells me before a large test and I watch memory.
 
 ## Small items
 
