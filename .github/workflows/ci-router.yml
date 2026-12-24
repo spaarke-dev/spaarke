@@ -130,7 +130,7 @@ jobs:
   # cheap sleeping job. Push to master and merge_group start at once.
   classify:
     name: Classify Diff
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci-light' || 'ubuntu-latest' }}
     timeout-minutes: 12
     env:
       # Default 90 s since 2026-12-23 (300 s before; ci-self-hosting-r1 task 011). The repository variable
@@ -365,7 +365,7 @@ jobs:
     name: Provisioning prerequisites
     needs: classify
     if: needs.classify.outputs.provisioning_prereqs == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci-light' || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - name: Checkout
@@ -399,7 +399,7 @@ jobs:
   # ==========================================================================
   secret-scan:
     name: Secret scan (gitleaks)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci-light' || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -531,7 +531,7 @@ jobs:
     name: Router
     if: always()
     needs: [classify, tier1, prereqs, secret-scan, tier2]
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci-light' || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       # ----------------------------------------------------------------------
