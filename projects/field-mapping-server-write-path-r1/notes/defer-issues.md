@@ -33,7 +33,7 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **Class** | F1 (existence oracle) + F2 (duplicate mechanism) |
 | **Owner task** | **Timing (F1): fixed by PR #2331** (owner-approved 2026-10-27): quick-create source + Assigned To, push and to-do source use the equalised gate call; `CheckCallerReadAsync` lost its non-equalised mode. **Duplicate copies (F2): closed by PRs #4572 and #4578**; push consolidated in 040. Other non-equalised sites found in review: #2334 |
 | **Failure** | `GetCallerRightsAsync` (not timing-equalised) makes a missing id ~1.6 s slower than a denied one, with identical text |
-| **Status** | Done here 2026-12-24: PR #4572 merged d10f535eb7, #2137 closed. `TodoSourceAccessFilter` keeps its own table list and calls `MappingSourceReadProbe.CheckCallerReadOnSetAsync`. The record family read, which had the same inline copy, follows in PR #4578. Live with the next dev BFF build. |
+| **Status** | Done here 2026-12-24: PR #4572 merged d10f535eb7, #2137 closed. `TodoSourceAccessFilter` keeps its own table list and calls `MappingSourceReadProbe.CheckCallerReadOnSetAsync`. The record family read, which had the same inline copy, followed in PR #4578 (merged 062ad7bfae). Live with the dev BFF builds that carry them. |
 
 ## DI-003 — Seeder creates Copy rules with no `sprk_syncmode`; `/push` skips them in new environments
 
