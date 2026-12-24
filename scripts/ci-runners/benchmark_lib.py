@@ -240,7 +240,7 @@ def describe(passes, hosted, commands=None):
         lines.append(f"  {p['parallel']} in parallel, {p['cache']} caches, about {m:.0f} min: {' '.join(p['commands'])}")
     total = SETUP_MINUTES + sum(minutes)
     lines.append(f"Estimated duration: {total / 60:.1f} hours for {sum(len(p['commands']) for p in passes)} runs, if every job is as "
-                 f"fast as on a hosted runner (about ${total / 60 * 0.82:.0f} for a D16ads_v5 at $0.82 an hour).")
+                 f"fast as on a hosted runner (about ${total / 60 * 0.91:.0f} for a D16ads_v6 at $0.91 an hour).")
     return "\n".join(lines)
 
 

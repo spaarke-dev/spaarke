@@ -178,7 +178,7 @@ public sealed partial class RecordCreationServiceMappingSeamTests
         {
             outcome.MappingWarnings.Should().ContainSingle().Which.Should().Be(new RecordCreationWarning(
                 RecordCreationWarning.MappingRuleSkippedCode, InheritedAccessPermission.Column,
-                Sprk.Bff.Api.Services.Dataverse.FieldMapping.AccessModelSourceColumns.ReadAsTheCallerWarning(
+                Spaarke.Dataverse.FieldMapping.AccessModelSourceColumns.ReadAsTheCallerWarning(
                     InheritedAccessPermission.Column)));
         }
         else

@@ -29,7 +29,7 @@ internal static class EngineEventColumns
     internal const string Table = "sprk_event";
 
     /// <summary>The event's origin choice (0 User, 1 System, 2 Workflow, 3 External, 4 Migration (onboarding), 5 Engine).</summary>
-    internal const string Source = "sprk_source";
+    internal const string Source = Spaarke.Dataverse.Invariants.RecordColumnSets.EventSourceColumn;
 
     /// <summary><c>sprk_source</c> Engine (task 300; never 4, which is onboarding's Migration).</summary>
     internal const int EngineSourceValue = 5;
