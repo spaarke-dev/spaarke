@@ -422,10 +422,10 @@ public class RecordOwnerAssignmentCensusTests
         // lookup to its Task but is deliberately NOT in SecureChildLineage or ChildTables (uac-r2 ruling 2026-12-22): no person holds Read on it,
         // so nothing needs to follow the Task when it turns Secure or is re-owned. Do not add it there; giving a person Read reopens the ruling ──
         new UnscannedWriter("ReminderStore.cs",
-            "app-only create of one sprk_docketreminder delivery-log row per (Task, offset, due date), held to one by the table's unique key",
+            "app-only create of one sprk_docketreminder row per (Task, offset, due date, recipient key), held to one by the table's unique key: the delivery log (task 412) and a person's snooze, suppression or override (#4473)",
             "spaarke-rules-engine-r1 task 412 (uac-r2 ruling 2026-12-22): ResolveOwnerAsync over RecordOwnershipContext.ForRulesReminder "
             + "(ReminderStore.OwnerQuestionOf: no parent, no caller; the customer's restricted-content owner team), asked at write time, applied "
-            + "with RecordOwnerResolution.ApplyTo; a refusal writes nothing and the delivery job retries (RulesChangeSetOwnerCallerGuardTests)."),
+            + "with RecordOwnerResolution.ApplyTo; a refusal writes nothing: the delivery job retries, a person's request is a 503 (RulesChangeSetOwnerCallerGuardTests)."),
         new UnscannedWriter("InvoiceAdjustmentService.cs",
             "transaction CreateRequest of one sprk_billingevent Adjustment line built with a deterministic id",
             "ebilling-r1 task 102: ResolveOwnerAsync ForParents over the invoice's one core record (secure-if-any), applied with "

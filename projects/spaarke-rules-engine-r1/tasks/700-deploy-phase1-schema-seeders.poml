@@ -123,6 +123,7 @@
     <criterion testable="true">HARD (uac-r2 K-4, 2026-12-12): besides the ArchTest, condition (a) has a per-privilege entry, for a direct assignment only, in the owner-accepted exception register in SecureBuRoleDepthAssertion.cs (Docketing administrator x prvReadsprk_RuleSimulation x Organization). The runtime census does not report it, and it is NOT on the whole-role allow-list.</criterion>
     <criterion testable="true">uac-r2 K-1 (2026-12-12), recorded: ruling B covers the paths where the BFF reads app-only. Chat read tools run as the caller (OBO), so a docketing admin sees there what Dataverse gives them natively; no chat refusal is required. Safety rests on condition (e): stored counts and names on sprk_rulesimulation exclude secure items.</criterion>
     <criterion testable="true">HARD (c): the role is assigned only to named users, never to a team (default, owner or Secure Record teams); a guard or -Verify check enforces it where role placement is scripted.</criterion>
+    <criterion testable="true">Reminder routes (#4473, uac-r2 2026-12-23), on the first DEV run with the owner's go: on sprk_docketreminder the row version is returned, the conditional update works, and the On condition finds a row by its date-only due date (snooze one reminder twice: one row, changed the second time).</criterion>
   </acceptance-criteria>
 
   <notes>Brief section 700. The notes file path is derived (the brief says the task notes record the deploy).</notes>

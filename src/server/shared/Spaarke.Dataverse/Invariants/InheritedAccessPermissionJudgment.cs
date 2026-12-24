@@ -24,8 +24,11 @@ namespace Spaarke.Dataverse.Invariants;
 /// <para><b>Update.</b> Judged only when the payload can move the filing. A stored level at or above what the parents give is
 /// accepted, and the reconcile job settles the value and its record, which hold the row's own narrowing. An empty stored level ranks
 /// as Standard. A lower one is refused, with one exception (uac-r2 ruling R1): the column's default is Standard, so a row that was
-/// filed under nothing and holds Standard was never narrowed, and it is RAISED (<see cref="RaisedAccessPermission"/>), conditional
-/// on the row version judged. Its access record is never written on an Update: the reconcile job adds it.</para>
+/// filed under nothing and holds Standard was never narrowed, and it is RAISED to Limited (<see cref="RaisedAccessPermission"/>),
+/// conditional on the row version judged. A raise to Restricted is refused: the re-file pass takes the row, because its existing
+/// shares must be checked. Its access record is never written on an Update: the reconcile job adds it.</para>
+/// <para><b>One read.</b> When a parent's stamps (<see cref="CoreAncestorStampCheck.IntermediateRow"/>) and its level are both loaded,
+/// both carry the same row version of it, or the row is undecided.</para>
 /// <para><b>Known limit.</b> A communication's record is field-secured, so a load may not see that an unfiled one already holds a
 /// record from an earlier filing. The raised level then counts later as the row's own: too strict, never too loose.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: the BFF's <c>InheritedAccessPermission.ResolveAsync</c> and
@@ -123,6 +126,12 @@ internal sealed class InheritedAccessPermissionJudgment
                 return InheritedOutcome.Of(Undecided(parent.Column, $"what the record '{parent.Column}' names gives it was not loaded"));
             }
 
+            if (!IsOneRead(parent, given, refs))
+            {
+                return InheritedOutcome.Of(Undecided(parent.Column,
+                    $"what the record '{parent.Column}' names gives it was not read from one version of that record"));
+            }
+
             switch (given.State)
             {
                 case InheritedPermissionState.Found:
@@ -183,7 +192,8 @@ internal sealed class InheritedAccessPermissionJudgment
     private InheritedOutcome SettleStored(InvariantRow row, Filed filed, int level)
     {
         var mayRaise = MayRaise(row.Operation);
-        var raise = mayRaise ? RaisedAccessPermission.Of(row.Operation, level) : null;
+        var needsRefile = mayRaise && level == AccessPermissionLevels.Restricted;
+        var raise = mayRaise && !needsRefile ? RaisedAccessPermission.Of(row.Operation, level) : null;
         if (Supplies(row, RecordColumnSets.AccessPermissionColumn))
         {
             // The raise itself on the second reading. No source supplies one (ColumnSupplyCheck).
@@ -209,6 +219,13 @@ internal sealed class InheritedAccessPermissionJudgment
         if (rank >= AccessPermissionLevels.RankOf(level))
         {
             return InheritedOutcome.Accepted([]);
+        }
+
+        if (needsRefile)
+        {
+            return InheritedOutcome.Of(CheckResult.Reject(InheritedAccessPermissionCheck.RestrictedRefileCode, RecordColumnSets.AccessPermissionColumn,
+                $"Filing this {_table} under the records it names makes it Restricted, and a load does not restrict a stored record. The "
+                + "re-file pass takes the row."));
         }
 
         if (raise is null && mayRaise)
@@ -276,6 +293,16 @@ internal sealed class InheritedAccessPermissionJudgment
             : fact;
     }
 
+    /// <summary>Whether the parent's stamps, when they were loaded, come from the version of it that <paramref name="given"/> does.</summary>
+    private static bool IsOneRead(Parent parent, InheritedPermission given, IReferenceSnapshot refs)
+    {
+        var stamps = refs.Lookup(CoreAncestorStampCheck.IntermediateRow, CoreAncestorStampCheck.IntermediateKey(parent.Table, parent.Id));
+        return !stamps.IsLoaded
+               || (stamps.TryGetValue(out var row)
+                   && !string.IsNullOrWhiteSpace(row.RowVersion)
+                   && string.Equals(row.RowVersion, given.RowVersion, StringComparison.Ordinal));
+    }
+
     /// <summary>Whether <paramref name="parent"/> is the core record of another parent of the row, whose own answer was loaded, so
     /// that answer already holds what <paramref name="parent"/> gives.</summary>
     private static bool IsCopiedFromAnother(Parent parent, Filed filed, IReferenceSnapshot refs) =>
@@ -341,7 +368,7 @@ internal sealed class InheritedAccessPermissionJudgment
     }
 
     /// <summary>The value the row will hold: the payload's when supplied, else the stored one. False when that was not read.</summary>
-    private static bool TryMerge(InvariantRow row, string column, out object? value)
+    internal static bool TryMerge(InvariantRow row, string column, out object? value)
     {
         if (Supplies(row, column))
         {
@@ -354,7 +381,8 @@ internal sealed class InheritedAccessPermissionJudgment
         return stored.State != StoredValueState.Unread;
     }
 
-    private static bool Supplies(InvariantRow row, string column) =>
+    /// <summary>Whether the payload supplies <paramref name="column"/>.</summary>
+    internal static bool Supplies(InvariantRow row, string column) =>
         row.Row.Attributes.TryGetValue(column, out var value) && RowSupply.IsSupplied(value);
 
     private static InheritedPermissionKey KeyOf(Parent parent) => InheritedPermissionKey.OfRecord(parent.Table, parent.Id);
