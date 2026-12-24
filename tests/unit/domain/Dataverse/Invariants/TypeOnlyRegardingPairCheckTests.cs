@@ -150,7 +150,7 @@ public class TypeOnlyRegardingPairCheckTests
         var stored = new Entity(table, Guid.NewGuid()) { [TypeColumn] = Type() };
 
         var decision = (await RecordNumberFixture.Registry.EvaluateAsync(
-            table, [Update(new Entity(table) { ["sprk_description"] = "d" }, stored)], Context)).Single();
+            table, [OwnerFixture.AsLoaded(Update(new Entity(table) { ["sprk_description"] = "d" }, stored))], Context)).Single();
 
         decision.IsAccepted.Should().BeTrue();
     }
@@ -305,7 +305,7 @@ public class TypeOnlyRegardingPairCheckTests
     {
         // Row 4 (slice 4d-2) asks which table the whole pair's type names; a matter is filled and accepted.
         var registry = new RecordInvariantRegistry(
-            RecordInvariants.Entries, [RecordNumberFixture.NoNumberTaken, RecordNumberFixture.EveryParentStandard, new TypeNamesTheMatter()]);
+            RecordInvariants.Entries, [RecordNumberFixture.NoNumberTaken, RecordNumberFixture.EveryParentStandard, new TypeNamesTheMatter(), .. OwnerFixture.Loaders(new Dictionary<Guid, string> { [Type().Id] = "sprk_matter" })]);
 
         var decisions = await registry.EvaluateAsync(
             table,
@@ -317,7 +317,8 @@ public class TypeOnlyRegardingPairCheckTests
 
         decisions[0].Code.Should().Be(TypeOnlyRegardingPairCheck.TypeOnlyPairCode);
         decisions[0].Column.Should().Be(TypeColumn);
-        decisions[1].IsAccepted.Should().BeTrue();
+        // Slice 4e: a project is loaded unfiled, so a whole pair on one waits for the re-file pass.
+        decisions[1].Code.Should().Be(table == "sprk_project" ? ProjectPairCheck.RefileCode : null);
     }
 
     [Fact]

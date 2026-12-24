@@ -18,8 +18,11 @@ namespace Spaarke.Dataverse.Invariants;
 /// <see cref="RecordColumnSets.R1CoreAncestorColumns"/>, after row NEW-8, and the private message rule
 /// (<see cref="PrivateMessageNeverFiledCheck"/>) for the communication; slice 4d-3 registers the column-supply check
 /// (<see cref="ColumnSupplyCheck"/>) for every table, after row 2, and contract row 7 (<see cref="InheritedAccessPermissionDerivation"/>
-/// and <see cref="InheritedAccessPermissionCheck"/>) for the tables in <see cref="RecordFilingLookups"/>, last, and the email
-/// document rule (<see cref="EmailDocumentLinkCheck"/>) for the document, before row 1; later slices add their rows here.
+/// and <see cref="InheritedAccessPermissionCheck"/>) for the tables in <see cref="RecordFilingLookups"/>, after the private message rule, and the email
+/// document rule (<see cref="EmailDocumentLinkCheck"/>) for the document, before row 1; slice 4e registers the owner and Secure rules
+/// (contract rows 5, 6 and 15, and NEW-5 for the project): <see cref="ParentByIdCheck"/>, <see cref="UnchangedSinceLoadCheck"/>,
+/// <see cref="FilingNotMovedCheck"/>, <see cref="SecureSinglePathCheck"/>, <see cref="ProjectPairCheck"/>,
+/// <see cref="OwnerCheck"/> and <see cref="OwnerScopeCheck"/>; later slices add their rows here.
 /// </summary>
 /// <remarks>
 /// The BFF does not register these: its single path calls each extracted pure function itself (row 1:
@@ -30,17 +33,18 @@ namespace Spaarke.Dataverse.Invariants;
 public static class RecordInvariants
 {
     /// <summary>
-    /// The tables no load may write yet: their contract rows are not all registered (every R1 table lacks the owner rule until
-    /// slice 4e, so a row filed under a Secure record would load with the wrong owner; uac-r2, 2026-12-22). The registry answers
-    /// <see cref="RecordTableAdmission.RulesIncomplete"/> for them. Slice 4e removes a table with its last required row.
+    /// The tables no load may write yet: their contract rows are not all registered (the field-mapping row is slice 4d-4's), and the
+    /// owner answers have no route yet. The registry answers <see cref="RecordTableAdmission.RulesIncomplete"/> for them. A table
+    /// leaves the set with its last required row, and none before slice 4d-4 (uac-r2, 2026-12-23).
     /// </summary>
     public static FrozenSet<string> ClosedToLoads { get; } =
         RecordColumnSets.R1TableColumnPolicies.Keys.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Every entry: per R1 table, in ordinal table order, the email document check (the document only), the row-1 check, the row-2 check, the column-supply check, then (where
+    /// Every entry: per R1 table, in ordinal table order, the email document check (the document only), the row-1 check, the owner rules' first three checks (205, 207, 209, where the table has them), the row-2 check, the column-supply check, then (where
     /// the table has them) the row-9, row-10, row-NEW-7 and row-NEW-8 checks, the row-4 derivation and check, the private message
-    /// check, and the row-7 derivation and check, in their order (190, 200, 210, 215, 220, 230, 240, 250, 260, 260, 270, 280, 280). Immutable (uac-r2 condition iv):
+    /// check, the Secure check, the project's pair check, the row-7 derivation and check, and the owner and owner-scope checks, in their
+    /// order (190, 200, 205, 207, 209, 210, 215, 220, 230, 240, 250, 260, 260, 270, 275, 276, 280, 280, 300, 310). Immutable (uac-r2 condition iv):
     /// an <see cref="ImmutableArray{T}"/>, so no caller can cast it back to a list and add, remove or replace an entry.
     /// </summary>
     public static IReadOnlyList<InvariantEntry> Entries { get; } =
@@ -51,7 +55,8 @@ public static class RecordInvariants
 
     /// <summary>One table's entries, in order: the email document rule on the document; rows 1 and 2 and the column supply always; row 9 on a search-indexed table; row 10 on a number table; row
     /// NEW-7 on a regarding-pair table; row NEW-8 on a table the record URL rule applies to; row 4 on a stamped table; the private
-    /// message rule on the communication; row 7 on a table that inherits its Access Permission.</summary>
+    /// message rule on the communication; row 7 on a table that inherits its Access Permission; the owner rules always, their
+    /// filing checks on a table with ownership lookups, and the project's own on the project.</summary>
     private static IEnumerable<InvariantEntry> EntriesOf(string table, TableColumnPolicy policy)
     {
         if (string.Equals(table, RecordColumnSets.DocumentTable, StringComparison.OrdinalIgnoreCase))
@@ -60,6 +65,18 @@ public static class RecordInvariants
         }
 
         yield return new InvariantEntry(table, ServerOwnedColumnsCheck.Order, new ServerOwnedColumnsCheck(table, policy));
+        var isFiled = OwnershipLookups.ByTable[table].Count > 0;
+        if (isFiled)
+        {
+            yield return new InvariantEntry(table, ParentByIdCheck.Order, new ParentByIdCheck(table));
+        }
+
+        yield return new InvariantEntry(table, UnchangedSinceLoadCheck.Order, new UnchangedSinceLoadCheck());
+        if (isFiled)
+        {
+            yield return new InvariantEntry(table, FilingNotMovedCheck.Order, new FilingNotMovedCheck(table));
+        }
+
         yield return new InvariantEntry(table, AccessColumnsCheck.Order, new AccessColumnsCheck(table, policy));
         yield return new InvariantEntry(table, ColumnSupplyCheck.Order, new ColumnSupplyCheck(table));
         if (RecordColumnSets.R1SearchIndexedTables.Contains(table))
@@ -93,11 +110,20 @@ public static class RecordInvariants
             yield return new InvariantEntry(table, PrivateMessageNeverFiledCheck.Order, new PrivateMessageNeverFiledCheck());
         }
 
+        yield return new InvariantEntry(table, SecureSinglePathCheck.Order, new SecureSinglePathCheck(table));
+        if (string.Equals(table, ProjectPairCheck.TableName, StringComparison.OrdinalIgnoreCase))
+        {
+            yield return new InvariantEntry(table, ProjectPairCheck.Order, new ProjectPairCheck());
+        }
+
         if (RecordFilingLookups.ByTable.ContainsKey(table))
         {
             yield return new InvariantEntry(
                 table, InheritedAccessPermissionDerivation.Order, new InheritedAccessPermissionDerivation(table));
             yield return new InvariantEntry(table, InheritedAccessPermissionCheck.Order, new InheritedAccessPermissionCheck(table));
         }
+
+        yield return new InvariantEntry(table, OwnerCheck.Order, new OwnerCheck(table));
+        yield return new InvariantEntry(table, OwnerScopeCheck.Order, new OwnerScopeCheck(table));
     }
 }
