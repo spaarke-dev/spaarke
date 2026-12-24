@@ -320,7 +320,9 @@ export const TimelineComposeBox: React.FC<ITimelineComposeBoxProps> = ({
     <div className={styles.wrapper} role="region" aria-label="Compose message" ref={rootRef} tabIndex={-1}>
       {hideRecipients ? (
         <Text size={200} className={styles.audienceNote}>
-          This message goes to everyone in this conversation.
+          {threadIsPrivate === true || internalOnly
+            ? 'This message goes to the people in your organization in this conversation.'
+            : 'This message goes to everyone in this conversation.'}
         </Text>
       ) : (
         <div role="region" aria-label="Recipients">

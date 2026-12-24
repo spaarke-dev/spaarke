@@ -261,6 +261,20 @@ describe('TimelineComposeBox — hideRecipients (#4522)', () => {
     expect(onSend.mock.calls[0][0]).toMatchObject({ to: [], cc: undefined, bcc: undefined });
   });
 
+  const INTERNAL = 'This message goes to the people in your organization in this conversation.';
+
+  it('says only the organization reads it once Internal Only is on', () => {
+    renderBox({ hideRecipients: true });
+    fireEvent.click(screen.getByRole('switch'));
+    expect(screen.getByText(INTERNAL)).toBeInTheDocument();
+    expect(screen.queryByText(/everyone in this conversation/)).toBeNull();
+  });
+
+  it('says only the organization reads it in a Private thread', () => {
+    renderBox({ hideRecipients: true, threadIsPrivate: true });
+    expect(screen.getByText(INTERNAL)).toBeInTheDocument();
+  });
+
   it('requires no recipient', () => {
     renderBox({ hideRecipients: true, defaultTo: undefined });
     expect(sendButton()).toBeEnabled();
