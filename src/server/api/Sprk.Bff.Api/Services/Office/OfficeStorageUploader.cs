@@ -10,6 +10,7 @@ namespace Sprk.Bff.Api.Services.Office;
 /// <remarks>
 /// Per ADR-007, all SPE operations go through SpeFileStore — no direct Graph SDK usage.
 /// This service contains NO direct Microsoft.Graph references (only SpeFileStore).
+/// No log line here names a file (task 168, the #4249 rule): legal file names carry client and matter names.
 /// </remarks>
 public class OfficeStorageUploader
 {
@@ -83,9 +84,9 @@ public class OfficeStorageUploader
         Sprk.Bff.Api.Models.ConflictBehavior conflictBehavior = Sprk.Bff.Api.Models.ConflictBehavior.Fail)
     {
         _logger.LogDebug(
-            "Uploading to SPE container {ContainerId}, file {FileName} (flat container root, conflictBehavior={ConflictBehavior})",
+            "Uploading to SPE container {ContainerId}, extension {Extension} (flat container root, conflictBehavior={ConflictBehavior})",
             containerId,
-            fileName,
+            UploadSessionManager.ExtensionOf(fileName),
             conflictBehavior);
 
         // Resolved before the try's remaining work so a collision (caught below) can still report WHERE
@@ -110,10 +111,10 @@ public class OfficeStorageUploader
             if (result != null)
             {
                 _logger.LogInformation(
-                    "File uploaded to SPE: DriveId={DriveId}, ItemId={ItemId}, Name={Name}",
+                    "File uploaded to SPE: DriveId={DriveId}, ItemId={ItemId}, Extension={Extension}",
                     driveId,
                     result.Id,
-                    result.Name);
+                    UploadSessionManager.ExtensionOf(result.Name));
 
                 return new UploadResult(
                     Success: true, DriveId: driveId, ItemId: result.Id, FileName: result.Name,
@@ -132,8 +133,9 @@ public class OfficeStorageUploader
         catch (SpaarkeStorageException ex) when (ex.StatusCode == 409)
         {
             _logger.LogInformation(
-                "SPE upload collision for {FileName} (conflictBehavior={ConflictBehavior}); existing item left intact.",
-                fileName,
+                "SPE upload collision in container {ContainerId}, extension {Extension} (conflictBehavior={ConflictBehavior}); existing item left intact.",
+                containerId,
+                UploadSessionManager.ExtensionOf(fileName),
                 conflictBehavior);
             return new UploadResult(
                 Success: false, DriveId: driveId, ItemId: null, FileName: null,
@@ -141,7 +143,13 @@ public class OfficeStorageUploader
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "SPE upload failed for {FileName}", fileName);
+            // Not the exception object: its inner Graph error may repeat the file name. Its text, stack included, without it.
+            _logger.LogError(
+                "SPE upload failed in container {ContainerId}, extension {Extension}: {Error}",
+                containerId,
+                UploadSessionManager.ExtensionOf(fileName),
+                UploadSessionManager.WithoutFileName(
+                    UploadSessionManager.WithoutFileName(ex.ToString(), fileName), SpeUploadPath.SanitizeFileName(fileName)));
             return new UploadResult(
                 Success: false, DriveId: driveId, ItemId: null, FileName: null,
                 WebUrl: null, Error: ex.Message, IsNameCollision: false);

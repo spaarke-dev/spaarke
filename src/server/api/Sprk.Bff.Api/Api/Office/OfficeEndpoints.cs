@@ -10,6 +10,7 @@ using Sprk.Bff.Api.Infrastructure.Auth;
 using Sprk.Bff.Api.Infrastructure.Authentication;
 using Sprk.Bff.Api.Infrastructure.Errors;
 using Sprk.Bff.Api.Infrastructure.Exceptions;
+using Sprk.Bff.Api.Infrastructure.Graph;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Services.Ai.Membership.Events;
 using Sprk.Bff.Api.Services.Office;
@@ -350,7 +351,8 @@ public static class OfficeEndpoints
                     "Save failed for {ContentType}: {ErrorCode} - {ErrorMessage}",
                     request.ContentType,
                     response.Error?.Code,
-                    response.Error?.Message);
+                    // The name-collision message names the file for the user; the log does not (task 168).
+                    UploadSessionManager.WithoutFileName(response.Error?.Message, response.Error?.FileName));
 
                 // Task 055 (#1005): withhold the colliding document's identity from a caller who cannot read
                 // it. The service resolved it in-process (one lookup, no second round trip); this is the only
@@ -639,10 +641,10 @@ public static class OfficeEndpoints
         }
 
         logger.LogInformation(
-            "Collision refusal for {FileName}: the caller holds no Read on the owning document (or the external "
+            "Collision refusal (extension {Extension}, existing document {ExistingDocumentId}): the caller holds no Read on the owning document (or the external "
             + "document narrowing hides it), so its name "
             + "and id are withheld. The pane offers \"Keep both\" only.",
-            error.FileName);
+            UploadSessionManager.ExtensionOf(error.FileName), collidingDocumentId);
 
         return error with { ExistingDocumentId = null, ExistingDocumentName = null, CanSaveAsVersion = false };
     }
