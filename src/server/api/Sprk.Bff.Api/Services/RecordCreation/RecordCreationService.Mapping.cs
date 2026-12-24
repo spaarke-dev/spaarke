@@ -1312,6 +1312,10 @@ internal sealed partial class RecordCreationService
         // Task 018b-K2: a rule aimed at a column an app-only write is refused (InheritedAccessPermission.RefuseAppOnlyWrite) is
         // dropped with a warning that names the column and the refusal code. Mapping never refuses (FR-08).
         rules = DropAppOnlyRefusedRules(table, rules, warnings);
+        // spaarke-ip-module-r1: a rule that reads a right's value record is dropped with a warning, before a source column is collected.
+        warnings.AddRange(rules.Where(IpFamilyValues.IsReadBy).Select(r => new RecordCreationWarning(
+            RecordCreationWarning.MappingRuleSkippedCode, r.TargetField, IpFamilyValues.RuleSkippedWarning(r.TargetField))));
+        rules.RemoveAll(IpFamilyValues.IsReadBy);
         if (rules.Count == 0)
             return MappingReads.Nothing(warnings);
 

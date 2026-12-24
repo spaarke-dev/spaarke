@@ -3,6 +3,8 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Xrm.Sdk;
+using Spaarke.Dataverse;
+using Spaarke.Dataverse.FieldMapping;
 
 namespace Sprk.Bff.Api.Services.Ip;
 
@@ -50,6 +52,18 @@ internal static class IpFamilyValues
     /// <summary>Whether <paramref name="table"/> carries a value record (the right only).</summary>
     internal static bool Tracks(string? table) =>
         string.Equals(table?.Trim(), IpFieldOwnership.RightTable, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Whether a field-mapping rule reads the value record, as its source or in a placeholder. No mapping path applies such a rule, whatever
+    /// the tables are: the record is the source of nothing, as it is the target of no rule (its registry entry).
+    /// </summary>
+    internal static bool IsReadBy(FieldMappingRuleEntity rule) =>
+        CreateTimeFieldMapping.CollectSourceColumns([rule]).Any(c => string.Equals(c.Trim(), Column, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The warning for a rule that <see cref="IsReadBy"/> refuses: it names the target column, never a value.</summary>
+    internal static string RuleSkippedWarning(string? targetField) =>
+        $"Field-mapping rule targeting \"{targetField?.Trim()}\" was skipped: the field it reads is managed by the server and cannot be " +
+        "copied by a field-mapping rule.";
 
     // ── The canonical form ────────────────────────────────────────────────────────────────────────────────────────────
 

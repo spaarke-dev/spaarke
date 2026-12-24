@@ -9,6 +9,7 @@ using Sprk.Bff.Api.Infrastructure.Errors;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Dataverse.FieldMapping;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.RecordCreation;
 using Sprk.Bff.Api.Services.Signals;
@@ -381,7 +382,8 @@ public static class ChildRecordEndpoints
             }
 
             mapping = RecordCreationMapping.ForCaller(
-                callerAccess, TokenHelper.ExtractBearerTokenOrNull(httpContext), source.Table, source.Id, purpose: mappingPurpose);
+                callerAccess, TokenHelper.ExtractBearerTokenOrNull(httpContext), source.Table, source.Id, purpose: mappingPurpose,
+                callerIsInternal: token => MappingSourceReadProbe.IsInternalCallerAsync(httpContext, logger, token));
         }
 
         // Create-latency item 2: a create outside a decision commit gets an access window of its own, which the create closes

@@ -3696,10 +3696,13 @@ internal sealed class RecordCreationMapping
     /// <param name="documentShown">Task 043: the route's answer to the external document narrowing for a <c>sprk_document</c>
     /// source (<see cref="MappingSourceReader.DocumentShown"/>); none means a document source maps nothing.</param>
     /// <param name="purpose">Task 034: the field-mapping purpose the creating flow names, if any.</param>
+    /// <param name="callerIsInternal">The route's answer to whether the caller is an internal user, for an IP family source
+    /// (<see cref="MappingSourceReader.CallerIsInternal"/>); none means a family source maps nothing.</param>
     internal static RecordCreationMapping ForCaller(
         CallerRecordAccessProbe probe, string? callerBearerToken, string? sourceTable = null, Guid? sourceId = null,
-        Func<Guid, CancellationToken, Task<bool>>? documentShown = null, string? purpose = null) =>
-        new(MappingSourceReader.ForCaller(probe, callerBearerToken, documentShown), sourceTable, sourceId, purpose);
+        Func<Guid, CancellationToken, Task<bool>>? documentShown = null, string? purpose = null,
+        Func<CancellationToken, Task<bool>>? callerIsInternal = null) =>
+        new(MappingSourceReader.ForCaller(probe, callerBearerToken, documentShown, callerIsInternal: callerIsInternal), sourceTable, sourceId, purpose);
 }
 
 /// <summary>

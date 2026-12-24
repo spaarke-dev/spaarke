@@ -7,6 +7,7 @@ using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Communication;
+using Sprk.Bff.Api.Services.Dataverse.FieldMapping;
 using Sprk.Bff.Api.Services.Workspace;
 using Edge = Sprk.Bff.Api.Services.Dataverse.RecordFamilyEdges.Edge;
 using EdgeKind = Sprk.Bff.Api.Services.Dataverse.RecordFamilyEdges.EdgeKind;
@@ -408,14 +409,17 @@ internal sealed class RecordFamilyReader
         var walk = new Walk(this, caller, kind, ct);
         var anchorTable = sourceTable?.Trim().ToLowerInvariant();
         var childTable = targetTable?.Trim().ToLowerInvariant();
+        // spaarke-ip-module-r1: an IP family is a push source, but no regarding target of the communication routes, whose allow-list
+        // the regarding catalogue is. So its set is named here, for the push's question only; the family walk (ReadAsync) is unchanged.
+        var ipFamilySet = MappingSourceReadProbe.IsIpFamilySource(anchorTable) ? MappingSourceReadProbe.IpFamilyEntitySet : null;
         if (string.IsNullOrEmpty(anchorTable) || string.IsNullOrEmpty(childTable) || sourceId == Guid.Empty
-            || !walk.IsFamilyTable(anchorTable) || !HasListedEdge(kind, anchorTable, childTable))
+            || !(ipFamilySet is not null || walk.IsFamilyTable(anchorTable)) || !HasListedEdge(kind, anchorTable, childTable))
         {
             return RefusedChildren(RecordFamilyReadOutcome.AnchorNotFound);
         }
 
         walk.Wanted = max + 1;
-        var anchor = await walk.ReadNodeAsync(anchorTable, sourceId).ConfigureAwait(false);
+        var anchor = await walk.ReadNodeAsync(anchorTable, sourceId, ipFamilySet).ConfigureAwait(false);
         if (anchor is null)
             return RefusedChildren(RecordFamilyReadOutcome.AnchorNotFound);
 
@@ -592,9 +596,9 @@ internal sealed class RecordFamilyReader
             node.Depth);
 
         /// <summary>The record, read AS THE CALLER; null when it does not exist or the caller cannot read it (one answer).</summary>
-        public async Task<Node?> ReadNodeAsync(string table, Guid id)
+        public async Task<Node?> ReadNodeAsync(string table, Guid id, string? entitySet = null)
         {
-            if (EntitySetOf(table) is not { } set)
+            if ((entitySet ?? EntitySetOf(table)) is not { } set)
                 return null;
             var rows = await QueryAsync(table, set, $"$select={string.Join(',', SelectFor(table))}&$filter={table}id eq {id:D}&$top=1")
                 .ConfigureAwait(false);
