@@ -340,6 +340,14 @@
                       Link="Infrastructure\Dataverse\secure-record-owner-role.json" />
   </ItemGroup>
 
+  <!-- specialist-legal-agents-contracts-r2 task 020: the practice to agreement-type map (infra/dataverse/agreement-practice-map.json, task 002),
+       LINKED (not copied) so a general contract review reads the one file the data model documents. -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\..\..\infra\dataverse\agreement-practice-map.json"
+                      LogicalName="Sprk.Bff.Api.AgreementPracticeMap.json"
+                      Link="Services\Ai\ContractEngine\agreement-practice-map.json" />
+  </ItemGroup>
+
   <!-- spaarke-rules-engine-r1 (DEV vertical slice before IP task 061): the development-only synthetic IP portfolio, one IP fact document
        per file, LINKED (not copied) from content/docketing/synthetic/dev-portfolio/ and embedded so it travels with the publish
        (content/ is not in the publish). Served only when Rules:Facts:SyntheticPortfolio is enabled AND this BFF's Dataverse environment

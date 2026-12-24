@@ -1,0 +1,182 @@
+{
+  "schema_version": "0.1.0",
+  "reader_version": "0.1.1",
+  "offset_unit": "codepoint",
+  "source": {
+    "format": "text-markup",
+    "sha256": "3ff09fe4ac14c18995b009468067ffc0ad7b2fbb74993dcf3b8d83a6b6fc0751",
+    "bytes": 4521
+  },
+  "paragraphs": [
+    {
+      "index": 3,
+      "original_index": 3,
+      "accepted_index": 3,
+      "clause": "2",
+      "accepted_clause": "2",
+      "mark": null,
+      "original": "2. Term and Renewal. This Agreement has an initial term of three (3) years and renews automatically for successive three (3) year terms unless either party gives notice of non-renewal at least one hundred twenty (120) days before the end of the then-current term.",
+      "accepted": "2. Term and Renewal. This Agreement has an initial term of three (3) years and renews automatically for successive three (3) year terms unless either party gives notice of non-renewal at least one hundred twenty (120) days before the end of the then-current term. Supplier may terminate this Agreement for convenience on thirty (30) days’ notice."
+    },
+    {
+      "index": 4,
+      "original_index": 4,
+      "accepted_index": 4,
+      "clause": "3",
+      "accepted_clause": "3",
+      "mark": null,
+      "original": "3. Termination. Either party may terminate this Agreement for material breach not cured within thirty (30) days of written notice, or immediately if the other party becomes insolvent. Supplier may terminate this Agreement for convenience on thirty (30) days’ notice.",
+      "accepted": "3. Termination. Either party may terminate this Agreement for material breach not cured within thirty (30) days of written notice, or immediately if the other party becomes insolvent."
+    },
+    {
+      "index": 9,
+      "original_index": 9,
+      "accepted_index": 9,
+      "clause": "8",
+      "accepted_clause": "8",
+      "mark": null,
+      "original": "8. Limitation of Liability. Each party’s aggregate liability under this Agreement shall not exceed the fees paid by Customer in the three (3) months preceding the claim. Neither party is liable for indirect, consequential or special damages, including lost profits or loss of data.",
+      "accepted": "8. Limitation of Liability. Each party’s aggregate liability under this Agreement shall not exceed the fees paid by Customer in the six (6) months preceding the claim. Neither party is liable for indirect, consequential or special damages, including lost profits or loss of data."
+    },
+    {
+      "index": 11,
+      "original_index": 11,
+      "accepted_index": 11,
+      "clause": "10",
+      "accepted_clause": "10",
+      "mark": null,
+      "original": "10. Intellectual Property. Supplier owns all Deliverables. Supplier grants Customer a non-exclusive licence to use the Deliverables during the term of this Agreement.",
+      "accepted": "10. Intellectual Property. Supplier owns all Deliverables. Supplier grants Customer a non-exclusive licence to use the Deliverables."
+    },
+    {
+      "index": 13,
+      "original_index": 13,
+      "accepted_index": 13,
+      "clause": "12",
+      "accepted_clause": "12",
+      "mark": null,
+      "original": "12. Data Protection. Supplier shall implement reasonable security measures and notify Customer of any security breach affecting Customer data within seventy-two (72) hours. Supplier may use Customer data in aggregated form to improve its services.",
+      "accepted": "12. Data Protection. Supplier shall implement reasonable security measures and notify Customer of any security breach affecting Customer data within seventy-two (72) hours after Supplier confirms the breach. Supplier may use Customer data in aggregated form to improve its services."
+    }
+  ],
+  "changes": [
+    {
+      "id": "c1",
+      "kind": "move",
+      "format_only": false,
+      "anchor": {
+        "paragraph": 4,
+        "clause": "3",
+        "accepted_clause": "3",
+        "original": {
+          "start": 183,
+          "end": 266
+        },
+        "accepted": {
+          "start": 183,
+          "end": 183
+        }
+      },
+      "to": {
+        "paragraph": 3,
+        "clause": "2",
+        "accepted_clause": "2",
+        "original": {
+          "start": 263,
+          "end": 263
+        },
+        "accepted": {
+          "start": 263,
+          "end": 346
+        }
+      },
+      "topics": [],
+      "old_text": " Supplier may terminate this Agreement for convenience on thirty (30) days’ notice.",
+      "new_text": " Supplier may terminate this Agreement for convenience on thirty (30) days’ notice.",
+      "author": null,
+      "date": null,
+      "formatting": null,
+      "comments": []
+    },
+    {
+      "id": "c2",
+      "kind": "replace",
+      "format_only": false,
+      "anchor": {
+        "paragraph": 9,
+        "clause": "8",
+        "accepted_clause": "8",
+        "original": {
+          "start": 132,
+          "end": 148
+        },
+        "accepted": {
+          "start": 132,
+          "end": 146
+        }
+      },
+      "to": null,
+      "topics": [],
+      "old_text": "three (3) months",
+      "new_text": "six (6) months",
+      "author": null,
+      "date": null,
+      "formatting": null,
+      "comments": []
+    },
+    {
+      "id": "c3",
+      "kind": "delete",
+      "format_only": false,
+      "anchor": {
+        "paragraph": 11,
+        "clause": "10",
+        "accepted_clause": "10",
+        "original": {
+          "start": 131,
+          "end": 165
+        },
+        "accepted": {
+          "start": 131,
+          "end": 131
+        }
+      },
+      "to": null,
+      "topics": [],
+      "old_text": " during the term of this Agreement",
+      "new_text": null,
+      "author": null,
+      "date": null,
+      "formatting": null,
+      "comments": []
+    },
+    {
+      "id": "c4",
+      "kind": "insert",
+      "format_only": false,
+      "anchor": {
+        "paragraph": 13,
+        "clause": "12",
+        "accepted_clause": "12",
+        "original": {
+          "start": 171,
+          "end": 171
+        },
+        "accepted": {
+          "start": 171,
+          "end": 206
+        }
+      },
+      "to": null,
+      "topics": [],
+      "old_text": null,
+      "new_text": " after Supplier confirms the breach",
+      "author": null,
+      "date": null,
+      "formatting": null,
+      "comments": []
+    }
+  ],
+  "comments": [],
+  "warnings": []
+}
