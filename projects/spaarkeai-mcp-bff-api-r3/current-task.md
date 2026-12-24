@@ -12,7 +12,7 @@
 |-------|-------|
 | **Task** | Deploys 019 / 039 / 049 to DEV (`/project-pipeline` Step 5), through PR [#4566](https://github.com/spaarke-dev/spaarke/pull/4566) |
 | **Step** | All build tasks are done (001-003, 010-013, 020-030, 040-044). PR open; reviews requested 2026-12-23 (receipt confirmed in all four transcripts). Nothing is deployed. |
-| **Status** | PR head 34eea58922: uac-r2, mcp-r2 and ai-consolidation-r1 AGREE; field-mapping-r1 AGREE at c4f21ed40c (comment-only change since). CI pending on that head. Waiting for #4397 to reach master. |
+| **Status** | #4397 is on master; merged in here (35ec5014ab), both sides kept in the two tool lists. uac-r2 checks only that. |
 | **Next Action** | When the release coordinator says #4397 is on master: (1) merge origin/master; `McpToolAuthorization.cs` and `RouteAuthorizationGuardTests.Mcp.cs` conflict: keep BOTH sides' entries in each tool list, drop none, reorder nothing. (2) Run Sprk.Bff.Api.Tests, Spaarke.ArchTests (take turns on this PC: none other running, or after 30 min with 12 GB free), Spe.Integration.Tests and Sprk.Bff.Api.IntegrationTests complete. (3) Push; send uac-r2 the head and how the two conflicts were solved (it checks only that). (4) Merge on clean CI and uac-r2's AGREE on that head, without asking (owner rule 2026-12-23, memory `merge-without-asking`), pinned to the checked head; tell the owner afterwards. (5) Ask the release coordinator for the DEV deploy. |
 
 ### Reviews requested (answer: AGREE or changes, on the head read)

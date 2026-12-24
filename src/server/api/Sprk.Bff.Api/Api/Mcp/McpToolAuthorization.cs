@@ -79,6 +79,8 @@ public static class McpToolAuthorization
         "spaarke_get_matter_summary", // r2 task 032c: may start the matter-summary Binding run (ADR-052 amendment row 1b); retry key per caller
         "spaarke_create_record", // r3 task 024: stages a create draft in the draft store (no Dataverse or SPE write); retry key per caller
         "spaarke_update_record", // r3 task 042: stages an update proposal in the draft store (no Dataverse or SPE write); retry key per caller
+        "spaarke_review_agreement", // specialist-legal-agents-contracts-r2 task 020: starts a detached general contract review run (one engine dispatch, ADR-052); retry key per caller
+        "spaarke_summarize_redline", // specialist-legal-agents-contracts-r2 task 021: starts a detached redline-summary run (one markup dispatch, ADR-052); retry key per caller
     };
 
     /// <summary>

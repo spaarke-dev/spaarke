@@ -1375,7 +1375,7 @@ public sealed class IntakeEngineDispatchSeamTests
         job.JobType = jobType;
         var handlerResolved = 0;
         var provider = new ServiceCollection()
-            .AddScoped<IntakeEngineCompletionJobHandler>(_ =>
+            .AddIntakeEngineCompletionHandler(_ =>
             {
                 handlerResolved++;
                 return bed.Completion;
@@ -1396,7 +1396,7 @@ public sealed class IntakeEngineDispatchSeamTests
     {
         var bed = new EngineBed();
         var runId = await bed.StartAsync();
-        var provider = new ServiceCollection().AddScoped<IntakeEngineCompletionJobHandler>(_ => bed.Completion).BuildServiceProvider();
+        var provider = new ServiceCollection().AddIntakeEngineCompletionHandler(_ => bed.Completion).BuildServiceProvider();
 
         var args = await ProcessAsync(provider, bed.CompletionJob(runId, Segment, 1));
 
@@ -1413,7 +1413,7 @@ public sealed class IntakeEngineDispatchSeamTests
         // completion that is ahead of the orchestrator's record would be dead-lettered instead of retried.
         var bed = new EngineBed();
         var runId = await bed.StartAsync();
-        var provider = new ServiceCollection().AddScoped<IntakeEngineCompletionJobHandler>(_ => bed.Completion).BuildServiceProvider();
+        var provider = new ServiceCollection().AddIntakeEngineCompletionHandler(_ => bed.Completion).BuildServiceProvider();
         var scheduled = new List<ServiceBusMessage>();
 
         var args = await ProcessAsync(provider, bed.CompletionJob(runId, Redline, 1, check: "passed"), scheduled); // ahead of the recorded segment/1
@@ -1431,7 +1431,7 @@ public sealed class IntakeEngineDispatchSeamTests
         var runId = await bed.StartAsync();
         var job = bed.CompletionJob(runId, Segment, 1);
         job.Payload = JsonDocument.Parse("""{"operation":"segment","note":"CONFIDENTIAL-ENGINE-STDERR"}""");
-        var provider = new ServiceCollection().AddScoped<IntakeEngineCompletionJobHandler>(_ => bed.Completion).BuildServiceProvider();
+        var provider = new ServiceCollection().AddIntakeEngineCompletionHandler(_ => bed.Completion).BuildServiceProvider();
 
         var args = await ProcessAsync(provider, job);
 

@@ -91,6 +91,7 @@ public partial class RouteAuthorizationGuardTests
         ("RecordsLookup", McpToolsRecordsLookup),
         ("RecordsCreate", McpToolsRecordsCreate),
         ("RecordsUpdate", McpToolsRecordsUpdate),
+        ("Agreements", McpToolsAgreements),
         ("Rules", McpToolsRules), // spaarke-rules-engine-r1 task 604
     ];
 

@@ -84,8 +84,10 @@ export interface ProposalDetailPaneProps {
   canEdit: boolean;
   /** The server's `canDecideRule` for the open rule set (ISS-076): false hides Accept and Reject. */
   canDecide: boolean;
-  /** False for a retired rule set (the server refuses changes to it). */
+  /** False for a retired rule set, and for a Procedure's with no Draft version (the server refuses changes to both). */
   editable: boolean;
+  /** The rules are a Procedure's and it is known to have no Draft version: says where to change them (#4571). */
+  noDraftVersion?: boolean;
   busy: boolean;
   /** The rule set's name: the firm description may not contain it (the server refuses a text that does). */
   ruleSetName?: string | null;
@@ -115,7 +117,7 @@ interface FormProps extends Omit<ProposalDetailPaneProps, 'proposal'> {
 }
 
 const RuleForm: React.FC<FormProps> = ({
-  proposal, canEdit, canDecide, editable, busy, ruleSetName, firmRefusals, onAccept, onReject, onSave,
+  proposal, canEdit, canDecide, editable, noDraftVersion, busy, ruleSetName, firmRefusals, onAccept, onReject, onSave,
 }) => {
   const s = useStyles();
   const def = ruleTypeDef(proposal.ruleType);
@@ -411,6 +413,11 @@ const RuleForm: React.FC<FormProps> = ({
       {mayDecide && decideHint && (
         <Text size={200} className={s.muted}>
           {decideHint}
+        </Text>
+      )}
+      {(canEdit || canDecide) && noDraftVersion && (
+        <Text size={200} className={s.muted} data-testid="detail-no-draft">
+          This Procedure has no Draft version, so its rules cannot be changed here. Add a version in the Procedures page, then reload.
         </Text>
       )}
       {!canEdit && !canDecide && (
