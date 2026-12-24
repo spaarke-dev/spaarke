@@ -1,14 +1,14 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-24 ~13:15Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-24 ~14:45Z. State, not history: rewrite at every checkpoint.
 > Deployed work: `notes/deploy-log.md`. How-to, and uac-r2's handover: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |---|---|
-| **Active** | Nothing is deploying. Build 100 `437893234b` is live on the dev BFF, watch PASSED 05:58:30Z. Console and `sprk_procedurespage` from the same source are live since 06:05Z |
-| **Next action** | Wait for: the owner's look at the add-ins' Email tab, mcp-r3 (one matter and one project created, linked, filed) and intake (the owner's NDA test). **No dev BFF restart before intake reports that test, except a rollback.** When it passes: the engine image swap (approved, steps below), then the next BFF build |
+| **Active** | Nothing is deploying. Dev: BFF build 100 `437893234b`, Console `3442e94243`, `sprk_procedurespage` `6b3637be4d`, add-ins `95ed14b0dc` |
+| **Next action** | (1) The owner's answer in THIS session on the new duty "keep project sessions moving" (PR #4609, open; claimed by the parent session, asked here ~14:45Z). Until a yes here: message no session to continue it, set up no recurring check. (2) Wait for the owner's look at the add-ins' Email tab, mcp-r3's live checks, and the owner's NDA test. **No dev BFF restart before intake reports that test, except a rollback.** When it passes: the engine image swap (approved, steps below), then the next BFF build |
 | **Console** | Only the coordinator publishes it, once the server it needs is live: `gh workflow run deploy-spaarke-ai.yml -f environment=dev`. A merge only builds (checked on #4581's merge run 51592604394: both deploy jobs skipped, live Console unchanged) |
 | **Ribbons (#4570)** | NOT live in the app (feed still old at 13:08Z). The owner answered "later" (2026-12-24) on Regenerate ribbon metadata: do not ask again unprompted. When they say it is done: `scripts/Test-RibbonAppFeed.ps1 -Entity sprk_procedureversion -Rules @{ 'sprk.sprk_procedureversion.FormExisting.DisplayRule'=$true; 'sprk.sprk_procedure.FormExisting.DisplayRule'=$true }`, then ebilling checks in a browser without saved data |
 | **Cleanup** | None. Only build 99's rollback copy is left in `deploy/rollback` |
@@ -89,10 +89,22 @@ Procedure: `docs/procedures/dev-bff-deploy-coordination.md`. Plus: read "Failed:
 - **Rules job (#4555, rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`):** stays undeployed (`deployRulesJob = false`); the first deployment needs the owner's go.
 - **mcp-r3** (`local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`): tell it when the build with #4566 is live. Dev Redis (`spaarke-bff-redis-dev`, Balanced_B0, AllKeysLRU, about 1% used) is small for its 42 MB, 4-hour drafts: small files first. Its MCP route now takes 48 MiB requests (owner decision 2026-12-12; sign-in and rate limit run before the body is read); one such call can use about 250 to 420 MiB of BFF memory (#4242), so it tells me before a large test and I watch memory.
 
-## Open for the owner
+## Open for the owner (read-only survey of the sessions, ~14:40Z)
 
-1. NDA test: submit an NDA through the Front Door on dev as Tony Howe (intake).
-2. Regenerate ribbon metadata: "later".
+The owner answers in the session that asked. No standing test-data permission on dev exists: those stay with the owner.
+
+1. intake: look at RQST-0025 as Tony Howe, then submit the test NDA. Holds up the engine image and the next BFF build.
+2. mcp-r3: sign in to the dev Console in its browser pane; OK for about two test matters and two test projects.
+3. uac-r2: lock "Created By (Person)" on the IP Renewal table on dev?
+4. ci-self-hosting: benchmark VM as `Standard_D16ads_v6`?
+5. messaging: pass its private access note to uac-r2? (details stay out of git)
+6. field-mapping: sign in for the thread list check, with or without a rename.
+7. rre-414: a question is open on its screen (not read here).
+8. mcp-r2: go for its browser checks (019, 029, 039) and wrap-up 090.
+9. accelerator-claude-r2: run L1 in Claude (since 2026-12-22).
+10. Here: the add-ins' Email tab (`.md` file; remove a file during upload); Regenerate ribbon metadata ("later").
+
+Working or finishing on their own then: ebilling, provisioning, data-onboarding, rules-engine, ip-module, word-add-in (#4608). Nothing to do: ontology, contracts-r2 (`specialist-legal-agents-r1`), ai-consolidation (a matter and project pre-fill, not urgent).
 
 ## Later: self-hosted CI runners
 
