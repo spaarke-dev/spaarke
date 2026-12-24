@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="003" project="spaarkeai-mcp-bff-api-r3">
+  <metadata>
+    <title>Re-check field-set columns on DEV Dataverse</title>
+    <phase>0 Foundation and proofs</phase>
+    <gate>startable</gate>
+    <status>completed</status>
+    <rigor>MINIMAL</rigor>
+    <rigor-reason>Read-only inventory of Dataverse metadata written to a notes file</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Mechanical metadata read with an exact column list</model-tier-reason>
+    <effort>medium</effort>
+    <parallel-group>A</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <parallel-reason>Writes only notes/dev-fieldset-columns.md; read-only against DEV</parallel-reason>
+    <deps>none</deps>
+    <tags>dataverse, fields</tags>
+    <estimated-effort>1 hour</estimated-effort>
+  </metadata>
+
+  <prompt>Read the DEV Dataverse metadata for sprk_matter and sprk_project and confirm the logical names, types, display names, lookup targets and field-security flags of the FR-14 field-set columns, so task 010's RecordFieldSets is built on verified names (FR-14b, NFR-07).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Dataverse metadata (EntityDefinitions, attributes, lookups, field security).</role>
+  <goal>projects/spaarkeai-mcp-bff-api-r3/notes/dev-fieldset-columns.md holds one row per field-set column per table: logical name, attribute type, display name, lookup target entity, IsSecured, and match / differs against the SpaarkeMaster solution and spec FR-14.</goal>
+
+  <context>
+    <background>Spec FR-14 and D-005. Columns to check. Matter: sprk_matternumber, sprk_mattername, sprk_matterdescription, the matter-type lookup, the practice-area lookup, sprk_assignedtointernal. Project: sprk_projectnumber, sprk_projectname, sprk_projectdescription, the project-type lookup, the practice-area lookup, sprk_assignedtointernal. Also the not-editable set: sprk_assignedtoexternal, sprk_assignedattorney1/2, sprk_assignedparalegal1/2, sprk_assignedlawfirm1/2 (confirm their logical names exist). Solution check made while authoring this task (SpaarkeMaster Entity.xml + Other/Relationships): the matter-type lookup COLUMN is sprk_mattertype (target entity sprk_mattertype_ref), the practice-area lookup column on both tables is sprk_practicearea (target sprk_practicearea_ref), and the project-type lookup column is sprk_projecttype_ref. Spec FR-14 names sprk_mattertype_ref and sprk_practicearea_ref as columns; those are the TARGET entity names. RecordTableRules.cs OptionalReferenceLookups ("sprk_mattertype", "sprk_practicearea") agrees with the solution. DEV is the tie-breaker.</background>
+    <relevant-files>
+      <file role="output">projects/spaarkeai-mcp-bff-api-r3/notes/dev-fieldset-columns.md</file>
+      <file role="canonical-reference">src/dataverse/solutions/SpaarkeMaster/Entities/sprk_Matter/Entity.xml</file>
+      <file role="canonical-reference">src/dataverse/solutions/SpaarkeMaster/Entities/sprk_Project/Entity.xml</file>
+      <file role="canonical-reference">src/dataverse/solutions/SpaarkeMaster/Other/Relationships/sprk_MatterType_Ref.xml</file>
+      <file role="canonical-reference">src/dataverse/solutions/SpaarkeMaster/Other/Relationships/sprk_PracticeArea_Ref.xml</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordTableRules.cs (:190 matter, :223 project)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="none" status="complete">No prerequisites</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-002">Read-only: no Dataverse write, schema change or solution import in this task. Any schema gap found is reported, never fixed here (project CLAUDE.md §5: a schema change needs the owner's go).</constraint>
+    <constraint source="project">Use Dataverse MCP describe_table if available in the session, else Web API GET EntityDefinitions(LogicalName='…')/Attributes with $select=LogicalName,AttributeType,DisplayName,IsSecured and the ManyToOneRelationships for lookup targets. If neither is reachable, record the solution-file values and mark DEV "not checked" (project CLAUDE.md §5).</constraint>
+    <constraint source="project">The note records metadata only; no record data.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>.claude/skills/dataverse-mcp-usage/SKILL.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/notes/decisions.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/spec.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/CLAUDE.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the listed attributes from DEV for sprk_matter and sprk_project (logical name, type, display name, IsSecured) and the lookup targets.</step>
+    <step order="2">Compare each with the SpaarkeMaster Entity.xml and with spec FR-14 / D-005; mark match or differs.</step>
+    <step order="3">Write notes/dev-fieldset-columns.md with a table per record type and a "Differences" section stating the correct logical name for task 010.</step>
+    <step order="4">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory: task-create Step 5, FAILURE-MODES G-16), set the POML &lt;status&gt; to completed, and run pwsh scripts/check-task-status-drift.ps1</step>
+    <step order="5">If any deviations from plan, document in projects/spaarkeai-mcp-bff-api-r3/notes/ (decisions go to notes/decisions.md)</step>
+  </steps>
+
+  <escalation>
+    <trigger>If any column differs from D-005 / spec FR-14 beyond the known lookup-column naming above (for example sprk_assignedtointernal missing on DEV, a different display name the owner chose, or a field-set column with IsSecured true), STOP and escalate per root CLAUDE.md §6 with the DEV value; do not pick a substitute column.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="dataverse-mcp">describe_table (if available)</tool>
+    <tool name="pwsh">Web API GET EntityDefinitions (read-only)</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/spaarkeai-mcp-bff-api-r3/notes/dev-fieldset-columns.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The note lists every field-set column of both tables (six each) with logical name, type, display name, lookup target and IsSecured, from DEV (or marked "not checked" with the reason).</criterion>
+    <criterion testable="true">The note confirms the logical names of the seven not-editable columns on both tables, or marks the ones that do not exist.</criterion>
+    <criterion testable="true">A "Differences" section states, for each spec FR-14 name that is not the column's logical name (expected: sprk_mattertype_ref, sprk_practicearea_ref), the correct column name and its target entity.</criterion>
+    <criterion testable="true">Negative: no write, schema change or record-data read happened.</criterion>
+  </acceptance-criteria>
+
+  <notes>Spec FR-14b, NFR-07, D-005. Task 010 consumes this note; 019 reports it to the owner for confirmation of the field set (Phase 0 exit).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -1,0 +1,88 @@
+# Builds, tests and scans the rules job's image (spaarke-rules-engine-r1 piece 414b).
+# It does NOT push: the job is not deployed yet. The task that deploys it adds the push, copied from
+# build-intake-engine-image.yml, so this workflow needs no Azure sign-in and no write permission.
+
+name: Build Rules Job Image
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'src/server/services/Sprk.Rules.Job/**'
+      - 'src/server/shared/Spaarke.Rules/**'
+      - 'tests/unit/Sprk.Rules.Job.Tests/**'
+      - 'global.json'
+      - 'Directory.Build.props'
+      - '.github/workflows/build-rules-job-image.yml'
+  pull_request:
+    paths:
+      - 'src/server/services/Sprk.Rules.Job/**'
+      - 'src/server/shared/Spaarke.Rules/**'
+      - 'tests/unit/Sprk.Rules.Job.Tests/**'
+      - 'global.json'
+      - 'Directory.Build.props'
+      - '.github/workflows/build-rules-job-image.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-rules-job-image-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  IMAGE: sprk-rules-job:${{ github.sha }}
+  # A guard against copying too much into the image, not a target.
+  MAX_COMPRESSED_MB: '150'
+
+jobs:
+  build-test-scan:
+    name: Build, test and scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Job tests
+        run: dotnet test tests/unit/Sprk.Rules.Job.Tests/Sprk.Rules.Job.Tests.csproj -c Release --nologo
+
+      - name: Build the image
+        run: docker build -f src/server/services/Sprk.Rules.Job/Dockerfile -t "$IMAGE" .
+
+      # Without settings the job must start, name what is missing and exit 2. That proves the image can run at all.
+      - name: Start the image without settings
+        run: |
+          set +e
+          output="$(docker run --rm --network none "$IMAGE")"
+          code=$?
+          echo "$output"
+          if [ "$code" -ne 2 ] || ! grep -q '"SettingsError"' <<< "$output"; then
+            echo "::error::Expected exit code 2 and a SettingsError line, got exit code $code."
+            exit 1
+          fi
+
+      - name: Refuse a root user and an oversized image
+        run: |
+          set -euo pipefail
+          user="$(docker image inspect "$IMAGE" --format '{{.Config.User}}')"
+          case "$user" in ''|0|0:*|root|root:*) echo "::error::The image runs as root."; exit 1 ;; esac
+          mb=$(( $(docker save "$IMAGE" | gzip -c | wc -c) / 1024 / 1024 ))
+          echo "Compressed: ${mb} MB (limit ${MAX_COMPRESSED_MB} MB), user ${user}" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$mb" -gt "$MAX_COMPRESSED_MB" ]; then echo "::error::The image is larger than ${MAX_COMPRESSED_MB} MB."; exit 1; fi
+
+      - name: Scan (fails on a HIGH or CRITICAL finding that has a fix)
+        uses: aquasecurity/trivy-action@v0.36.0
+        env:
+          TRIVY_PKG_TYPES: 'os,library'
+        with:
+          scan-type: 'image'
+          image-ref: ${{ env.IMAGE }}
+          format: 'table'
+          severity: 'HIGH,CRITICAL'
+          ignore-unfixed: true
+          exit-code: '1'

@@ -249,6 +249,8 @@ jobs:
               - 'src/client/widgets/spaarke-search-results/**'
               - 'src/client/widgets/spaarke-playbook-run/**'
               - 'src/client/widgets/spaarke-email-compose/**'
+              - 'src/client/widgets/spaarke-record-card/**'
+              - 'src/client/widgets/spaarke-record-create/**'
               - 'src/client/widgets/shared/**'
               - 'src/client/shared/Spaarke.UI.Components/src/components/EmailComposer/**'
               # The briefing widget's build shims re-export deep paths of the shared library, so a change there changes the built page.
@@ -1308,6 +1310,28 @@ jobs:
 
       - name: Test the email compose widget
         working-directory: src/client/widgets/spaarke-email-compose
+        run: npx jest --ci
+
+      # spaarkeai-mcp-bff-api-r3 task 013: the record card widget is embedded the same way (ui://spaarke/record-card.html).
+      - name: Build the record card widget
+        working-directory: src/client/widgets/spaarke-record-card
+        run: |
+          npm install --legacy-peer-deps --no-audit --no-fund
+          npm run build
+
+      - name: Test the record card widget
+        working-directory: src/client/widgets/spaarke-record-card
+        run: npx jest --ci
+
+      # spaarkeai-mcp-bff-api-r3 task 029: the create widget is embedded the same way (ui://spaarke/record-create.html).
+      - name: Build the create widget
+        working-directory: src/client/widgets/spaarke-record-create
+        run: |
+          npm install --legacy-peer-deps --no-audit --no-fund
+          npm run build
+
+      - name: Test the create widget
+        working-directory: src/client/widgets/spaarke-record-create
         run: npx jest --ci
 
       - name: Conformance suite against the real BFF MCP route

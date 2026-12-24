@@ -63,6 +63,7 @@ public class WriterOnlyTablesWritersGuardTests
     internal static readonly string[] GeneralUpdate =
     [
         "Sprk.Bff.Api.Services.Ai.Handlers.DataverseUpdateRecordHandler",
+        "Sprk.Bff.Api.Services.Records.RecordUpdateService",
         "Sprk.Bff.Api.Services.Ai.Nodes.UpdateRecordActionCore",
         "Sprk.Bff.Api.Services.Ai.Nodes.UpdateRecordNodeExecutor",
         "Sprk.Bff.Api.Services.Ai.PublicContracts.ActionSeam",

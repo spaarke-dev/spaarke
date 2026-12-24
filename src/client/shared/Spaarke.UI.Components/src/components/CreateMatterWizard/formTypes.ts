@@ -13,6 +13,7 @@
 
 import type { IDataService, INavigationService } from '../../types/serviceInterfaces';
 import type { IUploadedFile } from './wizardTypes';
+import type { IHostStagedFile } from '../FileUpload/fileUploadTypes';
 import type { AuthenticatedFetchFn } from '../../utils/fetchTypes';
 
 // ---------------------------------------------------------------------------
@@ -181,6 +182,19 @@ export interface ICreateRecordStepProps {
    * upload to the BFF AI pre-fill endpoint.
    */
   uploadedFiles: IUploadedFile[];
+
+  /**
+   * Files the host already holds (spaarkeai-mcp-bff-api-r3 task 030): when non-empty the AI pre-fill runs from these
+   * (their ids, through `authenticatedFetch`) instead of `uploadedFiles`. Omitted: the pre-fill uses `uploadedFiles`.
+   */
+  hostStagedFiles?: ReadonlyArray<IHostStagedFile>;
+  /**
+   * Host mode only (task 030 fix round 1): true once the host pre-fill has been applied in this wizard session, so a
+   * Back-then-Next remount of this step does not re-run it over the user's edits. Ignored without `hostStagedFiles`.
+   */
+  hostPrefillDone?: boolean;
+  /** Host mode only: called after the pre-fill has been applied to the form (the wizard keeps the "done" flag). */
+  onHostPrefillApplied?: () => void;
 
   /**
    * Called by the step when form validity changes.  The parent wizard uses

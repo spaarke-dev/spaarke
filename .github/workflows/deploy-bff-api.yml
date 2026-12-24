@@ -128,6 +128,20 @@ jobs:
           npm install --legacy-peer-deps --no-audit --no-fund
           npm run build
 
+      # spaarkeai-mcp-bff-api-r3 task 013 (FR-09, NFR-03, NFR-10): the record card widget, embedded the same way (ui://spaarke/record-card.html).
+      - name: 'Build the Spaarke record card widget (size gate: fails above 3 MB)'
+        working-directory: src/client/widgets/spaarke-record-card
+        run: |
+          npm install --legacy-peer-deps --no-audit --no-fund
+          npm run build
+
+      # spaarkeai-mcp-bff-api-r3 task 029 (FR-04, NFR-03, NFR-10): the create widget, embedded the same way (ui://spaarke/record-create.html).
+      - name: 'Build the Spaarke create widget (size gate: fails above 3 MB)'
+        working-directory: src/client/widgets/spaarke-record-create
+        run: |
+          npm install --legacy-peer-deps --no-audit --no-fund
+          npm run build
+
       - name: Build
         run: dotnet build ${{ env.API_PROJECT }} -c Release --no-restore
 
@@ -186,6 +200,26 @@ jobs:
             exit 1
           fi
           echo "Email compose widget is embedded."
+
+      - name: Verify the record card widget is embedded in the published BFF
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! grep -aq "Sprk.Bff.Api.Widgets.record-card.html" ./publish/Sprk.Bff.Api.dll; then
+            echo "::error::The published Sprk.Bff.Api.dll does not embed the record card widget (Sprk.Bff.Api.Widgets.record-card.html). The widget build step did not produce src/client/widgets/spaarke-record-card/dist/index.html."
+            exit 1
+          fi
+          echo "Record card widget is embedded."
+
+      - name: Verify the create widget is embedded in the published BFF
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! grep -aq "Sprk.Bff.Api.Widgets.record-create.html" ./publish/Sprk.Bff.Api.dll; then
+            echo "::error::The published Sprk.Bff.Api.dll does not embed the create widget (Sprk.Bff.Api.Widgets.record-create.html). The widget build step did not produce src/client/widgets/spaarke-record-create/dist/index.html."
+            exit 1
+          fi
+          echo "Create widget is embedded."
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v6
