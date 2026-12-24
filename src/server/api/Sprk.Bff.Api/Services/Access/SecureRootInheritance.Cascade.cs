@@ -241,7 +241,7 @@ public static class AccessFollowsParent
     public const string SecureFlagReasonCode = "sdap.access.secure_flag_transition_only";
 
     /// <summary>The secure flag's column.</summary>
-    internal const string SecureFlagColumn = "sprk_issecure";
+    internal const string SecureFlagColumn = Spaarke.Dataverse.Invariants.RecordColumnSets.SecureFlagColumn;
 
     /// <summary>True when a write key names <c>sprk_issecure</c> (any spelling a BFF writer uses).</summary>
     internal static bool NamesSecureFlag(IEnumerable<KeyValuePair<string, object?>> writes) =>

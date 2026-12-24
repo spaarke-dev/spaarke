@@ -1,11 +1,11 @@
-using Spaarke.Dataverse.FieldMapping;
 using Spaarke.Dataverse.Invariants;
-namespace Sprk.Bff.Api.Services.Dataverse.FieldMapping;
+
+namespace Spaarke.Dataverse.FieldMapping;
 
 /// <summary>
 /// field-mapping-server-write-path-r1 task 067 (UAC-r2 condition C3): the closed list of ACCESS-MODEL source columns. Field
 /// mapping never reads one of these past the caller's column view, whatever a rule says. On create and at email send a rule
-/// that reads one keeps the masked read (<see cref="MappingSourceCallerMask.ApplyAsync"/>); on push it keeps the as-caller
+/// that reads one keeps the masked read (the BFF's <c>MappingSourceCallerMask.ApplyAsync</c>); on push it keeps the as-caller
 /// read; on Repair it keeps the rule that a field-secured source column is not copied. In each case a warning names the
 /// column the rule targets.
 /// </summary>
@@ -21,21 +21,22 @@ namespace Sprk.Bff.Api.Services.Dataverse.FieldMapping;
 /// authority. <c>tests/Spaarke.ArchTests/AccessModelSourceColumnsGuardTests.cs</c> fails when
 /// a column the repo's solution XML marks field-secured on contact, systemuser, sprk_document, sprk_communication or any table
 /// that carries <c>sprk_issecure</c> (in any solution file) is neither on this list nor in that guard's pinned list of business
-/// columns. Consulted by <see cref="MappingSourceCallerMask"/> (create and send), the
-/// field-mapping push and Repair.</para>
+/// columns. Consulted by <c>MappingSourceCallerMask</c> (create and send), the
+/// field-mapping push and <see cref="FilingParentMapping"/> (Repair).</para>
+/// <para><b>Moved to <c>Spaarke.Dataverse</c></b> (data-onboarding task 015 slice 4d-4) with the shared mapping member, unchanged; it
+/// reads the user's columns from <see cref="RecordColumnSets.SystemUserAccessColumns"/>.</para>
 /// <para>ADR-010: static, no DI registration.</para>
 /// </remarks>
-internal static class AccessModelSourceColumns
+public static class AccessModelSourceColumns
 {
     /// <summary>Every column starting with this is an access-model column (contact identity-collision state).</summary>
-    internal const string IdentityCollisionPrefix = "sprk_identitycollision";
+    public const string IdentityCollisionPrefix = "sprk_identitycollision";
 
     /// <summary>The columns denied by exact name. A contact's access columns come from the shared
-    /// <see cref="RecordColumnSets.ContactAccessColumns"/>, and a user's from <c>InheritedAccessPermission.AccessColumns["systemuser"]</c>
+    /// <see cref="RecordColumnSets.ContactAccessColumns"/>, and a user's from <see cref="RecordColumnSets.SystemUserAccessColumns"/>
     /// (#4409), so an identity or access column added to either is denied here too.</summary>
-    internal static readonly IReadOnlySet<string> Exact = new HashSet<string>(
-        RecordColumnSets.ContactAccessColumns.Concat(
-            InheritedAccessPermission.AccessColumns[Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.SystemUserEntity]),
+    public static readonly IReadOnlySet<string> Exact = new HashSet<string>(
+        RecordColumnSets.ContactAccessColumns.Concat(RecordColumnSets.SystemUserAccessColumns),
         StringComparer.OrdinalIgnoreCase)
     {
         // contact: the portal identity columns (not in the shared contact set)
@@ -62,7 +63,7 @@ internal static class AccessModelSourceColumns
     };
 
     /// <summary>Whether <paramref name="column"/> is an access-model column (by exact name or by the identity-collision prefix).</summary>
-    internal static bool Contains(string? column)
+    public static bool Contains(string? column)
     {
         if (string.IsNullOrWhiteSpace(column))
             return false;
@@ -72,11 +73,11 @@ internal static class AccessModelSourceColumns
     }
 
     /// <summary>Whether any of <paramref name="columns"/> is an access-model column.</summary>
-    internal static bool AnyIn(IEnumerable<string> columns) => columns.Any(Contains);
+    public static bool AnyIn(IEnumerable<string> columns) => columns.Any(Contains);
 
     /// <summary>The target columns of the <paramref name="rules"/> that read an access-model column (by the engine's own source
     /// columns, so a Concat or Template placeholder counts), trimmed, distinct and in ordinal order.</summary>
-    internal static IReadOnlyList<string> TargetsOfRulesReadingOne(IEnumerable<Spaarke.Dataverse.FieldMappingRuleEntity> rules) =>
+    public static IReadOnlyList<string> TargetsOfRulesReadingOne(IEnumerable<FieldMappingRuleEntity> rules) =>
         rules
             .Where(r => AnyIn(CreateTimeFieldMapping.CollectSourceColumns([r])))
             .Select(r => r.TargetField?.Trim())
@@ -88,11 +89,11 @@ internal static class AccessModelSourceColumns
 
     /// <summary>The warning text for a rule whose source is an access-model column, naming the column it targets; the same
     /// words whatever the source holds (it names no value and says nothing about whether one exists).</summary>
-    internal static string ReadAsTheCallerWarning(string targetColumn) =>
+    public static string ReadAsTheCallerWarning(string targetColumn) =>
         $"Field-mapping rule targeting \"{targetColumn}\" reads an access-model column, so it copies only what you can read.";
 
     /// <summary>The Repair warning for a rule whose source is an access-model column, field-secured or not (#4409), naming its
     /// target.</summary>
-    internal static string NotCopiedByRepairWarning(string targetColumn) =>
+    public static string NotCopiedByRepairWarning(string targetColumn) =>
         $"Field-mapping rule targeting \"{targetColumn}\" was not applied: it reads an access-model column.";
 }

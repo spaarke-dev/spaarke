@@ -59,6 +59,12 @@ public sealed class ServerOwnedColumnsCheck : IRowCheck
     /// <inheritdoc />
     public string Name => InvariantName;
 
+    /// <summary>The table's row-1 answer for one column a writer other than a caller proposes, its record number included (a load may
+    /// name a number, a mapping rule never does): the shared mapping member's fixed floor asks this check, so no second reader of the
+    /// table's policy exists.</summary>
+    internal ServerOwnedColumnHit? FirstRefusal(string column) =>
+        ServerOwnedColumnRule.FirstServerOwnedColumn(_table, _policy, [column], numberAllowed: false);
+
     /// <inheritdoc />
     public CheckResult Check(InvariantRow row, InvariantWriteContext context, IReferenceSnapshot refs)
     {

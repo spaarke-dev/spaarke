@@ -173,7 +173,7 @@ public sealed partial class RecordCreationServiceMappingSeamTests
         _callerRead.Paths.Should().Equal($"sprk_matters({OrdinaryMatter:D})");
         outcome.MappingWarnings.Should().ContainSingle().Which.Should().Be(new RecordCreationWarning(
             RecordCreationWarning.MappingRuleSkippedCode, "sprk_location",
-            Sprk.Bff.Api.Services.Dataverse.FieldMapping.AccessModelSourceColumns.ReadAsTheCallerWarning("sprk_location")));
+            Spaarke.Dataverse.FieldMapping.AccessModelSourceColumns.ReadAsTheCallerWarning("sprk_location")));
     }
 
     /// <summary>

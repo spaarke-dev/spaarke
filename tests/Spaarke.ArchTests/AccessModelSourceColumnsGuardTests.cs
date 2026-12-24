@@ -1,5 +1,5 @@
 using System.Xml.Linq;
-using Sprk.Bff.Api.Services.Dataverse.FieldMapping;
+using Spaarke.Dataverse.FieldMapping;
 using Xunit;
 
 namespace Spaarke.ArchTests;
