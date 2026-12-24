@@ -17,7 +17,7 @@ This guide explains the full CI/CD workflow for Spaarke development. The pipelin
 - **Local quality gates** run before commits (code-review, adr-check, lint)
 - **`CI / Router`** (`ci-router.yml`) is the required status check on every PR to `master` — it dispatches a blocking Tier 1 and an advisory Tier 2. The ruleset also requires `Client lint (type-aware ratchet)` (`client-lint.yml`)
 - Several other workflows report on PRs (actionlint, `css-reset-gate.yml`, `office-addins-tests.yml`, path-scoped gates) but are **not** in the required-check list, so a red there does not by itself block merge
-- **Deployment is operator-driven**: every deploy workflow in this repo is either `workflow_dispatch`-only, or auto-deploys only to a non-production target (dev slot). Production always requires a manual trigger or a GitHub Environment reviewer approval
+- **Deployment is operator-driven**: every deploy workflow in this repo deploys only on a manual start (`workflow_dispatch`); a push to `master` at most builds. Production always takes a manual trigger and the **production gate**: the owner's deploy window, and the reviewer of the GitHub environment while the repository is public ([when each applies](production-release.md#production-deploy-window-github-workflows))
 - The legacy monolithic pipeline (`sdap-ci.yml` + its `sdap-ci-docs-only.yml` fallback) was **retired on 2026-10-14** (ci-cd-unit-test-remediation-r1 task 077) and archived at `docs/archive/workflows/`. Its checks with no Router equivalent moved to `ci-standalone-checks.yml` (advisory); where each job went: `projects/ci-cd-unit-test-remediation-r1/notes/sdap-ci-retirement.md`
 - **CI failures are never silent**: see [How CI problems are surfaced](#how-ci-problems-are-surfaced)
 - **Actions minutes are billed** since the repo went private (2026-12-08). Owner-approved trim, 2026-12-09:
@@ -133,10 +133,9 @@ Closing an alert by hand does not silence the check: the next failing run reopen
                               │ (merge to master)
                               ▼
 ┌─────────────────────────────────────────────────────────────────────┐
-│         MASTER — path-triggered auto-deploy / auto-publish           │
+│         MASTER — path-triggered build / auto-publish                 │
 │                                                                      │
-│  deploy-spaarke-ai.yml  → builds + deploys the dev web resource      │
-│  deploy-office-addins.yml → builds + deploys the Static Web App      │
+│  deploy-office-addins.yml → builds + packages (uploads nothing)      │
 │  publish-provisioning-arm-artifacts.yml → Bicep → ARM JSON artifact  │
 │  build-provisioning-sidecar.yml → builds, scans, pushes sidecar image│
 │  ci-standalone-checks.yml → advisory checks + quality alerts         │
@@ -153,6 +152,7 @@ Closing an alert by hand does not silence the check: the next failing run reopen
 │  deploy-promote.yml        — direct-target dev / staging / production│
 │  deploy-infrastructure.yml — dispatch re-runs validation only (no    │
 │                               deploy; customer stamps = L2 H2a)      │
+│  deploy-office-addins.yml  — build a master commit → upload to SWA   │
 │  deploy-teams-app.yml      — packages + publishes a GitHub artifact  │
 │                               (admin uploads to the org catalog)     │
 │  deploy-external-spa.yml   — deploy the external SPA to an SWA       │
@@ -162,7 +162,7 @@ Closing an alert by hand does not silence the check: the next failing run reopen
                               ▼
 ┌─────────────────────────────────────────────────────────────────────┐
 │                          SCHEDULED                                    │
-│  mutation-nightly.yml (daily, 09:30 UTC; max_files cap a night)       │
+│  mutation-nightly.yml (daily, 09:30 UTC; one job per file, rest carried over)       │
 │  issues-dashboard.yml (every 6h + issue events)                       │
 │  nightly-health.yml (daily, 09:40 UTC; jscpd sweep Mon 10:40 UTC)     │
 │  client-tests.yml (nightly, 10:00 UTC)                                │
@@ -185,8 +185,8 @@ Closing an alert by hand does not silence the check: the next failing run reopen
 | `deploy-bff-api.yml` | Manual dispatch | n/a | N/A (deploy) |
 | `deploy-promote.yml` | Manual dispatch | n/a | N/A (deploy) |
 | `deploy-infrastructure.yml` | PR/push (bicep paths), manual dispatch | n/a | Reports only — not in the required-check list (lint + compile; deploys nothing) |
-| `deploy-office-addins.yml` | Push to `master`/`work/SDAP-outlook-office-add-in` (paths), dispatch | n/a | N/A (auto-deploys) |
-| `deploy-spaarke-ai.yml` | Push to `master` (paths), dispatch | n/a | N/A (auto-deploys to dev; production is manual + environment approval) |
+| `deploy-office-addins.yml` | Push to `master` (paths): build only; manual dispatch: upload | n/a | N/A (dev: the release coordinator starts it) |
+| `deploy-spaarke-ai.yml` | Push to `master` (paths): build only; manual dispatch: deploy | n/a | N/A (dev: the release coordinator starts it; production needs the production gate; see its section below) |
 | `deploy-teams-app.yml` | Manual dispatch | n/a | N/A (builds, packages, publishes an artifact — not a live deploy) |
 | `deploy-external-spa.yml` | Manual dispatch | n/a | N/A (deploy) |
 | `publish-provisioning-arm-artifacts.yml` | Push to `master` (bicep paths), dispatch | n/a | N/A (publish) |
@@ -215,13 +215,13 @@ Closing an alert by hand does not silence the check: the next failing run reopen
 | `deploy-bff-api.yml` | Deploy BFF API | Manual deploy | Build, test, publish a versioned artifact to blob storage (H9), deploy to staging slot, verify, swap to production, verify, auto-rollback |
 | `deploy-external-spa.yml` | Deploy External SPA (Static Web App) | Manual deploy | Build + deploy the external Secure Project Workspace SPA to Azure Static Web Apps |
 | `deploy-infrastructure.yml` | Validate Bicep Infrastructure | PR/push (scoped) / dispatch; reports only | Lint every Bicep file, compile `customer.bicep` + remaining `stacks/*.bicep`. Deploys nothing — customer stamps are deployed only by the L2 control plane (H2a) |
-| `deploy-office-addins.yml` | Deploy Office Add-ins to Azure Static Web App | Auto deploy (push) | Build the Outlook + Word add-ins (plus the unified Outlook+Word app package on `master`) and deploy to an Azure Static Web App |
-| `deploy-promote.yml` | Environment Promotion | Manual deploy | Direct-target deploy to dev/staging/production with smoke tests; production requires reviewer approval |
-| `deploy-spaarke-ai.yml` | Deploy SpaarkeAi | Auto deploy (push) to dev; manual+approval to prod | Build the single-file HTML bundle, deploy it as the `sprk_spaarkeai` Dataverse web resource |
+| `deploy-office-addins.yml` | Deploy Office Add-ins to Azure Static Web App | Manual deploy to dev (release coordinator) | Build the Outlook + Word add-ins plus the unified Outlook+Word app package, and upload the site to an Azure Static Web App |
+| `deploy-promote.yml` | Environment Promotion | Manual deploy | Direct-target deploy to dev/staging/production with smoke tests; production needs the [production gate](production-release.md#production-deploy-window-github-workflows) |
+| `deploy-spaarke-ai.yml` | Deploy SpaarkeAi | Manual deploy to dev (release coordinator); manual + production gate to prod | Build the single-file HTML bundle, deploy it as the `sprk_spaarkeai` Dataverse web resource |
 | `deploy-teams-app.yml` | Deploy Teams App Package | Manual | Build the external-spa Teams surface as a sanity gate, package the Teams manifest, publish it as a GitHub artifact |
 | `issues-dashboard.yml` | issues-dashboard | Scheduled + issue events / advisory | Regenerates the pinned Issues & Quality Dashboard issue (see Quality alerts) |
 | `master-ci-alert.yml` | Master CI Alert | `workflow_run` / advisory | Raises or clears the `router-master` and `tier2-master/full-unit-tests` quality alerts when `CI` completes on a master push |
-| `mutation-nightly.yml` | mutation-nightly | Schedule (daily 09:30 UTC) + dispatch / advisory | Stryker.NET mutation run over the allowlisted security/contract BFF files changed in the last 24h; raises the `mutation-nightly` quality alert |
+| `mutation-nightly.yml` | mutation-nightly | Schedule (daily 09:30 UTC) + dispatch / advisory | Stryker.NET mutation run over the allowlisted security/contract BFF files changed since the last covered run, one job per file; raises the `mutation-nightly` quality alert |
 | `nightly-health.yml` | nightly-health | Scheduled / advisory | Flake hunt, bundle-size drift, vuln scan, full integration suite, coverage observation, Trivy filesystem scan, dependency audit, Graph app-role parity; weekly jscpd duplication sweep; one quality alert per check + rolling tracking issue |
 | `office-addins-tests.yml` | Office Add-ins Tests (Gate) | PR/push (scoped); reports only | Gated jest ratchet (56 of 56 suites), production-only TypeScript typecheck, office-scope C# server suites, ESLint |
 | `publish-dataverse-solutions-manifest.yml` | Publish Dataverse Solutions Manifest | Manual publish (release-time); PR dry run | Packs SpaarkeMaster managed + unmanaged from `src/dataverse/solutions/SpaarkeMaster`, checks both, and publishes them with the `dataverse-solutions-latest.json` manifest H6 reads (T218d) |
@@ -549,6 +549,29 @@ Before merging any PR to master, verify all of the following:
 
 The subsections below are grouped by what each workflow does: the PR gate, standalone PR-time checks, deploy workflows, provisioning artifact publishers, and scheduled/operational workflows (the last group is detailed further in [Scheduled Workflows](#scheduled-workflows)).
 
+### Which runner a job uses
+
+The repository variable `CI_SELF_HOSTED` moves Linux CI between GitHub-hosted runners and the project's own runners without a commit. `true` selects our runners for jobs that start after the change; any other value, or no variable, selects `ubuntu-latest`. Jobs that deploy, publish, sign in to Azure or name an environment never follow the variable, and neither do Windows jobs.
+
+To add a CI job:
+
+1. Copy one of these two lines exactly. Use the light one for a job that takes under 1 minute.
+
+   ```yaml
+   runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci' || 'ubuntu-latest' }}        # heavy
+   runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci-light' || 'ubuntu-latest' }}  # light
+   ```
+
+2. Pin each action to a commit SHA, with the tag as a comment: `uses: owner/action@<40-hex SHA> # v6`.
+3. Switch GitHub's cache off on our runners: `if: vars.CI_SELF_HOSTED != 'true'` on an `actions/cache` step, and `cache: ${{ vars.CI_SELF_HOSTED != 'true' && 'npm' || '' }}` on a setup action. A job that stays on a hosted runner keeps its cache: no condition there.
+4. Use only tools that `scripts/ci-runners/bootstrap.sh` installs or that the job downloads itself. A job on our runners has no `sudo`, and other jobs run on the same machine at the same time, so it must not listen on a fixed port or write to a fixed path such as `/tmp/x` (use `$RUNNER_TEMP`). It has no Docker either: no `container:` or `services:`.
+5. Read no secret except `secrets.GITHUB_TOKEN`, in any key. A job that needs another secret stays on a hosted runner.
+6. A job that cannot meet these conditions keeps `runs-on: ubuntu-latest` and gets a line with the reason in `HostedJobs` in the guard class.
+
+A workflow whose artifact a deploy or publish workflow downloads stays on hosted runners as a whole. A workflow that stays hosted calls no workflow that can use our runners, and a job that signs in, names an environment or reads a secret downloads no artifact of a run that can use them.
+
+Enforced by: `WorkflowRunnerPolicyGuardTests` (`tests/Spaarke.ArchTests/`), which runs in the Tier 1 `arch-tests` job. Its baseline, `Baselines/workflow-runner-policy-baseline.json`, lists the violations that existed when the rule was added. It only shrinks: delete an entry when you fix it.
+
 ### CI Gate (PR / Push / Merge Queue)
 
 #### `ci-router.yml` — CI (job: `Router`)
@@ -635,7 +658,7 @@ Builds the Exchange-policy provisioning sidecar image, runs Trivy (`scan-type: i
 
 **Triggers**: `workflow_dispatch` only (the `push: master` auto-deploy trigger was removed — BFF deploys are operator-driven)
 
-**Pipeline**: `build` → `test` → `deploy-staging` → `verify-staging` → `swap-production` (environment `production`, requires reviewer approval) → `verify-production` → `rollback` (auto, on production health-check failure) → `summary`. The `build` job additionally zips the publish output, runs three r3 gates (god-class ratchet, the I1–I5 ArchTests, naming-conformance), and pushes `bff-api-{buildId}.zip` + a `latest.json` manifest to the `provisioning-artifacts` blob container for the future H9 artifact-based customer-stamp deploy path (`graphAppRoleParity` is always recorded `Skipped` in the manifest — it is a per-customer-deployment property, not a property of this build). **Secrets**: `AZURE_CLIENT_ID`/`AZURE_TENANT_ID`/`AZURE_SUBSCRIPTION_ID` (OIDC). Zero-downtime via staging-slot swap; `cancel-in-progress: false`.
+**Pipeline**: `build` → `test` → `deploy-staging` → `verify-staging` → `swap-production` (environment `production`, needs the [production gate](production-release.md#production-deploy-window-github-workflows)) → `verify-production` → `rollback` (auto, on production health-check failure) → `summary`. The `build` job additionally zips the publish output, runs three r3 gates (god-class ratchet, the I1–I5 ArchTests, naming-conformance), and pushes `bff-api-{buildId}.zip` + a `latest.json` manifest to the `provisioning-artifacts` blob container for the future H9 artifact-based customer-stamp deploy path (`graphAppRoleParity` is always recorded `Skipped` in the manifest — it is a per-customer-deployment property, not a property of this build). **Secrets**: `AZURE_CLIENT_ID`/`AZURE_TENANT_ID`/`AZURE_SUBSCRIPTION_ID` (OIDC). Zero-downtime via staging-slot swap; `cancel-in-progress: false`.
 
 #### `deploy-infrastructure.yml` — Validate Bicep Infrastructure
 
@@ -655,21 +678,21 @@ target were retired by task 249, 2026-10-02.)*
 
 #### `deploy-office-addins.yml` — Deploy Office Add-ins to Azure Static Web App
 
-**Triggers**: `push` → `master` or `work/SDAP-outlook-office-add-in`, paths: `src/client/office-addins/**`, `src/client/shared/Spaarke.Auth/**`, one `provenance.ts` leaf file, or the workflow file itself; also `workflow_dispatch`
+**Triggers**: `push` → `master`, paths: `src/client/office-addins/**`, `src/client/shared/Spaarke.Auth/**`, one `provenance.ts` leaf file, the `InvoiceAttachmentMarking/**` folder, or the workflow file itself: builds and packages, uploads nothing. `workflow_dispatch` (required `commit_sha`: the full 40-character SHA of a commit on `master`): builds that commit and uploads it. The release coordinator publishes to dev with `gh workflow run deploy-office-addins.yml -f commit_sha=<full SHA on master>`, after the BFF routes the add-ins need are live. A merged change to the add-ins reaches the site only then
 
-One job (`build_and_deploy`) builds `@spaarke/auth` from source first (its `dist/` is gitignored, so a fresh CI checkout needs it built before the add-in install resolves the `file:` dependency), installs and builds the Office Add-ins bundle, **packages the unified Outlook+Word Microsoft 365 app manifest** via `scripts/Package-OfficeAddinUnified.ps1` and uploads it as the `spaarke-addin-unified-package` artifact (merges the two previously-separate host manifests into one package id, schema 1.30), then deploys the webpack `dist/` to the Azure Static Web App. **Secrets**: `AZURE_STATIC_WEB_APPS_API_TOKEN`.
+`build` refuses a manual start whose `commit_sha` is not on `master` (the SHA is shown in the run summary), then builds `@spaarke/auth` from source first (its `dist/` is gitignored, so a fresh CI checkout needs it built before the add-in install resolves the `file:` dependency), installs and builds the Office Add-ins bundle, **packages the unified Outlook+Word Microsoft 365 app manifest** via `scripts/Package-OfficeAddinUnified.ps1` and uploads it as the `spaarke-addin-unified-package` artifact (merges the two previously-separate host manifests into one package id, schema 1.30), and keeps the webpack `dist/` as the `spaarke-addin-static-site` artifact. `deploy` (manual start only, `environment: dev`) uploads that artifact to the Azure Static Web App; rollback is a dispatch with an earlier `commit_sha`. **Secrets**: `AZURE_STATIC_WEB_APPS_API_TOKEN`.
 
 #### `deploy-promote.yml` — Environment Promotion
 
 **Triggers**: `workflow_dispatch` only (`target_environment`, optional `artifact_run_id`, `skip_smoke_tests`). The automatic `workflow_run` trigger (dev auto-promote after "SDAP CI" on master) was **removed** — some `if:` conditions inside the `plan` job still reference `workflow_run` defensively, but no such trigger exists in `on:` today. Its `deployment-packages` artifact comes from a master run of `ci-standalone-checks.yml` (job `release-build`; `sdap-ci.yml` until 2026-10-14). A blank `artifact_run_id` makes the download steps take the latest completed master push run of that workflow that carries the `deployment-packages` artifact (`branch: master`, `event: push`, `workflow_conclusion: completed`, `search_artifacts: true`; a run whose `release-build` passed but an unrelated standalone job was red is still accepted). No such run fails the job (`if_no_artifact_found: fail`; the previous value `error` is not valid and degraded to `ignore`).
 
-**Pipeline**: direct-target deploy (NOT a dev→staging→prod chain — each target environment deploys independently, per the 2026-06-02 D-12 refactor) to `dev` / `staging` / `production`, each with `/ping` + `/healthz` smoke tests; `production` additionally requires `environment: production` reviewer approval. **Secrets**: `AZURE_CLIENT_ID`/`AZURE_TENANT_ID`/`AZURE_SUBSCRIPTION_ID` (OIDC) + `DEV_APP_NAME`/`STAGING_APP_NAME`/`PROD_APP_NAME`.
+**Pipeline**: direct-target deploy (NOT a dev→staging→prod chain — each target environment deploys independently, per the 2026-06-02 D-12 refactor) to `dev` / `staging` / `production`, each with `/ping` + `/healthz` smoke tests; `production` additionally needs the [production gate](production-release.md#production-deploy-window-github-workflows) and the input `artifact_sha`, the full SHA of the `master` commit whose build is deployed. **Secrets**: `AZURE_CLIENT_ID`/`AZURE_TENANT_ID`/`AZURE_SUBSCRIPTION_ID` (OIDC) + `DEV_APP_NAME`/`STAGING_APP_NAME`/`PROD_APP_NAME`.
 
 #### `deploy-spaarke-ai.yml` — Deploy SpaarkeAi
 
-**Triggers**: `push` → `master` (paths: `src/solutions/SpaarkeAi/**` + several `@spaarke/*` shared-lib paths + `src/solutions/LegalWorkspace/**`), `workflow_dispatch` (`environment`: dev/production)
+**Triggers**: `push` → `master` (paths: `src/solutions/SpaarkeAi/**` and every source tree it bundles): builds and smoke-tests the bundle, publishes nothing. `workflow_dispatch` (`environment`: dev/production): builds and publishes. The release coordinator publishes the Console to dev, after the BFF routes it needs are live. A merged change to the Console, or to a source tree it bundles (`extraSourceDirs` in its `vite.config.ts`), reaches dev only then
 
-**Pipeline**: `build` (vite single-file bundle; smoke-tests the bundle for `<!DOCTYPE html>`, an inlined `<script>`, the root mount element, and **no** external script/css URLs per ADR-026) → `deploy-dev` (automatic on `push`, or dispatch with `environment=dev`) → `deploy-production` (manual dispatch only, `environment: production` reviewer approval). Deploys the bundle as the `sprk_spaarkeai` Dataverse web resource via `Deploy-SpaarkeAi.ps1`; there is no slot-swap mechanism, so rollback is re-dispatching against a prior commit SHA. **Secrets**: `AZURE_CLIENT_ID`/`AZURE_TENANT_ID`/`AZURE_SUBSCRIPTION_ID` (OIDC); production additionally needs `SPAARKE_DATAVERSE_PROD_URL`.
+**Pipeline**: `build` (vite single-file bundle; smoke-tests the bundle for `<!DOCTYPE html>`, an inlined `<script>`, the root mount element, and **no** external script/css URLs per ADR-026) → `deploy-dev` (dispatch with `environment=dev`) → `deploy-production` (manual dispatch only, `environment: production`: its reviewer while the repository is public. The deploy window does not cover Dataverse, so keep `SPAARKE_DATAVERSE_PROD_URL` unset; without it the job stops). Deploys the bundle as the `sprk_spaarkeai` Dataverse web resource via `Deploy-SpaarkeAi.ps1`; there is no slot-swap mechanism, so rollback is re-dispatching against a prior commit SHA. **Secrets**: `AZURE_CLIENT_ID`/`AZURE_TENANT_ID`/`AZURE_SUBSCRIPTION_ID` (OIDC); production additionally needs `SPAARKE_DATAVERSE_PROD_URL`.
 
 #### `deploy-teams-app.yml` — Deploy Teams App Package
 
@@ -685,9 +708,9 @@ One job (`build_and_deploy`) builds `@spaarke/auth` from source first (its `dist
 
 **Triggers**: `workflow_dispatch` only (manual-only until a later phase adds a push/path trigger)
 
-**Inputs**: `environment` = `dev` (default) | `prod`. The job runs in the GitHub environment `external-spa-dev` / `external-spa-prod` (put required reviewers on `external-spa-prod`; the prod run is a deliberate human act). The first step rejects any value other than `dev`/`prod`, and a workflow-level `concurrency` group `deploy-external-spa-{environment}` (`cancel-in-progress: false`) queues overlapping runs for the same environment. **Ref**: dispatch only from tag `external-spa-<env>-<sha>` (or `external-spa-<env>-rollback-<sha>`) on the approved commit. The step after checkout (`scripts/quality/Assert-SpaDeployRef.ps1`) fails any other ref, and a tag whose SHA is not the checked-out commit; it writes the ref and SHA it builds to the run summary (`.claude/FAILURE-MODES.md` G-28; steps in `docs/guides/EXTERNAL-ACCESS-TEAMS-APP-GUIDE.md`).
+**Inputs**: `environment` = `dev` (default) | `prod`. The job runs in the GitHub environment `external-spa-dev` / `external-spa-prod` (production needs the [production gate](production-release.md#production-deploy-window-github-workflows); the prod run is a deliberate human act). The first step rejects any value other than `dev`/`prod`, and a workflow-level `concurrency` group `deploy-external-spa-{environment}` (`cancel-in-progress: false`) queues overlapping runs for the same environment. **Ref**: dispatch only from tag `external-spa-<env>-<sha>` (or `external-spa-<env>-rollback-<sha>`) on the approved commit. The step after checkout (`scripts/quality/Assert-SpaDeployRef.ps1`) fails any other ref, and a tag whose SHA is not the checked-out commit; it writes the ref and SHA it builds to the run summary (`.claude/FAILURE-MODES.md` G-28; steps in `docs/guides/EXTERNAL-ACCESS-TEAMS-APP-GUIDE.md`).
 
-One job validates the environment's variables (a fail-closed preflight before the build: required values present; GUID, `api://{guid}/user_impersonation`, https and JSON-list formats; the authority must be an https URL whose path is one tenant GUID segment), builds the external Secure Project Workspace SPA (Vite production build; every `VITE_*` value is read from the environment's `vars.*` — nothing environment-specific is committed), stages `staticwebapp.config.json` into the build output, and deploys to Azure Static Web Apps: `dev` → `swa-spaarke-external-spa-dev`, `prod` → `swa-spaarke-external-spa-prod`. **Secrets**: `AZURE_SWA_TOKEN_EXTERNAL_SPA_DEV` (dev), `AZURE_SWA_TOKEN_EXTERNAL_SPA_PROD` (prod, an `external-spa-prod` environment secret; no fall-back to the dev token). **Variables**: see the task-043 notes section 3 (same list as `deploy-teams-app.yml`, minus `TEAMS_APP_ID`).
+One job validates the environment's variables (a fail-closed preflight before the build: required values present; GUID, `api://{guid}/user_impersonation`, https and JSON-list formats; the authority must be an https URL whose path is one tenant GUID segment), builds the external Secure Project Workspace SPA (Vite production build; every `VITE_*` value is read from the environment's `vars.*` — nothing environment-specific is committed), stages `staticwebapp.config.json` into the build output, and deploys to Azure Static Web Apps: `dev` → `swa-spaarke-external-spa-dev`, `prod` → `swa-spaarke-external-spa-prod`. **Secrets**: `AZURE_SWA_TOKEN_EXTERNAL_SPA_DEV` (dev), and for prod no GitHub secret: the job signs in with the `external-spa-prod` identity and reads the token from Key Vault, which works only inside an open production deploy window. **Variables**: see the task-043 notes section 3 (same list as `deploy-teams-app.yml`, minus `TEAMS_APP_ID`).
 
 ### Provisioning Artifact Publishers
 
@@ -716,7 +739,7 @@ The checks from `sdap-ci.yml` that have no Router or nightly equivalent, run in 
 - `compose-client-gate` — the `@spaarke/compose-components` jest save-contract suite (builds its shared-lib `dist/` first).
 - `client-typecheck` — first the LegalWorkspace `tsc` ratchet, SemanticSearch `tsc --noEmit` and the external SPA's tests ratchet (`npm run typecheck:tests`: `src/**` and `tests/**`, baseline `src/client/external-spa/tsc-tests-baseline.json`, #2699); then `tsc` builds of the shared client libraries in dependency order, then `Spaarke.AI.Widgets` `tsc --noEmit`. The external SPA's vitest suite is not run here: it runs nightly in `client-tests.yml`.
 - `pcf-eslint` — `eslint .` in `src/client/pcf` (Tier 2 `lint` runs it only on SpaarkeAi/BFF changes and `client-lint.yml` does not cover PCF).
-- `verdict-script-tests` — Pester must-fire controls for `scripts/ci/master-ci-verdict.ps1` (fake `gh`, no network), and unittest controls for `scripts/ci/summarize-mutation-report.py` (the mutation-nightly verdict counts only mutants on changed lines).
+- `verdict-script-tests` — Pester must-fire controls for `scripts/ci/master-ci-verdict.ps1` (fake `gh`, no network), and unittest controls for `scripts/ci/summarize-mutation-report.py` (the mutation-nightly verdict counts only mutants on changed lines) and `scripts/ci/mutation-scope.py` (what a night runs, defers and carries over, and when the alert may close).
 - `ontology-script-tests` — Pester controls for `scripts/Apply-DoLanePolicies.ps1` (policy lint, apply order, drift) `scripts/Invoke-OntologyStampBackfill.ps1` and the worklist-configuration phase (2b) of `scripts/Deploy-Release.ps1`; no Dataverse.
 - `trivy-fs` — the legacy per-change repository scan: Trivy `fs`. Findings are listed in the job summary and the SARIF report is kept as a run artifact; nothing is sent to the Security tab. Reports only; it never fails on findings (the backlog is known), and raises `ci-standalone/trivy-fs` only if the scan, or keeping its report, errors.
 
@@ -744,12 +767,12 @@ Runs the full NetArchTest suite (`continue-on-error: true` on the test step itse
 
 ## Scheduled Workflows
 
-Seven workflows run on a `schedule:` trigger (`mutation-nightly.yml` was re-enabled when #1870 closed, with a per-night file cap). Two of them (`nightly-health.yml`, `client-tests.yml`), plus `mutation-nightly.yml`, also raise [quality alerts](#quality-alerts). There is no longer a single "nightly quality" or "weekly quality" workflow — those were deleted (see [`.claude/CHANGELOG.md`](../../.claude/CHANGELOG.md) history and the `github-actions-rationalization-r1` project) and their responsibilities now live across the workflows below.
+Seven workflows run on a `schedule:` trigger (`mutation-nightly.yml` was re-enabled when #1870 closed, with a per-night limit). Two of them (`nightly-health.yml`, `client-tests.yml`), plus `mutation-nightly.yml`, also raise [quality alerts](#quality-alerts). There is no longer a single "nightly quality" or "weekly quality" workflow — those were deleted (see [`.claude/CHANGELOG.md`](../../.claude/CHANGELOG.md) history and the `github-actions-rationalization-r1` project) and their responsibilities now live across the workflows below.
 
 | Workflow | Schedule | What it reports | Blocking |
 |---|---|---|---|
 | `issues-dashboard.yml` | Every 6 hours (also on issue open/close/label events and on a triage claim comment) | Regenerates the pinned `📊 Issues & Quality Dashboard` issue: open quality alerts and their fix status, last result of each nightly, new / stale issues, totals | No — edits one issue body in place, never comments |
-| `mutation-nightly.yml` | Daily 09:30 UTC (+ dispatch) | Stryker.NET mutation run over the allowlisted security/contract BFF files that changed in the last 24h (Stryker since-mode also re-tests code a changed test covers; the alert counts only mutants on changed lines, #1821) | No — quality alert `mutation-nightly` + `mutation-report` artifact |
+| `mutation-nightly.yml` | Daily 09:30 UTC (+ dispatch) | Stryker.NET mutation run over the allowlisted security/contract BFF files that changed since the last covered run, one job per file, unfinished files carried over (#1821) | No — quality alert `mutation-nightly` + `mutation-report-*` artifacts |
 | `nightly-health.yml` | Daily, 09:40 UTC; Mondays 10:40 UTC (duplication sweep only) | Flake hunt, bundle-size drift, vuln scan, full integration suite, coverage observation, Trivy fs scan, dependency audit, Graph app-role parity; weekly jscpd duplication sweep | No — one quality alert per check + rolling tracking issue |
 | `client-tests.yml` | Nightly, 10:00 UTC | test baseline (jest, vitest, node:test) across the client packages (pass/fail/install-failed/deps-build-failed table) | No — quality alert `client-tests` + job summary + `client-test-baseline` artifact |
 | `adr-audit.yml` | Weekly, Monday 09:00 UTC | Full ADR NetArchTest compliance | No — tracking issue (see [above](#weekly-adr-audit)) |
@@ -791,19 +814,22 @@ Iterates every file in `.github/workflows/*.yml`, queries `gh run list --workflo
 
 ### `mutation-nightly.yml`
 
-Stryker.NET 5.0.0 (installed with `dotnet tool install --tool-path`, pinned) over the security/contract-critical files that changed on the branch in the last 24 hours. Line coverage says a filter was executed; a mutation run says whether any test would notice if it were broken. A **surviving** mutant (the tests still pass with the line deliberately broken) or a **no-coverage** mutant on a changed line is the signal.
+Stryker.NET 5.0.0 (installed with `dotnet tool install --tool-path`, pinned) over the security/contract-critical files that changed on the branch since the last covered commit. Line coverage says a filter was executed; a mutation run says whether any test would notice if it were broken. A **surviving** mutant (the tests still pass with the line deliberately broken) or a **no-coverage** mutant on a changed line is the signal.
 
 | Item | Value |
 |---|---|
-| Allowlist | `src/server/api/Sprk.Bff.Api/{Api/Filters, Infrastructure/Errors, Infrastructure/Authentication, Services/Access}/**` and `src/server/shared/Spaarke.Dataverse/**AccessRights*` (the latter is a second Stryker run, `project=Spaarke.Dataverse.csproj`). Edit the pathspecs in the `Resolve scope` step to widen it. |
-| Window | Commits from the last 24h, or `-f since=<git ref>` on dispatch. Stryker `since` mode then mutates only the changed lines. No allowlisted file changed: the job succeeds in about a minute and the alert is `ok`. |
+| Allowlist | `src/server/api/Sprk.Bff.Api/{Api/Filters, Infrastructure/Errors, Infrastructure/Authentication, Services/Access}/**` and `src/server/shared/Spaarke.Dataverse/**AccessRights*` (the latter is a second Stryker run, `project=Spaarke.Dataverse.csproj`). Edit `ALLOWLIST` in `scripts/ci/mutation-scope.py` to widen it. |
+| Window | Everything since the commit the last run covered, plus the files still owed. `-f since=<git ref>` widens it and never drops owed work. Only type members with a changed line are mutated: `scripts/ci/mutation-scope.py` passes them to Stryker as character spans, because Stryker's own `since` mode re-tests every mutant of a changed file. A change that only deletes lines leaves nothing to mutate and is not tested. Nothing changed and nothing owed: the run ends in about two minutes and the alert is `ok`. |
+| Jobs | `scope` decides once; `mutate` runs one job per file (`fail-fast: false`, 3 at a time, 100 min each, 200 for a retry); `alert` combines the results. |
+| Limits | 6 files a night (`max_files`) and 250 code lines per file (`max_code_lines`). Setup takes about 35 min per job and a mutant 1.5 to 7 s (22 s when most are `static`, because each of those runs every selected test). The measured runs behind the numbers are in the workflow header. |
+| Carry-over | Files over the limit, the untested part of a capped file, files whose job failed, timed out or was cancelled, and files with surviving mutants, are kept in the `mutation-state` artifact of the run and retried by the next run on the same branch, longest-waiting first; files that keep failing go last, with twice the job time (200 min) and half the line limit after each failure. A night that never ran or lost its last job loses nothing: the next one starts from the older state. An artifact was chosen because it needs no write permission, branch or service, and a cache can be evicted. With no state at all the window starts at `INITIAL_SINCE` in the workflow. |
 | Tests that may kill a mutant | Derived per run by `scripts/ci/run-stryker.sh` from the files being mutated: the dedicated suites `Filters.`, `Services.Access.`, `Infrastructure.Authentication.`, `Infrastructure.Errors.` plus every test class in `tests/**` that names a type declared in a mutated file (worst case, all 52 files: 4,661 tests; 14 files: 2,746). Compose tests are excluded (Git-LFS fixtures). Classes under `tests/integration/contract/` and `tests/integration/seam/RecordCreation/` are not picked up by name: they boot the API host or run the create pipeline over every table, and either pushed the initial run past the 190-min cap (#1821). The broad ADR-038 KEEP set (9,667 tests, with Api.Office / Api.Insights / Api.Documents already excluded) took 71 min for the initial run alone and was dropped. A test that reaches a mutated type without naming it is not selected. |
 | Compiler paths | `run-stryker.sh` sets `CustomAfterMicrosoftCommonTargets` to `scripts/ci/stryker-compile-full-paths.targets`, which gives the compiler full paths for this run only. Stryker 5.0.0 matches each test to its source file by path, and a file compiled through a `..\..\integration\...` glob (most of this project's tests) never matched: it then walked every test file's syntax tree once per test, about 80 of the 190 minutes for 4,244 tests on 2026-12-23 (#1821). The script warns when the report still holds a test file under a `..` path. |
-| Output | `mutation-report` artifact (HTML + JSON), a per-file table (killed / survived / no-coverage / score) and every surviving mutant with `file:line` in the job summary (`scripts/ci/summarize-mutation-report.py`). Stryker keys files by absolute runner path; the script makes them repo-relative (`--repo-root`, default `$GITHUB_WORKSPACE`) and lists only files with an active mutant, counting the rest in one line (#1821 fix: paths were printed twice and ~1,900 inactive rows crowded the alert). |
-| Alert | `mutation-nightly`: `failing` when a changed file has surviving or no-coverage mutants, or the run errors or hits its cap; `ok` otherwise. |
-| Timeout / duration | 190 min (~1.5x the one complete run). **One run has completed end to end** (run 38601727169, 2 changed files, 1,390 mutants, 1,259 tests: 124 min = ~21 min build and instrumentation of the 165,676-mutant assembly + ~79 min at ~3.4 s per mutant). A 14-file window (3,448 mutants) did not finish in 240 min, so a heavy night cannot finish. So a night mutates at most `max_files` allowlisted files (default 2, smallest first; the rest are listed as deferred in the run summary — cover them with a dispatch run using `since` + `max_files`). |
+| Output | One `mutation-report-<n>-<file>` artifact per job (HTML + JSON). The job summary has the score and every surviving mutant with `file:line` (`scripts/ci/summarize-mutation-report.py`); the last job's summary has one line per file: tested, partly tested, no result or deferred. The summariser also counts the mutants on changed lines that the job did not test, read from Stryker's report, so a gap in the spans is reported as partly tested and the whole file runs next. Mutants Stryker could not compile are listed as "Not testable" and do not hold the alert open. |
+| Alert | `mutation-nightly`: `ok` only when every job succeeded, nothing is deferred, partly tested or without a result, and no mutant on a changed line survived or was uncovered. Otherwise `failing`. A file with a survivor stays owed: the parts holding it are tested again each night, after files with untested code, until a test kills it (or `// Stryker disable once` with a reason marks it equivalent). |
+| Timeout / duration | 100 min per job; two waves of three end before 13:00 UTC. The retry of a file whose job gave no result gets 200 min, so a night with up to three of them can end as late as 14:30 UTC, and later with more. A job that reaches the limit counts as a failure. |
 
-**Manual dispatch**: `gh workflow run mutation-nightly.yml -f since=<ref>` (optionally `-f dry_run_alert=true` to print the alert decision instead of posting it). Use a `since` ref that predates the file you want mutated, otherwise the window is empty.
+**Manual dispatch**: `gh workflow run mutation-nightly.yml` runs what is owed now; add `-f since=<ref>` to cover older changes again, `-f max_files=` / `-f max_code_lines=` to change the limits, and `-f dry_run_alert=true` to print the alert decision instead of posting it (on master a dry run also saves no state). Start a new run rather than re-running an old one: a re-run that a newer run has followed is refused and changes neither the state nor the alert. A run on another branch keeps its own state and never touches the alert.
 
 ### Quality alerts
 
@@ -827,7 +853,7 @@ The action never fails the calling job: if it cannot post it prints a `::warning
 | `monthly/knowledge-refresh` | `nightly-health.yml` job `alerts` (decided from a file, not a job result) | the newest `## YYYY-MM-DD` heading of any kind in `knowledge/REFRESH-LOG.md` is more than 35 days old, or the log has no parsable dated heading. It never fails the workflow. Closes on the first run after a newer entry is on master (see `knowledge/REFRESH-PROCEDURE.md`). |
 | `weekly/duplication-sweep` | `nightly-health.yml` job `duplication-sweep` (decided from the jscpd report, not a job result) | a **new** duplicate cluster is at or above the floor (>= 100 tokens **and** >= 10 lines, OQ-8) with its two files in different top-level areas (first 4 path segments under `src/client/` and `src/server/`, else the first 3). New = either file landed on master in the last 7 days (`git log --since=7.days --first-parent -m`, so merge-commit landings count); there is no baseline file. A reviewed pair listed in `.github/duplication-accepted.txt` (`<path A> | <path B> | <#issue or ADR-NNN> | <reason>`, either order) is skipped; the log lists the clusters it skipped and entries that no longer match (delete those). Also failing when jscpd produced no readable report, when that list has a malformed line (the line is skipped, the rest applied), or when the filter fails its inline must-fire / must-not-fire self-test (#2866). The summary lists each new cluster's two paths and its most likely `.claude/patterns/CAPABILITY-INDEX.md` row. It never fails the workflow. Closes on the first weekly run with no new cluster. Tune the floor only after four weekly reports. |
 | `client-tests` | `client-tests.yml` job `alert` | any package is `fail`, `install-failed` or `deps-build-failed`, or the baseline is incomplete. The alert lists the packages and links the known issues (#1788-#1793). |
-| `mutation-nightly` | `mutation-nightly.yml` job `alert` | surviving or no-coverage mutants on changed lines, or the run errors, is cancelled or times out. |
+| `mutation-nightly` | `mutation-nightly.yml` job `alert` | surviving or no-coverage mutants on changed lines; any changed file deferred, partly tested or without a result; or a job that errors, is cancelled or times out. |
 
 **Where to look.** The open list `label:quality-alert is:open` ([issues](https://github.com/spaarke-dev/spaarke/issues?q=is%3Aissue+is%3Aopen+label%3Aquality-alert)) is the dashboard: if it is empty, every alerting nightly passed its last run. Every alert is assigned to the owner. Closing an alert by hand does not silence the check; the next failing run reopens it.
 
@@ -909,18 +935,18 @@ If PR-time AI review is reintroduced, author a new workflow rather than resurrec
 
 ## Deployment Pipeline
 
-### Dev/Staging Deployment (Automatic, push-triggered)
+### Dev Deployment (Manual, release coordinator)
 
-Two workflows auto-deploy on a `master` push to a non-production target:
+No push to `master` deploys anything. A push builds the Console and the Office add-ins; the release coordinator publishes them:
 
-```
-deploy-spaarke-ai.yml   — push to master (SpaarkeAi/shared-lib paths) → build → deploy-dev (Dataverse web resource sprk_spaarkeai)
-deploy-office-addins.yml — push to master (office-addins paths) → build → deploy to Azure Static Web App
+```powershell
+gh workflow run deploy-spaarke-ai.yml -f environment=dev
+gh workflow run deploy-office-addins.yml -f commit_sha=<full SHA on master>
 ```
 
 (Plugin deployment step removed 2026-09-25 — Spaarke ships no plugins, ADR-002.)
 
-**Monitor an auto-deploy:**
+**Monitor a deployment:**
 ```powershell
 # View recent runs
 gh run list --workflow=deploy-spaarke-ai.yml
@@ -934,26 +960,28 @@ gh run watch
 
 ### Production Deployment (Manual)
 
+Each of these needs the [production gate](production-release.md#production-deploy-window-github-workflows). Read that section first: it says whether to open the window before or after the dispatch.
+
 **BFF API** (`deploy-bff-api.yml`) — staging-slot swap with auto-rollback:
 ```powershell
 gh workflow run deploy-bff-api.yml -f environment=production
 gh run watch
 ```
 
-**SpaarkeAi** (`deploy-spaarke-ai.yml`) — production requires `environment: production` reviewer approval:
+**SpaarkeAi** (`deploy-spaarke-ai.yml`) — not covered by the deploy window; do not run it while `SPAARKE_DATAVERSE_PROD_URL` is unset:
 ```powershell
 gh workflow run deploy-spaarke-ai.yml -f environment=production
 ```
 
 **Direct environment promotion** (`deploy-promote.yml`) — direct-target, not a dev→staging→prod chain:
 ```powershell
-gh workflow run deploy-promote.yml -f target_environment=production
+gh workflow run deploy-promote.yml -f target_environment=production -f artifact_sha=<full master commit SHA>
 ```
 
 **When to deploy to production:**
 - Staging/dev verified healthy
 - Feature testing complete
-- Stakeholder approval (if required) — enforced mechanically for `deploy-bff-api.yml` swap, `deploy-promote.yml` production, and `deploy-spaarke-ai.yml` production via GitHub Environment reviewer rules
+- Stakeholder approval (if required) — enforced mechanically for the production jobs of `deploy-bff-api.yml`, `deploy-promote.yml` and `deploy-external-spa.yml` by the [production gate](production-release.md#production-deploy-window-github-workflows)
 
 ### Deployment Rollback
 
@@ -1101,7 +1129,7 @@ gh run watch                             # Live status
 
 # Workflow triggers
 gh workflow run deploy-bff-api.yml -f environment=production   # Trigger BFF prod deploy
-gh workflow run deploy-promote.yml -f target_environment=production  # Direct-target promote
+gh workflow run deploy-promote.yml -f target_environment=production -f artifact_sha=<full master commit SHA>  # Direct-target promote
 gh workflow run adr-audit.yml            # Trigger ADR audit
 gh workflow run nightly-health.yml       # Trigger nightly health on-demand
 
@@ -1209,7 +1237,7 @@ stages until task 249, 2026-10-02 retired them.)*
 | Workflow | Secret |
 |---|---|
 | `deploy-office-addins.yml` | `AZURE_STATIC_WEB_APPS_API_TOKEN` |
-| `deploy-external-spa.yml` | `AZURE_SWA_TOKEN_EXTERNAL_SPA_DEV` (dev), `AZURE_SWA_TOKEN_EXTERNAL_SPA_PROD` (prod) |
+| `deploy-external-spa.yml` | `AZURE_SWA_TOKEN_EXTERNAL_SPA_DEV` (dev); prod reads its token from Key Vault inside a deploy window |
 
 ### Provisioning Artifact Publishers
 

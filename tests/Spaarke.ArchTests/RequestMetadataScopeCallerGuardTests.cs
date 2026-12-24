@@ -10,8 +10,10 @@ namespace Spaarke.ArchTests;
 /// caller and client in both) and, since
 /// bff-performance-r1 task 011 (FR-07), <c>Services/Ai/Handlers/Dataverse/ChatToolMetadataReads.cs</c> (the one call the
 /// <c>dataverse.*</c> chat tool handlers share: they run inside the chat request, and their <c>DataverseUserClient</c> takes its
-/// bearer token from that same request, so the request is one caller). That helper is itself called only from the chat tool
-/// handlers' folder, <c>Services/Ai/Handlers/</c> (second test below).
+/// bearer token from that same request, so the request is one caller) and, since spaarkeai-mcp-bff-api-r3 task 041,
+/// <c>Services/Records/RecordUpdateService.cs</c> (the update the chat tool and the Copilot record tools share; one request, one
+/// caller: both run inside the caller's own request over the scoped <c>DataverseUserClient</c>). The chat helper is itself called
+/// only from the chat tool handlers' folder, <c>Services/Ai/Handlers/</c> (second test below).
 /// </summary>
 /// <remarks>
 /// <para><b>Why.</b> The request-scoped table-metadata store is shared by the reads of one request over one caller's
@@ -35,7 +37,17 @@ public class RequestMetadataScopeCallerGuardTests
     /// <summary>bff-performance-r1 task 011 (FR-07): the chat tool handlers' one call (see the class summary for why it is one caller).</summary>
     private const string ChatToolsCaller = "src/server/api/Sprk.Bff.Api/Services/Ai/Handlers/Dataverse/ChatToolMetadataReads.cs";
 
-    private static readonly string[] AllowedCallers = [AllowedCaller, ChatToolsCaller];
+    /// <summary>
+    /// spaarkeai-mcp-bff-api-r3 task 041 (FR-13): the chat update tool's metadata read moved, with its call, into the update service
+    /// shared with the Copilot record tools. It cannot call <c>ChatToolMetadataReads.For</c> (that helper is the chat handlers' folder's
+    /// alone, and ADR-013 keeps CRUD services off <c>Services.Ai.Handlers.Dataverse</c>), so it opens the scope itself, exactly as the
+    /// helper does. Still one request, one caller: both its callers run inside the caller's own request (the chat request or confirm;
+    /// the MCP request) over the scoped <c>DataverseUserClient</c> that takes its bearer token from that request; with no request
+    /// (<c>HttpContext</c> null) <c>RequestScope.Of</c> returns no scope and the memo is the call's own.
+    /// </summary>
+    private const string RecordUpdateCaller = "src/server/api/Sprk.Bff.Api/Services/Records/RecordUpdateService.cs";
+
+    private static readonly string[] AllowedCallers = [AllowedCaller, ChatToolsCaller, RecordUpdateCaller];
 
     private static readonly Regex ScopeCall = new(
         @"\bRequestScope\s*\.\s*Of\s*\(", RegexOptions.Compiled | RegexOptions.CultureInvariant);
@@ -60,7 +72,7 @@ public class RequestMetadataScopeCallerGuardTests
     internal static int ScopeCalls(string source) =>
         ScopeCall.Matches(SourceScan.CodeText(BlockComment.Replace(source, " ").Split('\n'))).Count;
 
-    [Fact(DisplayName = "ISS-010 K2: RequestScope.Of is called from ChildRecordEndpoints.cs and ChatToolMetadataReads.cs and nowhere else")]
+    [Fact(DisplayName = "ISS-010 K2: RequestScope.Of is called from ChildRecordEndpoints.cs, ChatToolMetadataReads.cs and RecordUpdateService.cs and nowhere else")]
     public void OnlyTheListedCallers_OpenARequestMetadataScope()
     {
         var problems = new List<string>();

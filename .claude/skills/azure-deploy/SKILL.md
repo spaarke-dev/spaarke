@@ -318,7 +318,7 @@ This skill documents **manual** Azure Infrastructure + Key Vault Secrets work. F
 |----------|---------|-----------------|
 | `.github/workflows/deploy-infrastructure.yml` ("Validate Bicep Infrastructure") | PR / push on `infrastructure/bicep/**`, or `workflow_dispatch` | **Nothing** — lints every Bicep file and compiles `customer.bicep` + the remaining stacks (task 249). Customer stamps are deployed by L2 handler H2a. |
 | `.github/workflows/deploy-bff-api.yml` | `workflow_dispatch` only (never on merge) | BFF API — staging slot → swap → verify, with auto-rollback; see `bff-deploy` skill |
-| `.github/workflows/deploy-office-addins.yml` | Push to `master` on add-in paths, or `workflow_dispatch` | Office Add-ins SWA — see `office-addins-deploy` skill |
+| `.github/workflows/deploy-office-addins.yml` | Push to `master` on add-in paths: build only. Upload: `workflow_dispatch` with `commit_sha` (release coordinator) | Office Add-ins SWA — see `office-addins-deploy` skill |
 | `.github/workflows/deploy-promote.yml` | `workflow_dispatch` | Direct-target deploy to dev / staging / production (production needs reviewer approval) |
 
 **Note**: `deploy-staging.yml` and `deploy-to-azure.yml` never existed; `deploy-platform.yml` and `deploy-slot-swap.yml` were deleted (commit `902bebc49c`). Slot swaps are part of `deploy-bff-api.yml`. Full current list: [`docs/procedures/ci-cd-workflow.md`](../../../docs/procedures/ci-cd-workflow.md) (verified 2026-09-30).

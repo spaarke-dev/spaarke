@@ -56,7 +56,7 @@ import { AiFieldTag } from '../AiFieldTag';
 import { SecureProjectSection } from './SecureProjectSection';
 import type { ILookupItem } from '../../types/LookupTypes';
 import type { IDataService, INavigationService } from '../../types/serviceInterfaces';
-import type { IUploadedFile } from '../FileUpload/fileUploadTypes';
+import type { IHostStagedFile, IUploadedFile } from '../FileUpload/fileUploadTypes';
 import { useAiPrefill, type IResolvedPrefillFields } from '../../hooks/useAiPrefill';
 
 // ---------------------------------------------------------------------------
@@ -64,6 +64,14 @@ import { useAiPrefill, type IResolvedPrefillFields } from '../../hooks/useAiPref
 // ---------------------------------------------------------------------------
 
 const PREFILL_PATH = '/api/workspace/projects/pre-fill';
+
+/**
+ * Stand-in for a missing host `authenticatedFetch` (mcp-r3 task 027, FR-16 / ADR-012): the pre-fill reaches the BFF
+ * only through the injected seam, never the browser's global fetch. It is never called — the pre-fill is skipped when
+ * the host passes no `authenticatedFetch` (see `skipIfInitialized` below) — and rejects if it ever were.
+ */
+const NO_AUTHENTICATED_FETCH = (): Promise<Response> =>
+  Promise.reject(new Error('CreateProjectStep: no authenticatedFetch; AI pre-fill is unavailable'));
 
 // ---------------------------------------------------------------------------
 // Props
@@ -81,6 +89,18 @@ export interface ICreateProjectStepProps {
    * upload to the BFF AI pre-fill endpoint. Empty array if no files uploaded.
    */
   uploadedFiles?: IUploadedFile[];
+  /**
+   * Files the host already holds (spaarkeai-mcp-bff-api-r3 task 030): when non-empty the AI pre-fill runs from these
+   * (their ids, through `authenticatedFetch`) instead of `uploadedFiles`. Omitted: the pre-fill uses `uploadedFiles`.
+   */
+  hostStagedFiles?: ReadonlyArray<IHostStagedFile>;
+  /**
+   * Host mode only (task 030 fix round 1): true once the host pre-fill has been applied in this wizard session, so a
+   * Back-then-Next remount of this step does not re-run it over the user's edits. Ignored without `hostStagedFiles`.
+   */
+  hostPrefillDone?: boolean;
+  /** Host mode only: called after the pre-fill has been applied to the form (the wizard keeps the "done" flag). */
+  onHostPrefillApplied?: () => void;
   /**
    * Initial form values from the parent. When provided with non-empty values
    * (e.g. on remount after navigating back), the step initialises from these
@@ -231,6 +251,9 @@ export const CreateProjectStep: React.FC<ICreateProjectStepProps> = ({
   onValidChange,
   onFormValues,
   uploadedFiles = [],
+  hostStagedFiles,
+  hostPrefillDone,
+  onHostPrefillApplied,
   initialFormValues,
   authenticatedFetch: authFetch,
   bffBaseUrl,
@@ -283,6 +306,10 @@ export const CreateProjectStep: React.FC<ICreateProjectStepProps> = ({
   }, [formState]);
 
   // ── AI Pre-fill via shared hook ────────────────────────────────────────
+  const onHostPrefillAppliedRef = React.useRef(onHostPrefillApplied);
+  React.useEffect(() => {
+    onHostPrefillAppliedRef.current = onHostPrefillApplied;
+  }, [onHostPrefillApplied]);
   const handlePrefillApply = React.useCallback((resolved: IResolvedPrefillFields, _prefilledFieldNames: string[]) => {
     const updates: Partial<ICreateProjectFormState> = {};
     const pfFields = new Set<keyof ICreateProjectFormState>();
@@ -304,13 +331,17 @@ export const CreateProjectStep: React.FC<ICreateProjectStepProps> = ({
       setFormState(prev => ({ ...prev, ...updates }));
     }
     setAiState({ status: 'success', prefilledFields: pfFields });
+    onHostPrefillAppliedRef.current?.();
   }, []);
 
-  // Only run AI pre-fill if authenticatedFetch and bffBaseUrl are provided
+  // The AI pre-fill runs only through the host's authenticatedFetch (mcp-r3 task 027): with none it is skipped, and
+  // nothing is sent through the global fetch.
   const prefill = useAiPrefill({
     endpoint: PREFILL_PATH,
     uploadedFiles,
-    authenticatedFetch: authFetch ?? ((...args: Parameters<typeof fetch>) => fetch(...args)),
+    // mcp-r3 task 030: files the host holds; the pre-fill sends their ids, not bytes. Omitted → uploadedFiles.
+    hostStagedFiles,
+    authenticatedFetch: authFetch ?? NO_AUTHENTICATED_FETCH,
     bffBaseUrl: bffBaseUrl ?? '',
     fieldExtractor: data => ({
       textFields: {
@@ -338,7 +369,12 @@ export const CreateProjectStep: React.FC<ICreateProjectStepProps> = ({
     // form was seeded AND no file is present; when a carried file IS present, let the
     // wizard re-profile it (fills project-type / practice-area + shows the AI badges) —
     // useAiPrefill re-evaluates this per run, so an async-arriving file still triggers it.
-    skipIfInitialized: !!hasInitialValues && uploadedFiles.length === 0,
+    // mcp-r3 task 027: no authenticatedFetch → no pre-fill (it used to fall back to the global fetch).
+    // mcp-r3 task 030: a host-staged file counts as a file to analyze.
+    // Host mode: once the host pre-fill has been applied, a Back-then-Next remount must not re-run it (task 030 fix 1).
+    skipIfInitialized: hostStagedFiles?.length
+      ? !authFetch || !!hostPrefillDone
+      : !authFetch || (!!hasInitialValues && uploadedFiles.length === 0 && !hostStagedFiles?.length),
     logPrefix: 'CreateProject',
   });
 

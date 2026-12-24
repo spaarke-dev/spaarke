@@ -19,7 +19,7 @@ last-reviewed: 2026-11-03
 
 ## Purpose
 
-Deploy Spaarke Office Add-ins (Outlook, Word) to Azure Static Web App via SWA CLI. This is a niche workflow — the Office Add-ins team iterates on add-in changes (taskpane UI, manifest) and needs fast dev-mode deploys; production deploys go through GitHub Actions.
+Deploy Spaarke Office Add-ins (Outlook, Word) to Azure Static Web App via SWA CLI. Add-ins are published by `.github/workflows/deploy-office-addins.yml`: a merge builds, the release coordinator publishes with `gh workflow run deploy-office-addins.yml -f commit_sha=<full SHA on master>`. The direct SWA CLI upload here is only for the release coordinator, as a fallback when the workflow cannot run; everyone else sends the coordinator a request (`docs/procedures/release-coordination.md`).
 
 **Separation of concerns**: This skill is for Office Add-in deploys ONLY. For other Azure work, see `azure-deploy` (Infrastructure + Key Vault), `bff-deploy` (BFF API), `code-page-deploy` (React Code Pages), `pcf-deploy` (PCF controls); the external SPA deploys through `.github/workflows/deploy-external-spa.yml`.
 
@@ -29,14 +29,15 @@ Deploy Spaarke Office Add-ins (Outlook, Word) to Azure Static Web App via SWA CL
 
 - Deploying Office Add-in changes (Outlook, Word)
 - Updating taskpane UI or manifest
-- Dev iteration on add-in features
+- The release coordinator's fallback when the workflow cannot run
 - User says "deploy office add-in", "deploy outlook addin", "deploy word addin", "swa deploy"
 
 **When NOT to Use**:
 - Other Azure resources → `azure-deploy`
 - BFF API → `bff-deploy`
 - React Code Pages → `code-page-deploy`
-- Production Office Add-in release → use the GitHub Actions workflow (`.github/workflows/deploy-office-addins.yml`) instead of this skill
+- You are not the release coordinator → send the coordinator a request
+- The workflow can run → use it
 
 ---
 
@@ -58,12 +59,12 @@ Deploy Spaarke Office Add-ins (Outlook, Word) to Azure Static Web App via SWA CL
 Copy this into your working notes and tick each item as you go:
 
 ```
-- [ ] Dev Deployment: run `scripts/Deploy-OfficeAddins.ps1` (build, fresh token, SWA deploy)
+- [ ] Confirm you are the release coordinator and the workflow cannot run, then run `scripts/Deploy-OfficeAddins.ps1`
 - [ ] Verify the deployment (script's cache-busted curl and reported manifest version)
 - [ ] Manifest Upload After Deploy (only if a manifest changed: bump the version, upload to M365 Admin Center)
 ```
 
-## Dev Deployment (Recommended for Iteration)
+## Direct Upload (release coordinator only, fallback)
 
 **Always use the deployment script** — it handles all the complexity (spinner workaround, fresh token, build-or-skip):
 
@@ -121,25 +122,9 @@ curl "https://icy-desert-0bfdbb61e.6.azurestaticapps.net/outlook/manifest.xml?v=
 
 ---
 
-## Why Direct Deploy Instead of GitHub Actions
+## Workflow First
 
-| Aspect | Direct Deploy (this skill) | GitHub Actions (`deploy-office-addins.yml`) |
-|--------|---------------------------|-----------------|
-| Speed | ~30 seconds | 2-5 minutes (CI + deploy) |
-| Requires PR | No | Yes (merge to master) |
-| Best for | Dev iteration, debugging | Production releases |
-| Token | Fresh each time | Stored in GitHub secrets |
-
-**Use Direct Deploy when**:
-- Testing UI changes
-- Debugging add-in issues
-- Rapid iteration cycles
-- Any work that doesn't need PR review
-
-**Use GitHub Actions when**:
-- Ready for production release
-- Changes have been code-reviewed
-- Want deployment audit trail
+A merge to master builds and packages; it uploads nothing. Publish with `gh workflow run deploy-office-addins.yml -f commit_sha=<full SHA on master>` (release coordinator). Use the direct SWA CLI upload only when the workflow cannot run. Any other session sends the coordinator a request.
 
 ---
 
@@ -176,7 +161,7 @@ There are two manifest eras (task 078, 2026-09-30) — upload the one that chang
 | Deployment "succeeds" but content is stale | Azure CDN caching | Verify with cache-busting URL: `?v=$(Get-Date -Format 'HHmmss')`. Wait 1-2 min for CDN purge. Force-refresh in Outlook (close/reopen client). |
 | 404 on deployed files | Wrong `dist` path (e.g., `./build` instead of `./dist`) | Verify `src/client/office-addins/dist/` contains expected files (`outlook/manifest.xml`, `outlook/taskpane.html`, etc.) BEFORE deploy. |
 | Manifest accepted by SWA but Outlook clients show old version | Manifest version not incremented | M365 rejects manifest uploads with same version. ALWAYS bump version (1.0.1.0 → 1.0.2.0) before re-uploading to M365 Admin Center. |
-| Production deploy needed but skill is for dev iteration | Confusion about which path to use | This skill = dev iteration via SWA CLI. Production = GitHub Actions (`deploy-office-addins.yml`). Don't deploy production via this manual path. |
+| Direct upload used although the workflow can run | Confusion about which path to use | Publish through `deploy-office-addins.yml`. The SWA CLI path is the release coordinator's fallback only. |
 
 ---
 

@@ -46,6 +46,12 @@ internal static class AccessModelSourceColumns
         "sprk_issecure",
         "sprk_accessinheritance",
 
+        // every table: the Access Permission, which takes part in deciding who sees a record
+        "sprk_accesspermission",
+
+        // sprk_communication: the internal-only flag, which takes part in deciding who sees a message
+        "sprk_isinternalonly",
+
         // sprk_invoice: the firm whose contacts see it, and the hold that hides it from that firm while set
         "sprk_vendororg",
         "sprk_firmhold",

@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
@@ -1209,5 +1210,77 @@ public sealed class WorkspaceSharedHost : WorkspaceTestFixture, ISharedHostFixtu
             services.RemoveAll<IAccessDataSource>();
             services.AddScoped(sp => AccessDataSource.IsSet ? AccessDataSource.Current : registered(sp));
         });
+    }
+}
+
+/// <summary>
+/// ADR-015: the 400 a pre-fill route returns for a refused upload names the file ("File 'x' is empty."), and the response body
+/// keeps that; the log line must not. It carries the error count and the kinds of refusal only.
+/// </summary>
+[Trait("status", "repaired")]
+public sealed class PreFillValidationLogContractTests : IClassFixture<PreFillLogCaptureHost>
+{
+    private const string SentinelEmpty = "SENTINEL-FILE-021-7f3a.pdf";
+    private const string SentinelType = "SENTINEL-FILE-021-b2e8.txt";
+
+    private readonly PreFillLogCaptureHost _host;
+
+    public PreFillValidationLogContractTests(PreFillLogCaptureHost host) => _host = host;
+
+    [Theory]
+    [InlineData("/api/workspace/matters/pre-fill")]
+    [InlineData("/api/workspace/projects/pre-fill")]
+    public async Task PreFill_RefusedUpload_Returns400WithTheFileName_ButLogsNoFileName(string route)
+    {
+        _host.Logs.Clear();
+        using var client = _host.CreateAuthenticatedClient();
+        using var multipart = new MultipartFormDataContent();
+        multipart.Add(new ByteArrayContent([]) { Headers = { ContentType = new("application/pdf") } }, "files", SentinelEmpty);
+        multipart.Add(new ByteArrayContent(Encoding.UTF8.GetBytes("hello")) { Headers = { ContentType = new("text/plain") } }, "files", SentinelType);
+
+        var response = await client.PostAsync(route, multipart);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var body = await response.Content.ReadAsStringAsync();
+        body.Should().Contain(SentinelEmpty, "the caller's 400 body is unchanged and still names the file");
+        body.Should().Contain("EML", "the message lists every accepted type");
+
+        var logged = _host.Logs.ToArray();
+        logged.Should().Contain(l => l.Contains("File validation failed", StringComparison.Ordinal)
+            && l.Contains("ErrorCount=2", StringComparison.Ordinal)
+            && l.Contains("RefusalKinds=empty,unsupported_type", StringComparison.Ordinal));
+        logged.Should().NotContain(l => l.Contains("SENTINEL-FILE-021", StringComparison.Ordinal),
+            "a file name never reaches a log (ADR-015)");
+    }
+}
+
+/// <summary><see cref="WorkspaceTestFixture"/> with a log provider that keeps every formatted line, for the log assertions above.</summary>
+public sealed class PreFillLogCaptureHost : WorkspaceTestFixture
+{
+    public System.Collections.Concurrent.ConcurrentQueue<string> Logs { get; } = new();
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        base.ConfigureWebHost(builder);
+        builder.ConfigureLogging(logging => logging.AddProvider(new CaptureProvider(Logs)));
+    }
+
+    private sealed class CaptureProvider(System.Collections.Concurrent.ConcurrentQueue<string> sink) : ILoggerProvider
+    {
+        public ILogger CreateLogger(string categoryName) => new CaptureLogger(sink);
+
+        public void Dispose()
+        {
+        }
+    }
+
+    private sealed class CaptureLogger(System.Collections.Concurrent.ConcurrentQueue<string> sink) : ILogger
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            => sink.Enqueue(formatter(state, exception) + (exception is null ? string.Empty : " | " + exception));
     }
 }

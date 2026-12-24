@@ -125,7 +125,7 @@ jobs:
   # --------------------------------------------------------------------------
   classify-tier1:
     name: Classify Tier 1 Surfaces
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci-light' || 'ubuntu-latest' }}
     timeout-minutes: 2
     outputs:
       auth: ${{ steps.filter.outputs.auth }}
@@ -249,6 +249,8 @@ jobs:
               - 'src/client/widgets/spaarke-search-results/**'
               - 'src/client/widgets/spaarke-playbook-run/**'
               - 'src/client/widgets/spaarke-email-compose/**'
+              - 'src/client/widgets/spaarke-record-card/**'
+              - 'src/client/widgets/spaarke-record-create/**'
               - 'src/client/widgets/shared/**'
               - 'src/client/shared/Spaarke.UI.Components/src/components/EmailComposer/**'
               # The briefing widget's build shims re-export deep paths of the shared library, so a change there changes the built page.
@@ -342,7 +344,7 @@ jobs:
   # --------------------------------------------------------------------------
   compile:
     name: Compile (Debug)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci' || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - name: Checkout
@@ -355,6 +357,7 @@ jobs:
 
       - name: Cache NuGet packages
         uses: actions/cache@v6
+        if: vars.CI_SELF_HOSTED != 'true'
         continue-on-error: true
         with:
           path: ~/.nuget/packages
@@ -464,7 +467,7 @@ jobs:
   # --------------------------------------------------------------------------
   arch-tests:
     name: Arch Tests (full suite, blocking)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci' || 'ubuntu-latest' }}
     # 5 -> 10 (2026-10-22, GATE REPAIR; #2009): at 1355 tests the job measures 3m50s-4m10s when it
     # passes (build ~1m40s + test ~2m), and slower runners crossed 5m and read `cancelled` on master
     # (runs 39702128977, 39710479837, 39777076810) and on PR #2233 twice. Same headroom rule as #813.
@@ -488,6 +491,7 @@ jobs:
 
       - name: Cache NuGet packages
         uses: actions/cache@v6
+        if: vars.CI_SELF_HOSTED != 'true'
         continue-on-error: true
         with:
           path: ~/.nuget/packages
@@ -559,7 +563,7 @@ jobs:
   changed-surface-smoke:
     name: Changed-Surface Integration Smoke
     needs: classify-tier1
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci' || 'ubuntu-latest' }}
     timeout-minutes: 5
     if: ${{ inputs.bff_changed == 'true' && needs.classify-tier1.outputs.changed_namespaces != '' }}
     steps:
@@ -573,6 +577,7 @@ jobs:
 
       - name: Cache NuGet packages
         uses: actions/cache@v6
+        if: vars.CI_SELF_HOSTED != 'true'
         continue-on-error: true
         with:
           path: ~/.nuget/packages
@@ -637,7 +642,7 @@ jobs:
   auth-smoke:
     name: Auth Smoke
     needs: classify-tier1
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci' || 'ubuntu-latest' }}
     timeout-minutes: 5
     if: ${{ needs.classify-tier1.outputs.auth == 'true' }}
     steps:
@@ -651,6 +656,7 @@ jobs:
 
       - name: Cache NuGet packages
         uses: actions/cache@v6
+        if: vars.CI_SELF_HOSTED != 'true'
         continue-on-error: true
         with:
           path: ~/.nuget/packages
@@ -980,7 +986,7 @@ jobs:
   # ──────────────────────────────────────────────────────────────────────────
   datagrid-external-host-gate:
     name: DataGrid External-Host Gate (jest)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci' || 'ubuntu-latest' }}
     # Install ~45s + jest ~45s measured locally. 15 minutes is a hang guard, not a budget.
     timeout-minutes: 15
     needs: classify-tier1
@@ -1072,7 +1078,7 @@ jobs:
   # ──────────────────────────────────────────────────────────────────────────
   xrm-capability-guard:
     name: Xrm Capability Guard (getXrm AST scan)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci-light' || 'ubuntu-latest' }}
     timeout-minutes: 10   # hang guard; measured ~70s
     needs: classify-tier1
     if: ${{ github.event_name == 'workflow_dispatch' || needs.classify-tier1.outputs.xrm_guard != 'false' }}
@@ -1142,7 +1148,7 @@ jobs:
   # ──────────────────────────────────────────────────────────────────────────
   format-changed-cs:
     name: Format (changed C# files)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci-light' || 'ubuntu-latest' }}
     timeout-minutes: 5   # hang guard; measured well under 1 min
     steps:
       - name: Checkout
@@ -1219,8 +1225,8 @@ jobs:
   # ──────────────────────────────────────────────────────────────────────────
   mcp-conformance:
     name: MCP conformance (2026-07-28)
-    runs-on: ubuntu-latest
-    timeout-minutes: 15   # hang guard; ~1 min of job commands measured locally
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci' || 'ubuntu-latest' }}
+    timeout-minutes: 30   # hang guard; 9 to 12 min on a 4 vCPU hosted runner, and hosted runners of a private repository have 2 vCPU
     needs: classify-tier1
     if: ${{ github.event_name == 'workflow_dispatch' || needs.classify-tier1.outputs.mcp_conformance != 'false' }}
     steps:
@@ -1236,6 +1242,7 @@ jobs:
       # restores the BFF and the test assembly's packages, so the key hashes every csproj.
       - name: Cache NuGet packages
         uses: actions/cache@v6
+        if: vars.CI_SELF_HOSTED != 'true'
         continue-on-error: true
         with:
           path: ~/.nuget/packages
@@ -1310,11 +1317,36 @@ jobs:
         working-directory: src/client/widgets/spaarke-email-compose
         run: npx jest --ci
 
+      # spaarkeai-mcp-bff-api-r3 task 013: the record card widget is embedded the same way (ui://spaarke/record-card.html).
+      - name: Build the record card widget
+        working-directory: src/client/widgets/spaarke-record-card
+        run: |
+          npm install --legacy-peer-deps --no-audit --no-fund
+          npm run build
+
+      - name: Test the record card widget
+        working-directory: src/client/widgets/spaarke-record-card
+        run: npx jest --ci
+
+      # spaarkeai-mcp-bff-api-r3 task 029: the create widget is embedded the same way (ui://spaarke/record-create.html).
+      - name: Build the create widget
+        working-directory: src/client/widgets/spaarke-record-create
+        run: |
+          npm install --legacy-peer-deps --no-audit --no-fund
+          npm run build
+
+      - name: Test the create widget
+        working-directory: src/client/widgets/spaarke-record-create
+        run: npx jest --ci
+
       - name: Conformance suite against the real BFF MCP route
         shell: bash
         env:
           OUT: ${{ runner.temp }}/conformance-results
           MCP_SKIP_WIDGET: '1'   # built by the previous step
+          # 0 = a free port, chosen when the host starts: on our runners other jobs run on the same machine.
+          MCP_CONFORMANCE_PORT: '0'
+          MCP_CONFORMANCE_DIRECT_PORT: '0'
         run: bash tests/integration/Mcp.Conformance.Host/run-conformance.sh
 
       # run-conformance.sh writes the suite's per-scenario results AND the host's
@@ -1357,7 +1389,7 @@ jobs:
   # ──────────────────────────────────────────────────────────────────────────
   bff-seam-tests:
     name: BFF Seam Tests (blocking)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci' || 'ubuntu-latest' }}
     timeout-minutes: 25   # hang guard
     needs: classify-tier1
     if: ${{ github.event_name == 'workflow_dispatch' || needs.classify-tier1.outputs.bff_seam != 'false' }}
@@ -1377,6 +1409,7 @@ jobs:
 
       - name: Cache NuGet packages
         uses: actions/cache@v6
+        if: vars.CI_SELF_HOSTED != 'true'
         continue-on-error: true  # cache is an optimization, never a gate
         with:
           path: ~/.nuget/packages

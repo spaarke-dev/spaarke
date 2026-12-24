@@ -1,0 +1,158 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="024" project="spaarkeai-mcp-bff-api-r3">
+  <metadata>
+    <title>spaarke_create_record + spaarke_get_record_draft (FR-01, FR-02)</title>
+    <phase>1 Create</phase>
+    <gate>Startable when 010, 011, 020 (body limit, for the 30 MB test) and 023 are complete and mcp-r2 has answered the file-ownership message.</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags include bff-api and api; model-visible staging tool with base64 files, idempotency and a create-privilege decision; tenant-isolation</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>FULL rigor and depends on 3+ tasks (010, 011, 020, 023); first base64 file parameter in the MCP catalog; stage-time authorization must reuse RecordCreationService's decision without copying it</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>D</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>010, 011, 020, 023</deps>
+    <tags>bff-api, api, tenant-isolation, integration-test</tags>
+    <estimated-effort>6-8 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add the model-visible spaarke_create_record (stages a matter or project create draft with plain-word field hints and up to 5 base64 files, checks the caller may create the record type, queues the pre-fill job when files are present, writes nothing to Dataverse, and opens ui://spaarke/record-create.html) and the app-only spaarke_get_record_draft (the draft's hints, staged file names and sizes, pre-fill stage and result, for the widget only).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in MCP tool handlers, McpIdempotency, the RecordCreationService decision pipeline and JSON-RPC payload limits.</role>
+  <goal>Both tools are registered and conform; a create draft is staged only for a caller the create decision allows and only for files within FR-02's limits; the model sees a slim summary with no values or file content; the widget reads the draft by id as the same caller; ledger rows are in RouteAuthorizationGuardTests.Mcp.RecordsCreate.cs.</goal>
+
+  <context>
+    <background>Spec FR-01 (a)-(f), FR-02 (a)-(c), FR-03 (queue), NFR-01, NFR-02, NFR-04, NFR-05, NFR-06, NFR-08; reuse-scan rows 1 (draft store), 12 (first base64 parameter). Stage-time privilege check: "the same privilege check the child-records route uses" is RecordCreationService.DecideOnlyAsync (RecordCreationService.cs:267; CAPABILITY-INDEX row 4: steps 1–10, the same refusal, no write), called with the request the child-records route would build (Api/ChildRecordEndpoints.cs:326-390); its refusal maps to the route's reasonCode via ChildRecordEndpoints.RefusalResult (:509-563). The widget resource class RecordCreateWidgetResource is task 029's: reference the URI by the agreed string "ui://spaarke/record-create.html" (a private const in the tool; 029 replaces it with RecordCreateWidgetResource.Uri).</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Records/CreateRecordTool.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Records/GetRecordDraftTool.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Records/RecordToolSupport.cs (task 012; add FR-02 file checks: count ≤ 5, total ≤ 30 MB decoded, per-file via 021's ValidateStagedFiles, base64 decode → record.file_invalid; refusal → reason-code mapping)</file>
+      <file role="new">tests/Spaarke.ArchTests/RouteAuthorizationGuardTests.Mcp.RecordsCreate.cs</file>
+      <file role="modify">tests/Spaarke.ArchTests/RouteAuthorizationGuardTests.Mcp.cs (add ("RecordsCreate", McpToolsRecordsCreate) to the area list)</file>
+      <file role="new">tests/integration/contract/Api/Mcp/Records/CreateRecordToolsContractTests.cs</file>
+      <file role="new">tests/integration/auth/Mcp/Records/CreateRecordToolsAuthTests.cs (no Create privilege; other caller's / other tenant's draft; sentinel)</file>
+      <file role="new">tests/integration/regression/Mcp/CreateRecordThirtyMegabyteTests.cs (30 MB set under 30 s; result size)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Tasks/CreateTaskTool.cs (model-callable write with idempotencyKey)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Mcp/McpIdempotency.cs (RunOnceAsync :150, reason codes :93-102)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Email/ComposeEmailTool.cs (opens a widget, :136-139) and SendEmailTool.cs (app-only Meta :240, stated InputSchema :244)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordCreationService.cs (DecideOnlyAsync :267)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/ChildRecordEndpoints.cs (CreateAsync request build :326-390; RefusalResult :509)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Records/RecordDraftStore.cs (011), Services/Records/Jobs/RecordPrefillQueue.cs (023), Services/Records/RecordFieldSets.cs (010), Services/Workspace/PreFillStagedFile.cs (021)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="010" status="pending">RecordFieldSets (hint labels and synonyms)</dependency>
+      <dependency task="011" status="pending">RecordDraftStore (create draft, files, stage, delete)</dependency>
+      <dependency task="020" status="pending">~42 MB MCP body limit (needed for the 30 MB test)</dependency>
+      <dependency task="023" status="pending">RecordPrefillQueue</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">spaarke_create_record writes nothing to Dataverse or SPE (NFR-04, MUST NOT write from a model-visible tool). It is [McpArea(McpEndpoints.LegalOperationsArea)], [Authorize], ReadOnly false, Destructive false, Idempotent true, with a Title and a "Use for / Not for" description ≤ 1,024 characters (not for: tasks, emails, updating an existing record, Microsoft 365's own create); its descriptor carries _meta.ui.resourceUri "ui://spaarke/record-create.html" with visibility ["model","app"]. spaarke_get_record_draft is ReadOnly true, Idempotent true, app-only Meta (visibility ["app"]).</constraint>
+    <constraint source="ADR-028">Both tools run as the caller; a null or unauthenticated caller returns isError UserContextRequired and stores nothing (FR-01 c). The create decision is RecordCreationService.DecideOnlyAsync with the child-records route's request shape for the record type; the tool copies no privilege check; a refusal returns isError with the reasonCode ChildRecordEndpoints.RefusalResult gives for it and nothing is staged (FR-01 b).</constraint>
+    <constraint source="project">FR-02 order and codes (closed): more than 5 files → record.files_too_many; a file over 10 MB or a total over 30 MB decoded → record.files_too_large (message names the limit and suggests fewer or smaller files); an extension or content type outside .pdf .docx .xlsx .eml → record.file_type_not_allowed; content that is not valid base64 → record.file_invalid. Per-file rules call 021's ValidateStagedFiles (one rule with the Console). Nothing is staged on any refusal.</constraint>
+    <constraint source="project">Idempotency through McpIdempotency.RunOnceAsync with a required idempotencyKey: the same key and caller returns the same draftId and stages nothing new (FR-01 d); key reuse with a different payload returns mcp.idempotency_key_reused.</constraint>
+    <constraint source="ADR-015">Model-visible text is a slim summary only ("Draft matter ready for review; N files attached") with structuredContent {draftId}; it carries no hint values, no file names and no file content (FR-01 f). spaarke_get_record_draft returns file names and sizes to the widget only. Logs carry tool name, reason code, latency, counts, byte sizes, correlation id and opaque oid/tid only (NFR-05).</constraint>
+    <constraint source="project">When files are present the tool queues RecordPrefillQueue (023) after the draft is stored and returns without waiting (FR-03 d); a queue_unavailable answer stores the draft with stage failed and still returns the draft (the form stays usable). The draft store being unavailable (the Redis cache throwing) is isError record.draft_unavailable, nothing queued. Every call answers in under 30 s with a 30 MB set (FR-01 e, NFR-01); every result is under 64 KiB (NFR-02).</constraint>
+    <constraint source="ADR-009">spaarke_get_record_draft reads only the draft keyed by the caller's tenant + oid + draftId; another caller's or tenant's draft, or an expired one, is the same not-found. No authorization decision is cached in the draft; commit (026) re-decides.</constraint>
+    <constraint source="ADR-032">No DI registration: tools are discovered by McpModule's attribute scan, so Mcp:Enabled=false removes both.</constraint>
+    <constraint source="project">Ledger rows land in the new partial RouteAuthorizationGuardTests.Mcp.RecordsCreate.cs in the same diff (r3's four-partial split; 026 appends to it later).</constraint>
+    <constraint source="project">mcp-r2 owns Api/Mcp/**, the MCP ledger and src/client/widgets/shared/mcp/ until its 090 wrap-up: before editing, message the mcp-r2 session (SendMessage to local_78d748ef-bf3a-4c12-8666-8435eaf67108) naming the files, and record its answer in notes/decisions.md.</constraint>
+    <constraint source="project">uac-r2 reviews the caller path before merge (SendMessage local_94feedd9-4df1-43b0-b64b-8f530ca3626a with the PR link); record the outcome in the task notes.</constraint>
+    <constraint source="ADR-044">draftId and any record ids are bare lowercase GUIDs.</constraint>
+    <constraint source="ADR-029">Every change this task makes under src/server/api/Sprk.Bff.Api/ is listed in the PR with a Placement Justification citing .claude/constraints/bff-extensions.md (spec "Placement &amp; New Components"); the PR records the publish-size delta against a fresh master build (+5 MB or more needs justification; 55 MB total triggers architecture review; 60 MB is a hard stop); dotnet list package --vulnerable --include-transitive shows no new HIGH CVE.</constraint>
+    <constraint source="ADR-038">Every test this task adds lives on a KEEP path (tests/integration/{auth,contract,regression,data-mutation}/** or tests/unit/domain/**); mocks only at module boundaries; no Mock&lt;HttpMessageHandler&gt; or Mock&lt;IServiceClient&gt;.</constraint>
+    <constraint source="project">Before starting, merge origin/master into the branch (merge, never rebase). Before each push run bash scripts/quality/check-changed-cs-format.sh origin/master. CS0618 is a build error: migrate, never suppress.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarkeai-mcp-bff-api-r3/spec.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/CLAUDE.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/notes/reuse-scan.md</file>
+      <file>.claude/skills/mcp-tool-handler/SKILL.md</file>
+      <file>docs/guides/HOW-TO-ADD-AN-MCP-TOOL.md</file>
+      <file>docs/architecture/SPAARKE-MCP-SERVER-ARCHITECTURE.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/adr/ADR-001-minimal-api.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-008-endpoint-filters.md</file>
+      <file>.claude/adr/ADR-009-redis-caching.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/adr/ADR-019-problemdetails.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/adr/ADR-029-bff-publish-hygiene.md</file>
+      <file>.claude/adr/ADR-032-bff-nullobject-kill-switch.md</file>
+      <file>.claude/adr/ADR-044-dataverse-guid-canonicalization.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+    <patterns>
+      <pattern name="Model-callable reversible write with a retry key" location="src/server/api/Sprk.Bff.Api/Api/Mcp/McpIdempotency.cs">CAPABILITY-INDEX row 49</pattern>
+      <pattern name="Ask whether a create would be refused without writing" location="src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordCreationService.cs">CAPABILITY-INDEX row 4: DecideOnlyAsync</pattern>
+      <pattern name="Stage → widget → app-only commit" location="src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Email/">compose (model-visible) → send (app-only)</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Merge origin/master; message mcp-r2 with the file list. Read DecideOnlyAsync and the child-records CreateAsync request build; confirm a decide-only call with hints-only payload (no bound lookups yet) decides table Create privilege as the route does. Record the request shape used in the task notes.</step>
+    <step order="2">Write the FR-02 checks and refusal mapping in RecordToolSupport; write CreateRecordTool with a stated InputSchema (recordType enum, fields object, files array of {name, contentType, content with contentEncoding base64}, idempotencyKey) and GetRecordDraftTool.</step>
+    <step order="3">Add the RecordsCreate ledger partial and its area-list line; write contract, auth and 30 MB regression tests; run the conformance host.</step>
+    <step order="4">Build; run the MCP suites, McpResultSizeTests and ArchTests; measure publish-size delta and CVE check; send uac-r2 the PR link.</step>
+    <step order="5">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory: task-create Step 5, FAILURE-MODES G-16), set the POML &lt;status&gt; to completed, and run pwsh scripts/check-task-status-drift.ps1</step>
+    <step order="6">If any deviations from plan, document in projects/spaarkeai-mcp-bff-api-r3/notes/ (decisions go to notes/decisions.md)</step>
+  </steps>
+
+  <escalation>
+    <trigger>If DecideOnlyAsync cannot decide table Create privilege from a hints-only payload without inventing bound values, or its refusal differs from the route's for the same caller, STOP and escalate (root CLAUDE.md §6, security-sensitive) rather than adding a privilege check in the tool.</trigger>
+    <trigger>If decoding a 30 MB base64 set inside the tool exceeds 30 s or the MCP SDK cannot bind a ~40 MB string argument, STOP and escalate with measurements (affects FR-02/FR-17).</trigger>
+    <trigger>If mcp-r2 refuses or has not answered, STOP; do not edit Api/Mcp/** or the ledger.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>CAPABILITY-INDEX row 49 (model-callable reversible write, McpIdempotency) and row 4 (RecordCreationService.DecideOnlyAsync); reuse-scan.md rows 1 (draft store via ITenantCache — task 011) and 12 (no base64 parameter exists; first in the catalog); spec New Components row "spaarke_create_record, spaarke_get_record_draft" (verdict: same service and request shape; staging copies the chat pattern).</existing>
+    <extension>No existing tool stages a record create: spaarke_create_task writes immediately and has no files or widget. The tools reuse DecideOnlyAsync, McpIdempotency, RecordDraftStore and RecordPrefillQueue and add no check or store.</extension>
+    <cost-of-doing-nothing>Copilot cannot start a matter or project create or carry files and hints to the Create wizard widget, so owner requirement 1 and success criteria 1-2 fail.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">dotnet build src/server/api/Sprk.Bff.Api/; dotnet test tests/integration (Mcp suites); dotnet test tests/Spaarke.ArchTests</tool>
+    <tool name="terminal">bash tests/integration/Mcp.Conformance.Host/run-conformance.sh; bash scripts/quality/check-changed-cs-format.sh origin/master</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Records/CreateRecordTool.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Records/GetRecordDraftTool.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Records/RecordToolSupport.cs</output>
+    <output type="test">tests/Spaarke.ArchTests/RouteAuthorizationGuardTests.Mcp.RecordsCreate.cs</output>
+    <output type="test">tests/integration/contract/Api/Mcp/Records/CreateRecordToolsContractTests.cs</output>
+    <output type="test">tests/integration/auth/Mcp/Records/CreateRecordToolsAuthTests.cs</output>
+    <output type="test">tests/integration/regression/Mcp/CreateRecordThirtyMegabyteTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">A caller allowed to create a matter calls spaarke_create_record with hints and two valid files: the result text is "Draft matter ready for review; 2 files attached" (or equivalent slim wording), structuredContent is {draftId}, the descriptor opens ui://spaarke/record-create.html, a draft with the hints and both files is stored, a RecordPrefill job is queued, and no Dataverse or SPE write occurs. The same for a project; with no files no job is queued.</criterion>
+    <criterion testable="true">The same idempotencyKey and caller returns the same draftId and stores and queues nothing new; the same key with a different payload returns mcp.idempotency_key_reused.</criterion>
+    <criterion testable="true">spaarke_get_record_draft returns the hints, file names and sizes, stage and pre-fill result for the caller's draft; it is listed with visibility ["app"] only.</criterion>
+    <criterion testable="true">Negative: a caller without Create privilege on the table gets isError with the child-records route's reasonCode and no draft is stored.</criterion>
+    <criterion testable="true">Negative: a 6th file → record.files_too_many; an 11 MB file or a 31 MB total → record.files_too_large; a .exe → record.file_type_not_allowed; bad base64 → record.file_invalid; in each case nothing is stored or queued.</criterion>
+    <criterion testable="true">Negative: no caller → isError UserContextRequired for both tools; another caller's, another tenant's or an expired draftId → the same not-found from spaarke_get_record_draft.</criterion>
+    <criterion testable="true">A 30 MB valid file set is accepted and answered in under 30 s; every result is under 64 KiB; with Mcp:Enabled=false neither tool is listed.</criterion>
+    <criterion testable="true">A sentinel hint value and a sentinel file name appear in neither the model text nor any log line (NFR-05); conformance host green; ArchTests pass; publish-size delta and CVE check recorded.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named in these criteria; anything beyond that needs a one-line justification in the task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>From task 011: RecordDraftStore already enforces a per-caller retry key (caller + kind + record type); decide here whether McpIdempotency.RunOnceAsync is also needed, and do not run both for the same purpose. Spec FR-01, FR-02. Seeding proof for one guard: the caller-bound draft read (break the key's oid, see the other-caller test fail, restore). Two adversarial-verifier passes (tenant-isolation tag). 029 later swaps the URI constant for RecordCreateWidgetResource.Uri. From task 023 reviews (2026-12-13): RecordPrefillQueue.QueueAsync queues only a draft whose pre-fill has not started and returns a distinct already-started outcome otherwise — treat that as success, and on an idempotent retry (RecordDraftStore.CreateAsync Created=false) do not re-queue. A queue_unavailable answer leaves the draft at failed/queue_unavailable. FileProposals/pre-fill values for type and practiceArea are display names (no id, no LookupChoices entry) — the create widget and commit must resolve them to ids. A draft at failed/queue_unavailable answers AlreadyStarted if queued again; to retry pre-fill, reset its stage (store update) or create a fresh draft — decide in 024 and test it.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>
