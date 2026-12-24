@@ -112,12 +112,13 @@ export function SignInPrompt({ onSignedIn }: SignInPromptProps): React.JSX.Eleme
     }
     setSigningIn(true);
     setError(null);
-    let result: Awaited<typeof pending> = { ok: false, failure: "failed" };
+    let result: Awaited<typeof pending>;
     try {
       result = await pending;
     } catch (err) {
       // signInInteractive() never rejects; guard anyway so the button can never stay disabled.
       console.warn("[SpaarkeAi] Sign-in failed:", err);
+      result = { ok: false, failure: "failed" };
     }
     setSigningIn(false);
     if (result.ok) {

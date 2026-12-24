@@ -40,6 +40,7 @@ export function markReloadForSignIn(now: number = Date.now()): boolean {
 export function clearReloadForSignIn(): void {
   try {
     sessionStorage.removeItem(KEY);
+    // eslint-disable-next-line no-restricted-syntax -- storage unusable: no flag was stored, so nothing to clear
   } catch {
     /* nothing to clear */
   }
