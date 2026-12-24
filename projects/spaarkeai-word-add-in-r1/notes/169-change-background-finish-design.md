@@ -6,14 +6,14 @@ Code read at master `3d6231a1c1`. "Change" is `PATCH /api/communications/{id}/fi
 
 ## Result
 
-**Background work alone saves less than hoped: about 4 s of about 20 s, and only for some Changes.** The two largest steps after the write also take access away, so they must finish before the user is told "done". Distance to Dataverse is the larger cause. Recommendation: settle the server region first (option C), then build option A only if a Change is still too slow.
+**Background work alone saves less than hoped: about 4 s of about 20 s, and only for some Changes.** The two largest steps after the write also take access away, so they must finish before the user is told "done". Distance to Dataverse is the larger cause. Update 2026-12-24: only dev has that distance. Recommendation: do not build option A now; time a real Change on Acme first.
 
 | Option | What it does | Expected Change (estimate) | Access effect |
 |---|---|---|---|
 | Today (build 98) | everything before the answer | 19.8-28.2 s measured | - |
 | **A. Background, strict** | only steps that can no longer take access away | about 16 s when it applies; otherwise as today | none |
 | **B. Background, wide** | also the re-stamp and the walk over what is filed under the email | about 9-10 s | for some seconds after "done", a person who lost access to the email may still reach items filed under it |
-| **C. Server near Dataverse** | same work, shorter trips | about 7 s, if the region is what we think | none |
+| **C. Server near Dataverse** | same work, shorter trips | about 12 s at Acme's distance (estimate, not measured) | none |
 
 A and C can be combined. The estimates use one Change timed step by step on build 94 (28.2 s, 264 calls) and about 200 calls since build 98.
 
@@ -84,16 +84,24 @@ Same job, but the re-stamp and the whole walk also move for ordinary moves. A pe
 
 ## Option C
 
-- Every call to Dataverse from dev takes at least 78 ms. The BFF is in West US 2. The Dataverse address reads as a Virginia datacentre; this is inferred from its name and is **not confirmed**.
-- About 200 calls one after another make up most of a Change. At about 10 ms each, a Change would take about 7 s. Saves would gain too.
-- This is not only a dev matter: `infrastructure/bicep/customer.bicep` defaults customers to `westus2`, while the deployment guide says to match the Azure region to the Dataverse region.
-- First step, read-only: confirm the Dataverse region of dev and of each customer environment. Moving a server, or changing the default, is an infrastructure decision with its own cost and downtime.
+**Looked up on 2026-12-24 (owner: "Look it up"; read-only).** Dev is the only environment whose server is far from its Dataverse:
+
+| Environment | Dataverse | Server | Time per Dataverse call (median, last 7 days) |
+|---|---|---|---|
+| Dev | East US | West US 2 | 86 ms (fastest tenth: 80 ms) |
+| Acme | West US | West US 2 | 47 ms (fastest tenth: 40 ms) |
+| Spaarke Model 1 Prod | West US | its server is stopped | no data |
+
+- So the times measured on dev overstate what a customer would see. The two environments run a different mix of calls, so this compares distance only roughly.
+- About 200 calls one after another make up most of a Change. About 39 ms less for each is about 8 s, so about 12 s instead of about 20 at Acme's distance. This replaces the earlier 7 s, which assumed about 10 ms per call. No save or Change has succeeded on Acme in the last 30 days, so there is no real time to compare.
+- Customers get `westus2` by default (`infrastructure/bicep/customer.bicep`). Power Platform chose West US for both customer-type environments, but dev got East US, so a new environment can land there too. The search found no step in setup that compares the two; the deployment guide only says to match them.
+- Moving the dev server or changing setup is an infrastructure decision with its own cost and downtime (Release coordinator, provisioning project).
 
 ## Questions
 
 **uac-r2 (answered 2026-12-24):** (1) one removal was missed; conditions 4 and 5 cover it. (2) Yes, the job may act for nobody. (3) Not called safe yet; the build must show it with the tests above. (4) B is out.
 
-**Owner (open):** confirm the Dataverse region and look at option C first? uac-r2 and this project both recommend it. If C reaches the target, A is not built. A region change goes through the Release coordinator.
+**Owner (open):** the region is settled: only dev is far away. Recommended: do not build A now. First time one save and one Change on Acme (needs the owner's go: it writes test records there), then decide against a real customer time.
 
 ## Limits of this design
 
