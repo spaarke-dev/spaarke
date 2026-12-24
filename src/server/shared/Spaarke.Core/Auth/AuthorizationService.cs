@@ -271,7 +271,7 @@ public class AuthorizationService : IAuthorizationService
                     IsAllowed = result.Decision == AuthorizationDecision.Allow,
                     ReasonCode = result.ReasonCode,
                     RuleName = rule.GetType().Name,
-                    AnswerIncomplete = accessSnapshot.Faulted && result.Decision != AuthorizationDecision.Allow
+                    AnswerIncomplete = accessSnapshot.Faulted
                 };
 
                 // Audit log
@@ -571,7 +571,14 @@ public class AuthorizationResult
 
     /// <summary>
     /// True for a deny decided on an access answer Dataverse did not complete (<see cref="AccessSnapshot.Faulted"/>, #4489): the
-    /// <see cref="ReasonCode"/> is the rule's, but a missing right was not established. Never true on an allow.
+    /// <see cref="ReasonCode"/> is the rule's, but a missing right was not established. Default false, and false on every allow
+    /// whatever was set: it only explains a deny and never decides anything.
     /// </summary>
-    public bool AnswerIncomplete { get; init; }
+    public bool AnswerIncomplete
+    {
+        get => _answerIncomplete && !IsAllowed;
+        init => _answerIncomplete = value;
+    }
+
+    private readonly bool _answerIncomplete;
 }

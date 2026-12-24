@@ -150,6 +150,39 @@ public sealed class FinanceUniformNotFoundForRecordTests
         host.HandlerCalls.Should().Be(0);
     }
 
+    [Fact(DisplayName = "#4489 (uac-r2, known limit): the rights question fails and the read probe answers: a missing and an unreadable record give the same status, code and body")]
+    public async Task ThePartialFault_MissingAndUnreadable_AreTheSameAnswer()
+    {
+        // What the real source answers in this state is pinned by AccessCacheFaultCachingTests: a complete "no" for both.
+        await using var host = await Host.StartAsync(StepZeroCallerKind.FlagFalse);
+        var (missing, unreadable) = (Guid.NewGuid(), Guid.NewGuid());
+        host.Access.Grant(Set, unreadable, AccessRights.None);
+
+        var bodies = new List<string>();
+        foreach (var id in new[] { missing, unreadable })
+        {
+            var response = await host.SendAsync("/write/", id);
+            response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+            var body = JsonNode.Parse(await response.Content.ReadAsStringAsync())!.AsObject();
+            body.Remove("traceId");
+            bodies.Add(body.ToJsonString());
+        }
+
+        bodies.Distinct().Should().ContainSingle().Which.Should().Contain(FinanceAuthorizationFilter.RecordUnavailableReasonCode);
+        host.HandlerCalls.Should().Be(0);
+    }
+
+    [Theory(DisplayName = "#4489 (uac-r2): AnswerIncomplete is false by default and on every allow, so it can never be read as a grant")]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, false)]
+    [InlineData(false, false, false)]
+    [InlineData(false, true, true)]
+    public void AnswerIncomplete_OnlyExplainsADeny(bool allowed, bool set, bool expected)
+    {
+        new AuthorizationResult { IsAllowed = allowed, ReasonCode = "r", RuleName = "n", AnswerIncomplete = set }.AnswerIncomplete.Should().Be(expected);
+        new AuthorizationResult { IsAllowed = false, ReasonCode = "r", RuleName = "n" }.AnswerIncomplete.Should().BeFalse();
+    }
+
     [Theory(DisplayName = "#4351 / #4489 (must not fire): in the default mode an answered 'no' keeps the reason of the missing right")]
     [InlineData("/record/", FinanceAuthorizationFilter.InsufficientRightsReasonCode)]
     [InlineData("/document/", FinanceAuthorizationFilter.InsufficientRightsReasonCode)]

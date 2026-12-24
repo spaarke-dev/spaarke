@@ -698,7 +698,8 @@ public class CallerRecordAccessProbe
 
     /// <summary>
     /// <see cref="ResponseGrantsPrivilege"/> that tells an unreadable body apart: <c>true</c> or <c>false</c> when the body
-    /// carries a <c>RolePrivileges</c> array, <c>null</c> when it is empty, not JSON or has no such array (095a review K2).
+    /// carries a <c>RolePrivileges</c> array, <c>null</c> when it is empty, not JSON or has no such array (095a review K2), or when the
+    /// privilege is not listed and an entry cannot be read (#4351).
     /// </summary>
     internal static bool? ReadPrivilegeResponse(string? responseBody, string privilegeName)
     {
@@ -716,18 +717,25 @@ public class CallerRecordAccessProbe
                 return null;
             }
 
+            var everyEntryRead = true;
             foreach (var privilege in privileges.EnumerateArray())
             {
-                if (privilege.ValueKind == JsonValueKind.Object
-                    && privilege.TryGetProperty("PrivilegeName", out var name)
-                    && name.ValueKind == JsonValueKind.String
-                    && string.Equals(name.GetString(), privilegeName, StringComparison.OrdinalIgnoreCase))
+                if (privilege.ValueKind != JsonValueKind.Object
+                    || !privilege.TryGetProperty("PrivilegeName", out var name)
+                    || name.ValueKind != JsonValueKind.String)
+                {
+                    everyEntryRead = false;
+                    continue;
+                }
+
+                if (string.Equals(name.GetString(), privilegeName, StringComparison.OrdinalIgnoreCase))
                 {
                     return true;
                 }
             }
 
-            return false;
+            // An entry that cannot be read could be the privilege asked for, so "not held" was not established (#4351).
+            return everyEntryRead ? false : null;
         }
         catch (JsonException)
         {
