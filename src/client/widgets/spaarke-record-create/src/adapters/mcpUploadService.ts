@@ -10,7 +10,7 @@
 import type { IUploadService } from '@spaarke/ui-components/types/serviceInterfaces';
 
 export const NO_UPLOAD_MESSAGE =
-  'Files are not uploaded from the Copilot create window. The files attached in Copilot are saved with the record when you press Create.';
+  'Files are not uploaded from the Copilot create window. The files attached in Copilot are saved with the record when you press Finish.';
 
 export function createMcpUploadService(): IUploadService {
   return {

@@ -29,12 +29,12 @@ namespace Sprk.Bff.Api.Api.Mcp.LegalOperations.Records;
 //     write behind a widget, fail-closed retry key), RecordDraftStore, StagedDocumentPersistService.
 //   Extension: the route's request build is shared (CreateAsCallerAsync), so this tool copies no check; it adds only the draft re-read,
 //     the file saves after the create, the draft delete and the widget's result.
-//   Cost of doing nothing: pressing Create in the Copilot create widget creates nothing, so no matter or project is ever created from
+//   Cost of doing nothing: pressing Finish in the Copilot create widget creates nothing, so no matter or project is ever created from
 //     Copilot (FR-06, success criteria 1-2), and Cancel leaves the staged files in the cache for 4 hours (FR-15 b).
 // =====================================================================================================================
 
 /// <summary>
-/// <c>spaarke_commit_record_create</c> (FR-06, FR-15 b): what the record create widget calls when the user presses Create (action
+/// <c>spaarke_commit_record_create</c> (FR-06, FR-15 b): what the record create widget calls when the user presses Finish (action
 /// <c>commit</c>, the default) or Cancel (action <c>discard</c>). App-only (<c>_meta.ui.visibility</c> exactly <c>["app"]</c>): the model
 /// never calls it.
 /// </summary>
@@ -146,7 +146,7 @@ internal sealed class CommitRecordCreateTool : McpToolDefinition
         StatusCodes.Status503ServiceUnavailable);
 
     internal const string Description =
-        "Use for: the Spaarke create window only. It creates the matter or project of a staged draft when the user presses Create "
+        "Use for: the Spaarke create window only. It creates the matter or project of a staged draft when the user presses Finish "
         + "(action commit, with the form's values as payload), or discards the draft when the user cancels (action "
         + "discard). Not for: the model; starting a create (use spaarke_create_record); changing an existing record.";
 
@@ -460,7 +460,7 @@ internal sealed class CommitRecordCreateTool : McpToolDefinition
             try
             {
                 // Run to a defined outcome, not on the deadline: cancelling the upload PUT after Graph committed the item (before the reply)
-                // would leave an SPE file with no document row and a later manual add would hit 409 file_name_taken. Each call is bounded by
+                // would leave an SPE file with no document row. Each call is bounded by
                 // its client's timeout.
                 outcome = await save(
                     new StagedDocumentSaveRequest(owner.TenantId, owner.Oid, set.Table, recordId, file.File.Name, file.Content, http.TraceIdentifier),
