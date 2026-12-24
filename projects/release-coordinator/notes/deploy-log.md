@@ -2,6 +2,15 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-24 — Dev BFF build 100: `437893234b` (master)
+
+- **Contents since 99:** #4555, #4566, #4584. No setting, schema or infrastructure step.
+- **Checks before:** master CI green (19 job logs, 0 failed, 86,110 passed; fewer than on 99 because #4579 stopped running the seam tests twice, no test file deleted); uac-r2 AGREE at the exact SHA; every project's OK; both schema verifies exit 0; 245 settings; four switches absent; no open intake job; 0 matters and 0 projects created since 03:55Z.
+- **Build:** ahead in `C:\wtbffe-43789323b`, 185 files, all 7 widgets embedded (record-card and record-create included, uac-r2's condition). Deployed with `-SkipBuild` 05:26:46Z to 05:29:04Z.
+- **Read-back:** ProductVersion exact; healthz and healthz/dataverse 200; `/api/me` 401; the new project-to-matter link route 401 without a token; 245 settings; four switches absent. Application started 05:28:30Z. First messages: no 5xx, no exception, no widget or record tool error.
+- **Watch:** RUNNING, 05:28:30Z to 05:58:30Z.
+- **Rollback target:** build 99, `deploy/rollback/wwwroot-20261224T043812Z`.
+
 ## 2026-12-24 — Console `sprk_spaarkeai` at `3442e94243` (merge workflow, #4566): ahead of the BFF, RESTORED to `35ec5014ab`
 
 - Published by run 51504065906; modified 03:55:04Z, 6,690,636 bytes, sha256 `c482fef0…ea6209e`. Found at ~04:13Z; nobody was told before.

@@ -7,8 +7,8 @@
 
 | Field | Value |
 |---|---|
-| **Active** | **Dev BFF deploy of `437893234b` (build 100) STARTED 2026-12-24 ~05:28Z**, in the background from `C:\wtbffe-43789323b` with `-SkipBuild` (built there: 185 files, all 7 widgets; all gates passed), log `deploy-run.log` there. Check the live ProductVersion before doing anything else |
-| **Next action** | Read back (exact ProductVersion, health, link route 401, 245 settings, four switches absent); log; LIVE notices to all peers; watch 30 minutes with `notes/gate-bff-dev.ps1 -Start <application started>`. On failure: `scripts/Deploy-BffApi.ps1 -Environment dev -SkipBuild -PublishPath deploy/rollback/wwwroot-20261224T043812Z` from this worktree, then tell the owner and peers |
+| **Active** | Build 100 `437893234b` is LIVE on the dev BFF, application started 2026-12-24 05:28:30Z, read-back passed. Watch runs to 05:58:30Z |
+| **Next action** | LIVE notices to all peers; at 05:59Z run `notes/gate-bff-dev.ps1 -Start 2026-12-24T05:28:30Z`; then, one at a time, publish the Console and `sprk_procedurespage`, both from `437893234b`. On failure: `scripts/Deploy-BffApi.ps1 -Environment dev -SkipBuild -PublishPath deploy/rollback/wwwroot-20261224T043812Z` from this worktree, then tell the owner and peers |
 | **After build 100** | Publish the Console again (restored to `35ec5014ab` at 04:18:45Z, see the deploy log). Before that: no publish of `sprk_creatematterwizard` or `sprk_createprojectwizard` from `3442e94243` or later; count matters and projects created on dev since 03:55Z once more (0 at 04:19Z; an open tab can still run the faulty page) |
 | **Ribbon recheck** | At 05:25Z NOT ready: `sprk_procedureversion` 5 of 8, `sprk_procedure` 2 of 8. Check again from ~07:30Z: `scripts/ebilling/Deploy-EbillingProcedureRibbon.ps1 -Table <table> -Verify`, 8 times each, read-only. All pass: log it, tell ebilling. Otherwise wait; never re-import or republish |
 | **Cleanup** | `C:\wtbffe-d5723217b` is being removed by the build job; confirm. After build 100's watch: `C:\wtbffe-43789323b`, `C:\wtpage-43789323`, and the rollback folders older than build 99 |
@@ -32,7 +32,7 @@ Panel rollback: see the deploy log.
 
 | Surface | Commit / version | Rollback |
 |---|---|---|
-| BFF | Build 99 `d5723217e0` (master), since 2026-12-24 03:54:09Z, 245 settings | Build 98 `35ec5014ab`: snapshot `deploy/rollback/wwwroot-20261224T030605Z`. OpenAI key rotated 2026-12-23 22:05Z: never restore those two settings from an older settings snapshot |
+| BFF | Build 100 `437893234b` (master), since 2026-12-24 05:28:30Z, 245 settings | Build 99 `d5723217e0`: snapshot `deploy/rollback/wwwroot-20261224T043812Z`. OpenAI key rotated 2026-12-23 22:05Z: never restore those two settings from an older settings snapshot |
 | Console `sprk_spaarkeai` | `35ec5014ab`, restored 2026-12-24 04:18:45Z, sha `c8b40fc1…` | Restore points |
 | `sprk_communicationconversationpage.html` | `668569bc6b` (2026-12-24 00:17Z) | Restore points |
 | `sprk_recorddecisions` | `28fa3ef6a6` (19:45Z) | Restore points |
