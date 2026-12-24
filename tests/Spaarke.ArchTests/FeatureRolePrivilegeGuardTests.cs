@@ -340,8 +340,8 @@ public class FeatureRolePrivilegeGuardTests
 
         // Office To Do (POST /api/office/todo): Create and Read in the filter; the row is created by the service. Core-only (owner,
         // 2026-11-05): no Basic User or Office Add In User row.
-        .. For("Office To Do", [Core], "Basic", Bff + "Api/Filters/TodoSourceAccessFilter.cs:221-259", "prvCreatesprk_Todo"),
-        .. For("Office To Do", [Core], "Deep", Bff + "Api/Filters/TodoSourceAccessFilter.cs:99,202-212",
+        .. For("Office To Do", [Core], "Basic", Bff + "Api/Filters/TodoSourceAccessFilter.cs:206-249", "prvCreatesprk_Todo"),
+        .. For("Office To Do", [Core], "Deep", Bff + "Api/Filters/TodoSourceAccessFilter.cs:180-203",
             "prvReadsprk_Matter", "prvReadsprk_Project", "prvReadsprk_Invoice", "prvReadsprk_Document", "prvReadsprk_Communication", "prvReadContact"),
         // Field mapping task 030a: the row is created through RecordCreationService as the caller, which asks Append on the To Do and
         // AppendTo on every record its lookups name (the record regarding, the document and email carriers, the Assigned To contact)
