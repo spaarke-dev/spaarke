@@ -27,6 +27,22 @@ Server times. Client times are about 0.4 s more. Build 97 holds task 165 and tas
 - Move 1 had one GrantAccess answered 400 (cause unknown: the response body is not logged). The share was carried to the two-minute job and is in place now. Reported to uac-r2.
 - Left on dev: the test email (subject "TEST word-add-in timing 2026-12-23"), its document, its thread and one unassigned review item, all on MAT-000122.
 
+## Measured on build 98 (35ec5014ab, 2026-12-24 02:26-02:29Z, owner's go; same script, one test email, three Changes)
+Server times. Build 98 adds task 166 step 2 (#4515) and task 167 (#4569).
+
+| Request | Operation id | Time (build 97) | Dataverse calls (build 97) | Mean ms per call (build 97) |
+|---|---|---|---|---|
+| POST /api/office/save (new capture) | 1e5beb8808a7e4ec616f3e9d0ad27c10 | 11.2 s (16.5) | 54 (64) | 156 (172) |
+| PATCH filing, move 1 | cd3ecb92674550cc92ae0a937b24a1fa | 28.2 s (22.4) | 195 (239) | 151 (101) |
+| PATCH filing, move 2 | 45d1ff76197c4cafd031a6328c79f82c | 20.2 s (19.2) | 222 (238) | 100 (90) |
+| PATCH filing, move 3 | 80ed57f1af83faa61847687d18b38f39 | 19.8 s (19.8) | 222 (238) | 98 (92) |
+
+- **Save: 5.3 s faster.** About 2.4 s of that is one GrantAccess call that was unusually slow on build 97 (3.1 s, now 0.6 s). The other 2.9 s or so fits 167's estimate of 3.4 s. The save made no chat-model call; one embedding call (0.3 s) remains.
+- **Change: not faster.** Step 2 removed 16 calls on moves 2 and 3, but each call took about 7-10 ms longer, which cancelled the gain. Move 1 had six calls of 0.6 to 1.7 s; why they were slow, and why it made only 195 calls, is not known. It was the first Change measured after the restart.
+- The AI labels were already on the email at the first read, 0.3 s after the save answered. The email stayed Resolved on the picked matter, and its document followed each move. No failed call in any of the requests.
+- One save and three Changes only; treat as indicative.
+- Left on dev, all on MAT-000122: the email "TEST word-add-in timing build 98" (communication 24f3ec6b-41ff-f111-a2cf-002248359bb2), its document 2ff3ec6b-41ff-f111-a2cf-002248359bb2, and one review event.
+
 ## Causes
 1. **Distance (both).** The BFF runs in West US 2. Dataverse resolves to `bn1--namcrmlivesg711`, which reads as a Virginia datacentre (inferred from the name, not confirmed). The 78 ms floor fits that. OpenAI and Service Bus are in East US; Search, Redis and Document Intelligence are in West US 2. Moving the BFF is an owner/infrastructure decision, not part of 165 or 166.
 2. **Save waits for enrichment.** `EmailUploadCaptureService` awaits `EnrichAsync` before the file is stored: 14:53:27.6 to 14:53:38.0 = **10.4 s of 21.8 s** (two of the three gpt-4o-mini calls, proposals, task, notifications). The rest: association ladder 4.1 s (needed: it decides C's status, which decides the filing), C + thread 3.5 s, store and record 3.2 s.

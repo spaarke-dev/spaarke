@@ -9,15 +9,15 @@
 | **Task** | none active. 167 is merged (#4569, d963bf9500, 2026-12-23) |
 | **Step** | - |
 | **Status** | waiting for the owner |
-| **Next Action** | Build 98 (35ec5014ab) is being deployed to dev by the release coordinator. Owner said "Yes time it" (2026-12-23): after the coordinator's LIVE notice, run `python timeit98.py pick.py --go` once from the session scratchpad (one test email, three Changes, ends on MAT-000122), then record the results in `notes/164-166-slow-save-and-change.md`. No test saves before the notice |
+| **Next Action** | Wait for the owner. Build 98 is live on dev and timed (2026-12-24): save 11.2 s (was 16.5), Change 19.8-28.2 s (was 19.2-22.4, not faster). Open owner decision: finish part of a Change in the background (recommended; uac-r2 must agree) |
 
 ### Critical Context
 167: the Outlook save no longer waits for the AI classification; the background job adds the labels. Expected about 3.4 s faster (estimate from one save).
 Local tests on this PC: check that no other session runs `Spaarke.ArchTests` before starting it (system monitor's request, owner OK; after about 30 minutes go ahead with 12 GB free). Run the BFF test project's two halves one after the other; hosts time out when the PC is busy. `Spaarke.Rules.Migration.Tests` fails in a CRLF checkout (stage-backfill.json); it passes with LF and in CI.
 
 ## Lanes
-- **167** — merged (#4569, d963bf9500). Not deployed, not timed.
-- **After build 98 is live** (owner go needed): offer to time Change again (build 97: save 16.5 s, Change 19.2-22.4 s; table in `notes/164-166-slow-save-and-change.md`).
+- **167** — merged (#4569, d963bf9500), live on dev in build 98, timed; labels arrive and filing is unchanged.
+- **Build 98 timings** — in `notes/164-166-slow-save-and-change.md`.
 - **165** — merged, live on dev, timed (16.5 s, was 21.8 s).
 - **164** — merged (6cca022eba), confirmed live on the dev site 2026-12-22. Owed: the owner's Outlook check.
 - **166 step 1** — merged (#4488), live on dev in build 97. Five rare hand-ons untested: #4485 (ISS-055). Pinned read counts: if they change after the IP module lands, check the extra reads are the new lookups before updating them.
