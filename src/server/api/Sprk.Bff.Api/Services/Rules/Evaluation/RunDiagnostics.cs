@@ -66,8 +66,9 @@ internal static class RunDiagnostics
 
     /// <summary>
     /// A run-level kind (task 405h; uac-r2, 2026-12-24): an open engine Task is overdue by its own stored due date and zone and is not verified, so the miss
-    /// sweep did nothing with it. One review item per Task, with the Task's id and <c>MissDecision.TaskUnprovenCode</c>. The run row names no
-    /// right, because the Task's own is not proven (<see cref="RunDiagnostic.RightUnproven"/>): a person opens the Task.
+    /// sweep did not mark it. One review item per Task, with the Task's id and <c>MissDecision.TaskUnprovenCode</c>, or
+    /// <c>MissDecision.TaskUnprovenNobodyToldCode</c> while none of the people assigned to it can be told (task 405ac); the words of each stand beside the code.
+    /// The run row names no right, because the Task's own is not proven (<see cref="RunDiagnostic.RightUnproven"/>): a person opens the Task.
     /// </summary>
     public const string OverdueTaskUnprovenKind = "OverdueTaskUnproven";
 
@@ -145,8 +146,11 @@ internal static class RunDiagnostics
         new(CompletionActionUnprovenKind, RunDiagnosticSeverity.Review, Code: reason, RowIds: [actionEventId], RightUnproven: true);
 
     /// <summary>The review item of an overdue engine Task that is not verified (<see cref="OverdueTaskUnprovenKind"/>).</summary>
-    public static RunDiagnostic OverdueTaskUnproven(Guid taskId) =>
-        new(OverdueTaskUnprovenKind, RunDiagnosticSeverity.Review, Code: Sweeps.Miss.MissDecision.TaskUnprovenCode, RowIds: [taskId], RightUnproven: true);
+    /// <param name="taskId">The Task.</param>
+    /// <param name="nobodyTold">Task 405ac: true when it is settled that none of the people assigned to the Task can be told.</param>
+    public static RunDiagnostic OverdueTaskUnproven(Guid taskId, bool nobodyTold) =>
+        new(OverdueTaskUnprovenKind, RunDiagnosticSeverity.Review,
+            Code: nobodyTold ? Sweeps.Miss.MissDecision.TaskUnprovenNobodyToldCode : Sweeps.Miss.MissDecision.TaskUnprovenCode, RowIds: [taskId], RightUnproven: true);
 
     /// <summary>
     /// <paramref name="diagnostics"/> with what the execution adds (task 405n): the periods it shows (<paramref name="reviews"/>), one <see cref="RenewalSupersededKind"/> when a renewal part was not applied

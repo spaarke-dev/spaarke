@@ -48,10 +48,15 @@ internal sealed record MissSweepRun(
 /// counted and left for the next run (every 15 minutes).</para>
 /// <para><b>Notice (task 411d).</b> Before the mark, each of the Task's slot assignees is told through THE rules notice delivery
 /// (<see cref="MissNotifier"/>); the switches stop the notice as well as the mark.</para>
-/// <para><b>An overdue Task that is not verified (task 405h; uac-r2, 2026-12-24).</b> It is not marked: no notice, no TaskMissed Action, no write of the
+/// <para><b>An overdue Task that is not verified (task 405h; uac-r2, 2026-12-24).</b> It is not marked: no miss notice, no TaskMissed Action, no write of the
 /// Task. A person is shown it once: one run row with one review item (<see cref="RunDiagnostics.OverdueTaskUnprovenKind"/>), found again by every later run
 /// (<see cref="MissRunId.ReviewItemOf"/>). An item that could not be written is counted (<see cref="UnprovenRetryCode"/>) and tried again by the next run.
 /// The item stays when the Task is verified later; the Task is then handled as any other.</para>
+/// <para><b>Its notice (task 405ac).</b> Each of its assignees who can read it is told once (<see cref="MissNotifier.TellUnverifiedAsync"/>). The item says so
+/// when none of them can be told (<see cref="MissDecision.TaskUnprovenNobodyToldCode"/>), and is written again only when that answer changes. A fault is no
+/// answer: it is counted (<see cref="UnverifiedNoticeRetryCode"/>), and the next run asks again. Each answer is remembered per Task and assignee in the
+/// distributed cache (<see cref="ToldLifetime"/>, <see cref="NotToldLifetime"/>), so a later run reads the item and at most three cache entries and asks
+/// nobody again. The outbox row, not the cache, is what keeps a person from being told twice.</para>
 /// <para><b>Identity.</b> Background: app-only reads and writes, no caller, no caller-scoped facts (this sweep reads no facts).</para>
 /// <para><b>Placement</b> (bff-extensions.md; design 16.3): the BFF, on the ADR-036 in-process scheduler (<see cref="MissSweepJob"/>); the write
 /// is the engine writer's, which lives here; nothing pure is added to Spaarke.Rules.</para>
@@ -112,6 +117,21 @@ internal sealed class MissSweepService
 
     /// <summary>Task 405h: the review item of an overdue Task that is not verified could not be written: the next run tries again.</summary>
     internal const string UnprovenRetryCode = "miss.task_unproven.retry";
+
+    /// <summary>Task 405ac: telling an assignee of an overdue Task that is not verified met a fault: nothing is settled, and the next run asks again.</summary>
+    internal const string UnverifiedNoticeRetryCode = "miss.task_unproven.notice_retry";
+
+    /// <summary>Task 405ac: the distributed-cache key prefix of what telling one assignee came to; the rest is the Task's id and the contact's.</summary>
+    internal const string UnverifiedNoticeKeyPrefix = "rules:miss-sweep:unverified-notice:";
+
+    /// <summary>Task 405ac: how long "told" is remembered; after it the outbox row is found and nothing is sent.</summary>
+    internal static readonly TimeSpan ToldLifetime = TimeSpan.FromDays(1);
+
+    /// <summary>Task 405ac: how long "cannot be told" is remembered: a person who is given access is told within this time.</summary>
+    internal static readonly TimeSpan NotToldLifetime = TimeSpan.FromHours(1);
+
+    private const string RememberedTold = "told";
+    private const string RememberedNotTold = "not_told";
 
     /// <summary>The distributed-cache key of the run cursor (uac-r2 411 pass 1 F1).</summary>
     internal const string CursorKey = "rules:miss-sweep:cursor";
@@ -270,7 +290,12 @@ internal sealed class MissSweepService
     {
         var verdict = MissDecision.Decide(row, app, instant);
         if (verdict.Unproven is { } unproven)
-            return await ShowUnprovenAsync(row.Id, unproven, instant, counts, correlationId, ct).ConfigureAwait(false);
+        {
+            // The notice first: the item then says what came of it, in one write. Neither holds the other back.
+            var (told, retry) = await TellAssigneesAsync(row, app, instant, counts, correlationId, ct).ConfigureAwait(false);
+            var shown = await ShowUnprovenAsync(row.Id, unproven, told, instant, counts, correlationId, ct).ConfigureAwait(false);
+            return retry ? RowOutcome.Retry : shown;
+        }
 
         if (!verdict.Missed)
         {
@@ -307,19 +332,107 @@ internal sealed class MissSweepService
     }
 
     /// <summary>
-    /// Task 405h: the one review item of an overdue Task that is not verified. An item that is there is left as it is. A fault never leaves this method: it is
-    /// counted, and the next run tries again. Ids and codes only.
+    /// Task 405ac: tells each assignee of an overdue Task that is not verified. <c>Told</c>: true when at least one of them has been told, false when it is
+    /// settled that none can be, null when neither is known. <c>Retry</c>: a fault was met. One assignee's fault holds no other back.
+    /// </summary>
+    private async Task<(bool? Told, bool Retry)> TellAssigneesAsync(
+        Entity row, Guid app, Instant instant, Dictionary<string, int> counts, string correlationId, CancellationToken ct)
+    {
+        bool told = false, settled = true, retry = false;
+        foreach (var contactId in MissNotifier.SlotContacts(row))
+        {
+            if (await ReadToldAsync(row.Id, contactId, correlationId, ct).ConfigureAwait(false) is { } remembered)
+            {
+                told |= remembered;
+                continue;
+            }
+
+            try
+            {
+                var (answer, code) = await _notifier.TellUnverifiedAsync(row.Id, contactId, MissRunId.ReviewItemOf(row.Id), app, instant, ct).ConfigureAwait(false);
+                if (answer == UnverifiedNoticeAnswer.NotAsked)
+                {
+                    settled = false;
+                    continue;
+                }
+
+                if (code is not null)
+                {
+                    Count(counts, code);
+                    _logger.LogInformation("[RULES-MISS] Task {TaskId} is overdue and is not verified; assignee contact {ContactId} is not told ({Code}): correlation {CorrelationId}.",
+                        row.Id, contactId, code, correlationId);
+                }
+
+                told |= answer == UnverifiedNoticeAnswer.Told;
+                await RememberToldAsync(row.Id, contactId, answer == UnverifiedNoticeAnswer.Told, correlationId, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                settled = false;
+                retry = true;
+                Count(counts, UnverifiedNoticeRetryCode);
+                _logger.LogWarning(
+                    "[RULES-MISS] Task {TaskId} is overdue and is not verified; assignee contact {ContactId} could not be told ({Code}, {NoticeCode}, {ExceptionType}); the next run tries again: correlation {CorrelationId}.",
+                    row.Id, contactId, UnverifiedNoticeRetryCode, (ex as NotifyTransientFaultException)?.Code, ex.GetType().Name, correlationId);
+            }
+        }
+
+        return (told ? true : settled ? false : null, retry);
+    }
+
+    private static string UnverifiedNoticeKeyOf(Guid taskId, Guid contactId) => $"{UnverifiedNoticeKeyPrefix}{taskId:D}:{contactId:D}";
+
+    /// <summary>Task 405ac: whether this assignee is remembered as told or as one who cannot be; null when nothing readable is kept, and the assignee is then asked again.</summary>
+    private async Task<bool?> ReadToldAsync(Guid taskId, Guid contactId, string correlationId, CancellationToken ct)
+    {
+        try
+        {
+            return await _cache.GetStringAsync(UnverifiedNoticeKeyOf(taskId, contactId), ct).ConfigureAwait(false) switch
+            {
+                RememberedTold => true,
+                RememberedNotTold => false,
+                _ => null,
+            };
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("[RULES-MISS] Task {TaskId}: whether contact {ContactId} was told could not be read ({ExceptionType}); asked again: correlation {CorrelationId}.",
+                taskId, contactId, ex.GetType().Name, correlationId);
+            return null;
+        }
+    }
+
+    /// <summary>Task 405ac: remembers what telling this assignee came to. A write fault is logged by type: the next run asks again.</summary>
+    private async Task RememberToldAsync(Guid taskId, Guid contactId, bool told, string correlationId, CancellationToken ct)
+    {
+        try
+        {
+            var entry = new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = told ? ToldLifetime : NotToldLifetime };
+            await _cache.SetStringAsync(UnverifiedNoticeKeyOf(taskId, contactId), told ? RememberedTold : RememberedNotTold, entry, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("[RULES-MISS] Task {TaskId}: whether contact {ContactId} was told could not be kept ({ExceptionType}); the next run asks again: correlation {CorrelationId}.",
+                taskId, contactId, ex.GetType().Name, correlationId);
+        }
+    }
+
+    /// <summary>
+    /// Task 405h: the one review item of an overdue Task that is not verified. An item that is there is left as it is, unless what
+    /// <paramref name="told"/> settles is not what it says (task 405ac). A fault never leaves this method: it is counted, and the next run tries again. Ids and
+    /// codes only.
     /// </summary>
     private async Task<RowOutcome> ShowUnprovenAsync(
-        Guid taskId, UnprovenTask unproven, Instant instant, Dictionary<string, int> counts, string correlationId, CancellationToken ct)
+        Guid taskId, UnprovenTask unproven, bool? told, Instant instant, Dictionary<string, int> counts, string correlationId, CancellationToken ct)
     {
         var runId = MissRunId.ReviewItemOf(taskId);
         try
         {
-            var item = RunDiagnostics.OverdueTaskUnproven(taskId);
+            var item = RunDiagnostics.OverdueTaskUnproven(taskId, nobodyTold: told == false);
             var stored = await _runs.ReadAsync(runId, ct).ConfigureAwait(false);
             var written = false;
-            if (stored is not { IsIntact: true, Status: RulesRunStatus.Failed, State.Diagnostics: { } kept } || !kept.Any(d => d.Kind == item.Kind))
+            if (stored is not { IsIntact: true, Status: RulesRunStatus.Failed, State.Diagnostics: { } kept }
+                || !kept.Any(d => d.Kind == item.Kind && (told is null || d.Code == item.Code)))
             {
                 var seed = new RulesRunState
                 {
@@ -340,9 +453,11 @@ internal sealed class MissSweepService
             }
 
             Count(counts, MissDecision.TaskUnprovenCode);
+            if (told == false)
+                Count(counts, MissDecision.TaskUnprovenNobodyToldCode);
             _logger.Log(written ? LogLevel.Warning : LogLevel.Information,
-                "[RULES-MISS] Task {TaskId} is overdue and is not verified ({Code}, {Reason}); nothing is done with it; run {RunId} holds the review item: correlation {CorrelationId}.",
-                taskId, MissDecision.TaskUnprovenCode, unproven.Reason, runId, correlationId);
+                "[RULES-MISS] Task {TaskId} is overdue and is not verified ({Code}, {Reason}); it is not marked; run {RunId} holds the review item: correlation {CorrelationId}.",
+                taskId, told == false ? MissDecision.TaskUnprovenNobodyToldCode : MissDecision.TaskUnprovenCode, unproven.Reason, runId, correlationId);
             return RowOutcome.Skipped;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
