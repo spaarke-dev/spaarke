@@ -8,7 +8,7 @@
 | Field | Value |
 |---|---|
 | **Active** | Nothing is deploying. Build 100 `437893234b` is live on the dev BFF, watch PASSED 05:58:30Z. Console and `sprk_procedurespage` from the same source are live since 06:05Z |
-| **Next action** | Merge PR #4601 when its checks are green, then push the later notes. Wait for: the owner's look at the add-ins' Email tab, mcp-r3 (one matter and one project created, linked, filed) and intake (the owner's NDA test). **No dev BFF restart before intake reports that test, except a rollback.** When it passes: the engine image swap (approved, steps below), then the next BFF build |
+| **Next action** | Wait for: the owner's look at the add-ins' Email tab, mcp-r3 (one matter and one project created, linked, filed) and intake (the owner's NDA test). **No dev BFF restart before intake reports that test, except a rollback.** When it passes: the engine image swap (approved, steps below), then the next BFF build |
 | **Console** | Only the coordinator publishes it, once the server it needs is live: `gh workflow run deploy-spaarke-ai.yml -f environment=dev`. A merge only builds (checked on #4581's merge run 51592604394: both deploy jobs skipped, live Console unchanged) |
 | **Ribbons (#4570)** | NOT live in the app (feed still old at 13:08Z). The owner answered "later" (2026-12-24) on Regenerate ribbon metadata: do not ask again unprompted. When they say it is done: `scripts/Test-RibbonAppFeed.ps1 -Entity sprk_procedureversion -Rules @{ 'sprk.sprk_procedureversion.FormExisting.DisplayRule'=$true; 'sprk.sprk_procedure.FormExisting.DisplayRule'=$true }`, then ebilling checks in a browser without saved data |
 | **Cleanup** | None. Only build 99's rollback copy is left in `deploy/rollback` |
@@ -21,7 +21,7 @@ Panel rollback: see the deploy log.
 
 ## Pull request
 
-The branch's notes and the deploy-procedure fixes are in the open PR "deploy checks" from `work/release-coordinator` (2026-12-24).
+#4601 (deploy checks) is merged. Later commits on this branch are notes only and need a new PR at a natural point; none is open.
 
 ## Owner decisions in force
 
