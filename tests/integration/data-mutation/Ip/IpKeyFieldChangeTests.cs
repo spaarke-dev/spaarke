@@ -234,6 +234,9 @@ public partial class IpKeyFieldChangeTests
             new Sprk.Bff.Api.Tests.Services.Signals.GateSharingWorld().Sharing);
     }
 
+    /// <summary>How often the reparent mock got past its owner step.</summary>
+    private int _ownersSettled;
+
     /// <summary>
     /// A family move over a reparent mock. <paramref name="runsTheWrite"/>: whether it runs the caller's write (as an owner it
     /// decided does; a refusal decided BEFORE the write never does). <paramref name="after"/>: what it throws after the write.
@@ -253,6 +256,9 @@ public partial class IpKeyFieldChangeTests
                     await apply(token);
                 if (after is not null)
                     throw after;
+                // The owner step, as the resolver takes it: with the token it was given.
+                token.ThrowIfCancellationRequested();
+                _ownersSettled++;
                 return resolution;
             });
         return (new IpKeyFieldChange.FamilyMove(ownership.Object, _stamps.Restamper, Children(), null), reparents);
