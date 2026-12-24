@@ -12,6 +12,7 @@ using Sprk.Bff.Api.Services.Ai.Membership;
 using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse.FieldMapping;
+using Sprk.Bff.Api.Services.Ip;
 using RestrictedContentOwnerTeam = Sprk.Bff.Api.Infrastructure.Dataverse.RestrictedContentOwnerTeam;
 using SecureRecordOwnerTeam = Sprk.Bff.Api.Infrastructure.Dataverse.SecureRecordOwnerTeam;
 
@@ -292,6 +293,8 @@ internal sealed partial class RecordCreationService
         {
             Sprk.Bff.Api.Services.Ip.IpKeyChangePerson.Clear(patch);
         }
+
+        AddFamilyValues(table, row, ownerParents, mapped, patch);
 
         var ownerWritten = patch.ContainsKey(OwnerColumn);
         var plannedOwner = ownerWritten ? patch[OwnerColumn] as EntityReference : null;
@@ -1288,7 +1291,7 @@ internal sealed partial class RecordCreationService
                 target[column] = value;
 
             // UAC-r2 condition (b) F1-1: on top of Create's protected set (unchanged), the columns Repair never maps on any table.
-            var neverMapped = ColumnsRepairNeverMaps(table);
+            var neverMapped = ColumnsRepairNeverMaps(table, row);
             var protectedColumns = new HashSet<string>(ProtectedFromMapping(table, rule, serverSetLookupColumns: null),
                 StringComparer.OrdinalIgnoreCase);
             protectedColumns.UnionWith(neverMapped.Keys);
@@ -1585,8 +1588,10 @@ internal sealed partial class RecordCreationService
     /// maps nothing (fail closed). Task 032b-1: the table's display copies
     /// (<see cref="MembershipOptionsDefaults.DisplayCopyColumns"/>) are never filled either
     /// (<see cref="RecordRepairReason.MappedValueIsDisplayCopy"/>). Internal so a seam test can ask it directly.
+    /// spaarke-ip-module-r1 DEF-31: with the <paramref name="row"/> of an IP right as read, also the columns that were emptied on it
+    /// (<see cref="RecordRepairReason.MappedValueEmptiedOnTheRight"/>), after every reason above.
     /// </summary>
-    internal IReadOnlyDictionary<string, string> ColumnsRepairNeverMaps(string table)
+    internal IReadOnlyDictionary<string, string> ColumnsRepairNeverMaps(string table, Entity? row = null)
     {
         // A column → reason map of what is NOT written (never a payload): built from column lists.
         var columns = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -1630,7 +1635,60 @@ internal sealed partial class RecordCreationService
                 columns.TryAdd(column, RecordRepairReason.MappedValueFixedAfterCreate);
         }
 
+        foreach (var column in ColumnsEmptiedOnTheRight(table, row))
+            columns.TryAdd(column, RecordRepairReason.MappedValueEmptiedOnTheRight);
+
         return columns;
+    }
+
+    /// <summary>
+    /// spaarke-ip-module-r1 DEF-31: the columns of an IP right that its value record (<see cref="IpFamilyValues"/>) says the family gave a value
+    /// and that hold none now: a person emptied them. None on another table, and none for a column with no entry or an entry of "nothing".
+    /// </summary>
+    private static IEnumerable<string> ColumnsEmptiedOnTheRight(string table, Entity? row)
+    {
+        if (row is null || !IpFamilyValues.Tracks(table))
+            return [];
+
+        var entries = IpFamilyValues.Parse(row.GetAttributeValue<string>(IpFamilyValues.Column));
+        return entries.Keys.Where(column => IpFamilyValues.WasGivenAValue(row.Id, column, entries) && !HoldsValue(row, column));
+    }
+
+    /// <summary>
+    /// spaarke-ip-module-r1 DEF-31: adds the value record's new text to the <paramref name="patch"/> of an IP right, so that a filled value and its
+    /// entry are written together or not at all. Entries only for the columns the mapping fills in this patch, over the entries of the row as
+    /// read; a patch that fills none, or whose values did not come from the family, is left as it is. The mapping reads only from a record the
+    /// owner was decided over, so filing parents that are all families name the family as the source.
+    /// </summary>
+    private void AddFamilyValues(
+        string table, Entity row, IReadOnlyCollection<RecordOwnershipParent> filedUnder, IReadOnlySet<string> mapped, Dictionary<string, object> patch)
+    {
+        if (!IpFamilyValues.Tracks(table) || filedUnder.Count == 0
+            || !filedUnder.All(p => string.Equals(p.EntityLogicalName, IpFamilyInvariant.FamilyTable, StringComparison.OrdinalIgnoreCase)))
+        {
+            return;
+        }
+
+        var entries = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var column in patch.Keys.Where(mapped.Contains))
+        {
+            if (IpFamilyValues.Canonical(patch[column]) is { } given)
+                entries[column] = IpFamilyValues.Fingerprint(row.Id, column, given);
+        }
+
+        if (entries.Count == 0)
+            return;
+
+        var stored = row.GetAttributeValue<string>(IpFamilyValues.Column);
+        var (text, leftOut) = IpFamilyValues.Merge(stored, entries);
+        if (leftOut.Count > 0)
+        {
+            _logger.LogWarning("[RECORD-REPAIR] {Table} {Id}: no record of the family's value for ({Columns}): it does not fit", table, row.Id,
+                string.Join(", ", leftOut));
+        }
+
+        if (text is not null && text != stored)
+            patch[IpFamilyValues.Column] = text;
     }
 
     /// <summary>The source columns Repair reads to tell whether it may copy from it (review F1-e (ii)): the shared
@@ -2020,6 +2078,10 @@ internal static class RecordRepairReason
     /// <summary>spaarke-ip-module-r1 task 030: the mapped column is an IP key field, fixed after create (it changes only through
     /// the typed key-field change); Repair never fills it.</summary>
     internal const string MappedValueFixedAfterCreate = "record_repair.mapped_value_fixed_after_create";
+
+    /// <summary>spaarke-ip-module-r1 DEF-31: the family gave this column of an IP right a value and the column is empty now: a person emptied
+    /// it, so Repair does not fill it again. An answer, not a fault: the row is not asked again.</summary>
+    internal const string MappedValueEmptiedOnTheRight = "record_repair.mapped_value_emptied_on_the_right";
 
     /// <summary>Task 052b (forward-only): the row was created before the pass's go-live instant, or its <c>createdon</c> could not
     /// be read — the pass never writes it.</summary>
