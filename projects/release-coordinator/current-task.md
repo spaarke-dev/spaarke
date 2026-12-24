@@ -44,7 +44,7 @@ Panel rollback: see the deploy log.
 
 - After 100: no dev restart until intake reports the NDA test, or ask intake first.
 - **Rolling back 100 to 99: restore the Console too** (`sprk_spaarkeai-20261224T041845Z.html`).
-- Unproven on 100 (light traffic): record create, link and pre-fill, finance writes, shares, the intake engine. Tell uac-r2 if `NoAccessShareReconciliationJob` times out two runs in a row or clearly more often.
+- Record create and update: PASS in the Console and Cowork, FAIL in Copilot Chat (#4621), no rollback asked (mcp-r3). Still unproven on 100: large files (mcp-r3 tells me first), finance writes, shares, the intake engine. Tell uac-r2 if `NoAccessShareReconciliationJob` times out two runs in a row or clearly more often.
 
 ## Merges and the next build
 
@@ -96,7 +96,7 @@ Procedure: `docs/procedures/dev-bff-deploy-coordination.md`. Plus: read "Failed:
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6 (#4610, on master `3ee8f7f82a`); intake, ebilling and mcp-r3 were pointed to it ~16:05Z.
 
 1. intake: look at RQST-0025 as Tony Howe, then submit the test NDA. Holds up the engine image and the next BFF build. Intake may first submit one synthetic NDA itself (§6); no image change while its engine run is going.
-2. mcp-r3: sign in to the dev Console in its browser pane. The test matters and projects are covered by §6.
+2. mcp-r3: choose the fix for #4621 (Copilot Chat asks permission in a loop on create and update; nothing is saved). The other live checks pass: Console create, Cowork create and update.
 3. field-mapping: make both fixes now (mapping: needs uac-r2 and a BFF build; unread marks: page only)? Recommend both.
 4. ci-self-hosting: nothing to answer (#4615 merged). Benchmark VM in `rg-spaarke-ci-runners` runs until ~21:00Z: leave it alone; PC awake, app open.
 5. system-monitor: delete all 38 old worktrees or only the 35 clean ones? Recommend the 35.
