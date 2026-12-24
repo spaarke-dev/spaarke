@@ -58,7 +58,7 @@ Checked against the SpaarkeMaster solution (`src/dataverse/solutions/SpaarkeMast
 | Type / Practice Area lookup columns | (schema fact, found during task authoring) | The spec named the target tables, not the columns. Matter Type = `sprk_mattertype` (→ `sprk_mattertype_ref`); Practice Area = `sprk_practicearea` on both tables (→ `sprk_practicearea_ref`); Project Type = `sprk_projecttype_ref` (column carries the table name). `RecordTableRules.cs:219/:248`. Spec FR-14 corrected |
 
 | MCP route body limit value (spike 001, 2026-12-12) | DECIDED — owner 2026-12-12: **48 MiB** (50,331,648 bytes); supersedes D-004's "about 42 MB" | D-004 says about 42 MB; 30 MiB of files base64-encoded is 41.9 MB, and host JSON escaping could add up to ~4 MB. Spike recommends at least 48 MiB until task 039 measures. |
-| Redis capacity for drafts (task 011, 2026-12-12) | OPEN — owner, before deploy 019 | Bicep default Balanced_B0 (~0.5 GB, AllKeysLRU). A full 30 MB draft is ~40 MB of JSON, so about a dozen concurrent full drafts could evict other features' cache keys. Confirm tier and expected volume. |
+| Redis capacity for drafts (task 011, 2026-12-12) | OPEN — owner; put to the owner 2026-12-23, issue #4586 | Bicep default Balanced_B0 (~0.5 GB, AllKeysLRU). A full 30 MB draft is ~40 MB of JSON, so about a dozen concurrent full drafts could evict other features' cache keys. Confirm tier and expected volume. |
 
 ## Task 022 — staged-file save: reuse decision (step 1, 2026-12-12) — BLOCKED on an escalation
 

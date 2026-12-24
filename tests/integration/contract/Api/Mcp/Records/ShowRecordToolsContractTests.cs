@@ -6,7 +6,9 @@
 
 using System.Text.Json;
 using FluentAssertions;
+using Sprk.Bff.Api.Api.Mcp.LegalOperations.Documents;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Records;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Models.Ai.RecordSearch;
 using Sprk.Bff.Api.Services.Records;
 using Xunit;
@@ -117,6 +119,159 @@ public sealed class ShowRecordToolsContractTests
         candidates.Should().OnlyContain(c => c.EnumerateObject().Select(p => p.Name).OrderBy(n => n).SequenceEqual(new[] { "number", "title" }));
         Text(result).Should().Contain("2026-0200").And.Contain("Smith estate").And.NotContain("2026-0205", "only five are listed");
         Structured(result).TryGetProperty("recordId", out _).Should().BeFalse("no card opens");
+    }
+
+    // ---- GitHub #4622: a record the search index does not have yet is found by its number or title in Dataverse, as the caller --------
+
+    [Theory]
+    [InlineData("matter", "2026-0142", "a1b2c3d4-0000-4000-8000-000000000001")]
+    [InlineData("matter", "  acme   V.  GLOBEX ", "a1b2c3d4-0000-4000-8000-000000000001")]
+    [InlineData("project", "PRJ-0007", "a1b2c3d4-0000-4000-8000-000000000002")]
+    [InlineData("project", "Data room clean-up", "a1b2c3d4-0000-4000-8000-000000000002")]
+    public async Task ShowRecord_ARecordNotInTheSearchIndexYet_IsFoundByNumberOrTitle(string recordType, string record, string expected)
+    {
+        await using var host = await HostWithMatterAndProjectAsync();
+        host.RecordIndex.Returns();
+
+        var result = await host.CallToolAsync(ShowTool, new { recordType, record });
+
+        IsError(result).Should().BeFalse(result.GetRawText());
+        Structured(result).GetProperty("recordId").GetString().Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task ShowRecord_ATitleWithAQuoteAndUrlCharacters_StaysInsideTheFilterValue()
+    {
+        const string title = "O'Brien & Co #2 [draft] 50%_a+b ' or sprk_mattername ne 'x";
+        await using var host = await HostWithMatterAndProjectAsync();
+        var id = Guid.Parse("d1b2c3d4-0000-4000-8000-000000000001");
+        host.Grant(RecordToolsHost.Matters, id);
+        host.User.Rows[(RecordToolsHost.Matters, id)] = MatterRow(number: "2026-0400", title: title);
+        host.RecordIndex.Returns();
+
+        var result = await host.CallToolAsync(ShowTool, new { recordType = "matter", record = title });
+
+        IsError(result).Should().BeFalse(result.GetRawText());
+        Structured(result).GetProperty("recordId").GetString().Should().Be(id.ToString("D"));
+        host.User.Requests[0].Should().Contain("O%27%27Brien%20%26%20Co%20%232").And.NotContain("O'Brien");
+    }
+
+    [Fact]
+    public async Task ShowRecord_WhenDataverseHasTwoExactMatches_IsAmbiguous_AndOneUnansweredCheckIsNotAUniqueCard()
+    {
+        await using var host = await RecordToolsHost.StartAsync();
+        var first = Guid.Parse("d1b2c3d4-0000-4000-8000-000000000002");
+        var second = Guid.Parse("d1b2c3d4-0000-4000-8000-000000000003");
+        host.User.Rows[(RecordToolsHost.Matters, first)] = MatterRow(number: "2026-0401", title: "Smith estate");
+        host.User.Rows[(RecordToolsHost.Matters, second)] = MatterRow(number: "2026-0402", title: "Smith estate");
+        host.Grant(RecordToolsHost.Matters, first);
+        host.User.RightsCheckFaulted.Add(second);
+
+        var oneAnswered = await host.CallToolAsync(ShowTool, new { recordType = "matter", record = "Smith estate" });
+        host.Grant(RecordToolsHost.Matters, second);
+        var both = await host.CallToolAsync(ShowTool, new { recordType = "matter", record = "Smith estate" });
+
+        Code(oneAnswered).Should().Be("ACCESS_CHECK_UNAVAILABLE", "the readable match is not known to be the only one");
+        Code(both).Should().Be("record.ambiguous");
+        Text(both).Should().Contain("2026-0401").And.Contain("2026-0402");
+        Structured(both).TryGetProperty("recordId", out _).Should().BeFalse("no card opens");
+    }
+
+    [Fact]
+    public async Task ShowRecord_WhenTheOnlyDataverseMatchsRightsCheckDoesNotAnswer_IsAccessCheckUnavailable_NotNotFound()
+    {
+        await using var host = await RecordToolsHost.StartAsync();
+        host.User.Rows[(RecordToolsHost.Matters, MatterId)] = MatterRow();
+        host.User.RightsCheckFaulted.Add(MatterId);
+
+        var result = await host.CallToolAsync(ShowTool, new { recordType = "matter", record = "2026-0142" });
+
+        Code(result).Should().Be("ACCESS_CHECK_UNAVAILABLE", "the caller's own read returned the matter, so 'not found' would be untrue");
+    }
+
+    [Fact]
+    public async Task ShowRecord_WhenTheSearchHasOneTitleMatchAndDataverseANewerOne_IsAmbiguous_NotTheOlderRecord()
+    {
+        await using var host = await HostWithMatterAndProjectAsync();
+        var newer = Guid.Parse("d1b2c3d4-0000-4000-8000-000000000004");
+        host.Grant(RecordToolsHost.Matters, newer);
+        host.User.Rows[(RecordToolsHost.Matters, newer)] = MatterRow(number: "2026-0403");
+
+        var result = await host.CallToolAsync(ShowTool, new { recordType = "matter", record = "Acme v. Globex" });
+
+        Code(result).Should().Be("record.ambiguous");
+        Text(result).Should().Contain("2026-0142").And.Contain("2026-0403");
+    }
+
+    [Fact]
+    public async Task ShowRecord_WhenDataverseHasSevenExactMatches_ListsFive()
+    {
+        await using var host = await RecordToolsHost.StartAsync();
+        foreach (var id in Enumerable.Range(1, 7).Select(i => Guid.Parse($"e1b2c3d4-0000-4000-8000-00000000000{i}")))
+        {
+            host.Grant(RecordToolsHost.Matters, id);
+            host.User.Rows[(RecordToolsHost.Matters, id)] = MatterRow(number: "N-" + id.ToString("N")[^1], title: "Smith estate");
+        }
+
+        var result = await host.CallToolAsync(ShowTool, new { recordType = "matter", record = "Smith estate" });
+
+        Code(result).Should().Be("record.ambiguous");
+        Structured(result).GetProperty("partial").GetProperty("candidates").GetArrayLength().Should().Be(5);
+    }
+
+    [Fact]
+    public async Task ShowRecord_ATitleStoredWithTwoSpaces_IsFoundAsTyped()
+    {
+        await using var host = await HostWithMatterAndProjectAsync();
+        host.RecordIndex.Returns();
+        host.User.Rows[(RecordToolsHost.Matters, MatterId)] = MatterRow(title: "Smith  estate");
+
+        var result = await host.CallToolAsync(ShowTool, new { recordType = "matter", record = "Smith  estate" });
+
+        IsError(result).Should().BeFalse(result.GetRawText());
+    }
+
+    [Fact]
+    public async Task ShowRecord_WhenTheDataverseLookupThrowsOrHasNoCaller_SaysSo_NotNotFound()
+    {
+        await using var host = await HostWithMatterAndProjectAsync();
+        host.RecordIndex.Returns();
+
+        host.User.LookupThrows = new HttpRequestException("2026-0142 timed out");
+        var thrown = await host.CallToolAsync(ShowTool, new { recordType = "matter", record = "2026-0142" });
+        host.User.LookupThrows = null;
+        host.User.LookupAnswer = DataverseUserResponse.Fail(401, DataverseUserClientErrorCodes.UserContextRequired, "no caller");
+        var noCaller = await host.CallToolAsync(ShowTool, new { recordType = "matter", record = "2026-0142" });
+
+        Code(thrown).Should().Be("record.unavailable");
+        Code(noCaller).Should().Be(DocumentToolSupport.UserContextRequired.ReasonCode);
+        host.Logs.Entries.Should().NotContain(l => l.Message.Contains("2026-0142", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(500, "record.unavailable")]
+    [InlineData(429, "record.unavailable")]
+    [InlineData(403, "record.not_found")]
+    public async Task ShowRecord_WhenTheDataverseLookupFails_AFaultIsUnavailable_AndNoTableRightIsNotFound(int status, string expected)
+    {
+        await using var host = await HostWithMatterAndProjectAsync();
+        host.RecordIndex.Returns();
+        host.User.LookupAnswer = DataverseUserResponse.Fail(status, DataverseUserClientErrorCodes.ServiceError, "2026-0142 failed");
+
+        var result = await host.CallToolAsync(ShowTool, new { recordType = "matter", record = "2026-0142" });
+
+        Code(result).Should().Be(expected);
+        host.Logs.Entries.Should().NotContain(l => l.Message.Contains("2026-0142", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ShowRecord_WhenTheSearchHasTheRecord_DataverseIsNotAskedByNumberOrTitle()
+    {
+        await using var host = await HostWithMatterAndProjectAsync();
+
+        await host.CallToolAsync(ShowTool, new { recordType = "matter", record = "2026-0142" });
+
+        host.User.Requests.Should().NotContain(r => StubUserClient.IsLookup(r));
     }
 
     // ---- GitHub #3701: a withheld row (its access check did not answer) is never read as "no match" or as "exactly one" ----------

@@ -156,12 +156,15 @@ internal static class RecordToolSupport
     /// (<see cref="RecordSearchAuthorizationFilter.SearchRecordsAsCallerAsync(HttpContext?, RecordSearchRequest?, CancellationToken)"/>, the
     /// decision of <c>spaarke_find_records</c>: every returned record is checked as the caller) and matched EXACTLY (case and spacing
     /// ignored; the number against the record's reference numbers, the title against its name). No fuzzy match is ever taken as the record.
-    /// A record the caller cannot read, in either path, is the same <see cref="NotFound"/> as one that does not exist.
+    /// The search index lags behind Dataverse, so a record created a moment ago is not in it yet: when the search has no exact match, or
+    /// one by title (a newer record may share the title), the number or title is looked up in Dataverse as the caller
+    /// (<see cref="ResolveInDataverseAsync"/>, GitHub #4622). A number is unique, so one match by number is the record.
+    /// A record the caller cannot read, in any path, is the same <see cref="NotFound"/> as one that does not exist.
     /// <paramref name="retryTool"/> is the tool the ambiguous answer tells the model to call again (task 042: the update tool names itself).
     /// </summary>
     internal static async Task<RecordResolution> ResolveAsync(
-        HttpContext http, CallerRecordAccessProbe probe, RecordFieldSet set, string record, ILogger logger, CancellationToken cancellationToken,
-        string retryTool = ShowRecordTool.ToolName)
+        HttpContext http, CallerRecordAccessProbe probe, IDataverseUserClient user, RecordFieldSet set, string record, ILogger logger,
+        CancellationToken cancellationToken, string retryTool = ShowRecordTool.ToolName)
     {
         if (TryReadId(record) is { } id)
         {
@@ -213,7 +216,7 @@ internal static class RecordToolSupport
 
         if (exact.Count == 0)
         {
-            return new RecordResolution(Guid.Empty, NotFound, null);
+            return await ResolveInDataverseAsync(http, probe, user, set, record, null, logger, cancellationToken, retryTool);
         }
 
         if (exact.Count > 1)
@@ -221,10 +224,114 @@ internal static class RecordToolSupport
             return new RecordResolution(Guid.Empty, AmbiguousError(set, [.. exact.Take(MaxCandidates).Select(CandidateOf)], retryTool), null);
         }
 
-        return new RecordResolution(TryReadId(exact[0].RecordId)!.Value, null, null);
+        var match = TryReadId(exact[0].RecordId)!.Value;
+        return exact[0].ReferenceNumbers?.Any(n => RecordFieldSets.Normalize(n) == wanted) == true
+            ? new RecordResolution(match, null, null)
+            : await ResolveInDataverseAsync(http, probe, user, set, record, (match, CandidateOf(exact[0])), logger, cancellationToken, retryTool);
     }
 
-    private static async Task<RecordResolution> ResolveIdAsync(
+    /// <summary>
+    /// The exact number or title looked up in Dataverse AS THE CALLER (<see cref="IDataverseUserClient"/>; nothing falls back to app-only),
+    /// matched by the same rule as the search. Each match is then decided by the caller's Read right on the record, the decision an id gets
+    /// (<see cref="ResolveIdAsync"/>), before its number or title can appear in an answer. Several readable matches are ambiguous, counting
+    /// <paramref name="known"/> (the one match the search has, already checked as the caller). A read that could not answer is
+    /// <see cref="Unavailable"/>, never "not found". Logs carry no number and no title.
+    /// </summary>
+    private static async Task<RecordResolution> ResolveInDataverseAsync(
+        HttpContext http, CallerRecordAccessProbe probe, IDataverseUserClient user, RecordFieldSet set, string record,
+        (Guid Id, RecordCandidate Candidate)? known, ILogger logger, CancellationToken cancellationToken, string retryTool)
+    {
+        if (!EntityAccessFilter.TryResolveEntitySet(set.Table, out var entitySet))
+        {
+            return new RecordResolution(Guid.Empty, NotFound, null);
+        }
+
+        var idColumn = set.Table + "id";
+        var numberColumn = set.Fields.Single(f => f.Key == "number").LogicalName;
+        var titleColumn = set.Fields.Single(f => f.Key == "title").LogicalName;
+
+        // As typed, and with its runs of whitespace collapsed (a stored title may have either). The eq form of the literal: a contains()
+        // literal also escapes % _ [, which eq would compare as text.
+        var filter = string.Join(" or ", new[] { record.Trim(), string.Join(' ', record.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)) }
+            .Distinct(StringComparer.Ordinal)
+            .Select(DataverseContactIdentityStore.Literal)
+            .Select(literal => $"{numberColumn} eq '{literal}' or {titleColumn} eq '{literal}'"));
+
+        DataverseUserResponse response;
+        try
+        {
+            response = await user.GetAsync(
+                $"{entitySet}?$select={idColumn},{numberColumn},{titleColumn}"
+                + $"&$filter={filter}&$orderby=createdon desc&$top={SearchPageSize}",
+                cancellationToken);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            logger.LogError("Record lookup by number or title failed ({ExceptionType}).", ex.GetType().Name);
+            return new RecordResolution(Guid.Empty, Unavailable, null);
+        }
+
+        if (!response.IsSuccess)
+        {
+            return new RecordResolution(
+                Guid.Empty,
+                response.ErrorCode == DataverseUserClientErrorCodes.UserContextRequired
+                    ? DocumentToolSupport.UserContextRequired
+                    : response.StatusCode is StatusCodes.Status403Forbidden ? NotFound : Unavailable,
+                null);
+        }
+
+        if (response.Body is not { ValueKind: JsonValueKind.Object } body
+            || !body.TryGetProperty("value", out var rows) || rows.ValueKind != JsonValueKind.Array)
+        {
+            return new RecordResolution(Guid.Empty, Unavailable, null);
+        }
+
+        static string? TextOf(JsonElement row, string column) =>
+            row.TryGetProperty(column, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+        var wanted = RecordFieldSets.Normalize(record);
+        List<(Guid Id, RecordCandidate Candidate)> readable = known is { } first ? [first] : [];
+        var refused = false;
+        foreach (var row in rows.EnumerateArray())
+        {
+            var (number, title) = (TextOf(row, numberColumn), TextOf(row, titleColumn));
+            if (TextOf(row, idColumn) is not { } text || TryReadId(text) is not { } id
+                || (RecordFieldSets.Normalize(number) != wanted && RecordFieldSets.Normalize(title) != wanted)
+                || readable.Any(r => r.Id == id))
+            {
+                continue;
+            }
+
+            if (!(await ResolveIdAsync(http, probe, set, id, logger, cancellationToken)).Resolved)
+            {
+                refused = true;
+                continue;
+            }
+
+            readable.Add((id, new RecordCandidate(
+                SearchToolSupport.CleanText(number, SearchToolSupport.ReferenceNumberChars),
+                SearchToolSupport.CleanText(title, CandidateTitleChars) ?? string.Empty)));
+            if (readable.Count == MaxCandidates)
+            {
+                break;
+            }
+        }
+
+        return readable.Count switch
+        {
+            // Dataverse returned a match to the caller, so they can read it, yet its Read decision refused (it answers a fault as a refusal):
+            // neither "not found" nor "the only one" is known. The answer the search gives for a withheld match. A record the caller cannot
+            // read is not in the rows at all, so it stays "not found".
+            0 or 1 when refused => new RecordResolution(Guid.Empty, FindRecordsTool.AccessCheckUnavailable, null),
+            0 => new RecordResolution(Guid.Empty, NotFound, null),
+            1 => new RecordResolution(readable[0].Id, null, null),
+            _ => new RecordResolution(Guid.Empty, AmbiguousError(set, [.. readable.Select(r => r.Candidate)], retryTool), null),
+        };
+    }
+
+    /// <summary>The record of an id: the caller's Read right on it decides (see <see cref="ResolveAsync"/>).</summary>
+    internal static async Task<RecordResolution> ResolveIdAsync(
         HttpContext http, CallerRecordAccessProbe probe, RecordFieldSet set, Guid id, ILogger logger, CancellationToken cancellationToken)
     {
         if (!EntityAccessFilter.TryResolveEntitySet(set.Table, out var entitySet))
@@ -646,7 +753,7 @@ internal static class RecordToolSupport
         return new McpToolError(code, message, status);
     }
 
-    /// <summary>The commit's words for a refusal: nothing was created and the draft is kept, so the user can correct the form and press Create again.</summary>
+    /// <summary>The commit's words for a refusal: nothing was created and the draft is kept, so the user can correct the form and press Finish again.</summary>
     private static string CommitRefusalText(int status, RecordCreationRefusalKind kind, string noun) => status switch
     {
         StatusCodes.Status401Unauthorized or StatusCodes.Status403Forbidden =>
@@ -657,7 +764,7 @@ internal static class RecordToolSupport
             $"The {noun} cannot be created for the signed-in user right now (Spaarke could not decide who would own it), so nothing was created. The draft is kept. Ask a Spaarke administrator.",
         >= StatusCodes.Status500InternalServerError or StatusCodes.Status429TooManyRequests =>
             $"The {noun} could not be created just now, so nothing was created. The draft is kept; try again shortly.",
-        _ => $"The {noun} could not be created with these values, so nothing was created. The draft is kept; correct the form and press Create again.",
+        _ => $"The {noun} could not be created with these values, so nothing was created. The draft is kept; correct the form and press Finish again.",
     };
 
     private static string ReasonCodeOf(Microsoft.AspNetCore.Mvc.ProblemDetails problem) =>

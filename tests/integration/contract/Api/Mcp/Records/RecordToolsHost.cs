@@ -93,6 +93,7 @@ internal sealed class RecordToolsHost : IAsyncDisposable
         var world = new SearchToolsWorld();
         var user = new StubUserClient();
         var probe = new RightsProbe();
+        user.CanRead = probe.Rights.ContainsKey;
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseKestrel(kestrel => kestrel.Listen(IPAddress.Loopback, 0));
         builder.Logging.ClearProviders();
@@ -243,6 +244,22 @@ internal sealed class StubUserClient : IDataverseUserClient
     /// <summary>Every read path asked, in order.</summary>
     public List<string> Requests { get; } = [];
 
+    /// <summary>When set, the answer to a read of a table by number or title (a fault, no table right, no caller).</summary>
+    public DataverseUserResponse? LookupAnswer { get; set; }
+
+    /// <summary>When set, a read of a table by number or title throws it.</summary>
+    public Exception? LookupThrows { get; set; }
+
+    /// <summary>Whether the caller may read a row (row-level security): an unreadable row is not in a table read's answer.</summary>
+    public Func<(string EntitySet, Guid Id), bool> CanRead { get; set; } = _ => true;
+
+    /// <summary>Rows Dataverse returns to the caller although the rights check on them does not answer (a throttled check).</summary>
+    public HashSet<Guid> RightsCheckFaulted { get; } = [];
+
+    /// <summary>True for a read of a table's rows (<c>set?$select=...&amp;$filter=...</c>), false for a read of one record.</summary>
+    public static bool IsLookup(string path) =>
+        path.StartsWith(RecordToolsHost.Matters + "?", StringComparison.Ordinal) || path.StartsWith(RecordToolsHost.Projects + "?", StringComparison.Ordinal);
+
     public Task<DataverseUserResponse> GetAsync(string relativePath, CancellationToken cancellationToken)
     {
         Requests.Add(relativePath);
@@ -257,7 +274,33 @@ internal sealed class StubUserClient : IDataverseUserClient
                 : DataverseUserResponse.Fail(500, DataverseUserClientErrorCodes.ServiceError, "catalog fault"));
         }
 
+        if (IsLookup(relativePath))
+        {
+            if (LookupThrows is { } fault)
+            {
+                return Task.FromException<DataverseUserResponse>(fault);
+            }
+
+            return Task.FromResult(LookupAnswer ?? Ok(new Dictionary<string, object?> { ["value"] = RowsMatching(relativePath) }));
+        }
+
         return Task.FromResult(DataverseUserResponse.Fail(404, "not_found", "no such path in the stub"));
+    }
+
+    /// <summary>The rows whose filtered column equals the literal, ignoring case (as Dataverse compares text), with the selected columns only.</summary>
+    private List<Dictionary<string, object?>> RowsMatching(string path)
+    {
+        var set = path[..path.IndexOf('?', StringComparison.Ordinal)];
+        var options = path[(set.Length + 1)..].Split('&').Select(o => o.Split('=', 2)).ToDictionary(o => o[0], o => Uri.UnescapeDataString(o[1]));
+        var terms = System.Text.RegularExpressions.Regex.Matches(options["$filter"], "(\\w+) eq '((?:[^']|'')*)'")
+            .Select(m => (Column: m.Groups[1].Value, Value: m.Groups[2].Value.Replace("''", "'", StringComparison.Ordinal))).ToList();
+        var idColumn = set[..^1] + "id";
+        return Rows
+            .Where(r => r.Key.EntitySet == set && (CanRead(r.Key) || RightsCheckFaulted.Contains(r.Key.Id)) && terms.Any(t =>
+                r.Value.TryGetValue(t.Column, out var v) && string.Equals(v as string, t.Value, StringComparison.OrdinalIgnoreCase)))
+            .Select(r => options["$select"].Split(',').ToDictionary(c => c, c => c == idColumn ? r.Key.Id.ToString("D") : r.Value.GetValueOrDefault(c)))
+            .Take(int.Parse(options["$top"], System.Globalization.CultureInfo.InvariantCulture))
+            .ToList();
     }
 
     public Task<DataverseUserResponse> GetWithFormattedValuesAsync(string relativePath, CancellationToken cancellationToken)

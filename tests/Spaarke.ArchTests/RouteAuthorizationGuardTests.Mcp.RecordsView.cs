@@ -14,7 +14,8 @@ public partial class RouteAuthorizationGuardTests
         new McpTool("ShowRecordTool", "", "IDataverseUserClient",
             "FR-07, read-only, model-visible: opens the record card. The words resolve AS THE CALLER in RecordToolSupport.ResolveAsync: an "
             + "id by RecordRouteAccessAuthorizationFilter.DecideRouteRecordAsync (Read on the record), a number or title by "
-            + "RecordSearchAuthorizationFilter.SearchRecordsAsCallerAsync (every row checked as the caller); an unreadable or absent record "
+            + "RecordSearchAuthorizationFilter.SearchRecordsAsCallerAsync (every row checked as the caller) and, when the search has no exact match, by the "
+            + "caller's own Dataverse read (IDataverseUserClient; each match then gets the id's Read decision); an unreadable or absent record "
             + "is the one record.not_found. The header fields (number, title, type, practice area) are then read through the caller's own "
             + "IDataverseUserClient, never an app-only client. No write. Bare [Authorize]."),
         new McpTool("GetRecordCardTool", "", "IDataverseUserClient",

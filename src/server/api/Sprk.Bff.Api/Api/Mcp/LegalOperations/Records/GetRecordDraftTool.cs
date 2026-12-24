@@ -183,7 +183,7 @@ internal sealed class GetRecordDraftTool : McpToolDefinition
         }
 
         // An update proposal holds the record's current values, so Read on the record is decided now, as the caller and as the record card
-        // decides it (RecordToolSupport.ResolveAsync), before anything of the proposal is read. No Read is the same not-found.
+        // decides it (RecordToolSupport.ResolveIdAsync), before anything of the proposal is read. No Read is the same not-found.
         if (draft.Kind == RecordDraftKind.Update)
         {
             if (probe is null)
@@ -191,13 +191,13 @@ internal sealed class GetRecordDraftTool : McpToolDefinition
                 return DocumentToolSupport.Failure(Unavailable, http);
             }
 
-            if (RecordFieldSets.Get(draft.RecordType) is not { } recordSet || RecordToolSupport.TryReadId(draft.Proposal!.RecordId) is null)
+            if (RecordFieldSets.Get(draft.RecordType) is not { } recordSet || RecordToolSupport.TryReadId(draft.Proposal!.RecordId) is not { } proposalRecordId)
             {
                 return DocumentToolSupport.Failure(NotFound, http);
             }
 
-            var resolution = await RecordToolSupport.ResolveAsync(
-                http!, probe, recordSet, draft.Proposal.RecordId, logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, cancellationToken);
+            var resolution = await RecordToolSupport.ResolveIdAsync(
+                http!, probe, recordSet, proposalRecordId, logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, cancellationToken);
             if (!resolution.Resolved)
             {
                 return DocumentToolSupport.Failure(resolution.Fault is null ? NotFound : Unavailable, http);

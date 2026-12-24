@@ -15,7 +15,7 @@ public partial class RouteAuthorizationGuardTests
         new McpTool("UpdateRecordTool", "", "RecordUpdateService",
             "FR-10, reversible write that stages only (no Dataverse or SPE write, NFR-04; ADR tension path A, owner D-003: wraps "
             + "RecordUpdateService, no REST route): the record is resolved as the caller (RecordToolSupport.ResolveAsync: the record routes' "
-            + "Read decision for an id, the caller record search for a number or title; unreadable = record.not_found) and its values and row "
+            + "Read decision for an id, the caller record search and then the caller's own Dataverse read for a number or title; unreadable = record.not_found) and its values and row "
             + "version are ONE caller read (ReadCardAsync); lookup values are searched as the caller (SearchRecordLookupTool.SearchAsync). "
             + "Editable fields come only from RecordFieldSets (else record.field_not_editable); the pre-confirm refusals are "
             + "RecordUpdateService.CheckColumns / RefuseBeforeConfirmAsync. The proposal is stored under the verified token's tid + oid "
