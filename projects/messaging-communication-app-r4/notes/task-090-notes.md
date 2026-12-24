@@ -60,3 +60,32 @@ An earlier full run failed 1,087 Compose tests: this worktree held Git LFS point
 | Vulnerable packages | none |
 
 No test failed in both runs, and this branch changes none of the failing code. Neither run is clean on its own; CI decides. Publish size was not measured again after dfc4176f5b.
+
+## Dev check of #4502, 2026-12-23
+
+CommunicationMessageActions 1.0.14 and CommunicationConversationPanel 1.18.18 live from b6e96807ac (release coordinator, 22:06Z and 22:11Z).
+
+| Check | Result |
+|---|---|
+| Notice, send blocked in the browser and answered in the server's format | PASS: warning names the address and the reason, stays after the form refresh |
+| Real reply (owner's go) in the Direct conversation with Test User 1 | PASS: "Reply sent."; message 1bea60f0-1eff-f111-a2cf-002248359bb2, owner Direct team, Test User 1 has Read |
+| Notice from a real server answer | Not seen: needs a Message with no thread and no record; dev has none, and every other screen names a thread |
+
+## Dev check of #4501, 2026-12-24 (BFF build 100, 437893234b)
+
+| Check | Result |
+|---|---|
+| Text file in the Direct conversation with Test User 1 (owner's go), conversation page | PASS: message ccec26a8-9bff-f111-a2cf-002248359bb2, one attachment, owner Direct team; Test User 1 has Read on the message, the attachment row and the document; Jessica Broyles has none; the sender opens the file |
+| The code changed for #4501 | **Not reached.** A message to one person in that conversation goes to the Direct team, and `GrantMessageAttachmentAccessAsync` returns at once for it. The check above would have passed before the fix |
+
+**Why no screen can do it on dev:** the fix applies to a Direct message the Direct team does not own, such as an unfiled send with no thread to two addresses. Every screen names a thread; the matter panel lists only that matter's threads.
+
+**Second check (owner's go), 2026-12-24 13:48:38Z to 13:49:24Z.** One reply from the Message form to Test User 1 and the owner; the thread was removed and the file added to the request in the browser. Message bc52a2b3-a0ff-f111-a2cf-002248359bb2, owned by the BFF's user, no Direct recipient.
+
+| Check | Result |
+|---|---|
+| Sender's access to the file | PASS: an explicit Read share on the message, the attachment row and the document |
+| Shares for anyone else | None on any of the three rows |
+| #4502 notice from a real server answer | PASS: names both addresses and the reason |
+
+Observation: the notice also names the sender's own address when the sender is one of the recipients. An access observation from this check is recorded outside the repo and reported to the owner.

@@ -487,6 +487,9 @@ internal sealed class RunReadAccessWorld : IAsyncDisposable
     private readonly ConcurrentDictionary<(string Oid, string Resource), bool> _grants = new();
     private readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 12, 10, 9, 0, 0, TimeSpan.Zero));
 
+    /// <summary>Moves the clock every service here runs on; nothing in this world waits on real time.</summary>
+    public void Advance(TimeSpan by) => _time.Advance(by);
+
     private RunReadAccessWorld(bool legacyStore, bool forceDocumentAllow, bool throwingDocumentCheck)
     {
         Rows.Seed(new Entity(PlaybookRunRecordStore.SystemUserEntity, StarterSystemUserId)
