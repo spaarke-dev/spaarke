@@ -20,7 +20,7 @@ targetScope = 'resourceGroup'
 param location string = 'eastus'
 
 @description('VM size')
-param vmSize string = 'Standard_D16ads_v5'
+param vmSize string = 'Standard_D16ads_v6'
 
 @description('Number of runner VMs. The burst VM is the second instance.')
 @minValue(1)
