@@ -118,7 +118,7 @@ internal readonly record struct CallerReadCheck(
 /// that is gated by it.
 /// </summary>
 /// <remarks>
-/// <para><b>One implementation, two consumers.</b> <see cref="CheckCallerReadAsync"/> is the sequence
+/// <para><b>One implementation</b> for quick create, the create's mapping read, push and the Office to-do filter. <see cref="CheckCallerReadAsync"/> is the sequence
 /// <see cref="QuickCreateSourceAccessFilter"/> ran inline (spaarkeai-word-add-in-r1 task 030): resolve the entity set through
 /// <see cref="EntityAccessFilter.TryResolveEntitySet"/> (a miss is NOT authorizable), ask
 /// <see cref="CallerRecordAccessProbe"/> as the caller (OBO <c>RetrievePrincipalAccess</c>), then
