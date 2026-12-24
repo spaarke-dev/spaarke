@@ -2,6 +2,12 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-24 — Console `sprk_spaarkeai` at master `35ec5014ab` (automatic, #4397)
+
+- **How:** the "Deploy SpaarkeAi" workflow (run 51482361964) started by itself on the merge of #4397, because of one shared types file. Not requested here.
+- **Read-back:** modified 01:28:52Z, 6,688,997 bytes, sha256 `c8b40fc1…2d1f05e`; the #4565 marker is present. Compared with the workflow's result (success), not with a local build.
+- **Rollback target:** `C:\code_files\spaarke-restore-points\dev\webresources\sprk_spaarkeai-20261223T233039Z.html` (the previous live page). The new one is saved as `…-20261224T012852Z.html`.
+
 ## 2026-12-24 — PCF CommunicationConversationPanel 1.18.19 at master `31c3b40c7d` (#4574)
 
 - **Asked by:** field-mapping-r1. messaging-r4 agreed. Brings the #4565 thread list to the panel.

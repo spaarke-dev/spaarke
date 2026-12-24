@@ -8,7 +8,7 @@
 | Field | Value |
 |---|---|
 | **Active** | Dev BFF deploy of master `35ec5014ab` (merge of #4397) in preparation. **Not deployed yet.** Worktree `C:\wtbffe-35ec5014`; snapshot of build 97 into this worktree's `deploy/rollback/` |
-| **Next action** | 1. Collect: master CI run 51482362215 green (Router); uac-r2 AGREE on `35ec5014ab`; OKs (table below). 2. ebilling schema `-Verify` and `Set-DocumentModifiedByPersonSchema.ps1 -Verify` from the worktree. 3. Deploy, read back, 30-minute watch, log, notices |
+| **Next action** | 1. Master CI run 51482362215 green with Router "pass" (25 of 28 jobs done, none failed, ~01:50Z). 2. ai-consolidation's OK. 3. Right before the deploy: no `sprk_processingjob` with `sprk_jobtype` 7 and `sprk_status` 0 or 1 created in the last hour (else ask intake). 4. Notices "before", deploy from `C:\wtbffe-35ec5014`, read back, 30-minute watch, log, notices |
 | **Then** | 2. From ~05:20Z on 2026-12-24 (session cron b9b080a0, lost if the session ends): `scripts/ebilling/Deploy-EbillingProcedureRibbon.ps1 -Table <sprk_procedureversion, sprk_procedure> -Verify`, 8 times each, read-only. All pass: log it, tell ebilling (`local_30cf05b5-ae55-4588-9fbb-b39b1093d5f6`). Otherwise wait; never re-import |
 | **Cleanup** | None |
 | **Uncommitted** | None |
@@ -31,7 +31,7 @@ Panel rollback: see the deploy log.
 | Surface | Commit / version | Rollback |
 |---|---|---|
 | BFF | Build 97 `edd015abb0` (`deploy/build97` = master `b52043428c` + unmerged #4397; not on master), since 2026-12-23 13:13:26Z, 245 settings | Build 96 `677b7e8079` from `C:\wtdep96`; no snapshot of 97 yet. OpenAI key rotated 22:05Z: two settings are now Key Vault references; never restore them from an older snapshot |
-| Console `sprk_spaarkeai` | `668569bc6b` (merge workflow, 23:30Z, #4565 marker present; read it back again if a later merge redeployed it) | Restore points |
+| Console `sprk_spaarkeai` | `35ec5014ab` (merge workflow, 2026-12-24 01:28Z) | Restore points |
 | `sprk_communicationconversationpage.html` | `668569bc6b` (2026-12-24 00:17Z) | Restore points |
 | `sprk_recorddecisions` | `28fa3ef6a6` (19:45Z) | Restore points |
 | Other web resources | No single commit; full read-back of 301 on 2026-12-23 ~19:00Z | Restore points, `drift-20261223T1900Z` |
@@ -48,8 +48,13 @@ Not BFF: #4521 (Dataverse solution, rules engine), #4519 (provisioning control p
 |---|---|
 | contracts-r2 | OK; `ContractAgents__EngineOperations__Enabled` stays unset; tell it when dev is live and free |
 | provisioning-r1 | Standing OK (uac-r2's record) |
-| uac-r2 (access review) | waiting |
-| intake, data-onboarding, word-add-in, rules-engine, messaging, field-mapping, ebilling, ontology | waiting |
+| uac-r2 (access review) | AGREE at `35ec5014ab`, once Router says "pass"; deploy that SHA only |
+| intake, data-onboarding, word-add-in, rules-engine, messaging, field-mapping, ebilling, ontology | OK (messaging and ontology: once CI is green). intake: BFF only, no engine image or setting |
+| ai-consolidation (`local_f1dc2d00-b5fb-4521-a8b0-dc3eca6ef66f`) | waiting |
+
+Gates passed ~01:40Z: 245 settings; the four switches absent; both schema verifies PASS; content checks clean; role files equal to build 97's. Snapshot `deploy/rollback/wwwroot-20261224T013108Z` (build 97, 190 files).
+
+**Watch for (peers):** uac-r2: Dataverse codes of refused share writes (#4530), Outlook filing calls and seconds (97: 239 calls/20 s per filing change, 64/16.5 s per new save), 401/403/5xx per route (agent-profile, office/todo, communication), start-up registrations, switched-off jobs idle. ontology: steady 503s on the decision plan, "the caller's external flag could not be read". rules: `[RULES-` exceptions; reminder sweep sends nothing. intake: engine dispatch/completion errors. Rules:Extraction, OfficeNotice and Facts:SyntheticPortfolio switches unchanged.
 
 Holds for #4397 are released to everyone. #4579 (ci-self-hosting) merges after master CI on `35ec5014ab` is green; then tell open PRs to merge master in. Next build: #4577, #4566, #4555, #4559, #4578, #4525, #4506 as they merge.
 
@@ -77,7 +82,7 @@ Holds for #4397 are released to everyone. #4579 (ci-self-hosting) merges after m
 
 ## Open questions for the owner
 
-None.
+"Deploy SpaarkeAi" publishes the Console to dev on every matching master merge, outside this queue (raised by uac-r2): keep it automatic, or put it under the coordinator? Recommendation: keep, and say so in `release-coordination.md`.
 
 ## Later: self-hosted CI runners
 
