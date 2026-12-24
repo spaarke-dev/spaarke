@@ -99,7 +99,7 @@ internal static class EngineRowSeal
                 values[column] = value;
         }
 
-        if (values.Values.OfType<string>().Any(text => text.Length > 0 && (char.IsWhiteSpace(text[0]) || char.IsWhiteSpace(text[^1]))))
+        if (HasOuterSpace(values.Values))
             return null;
 
         T? Of<T>(string column) => values.TryGetValue(column, out var value) && value is not null
@@ -132,7 +132,7 @@ internal static class EngineRowSeal
     /// <summary>
     /// The seal of <paramref name="row"/> once <paramref name="writes"/> (SDK values, by column) are stored: the values it was verified with, and over them
     /// the ones the same conditional write stores. A value the writer holds back is not in <paramref name="writes"/>, so the stored one is sealed. Only a
-    /// verified row can be resealed. Throws for a write the row could not be verified with afterwards.
+    /// verified row can be resealed. Throws for a write the row could not be verified with afterwards, a text that starts or ends with a space included.
     /// </summary>
     internal static string Reseal(VerifiedEngineRow row, IReadOnlyDictionary<string, object> writes)
     {
@@ -145,7 +145,7 @@ internal static class EngineRowSeal
                 after[column] = written;
         }
 
-        return VerifiedEngineRow.ValuesOf(after, row.Values) is { } values && Seal(values) is { } seal
+        return !HasOuterSpace(after.Attributes.Values) && VerifiedEngineRow.ValuesOf(after, row.Values) is { } values && Seal(values) is { } seal
             ? seal
             : throw new InvalidOperationException("An engine write holds a value the seal cannot read.");
     }
@@ -202,6 +202,10 @@ internal static class EngineRowSeal
             return null;
         }
     }
+
+    /// <summary>Whether one of <paramref name="values"/> is a text that starts or ends with a space: it may not be stored exactly as sent, so it is not sealed.</summary>
+    private static bool HasOuterSpace(IEnumerable<object?> values) =>
+        values.OfType<string>().Any(text => text.Length > 0 && (char.IsWhiteSpace(text[0]) || char.IsWhiteSpace(text[^1])));
 
     /// <summary>The id of a Web API bind (<c>/set(id)</c>).</summary>
     private static Guid BoundId(string column, string bind)

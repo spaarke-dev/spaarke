@@ -302,6 +302,21 @@ public sealed class EngineRowSealTests
         act.Should().Throw<InvalidOperationException>();
     }
 
+    [Theory(DisplayName = "405h: a text that starts or ends with a space is sealed by no write: a create gets no seal, an update throws")]
+    [InlineData(" 8")]
+    [InlineData("8 ")]
+    [InlineData("8\t")]
+    public void ATextWithAnOuterSpace_IsNotSealed(string version)
+    {
+        EngineRowSeal.ForCreate(RowId, new Dictionary<string, object?> { ["sprk_ruleversion"] = version }).Should().BeNull();
+        EngineRowSeal.ForCreate(RowId, new Dictionary<string, object?> { ["sprk_ruleversion"] = "8" }).Should().NotBeNull();
+
+        var verified = EngineRowSeal.Verify(Row(Full), App).Verified!;
+        var act = () => EngineRowSeal.Reseal(verified, new Dictionary<string, object> { ["sprk_ruleversion"] = version });
+        act.Should().Throw<InvalidOperationException>();
+        EngineRowSeal.Reseal(verified, new Dictionary<string, object> { ["sprk_ruleversion"] = "8", ["sprk_eventname"] = version }).Should().NotBeNull("the name is not sealed");
+    }
+
     // ── Why a row has no seal ──
 
     private static readonly DateTime Started = new(2027, 1, 10, 8, 0, 0, DateTimeKind.Utc);
