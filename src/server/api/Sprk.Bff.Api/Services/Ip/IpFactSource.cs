@@ -50,7 +50,8 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// links are not all written, and the document says so (<see cref="IpFactReadModel"/>). No run row (a right made outside a wizard, or an
 /// engine run id this table does not hold) and a Completed run are not pending.</para>
 /// <para><b>Reinstatement.</b> The lasting reinstatement of the right and of its parent (<see cref="IpReinstatementReader"/>, the reader W3 uses) is read with
-/// their renewal rows and decides which rows no longer count as open. One that could not be read makes that right's renewal facts unreadable. A batch
+/// their renewal rows and decides which rows no longer count as open. One that cannot be read or checked now fails the whole read, as the renewal rows and
+/// their creators do: it is thrown, so the engine's job retries, and it is never an answer about the right. A batch
 /// looks each identity the check needs up once.</para>
 /// <para><b>Logs</b> carry ids, counts and codes only (NFR-04, ADR-015); never a number, a title or a name.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> (1) Existing: <see cref="Sprk.Bff.Api.Services.Rules.Evaluation.UnavailableIpFactSource"/> is the engine's placeholder for
@@ -389,12 +390,14 @@ internal sealed class IpFactSource : IIpFactSource
             })
             .ToList();
         var creators = await IpRenewalHistorySource.CreatorKindsAsync(_entities, renewals, applicationIdentity, _logger, ct).ConfigureAwait(false);
-        // The lasting reinstatement decides which rows no longer count as open. Not read now: there is no history to judge (IpFactWorld.ReadableHistoryOf).
+        // The lasting reinstatement decides which rows no longer count as open. Not read now fails the read, as above.
         var reinstatements = await _reinstatements.ReadAsync(renewalOwners, identities, ct).ConfigureAwait(false);
         foreach (var (owner, reinstatement) in reinstatements)
             IpReinstatementReader.LogNotUsed(_logger, owner, reinstatement);
-        var histories = renewalOwners.Where(r => reinstatements[r] is not IpLastingReinstatement.Unavailable)
-            .ToDictionary(r => r, r => IpRenewalHistory.Judge(renewals, r, applicationIdentity, creators, reinstatements[r].SkippedThroughPeriod));
+        if (reinstatements.Values.Any(r => r is IpLastingReinstatement.Unavailable))
+            throw new InvalidOperationException("A right's reinstatement could not be read; the renewal history cannot be judged.");
+        var histories = renewalOwners.ToDictionary(
+            r => r, r => IpRenewalHistory.Judge(renewals, r, applicationIdentity, creators, reinstatements[r].SkippedThroughPeriod));
         foreach (var (owner, history) in histories)
         {
             if (history is IpRenewalJudgedHistory<IpFactRenewal>.Unreadable unreadable)

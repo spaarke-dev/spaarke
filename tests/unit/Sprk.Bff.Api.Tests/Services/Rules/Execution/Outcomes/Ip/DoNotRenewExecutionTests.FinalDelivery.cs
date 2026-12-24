@@ -229,11 +229,11 @@ public sealed partial class DoNotRenewExecutionTests
         private readonly RenewalInputsReader _inputs;
         private EvaluateActionPayload _payload = new(EvaluationRig.ActionId, Right);
 
-        private JobPath(EvaluationRig rig, World world, StubFactResolver facts, bool realInputs, bool switchedOn)
+        private JobPath(EvaluationRig rig, World world, StubFactResolver facts, bool realInputs, bool switchedOn, Sprk.Bff.Api.Services.Rules.Facts.IFactResolver? source)
         {
             _rig = rig;
             _facts = facts;
-            rig.Facts = facts;
+            rig.Facts = source ?? facts;
             _inputs = realInputs ? RealInputs(rig, world, switchedOn) : new RenewalInputsDouble(world.Entities.Object, switchedOn);
             _executor = RenewalGuards.Executor(
                 new OutcomeHandlerRegistry(
@@ -290,8 +290,10 @@ public sealed partial class DoNotRenewExecutionTests
 
         public string? RunErrorCode => _rig.Rows.Runs.Single().GetAttributeValue<string>(RunRecorder.ErrorCodeColumn);
 
+        /// <param name="source">Reads the facts, of the evaluation and of the guard alike, in place of this path's own; <see cref="ChangeFacts"/> then changes nothing.</param>
         public static async Task<JobPath> CreateAsync(
-            DoNotRenewExecutionTests test, bool doNotRenew, bool realInputs = false, bool switchedOn = true, (byte[] Bundle, byte[] Manifest)? release = null)
+            DoNotRenewExecutionTests test, bool doNotRenew, bool realInputs = false, bool switchedOn = true, (byte[] Bundle, byte[] Manifest)? release = null,
+            Sprk.Bff.Api.Services.Rules.Facts.IFactResolver? source = null)
         {
             var rig = await EvaluationRig.CreateAsync(release: release);
             rig.Rows.AddAction(EvaluationRig.ActionId, "US.PAT.GRANTED", new DateTime(Grant.Year, Grant.Month, Grant.Day));
@@ -313,7 +315,7 @@ public sealed partial class DoNotRenewExecutionTests
             }));
             if (!doNotRenew)
                 test._world.SetInstruction(Ask);
-            return path = new JobPath(rig, test._world, facts, realInputs, switchedOn);
+            return path = new JobPath(rig, test._world, facts, realInputs, switchedOn, source);
 
             Dictionary<string, FactValue> Changed(int read)
             {

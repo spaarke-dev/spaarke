@@ -1,4 +1,6 @@
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
@@ -18,8 +20,9 @@ internal static class IpReinstatementSamples
     internal static readonly Guid Person = Guid.Parse("a064e000-0000-4000-8000-0000000000b1");
 
     /// <summary>The reader over <paramref name="entities"/>.</summary>
-    internal static IpReinstatementReader Reader(IGenericEntityService entities, Func<CancellationToken, Task<Guid>>? writer = null) =>
-        new(entities, writer ?? (_ => Task.FromResult(Writer)), new HashSet<Guid>());
+    internal static IpReinstatementReader Reader(
+        IGenericEntityService entities, Func<CancellationToken, Task<Guid>>? writer = null, ILogger<IpReinstatementReader>? logger = null) =>
+        new(entities, writer ?? (_ => Task.FromResult(Writer)), new HashSet<Guid>(), logger ?? NullLogger<IpReinstatementReader>.Instance);
 
     /// <summary>The reader over a Dataverse that holds no Decision Record, for a test that is not about a reinstatement.</summary>
     internal static IpReinstatementReader NoneReader()
@@ -47,6 +50,22 @@ internal static class IpReinstatementSamples
             ["createdby"] = new EntityReference("systemuser", Writer),
             ["modifiedby"] = new EntityReference("systemuser", Writer),
         };
+
+    /// <summary>Another decision of the same writer about the right, with the facts it states.</summary>
+    internal static Entity OtherDecision(Guid right, string actionCode, object facts, string createdOn = "2026-12-20") =>
+        new("sprk_decisionrecord", Guid.NewGuid())
+        {
+            ["sprk_actioncode"] = actionCode,
+            ["sprk_regardingipright"] = new EntityReference("sprk_ipright", right),
+            ["sprk_factsnapshot"] = JsonSerializer.Serialize(new { facts }),
+            ["createdon"] = InMemoryEntityWorld.Day(createdOn),
+            ["createdby"] = new EntityReference("systemuser", Writer),
+            ["modifiedby"] = new EntityReference("systemuser", Writer),
+        };
+
+    /// <summary>Whether a query is the search for a right's reinstatement records: by right and creator, never by a column that can be changed.</summary>
+    internal static bool IsSearch(QueryExpression? query) => query is { EntityName: "sprk_decisionrecord" }
+        && query.Criteria.Conditions.Select(c => c.AttributeName).SequenceEqual(["sprk_regardingipright", "createdby", "createdonbehalfby"]);
 
     /// <summary>The record, changed on behalf of a person: not trusted.</summary>
     internal static Entity ChangedForAPerson(Entity record)

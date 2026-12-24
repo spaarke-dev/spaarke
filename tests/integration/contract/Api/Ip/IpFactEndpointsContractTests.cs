@@ -70,6 +70,9 @@ public class IpFactEndpointsContractTests
                 services.AddTransient<CallerRecordAccessProbe>(_ => ProbeSlot.Current);
                 services.AddSingleton<IGenericEntityService>(AppSlot.Proxy);
 
+                // The host has no Ontology writer to ask who it is; the records themselves are read from the application's Dataverse above.
+                services.AddScoped(_ => IpReinstatementSamples.Reader(AppSlot.Proxy));
+
                 // The shared fake caller's object id is not a GUID (a systemuser lookup needs one), so this host authenticates as a caller with one.
                 services.AddAuthentication().AddScheme<AuthenticationSchemeOptions, FactTestAuthHandler>(FactTestAuthHandler.SchemeName, _ => { });
                 services.PostConfigure<AuthenticationOptions>(options =>
@@ -224,6 +227,29 @@ public class IpFactEndpointsContractTests
         body.RootElement.GetProperty("links").EnumerateArray().Select(l => l.GetProperty("otherRightId").GetString())
             .Should().Equal(IpFactsScenario.ReadableTarget.ToString("D"));
         raw.Should().NotContain(IpFactsScenario.WalledTarget.ToString("D"));
+    }
+
+    /// <summary>A reinstatement that cannot be checked now answers as a renewal row's creator that cannot be read: the same status and the same body.</summary>
+    [Fact]
+    public async Task GetFacts_WhenTheReinstatementCannotBeReadNow_AnswersAsAFailedNeighbouringRead()
+    {
+        var neighbour = new IpFactsScenario();
+        IpRenewalHistoryCases.Store(neighbour.World, IpRenewalHistoryCases.All.First(c => c.Rows(IpFactsScenario.Open).Any(r =>
+            r.GetAttributeValue<Microsoft.Xrm.Sdk.EntityReference>("createdby")?.Id == IpRenewalHistoryCases.Person)), IpFactsScenario.Open);
+        neighbour.World.UnreadableUsers.Add(IpRenewalHistoryCases.Person);
+        var expected = await GetAsync(neighbour, neighbour.Insider().Answer(Set, IpFactsScenario.Open, AccessRights.Read), IpFactsScenario.Open);
+
+        var scenario = new IpFactsScenario();
+        var record = IpReinstatementSamples.Record(IpReinstatementSamples.Facts(IpFactsScenario.Open, 4));
+        record["modifiedby"] = new Microsoft.Xrm.Sdk.EntityReference("systemuser", Guid.NewGuid());
+        IpReinstatementSamples.Store(scenario.World, record);
+        var answer = await GetAsync(scenario, scenario.Insider().Answer(Set, IpFactsScenario.Open, AccessRights.Read), IpFactsScenario.Open);
+
+        expected.Status.Should().Be(HttpStatusCode.InternalServerError, "the test's premise");
+        WithoutItsId(answer.Body).Should().Be(WithoutItsId(expected.Body));
+        (answer.Status, answer.ContentType).Should().Be((expected.Status, expected.ContentType));
+        static string WithoutItsId(string body) => System.Text.RegularExpressions.Regex.Replace(body, "\"correlationId\":\"[^\"]*\"", "");
+        answer.Body.Should().NotContain("reinstatement").And.NotContain(record.Id.ToString("D"));
     }
 
     // =====================================================================================

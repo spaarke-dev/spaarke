@@ -3,7 +3,6 @@ using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Signals;
-using Sprk.Bff.Api.Services.Signals.Actions;
 
 namespace Sprk.Bff.Api.Services.Ip;
 
@@ -61,16 +60,20 @@ internal abstract record IpLastingReinstatement
 /// (<see cref="IpReinstatementRecord.CheckAsync"/>), and answers with the latest and the skip limit of them all.
 /// </summary>
 /// <remarks>
-/// <para><b>Which records.</b> Those about the right, with the reinstatement code, that the Ontology writer created on behalf of nobody
-/// (<see cref="WriterCreatedRecord"/>).</para>
+/// <para><b>Which records.</b> Of those about the right that the Ontology writer created on behalf of nobody (<see cref="WriterCreatedRecord"/>), the ones
+/// that are, or say they are, a reinstatement (<see cref="IpReinstatementFacts.IsCandidate"/>). The query does not select by a column that can be changed
+/// afterwards, so a record whose code was changed is still judged, and is not trusted. The right's other decisions are ignored. Accepted limit: a record
+/// moved to another right is not found from the first; only administrators and the service role can change these records.</para>
 /// <para><b>The latest</b> has the latest date of the office's decision (<c>reinstatedOn</c>); of two with the same date, the one created last. What a
-/// record that is not trusted says of its own date proves nothing, so such a record is older than the trusted one only when both its date and its
-/// creation are; one whose date cannot be read is never older. When it is not older, the answer is <see cref="IpLastingReinstatement.NotTrusted"/>.</para>
+/// record that is not trusted says of its own date proves nothing, so such a record is older than the trusted one only when its date is earlier or the same
+/// AND it was created earlier; one whose date cannot be read is never older. When it is not older, the answer is
+/// <see cref="IpLastingReinstatement.NotTrusted"/>.</para>
 /// <para><b>The skip limit</b> (<see cref="IpLastingReinstatement.SkippedThroughPeriod"/>) comes from every trusted record. An older record that is not
 /// trusted adds nothing to it, is logged with its code, and stands in nobody's way.</para>
 /// <para><b>Not read</b> (<see cref="IpLastingReinstatement.Unavailable"/>): the writer's identity is not known, the query fails or fills its page, or the
-/// check of any of the right's records cannot be decided now.</para>
-/// <para><b>Read as the application</b>, for a caller that has decided who may ask. Logs ids and codes only (ADR-015).</para>
+/// check of any of the right's records cannot be decided now. The first three are one Error for each read, whatever the number of rights, with a code of
+/// their own (<see cref="WriterUnknownCode"/>, <see cref="QueryFailedCode"/>, <see cref="PageFullCode"/>).</para>
+/// <para><b>Read as the application</b>, for a caller that has decided who may ask. Logs ids, codes and the name of an exception's type only (ADR-015).</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> Existing: <see cref="IpReinstatementRecord"/> (one record at a known id) and
 /// <see cref="IpRenewalHistorySource"/> (renewal rows). Extension: the first has no query by right and no "latest"; the second reads another table and is
 /// static, and this read needs the server's identities. Cost of doing nothing: the fact document and W3 would each find the reinstatement themselves, and
@@ -78,21 +81,34 @@ internal abstract record IpLastingReinstatement
 /// </remarks>
 internal sealed class IpReinstatementReader
 {
+    /// <summary>Logged when the Ontology writer's identity is not known, so no record can be asked for.</summary>
+    internal const string WriterUnknownCode = "ip_reinstate_read.writer_unknown";
+
+    /// <summary>Logged when the query for the records failed or was not answered.</summary>
+    internal const string QueryFailedCode = "ip_reinstate_read.query_failed";
+
+    /// <summary>Logged when the records do not fit in one page.</summary>
+    internal const string PageFullCode = "ip_reinstate_read.page_full";
+
     private const string CreatedOnColumn = "createdon";
 
     private readonly IGenericEntityService _entities;
     private readonly Func<CancellationToken, Task<Guid>> _writerIdentity;
     private readonly IReadOnlySet<Guid> _bffApplicationIds;
+    private readonly ILogger<IpReinstatementReader> _logger;
 
     /// <param name="entities">Reads as the application.</param>
     /// <param name="writerIdentity">The <c>systemuserid</c> of the configured Ontology writer (<see cref="DecisionRecordWriter.WriterUserIdAsync"/>).</param>
     /// <param name="bffApplicationIds">The BFF's application ids from the server's configuration.</param>
+    /// <param name="logger">Takes the one Error of a read that failed.</param>
     public IpReinstatementReader(
-        IGenericEntityService entities, Func<CancellationToken, Task<Guid>> writerIdentity, IReadOnlySet<Guid> bffApplicationIds)
+        IGenericEntityService entities, Func<CancellationToken, Task<Guid>> writerIdentity, IReadOnlySet<Guid> bffApplicationIds,
+        ILogger<IpReinstatementReader> logger)
     {
         _entities = entities ?? throw new ArgumentNullException(nameof(entities));
         _writerIdentity = writerIdentity ?? throw new ArgumentNullException(nameof(writerIdentity));
         _bffApplicationIds = bffApplicationIds ?? throw new ArgumentNullException(nameof(bffApplicationIds));
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
     /// <summary>The identities the trust check compares with, for one read or one batch of reads (<see cref="ReadAsync"/>).</summary>
@@ -112,7 +128,8 @@ internal sealed class IpReinstatementReader
         foreach (var right in rights)
         {
             var records = new List<(Entity Row, IpReinstatementTrust Trust)>();
-            foreach (var row in (rows ?? []).Where(r => r.GetAttributeValue<EntityReference>(IpReinstatementRecord.RightColumn)?.Id == right))
+            foreach (var row in (rows ?? []).Where(r => r.GetAttributeValue<EntityReference>(IpReinstatementRecord.RightColumn)?.Id == right
+                         && IpReinstatementRecord.IsCandidate(r)))
                 records.Add((row, await IpReinstatementRecord.CheckAsync(row, row.Id, right, identities, ct).ConfigureAwait(false)));
             answers[right] = rows is null ? new IpLastingReinstatement.Unavailable() : LatestOf(records);
         }
@@ -121,7 +138,7 @@ internal sealed class IpReinstatementReader
     }
 
     /// <summary>One Warning for a reinstatement that is not used, and for each older record that is not: ids and a code; nothing for the other answers.
-    /// When the reason is the server's configuration, one Error with that code as well.</summary>
+    /// When the reason is the server's configuration, one Error with that code as well; a read that failed was logged by the reader itself.</summary>
     internal static void LogNotUsed(ILogger logger, Guid rightId, IpLastingReinstatement reinstatement)
     {
         foreach (var (recordId, older) in (reinstatement as IpLastingReinstatement.Found)?.OlderNotTrusted ?? [])
@@ -140,23 +157,36 @@ internal sealed class IpReinstatementReader
             logger.LogWarning("[IP-REINSTATE] record not used | RightId: {RightId} | Code: {Code}", rightId, code);
     }
 
-    /// <summary>The rights' reinstatement records; null when they cannot be read now.</summary>
+    /// <summary>The Ontology writer's records about the rights, each right's other decisions included; null, and one Error that says why, when they cannot
+    /// be read now.</summary>
     private async Task<IReadOnlyList<Entity>?> RowsAsync(IReadOnlyList<Guid> rights, ApplicationRecordIdentities identities, CancellationToken ct)
     {
         if (await identities.OntologyWriterAsync(ct).ConfigureAwait(false) is not { } writer)
-            return null;
+            return NotRead(rights, WriterUnknownCode);
         try
         {
             var query = new QueryExpression(IpReinstatementRecord.Table) { ColumnSet = new ColumnSet([.. IpReinstatementRecord.Columns, CreatedOnColumn]) };
             query.Criteria.AddCondition(IpReinstatementRecord.RightColumn, ConditionOperator.In, rights.Cast<object>().ToArray());
-            query.Criteria.AddCondition(IpReinstatementRecord.ActionColumn, ConditionOperator.Equal, DecisionActionCatalog.IpReinstateCode);
             WriterCreatedRecord.AddConditions(query.Criteria, writer);
-            return await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false) is { MoreRecords: false } answer ? answer.Entities : null;
+            return await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false) switch
+            {
+                null => NotRead(rights, QueryFailedCode),
+                { MoreRecords: true } => NotRead(rights, PageFullCode),
+                var answer => answer.Entities,
+            };
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            return null;
+            return NotRead(rights, QueryFailedCode, ex.GetType().Name);
         }
+    }
+
+    /// <summary>The one Error of a read that failed. No rows.</summary>
+    private IReadOnlyList<Entity>? NotRead(IReadOnlyList<Guid> rights, string code, string exceptionType = "none")
+    {
+        _logger.LogError("[IP-REINSTATE] records not read | RightIds: {RightIds} | Code: {Code} | ExceptionType: {ExceptionType}",
+            string.Join(", ", rights), code, exceptionType);
+        return null;
     }
 
     /// <summary>The answer for one right's judged records (remarks, "The latest"). Pure.</summary>

@@ -462,19 +462,6 @@ public class IpFactReadModelTests
     }
 
     [Fact]
-    public void AReinstatementThatWasNotRead_MakesTheRenewalFactsUnreadable_OfThatRightAlone()
-    {
-        var own = Fixtures.Build("patent-family.json", "pat-ep-up", renewals: [(4, null, null)], reinstatement: new IpLastingReinstatement.Unavailable());
-        own["unavailableFacts"]!.AsArray().Select(f => f!.GetValue<string>()).Should().Equal("renewal");
-        own.ContainsKey("renewal").Should().BeFalse();
-        own["parent"]!.AsObject().ContainsKey("lastPaidPeriod").Should().BeTrue();
-
-        var parents = Fixtures.Build("patent-family.json", "pat-ep-up", renewals: [(4, null, null)], parentReinstatement: new IpLastingReinstatement.Unavailable());
-        parents["unavailableFacts"]!.AsArray().Select(f => f!.GetValue<string>()).Should().Equal("parent.lastPaidPeriod", "parent.lastPaidOn");
-        parents["renewal"]!["openPeriodNumber"]!.GetValue<int>().Should().Be(4);
-    }
-
-    [Fact]
     public void RenewalInstruction_ResolvesRight_ThenParent_ThenFamily_ThenAsk()
     {
         const long payAuto = 659490000, doNotRenew = 659490002, paidElsewhere = 659490003;
@@ -1103,7 +1090,7 @@ public class IpFactReadModelTests
             (int Period, long? Outcome, int? Covered)[]? coveredRenewals = null,
             (int Period, long? Outcome, int? Covered)[]? parentCoveredRenewals = null, IEnumerable<IpFactRenewal>? extraRenewals = null,
             long? rightScope = null, long? familyScope = null, int? parentInstructionFrom = null, int? familyInstructionFrom = null,
-            IpLastingReinstatement? reinstatement = null, IpLastingReinstatement? parentReinstatement = null)
+            IpLastingReinstatement? reinstatement = null)
         {
             using var json = JsonDocument.Parse(File.ReadAllText(System.IO.Path.Combine(FindFixtureDirectory(), file)));
             var root = json.RootElement;
@@ -1145,7 +1132,7 @@ public class IpFactReadModelTests
 
             var reinstatements = new Dictionary<Guid, IpLastingReinstatement> { [subjectId] = reinstatement ?? new IpLastingReinstatement.None() };
             if (parentKey is not null)
-                reinstatements[Stable(parentKey)] = parentReinstatement ?? new IpLastingReinstatement.None();
+                reinstatements[Stable(parentKey)] = new IpLastingReinstatement.None();
 
             var world = new IpFactWorld
             {
@@ -1163,8 +1150,7 @@ public class IpFactReadModelTests
                 Links = links.Where(l => l.FromRightId == subjectId || l.ToRightId == subjectId || (parentKey is not null && l.FromRightId == Stable(parentKey))).ToList(),
                 Classes = ClassesOf(root, key),
                 DesignItems = DesignItemsOf(root, key),
-                // As the source: a right whose reinstatement could not be read has no judged history.
-                RenewalHistories = reinstatements.Where(r => r.Value is not IpLastingReinstatement.Unavailable)
+                RenewalHistories = reinstatements
                     .ToDictionary(r => r.Key, r => IpRenewalSamples.Judge(renewalRows, r.Key, AppIdentity, r.Value.SkippedThroughPeriod)),
                 Reinstatements = reinstatements,
                 FamilyOwnership = owners.Where(o => o.RightId is null).ToList(),

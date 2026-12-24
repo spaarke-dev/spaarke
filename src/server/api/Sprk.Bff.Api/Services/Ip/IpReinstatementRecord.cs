@@ -55,6 +55,8 @@ internal sealed record IpReinstatementFacts(
     Guid RightId, string RowVersion, string ClosedReasonBefore, string StageCode, IpReinstatementAnswers Answers, bool? LapsedPeriodOpen,
     bool HasDesignItemRows)
 {
+    private const string ReinstatedOnFact = "reinstatedOn";
+
     /// <summary>Whether every fact is there and they fit together.</summary>
     internal bool IsComplete() =>
         RightId != Guid.Empty && !string.IsNullOrWhiteSpace(RowVersion) && !string.IsNullOrWhiteSpace(StageCode)
@@ -70,7 +72,7 @@ internal sealed record IpReinstatementFacts(
         ["closedReasonBefore"] = ClosedReasonBefore,
         ["stage"] = StageCode,
         ["stageId"] = Answers.StageId.ToString("D", CultureInfo.InvariantCulture),
-        ["reinstatedOn"] = Text(Answers.ReinstatedOn),
+        [ReinstatedOnFact] = Text(Answers.ReinstatedOn),
         ["fee"] = Answers.Fee,
         ["feeDate"] = Answers.FeeDate is { } date ? Text(date) : null,
         ["feeDateKind"] = Answers.FeeDateKind,
@@ -78,6 +80,13 @@ internal sealed record IpReinstatementFacts(
         ["lapsedPeriodOpen"] = LapsedPeriodOpen,
         ["hasDesignItemRows"] = HasDesignItemRows,
     };
+
+    /// <summary>Whether a Decision Record is, or says it is, a reinstatement: its action code, or a snapshot that names the fact <c>reinstatedOn</c>, which no
+    /// other decision's snapshot does. Read as text, so a snapshot that <see cref="Parse"/> cannot read still counts. It says nothing about trust:
+    /// <see cref="IpReinstatementRecord.CheckAsync"/> judges every candidate. A record with neither is another decision.</summary>
+    internal static bool IsCandidate(string? actionCode, string? snapshot) =>
+        string.Equals(actionCode, DecisionActionCatalog.IpReinstateCode, StringComparison.Ordinal)
+        || snapshot?.Contains(ReinstatedOnFact, StringComparison.Ordinal) == true;
 
     /// <summary>The facts in a stored snapshot; null when it is not one this module writes (a fact left out, of another shape, or not fitting).</summary>
     internal static IpReinstatementFacts? Parse(string? snapshot)
@@ -100,7 +109,7 @@ internal sealed record IpReinstatementFacts(
                 Str("stage") ?? string.Empty,
                 new IpReinstatementAnswers(
                     Guid.ParseExact(Str("stageId") ?? string.Empty, "D"),
-                    Date("reinstatedOn") ?? throw new FormatException("no reinstatedOn"),
+                    Date(ReinstatedOnFact) ?? throw new FormatException("no reinstatedOn"),
                     Str("fee") ?? string.Empty,
                     Date("feeDate"),
                     Str("feeDateKind"),
@@ -162,7 +171,7 @@ internal static class IpReinstatementRecord
 
     internal const string Table = "sprk_decisionrecord";
     private const string IdColumn = "sprk_decisionrecordid";
-    internal const string ActionColumn = "sprk_actioncode";
+    private const string ActionColumn = "sprk_actioncode";
     internal const string RightColumn = "sprk_regardingipright";
     private const string ConfirmedByColumn = "sprk_confirmedby";
     private const string SnapshotColumn = "sprk_factsnapshot";
@@ -223,6 +232,13 @@ internal static class IpReinstatementRecord
             ApplicationDecisionRecordAnswer.NoBffIdentity => new IpReinstatementTrust.Unavailable(ApplicationDecisionRecord.NoBffIdentityCode),
             _ => new IpReinstatementTrust.Unavailable(),
         };
+    }
+
+    /// <summary><see cref="IpReinstatementFacts.IsCandidate"/> for a record that was read with <see cref="Columns"/>.</summary>
+    internal static bool IsCandidate(Entity row)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        return IpReinstatementFacts.IsCandidate(row.GetAttributeValue<string>(ActionColumn), row.GetAttributeValue<string>(SnapshotColumn));
     }
 
     /// <summary>The date a record's own facts state, trusted or not; null when they cannot be read.</summary>

@@ -35,7 +35,7 @@ No registration, package, column, endpoint or setting.
 - **The creator.** `systemuser` is read by id. Dataverse's not-found (`0x80040217`) is a completed read: the row is unreadable, and no retry changes that. Every other fault is a failed read, and is retried. The on-behalf-of user of a person's row never fails the read: the row is ignored whoever that user is, so not found and not read are both "not known". A cancellation the caller asked for ends the call. `ApplicationUserCheck.IsApplicationUserAsync` gives one answer for both, and stays as it is for its other callers.
 - Judged for a right: the rows that name it, and the rows at one of its 200 computed right-level ids, whatever right they name. A row moved from one right to another makes both unreadable.
 - All design items are judged together: one unreadable row makes every series of the right unreadable. Readable rows are then split (`Readable.Series`).
-- **Not an answer, but a failed read, which is retried:** this application's identity is unknown; the read of a creator fails; a row has no creator; the rows do not fit in one page. Nothing about a creator is kept between calls.
+- **Not an answer, but a failed read, which is retried:** this application's identity is unknown; the read of a creator fails; a row has no creator; the rows do not fit in one page; the reinstatement of the right, or of the parent the document shows, cannot be read or checked now (contract 1.9.0; W3 answers `ip_renewal.reinstatement_unavailable`, retryable). Nothing about a creator is kept between calls.
 
 ## What each reader does
 
@@ -136,17 +136,41 @@ A level that holds an option value the BFF does not know gives the code `UNKNOWN
 | The document does not log it | 9 |
 | W5 logs every undecided period | 48 |
 
+## The right's reinstatement (contract 1.9.0)
+
+`Ip/IpReinstatementReader.cs` reads it for the fact document and W3. Of the Decision Records about the right that the Ontology writer created on behalf of nobody, it judges those that have the reinstatement code or a snapshot that names `reinstatedOn`; the right's other decisions are ignored. The latest record has the latest `reinstatedOn`, and of two with the same date the one created last. A record that is not trusted is older than the latest trusted one only when its date is earlier or the same AND it was created earlier. When it is not older, the answer is "not trusted", and no older record takes its place.
+
+| Answer | Fact document | W3 |
+|---|---|---|
+| Not trusted | `renewal.reinstatement` is absent and named in `unavailableFacts`; the rest of `renewal` stays | Refused, final, `ip_renewal.reinstatement_not_trusted` |
+| Cannot be read or checked now | No document: the read fails and the job tries again. The parent's reinstatement too | Retryable, `ip_renewal.reinstatement_unavailable` |
+
+## Operating notes
+
+**A reinstatement record that is not trusted.** When a right's latest reinstatement record is not trusted, the right stays blocked until an administrator resolves it: the document gives no reinstatement, so no renewal is planned from it, and W3 refuses every period. A retry does not change that. A change that a person saves on the record does not make it trusted, so settle the way to resolve it with the development team first. It shows in:
+
+- the document: `renewal.reinstatement` in `unavailableFacts`;
+- the BFF's log, a warning for each read: `[IP-REINSTATE] record not used | RightId: ... | Code: ...`. The code says why: `ip_reinstate_record.other_action`, `.other_right`, `.other_id`, `.unreadable_facts`, `.not_the_writer`, `.on_behalf` or `.changed`;
+- W3's refusal: `ip_renewal.reinstatement_not_trusted`.
+
+`[IP-REINSTATE] older record not used` names a record that blocks nothing.
+
+**A reinstatement that cannot be read now** needs no action on the right; the next delivery reads it again. When it lasts, look for the cause in the BFF's log, one error for each read: `[IP-REINSTATE] records not read | RightIds: ... | Code: ... | ExceptionType: ...`, with `ip_reinstate_read.writer_unknown` (the Ontology writer's identity is not known), `ip_reinstate_read.query_failed` or `ip_reinstate_read.page_full`; or `[IP-REINSTATE] record not checked` with `application_decision_record.no_bff_identity` (the BFF's application ids are not configured, or have no user in the environment). The Ontology writer's identity is needed for every fact document, also of a right that was never reinstated.
+
+**Before the Ontology writer's identity is replaced in an environment**, a step for the existing reinstatement records has to come first: a record is found by the identity that created it, so the records of the former identity are no longer found, and their rights read as never reinstated. Agree and run that step before the change.
+
 ## Limits
 
 - **Design items.** A design item's row that was moved off its right is found only from the right it names now, because its id holds the design item. No writer makes such rows. The slice that lets W3 write them adds those ids to the query.
 - A deleted row cannot be seen here. The daily check covers it through the engine's Tasks.
-- **`ReadManyAsync`** fails the whole batch when the creators of one right's rows cannot be read. To be settled before its first production caller.
+- **`ReadManyAsync`** fails the whole batch when the creators of one right's rows, or one right's reinstatement, cannot be read. To be settled before its first production caller.
 - **An abandoned period below a paid one**, reachable only by a direct edit of the rows: the document gives the open or next period and the engine plans it, and W3 refuses it (`ip_renewal.after_abandon`).
 - **A row restored or imported under this application between W3's read and its create** is not in the history W3 judged. The next delivery judges it.
 - **Condition of 064c-2:** the closure route checks the caller's access before it shows any of W5's answers, `history_unreadable` and `changed` included.
 - Imported rows are another application's, so a right that holds one is unreadable until slice 4. No renewal row may be loaded before then.
 - A person who creates a row through a flow looks like a person, and the row is ignored.
 - `sprk_outcome` (a known value), `sprk_paidon` and `sprk_periodscovered` of a row that counts are taken as stored (#4395).
+- **A reinstatement record that is moved to another right** is not found from the first one. Only administrators and the service role can change these records.
 - Changing this application's Dataverse identity makes every right with renewal rows unreadable. The procedure for that is still to be written, before a customer relies on renewals.
 - Not verified against a live Dataverse: the one query with about 200 to 400 ids under an `Or`, and how `createdonbehalfby` is set for each kind of impersonation.
 

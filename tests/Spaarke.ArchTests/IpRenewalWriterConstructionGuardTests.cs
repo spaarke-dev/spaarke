@@ -121,7 +121,8 @@ internal static class IpRenewalWriterConstructionFixtures
         new(entities, ownership, lease, decisions, reinstatements, Microsoft.Extensions.Logging.Abstractions.NullLogger<IpRenewalPeriodWriter>.Instance);
 
     internal static Sprk.Bff.Api.Services.Ip.IpReinstatementReader ForgedReinstatementReader(Spaarke.Dataverse.IGenericEntityService entities) =>
-        new(entities, _ => Task.FromResult(Forged), new HashSet<Guid>());
+        new(entities, _ => Task.FromResult(Forged), new HashSet<Guid>(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<Sprk.Bff.Api.Services.Ip.IpReinstatementReader>.Instance);
 
     internal static string NameOnly() => typeof(IpRenewalPeriodWriter).FullName + nameof(IpRenewalDecisionWriter) + nameof(Sprk.Bff.Api.Services.Ip.IpReinstatementReader);
 }

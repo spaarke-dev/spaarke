@@ -19,7 +19,7 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 /// </summary>
 public sealed partial class IpRenewalPeriodWriterTests
 {
-    private static bool IsReinstatementSearch(QueryExpression? query) => query?.Criteria.Conditions.Any(c => c.Values.Contains("ip-reinstate")) == true;
+    private static bool IsReinstatementSearch(QueryExpression? query) => IpReinstatementSamples.IsSearch(query);
 
     private Entity StoreReinstatement(int? lapsedPeriod)
     {

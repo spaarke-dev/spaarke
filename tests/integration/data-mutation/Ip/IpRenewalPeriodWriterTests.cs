@@ -598,7 +598,7 @@ public sealed partial class IpRenewalPeriodWriterTests
     private EntityCollection Query(QueryExpression q)
     {
         // Task 064 slice R1b: the right's reinstatement records.
-        if (q.EntityName == IpRenewalDecisionWriter.RecordTable && q.Criteria.Conditions.Any(c => c.Values.Contains("ip-reinstate")))
+        if (IpReinstatementSamples.IsSearch(q))
             return new EntityCollection(_records.Values.Where(r => InMemoryEntityWorld.Matches(r, q.Criteria)).Select(Copy).ToList());
 
         // Task 064: the re-send's record search is the one query with several conditions.

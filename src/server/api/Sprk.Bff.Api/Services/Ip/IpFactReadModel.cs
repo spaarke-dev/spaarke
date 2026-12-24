@@ -35,8 +35,8 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <c>parent</c> stays. <c>renewal: null</c> says one thing only: no row counts, and the right has no reinstatement.</para>
 /// <para><b>Reinstatement (1.9.0).</b> <c>renewal.reinstatement</c> is the right's latest reinstatement and the skip limit of them all (<see cref="IpReinstatementReader"/>), left out when
 /// there is none; a right with one has a <c>renewal</c> object even when no row counts. One that is not trusted is left out and named in
-/// <c>unavailableFacts</c> (<see cref="ReinstatementPath"/>), and the rest of <c>renewal</c> stays. One that could not be read makes the history
-/// unreadable, as above.</para>
+/// <c>unavailableFacts</c> (<see cref="ReinstatementPath"/>), and the rest of <c>renewal</c> stays. One that cannot be read now gives
+/// no document: <see cref="IpFactSource"/> fails the read.</para>
 /// <para><b><c>unavailableFacts</c></b> lists both sets, and is absent when it would be empty.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> (1) Existing: <see cref="IpPartyRules"/> (effective owners, reused) and the engine's
 /// <c>IpFactDocument</c> (the one reader, not changed); no producer of the document exists. (2) Extension: neither can build the document
@@ -656,8 +656,7 @@ internal sealed class IpFactWorld
 
     public IReadOnlyList<IpFactDesignItem> DesignItems { get; init; } = [];
 
-    /// <summary>The judged renewal history (<see cref="IpRenewalHistory.Judge{T}"/>) of the subject and of its procedural parent, by right. A right whose
-    /// reinstatement could not be read has none.</summary>
+    /// <summary>The judged renewal history (<see cref="IpRenewalHistory.Judge{T}"/>) of the subject and of its procedural parent, by right.</summary>
     public required IReadOnlyDictionary<Guid, IpRenewalJudgedHistory<IpFactRenewal>> RenewalHistories { get; init; }
 
     /// <summary>The lasting reinstatement (<see cref="IpReinstatementReader"/>) of the same rights.</summary>
@@ -676,12 +675,12 @@ internal sealed class IpFactWorld
             ? reinstatement
             : throw new InvalidOperationException("The reinstatement of a right in the document was not read.");
 
-    /// <summary>The history of <paramref name="rightId"/>; null when it cannot be read, because of its rows or because the right's reinstatement could not
-    /// be read. One that was not asked for throws: it is not an empty history.</summary>
+    /// <summary>The history of <paramref name="rightId"/>; null when it cannot be read, because of its rows. One that was not asked for throws: it is not
+    /// an empty history.</summary>
     internal IpRenewalJudgedHistory<IpFactRenewal>.Readable? ReadableHistoryOf(Guid rightId) =>
-        ReinstatementOf(rightId) is IpLastingReinstatement.Unavailable ? null
-        : RenewalHistories.TryGetValue(rightId, out var history) ? history as IpRenewalJudgedHistory<IpFactRenewal>.Readable
-        : throw new InvalidOperationException("The renewal history of a right in the document was not read.");
+        RenewalHistories.TryGetValue(rightId, out var history)
+            ? history as IpRenewalJudgedHistory<IpFactRenewal>.Readable
+            : throw new InvalidOperationException("The renewal history of a right in the document was not read.");
 }
 
 /// <summary>The option-value to contract-code tables. An unknown value answers null: an unmapped choice is "unknown", never a guess.</summary>

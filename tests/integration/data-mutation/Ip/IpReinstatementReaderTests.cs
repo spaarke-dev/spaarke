@@ -24,6 +24,7 @@ public sealed class IpReinstatementReaderTests
 
     private readonly List<Entity> _records = [];
     private readonly List<string> _queried = [];
+    private readonly Mock<ILogger<IpReinstatementReader>> _log = new();
     private int _writerLookups;
     private Func<CancellationToken, Task<Guid>>? _writer;
     private Func<QueryExpression, EntityCollection?>? _answer;
@@ -43,8 +44,12 @@ public sealed class IpReinstatementReaderTests
         {
             _writerLookups++;
             return _writer is null ? Task.FromResult(Writer) : _writer(ct);
-        }, new HashSet<Guid> { BffApplication });
+        }, new HashSet<Guid> { BffApplication }, _log.Object);
     }
+
+    /// <summary>Every line the reader itself logged: its level, its text and the exception handed to the log.</summary>
+    private List<(LogLevel Level, string Text, object? Exception)> Lines() =>
+        _log.Invocations.Select(i => ((LogLevel)i.Arguments[0], i.Arguments[2].ToString()!, (object?)i.Arguments[3])).ToList();
 
     private EntityCollection Answer(QueryExpression query) => QueriedColumns.Of(query, query.EntityName == "systemuser"
         ? new EntityCollection([new Entity("systemuser", Bff)])
@@ -82,9 +87,88 @@ public sealed class IpReinstatementReaderTests
     {
         Add(5, "2026-12-01", "2026-12-02", "1")["createdby"] = new EntityReference("systemuser", Person);
         Add(5, "2026-12-01", "2026-12-02", "2")["createdonbehalfby"] = new EntityReference("systemuser", Person);
-        Add(5, "2026-12-01", "2026-12-02", "3")["sprk_actioncode"] = "ip-close-abandoned";
 
         (await ReadAsync()).Should().Be(new IpLastingReinstatement.None());
+    }
+
+    /// <summary>The query selects by nothing that can be changed afterwards: the right, who created the record, and on behalf of nobody.</summary>
+    [Fact]
+    public async Task TheQuery_AsksForTheRightsRecordsOfTheWriter_AndForNothingElse()
+    {
+        QueryExpression? sent = null;
+        _answer = query => Answer(sent = query);
+        var reader = NewReader();
+
+        await reader.ReadAsync([Right, Other], reader.NewIdentities(), default);
+
+        sent!.EntityName.Should().Be("sprk_decisionrecord");
+        (sent.TopCount, sent.LinkEntities.Count, sent.Criteria.Filters.Count, sent.Criteria.FilterOperator).Should().Be((null, 0, 0, LogicalOperator.And));
+        sent.Criteria.Conditions.Select(c => (c.AttributeName, c.Operator, string.Join(",", c.Values))).Should().Equal(
+            ("sprk_regardingipright", ConditionOperator.In, $"{Right},{Other}"),
+            ("createdby", ConditionOperator.Equal, $"{Writer}"),
+            ("createdonbehalfby", ConditionOperator.Null, ""));
+    }
+
+    /// <summary>A latest record whose action code was changed is still a reinstatement, also when its facts can no longer be read, and no older one takes its place.</summary>
+    [Theory]
+    [InlineData("the snapshot as written", true)]
+    [InlineData("the snapshot as written", false)]
+    [InlineData("a snapshot without one of its facts", true)]
+    [InlineData("a snapshot that is no longer JSON", true)]
+    public async Task ALatestRecordWithAnotherActionCode_IsNotTrusted_AndTheOlderOneIsNotUsed(string snapshot, bool besideAnOlderOne)
+    {
+        if (besideAnOlderOne)
+            Add(4, "2026-12-01", "2026-12-02", "1");
+        var latest = Add(9, "2026-12-05", "2026-12-06", "2");
+        latest["sprk_actioncode"] = "ip-close-abandoned";
+        var written = (string)latest["sprk_factsnapshot"];
+        latest["sprk_factsnapshot"] = snapshot switch
+        {
+            "a snapshot without one of its facts" => written.Replace("\"rowVersion\"", "\"other\""),
+            "a snapshot that is no longer JSON" => written[..(written.IndexOf("reinstatedOn", StringComparison.Ordinal) + 20)],
+            _ => written,
+        };
+        (IpReinstatementFacts.Parse((string)latest["sprk_factsnapshot"]) is null).Should().Be(snapshot != "the snapshot as written", "the test's premise");
+
+        (await ReadAsync()).Should().Be(new IpLastingReinstatement.NotTrusted(IpReinstatementRecord.OtherActionCode));
+    }
+
+    /// <summary>The right's other decisions are not reinstatements, whatever is wrong with them: a close, and a standing renewal decision.</summary>
+    [Theory]
+    [InlineData(false, "nothing")]
+    [InlineData(true, "nothing")]
+    [InlineData(false, "changed for a person")]
+    [InlineData(true, "changed for a person")]
+    [InlineData(false, "the last changer cannot be checked")]
+    [InlineData(true, "the last changer cannot be checked")]
+    [InlineData(true, "no facts that can be read")]
+    public async Task TheRightsOtherDecisions_HaveNoEffect(bool reinstated, string wrong)
+    {
+        var latest = reinstated ? Add(4, "2026-12-01", "2026-12-02", "1") : null;
+        foreach (var other in new[]
+                 {
+                     OtherDecision(Right, "ip-close-abandoned", new { rightId = Right, closedReason = "ABANDONED", stage = "CLOSED" }),
+                     OtherDecision(Right, "ip-renewal-do-not-renew", new { renewalId = Other, rightId = Right, periodNumber = 5, standingDecision = "ABANDON", dueDate = "2026-12-20" }),
+                 })
+        {
+            if (wrong == "changed for a person")
+                ChangedForAPerson(other);
+            if (wrong == "the last changer cannot be checked")
+                ChangedByTheBff(other);
+            if (wrong == "no facts that can be read")
+                other["sprk_factsnapshot"] = "not json";
+            _records.Add(other);
+        }
+
+        _answer = query => query.EntityName == "systemuser" ? throw new TimeoutException("scripted") : Answer(query);
+
+        var answer = await ReadAsync();
+
+        if (latest is null)
+            answer.Should().Be(new IpLastingReinstatement.None());
+        else
+            answer.Should().BeOfType<IpLastingReinstatement.Found>().Which.Should().Match<IpLastingReinstatement.Found>(f => f.RecordId == latest.Id && f.OlderNotTrusted.Count == 0);
+        _queried.Should().Equal("sprk_decisionrecord");
     }
 
     /// <summary>The latest date of the office's decision; with the same date, the record created last. The order of the rows says nothing.</summary>
@@ -104,10 +188,13 @@ public sealed class IpReinstatementReaderTests
         }
     }
 
+    /// <summary>Older than the trusted record of 2026-12-05, created 2026-12-06: only with an earlier or the same date AND created earlier.</summary>
     [Theory]
     [InlineData("2026-12-10", "2026-12-11")] // later by both
     [InlineData("2026-12-01", "2026-12-11")] // its own date says earlier, which proves nothing
     [InlineData("2026-12-10", "2026-12-01")] // it says later
+    [InlineData("2026-12-01", "2026-12-06")] // created at the same time: not created earlier
+    [InlineData("2026-12-05", "2026-12-06")] // the same by both
     public async Task ALatestRecordThatIsNotTrusted_IsTheAnswer_NotTheOlderOne(string on, string created)
     {
         Add(4, "2026-12-05", "2026-12-06", "1");
@@ -125,10 +212,12 @@ public sealed class IpReinstatementReaderTests
         (await ReadAsync()).Should().Be(new IpLastingReinstatement.NotTrusted(IpReinstatementRecord.UnreadableFactsCode));
     }
 
-    [Fact]
-    public async Task AnOlderRecordThatIsNotTrusted_DoesNotStandInTheWayOfTheLatest()
+    [Theory]
+    [InlineData("2026-12-01")]
+    [InlineData("2026-12-05")] // the same date, and created earlier
+    public async Task AnOlderRecordThatIsNotTrusted_DoesNotStandInTheWayOfTheLatest(string on)
     {
-        ChangedForAPerson(Add(4, "2026-12-01", "2026-12-02", "1"));
+        ChangedForAPerson(Add(4, on, "2026-12-02", "1"));
         var latest = Add(9, "2026-12-05", "2026-12-06", "2");
 
         var found = (await ReadAsync()).Should().BeOfType<IpLastingReinstatement.Found>().Subject;
@@ -187,6 +276,54 @@ public sealed class IpReinstatementReaderTests
         FluentActions.Invoking(() => answer.SkippedThroughPeriod).Should().Throw<InvalidOperationException>("not read is not none");
     }
 
+    /// <summary>Each cause of a failed read is one Error with a code of its own, whatever the number of rights; no exception's text, and no second Error for a right.</summary>
+    [Theory]
+    [InlineData("the writer's identity fails", "ip_reinstate_read.writer_unknown", "none")]
+    [InlineData("the writer has no identity", "ip_reinstate_read.writer_unknown", "none")]
+    [InlineData("the records fail", "ip_reinstate_read.query_failed", "TimeoutException")]
+    [InlineData("the records time out", "ip_reinstate_read.query_failed", "TaskCanceledException")]
+    [InlineData("no answer", "ip_reinstate_read.query_failed", "none")]
+    [InlineData("a full page", "ip_reinstate_read.page_full", "none")]
+    public async Task TheCauseOfAFailedRead_IsLoggedOnce(string what, string code, string exceptionType)
+    {
+        const string secret = "a value that must not be logged";
+        switch (what)
+        {
+            case "the writer's identity fails": _writer = _ => throw new TimeoutException(secret); break;
+            case "the writer has no identity": _writer = _ => Task.FromResult(Guid.Empty); break;
+            case "the records fail": _answer = _ => throw new TimeoutException(secret, new InvalidOperationException(secret)); break;
+            case "the records time out": _answer = _ => throw new TaskCanceledException(secret); break;
+            case "no answer": _answer = _ => null; break;
+            default: _answer = _ => new EntityCollection { MoreRecords = true }; break;
+        }
+
+        foreach (var rights in new[] { new[] { Right }, new[] { Right, Other } })
+        {
+            _log.Invocations.Clear();
+            var reader = NewReader();
+
+            var answers = await reader.ReadAsync(rights, reader.NewIdentities(), default);
+            foreach (var (right, answer) in answers)
+                IpReinstatementReader.LogNotUsed(_log.Object, right, answer);
+
+            answers.Values.Should().HaveCount(rights.Length).And.AllBeEquivalentTo(new IpLastingReinstatement.Unavailable(), o => o.Excluding(u => u.SkippedThroughPeriod));
+            Lines().Where(l => l.Level == LogLevel.Error).Should().ContainSingle().Which.Text.Should().Be(
+                $"[IP-REINSTATE] records not read | RightIds: {string.Join(", ", rights)} | Code: {code} | ExceptionType: {exceptionType}");
+            Lines().Should().OnlyContain(l => !l.Text.Contains(secret) && l.Exception == null);
+            Lines().Count(l => l.Level == LogLevel.Warning).Should().Be(rights.Length, "each right's own line stays");
+        }
+    }
+
+    [Fact]
+    public async Task AReadThatAnswers_LogsNothing()
+    {
+        Add(5, "2026-12-01", "2026-12-02", "1");
+
+        (await ReadAsync()).Should().BeOfType<IpLastingReinstatement.Found>();
+
+        Lines().Should().BeEmpty();
+    }
+
     /// <summary>A record that cannot be checked because no BFF identity has a user in the environment is logged with a code of its own; a look-up that
     /// failed is not, because a retry may answer it.</summary>
     [Theory]
@@ -208,17 +345,26 @@ public sealed class IpReinstatementReaderTests
         lines.Should().ContainSingle(l => l.Level == LogLevel.Warning && l.Text.EndsWith("Code: ip_renewal.reinstatement_unavailable"));
     }
 
-    [Fact]
-    public async Task ACancelledRead_IsRethrown()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ACancelledRead_IsRethrown_AndLogsNothing(bool whileTheWriterIsLookedUp)
     {
         using var source = new CancellationTokenSource();
-        _answer = _ =>
+        OperationCanceledException Cancelled()
         {
             source.Cancel();
-            throw new OperationCanceledException(source.Token);
-        };
+            return new OperationCanceledException(source.Token);
+        }
+
+        if (whileTheWriterIsLookedUp)
+            _writer = _ => throw Cancelled();
+        else
+            _answer = _ => throw Cancelled();
 
         await FluentActions.Awaiting(() => ReadAsync(source.Token)).Should().ThrowAsync<OperationCanceledException>();
+
+        Lines().Should().BeEmpty();
     }
 
     [Fact]

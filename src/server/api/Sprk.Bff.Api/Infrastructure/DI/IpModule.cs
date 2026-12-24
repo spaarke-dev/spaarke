@@ -57,7 +57,8 @@ public static class IpModule
         services.AddScoped(sp => new Sprk.Bff.Api.Services.Ip.IpReinstatementReader(
             sp.GetRequiredService<Spaarke.Dataverse.IGenericEntityService>(),
             sp.GetRequiredService<Sprk.Bff.Api.Services.Signals.DecisionRecordWriter>().WriterUserIdAsync,
-            Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.BffApplicationIdsFrom(sp.GetRequiredService<IConfiguration>())));
+            Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.BffApplicationIdsFrom(sp.GetRequiredService<IConfiguration>()),
+            sp.GetRequiredService<ILogger<Sprk.Bff.Api.Services.Ip.IpReinstatementReader>>()));
 
         // Task 061 (FR-21): the ONE adapter that reads an IP right's facts. It implements the rules engine's port IIpFactSource and serves
         // GET /api/ip/rights/{id}/facts from the same code. A plain AddScoped, not TryAdd: AddIpModule runs before AddRulesModule, whose

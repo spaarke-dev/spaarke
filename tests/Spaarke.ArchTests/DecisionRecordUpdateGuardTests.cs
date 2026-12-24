@@ -150,14 +150,64 @@ public sealed class DecisionRecordUpdateGuardTests
         Assert.Empty(InvoiceFamilyLockedWrite.Split("sprk_decisionrecord", [new("sprk_reason", "x"), new("ownerid", "x")]).Locked);
     }
 
-    [Fact(DisplayName = "064 R1a: the two callers of the trust check hand it the BFF's configured identities")]
-    public void BothCallers_HandInTheConfiguredIdentities()
+    [Fact(DisplayName = "064 R1a: every caller of the trust check hands it the configured identities")]
+    public void EveryCaller_HandsInTheConfiguredIdentities()
     {
         var module = Files.Value[BffRoot + "Infrastructure/DI/IpModule.cs"];
         var construction = Regex.Match(module, @"new\s+(?:[\w.]+\.)?IpRenewalDecisionWriter\s*\(");
         Assert.True(construction.Success);
         Assert.Contains(ArgumentsAt(module, construction.Index + construction.Length), a => a.Contains("RecordContainerResolver.BffApplicationIdsFrom(", StringComparison.Ordinal));
         Assert.Matches(@"bffApplicationIds:\s*(?:[\w.]+\.)?RecordContainerResolver\.BffApplicationIdsFrom\(configuration\)", Files.Value[BffRoot + "Api/Ip/IpEndpoints.cs"]);
+
+        var problems = ReinstatementReaderProblems(module);
+        Assert.True(problems.Count == 0, "Build IpReinstatementReader with the Ontology writer's identity and the configured BFF ids:\n  " + string.Join("\n  ", problems));
+        Assert.Equal([BffRoot + "Infrastructure/DI/IpModule.cs"], Files.Value.Where(f => NewReinstatementReader.IsMatch(f.Value)).Select(f => f.Key));
+    }
+
+    private static readonly Regex NewReinstatementReader = new(@"\bnew\s+(?:[\w.:]+\.)?IpReinstatementReader\s*\(");
+
+    /// <summary>What is wrong with the module's construction of the reinstatement reader: it is built once, with the identity that creates the Decision
+    /// Records and the BFF's own application ids of the server's configuration, each written out at the call.</summary>
+    private static List<string> ReinstatementReaderProblems(string module)
+    {
+        if (NewReinstatementReader.Matches(module) is not [var construction])
+            return ["it is not built exactly once"];
+        var arguments = ArgumentsAt(module, construction.Index + construction.Length);
+        var problems = new List<string>();
+        if (!Regex.IsMatch(arguments.ElementAtOrDefault(1) ?? "", @"\Asp\.GetRequiredService<(?:[\w.]+\.)?DecisionRecordWriter>\(\)\.WriterUserIdAsync\z"))
+            problems.Add($"writer identity: {arguments.ElementAtOrDefault(1)}");
+        if (!Regex.IsMatch(arguments.ElementAtOrDefault(2) ?? "",
+                @"\A(?:[\w.]+\.)?RecordContainerResolver\.BffApplicationIdsFrom\(\s*sp\.GetRequiredService<(?:[\w.]+\.)?IConfiguration>\(\)\)\z"))
+            problems.Add($"BFF application ids: {arguments.ElementAtOrDefault(2)}");
+        return problems;
+    }
+
+    [Fact]
+    public void ReinstatementReaderConstruction_MustFireAndMustNotFire()
+    {
+        const string writer = "sp.GetRequiredService<Sprk.Bff.Api.Services.Signals.DecisionRecordWriter>().WriterUserIdAsync";
+        const string ids = "Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.BffApplicationIdsFrom(sp.GetRequiredService<IConfiguration>())";
+        static List<string> Of(string writer, string ids) => ReinstatementReaderProblems(
+            $"services.AddScoped(sp => new Sprk.Bff.Api.Services.Ip.IpReinstatementReader(\n    sp.GetRequiredService<IGenericEntityService>(),\n    {writer},\n    {ids},\n    log));");
+
+        Assert.Empty(Of(writer, ids));
+        Assert.Empty(Of("sp.GetRequiredService<DecisionRecordWriter>().WriterUserIdAsync", "RecordContainerResolver.BffApplicationIdsFrom(\n        sp.GetRequiredService<IConfiguration>())"));
+
+        foreach (var other in new[]
+                 {
+                     "new HashSet<Guid>()", "[]", "ImmutableHashSet<Guid>.Empty", "RecordContainerResolver.BffApplicationIdsFrom(new ConfigurationBuilder().Build())",
+                     "new HashSet<Guid>(RecordContainerResolver.BffApplicationIdsFrom(sp.GetRequiredService<IConfiguration>()).Take(0))", "bffApplicationIds",
+                 })
+            Assert.StartsWith("BFF application ids: ", Assert.Single(Of(writer, other)));
+        foreach (var other in new[]
+                 {
+                     "ct => sp.GetRequiredService<IGenericEntityService>().GetCurrentIdentityIdAsync(ct)", "_ => Task.FromResult(Guid.Empty)",
+                     "sp.GetRequiredService<OtherWriter>().WriterUserIdAsync", "writerIdentity",
+                 })
+            Assert.StartsWith("writer identity: ", Assert.Single(Of(other, ids)));
+        Assert.Equal(2, Of(ids, writer).Count);
+        Assert.Single(ReinstatementReaderProblems("services.AddScoped<IpReinstatementReader>();"));
+        Assert.Single(ReinstatementReaderProblems($"new IpReinstatementReader(e, {writer}, {ids}, log); new IpReinstatementReader(e, {writer}, {ids}, log);"));
     }
 
     [Fact(DisplayName = "064 R1a controls: the detectors fire on a content update and stay silent on an owner, a stamp and another table")]

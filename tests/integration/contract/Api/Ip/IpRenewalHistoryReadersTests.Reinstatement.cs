@@ -3,6 +3,7 @@ using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Xrm.Sdk;
 using NodaTime;
 using Spaarke.Dataverse.Ip;
 using Spaarke.Rules.Plans;
@@ -132,20 +133,97 @@ public sealed partial class IpRenewalHistoryReadersTests
         (await AgreesAsync(scenario, doc)).Should().BeTrue();
     }
 
+    /// <summary>One right's reinstatement record was changed last by an identity that cannot be looked up now, so only that right's answer is Unavailable.</summary>
+    private static void CannotBeCheckedNow(IpFactsScenario scenario, Guid right)
+    {
+        var record = IpReinstatementSamples.Record(IpReinstatementSamples.Facts(right, 4));
+        record["modifiedby"] = new EntityReference("systemuser", Guid.NewGuid());
+        IpReinstatementSamples.Store(scenario.World, record);
+    }
+
+    /// <summary>Every read of the source, for a right with a parent; each caller may read both.</summary>
+    private async Task<object> ReadAsync(IpFactsScenario scenario, string by)
+    {
+        var probe = scenario.Insider();
+        probe.AnswerAppOnly(IpFactsScenario.CallerSystemUser, "sprk_iprights", Parent, Spaarke.Dataverse.AccessRights.Read);
+        var (source, _) = IpFactHarness.SourceFor(scenario, _ => probe, _factLog);
+        return by switch
+        {
+            "the background run" => await source.ReadAsync(Right, Now, FactCaller.ForBackgroundRun()),
+            "a user" => await source.ReadAsync(Right, Now, IpFactHarness.UserCaller()),
+            "the route" => await source.ReadAfterAccessCheckAsync(Right, Now, IpFactHarness.RouteContext(Right), CancellationToken.None),
+            "a batch" => await source.ReadManyAsync([Right], Now, IpFactHarness.UserCaller()),
+            _ => throw new ArgumentOutOfRangeException(nameof(by), by, null),
+        };
+    }
+
+    /// <summary>"Cannot be read now" is a failed read for every caller, of the right and of its parent alike, as a renewal row's creator that cannot be read is.</summary>
+    [Theory]
+    [InlineData("the background run", false)]
+    [InlineData("the background run", true)]
+    [InlineData("a user", false)]
+    [InlineData("a user", true)]
+    [InlineData("the route", false)]
+    [InlineData("the route", true)]
+    [InlineData("a batch", false)]
+    [InlineData("a batch", true)]
+    public async Task AReinstatementThatCannotBeReadNow_FailsTheRead_AsItsNeighboursDo(string by, bool ofTheParent)
+    {
+        IpFactsScenario WithParent()
+        {
+            var scenario = Scenario();
+            scenario.AddRight(Parent, IpFactsScenario.FamilyId, "2020-01-15");
+            scenario.World.Row("sprk_ipright", Right)["sprk_parentrightid"] = InMemoryEntityWorld.Ref("sprk_ipright", Parent);
+            return scenario;
+        }
+
+        var judged = ofTheParent ? Parent : Right;
+        var neighbour = WithParent();
+        Store(neighbour, IpRenewalHistoryCases.Row(judged, 4, creator: IpRenewalHistoryCases.Person));
+        neighbour.World.UnreadableUsers.Add(IpRenewalHistoryCases.Person);
+        var expected = (await FluentActions.Awaiting(() => ReadAsync(neighbour, by)).Should().ThrowAsync<Exception>()).Which.GetType();
+        _factLog.Entries.Clear();
+
+        var scenario = WithParent();
+        CannotBeCheckedNow(scenario, judged);
+
+        (await FluentActions.Awaiting(() => ReadAsync(scenario, by)).Should().ThrowAsync<Exception>()).Which.GetType().Should().Be(expected);
+        _factLog.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning).Which.Message.Should()
+            .Contain(judged.ToString("D")).And.Contain(IpRenewalPeriodRules.ReinstatementUnavailableCode);
+    }
+
     [Fact]
-    public async Task AReinstatementThatCannotBeRead_IsNeverASilentAbsence()
+    public async Task ACancelledReadOfTheReinstatement_StaysACancellation()
     {
         var scenario = Scenario();
-        Store(scenario, IpRenewalHistoryCases.Row(Right, 4));
-        var source = new IpFactSource(scenario.World.Entities.Object, new TestInfrastructure.CallerRecordAccessProbeDouble(),
+        using var cancelled = new CancellationTokenSource();
+        var source = new IpFactSource(scenario.World.Entities.Object, scenario.Insider(),
             new IpWizardRunWriter(scenario.World.Entities.Object, new TestInfrastructure.RecordOwnershipResolverDouble(), TimeProvider.System, NullLogger<IpWizardRunWriter>.Instance),
-            IpReinstatementSamples.Reader(scenario.World.Entities.Object, _ => throw new TimeoutException("scripted")), _factLog);
+            IpReinstatementSamples.Reader(scenario.World.Entities.Object, ct =>
+            {
+                cancelled.Cancel();
+                ct.ThrowIfCancellationRequested();
+                return Task.FromResult(Guid.Empty);
+            }), _factLog);
 
-        var doc = (await source.ReadAsync(Right, Now, FactCaller.ForBackgroundRun())).Document!.Value;
+        await FluentActions.Awaiting(() => source.ReadAsync(Right, Now, FactCaller.ForBackgroundRun(), cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
+        _factLog.Entries.Should().BeEmpty();
+    }
 
-        Unavailable(doc).Should().Equal("renewal");
-        doc.TryGetProperty("renewal", out _).Should().BeFalse();
-        _factLog.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning).Which.Message.Should().Contain(IpRenewalPeriodRules.ReinstatementUnavailableCode);
+    /// <summary>A parent's reinstatement that is not trusted is no failed read: the right's document is given.</summary>
+    [Fact]
+    public async Task AParentsReinstatementThatIsNotTrusted_LeavesTheDocument()
+    {
+        var scenario = Scenario();
+        scenario.AddRight(Parent, IpFactsScenario.FamilyId, "2020-01-15");
+        scenario.World.Row("sprk_ipright", Right)["sprk_parentrightid"] = InMemoryEntityWorld.Ref("sprk_ipright", Parent);
+        IpReinstatementSamples.Store(scenario.World, IpReinstatementSamples.ChangedForAPerson(IpReinstatementSamples.Record(IpReinstatementSamples.Facts(Parent, 4))));
+
+        var doc = await DocumentAsync(scenario);
+
+        Unavailable(doc).Should().BeEmpty("the fact is the right's own; the parent's last paid facts do not depend on it");
+        doc.GetProperty("parent").TryGetProperty("lastPaidPeriod", out _).Should().BeTrue();
+        _factLog.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning).Which.Message.Should().Contain(Parent.ToString("D"));
     }
 
     [Fact]
