@@ -119,6 +119,20 @@ It wins over 0a and 0b where they differ.
 
 **ip-module-r1 (2026-12-24, design agreed there, not built):** Repair gets one more rule, for `sprk_ipright` only. A column its family once filled and a person emptied is not filled again (`sprk_familyvalues`). It reaches the shared member through Repair's "also never fill" map, per row, with its own reason. Verify (061) counts such a column as reported, not missing. Whether an import writes the `sprk_familyvalues` entries is open: settle it with 4f or 070. Tell ip-module-r1 when PR 1 is merged.
 
+## 0f. uac-r2's answer on PR #4630 at 8eeadec4b8 (2026-12-24, both passes)
+
+The rule is confirmed; seven small fixes come before the merge. Rulings: an account is a party like a contact (0b named two by mistake), so the party tables come from `CoreAncestorTaxonomy.PartyRegardingColumns`; target metadata, a choice's label or a lookup's name that was not stated is "could not be told"; `ConferringColumns.Added` is checked against the set. After the fixes uac-r2 reads the difference itself; field-mapping-r1 confirms the party and `Added` points.
+
+**Conditions for PR 3**, beside 0e:
+
+1. The report says when a field-secured column was copied (`SecuredCopies`), before any load.
+2. A rule that cannot work (a Default that does not convert, an unknown mapping type, a rule on an access-model column) is refused by validation, or the result carries the engine's warnings.
+3. The parent read asks only for source columns whose rule can fill something, so one unreadable column does not refuse every row.
+4. The profile read is PR 3's own: several active profiles, missing rules and a further page each count as "not told". `DataverseWebApiService`'s reader does none of the three.
+5. `PlanFor` as Verify's question: state the operation to ask with, and how a row the Secure pass handled is answered.
+6. Two rules on one column with the same execution order: the contract fixes the order.
+7. The conditional write that `SameBatchRefill` relies on is the writer's duty, with a test.
+
 ## 0e. Conditions for PR 3 (field-mapping-r1, 2026-12-24, with its AGREE on PR #4630 at 8eeadec4b8)
 
 Both before any load runs. `FieldMappingFromFilingParentJudgment.Apply` drops two things `PlanFill` returns:
