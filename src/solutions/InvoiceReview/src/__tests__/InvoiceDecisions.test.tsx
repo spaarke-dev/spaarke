@@ -403,6 +403,30 @@ describe('Approve', () => {
     expect(within(d).getByTestId('add-adjustment')).toHaveTextContent('Add adjustment');
   });
 
+  it('#4351: a Repeat whose rights check got no answer keeps the lock and the id; a definite 403 releases the form', async () => {
+    const decision = mockDecisionApi();
+    renderDecisions(clean(), decision);
+    const d = await openWizard();
+    await fillAdjustment(d);
+    decision.addAdjustment.mockResolvedValueOnce(failed(problem(503, null)));
+    fireEvent.click(within(d).getByTestId('add-adjustment'));
+    await waitFor(() => expect(within(d).getByTestId('add-adjustment')).toHaveTextContent('Repeat'));
+
+    decision.addAdjustment.mockResolvedValueOnce(failed(problem(403, null, { reasonCode: 'sdap.access.error.system_failure' })));
+    await waitFor(() => expect(within(d).getByTestId('add-adjustment')).toBeEnabled());
+    fireEvent.click(within(d).getByTestId('add-adjustment'));
+    await waitFor(() => expect(within(d).getByTestId('adjustment-error')).toHaveTextContent('system_failure'));
+    expect(within(d).getByLabelText('Adjustment value')).toBeDisabled();
+    expect(within(d).getByTestId('add-adjustment')).toHaveTextContent('Repeat');
+
+    decision.addAdjustment.mockResolvedValueOnce(failed(problem(403, null, { reasonCode: 'sdap.access.deny.insufficient_rights' })));
+    await waitFor(() => expect(within(d).getByTestId('add-adjustment')).toBeEnabled());
+    fireEvent.click(within(d).getByTestId('add-adjustment'));
+    await waitFor(() => expect(within(d).getByLabelText('Adjustment value')).toBeEnabled());
+    const ids = decision.addAdjustment.mock.calls.map(c => c[1].adjustmentId);
+    expect(new Set(ids).size).toBe(1);
+  });
+
   it('EB-D-197: when the invoice needs its firm (the approval re-read says so), Add adjustment and Remove are disabled and the words say why', async () => {
     const decision = mockDecisionApi();
     let firmNeeded = false;
