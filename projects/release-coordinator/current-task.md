@@ -1,6 +1,6 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-25 ~05:50Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-25 ~07:55Z. State, not history: rewrite at every checkpoint.
 > Deployed work: `notes/deploy-log.md`. How-to, and uac-r2's handover: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -102,7 +102,7 @@ Procedure: `docs/procedures/dev-bff-deploy-coordination.md`. Plus: read "Failed:
 - **Rules job (#4555, rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`):** stays undeployed (`deployRulesJob = false`); the first deployment needs the owner's go.
 - **mcp-r3** (`local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`): tell it when the build with #4566 is live. Dev Redis (`spaarke-bff-redis-dev`, Balanced_B0, AllKeysLRU, about 1% used) is small for its 42 MB, 4-hour drafts: small files first. Its MCP route now takes 48 MiB requests (owner decision 2026-12-12; sign-in and rate limit run before the body is read); one such call can use about 250 to 420 MiB of BFF memory (#4242), so it tells me before a large test and I watch memory.
 
-## Open for the owner (survey of the sessions, 2026-12-25 ~05:50Z)
+## Open for the owner (survey of the sessions, 2026-12-25 ~07:50Z)
 
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6 (#4610, on master `3ee8f7f82a`); intake, ebilling and mcp-r3 were pointed to it ~16:05Z.
 
@@ -115,8 +115,12 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 7. mcp-r2: go for its browser checks (019, 029, 039) and wrap-up 090.
 8. accelerator-claude-r2: run L1 in Claude (since 2026-12-22).
 9. ai-consolidation: when a clause already meets the NDA standard's fallback position, should the server accept it (recommends yes) or keep editing?
-10. system-monitor: update `C:\code_files\spaarke` to master before Sunday 06:00, so the weekly cleanup uses the new rules.
+10. system-monitor: update `C:\code_files\spaarke` to master before Sunday 06:00, so the weekly cleanup uses the new rules. New: may it ask the session that made 86 old code review copies in Temp (about 92 GB) whether they can go? Recommend yes; nothing is deleted by asking.
 11. Here: **go for the control plane deploy (row in "Steps")**; the add-ins' Email tab (`.md` file; remove a file during upload); Regenerate ribbon metadata ("later"). Optional: the two redirect URIs on the BFF's app registration.
+12. rules-engine: ten questions on lapse and reinstatement (listed under "Open owner questions" in its `current-task.md`, worktree `spaarke-wt-rre-t405`). Its recommendation: "yes to all", plus the name of the person who confirms the legal rules per country (question 10). Holds up the lapse and reinstatement design, not the IP merge.
+13. provisioning: run the two Worker permission commands (part of item 11).
+
+Nudged 07:50Z: data-onboarding, task 030 (root `CLAUDE.md` §6 covers it). If it stops again on this, it goes on this list. IP is merging master `2700b36dac` into its branch; uac-r2, field-mapping and rules-engine wait for that run.
 
 When the owner approves an Acme server update: the Direct message setup must exist there first (#4646, uac-r2); the commit must contain #4462, #4488, #4515, #4569; tell word-add-in the commit and time.
 
