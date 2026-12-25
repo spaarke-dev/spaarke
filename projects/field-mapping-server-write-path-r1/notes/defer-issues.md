@@ -765,7 +765,7 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4673 |
 | **Failure** | The log names a rule as having copied a value although a later rule on the same column replaced it (`FieldMappingEndpoints`, `MappingSourceCallerMask.LogCopiesPastTheMask`, `FilingParentMapping.SecuredCopiesOf`). |
 | **Fix** | Log only the last rule that wrote the column, in all three places. |
-| **Status** | In Progress (2026-12-25), PR #4692. |
+| **Status** | Done (2026-12-25), PR #4692, 5825fb10d4. |
 
 ## DI-075 — A table listed twice in the record-type table can stop its mapping without a warning
 
@@ -777,7 +777,7 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4682 |
 | **Failure** | `LookupRecordTypeIdsAsync` reads `sprk_recordtype_ref` without an active filter or an order, and the last row wins; with an old inactive row the read can find no profile. Dev has no duplicate (2026-12-25). |
 | **Fix** | Active rows only, fixed order, a warning on more than one. |
-| **Status** | Open. |
+| **Status** | In Progress (2026-12-25), PR #4693. |
 
 ## DI-076 — Provisioning can add a second profile for a pair when the first was renamed
 
