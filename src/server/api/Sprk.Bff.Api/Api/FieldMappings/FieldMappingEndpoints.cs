@@ -629,7 +629,8 @@ public static class FieldMappingEndpoints
             // DI-053: a rule whose target is a typed-writer column is refused here, before anything is read or written, in
             // every mode (ordinary and family, preview and apply), and named in a warning (selection.Warnings).
             var isAssignedToColumn = PushRuleSelection.AssignedToColumnsOf(membership.Value.AccessConferringRoles);
-            var selection = PushRuleSelection.Select(profileRules, request.TargetEntity, request.IncludeAssignedTo, isAssignedToColumn);
+            var selection = PushRuleSelection.Select(
+                profileRules, request.SourceEntity, request.TargetEntity, request.IncludeAssignedTo, isAssignedToColumn);
             if (selection.Warnings.Count > 0)
             {
                 logger.LogInformation(

@@ -16,6 +16,9 @@ public sealed record FilingParentMappingInput
     /// <summary>The row as it is now (or, on a create, the row to be created). Never changed.</summary>
     public required Entity Row { get; init; }
 
+    /// <summary>The source's table: some of its columns are never copied (<see cref="AccessModelSourceColumns.NeverCopied"/>).</summary>
+    public required string SourceTable { get; init; }
+
     /// <summary>The source row as read, with at least the plan's copyable columns (<see cref="FilingParentMapping.PlanSource"/>).</summary>
     public required Entity Source { get; init; }
 
@@ -104,12 +107,14 @@ public sealed record FilingParentMappingResult(
 /// <param name="CopiedSecured">Those of <paramref name="Copyable"/> that are field-secured.</param>
 /// <param name="AccessModelColumns">The access-model columns the rules name; neither read nor copied.</param>
 /// <param name="AccessModelTargets">The targets of the rules that name one, in ordinal order.</param>
+/// <param name="AppliedRules">The rules to apply: every rule but those that read a column that is never copied from the source's table.</param>
 /// <param name="UnknownColumn">The column the metadata does not describe, or <c>null</c>.</param>
 public sealed record FilingParentSourcePlan(
     IReadOnlyList<string>? Copyable,
     IReadOnlyList<string> CopiedSecured,
     IReadOnlyList<string> AccessModelColumns,
     IReadOnlyList<string> AccessModelTargets,
+    IReadOnlyList<FieldMappingRuleEntity> AppliedRules,
     string? UnknownColumn);
 
 /// <summary>
@@ -134,28 +139,31 @@ public static class FilingParentMapping
     /// <summary>
     /// The source columns to read and copy. The source is the row's own filing parent, so a field-secured column of it is copied too,
     /// except an access-model column (<see cref="AccessModelSourceColumns"/>), field-secured or not (#4409). A column the table does not
-    /// have is left out. Metadata that does not say whether a mapped column is secured maps nothing.
+    /// have is left out. Metadata that does not say whether a mapped column is secured maps nothing. A rule that reads a column that is never
+    /// copied from <paramref name="sourceTable"/> is not applied; the other rules are planned without it.
     /// </summary>
     public static FilingParentSourcePlan PlanSource(
-        IReadOnlyList<FieldMappingRuleEntity> rules, IReadOnlyDictionary<string, ColumnMetadata> sourceColumns)
+        string sourceTable, IReadOnlyList<FieldMappingRuleEntity> rules, IReadOnlyDictionary<string, ColumnMetadata> sourceColumns)
     {
+        ArgumentNullException.ThrowIfNull(sourceTable);
         ArgumentNullException.ThrowIfNull(rules);
         ArgumentNullException.ThrowIfNull(sourceColumns);
 
-        var answer = MappingColumnRules.CopyableSourceColumns(sourceColumns, CreateTimeFieldMapping.CollectSourceColumns(rules));
+        var (applied, refused) = AccessModelSourceColumns.SplitNeverCopied(sourceTable, rules);
+        var answer = MappingColumnRules.CopyableSourceColumns(sourceColumns, CreateTimeFieldMapping.CollectSourceColumns(applied));
         if (answer.Copyable is not { } copyable)
-            return new FilingParentSourcePlan(null, [], [], [], answer.UnknownColumn);
+            return new FilingParentSourcePlan(null, [], [], [], applied, answer.UnknownColumn);
 
         var notCopied = copyable.Concat(answer.Secured).Where(AccessModelSourceColumns.Contains)
             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         var copiedSecured = answer.Secured.Where(c => !AccessModelSourceColumns.Contains(c)).ToArray();
         var copiedUnsecured = copyable.Where(c => !AccessModelSourceColumns.Contains(c)).ToArray();
         var notCopiedSet = new HashSet<string>(notCopied, StringComparer.OrdinalIgnoreCase);
-        var targets = notCopied.Length == 0
-            ? []
-            : AccessModelSourceColumns.TargetsOfRulesReadingOne(
-                rules.Where(r => CreateTimeFieldMapping.CollectSourceColumns([r]).Any(notCopiedSet.Contains)));
-        return new FilingParentSourcePlan([.. copiedUnsecured, .. copiedSecured], copiedSecured, notCopied, targets, null);
+        var targets = AccessModelSourceColumns.TargetsOf(
+            refused.Concat(applied.Where(r => CreateTimeFieldMapping.CollectSourceColumns([r]).Any(notCopiedSet.Contains))));
+        var neverCopied = CreateTimeFieldMapping.CollectSourceColumns(refused).Where(c => AccessModelSourceColumns.IsNeverCopied(sourceTable, c));
+        return new FilingParentSourcePlan(
+            [.. copiedUnsecured, .. copiedSecured], copiedSecured, [.. notCopied, .. neverCopied], targets, applied, null);
     }
 
     /// <summary>
@@ -205,7 +213,7 @@ public static class FilingParentMapping
             .Order(StringComparer.Ordinal)
             .ToArray();
 
-        var plan = PlanSource(input.Rules, input.SourceColumns);
+        var plan = PlanSource(input.SourceTable, input.Rules, input.SourceColumns);
         if (plan.Copyable is not { } copyable)
             return NothingMapped(columns, FieldMappingReason.SourceMetadataUnavailable, plan);
         if (input.CopyDecision.Verdict != MappingSourceCopyVerdict.Allowed)
@@ -230,7 +238,7 @@ public static class FilingParentMapping
         var written = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var faulted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         CreateTimeFieldMapping.ApplyFillOnly(
-            input.Rules, target, MappingColumnRules.CopyableSource(input.Source, copyable),
+            plan.AppliedRules, target, MappingColumnRules.CopyableSource(input.Source, copyable),
             new HashSet<string>(neverFilled.Keys, StringComparer.OrdinalIgnoreCase), warnings, logger,
             moneyAttributes: MappingColumnRules.MoneyColumns(input.TargetColumns), mappedColumns: written, faultedColumns: faulted);
 
@@ -295,7 +303,7 @@ public static class FilingParentMapping
         }
 
         return new FilingParentMappingResult(
-            fill, outcomes, SecuredCopiesOf(input.Rules, plan.CopiedSecured, fill), plan.AccessModelColumns, faulted)
+            fill, outcomes, SecuredCopiesOf(plan.AppliedRules, plan.CopiedSecured, fill), plan.AccessModelColumns, faulted)
         { Misfits = misfits };
     }
 

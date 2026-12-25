@@ -2012,6 +2012,10 @@ public class ExternalDocumentNarrowingGuardTests
             ["Spaarke.Dataverse.CoreAncestorTaxonomy::RootRequiredIntermediates"] = new(
                 ["sprk_ipright"],
                 "The intermediates that always name a root (a right always has its family), so a create under one without it is refused; a stamp rule, not an external-visibility map."),
+            // FieldMapping/AccessModelSourceColumns.cs
+            ["Spaarke.Dataverse.FieldMapping.AccessModelSourceColumns::NeverCopied"] = new(
+                ["sprk_ipright"],
+                "The columns no field-mapping rule copies when the named table is the source; a mapping rule, not an external-visibility map."),
             // Models.cs
             ["Spaarke.Dataverse.DocumentLinkFields::All"] = new(
                 ["sprk_ipright"],

@@ -63,7 +63,7 @@ public class MalformedMappingTargetTests
         var good = Entity("sprk_description");
         var malformed = Entity("sprk_due'date");
 
-        var selected = PushRuleSelection.Select([good, malformed], Table, includeAssignedTo: false, (_, _) => false);
+        var selected = PushRuleSelection.Select([good, malformed], "sprk_matter", Table, includeAssignedTo: false, (_, _) => false);
 
         selected.Rules.Should().Equal(good);
         selected.SkippedCount.Should().Be(1);
@@ -89,7 +89,7 @@ public class MalformedMappingTargetTests
         var loaded = Load(stored);
 
         loaded.TargetField.Should().Be("sprk_description");
-        var selected = PushRuleSelection.Select([loaded], Table, includeAssignedTo: false, (_, _) => false);
+        var selected = PushRuleSelection.Select([loaded], "sprk_matter", Table, includeAssignedTo: false, (_, _) => false);
         selected.Rules.Should().Equal(loaded);
         selected.Warnings.Should().BeEmpty();
         var dto = FieldMappingEndpoints.MapRuleEntityToDto(loaded);
@@ -115,7 +115,7 @@ public class MalformedMappingTargetTests
         var loaded = Load(" sprk_accesspermission ");
 
         loaded.TargetField.Should().Be("sprk_accesspermission");
-        var selected = PushRuleSelection.Select([loaded], "sprk_document", includeAssignedTo: false, (_, _) => false);
+        var selected = PushRuleSelection.Select([loaded], "sprk_matter", "sprk_document", includeAssignedTo: false, (_, _) => false);
         selected.Rules.Should().BeEmpty();
         selected.Warnings.Should().ContainSingle().Which.Should()
             .Be(PushRuleSelection.TypedWriterTargetWarning("sprk_accesspermission", InheritedAccessPermission.AppOnlyDocumentWriteReasonCode))

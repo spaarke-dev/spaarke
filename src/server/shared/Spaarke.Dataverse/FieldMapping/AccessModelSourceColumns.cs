@@ -1,4 +1,5 @@
 using Spaarke.Dataverse.Invariants;
+using Spaarke.Dataverse.Ip;
 
 namespace Spaarke.Dataverse.FieldMapping;
 
@@ -17,6 +18,10 @@ namespace Spaarke.Dataverse.FieldMapping;
 /// is denied too. <see cref="IdentityCollisionPrefix"/> denies every column that starts with it. Nothing else is denied: a
 /// mapped business column of the filing parent (an invoice amount, a filing lookup) is copied whatever the caller can read on
 /// it (owner 2026-11-27).</para>
+/// <para><b>Never copied, from one table</b> (<see cref="NeverCopied"/>; spaarke-ip-module-r1, owner 2026-12-25). Two columns of an IP right
+/// are copied to no record, whoever asks and whatever they can read: a rule that reads one is not applied (<see cref="SplitNeverCopied"/>)
+/// and its target is named (<see cref="NotCopiedWarning"/>). The right's other field-secured columns are copied to the records filed under it, as
+/// a matter's are. <c>IpRightSourceColumnsGuardTests</c> keeps every one of them classified.</para>
 /// <para><b>One source of truth.</b> No field-security profile in the repo names these sets, so this constant is the
 /// authority. <c>tests/Spaarke.ArchTests/AccessModelSourceColumnsGuardTests.cs</c> fails when
 /// a column the repo's solution XML marks field-secured on contact, systemuser, sprk_document, sprk_communication or any table
@@ -84,8 +89,11 @@ public static class AccessModelSourceColumns
     /// <summary>The target columns of the <paramref name="rules"/> that read an access-model column (by the engine's own source
     /// columns, so a Concat or Template placeholder counts), trimmed, distinct and in ordinal order.</summary>
     public static IReadOnlyList<string> TargetsOfRulesReadingOne(IEnumerable<FieldMappingRuleEntity> rules) =>
+        TargetsOf(rules.Where(r => AnyIn(CreateTimeFieldMapping.CollectSourceColumns([r]))));
+
+    /// <summary>The target columns of the <paramref name="rules"/>, trimmed, distinct and in ordinal order.</summary>
+    public static IReadOnlyList<string> TargetsOf(IEnumerable<FieldMappingRuleEntity> rules) =>
         rules
-            .Where(r => AnyIn(CreateTimeFieldMapping.CollectSourceColumns([r])))
             .Select(r => r.TargetField?.Trim())
             .Where(t => !string.IsNullOrEmpty(t))
             .Select(t => t!)
@@ -93,13 +101,38 @@ public static class AccessModelSourceColumns
             .Order(StringComparer.Ordinal)
             .ToList();
 
+    /// <summary>The columns no mapping rule copies when their table is the source, by table.</summary>
+    public static readonly IReadOnlyDictionary<string, IReadOnlySet<string>> NeverCopied =
+        new Dictionary<string, IReadOnlySet<string>>(StringComparer.OrdinalIgnoreCase)
+        {
+            [IpNumbering.RightTable] = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                RecordColumnSets.AccessPermissionColumn,
+                RecordColumnSets.SecureFlagColumn,
+            },
+        };
+
+    /// <summary>Whether no mapping rule copies <paramref name="column"/> from <paramref name="sourceTable"/> (<see cref="NeverCopied"/>).</summary>
+    public static bool IsNeverCopied(string? sourceTable, string? column) =>
+        sourceTable is not null && column is not null
+        && NeverCopied.TryGetValue(sourceTable.Trim(), out var columns) && columns.Contains(column.Trim());
+
+    /// <summary>The <paramref name="rules"/> to apply when <paramref name="sourceTable"/> is the source, and the rules that read a column that is
+    /// never copied from it, as their source or in a placeholder: those are not applied, and their columns are not read for mapping.</summary>
+    public static (IReadOnlyList<FieldMappingRuleEntity> Applied, IReadOnlyList<FieldMappingRuleEntity> NotApplied) SplitNeverCopied(
+        string? sourceTable, IReadOnlyList<FieldMappingRuleEntity> rules)
+    {
+        var split = rules.ToLookup(r => CreateTimeFieldMapping.CollectSourceColumns([r]).Any(c => IsNeverCopied(sourceTable, c)));
+        return ([.. split[false]], [.. split[true]]);
+    }
+
     /// <summary>The warning text for a rule whose source is an access-model column, naming the column it targets; the same
     /// words whatever the source holds (it names no value and says nothing about whether one exists).</summary>
     public static string ReadAsTheCallerWarning(string targetColumn) =>
         $"Field-mapping rule targeting \"{targetColumn}\" reads an access-model column, so it copies only what you can read.";
 
-    /// <summary>The Repair warning for a rule whose source is an access-model column, field-secured or not (#4409), naming its
-    /// target.</summary>
-    public static string NotCopiedByRepairWarning(string targetColumn) =>
+    /// <summary>The warning for a rule that is not applied because its source is an access-model column, field-secured or not (#4409), naming
+    /// its target.</summary>
+    public static string NotCopiedWarning(string targetColumn) =>
         $"Field-mapping rule targeting \"{targetColumn}\" was not applied: it reads an access-model column.";
 }

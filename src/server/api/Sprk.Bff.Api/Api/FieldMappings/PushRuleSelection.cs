@@ -33,7 +33,8 @@ namespace Sprk.Bff.Api.Api.FieldMappings;
 /// rule is configuration, not the caller's own edit. Each such rule is counted with the skipped rules and named, by its target
 /// column, in a warning with fixed text (<see cref="TypedWriterTargetWarning"/>); the rest of the push proceeds.</para>
 /// <para><b>A right's value record</b> (spaarke-ip-module-r1; <see cref="IpFamilyValues"/>): a rule that reads it is never pushed, whatever
-/// its type and sync mode. It is counted with the skipped rules and named, by its target column, in a warning.</para>
+/// its type and sync mode. It is counted with the skipped rules and named, by its target column, in a warning. So is a rule that reads a
+/// column that is never copied from the source table (<see cref="AccessModelSourceColumns.NeverCopied"/>).</para>
 /// <para><b>One-time Copy rules</b> (#2181): a plain-data Copy rule (not an Assigned-To column, not a display copy, not a
 /// typed-writer target, not a filing column (<see cref="IsFilingColumn"/>)) whose Sync Mode is not Manual Refresh is skipped and counted, and also named, by its target column, in a
 /// warning with fixed text (<see cref="OneTimeRuleWarning"/>) and in <see cref="Selected.OneTimeRuleColumns"/>, so an
@@ -46,7 +47,8 @@ internal static class PushRuleSelection
     {
         /// <summary>One warning per rule named as not applied, in rule order: a rule whose target is a typed-writer column
         /// (DI-053, <see cref="TypedWriterTargetWarning"/>), one that reads a right's value record
-        /// (<see cref="IpFamilyValues.RuleSkippedWarning"/>), and a plain-data Copy rule whose Sync Mode is not Manual Refresh
+        /// (<see cref="IpFamilyValues.RuleSkippedWarning"/>), one that reads a column that is never copied from the source table
+        /// (<see cref="AccessModelSourceColumns.NotCopiedWarning"/>), and a plain-data Copy rule whose Sync Mode is not Manual Refresh
         /// (<see cref="OneTimeRuleWarning"/>). Each is counted in <see cref="SkippedCount"/>.</summary>
         public IReadOnlyList<string> Warnings { get; init; } = [];
 
@@ -59,11 +61,13 @@ internal static class PushRuleSelection
     /// Selects the rules a push applies.
     /// </summary>
     /// <param name="rules">The profile's active rules.</param>
+    /// <param name="sourceEntity">The table the push reads from.</param>
     /// <param name="targetEntity">The table the push writes to.</param>
     /// <param name="includeAssignedTo">True when the request asked for the Assigned-To rules too.</param>
     /// <param name="isAssignedToColumn">Whether (table, column) is an Assigned-To column: <see cref="AssignedToColumnsOf"/>.</param>
     internal static Selected Select(
         IEnumerable<FieldMappingRuleEntity> rules,
+        string sourceEntity,
         string targetEntity,
         bool includeAssignedTo,
         Func<string, string, bool> isAssignedToColumn)
@@ -88,6 +92,13 @@ internal static class PushRuleSelection
             {
                 skipped++;
                 warnings.Add(IpFamilyValues.RuleSkippedWarning(rule.TargetField));
+                continue;
+            }
+
+            if (AccessModelSourceColumns.SplitNeverCopied(sourceEntity, [rule]).NotApplied.Count > 0)
+            {
+                skipped++;
+                warnings.AddRange(AccessModelSourceColumns.TargetsOf([rule]).Select(AccessModelSourceColumns.NotCopiedWarning));
                 continue;
             }
 

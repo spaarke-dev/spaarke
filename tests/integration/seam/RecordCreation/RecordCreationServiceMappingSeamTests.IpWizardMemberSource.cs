@@ -2,6 +2,7 @@ using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.FieldMapping;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Dataverse;
@@ -140,6 +141,48 @@ public sealed partial class RecordCreationServiceMappingSeamTests
         warning.Code.Should().Be(RecordCreationWarning.MappedValueDroppedCode);
         warning.Column.Should().Be("sprk_goodsnotes");
         warning.Detail.Should().Contain(RecordCreationService.SourceColumnFieldSecured).And.NotContain("Secured value");
+    }
+
+    public static TheoryData<string, FieldMappingRuleEntity> RulesThatReadAColumnNeverCopiedFromARight() => new()
+    {
+        { "copies the level", Rule("sprk_accesspermission", "sprk_markform", CreateTimeFieldMapping.FieldTypeOptionSet) },
+        { "copies the flag, in another form", Rule(" SPRK_IsSecure ", "sprk_isdivisional", CreateTimeFieldMapping.FieldTypeBoolean) },
+        { "concat", Expression("{sprk_title} {sprk_issecure}", "sprk_goodsnotes", CreateTimeFieldMapping.MappingTypeConcat) },
+        { "template", Expression("{sprk_title}, {sprk_accesspermission}", "sprk_goodsnotes", CreateTimeFieldMapping.MappingTypeTemplate) },
+    };
+
+    /// <summary>The column is not field-secured in the environment, and the caller can read it. The rule beside it applies.</summary>
+    [Theory]
+    [MemberData(nameof(RulesThatReadAColumnNeverCopiedFromARight))]
+    public async Task WizardMember_AColumnNeverCopiedFromARight_IsNotCopied_AndTheRulesTargetIsNamed(string what, FieldMappingRuleEntity rule)
+    {
+        var (outcome, right) = await CreateAMember(
+            new()
+            {
+                ["sprk_title"] = "The basis right's",
+                ["sprk_accesspermission"] = new OptionSetValue(InheritedAccessPermission.Standard),
+            },
+            rules: [rule, Rule("sprk_title", "sprk_title", Text)]);
+
+        right.Values.Should().ContainSingle(what).Which.Should().Be(new KeyValuePair<string, object>("sprk_title", "The basis right's"));
+        outcome.MappingWarnings.Should().ContainSingle(what).Which.Should().Be(new RecordCreationWarning(
+            RecordCreationWarning.MappingRuleSkippedCode, rule.TargetField, AccessModelSourceColumns.NotCopiedWarning(rule.TargetField)));
+    }
+
+    /// <summary>The same columns of a family are copied to its right as the caller reads them.</summary>
+    [Fact]
+    public async Task ARightUnderAFamily_TakesTheFamilysColumns_OfTheNamesNeverCopiedFromARight()
+    {
+        var (outcome, right) = await CreateRightUnderItsFamily(
+            new() { ["sprk_accesspermission"] = new OptionSetValue(InheritedAccessPermission.Standard) },
+            [
+                Rule("sprk_accesspermission", "sprk_markform", CreateTimeFieldMapping.FieldTypeOptionSet),
+                Rule("sprk_issecure", "sprk_isdivisional", CreateTimeFieldMapping.FieldTypeBoolean),
+            ]);
+
+        right.Values.Should().Contain("sprk_isdivisional", false).And.ContainKey("sprk_markform");
+        outcome.MappingWarnings.Select(w => w.Detail).Should().BeEquivalentTo(
+            AccessModelSourceColumns.ReadAsTheCallerWarning("sprk_markform"), AccessModelSourceColumns.ReadAsTheCallerWarning("sprk_isdivisional"));
     }
 
     [Fact]
