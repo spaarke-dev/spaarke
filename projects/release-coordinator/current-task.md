@@ -78,7 +78,7 @@ Keep one row per surface; add the order it needs (usually BFF first; when a serv
 
 **First build with the IP module (not on master; merges only on the owner's go):** the column `sprk_ipright.sprk_familyvalues` must exist in the environment BEFORE the build runs there, dev included; otherwise field-mapping pushes into IP rights are refused and Repair fails. Gate: `scripts/Set-IpFieldOwnershipSchema.ps1 -Verify` passes (script on `work/spaarke-ip-module-r1`, `3ad2d8f440`). On dev the column exists since 2026-12-25 03:27Z (read by me; `-Verify` still to be run at the gate). At every gate, check whether the diff brings in `sprk_familyvalues`.
 
-**Control plane on dev (provisioning-r1; waits for its request):** API and Worker, `scripts/provisioning/Deploy-ControlPlane.ps1 -Target Both -Swap`, from master `8e32dd6d35` or later WITHOUT #4559. I run it. Before: the owner has given the Worker its Graph permission (read it back), no provisioning run in progress, no BFF deploy or watch running. The Worker has no slot: note the live build and a way back first. Worker last deployed 2026-12-07.
+**Control plane (provisioning-r1): NEEDS THE OWNER'S GO HERE (asked 2026-12-25 ~04:00Z), because it also reaches ACME.** Also first: the owner gives the Worker's identity the Graph permission `CrossTenantInformation.ReadBasic.All` (not there yet; read it back; ids are in provisioning-r1's message of ~04:00Z). I run it: `scripts/provisioning/Deploy-ControlPlane.ps1 -Environment dev -Target Both -Swap` from a clean checkout of `8e32dd6d35` (without #4559). Right before: `sprk_currentrunid` empty on every environment row, queue `sprk-provisioning-jobs` 0 active and 0 scheduled (leave its 10 dead letters), no BFF deploy or watch running. Way back: API swaps back; Worker redeploys `b531468657`, safe ONLY while the new version has started no run; after a run, fix forward. provisioning-r1 starts no run until I call it good, and checks afterwards.
 
 ## Steps for each BFF build
 
@@ -114,7 +114,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 8. accelerator-claude-r2: run L1 in Claude (since 2026-12-22).
 9. ai-consolidation: when a clause already meets the NDA standard's fallback position, should the server accept it (recommends yes) or keep editing?
 10. system-monitor: update `C:\code_files\spaarke` to master before Sunday 06:00, so the weekly cleanup uses the new rules.
-11. Here: the add-ins' Email tab (`.md` file; remove a file during upload); Regenerate ribbon metadata ("later"). Optional: the two redirect URIs on the BFF's app registration.
+11. Here: **go for the control plane deploy (row in "Steps")**; the add-ins' Email tab (`.md` file; remove a file during upload); Regenerate ribbon metadata ("later"). Optional: the two redirect URIs on the BFF's app registration.
 
 When the owner approves an Acme server update: the Direct message setup must exist there first (#4646, uac-r2); the commit must contain #4462, #4488, #4515, #4569; tell word-add-in the commit and time.
 
