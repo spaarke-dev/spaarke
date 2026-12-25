@@ -18,7 +18,7 @@
 
 ## Then
 1. Deploy request to the release coordinator: BFF; Console (SpaarkeAi); `sprk_communicationconversationpage`; five PCF zips (the owner imports). Check on dev.
-2. #4504 part 2 and #4641: see Next action. #4652 (D25, the email half of the host-stop defect) is filed; do it after part 2 merges.
+2. #4504 part 2 (#4653), #4641 (#4649) and #4654 (#4655) merged; #4652 is PR #4656. Owner question open: who is notified of a reply (#4644), everyone in the conversation (recommended) or only the people picked.
 3. uac-r2 #4646 reviewed (no objection) and merged: 8d62006b57.
 4. #4641 merged; the new-conversation screen offers only readable records, no follow-up.
 5. #4644 (D24): confirmed in the code and filed.
