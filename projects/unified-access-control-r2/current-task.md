@@ -2,7 +2,7 @@
 
 > **Format:** CURRENT state only; rewrite at each checkpoint, keep ≤ 10 KB. Standing rules: project `CLAUDE.md`. Every ruling: `notes/decisions.md`.
 
-> **Last Updated**: 2026-12-24 (uac-r2). **LIVE 100 437893234b** (started 2026-12-24T05:28:30Z; watch passed). The Console follows. Rollback is with the coordinator.
+> **Last Updated**: 2026-12-25 (uac-r2). **LIVE on dev: build 100 = 437893234b.** Deploys and rollback are with the Release coordinator.
 >
 > **Environment:** az device-code sign-in, subscription 484bc857 (dev). Prepend `C:\nvm\v22.18.0` to PATH for every commit (husky). Never `--no-verify`. Scratchpad S = `C:/Users/ralph/AppData/Local/Temp/claude/s/848510169873/scratchpad`. PC busy: pushes can time out.
 
@@ -10,36 +10,26 @@
 
 | Field | Value |
 |---|---|
-| **Mode** | Wrap-up. uac-r2 is the access gate for peers. **DEPLOYS: only the Release coordinator (local_3e41986c-c4c9-45e5-8384-395a824ad1c3) since 2026-12-23; send requesters there.** Any other live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go (design decisions may be relayed). At most 2 agents; Opus; two passes for auth. Each session merges its own PRs (owner 2026-12-23); |
-| **Owner, 2026-12-23, this session** | Goes used: build 97, #4511, event column; "1. Yes add the permissions 2. Yes those pr merges should be pushed" (rate card role DONE, changed 3, -Verify PASS; #4500 and #4518 MERGED by the autonomy session). Standing: the Delete right in the roles decides; project sessions merge without asking when checks are green and my AGREE stands.  |
-| **NEXT ACTION** | (1) No owner question open. `sprk_familyvalues` is on DEV (owner go, -Verify PASS 2026-12-24), IP told. (1b) messaging #4649 MERGED 12eaf4b32a; #4655 (replies): AGREE e5e7a9ecaf, they merge; #4653 MERGED f7beae0f68, #4648 MERGED 8e32dd6d35. **Onboarding PR 3 AGREE final 19ac6a2d5e. Rules 405d s1+2 AGREE e25f06ff7e, merge c6e58f87a2; AWAITED: small diff c6e58f87a2..head, I read it before landing; see decisions.md.** IP 405d part LANDED 4ad32d7b33; Part 1 + E plan AGREED with 4 changes, head after S4 comes (pass 1). Rows 68+53 LANDED 68d8fc8786. 405ag shape agreed. Coming: one changed design 405d 3-9 + 405ah; IP's merge of master (rehearsal d56c1dc3a5 read, 3 points open; then the difference only). Open list: N/uac-r2-open-2026-12-25.md. (2) PR #4646 MERGED 8d62006b57; all told; dev build queued by the coordinator, then messaging r4 sends one test Message and I check the row; C:/wtum half removed, left for the owner (safe script says so). Later: the 14 unfiled Messages on DEV, after the build is live (owner go). (3) 405h slice 5 server LANDED 3f357200ca, final; 405d slices 1 and 2 come next (first of two passes). (4) Expected: next build SHA (coordinator); provisioning Direct setup + #4645, one head (two passes, theirs counts as one) and the ACME candidate SHA; messaging #4641 (one pass); IP's 405d change (one pass, with the count test). |
-| **Closed** | Repository stays PUBLIC; Cancelled stays inactive; permitted users may delete; deleting an Action deletes its Tasks after a warning ("Delete both"). |
+| **Mode** | Wrap-up. uac-r2 is the access gate for peers: read, answer AGREE or findings at a full SHA, record in `decisions.md`. **DEPLOYS: only the Release coordinator (local_3e41986c-c4c9-45e5-8384-395a824ad1c3).** Any other live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go (design decisions may be relayed). At most 2 agents; Opus; two passes for auth. Each session merges its own PRs with my AGREE and clean checks. |
+| **Owner questions** | None open here. The rules session asks the owner its own (lapse, reinstatement Task, Tasks with notes or documents on them). |
+| **NEXT ACTION** | Wait for messages; the first two below are the next to arrive. No agent runs. Nothing of mine is uncommitted. |
 
-## Agents running (0 of 2)
-- None. mcp-r3 #4566 (local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f): CHANGES sent at 2ae95ce0c3; the new head comes, I check only its diff.
+## Awaited, in this order
+1. **Rules 405d slices 1+2** (local_4d54f7e0): AGREE on fixes e25f06ff7e and merge c6e58f87a2. A small production diff follows (unreadable reinstatement = retry; `LookAtRunAsync` returns the row state): I read c6e58f87a2..final head BEFORE it lands, then landed SHA, complete run, Ubuntu run. First of two passes; the second is on the whole of 405d.
+2. **IP's merge of master** (local_81160a7a), after 1 has landed. Rehearsal d56c1dc3a5 read, no loss found; their independent Opus review of it runs. Points in work: reply to a Message filed only under an IP record = 403; filing taken off tested through `RefileAsync`; two guards scan the shared library; reason for the deleted `UnwrittenPlanContentGuardTests` (rules confirm); expectations file spaarkemaster-1.6.0.0. I read only what differs from the rehearsal, plus a complete run by project. No push before my AGREE.
+3. IP #4661 (local mark in `RecordUpdateService`): diff to read, before the IP branch goes to master. IP DEF-40 PR (column security) after it; no SpaarkeMaster release in between.
+4. IP Part 1 + E (hand close of a renewal period): head after S4 (pass 1), then S1-S8 (pass 2).
+5. Rules: one changed design for 405d slices 3-9 + 405ah (draft 3, after the owner's answers; key list of a recreated period row); 405ag build (shape agreed, one pass). Slice 3 and the daily check list open held items at or below the limit.
+6. Messaging: #4655 AGREE e5e7a9ecaf, they merge. After the next dev build that contains #4646 (8d62006b57): one marked test Message to Test User 1; I check owner and shares read-only.
+7. Release coordinator: SHA of the next dev build (AGREE or OBJECT). Provisioning: #4559 final head; ACME run order and BFF SHA.
+8. Mcp-r3 #4566: diff of the new head after 2ae95ce0c3, if not merged yet (check first).
 
-## Review queue, in order
-- Rules #4535 (414a) MERGED b98af7b13f; 414b = #4555: AGREED c1db2b1570, they merge on clean CI (local_40bb426b).
-- Messaging #4501 = PR #4549 MERGED 095fe54491; build 98 list.
-- IP renewal landing LANDED 34f916883f. Last changed by: the DEV column step needs the owner's go and the full dry run first (local_81160a7a).
-- Rules #4525 (reminder routes): AGREED 528f621c4e; they merge when CI is clean (local_52bf83b9), then on the build 98 list.
-- Rules #4523 (408b B1) LANDED on the IP branch; its deploy condition is met. A build with this branch still needs IP's live steps and a master merge I read.
-- Ebilling #4506: AGREED 2ebfab18fc; they merge when CI is clean (local_30cf05b5), then on the build 98 list; Procedures page after build 98 on the owner's go.
-- Intake #4534: MERGED 28fa3ef6a6. Both pages are live on dev; the BFF part comes with build 98.
-- Rules 405n part 1 LANDED 56b00c6822. 405h s2-4 LANDED 35ed3f5edb. Next: 405n part 2 (two).
+**Done lately:** onboarding PR 3 AGREE final 19ac6a2d5e; rows 68+53 LANDED 68d8fc8786; IP's 405d part LANDED 4ad32d7b33; 405h slice 5 server LANDED 3f357200ca; #4646, #4648, #4649, #4653 MERGED.
 
-## Merge heads AGREED, to land on the IP branch in this order
-LANDED: 405c, 408b B1, and 405k, 405i/405t, 405f (09f5948f53). Renewal landing 34f916883f landed; 405n part 1 56b00c6822. Carry-over: the landed head may differ only under `projects/spaarke-ip-module-r1/`, except `notes/ip-fact-contract-v1.md`.
+**Rules for reading:** a clean master merge keeps an AGREE, a conflict comes back. IP branch carry-over: the landed head may differ only under `projects/spaarke-ip-module-r1/`, except `notes/ip-fact-contract-v1.md`. CI: read the unit-test verdict in Router; "no verdict" is not a pass. PRs on the IP branch have no full CI: complete local runs.
 
-**Build 98 = master only, after #4397 is merged** (AGREED d94284fa5d; waits for clean CI and the owner go in their session). **On master for build 98:** #4511, #4513, #4510, #4499, #4480, #4463, #4450, #4515 (27419ebfea), #4507 (3ed811071d), #4517 (4d712c2711, docs), #4540 (7b0c8f9add), #4535 (b98af7b13f); #4521 has no server code. Provisioning #4519 MERGED 4f5ee86141.
-
-**CI rule:** since #4518 (e36ae2fda5) read the unit-test verdict in Router; "no verdict" is not a pass. For older CI runs read each "Full Unit Tests" job LOG for "Failed!". PRs on the IP branch have no CI.
-
-## Waiting for a peer (I check only the fix diff)
-- IP history slice 2: content AGREE at 2e8cea7b76; final head after 405c and 023114ad53 are merged in, then compare the merge, full suites, ArchTests, size.
-
-## AGREED, waiting for their merge (owner's go in their session)
-rules script id lines 309a554240; one merge of master on the IP branch as its own commit (11 conflicts, I read each); IP closing role LANDED on the IP branch 56d708c310 (live after DEF-40); IP row state 023114ad53; IP scope, zone and lease bce6068888 (follow-up read); IP 064c-1 4a779bcf70; IP renewal key removal 79eb74373c; IP 064h deac7d978c; rules switch e13650f4dc.
+## AGREED earlier, waiting in their sessions
+Rules script id lines 309a554240; IP closing role 56d708c310 (live after DEF-40); IP 064c-1 4a779bcf70; renewal key removal 79eb74373c; IP 064h deac7d978c; rules switch e13650f4dc.
 
 ## Designs agreed, builds coming
 - **Rules:** 405s (two on s1 and s2, one on s3); 405k later slices; 405m, 405o, 405q, 405r; 405u (short shape, two); 405v (shape of the second half first); 405w (one, six conditions); deleted-Task findings task before the switch; 414 to 416 re-plan as a separate job (short shape first; storage of result rows goes to the owner through me).
@@ -50,6 +40,7 @@ rules script id lines 309a554240; one merge of master on the IP branch as its ow
 
 ## Live steps that need the owner's go here, when ready
 IP last-changed-by column and audit setting (dry run first); `sprk_stageid` security (after a build with 7be44e7caf); IP AppendTo grant; renewal key removal plus field security; IP batch links and audit steps; 405k table role settings; 405h start of sealing; 405s reason column; reminder table `-Apply`; source Action delete behaviour; onboarding batch columns, creator probe, `sprk_communication` Create, pacing trial; read-only renewal live checks; `Rules:IpRenewals:Enabled` (all SWITCH-ON rows first); any Delete-right change.
+Also: the 14 unfiled Messages on DEV (after the fix is live); IP field security per target after the IP branch is live; form registration of 405h slice 5a after master.
 
 ## Deploys
 Handed over to the release coordinator (`docs/procedures/release-coordination.md`). Gate query: `notes/gate-bff-dev.ps1 -Start <ISO>`. Baseline at 97: p95 124 ms; filing change 19-22 s, 238 calls; email save 16.5 s, 64 calls; 245 settings.
@@ -63,4 +54,4 @@ Handed over to the release coordinator (`docs/procedures/release-coordination.md
 ACME B consent; #4183; #4187; Console deploy for #4271; Miss sweep off until rules 700/702; `ContractAgents__EngineOperations__Enabled` needs the owner's go; the temporary DEV test role stays until the rate check on the new Procedures page (after build 98 and the page); removal on the owner's go.
 
 ## Worktrees and leave alone
-`C:/wtdep97` (live), `C:/wtdep96` (rollback), `C:/wtdep95`, `C:/wtdep94`. `C:/wt405h`, `C:/wtflk`: removable with the safe script. Older wtdep50-77 hold commits only on this PC: ask before removing. Leave: untracked 0-byte DirectMessageParticipantSharesTests.cs; stash e7cf90513a; `C:\wtD\scripts\logs\`; C:/wtrib RibbonDiff.xml; uncommitted `.claude/agent-memory/researcher/*`; peers' worktrees.
+`C:/wtum` half removed, left for the owner. `C:/wtdep97`, `C:/wtdep96`, `C:/wtdep95`, `C:/wtdep94`. `C:/wt405h`, `C:/wtflk`: removable with the safe script. Older wtdep50-77 hold commits only on this PC: ask before removing. Leave: untracked 0-byte DirectMessageParticipantSharesTests.cs; stash e7cf90513a; `C:\wtD\scripts\logs\`; C:/wtrib RibbonDiff.xml; uncommitted `.claude/agent-memory/researcher/*`; peers' worktrees.
