@@ -51,7 +51,7 @@ The engine — and every rung — operates over a channel-neutral **`NormalizedM
 3. **RAG indexing** — index message + attachment text into the knowledge index (§12).
 4. **Email triage** — the AI triage Action: writes `sprk_triagepriority` / `sprk_triagecategory` / `sprk_triagesummary` / `sprk_reviewoutcome` / `sprk_riconfidence`, **reusing the rung-5 classification signal** (reconstructed from provenance — no second LLM pass; for an email saved from Outlook, see §4 rung 5). Routed via the `email-triage` catalog row (`sprk_playbookconsumer` → `sprk_analysisaction`).
 5. **Email propose (Job B)** — proposes field updates as PENDING `sprk_emailreviewlog` "Proposed" rows (never auto-written), grounded in the hoisted triage result; routed via `email-propose`.
-6. **Email create-task (Job C)** — extracts implied follow-up tasks; routed via `email-create-task`.
+6. **Email create-task (Job C)** — extracts implied follow-up tasks; routed via `email-create-task`. A task with no due date found in a **received** message is created at once; one with a due date, or found in a **sent** message (a reply quotes the request it answers; this includes an email saved from Outlook by the person who sent it), stays a PENDING proposal until a person confirms it (#4448).
 7. **Email attachment-action** — extracts an action stated only in an attachment and feeds the same Job C create leg (no forked create).
 8. **Email regarding-intent** — annotates the persisted triage summary with the regarding-vs-related cross-reference + the gated "create new record" proposal (proposal-only, human-confirmed).
 9. **Assessment event** — emit the `communication_assessed` structured signal (§14).

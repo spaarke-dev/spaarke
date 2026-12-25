@@ -62,6 +62,14 @@ name: CI Standalone Checks
 # summary table; on master, as a quality alert). continue-on-error would also make
 # `needs.<job>.result` read `success`, which would hide the failure from the alerts job.
 #
+# RUN ONLY WHEN A DEPENDENCY CHANGED (2026-12-25, owner-approved CI cut). On a pull request,
+# agent-guard-tests, accelerator-tests, ontology-script-tests and owner-teams-script-tests run their tests
+# only when the pull request changes a path listed in the job's `changes` step (the git diff of the merge
+# commit against its base, as the CI runner scripts step does). The job itself still runs and reports
+# success; its step summary says the tests were not run. On push to master and on every other event, and
+# when the diff cannot be worked out, the tests run. A new dependency goes into that list: enforced by
+# tests/Spaarke.ArchTests/WorkflowPathGateGuardTests.cs.
+#
 # FAILURES ARE NEVER SILENT (owner requirement 2026-10-14):
 #   - Pull requests: each job's result is in the `Summary` job's step summary.
 #   - Push to master: the `alerts` job raises one quality alert per check (an issue assigned to
@@ -640,7 +648,34 @@ jobs:
             src/server/api/Sprk.Bff.Api/Infrastructure/Dataverse
             src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/SecureRecordSetup
 
+      - name: Did a file these tests read change?
+        id: changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          paths=(
+            .github/workflows/ci-standalone-checks.yml                                          # this job
+            .gitattributes                                                                      # line endings and LFS of the checked-out files
+            scripts                                                                             # the scripts under test and the modules they load
+            config                                                                              # policy, grid and role definitions they read
+            tests/scripts                                                                       # the suites, harnesses and fixtures
+            tests/Spaarke.ArchTests/SignalWriterRoleGuardTests.cs                               # the allow-list Test-SignalWriterRoles reads
+            src/server/api/Sprk.Bff.Api/Infrastructure/Dataverse                                # owner-team classes, Apply-DoLanePolicies.Tests
+            src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/SecureRecordSetup  # privilege list, Set-BffDecisionRecordReaderRole.Tests
+          )
+          changed=true
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            if git fetch -q --depth=2 origin "$GITHUB_SHA" \
+              && git rev-parse -q --verify 'HEAD^2' > /dev/null \
+              && git diff --quiet --no-renames 'HEAD^1' HEAD -- "${paths[@]}"; then
+              changed=false
+              echo "Tests not run: this pull request changes no file they read." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+
       - name: Pester
+        if: steps.changes.outputs.changed != 'false'
         shell: pwsh
         run: |
           Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPublisherCheck
@@ -699,7 +734,38 @@ jobs:
             docs/data-model
             projects/spaarke-mda-darkmode-theme-r3/notes/ribbon-review
 
+      - name: Did a file these tests read change?
+        id: changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          paths=(
+            .github/workflows/ci-standalone-checks.yml                  # this job
+            .gitattributes                                              # line endings and LFS of the checked-out files
+            scripts                                                     # the scripts under test, their modules, the publish lint
+            config                                                      # owner and collaborator role definitions
+            tests/scripts                                               # the suites and the publish-lint allow-list
+            infrastructure/dataverse/ribbon                             # ribbon scripts, surface configs, fixtures
+            src/dataverse/solutions/SpaarkeMaster/Entities              # ribbons checked by the ribbon suites
+            src/dataverse/solutions/SpaarkeMaster/WebResources          # web resources the ThemeSwitch suite reads
+            src/dataverse/solutions/SpaarkeMaster/Other                 # Solution.xml
+            src/client/webresources/js                                  # ribbon web resource scripts
+            src/server/api/Sprk.Bff.Api/Services/RecordCreation         # RecordTableRules.cs
+            projects/spaarke-mda-darkmode-theme-r3/notes/ribbon-review  # the approved command-bar review
+          )
+          changed=true
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            if git fetch -q --depth=2 origin "$GITHUB_SHA" \
+              && git rev-parse -q --verify 'HEAD^2' > /dev/null \
+              && git diff --quiet --no-renames 'HEAD^1' HEAD -- "${paths[@]}"; then
+              changed=false
+              echo "Tests not run: this pull request changes no file they read." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+
       - name: Pester
+        if: steps.changes.outputs.changed != 'false'
         shell: pwsh
         run: |
           Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPublisherCheck
@@ -768,24 +834,60 @@ jobs:
             .github/workflows
             tests/scripts
 
+      - name: Did a file these tests read change?
+        id: changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          paths=(
+            .github/workflows                                                # deploy and router workflows the suites read; this job
+            .gitattributes                                                   # line endings and LFS of the checked-out files
+            scripts/quality                                                  # the hooks and their unittests
+            scripts/worktree                                                 # worktree removal and clean-up scripts
+            scripts/ai-cost                                                  # spend-report.py, loaded by test_require_agent_model
+            scripts/deploy                                                   # Open-ProdDeployWindow.ps1
+            tests/scripts/Remove-WorktreeSafe.Tests.ps1                      # Pester suite
+            tests/scripts/Clean-AgentWorktrees.Tests.ps1                     # Pester suite
+            tests/scripts/Clean-DevMachine.Tests.ps1                         # Pester suite
+            tests/scripts/Assert-SpaDeployRef.Tests.ps1                      # Pester suite
+            tests/scripts/Open-ProdDeployWindow.Tests.ps1                    # Pester suite
+            .gitleaks.toml                                                   # test_secret_scan
+            .husky                                                           # test_secret_scan names the hooks
+            tests/Spaarke.ArchTests/ProjectFolderArchivePrefix.baseline.txt  # test_secret_scan names it
+          )
+          changed=true
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            if git fetch -q --depth=2 origin "$GITHUB_SHA" \
+              && git rev-parse -q --verify 'HEAD^2' > /dev/null \
+              && git diff --quiet --no-renames 'HEAD^1' HEAD -- "${paths[@]}"; then
+              changed=false
+              echo "Tests not run: this pull request changes no file they read." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+
       - name: Set up Python
+        if: steps.changes.outputs.changed != 'false'
         uses: actions/setup-python@v6
         with:
           python-version: '3.13'
 
       - name: Git identity for the temp repos the tests create
+        if: steps.changes.outputs.changed != 'false'
         shell: pwsh
         run: |
           git config --global user.name "ci"
           git config --global user.email "ci@users.noreply.github.com"
 
       - name: Hook tests (unittest)
+        if: steps.changes.outputs.changed != 'false'
         shell: pwsh
         run: python -m unittest discover -s scripts/quality/tests -v
 
       # Remove-WorktreeSafe / Clean-AgentWorktrees (G-20, G-25), Clean-DevMachine, the external SPA deploy-ref guard (G-28)
       # and the production deploy window (az mocked).
       - name: Script guards (Pester)
+        if: steps.changes.outputs.changed != 'false'
         shell: pwsh
         run: |
           # Pinned like the other Pester jobs, so a new Pester major cannot silently change this job. (-MinimumVersion
@@ -819,7 +921,31 @@ jobs:
             scripts/quality
             tests/fixtures/check-quote-parity
 
+      - name: Did a file these tests read change?
+        id: changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          paths=(
+            .github/workflows/ci-standalone-checks.yml  # this job
+            .gitattributes                              # line endings and LFS of the checked-out files
+            src/accelerators                            # the suites, engines, build scripts and corpus
+            scripts/quality                             # check-copilot-packages.py, run by the build gates
+            tests/fixtures/check-quote-parity           # quote-check cases shared with the BFF
+          )
+          changed=true
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            if git fetch -q --depth=2 origin "$GITHUB_SHA" \
+              && git rev-parse -q --verify 'HEAD^2' > /dev/null \
+              && git diff --quiet --no-renames 'HEAD^1' HEAD -- "${paths[@]}"; then
+              changed=false
+              echo "Tests not run: this pull request changes no file they read." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+
       - name: Pull the accelerator LFS files
+        if: steps.changes.outputs.changed != 'false'
         shell: bash
         run: |
           set -euo pipefail
@@ -831,20 +957,24 @@ jobs:
           fi
 
       - name: Set up Python
+        if: steps.changes.outputs.changed != 'false'
         uses: actions/setup-python@v6
         with:
           python-version: '3.13'
 
       - name: Install test dependencies
+        if: steps.changes.outputs.changed != 'false'
         # Pinned to the versions the suites are run with locally; python-docx 1.2+ is required by
         # build_contract_corpus.py (Document.add_comment).
         run: python -m pip install --quiet "lxml==6.1.3" "python-docx==1.2.0" "PyYAML==6.0.3" "jsonschema==4.26.0"
 
       - name: Build tests
+        if: steps.changes.outputs.changed != 'false'
         working-directory: src/accelerators/build/tests
         run: python -B -m unittest discover -s . -v
 
       - name: Engine tests
+        if: steps.changes.outputs.changed != 'false'
         working-directory: src/accelerators/core/engines
         run: python -B -m unittest discover -s tests -v
 

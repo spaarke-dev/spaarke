@@ -71,7 +71,7 @@ For each field you want to inherit, add one row to the `sprk_fieldmappingrule` s
 | Column | Required for | Notes |
 |---|---|---|
 | **Mapping Type** (`sprk_mapping_type`) | all | Choice: Copy, Default, Concat, or Template — see the mapping-type reference below |
-| **Execution Order** (`sprk_executionorder`) | all | Integer; rules apply in ascending order. Use gaps (10, 20, 30…) or sequential (1, 2, 3…) — the seeded attorney matrix uses 1-8 |
+| **Execution Order** (`sprk_executionorder`) | all | Integer; rules apply in ascending order. Use gaps (10, 20, 30…) or sequential (1, 2, 3…) — the seeded attorney matrix uses 1-8. Two rules on the same target field need different numbers: the higher number wins. With the same number the winner is fixed, but you cannot choose it |
 | **Is Active** | all | Must be checked, or the rule is skipped entirely |
 | **Source Field** (`sprk_sourcefield`) | Copy | Logical name on the **source** (parent) entity |
 | **Target Field** (`sprk_targetfield`) | Copy | Logical name on the **target** (child) entity |

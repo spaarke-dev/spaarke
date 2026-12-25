@@ -185,7 +185,59 @@ public class ExternalMessageSendTests
             CoreAncestorResolverFixtures.Inert(),
             _ownership,
             Mock.Of<ILogger<CommunicationService>>(),
-            _threads.Object);
+            _threads.Object,
+            arrivedProducer: _arrived);
+    }
+
+    /// <summary>#4644: set by the tests that follow the post into the shared "message arrived" announcement.</summary>
+    private CommunicationArrivedProducer? _arrived;
+
+    /// <summary>The real producer over this fixture's Dataverse double; its first act is to read the message it announces.</summary>
+    private CommunicationArrivedProducer Announcer() => new(
+        _entities.Object,
+        new CommunicationFanOutTargetingService(
+            _entities.Object, new CommunicationAccessFilter(NullLogger<CommunicationAccessFilter>.Instance),
+            new DenyAllThreadPrivateGrantProvider(), _identity.Object,
+            new Sprk.Bff.Api.Tests.AccessControl.IdentityBinding.InMemoryContactIdentityStore(),
+            NullLogger<CommunicationFanOutTargetingService>.Instance),
+        new Sprk.Bff.Api.Services.Notifications.OutboxService(
+            _entities.Object, NullLogger<Sprk.Bff.Api.Services.Notifications.OutboxService>.Instance),
+        new NoDelivery(),
+        Mock.Of<Sprk.Bff.Api.Services.Ai.PublicContracts.IActionSeam>(MockBehavior.Strict),
+        Mock.Of<IServiceScopeFactory>(MockBehavior.Strict),
+        NullLogger<CommunicationArrivedProducer>.Instance);
+
+    private sealed class NoDelivery() : Sprk.Bff.Api.Services.Notifications.SignalRDeliveryService(
+        (ISystemUserIdentityResolver?)null, NullLogger<Sprk.Bff.Api.Services.Notifications.SignalRDeliveryService>.Instance);
+
+    [Fact]
+    public async Task APost_IsAnnouncedOnce_AndAFaultInTheAnnouncementDoesNotFailIt()
+    {
+        var project = Guid.NewGuid();
+        var posted = Guid.NewGuid();
+        _entities.Setup(s => s.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>())).ReturnsAsync(posted);
+        _entities.Setup(s => s.RetrieveAsync("sprk_communication", posted, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("transient Dataverse fault"));
+        _arrived = Announcer();
+
+        Created(await Post("projects", project, Ciam(project)));
+
+        _entities.Verify(
+            s => s.RetrieveAsync("sprk_communication", posted, It.IsAny<string[]>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task APostThatWasNotFiledInAConversation_IsNotAnnounced()
+    {
+        var project = Guid.NewGuid();
+        _threads.Setup(t => t.ResolveAndAssignAsync(It.IsAny<ThreadResolutionRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("no thread"));
+        _arrived = Announcer();
+
+        await Post("projects", project, Ciam(project));
+
+        _entities.Verify(
+            s => s.RetrieveAsync("sprk_communication", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     private Task<IReadOnlyDictionary<string, object?>> ReadRecord(

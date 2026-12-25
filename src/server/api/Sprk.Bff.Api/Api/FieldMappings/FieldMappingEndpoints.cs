@@ -1831,7 +1831,7 @@ public static class FieldMappingEndpoints
                 var mappedRules = unseen?.Rules ?? [];
                 var hiddenKeys = new HashSet<string>(StringComparer.Ordinal);
 
-                foreach (var rule in unseen is null ? rules.OrderBy(r => r.Priority) : Enumerable.Empty<FieldMappingRuleDto>())
+                foreach (var rule in unseen is null ? rules.OrderBy(r => r.Priority).ThenBy(r => r.Id) : Enumerable.Empty<FieldMappingRuleDto>())
                 {
                     // Task 022c (unified-access-control-r2, 2026-11-12): an access column is never a mapping target, on any table
                     // and from any source (RecordCreationService.AccessColumnsNeverMapped, the list Repair uses). A stored rule

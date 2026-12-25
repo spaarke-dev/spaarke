@@ -81,7 +81,7 @@ The Spaarke Self-Service Registration system automates demo user provisioning. P
 
 8. **Record is updated** to status `Provisioned` with demo username, Entra object ID, provisioned date, and expiration date (default: 14 days).
 
-9. **User receives welcome email** with: username, temporary password, access URL, "use InPrivate/Incognito" tip, quick start guide link, expiration date, support contact.
+9. **User receives welcome email** with: username, temporary password, access URL, "use InPrivate/Incognito" tip, quick start guide link, expiration date, support contact. It goes to the user alone: the copy Spaarke stores has the temporary password removed, and the system mailbox gets no copy.
 
 10. **User logs in** to the Dataverse URL of the Target Environment the admin selected, changes password on first login, explores Spaarke with sample data.
 

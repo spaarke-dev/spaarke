@@ -150,8 +150,14 @@ public class RegistrationEmailService
     }
 
     /// <summary>
-    /// Sends a welcome email with demo credentials to the user.
-    /// BCC: the system sender mailbox for record keeping.
+    /// The text that replaces the temporary password in the STORED copy of the welcome email (#4448).
+    /// </summary>
+    internal const string RemovedPasswordText = "[temporary password removed]";
+
+    /// <summary>
+    /// Sends a welcome email with demo credentials to the user, as SYSTEM MAIL (#4448): the stored copy has the temporary password
+    /// removed and the send is neither enriched nor saved to Sent Items. No BCC to the system mailbox: that copy would carry the
+    /// password, and the mailbox may be one Spaarke captures. The communication row is the record of the send.
     /// </summary>
     public async Task SendWelcomeEmailAsync(
         string recipientEmail,
@@ -165,27 +171,30 @@ public class RegistrationEmailService
     {
         var templateHtml = await LoadTemplateAsync("WelcomeTemplate.html");
 
-        var body = templateHtml
-            .Replace("{{FirstName}}", Encode(firstName))
-            .Replace("{{Username}}", Encode(username))
-            .Replace("{{TemporaryPassword}}", Encode(temporaryPassword))
-            .Replace("{{AccessUrl}}", accessUrl)
-            .Replace("{{ExpirationDate}}", Encode(expirationDate.ToString("MMMM d, yyyy")))
-            .Replace("{{EnvironmentName}}", Encode(environmentName))
-            .Replace("{{QuickStartGuideUrl}}", QuickStartGuideUrl)
-            .Replace("{{SupportEmail}}", SupportEmail)
-            .Replace("{{Year}}", DateTime.UtcNow.Year.ToString());
+        // One pass (FillTemplate), so a value that looks like a placeholder is never filled in turn.
+        string Fill(string password) => FillTemplate(templateHtml, new Dictionary<string, string>
+        {
+            ["FirstName"] = Encode(firstName),
+            ["Username"] = Encode(username),
+            ["TemporaryPassword"] = Encode(password),
+            ["AccessUrl"] = accessUrl,
+            ["ExpirationDate"] = Encode(expirationDate.ToString("MMMM d, yyyy")),
+            ["EnvironmentName"] = Encode(environmentName),
+            ["QuickStartGuideUrl"] = QuickStartGuideUrl,
+            ["SupportEmail"] = SupportEmail,
+            ["Year"] = DateTime.UtcNow.Year.ToString(),
+        });
 
         var request = new SendCommunicationRequest
         {
             To = [recipientEmail],
-            Bcc = [FromMailbox], // BCC the system sender for record keeping
             Subject = "Your Spaarke Demo Access is Ready!",
-            Body = body,
+            Body = Fill(temporaryPassword),
             BodyFormat = BodyFormat.HTML,
             FromMailbox = FromMailbox,
             SendMode = SendMode.SharedMailbox,
-            CorrelationId = $"reg-welcome-{username}"
+            CorrelationId = $"reg-welcome-{username}",
+            SystemMail = new SystemMailOptions { StoredBody = Fill(RemovedPasswordText) },
         };
 
         _logger.LogInformation(
