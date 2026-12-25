@@ -74,6 +74,7 @@ public class WorkflowPathGateGuardTests
         ["agent-guard-tests:.claude/skills/_template/SKILL.md"] = Temporary,
         ["agent-guard-tests:.gitignore"] = Temporary,
         ["agent-guard-tests:README.md"] = Temporary,
+        ["agent-guard-tests:projects/INDEX.md"] = Temporary,
         ["agent-guard-tests:projects/ebilling-r1/notes/evaluation-set/guidelines/reference-data/RS-01.json"] = Temporary,
         ["agent-guard-tests:projects/spaarke-ai-platform-consolidation-r1/coordination/tenant-inventory.md"] = Temporary,
         ["agent-guard-tests:scripts/demo-data/demo-records.json"] = Temporary,
