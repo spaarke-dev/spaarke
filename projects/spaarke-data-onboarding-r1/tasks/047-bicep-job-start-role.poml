@@ -40,6 +40,7 @@
     <constraint source="uac-r2 2026-12-08">Scope: the assignment. Principal: the BFF's stamp identity only; scope: the onboarding job resource only (never the environment, the resource group or the subscription); no other principal gains the role. A comment states the reason (task 042 starts stages for a recorded person).</constraint>
     <constraint source="project">Scope: live changes. `what-if` and deploy are owner go each (`customer.bicep`); nothing is deployed by this task without it.</constraint>
     <constraint source="ADR-038">Scope: tests. Template tests over the compiled `customer.json`: must-fire controls for a wildcard action, an extra action and a broader scope; must-not-fire on the real template.</constraint>
+    <constraint source="uac-r2 2026-12-25">Scope: the task 047 role, before its first deploy. What-if first, then the owner's go for the exact commit and environment, given in uac-r2's session. If the what-if shows more than the one role and the one assignment on top of the job's own resources, STOP and tell uac-r2. Not on a customer stamp before task 042 is agreed; on DEV it may come earlier for the live proof. On DEV the principal is the identity the BFF really runs as: read it, do not assume it. After the deploy read back who can start the job, inherited rights included; that result stays out of git.</constraint>
   </constraints>
 
   <knowledge>
