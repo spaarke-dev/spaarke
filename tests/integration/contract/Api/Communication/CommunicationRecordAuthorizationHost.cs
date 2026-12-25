@@ -55,6 +55,7 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
     public FakeImpersonatedQuery Query { get; } = new();
     public Mock<ISystemUserIdentityResolver> Identity { get; } = new();
     public RecordingProbe Probe { get; } = new();
+    public ScriptedCoreRecords CoreRecords { get; } = new();
     public RecordingAccessDataSource Access { get; } = new();
     public Mock<IDataverseUserClient> UserClient { get; } = new();
     public RecordingChannelSender EmailSender { get; } = new(CommunicationType.Email);
@@ -126,6 +127,7 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
 
         Query.Reset();
         Probe.Reset();
+        CoreRecords.Reset();
         Access.Reset();
         UserClient.Reset();
         EmailSender.Reset();
@@ -373,9 +375,9 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
                 sp.GetRequiredService<UserOperations>(),
                 Downloads));
 
-            // The FR-26 core-ancestor stamp probes live metadata; the in-memory resolver derives nothing.
+            // The FR-26 core-ancestor stamp probes live metadata; the in-memory resolver derives only what CoreRecords says (nothing).
             services.RemoveAll<Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver>();
-            services.AddSingleton(Sprk.Bff.Api.Tests.TestInfrastructure.CoreAncestorResolverFixtures.Inert());
+            services.AddSingleton(CoreRecords.Resolver());
 
             services.RemoveAll<Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver>();
             services.AddSingleton<Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver>(Ownership);
@@ -522,6 +524,7 @@ public sealed class RecordingProbe : CallerRecordAccessProbe
 {
     private readonly Dictionary<(string Set, Guid Id), AccessRights> _rights = new();
     private readonly HashSet<string> _privileges = new(StringComparer.Ordinal);
+    private readonly HashSet<Guid> _unanswered = new();
 
     public RecordingProbe()
         : base(new HttpClient(), new ConfigurationBuilder().Build(), NullLogger<CallerRecordAccessProbe>.Instance)
@@ -536,6 +539,7 @@ public sealed class RecordingProbe : CallerRecordAccessProbe
     {
         _rights.Clear();
         _privileges.Clear();
+        _unanswered.Clear();
         Calls.Clear();
         ThrowOnEveryCall = null;
     }
@@ -543,6 +547,20 @@ public sealed class RecordingProbe : CallerRecordAccessProbe
     public void Grant(string set, Guid id, AccessRights rights) => _rights[(set, id)] = rights;
 
     public void Hold(string privilege) => _privileges.Add(privilege);
+
+    /// <summary>Dataverse does not answer the rights question on this record (a throttle, a time-out).</summary>
+    public void DoNotAnswer(Guid id) => _unanswered.Add(id);
+
+    public override Task<AccessRights?> GetCallerRightsForAuthorizationGateOrUnknownAsync(
+        string? callerBearerToken, string entitySet, Guid recordId, CancellationToken ct = default)
+    {
+        Calls.Add($"rights {entitySet}({recordId})");
+        return ThrowOnEveryCall is not null
+            ? Task.FromException<AccessRights?>(ThrowOnEveryCall)
+            : Task.FromResult(string.IsNullOrEmpty(callerBearerToken) || _unanswered.Contains(recordId)
+                ? (AccessRights?)null
+                : Answer(callerBearerToken, entitySet, recordId));
+    }
 
     public override Task<AccessRights> GetCallerRightsAsync(
         string? callerBearerToken, string entitySet, Guid recordId, CancellationToken ct = default)
@@ -578,6 +596,49 @@ public sealed class RecordingProbe : CallerRecordAccessProbe
 
     private AccessRights Answer(string? token, string set, Guid id) =>
         string.IsNullOrEmpty(token) ? AccessRights.None : _rights.GetValueOrDefault((set, id), AccessRights.None);
+}
+
+/// <summary>The core record (matter) a child record belongs to, as the REAL core-ancestor resolver reads it.</summary>
+public sealed class ScriptedCoreRecords
+{
+    /// <summary>Record id → the matter it belongs to. A record that is not here belongs to none.</summary>
+    public Dictionary<Guid, Guid> MatterOf { get; } = new();
+
+    /// <summary>Thrown by every read when set.</summary>
+    public Exception? Fault { get; set; }
+
+    public List<Guid> Reads { get; } = new();
+
+    public void Reset()
+    {
+        MatterOf.Clear();
+        Reads.Clear();
+        Fault = null;
+    }
+
+    internal Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver Resolver()
+    {
+        var rows = new Mock<IGenericEntityService>();
+        rows.Setup(s => s.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string table, Guid id, string[] _, CancellationToken _) =>
+            {
+                Reads.Add(id);
+                if (Fault is not null) throw Fault;
+                var row = new DataverseEntity(table, id);
+                if (MatterOf.TryGetValue(id, out var matter))
+                {
+                    var column = Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver.IntermediateRootColumns[table]
+                        .First(c => c.RootEntity == "sprk_matter").Column;
+                    row[column] = new EntityReference("sprk_matter", matter);
+                }
+
+                return row;
+            });
+        return new Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver(
+            rows.Object,
+            CoreAncestorResolverFixtures.ProbeReturning(CoreAncestorResolverFixtures.AllRootColumns),
+            NullLogger<Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver>.Instance);
+    }
 }
 
 /// <summary>
