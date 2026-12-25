@@ -31,6 +31,12 @@ internal static class FieldMappingColumns
     /// </summary>
     internal const string PurposeKey = "sprk_purposekey";
 
+    /// <summary>
+    /// Which active profile applies when a read finds more than one for a table pair: the oldest, then by id. A second
+    /// profile added later therefore never takes over from the one in use (#4672).
+    /// </summary>
+    internal const string ProfileOrder = "createdon asc,sprk_fieldmappingprofileid asc";
+
     /// <summary>The first value of the global option set <c>sprk_fieldmappingtypes</c> (Text = 100000000).</summary>
     internal const int FieldTypeOptionSetBase = 100000000;
 
