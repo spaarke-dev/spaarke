@@ -1184,11 +1184,14 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                             SenderReadCheck.Unknown => "joined a thread but whether its sender can read it could not be checked",
                             _ => "joined a thread but its sender cannot read it",
                         },
-                        emptyThreadId: sent.SenderOnly ? joinedThreadId : null, threadRefused: threadHasNoReaders);
+                        emptyThreadId: sent.SenderOnly ? joinedThreadId : null, threadRefused: threadHasNoReaders,
+                        // #4654: a Message that names a record is refused (403) when its sender may not read it.
+                        senderRefused: senderRead == SenderReadCheck.CannotRead && !IsUnfiledMessageSend(request, preparedRecord));
                 }
             }
             else if (!sent.JoinedUnanchored
-                && await NeedsReadCheckAfterJoinAsync(request, preparedRecord, sent, senderParticipant.RecordId, correlationId))
+                && await FiledReadCheckAsync(request, preparedRecord, sent, senderParticipant.RecordId, correlationId) is var check
+                && check != FiledReadNeed.None)
             {
                 // #4654: a Message in a record's thread is also filed under that record's core record, which its sender need not hold.
                 // They must be able to read what they send, so Dataverse is asked about the message itself, now that its join has
@@ -1196,12 +1199,15 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 var filedRead = await CheckSenderCanReadAsync(communicationId, senderParticipant.RecordId, correlationId);
                 if (filedRead != SenderReadCheck.CanRead)
                 {
+                    // "No" is the sender's answer only when the Message joined its thread and each right on its records was answered;
+                    // otherwise the share that would let them read it may still be missing, and a retry can succeed.
+                    var refused = filedRead == SenderReadCheck.CannotRead && check == FiledReadNeed.Ask && sent.ThreadId is not null;
                     throw await UndoUnreadableMessageAsync(
                         communicationId, storedAttachments, correlationId,
-                        filedRead == SenderReadCheck.CannotRead
+                        refused
                             ? "is filed where its sender cannot read it"
                             : "is filed where it could not be checked whether its sender can read it",
-                        senderRefused: filedRead == SenderReadCheck.CannotRead);
+                        senderRefused: refused);
                 }
             }
             var (directJoin, sentThreadId) = (sent.Join, sent.ThreadId);
@@ -2229,7 +2235,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             : new SentMessageThread(
                 deferOwner.LastOrDefault(), threadId, RecipientsNotReached: null, SenderOnly: false, notFiled, joinedUnanchored,
                 ThreadRefused: notFiled && stampFaults.Any(IsThreadRefusal),
-                AnchorRecordId: joined.LastOrDefault()?.AnchorRecordId);
+                Anchor: joined.LastOrDefault() is { AnchorEntityType: { } anchorType, AnchorRecordId: { } anchorId }
+                    ? (anchorType, anchorId)
+                    : null);
     }
 
     /// <summary>
@@ -2254,12 +2262,12 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// thread not anchored to a record was joined, so the message is read only through that thread's grant (or nobody's).
     /// <c>PairRouted</c> (#4211): filed into its pair's Direct thread, so its sender's Read is checked after the owner step.
     /// <c>ThreadRefused</c> (#4318): <c>NotFiled</c> because the thread refused it, which a retry does not change.
-    /// <c>AnchorRecordId</c> (#4654): the record the joined thread is filed under, or <c>null</c>.
+    /// <c>Anchor</c> (#4654): the record the joined thread is filed under, or <c>null</c>.
     /// </summary>
     private sealed record SentMessageThread(
         Access.DirectOwnerJoin? Join, Guid? ThreadId, IReadOnlyList<RecipientNotReached>? RecipientsNotReached, bool SenderOnly,
         bool NotFiled = false, bool JoinedUnanchored = false, bool PairRouted = false,
-        bool ThreadRefused = false, Guid? AnchorRecordId = null);
+        bool ThreadRefused = false, (string EntityType, Guid RecordId)? Anchor = null);
 
     /// <summary>
     /// Whether the readers of a just-joined Message are known: always for one filed under a record. One filed under no record is read
@@ -6610,49 +6618,64 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// <summary>
     /// #4654: whether a Message filed under a record must be read back as its sender after the join. The route has checked Read on the
     /// thread's record and on the records the Message names; what is left is the core record they belong to (an invoice's matter) and
-    /// any record a reply inherits, under which the Message is filed too. <c>false</c> when the sender reads each such record, or there is none: they can read the
-    /// Message. <c>true</c> when a right is missing or was not answered, and when the thread the Message joined is filed under a record
-    /// the Message itself does not name, whose own core record is not on the row to ask about. For a Message that names no thread
+    /// any record a reply inherits, under which the Message is filed too. Nothing to ask when the sender reads each such record, or there is none: they can read
+    /// the Message. The Message is asked about when a right is missing or was not answered, and when the join filed it under a record it
+    /// does not name (<c>RecordOwnershipResolver.IsOwnershipParent</c>), whose own core record is not on the row read here. For a Message that names no thread
     /// the route has checked every record (#4641) but a core record that ranks after the named one: its join is to the named record's
     /// own thread (<see cref="Engine.RegardingFieldMap.ComesBefore"/>). Never throws.
     /// </summary>
-    private async Task<bool> NeedsReadCheckAfterJoinAsync(
+    private async Task<FiledReadNeed> FiledReadCheckAsync(
         SendCommunicationRequest request, DataverseEntity preparedRecord, SentMessageThread sent, Guid senderSystemUserId,
         string correlationId)
     {
         if (_recordShares is null || IsUnfiledMessageSend(request, preparedRecord))
-            return false;
+            return FiledReadNeed.None;
 
         var primary = request.Associations is [{ } first, ..] ? first : null;
         if (!request.ThreadId.HasValue && primary is null)
-            return false;
+            return FiledReadNeed.None;
 
         var filedUnder = new List<(string EntityType, Guid RecordId)>();
         foreach (var (entityType, field) in Engine.RegardingFieldMap.All)
         {
             if (preparedRecord.GetAttributeValue<EntityReference>(field) is { } regarding && regarding.Id != Guid.Empty
-                && (request.ThreadId.HasValue || Engine.RegardingFieldMap.ComesBefore(primary!.EntityType, entityType)))
+                && (request.ThreadId.HasValue || !IsSameRecord((entityType, regarding.Id), (primary!.EntityType.Trim(), primary.EntityId))))
             {
                 filedUnder.Add((entityType, regarding.Id));
             }
         }
 
-        if (request.ThreadId.HasValue && sent.AnchorRecordId is { } anchor && filedUnder.All(record => record.RecordId != anchor))
-            return true;
+        // The Message joins the thread of a record that comes before the one it names: the route has checked every record.
+        if (!request.ThreadId.HasValue
+            && !filedUnder.All(record => Engine.RegardingFieldMap.ComesBefore(primary!.EntityType, record.EntityType)))
+        {
+            return FiledReadNeed.None;
+        }
+
+        if (request.ThreadId.HasValue && sent.Anchor is { } anchor
+            && Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver.IsOwnershipParent(anchor.EntityType)
+            && !filedUnder.Any(record => IsSameRecord(record, anchor)))
+        {
+            return FiledReadNeed.Ask;
+        }
 
         // The records whose Read the route has checked: the named ones and the thread's own.
-        var asked = (request.Associations ?? []).Select(association => association.EntityId).ToHashSet();
-        if (sent.AnchorRecordId is { } threadRecord)
+        var asked = (request.Associations ?? [])
+            .Select(association => (EntityType: association.EntityType.Trim(), RecordId: association.EntityId)).ToList();
+        if (sent.Anchor is { } threadRecord)
             asked.Add(threadRecord);
 
-        foreach (var (entityType, recordId) in filedUnder.Where(record => !asked.Contains(record.RecordId)))
+        var need = FiledReadNeed.None;
+        foreach (var (entityType, recordId) in filedUnder.Where(record => !asked.Any(known => IsSameRecord(known, record))))
         {
             try
             {
                 var rights = await _recordShares.GetPrincipalRightsOrUnknownAsync(
                     senderSystemUserId, RegardingLookupMap[entityType].EntitySetName, recordId, CancellationToken.None);
-                if (rights is not { } held || !held.HasFlag(AccessRights.Read))
-                    return true;
+                if (rights is not { } held)
+                    return FiledReadNeed.AskUnanswered;
+                if (!held.HasFlag(AccessRights.Read))
+                    need = FiledReadNeed.Ask;
             }
             catch (Exception ex)
             {
@@ -6661,11 +6684,15 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     "The sender's Read on a record their message is filed under could not be checked; the message itself is checked "
                     + "instead | CorrelationId: {CorrelationId}",
                     correlationId);
-                return true;
+                return FiledReadNeed.AskUnanswered;
             }
         }
 
-        return false;
+        return need;
+
+        // A record is its table and its id: two tables can hold the same id.
+        static bool IsSameRecord((string EntityType, Guid RecordId) one, (string EntityType, Guid RecordId) other) =>
+            one.RecordId == other.RecordId && string.Equals(one.EntityType, other.EntityType, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>#4211: what <see cref="CheckSenderCanReadAsync"/> learned about the sender of a just-filed Message.</summary>
@@ -6827,6 +6854,19 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         detail: "The message could not be saved, so it was not sent. Try again.",
         statusCode: 503,
         extensions: new Dictionary<string, object> { ["correlationId"] = correlationId });
+
+    /// <summary>#4654: what <see cref="FiledReadCheckAsync"/> answers.</summary>
+    private enum FiledReadNeed
+    {
+        /// <summary>The sender reads the records the Message is filed under: nothing to ask.</summary>
+        None,
+
+        /// <summary>Ask Dataverse about the Message: a right on one of its records is not held, or could not be told from the row.</summary>
+        Ask,
+
+        /// <summary>Ask about the Message; a right on one of its records was not answered, so a "no" may not last.</summary>
+        AskUnanswered,
+    }
 
     /// <summary>#4654: the 403 the send route answers for a record its caller may not use, with fixed text; it names no record.</summary>
     private static SdapProblemException SenderCannotReadProblem(string correlationId) => new(

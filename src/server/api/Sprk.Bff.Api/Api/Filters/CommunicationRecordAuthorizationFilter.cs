@@ -945,7 +945,7 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
             if (isMessage && threadId is null)
             {
                 return await ReadAndAppendToDenialAsync(targets, reasonCode)
-                    ?? await CoreRecordDenialAsync(associations, reasonCode);
+                    ?? await CoreRecordDenialAsync(associations, inheritsRecords: inheritFrom is not null, reasonCode);
             }
 
             // #4319, #4654: a MESSAGE into a thread needs Read as well as AppendTo on the thread's record and on every record it names. The
@@ -962,7 +962,8 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
         /// no such step: that row already carries its core record. A derivation that was not answered is the 503; one that can never be
         /// answered (no such record, or more than one core record) is the route's 403.
         /// </summary>
-        private async Task<Denial?> CoreRecordDenialAsync(CommunicationAssociation[]? associations, string reasonCode)
+        private async Task<Denial?> CoreRecordDenialAsync(
+            CommunicationAssociation[]? associations, bool inheritsRecords, string reasonCode)
         {
             if (associations is not { Length: > 0 } || associations[0] is not { } primary)
                 return null;
@@ -978,12 +979,18 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
             if (derived is not { Succeeded: true })
                 return derived is { IsPermanent: true } ? Forbidden(reasonCode) : NotAnswered();
 
+            // #4654: whether the Message joins the named record's own thread, which its members read, not a core record's (an invoice
+            // filed under a work assignment only): the named record comes before every other record the row will carry. Then, as in a
+            // thread that is named, the send makes sure its sender can read it. A record copied from another communication may come
+            // first, so with one this stays the strict check.
+            var joinsItsOwnThread = !inheritsRecords
+                && associations.Skip(1).Select(other => other.EntityType).Concat(derived.Stamps.Select(stamp => stamp.EntityType))
+                    .All(other => RegardingFieldMap.ComesBefore(primary.EntityType, other));
+
             var targets = new List<(string EntitySet, Guid RecordId)>();
             foreach (var stamp in derived.Stamps)
             {
-                // #4654: the Message joins the named record's own thread, which its members read, not the core record's (an invoice
-                // filed under a work assignment only). As in a thread that is named, the send makes sure its sender can read it.
-                if (RegardingFieldMap.ComesBefore(primary.EntityType, stamp.EntityType))
+                if (joinsItsOwnThread)
                     continue;
 
                 var set = RegardingNameFields.EntitySetName(stamp.EntityType);

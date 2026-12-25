@@ -1461,7 +1461,7 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
     [InlineData(AccessRights.None, AccessRights.None, HttpStatusCode.Forbidden)]
     [InlineData(AccessRights.AppendTo, AccessRights.None, HttpStatusCode.Forbidden)]
     [InlineData(AccessRights.None, null, HttpStatusCode.ServiceUnavailable)]
-    [InlineData(null, AccessRights.None, HttpStatusCode.Forbidden)]
+    [InlineData(null, AccessRights.None, HttpStatusCode.ServiceUnavailable)] // the matter was not answered: a retry can succeed
     [InlineData(null, null, HttpStatusCode.ServiceUnavailable)]
     public async Task Send_AMessageIntoAThreadOnAnInvoice_WhoseSenderCannotReadTheMessage_IsTakenBack_AndNamesNoRecord(
         AccessRights? onTheMatter, AccessRights? onTheMessage, HttpStatusCode expected)
@@ -1484,6 +1484,116 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
             Times.Never, "no participant row or notification is written for a Message that is taken back");
         _host.Rung.Evaluations.Should().Be(0);
         _host.SubmittedJobs.Should().BeEmpty();
+    }
+
+    /// <summary>The Message is asked about after its join, which is what shares it with the conversation's readers.</summary>
+    [Fact]
+    public async Task Send_AMessageIntoAThreadOnAnInvoice_IsAskedAboutAfterItJoinedTheThread()
+    {
+        var (thread, _, matter, message) = AThreadOnAnInvoiceOfAMatter();
+        SenderHolds("sprk_matters", matter, AccessRights.None);
+        var joined = false;
+        _host.Entities
+            .Setup(e => e.UpdateAsync("sprk_communication", message,
+                It.Is<Dictionary<string, object>>(f => f.ContainsKey("sprk_communicationthread")), It.IsAny<CancellationToken>()))
+            .Callback(() => joined = true).Returns(Task.CompletedTask);
+        _host.Shares
+            .Setup(x => x.GetPrincipalRightsOrUnknownAsync(It.IsAny<Guid>(), "sprk_communications", message, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => joined ? AccessRights.Read : AccessRights.None);
+
+        var response = await SendInto(thread);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        VerifyTheSendersRightsWereAsked("sprk_communications", message, Times.Once());
+    }
+
+    /// <summary>A Message whose join failed was shared with nobody, so "no" may not last: the sender is told to try again.</summary>
+    [Fact]
+    public async Task Send_AMessageIntoAThreadOnAnInvoice_WhoseJoinFails_IsTakenBack_AndMayBeTriedAgain()
+    {
+        var (thread, _, matter, message) = AThreadOnAnInvoiceOfAMatter();
+        SenderHolds("sprk_matters", matter, AccessRights.None);
+        SenderHolds("sprk_communications", message, AccessRights.None);
+        _host.Entities
+            .Setup(e => e.UpdateAsync("sprk_communication", message, It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("Dataverse did not answer"));
+
+        var response = await SendInto(thread);
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable, await response.Content.ReadAsStringAsync());
+        _host.Entities.Verify(e => e.DeleteAsync("sprk_communication", message, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    /// <summary>
+    /// A conversation on a contact files nothing under the contact, so a Message there that names a record its sender reads needs no
+    /// further check.
+    /// </summary>
+    [Fact]
+    public async Task Send_AMessageIntoAThreadOnAContact_NamingARecordItsSenderReads_AsksNothingAboutTheMessage()
+    {
+        var (thread, contact, matter, message) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        VisibleThreadAnchoredTo(thread, ("sprk_regardingperson", contact));
+        _host.Probe.Grant("contacts", contact, ReadAndAppendTo);
+        _host.Probe.Grant(MatterSet, matter, ReadAndAppendTo);
+        TheMessageIs(message);
+        SenderHolds("sprk_communications", message, AccessRights.None);
+
+        var response = await SendInto(thread, ("sprk_matter", matter));
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        VerifyTheSendersRightsWereAsked("sprk_communications", message, Times.Never());
+    }
+
+    /// <summary>A Message that names a record and joins a Direct conversation its sender cannot read it in: the same 403.</summary>
+    [Fact]
+    public async Task Send_AMessageNamingARecord_IntoADirectThread_WhoseSenderCannotReadIt_Is403()
+    {
+        var (thread, matter, message) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        VisibleThreadAnchoredTo(thread);
+        _host.Probe.Grant(MatterSet, matter, ReadAndAppendTo);
+        TheMessageIs(message);
+        SenderHolds("sprk_communications", message, AccessRights.None);
+
+        var response = await SendInto(thread, ("sprk_matter", matter));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden, await response.Content.ReadAsStringAsync());
+        _host.Entities.Verify(e => e.DeleteAsync("sprk_communication", message, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    /// <summary>
+    /// A new Message on an invoice of a work assignment that also copies a matter from another communication joins the matter's
+    /// conversation, not the invoice's, so the work assignment is still asked about before the send (#4641).
+    /// </summary>
+    [Fact]
+    public async Task Send_ANewMessageOnAnInvoiceOfAWorkAssignment_ThatCopiesAMatter_NeedsRightsOnTheWorkAssignment()
+    {
+        var (invoice, source, matter) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        _host.CoreRecords.WorkAssignmentOf[invoice] = Guid.NewGuid();
+        _host.Probe.Grant(InvoiceSet, invoice, ReadAndAppendTo);
+        _host.Probe.Grant(MatterSet, matter, ReadAndAppendTo);
+        VisibleCommunication(source, regardingMatter: matter);
+        AppOnlyCommunication(source);
+
+        var response = await _host.SendAsync(Request(HttpMethod.Post, "/api/communications/send",
+            SendBody(type: "Message", association: ("sprk_invoice", invoice), inheritFrom: source)));
+
+        await ShouldAnswerTheSend(response, HttpStatusCode.Forbidden);
+        AssertNothingSent();
+    }
+
+    /// <summary>A record is its table and its id: a matter with the invoice's id is still asked about.</summary>
+    [Fact]
+    public async Task Send_AMessageIntoAThreadOnAnInvoice_WhoseMatterHasTheSameId_IsStillCheckedForTheMatter()
+    {
+        var (thread, invoice, _, message) = AThreadOnAnInvoiceOfAMatter();
+        _host.CoreRecords.MatterOf[invoice] = invoice;
+        SenderHolds("sprk_matters", invoice, AccessRights.None);
+        SenderHolds("sprk_communications", message, AccessRights.None);
+
+        var response = await SendInto(thread, ("sprk_invoice", invoice));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden, await response.Content.ReadAsStringAsync());
+        _host.Entities.Verify(e => e.DeleteAsync("sprk_communication", message, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     /// <summary>A sender who reads the matter reads the Message: nothing is asked after the join.</summary>
@@ -1568,9 +1678,14 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
         var (invoice, workAssignment, message) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
         _host.CoreRecords.WorkAssignmentOf[invoice] = workAssignment;
         _host.Probe.Grant(InvoiceSet, invoice, ReadAndAppendTo);
+        TheMessageIs(message);
         _host.Entities
-            .Setup(e => e.CreateAsync(It.Is<DataverseEntity>(x => x.LogicalName == "sprk_communication"), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(message);
+            .Setup(e => e.RetrieveAsync("sprk_communication", message, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DataverseEntity("sprk_communication", message)
+            {
+                ["sprk_regardinginvoice"] = new EntityReference("sprk_invoice", invoice),
+                ["sprk_regardingworkassignment"] = new EntityReference("sprk_workassignment", workAssignment),
+            });
         SenderHolds("sprk_workassignments", workAssignment, onTheWorkAssignment);
         SenderHolds("sprk_communications", message, onTheMessage);
 
@@ -1581,6 +1696,12 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
         _host.Entities.Verify(
             e => e.DeleteAsync("sprk_communication", message, It.IsAny<CancellationToken>()),
             expected == HttpStatusCode.OK ? Times.Never() : Times.Once());
+        _host.Entities.Verify(
+            e => e.CreateAsync(
+                It.Is<DataverseEntity>(x => x.LogicalName == "sprk_communicationthread" && x.Contains("sprk_regardinginvoice")
+                    && !x.Contains("sprk_regardingworkassignment")),
+                It.IsAny<CancellationToken>()),
+            Times.Once, "the Message joins the invoice's own conversation");
     }
 
     /// <summary>A derivation that is not answered fails the send before anything is stored, as it did.</summary>
@@ -1613,11 +1734,15 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
     {
         var (thread, message, (invoice, matter)) = (Guid.NewGuid(), Guid.NewGuid(), InvoiceOfAMatter());
         VisibleThreadAnchoredTo(thread, ("sprk_regardinginvoice", invoice));
+        TheMessageIs(message);
+        return (thread, invoice, matter, message);
+    }
+
+    /// <summary>The id the Message is stored under.</summary>
+    private void TheMessageIs(Guid message) =>
         _host.Entities
             .Setup(e => e.CreateAsync(It.Is<DataverseEntity>(x => x.LogicalName == "sprk_communication"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(message);
-        return (thread, invoice, matter, message);
-    }
 
     /// <summary>What Dataverse answers about the sender's rights on one record; <c>null</c> is "not answered".</summary>
     private void SenderHolds(string entitySet, Guid record, AccessRights? rights) =>
