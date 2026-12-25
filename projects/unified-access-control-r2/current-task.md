@@ -15,7 +15,7 @@
 | **NEXT ACTION** | Wait for messages; the first two below are the next to arrive. No agent runs. Nothing of mine is uncommitted. |
 
 ## Awaited, in this order
-1. **Rules 405d slices 1+2** (local_4d54f7e0): AGREE on fixes e25f06ff7e and merge c6e58f87a2. A small production diff follows (unreadable reinstatement = retry; `LookAtRunAsync` returns the row state): I read c6e58f87a2..final head BEFORE it lands, then landed SHA, complete run, Ubuntu run. First of two passes; the second is on the whole of 405d.
+1. **Rules 405d slices 1+2** (local_4d54f7e0): AGREE at 92a9b4428c if the complete run and the Ubuntu run are clean. Awaited: both results and the landed SHA (may differ only as the carry-over rule says). First of two passes closed; the second is on the whole of 405d.
 2. **IP's merge of master** (local_81160a7a), after 1 has landed. Rehearsal d56c1dc3a5 read, no loss found; their independent Opus review of it runs. Points in work: reply to a Message filed only under an IP record = 403; filing taken off tested through `RefileAsync`; two guards scan the shared library; reason for the deleted `UnwrittenPlanContentGuardTests` (rules confirm); expectations file spaarkemaster-1.6.0.0. I read only what differs from the rehearsal, plus a complete run by project. No push before my AGREE.
 3. IP #4661 (local mark in `RecordUpdateService`): diff to read, before the IP branch goes to master. IP DEF-40 PR (column security) after it; no SpaarkeMaster release in between.
 4. IP Part 1 + E (hand close of a renewal period): head after S4 (pass 1), then S1-S8 (pass 2).
