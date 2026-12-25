@@ -8,8 +8,8 @@
 | Field | Value |
 |---|---|
 | **Active task** | **090 project wrap-up**, reopened by the owner 2026-12-24: "we need to complete all of these items" |
-| **Current step** | #4649, #4653 and #4655 merged (dd914fa083). **PR #4656** (`C:/wtm6`, #4652): head 943cb1cb0a, CI running; no access change, so no uac-r2 review. BFF dev deploy requested from the release coordinator (it sends the SHA). PR #4643 ON HOLD for the owner (#4644) |
-| **Next action** | (a) Merge #4656 pinned when every check is green, tell the coordinator, remove `C:/wtm6` with the safe script. (b) After the deploy: the live check for uac-r2 (item 7 below). (c) On the owner's answer: #4644, then #4643 and its own deploy request |
+| **Current step** | All server PRs merged: #4640, #4649, #4653, #4655, #4656 (104fee2e03). BFF dev deploy requested from the release coordinator (waits for the owner's NDA test; it sends the SHA). PR #4643 ON HOLD for the owner (#4644) |
+| **Next action** | (a) On the owner's answer: build #4644 (uac-r2 reviews), then merge #4643 and send its own deploy request. (b) After the BFF deploy: the live check for uac-r2 (item 7 below) and a browser check. (c) At the end ask about ACME (#3902) |
 
 ## Done
 - Server PR #4640 merged (dd5559c5e9): #4318, #4319, #4421, #4504 part 1, #4505, #4548. uac-r2 has the merge SHA.
@@ -18,7 +18,7 @@
 
 ## Then
 1. Deploy request to the release coordinator: BFF; Console (SpaarkeAi); `sprk_communicationconversationpage`; five PCF zips (the owner imports). Check on dev.
-2. #4504 part 2 (#4653), #4641 (#4649) and #4654 (#4655) merged; #4652 is PR #4656. Owner question open: who is notified of a reply (#4644), everyone in the conversation (recommended) or only the people picked.
+2. #4504 part 2 (#4653), #4641 (#4649) and #4654 (#4655) merged; #4652 (#4656) merged. Owner question open: who is notified of a reply (#4644), everyone in the conversation (recommended) or only the people picked.
 3. uac-r2 #4646 reviewed (no objection) and merged: 8d62006b57.
 4. #4641 merged; the new-conversation screen offers only readable records, no follow-up.
 5. #4644 (D24): confirmed in the code and filed.
