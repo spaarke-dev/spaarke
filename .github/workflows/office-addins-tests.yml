@@ -704,9 +704,9 @@ jobs:
   # `/api/ai/visualization/related`, `/api/ai/rag/send-to-index`, `/api/communications/send`,
   # the file-access broker, and the save authorization they depend on (the share-link
   # route and its suites were retired 2026-10-16, #1350).
-  # Everything dropped still runs in Tier 2 (`ci-tier2-advisory.yml`: the four shards
-  # `Api.Office.`, `Api.Insights.|Integration.`, `Api.|Seam.`, and everything else
-  # partition the whole of `Sprk.Bff.Api.Tests`). Selection at #1748: 1,239 tests
+  # Everything dropped still runs on a PR: the Tier 2 shards of `ci-tier2-advisory.yml`
+  # and Tier 1's `bff-seam-tests` together partition the whole of `Sprk.Bff.Api.Tests`.
+  # Selection at #1748: 1,239 tests
   # (1,231 passed / 8 skipped / 0 failed locally); #1782 added back rag send-to-index,
   # the file-access broker and communications-send authorization (+202), giving 1,441.
   #
