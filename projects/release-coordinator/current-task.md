@@ -1,6 +1,6 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-25 ~17:50Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-25 ~19:50Z. State, not history: rewrite at every checkpoint.
 > Deployed work: `notes/deploy-log.md`. How-to, and uac-r2's handover: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -101,7 +101,7 @@ Procedure: `docs/procedures/dev-bff-deploy-coordination.md`. Plus: read "Failed:
 - **Rules job (#4555, rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`):** stays undeployed (`deployRulesJob = false`); the first deployment needs the owner's go.
 - **mcp-r3** (`local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`): tell it when the build with #4566 is live. Dev Redis (`spaarke-bff-redis-dev`, Balanced_B0, AllKeysLRU, about 1% used) is small for its 42 MB, 4-hour drafts: small files first. Its MCP route now takes 48 MiB requests (owner decision 2026-12-12; sign-in and rate limit run before the body is read); one such call can use about 250 to 420 MiB of BFF memory (#4242), so it tells me before a large test and I watch memory.
 
-## Open for the owner (survey of the sessions, 2026-12-25 ~17:50Z)
+## Open for the owner (survey of the sessions, 2026-12-25 ~19:50Z)
 
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6.
 
@@ -117,7 +117,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 
 Answered since the last survey: uac-r2's shared contacts ("Keep as is"), retiring the control. data-onboarding's import columns: "Yes add columns" (dev only), given in and relayed by the owner's session `local_2f77890e…`; not confirmed that data-onboarding has read it or run the step.
 
-provisioning merged #4670 (`a1e584d708`). Nudged ~17:50Z: the cleanup-rule session (#4677 green, merge; must be in before Sunday 2026-12-27 06:00). If it stops again on this, it goes on the list.
+No nudge open. provisioning (#4670, #4559) and the cleanup-rule session (#4677) have merged their work; the monitor session switches the nightly cleanup itself.
 
 provisioning's #4670 (one step in `ci-router.yml`): no objection; it goes before ci-self-hosting's router changes.
 
