@@ -421,6 +421,16 @@ describe('holdAutomaticPopups()', () => {
     expect(await popupsAfter(strategy, 1)).toBe(1);
   });
 
+  it('allowFirst: a click that fails uses the first popup up; without holds they open again', async () => {
+    const strategy = load();
+    const release = strategy.holdAutomaticPopups({ allowFirst: true });
+    expect((await strategy.acquireInteractive()).failure).toBe('failed');
+    expect(await popupsAfter(strategy, 2)).toBe(1); // the click's
+
+    release();
+    expect(await popupsAfter(strategy, 1)).toBe(2);
+  });
+
   it('requireSilentOnly opens none, allowFirst or not', async () => {
     config.requireSilentOnly = true;
     const strategy = load();

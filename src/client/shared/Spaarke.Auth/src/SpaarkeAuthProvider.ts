@@ -140,7 +140,7 @@ export class SpaarkeAuthProvider {
    * Until the returned function is called, `getAccessToken()` tries silently and opens no popup of its own. A page that
    * shows a Sign in button calls it with `{ allowFirst: true }`: one popup may then still open by itself if none has yet,
    * which saves the user the click where the browser allows pop-ups; later ones would only get in the way of the click.
-   * `signInInteractive()` is not affected.
+   * After a sign-in click none opens by itself, whatever came of the click. `signInInteractive()` is not affected.
    */
   holdAutomaticPopups(options?: AutomaticPopupHoldOptions): () => void {
     if (this._successor) return this._successor.holdAutomaticPopups(options);

@@ -136,7 +136,7 @@ async function within<T>(work: Promise<T>, ms: number): Promise<T | undefined> {
  *   2. `ssoSilent` with a UPN login hint (uses AAD session cookie)
  *   3. `acquireTokenPopup` (interactive — last resort, expected NOT to fire in steady state). Skipped with
  *      `requireSilentOnly`, during `holdAutomaticPopups()` (with `allowFirst`: only after the first one of this
- *      instance), and while a sign-in popup is still pending
+ *      instance, or a sign-in click), and while a sign-in popup is still pending
  *
  * The cached account is chosen, not taken by position (#1453) — see _pickAccount.
  * A browser that also holds a home-tenant session (a B2B guest) would otherwise
@@ -186,7 +186,7 @@ export class BrowserMsalStrategy implements AuthStrategy {
   private _popupHolds = 0;
   /** Active `holdAutomaticPopups({ allowFirst: true })` calls: above 0, acquire() opens no second popup of its own. */
   private _repeatPopupHolds = 0;
-  /** acquire() has tried to open a popup of its own, whatever came of it. */
+  /** acquire() has tried to open a popup of its own, or the user has clicked Sign in, whatever came of it. */
   private _automaticPopupUsed = false;
   /** The loaded msal-browser is 5.x or later (known once `_ensureInitialized` has run). */
   private _msal5 = false;
@@ -284,7 +284,7 @@ export class BrowserMsalStrategy implements AuthStrategy {
     }
     if (this._repeatPopupHolds > 0 && this._automaticPopupUsed) {
       console.info(
-        '[BrowserMsalStrategy] silent acquisition exhausted; one popup has opened by itself, the next needs a click'
+        '[BrowserMsalStrategy] silent acquisition exhausted; after one automatic popup or a click, the next popup needs a click'
       );
       return none;
     }
@@ -363,6 +363,10 @@ export class BrowserMsalStrategy implements AuthStrategy {
     });
 
     const click = ++this._clicks;
+    // Before the first await. If this sign-in fails, a popup that then opened by itself would block the next click
+    // (msal-browser 3/4). A click that InMemoryCache answers 'busy' never gets here, but then a popup is already open,
+    // so this is set already.
+    this._automaticPopupUsed = true;
     const msal = await this._ensureInitialized();
     if (!msal) return failed('failed');
 

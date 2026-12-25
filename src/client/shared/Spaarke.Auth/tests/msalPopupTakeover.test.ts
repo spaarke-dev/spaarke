@@ -472,6 +472,90 @@ describe(`sign-in popups on the real msal-browser ${version}`, () => {
       }
     });
 
+    /** The click's popup ends without a sign-in: closed on 3/4; on 5, which does not notice that, refused by Entra. */
+    function abandon(popup: FakePopup): void {
+      if (!V5) {
+        popup.close();
+        return;
+      }
+      const state = new URL(popup.url).searchParams.get('state') ?? '';
+      const payload = `#error=access_denied&error_description=cancelled&state=${encodeURIComponent(state)}`;
+      bridgeOf(popup)!.onmessage!({ data: { v: 1, payload } });
+    }
+    const popupReady = (index: number): boolean => (V5 ? !!bridgeOf(popups[index]) : !!popups[index]?.url);
+
+    it('a click that fails uses it up: no popup opens by itself afterwards, and the next click works at once', async () => {
+      const { provider } = await signedOutProvider();
+      provider.holdAutomaticPopups({ allowFirst: true });
+      const click = provider.signInInteractive();
+      await until(() => popupReady(0), "the click's popup");
+      abandon(popups[0]);
+      expect(await click).toEqual({ ok: false, failure: 'failed' });
+
+      const background = provider.getAccessToken();
+      await Promise.race([background, until(() => popups.length > 1, 'another popup').catch(() => undefined)]);
+
+      expect(popups).toHaveLength(1);
+      expect(await background).toBe('');
+      await clickSignsIn(provider, 2);
+    });
+
+    it('so does a click that took over from a slow silent sign-in', async () => {
+      const { provider, strategy } = await signedOutProvider();
+      provider.holdAutomaticPopups({ allowFirst: true });
+      let fail!: (e: Error) => void;
+      jest
+        .spyOn(strategy.getMsalInstance()!, 'ssoSilent')
+        .mockReturnValueOnce(new Promise((_resolve, reject) => (fail = reject)));
+      void provider.getAccessToken();
+      const click = provider.signInInteractive(); // not 'busy' after its one second: no popup is open, so it goes ahead
+      await until(() => popupReady(0), "the click's popup");
+      abandon(popups[0]);
+      expect(await click).toEqual({ ok: false, failure: 'failed' });
+      fail(new Error('timed out'));
+
+      const background = provider.getAccessToken();
+      await Promise.race([background, until(() => popups.length > 1, 'another popup').catch(() => undefined)]);
+
+      expect(popups).toHaveLength(1);
+      expect(await background).toBe('');
+    });
+
+    onV5("a click's popup that times out uses it up too", async () => {
+      jest.useFakeTimers({ advanceTimers: true });
+      try {
+        const { provider } = await signedOutProvider();
+        provider.holdAutomaticPopups({ allowFirst: true });
+        const click = provider.signInInteractive();
+        await until(() => popupReady(0), "the click's popup");
+        popups[0].close();
+        await jest.advanceTimersByTimeAsync(POPUP_BRIDGE_TIMEOUT_MS + 1000);
+        expect(await click).toEqual({ ok: false, failure: 'failed' });
+
+        const background = provider.getAccessToken();
+        await Promise.race([background, until(() => popups.length > 1, 'another popup').catch(() => undefined)]);
+
+        expect(popups).toHaveLength(1);
+        expect(await background).toBe('');
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('without the hold (no Sign in button), a popup still opens by itself after a click that failed', async () => {
+      const { provider } = await signedOutProvider();
+      const click = provider.signInInteractive();
+      await until(() => popupReady(0), "the click's popup");
+      abandon(popups[0]);
+      expect(await click).toEqual({ ok: false, failure: 'failed' });
+
+      const background = provider.getAccessToken();
+      await until(() => popupReady(1), 'the automatic popup');
+      completeSignIn(popups[1], USER);
+
+      expect(await background).toBe(accessTokenFor(USER));
+    });
+
     it('one that opened before the button showed counts too', async () => {
       const { provider } = await signedOutProvider();
       (window.open as jest.Mock).mockImplementationOnce(() => null);

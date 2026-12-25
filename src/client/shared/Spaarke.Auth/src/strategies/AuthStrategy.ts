@@ -36,7 +36,10 @@ export type PopupInProgress = 'replaceable' | 'blocking';
 
 /** Options of `holdAutomaticPopups` (see AuthStrategy). */
 export interface AutomaticPopupHoldOptions {
-  /** Still let `acquire()` open its popup when it has not opened one on this page yet. Default: hold back every one. */
+  /**
+   * Still let `acquire()` open its popup when none has opened on this page yet, by itself or from a click. Default: hold
+   * back every one.
+   */
   allowFirst?: boolean;
 }
 
@@ -99,7 +102,8 @@ export interface AuthStrategy {
    *     the click's user activation;
    *   - with `allowFirst`, none but the first: the host shows a Sign in button. Where the browser allows pop-ups, one
    *     window may still open and save the user the click; repeated ones would be in the click's way. An attempt counts
-   *     as soon as it is made, whatever comes of it, and also when no hold was active then.
+   *     as soon as it is made, whatever comes of it, and also when no hold was active then. So does a call of
+   *     `acquireInteractive()`: the user has clicked, so a window opened after that would save nothing.
    * Silent steps, `acquireInteractive()` and a popup that is already open are not affected. Holds add up, and the stricter
    * one wins; releasing one twice changes nothing.
    */

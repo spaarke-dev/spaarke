@@ -25,7 +25,7 @@
  * load may open by itself (`holdAutomaticPopups`): where the browser allows it, that saves the user the
  * click. If the user signs in there, the probe gets the token and the shell replaces this prompt; if not,
  * the prompt says nothing about it. Further windows would be in the way of the click, and none opens by
- * itself while a click is being handled.
+ * itself once the user has clicked Sign in, whatever came of that click.
  *
  * Without an auth provider (`ready` false: initialisation failed, or is still running after all this
  * time) there is nothing to sign in with, so the button reloads the page instead. It turns into Sign in
