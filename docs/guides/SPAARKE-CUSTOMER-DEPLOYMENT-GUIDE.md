@@ -1640,6 +1640,10 @@ skill repeats it after the run (Step 6e), when the Spaarke tables exist.
   to a record.
 - **Restoring** needs the system administrator role: admin center → the environment → Settings → Data management → Deleted
   Records → select the records → Restore. Restore a deleted record before the ones that were deleted along with it.
+- **What comes back** (tested on dev 2026-12-25: a contact restored through the Web API `Restore` action seconds after it was
+  deleted): the record with its values, owner and creation date; the lookups on other rows that the deletion had cleared; a
+  many-to-many link; and a note deleted with the contact. Not tested: a lookup pointed at another record in between, a restore
+  days later, other tables, restoring in the admin center.
 - **Storage:** kept records count towards the environment's Dataverse storage until the 30 days are over.
 
 **H6** imports **one solution, `SpaarkeMaster`**, from the provisioning-artifacts store — managed by default, unmanaged
