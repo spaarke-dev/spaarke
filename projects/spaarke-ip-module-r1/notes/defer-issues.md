@@ -859,3 +859,10 @@ Known limits:
 - Repair records the value it sent. When a rule's two columns have different precision, the next push asks once more.
 - The caller's rights are asked once per push; when that answer is incomplete, the push is refused and can be repeated.
 - A family is also a possible push source for its other child tables. They have no recorded family values, so a push overwrites there as on every other table: decide that before such a profile is added.
+
+## Rules task 405d, IP's part: known limits and switch-on conditions (uac-r2, 2026-12-24)
+
+- **Switch-on:** a reopen of a Closed right is signalled to the rules engine only once it fills `RaiseReopenedAsync` (until then `ip_engine.reopen_not_taken` in the log). Its daily job (rules slice 9) must also take up the rights that were reopened before that.
+- **Known limit:** a stage write that times out and is saved only after the second read is not signalled. The same daily job takes up a right that is no longer Closed.
+- **Test, in rules slice 5:** a payment on a period that a reinstatement covers plans nothing twice, moves no later date and brings no second set of Tasks.
+- A later route that withdraws or corrects a reinstatement: method, record and signal are agreed with uac-r2 and rules-engine-r1 first.
