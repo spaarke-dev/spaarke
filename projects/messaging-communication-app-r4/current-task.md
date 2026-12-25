@@ -24,6 +24,8 @@
 5. #4644 (D24): confirmed in the code and filed.
 6. #3902 closes once ACME has a BFF deploy (owner's go; customer environment). Ask the owner at the end.
 
+7. Live check asked by uac-r2, after the dev build with #4646 (8d62006b57) is announced: one unfiled test Message, owner's account to Test User 1; send uac-r2 the message id and time only.
+
 Out of scope, not ours: #4236 (external SPA threads).
 
 ## Rules
