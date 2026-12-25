@@ -411,6 +411,8 @@ public sealed class H4bBulkAppSettingsHandler : IProvisioningHandler
                 .ConfigureAwait(false);
         }
 
+        run.InterStepState.RewrittenAppSettingLists = [.. exclusiveListKeys];
+
         _logger.LogInformation(
             "H4b app settings in place: runId={RunId} customerId={CustomerId} settings={SettingCount} " +
             "keyVaultReferences={ReferenceCount} perEnvSourcesResolved={SourceCount} slotsWritten={SlotsWritten}",

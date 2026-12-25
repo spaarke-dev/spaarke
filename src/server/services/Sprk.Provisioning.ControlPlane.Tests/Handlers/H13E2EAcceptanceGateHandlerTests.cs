@@ -1297,6 +1297,63 @@ public sealed class H13E2EAcceptanceGateHandlerTests
         result.Should().BeOfType<HandlerResult.Failure>().Which.RejectionCode.Should().Be(H13Rejections.CustomerOwnerTeamsInconclusive);
     }
 
+    // ---------- #4645: an upgrade keeps the existing app settings ----------
+
+    [Theory]
+    [InlineData("kept", null)]
+    [InlineData("kept in another case", null)]
+    [InlineData("in a list H4b wrote whole", null)]
+    [InlineData("gone", H13Rejections.AppSettingsMissing)]
+    [InlineData("gone from staging only", null)]   // H9 rebuilds staging from production
+    [InlineData("unreadable", H13Rejections.AppSettingsInconclusive)]
+    public async Task ExistingAppSettings_EveryNameOfTheRunsFirstRead_IsStillOnProduction(string state, string? rejection)
+    {
+        const string name = "Some__List__3";
+        var run = BuildRun();
+        run.InterStepState.ProductionAppSettingNames = ["Existing__Setting", name];
+        var settings = new FakeAppServiceSettings();
+        settings.Slots["production"][state == "kept in another case" ? "SOME__LIST__3" : name] = "a-value-never-shown";
+        switch (state)
+        {
+            case "in a list H4b wrote whole":
+                settings.Slots["production"].Remove(name);
+                run.InterStepState.RewrittenAppSettingLists = ["Some__List"];
+                break;
+            case "gone":
+                settings.Slots["production"].Remove(name);
+                run.InterStepState.RewrittenAppSettingLists = ["Another__List"];
+                break;
+            case "unreadable": settings.ReadFailure = "HTTP 403"; break;
+        }
+        var repo = new FakeRepository(run, etag: "etag-4645");
+        var handler = BuildHandler(repo, out var seams, configureSeams: s => s.AppSettings = settings);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        settings.Merges.Should().BeEmpty("H13 reads only");
+        if (rejection is null)
+        {
+            result.Should().BeOfType<HandlerResult.Success>();
+            repo.LastWrittenRun!.GateStates[H13Gates.AppSettingsKeptVerified].Status.Should().Be(GateState.Verified);
+            return;
+        }
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.RejectionCode.Should().Be(rejection);
+        failure.Class.Should().Be(rejection == H13Rejections.AppSettingsMissing ? FailureClass.QuarantineRequired : FailureClass.Resumable);
+        failure.Diagnostic.Should().Contain(state == "gone" ? name : "HTTP 403").And.NotContain("Existing__Setting");
+        seams.Registry.CallCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task ExistingAppSettings_NothingRecorded_IsNotCompared()
+    {
+        var settings = new FakeAppServiceSettings { ReadFailure = "HTTP 403" };
+        var handler = BuildHandler(new FakeRepository(BuildRun(), etag: "etag-4645b"), out _, configureSeams: s => s.AppSettings = settings);
+
+        (await handler.HandleAsync(BuildEnvelope(), CancellationToken.None)).Should().BeOfType<HandlerResult.Success>();
+        settings.ReadRequests.Should().BeEmpty();
+    }
+
     private readonly FakeOwnerTeamsVerifier _ownerTeamsVerifier = new();
 
     private sealed class FakeOwnerTeamsVerifier : ICustomerOwnerTeamsVerifier
@@ -1934,6 +1991,7 @@ public sealed class H13E2EAcceptanceGateHandlerTests
         public IGridConfigurationRowVerifier GridRows { get; set; } = new FakeGridRowVerifier();   // ISS-050 worklist + #3426 external record Documents — Passed by default
         public ICustomerOwnerTeamsVerifier OwnerTeams { get; set; } = new FakeOwnerTeamsVerifier();   // #2429 — Passed by default
         public IPolicyConfigurationVerifier Policies { get; set; } = new FakePolicyVerifier();   // #2300 — Passed by default
+        public FakeAppServiceSettings AppSettings { get; set; } = new();   // #4645 — read only when H2a recorded names
 
         public FakeValidator ValidatorFake => (FakeValidator)Validator;
         public FakeTrapVerifier TrapsFake => (FakeTrapVerifier)Traps;
@@ -1989,7 +2047,7 @@ public sealed class H13E2EAcceptanceGateHandlerTests
         return new H13E2EAcceptanceGateHandler(
             repo, seams.Validator, seams.Traps, seams.Invariants, seams.Keyless,
             seams.Cost, seams.Registry,
-            registryClient, seams.Mailbox, seams.GridRows, seams.OwnerTeams, seams.Policies, Options.Create(options),
+            registryClient, seams.Mailbox, seams.GridRows, seams.OwnerTeams, seams.Policies, seams.AppSettings, Options.Create(options),
             NullLogger<H13E2EAcceptanceGateHandler>.Instance);
     }
 

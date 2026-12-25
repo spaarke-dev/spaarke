@@ -2,8 +2,9 @@
 // DirectMessageSettings.cs
 //
 // The two BFF settings of the Direct message setup and their one value each: the names of the business unit and the owner
-// team H7c sets up (CustomerOwnerTeamsProcedure.DirectMessage.cs). H9 writes both in one merge, on both slots; H13 reads both
-// slots. Here, beside H7c, so the settings cannot name anything but what H7c creates.
+// team H7c sets up (CustomerOwnerTeamsProcedure.DirectMessage.cs). H9 writes both in one merge, on both slots, and is the only
+// step that writes them first; H2a's redeploy keeps them with every other setting; H13 reads both slots. Here, beside H7c, so the
+// settings cannot name anything but what H7c creates.
 // -----------------------------------------------------------------------------
 
 using Sprk.Provisioning.ControlPlane.Handlers.BulkAppSettings;
@@ -25,6 +26,41 @@ public static class DirectMessageSettings
         [BusinessUnitName] = CustomerOwnerTeamsProcedure.DefaultDirectMessageBusinessUnitName,
         [OwnerTeamName] = CustomerOwnerRoleSet.Embedded.DirectMessage.TeamName!,
     };
+
+    /// <summary>
+    /// What a stamp holds now: production's pair when both settings are set there, null when neither is (a blank setting is not
+    /// set), or why a redeploy must stop: exactly one of the two is set on a slot, or the slots hold different pairs. The text
+    /// names settings and slots, never a value.
+    /// </summary>
+    public static (IReadOnlyDictionary<string, string>? Pair, string? Stop) Current(AppServiceSettingsReadResult.Read read)
+    {
+        ArgumentNullException.ThrowIfNull(read);
+        var pairs = new Dictionary<string, (string Unit, string Team)?>(StringComparer.Ordinal);
+        var half = new List<string>();
+        foreach (var slot in new[] { ArmAppServiceSettingsWriter.ProductionSlotName, ArmAppServiceSettingsWriter.StagingSlotName })
+        {
+            var unit = read.Slots.GetValueOrDefault(slot)?.GetValueOrDefault(BusinessUnitName);
+            var team = read.Slots.GetValueOrDefault(slot)?.GetValueOrDefault(OwnerTeamName);
+            var (hasUnit, hasTeam) = (!string.IsNullOrWhiteSpace(unit), !string.IsNullOrWhiteSpace(team));
+            if (hasUnit != hasTeam)
+            {
+                half.Add($"on the {slot} slot {(hasUnit ? BusinessUnitName : OwnerTeamName)} is set and " +
+                         $"{(hasUnit ? OwnerTeamName : BusinessUnitName)} is not");
+            }
+            pairs[slot] = hasUnit && hasTeam ? (unit!, team!) : null;
+        }
+        if (half.Count > 0)
+        {
+            return (null, string.Join("; ", half));
+        }
+        var production = pairs[ArmAppServiceSettingsWriter.ProductionSlotName];
+        var staging = pairs[ArmAppServiceSettingsWriter.StagingSlotName];
+        return production is not null && staging is not null && production != staging
+            ? (null, $"{BusinessUnitName} and {OwnerTeamName} are not the same on the production and staging slots")
+            : (production is not { } pair
+                ? null
+                : new Dictionary<string, string>(StringComparer.Ordinal) { [BusinessUnitName] = pair.Unit, [OwnerTeamName] = pair.Team }, null);
+    }
 
     /// <summary>
     /// The settings that are set to another value than <see cref="Values"/>, on either slot. A blank or absent setting is not

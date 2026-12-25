@@ -570,6 +570,37 @@ public sealed class InterStepState
     public string? ExternalCollaboratorsCreatedRoleId { get; set; }
 
     /// <summary>
+    /// H2a: the NAMES (never a value) of the app settings production held when H2a FIRST read them in this run, before any
+    /// redeploy. Written once and never replaced: a repeated H2a, and H13 at the end, compare with this list, because the value
+    /// of a setting that is gone cannot be read again. Empty = there was no App Service yet; null = H2a has not read them.
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (#4645).</remarks>
+    [JsonPropertyName("productionAppSettingNames")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H2a)]
+    public List<string>? ProductionAppSettingNames { get; set; }
+
+    /// <summary>
+    /// H2a: the NAMES of the app settings production held whose value the customer template changed (the template's own names
+    /// win). Null = not known yet, or an attempt stopped before it could compare.
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (#4645).</remarks>
+    [JsonPropertyName("appSettingNamesChangedByTemplate")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H2a)]
+    public List<string>? AppSettingNamesChangedByTemplate { get; set; }
+
+    /// <summary>
+    /// H4b: the settings lists it wrote whole in this run (the base names it passes as exclusive lists). It removes every other
+    /// setting under them on purpose, so those names do not count as missing.
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (#4645).</remarks>
+    [JsonPropertyName("rewrittenAppSettingLists")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H4b)]
+    public List<string>? RewrittenAppSettingLists { get; set; }
+
+    /// <summary>
     /// H7c: the id (GUID "D") of the Direct-message business unit H7c CREATED in this run and has not verified yet, saved the
     /// moment the create returned. A resume finishes that unit instead of refusing it; a unit H7c did not create keeps the
     /// refusal. Null when there is none, and again once H7c completes.

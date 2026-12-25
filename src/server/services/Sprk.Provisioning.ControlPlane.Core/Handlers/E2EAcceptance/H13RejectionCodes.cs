@@ -192,6 +192,12 @@ public static class H13Rejections
     /// </summary>
     public const string CustomerOwnerTeamsFailed = "h13-customer-owner-teams-failed";
 
+    /// <summary>#4645: production lacks an app setting it held when H2a first read them in this run. QuarantineRequired.</summary>
+    public const string AppSettingsMissing = "h13-app-settings-missing";
+
+    /// <summary>#4645: production's app settings could not be read. Resumable.</summary>
+    public const string AppSettingsInconclusive = "h13-app-settings-inconclusive";
+
     /// <summary>#2429: the customer owner teams check reached no verdict (missing input, Dataverse or the BFF's settings unreadable). Resumable.</summary>
     public const string CustomerOwnerTeamsInconclusive = "h13-customer-owner-teams-inconclusive";
 
@@ -327,6 +333,9 @@ public static class H13Gates
 
     /// <summary>Flips to Verified when both customer owner teams H7c set up and the Direct message setup are in the declared state (#2429).</summary>
     public const string CustomerOwnerTeamsVerified = "h13-customer-owner-teams";
+
+    /// <summary>Flips to Verified when production holds every app setting name H2a first read in this run (#4645).</summary>
+    public const string AppSettingsKeptVerified = "h13-app-settings-kept";
 
     /// <summary>Flips to Verified when every ontology policy and version H12b seeded is present, active and in sync (#2300).</summary>
     public const string PolicyConfigurationVerified = "h13-policy-configuration";

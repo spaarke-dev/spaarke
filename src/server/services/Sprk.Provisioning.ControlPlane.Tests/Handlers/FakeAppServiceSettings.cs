@@ -31,12 +31,24 @@ internal sealed class FakeAppServiceSettings : IAppServiceSettingsWriter, IAppSe
     public string? IgnoreWriteOf { get; set; }
     public string? ReadFailure { get; set; }
     public Exception? Throws { get; set; }
+    public Exception? ReadThrows { get; set; }
 
     /// <summary>Refuse every read once a merge has been asked for (a write's read-back).</summary>
     public string? ReadFailureAfterMerge { get; set; }
 
     /// <summary>Optional log shared with other fakes so a test can assert call ORDER across seams.</summary>
     public List<string>? CallLog { get; set; }
+
+    /// <summary>An App Service that does not exist yet.</summary>
+    public static FakeAppServiceSettings NoApp()
+    {
+        var fake = new FakeAppServiceSettings();
+        foreach (var slot in fake.Slots.Values)
+        {
+            slot.Clear();
+        }
+        return fake;
+    }
 
     /// <summary>Both slots hold both Direct message settings.</summary>
     public static FakeAppServiceSettings Configured()
@@ -80,6 +92,10 @@ internal sealed class FakeAppServiceSettings : IAppServiceSettingsWriter, IAppSe
     public Task<AppServiceSettingsReadResult> ReadAsync(AppServiceSettingsReadRequest request, CancellationToken cancellationToken)
     {
         ReadRequests.Add(request);
+        if (ReadThrows is not null)
+        {
+            throw ReadThrows;
+        }
         var refused = ReadFailure ?? (Merges.Count > 0 ? ReadFailureAfterMerge : null);
         return Task.FromResult<AppServiceSettingsReadResult>(refused is not null
             ? new AppServiceSettingsReadResult.Failure(refused)

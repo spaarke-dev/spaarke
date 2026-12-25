@@ -103,10 +103,17 @@ public sealed class ArmWhatIfDriftDetector : IUpgradeDriftDetector
         // already logs with fuller context (runId + customerId); a
         // catch-log-rethrow here would just duplicate that log entry at a
         // lower information level (parity with ArmKeyVaultRefProbe, task 123).
-        var operation = await deploymentResource
-            .WhatIfAsync(WaitUntil.Completed, whatIfContent, cancellationToken)
-            .ConfigureAwait(false);
-        var result = operation.Value;
+        WhatIfOperationResult result;
+        try
+        {
+            result = (await deploymentResource
+                .WhatIfAsync(WaitUntil.Completed, whatIfContent, cancellationToken)
+                .ConfigureAwait(false)).Value;
+        }
+        catch (RequestFailedException ex) when (!ReferenceEquals(request.WithoutSettingValues(ex), ex))
+        {
+            throw request.WithoutSettingValues(ex); // The caller logs it: no app-setting value goes there.
+        }
 
         var driftChanges = (result.Changes ?? Array.Empty<WhatIfChange>())
             .Where(IsNonBenignChange)

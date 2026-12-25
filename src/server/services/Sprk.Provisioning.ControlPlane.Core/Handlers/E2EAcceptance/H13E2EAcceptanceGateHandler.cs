@@ -122,6 +122,7 @@ using Microsoft.Extensions.Options;
 using Spaarke.Contracts.Provisioning;
 using Sprk.Provisioning.ControlPlane.Enqueue;
 using Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed;
+using Sprk.Provisioning.ControlPlane.Handlers.BulkAppSettings;
 using Sprk.Provisioning.ControlPlane.Handlers.SolutionImport;
 using Sprk.Provisioning.ControlPlane.Models;
 using Sprk.Provisioning.ControlPlane.Reconciler;
@@ -161,6 +162,7 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
     private readonly IGridConfigurationRowVerifier _gridRowVerifier;
     private readonly ICustomerOwnerTeamsVerifier _ownerTeamsVerifier;
     private readonly IPolicyConfigurationVerifier _policyVerifier;
+    private readonly IAppServiceSettingsReader _settingsReader;
     private readonly H13AcceptanceOptions _options;
     private readonly ILogger<H13E2EAcceptanceGateHandler> _logger;
 
@@ -180,6 +182,7 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
         IGridConfigurationRowVerifier gridRowVerifier,
         ICustomerOwnerTeamsVerifier ownerTeamsVerifier,
         IPolicyConfigurationVerifier policyVerifier,
+        IAppServiceSettingsReader settingsReader,
         IOptions<H13AcceptanceOptions> options,
         ILogger<H13E2EAcceptanceGateHandler> logger)
     {
@@ -195,6 +198,7 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
         ArgumentNullException.ThrowIfNull(gridRowVerifier);
         ArgumentNullException.ThrowIfNull(ownerTeamsVerifier);
         ArgumentNullException.ThrowIfNull(policyVerifier);
+        ArgumentNullException.ThrowIfNull(settingsReader);
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(logger);
 
@@ -210,6 +214,7 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
         _gridRowVerifier = gridRowVerifier;
         _ownerTeamsVerifier = ownerTeamsVerifier;
         _policyVerifier = policyVerifier;
+        _settingsReader = settingsReader;
         _options = options.Value;
         _logger = logger;
     }
@@ -689,6 +694,36 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
             policyOutcome = new PolicyConfigurationOutcome.Inconclusive($"The policy check threw: {ex.GetType().Name}: {ex.Message}.");
         }
 
+        // (7k) An upgrade keeps the existing app settings (#4645): production still holds every name H2a first read in this run,
+        //      except in the lists H4b wrote whole. Names only; read-only. Nothing recorded = nothing to compare.
+        //      Missing -> QuarantineRequired; no verdict -> Resumable.
+        IReadOnlyList<string> settingsMissing = [];
+        string? settingsUnreadable = null;
+        if (run.InterStepState.ProductionAppSettingNames is { Count: > 0 })
+        {
+            try
+            {
+                var settings = await _settingsReader.ReadAsync(
+                    new AppServiceSettingsReadRequest(subscriptionId, resourceGroupName, appServiceName, Names: null),
+                    cancellationToken).ConfigureAwait(false);
+                if (settings is AppServiceSettingsReadResult.Read readBack
+                    && readBack.Slots.TryGetValue(ArmAppServiceSettingsWriter.ProductionSlotName, out var held))
+                {
+                    settingsMissing = KeptAppSettings.Missing(
+                        run.InterStepState.ProductionAppSettingNames, held.Keys, run.InterStepState.RewrittenAppSettingLists);
+                }
+                else
+                {
+                    settingsUnreadable = (settings as AppServiceSettingsReadResult.Failure)?.Diagnostic ?? "no result for production";
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                _logger.LogError(ex, "H13 app settings check infra fault: runId={RunId} customerId={CustomerId}", envelope.RunId, envelope.CustomerId);
+                settingsUnreadable = $"{ex.GetType().Name}: {ex.Message}";
+            }
+        }
+
         // (7g) External record Documents row (#3426, D-51): H12b's external-record-documents scope created it; it must still be
         //      present, active and in sync with config/external-record-documents.gridconfiguration.json, or every external
         //      record's Documents section shows a load error. Same verifier as (7d), called with this row's definition.
@@ -898,6 +933,11 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
                 "confirm with -Verify -RequireRow, then clear the quarantine and resume.",
                 cancellationToken).ConfigureAwait(false);
         }
+        if (settingsMissing.Count > 0)
+        {
+            return await FailAsync(run, etag, FailureClass.QuarantineRequired, H13Rejections.AppSettingsMissing,
+                KeptAppSettings.MissingDiagnostic(appServiceName, settingsMissing), cancellationToken).ConfigureAwait(false);
+        }
         if (ownerTeamsOutcome is CustomerOwnerTeamsVerificationOutcome.Failed ownerTeamsFailed)
         {
             return await FailAsync(run, etag, FailureClass.QuarantineRequired,
@@ -1059,6 +1099,12 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
                 H13Rejections.ExternalInvoiceFilesConfigurationFailed,
                 $"The invoice Files row check returned an unhandled outcome '{externalFilesOutcome.GetType().Name}'.",
                 cancellationToken).ConfigureAwait(false);
+        }
+        if (settingsUnreadable is not null)
+        {
+            return await FailAsync(run, etag, FailureClass.Resumable, H13Rejections.AppSettingsInconclusive,
+                $"The app settings of '{appServiceName}' could not be read, so H13 cannot tell whether the existing ones were kept " +
+                $"(#4645): {settingsUnreadable}", cancellationToken).ConfigureAwait(false);
         }
         if (ownerTeamsOutcome is CustomerOwnerTeamsVerificationOutcome.Inconclusive ownerTeamsInconclusive)
         {
@@ -1605,6 +1651,7 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
         run.GateStates[H13Gates.ExternalInvoiceFilesConfigurationVerified] = verified;   // #2960
         run.GateStates[H13Gates.CustomerOwnerTeamsVerified] = verified;   // #2429
         run.GateStates[H13Gates.PolicyConfigurationVerified] = verified;   // #2300
+        run.GateStates[H13Gates.AppSettingsKeptVerified] = verified;   // #4645
         run.GateStates[H13Gates.TrapCatalogVerified] = verified;
         run.GateStates[H13Gates.InvariantCatalogVerified] = verified;
         run.GateStates[H13Gates.CostEnvelopeVerified] = new GateEntry

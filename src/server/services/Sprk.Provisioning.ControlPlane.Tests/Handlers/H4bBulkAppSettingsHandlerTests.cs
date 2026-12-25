@@ -1380,7 +1380,8 @@ public sealed class H4bBulkAppSettingsHandlerTests
     public async Task AC20_IndexedEntry_WritesEveryTenantInOrder_AndOwnsTheListKey()
     {
         var writer = FakeSettingsWriter.Succeeds();
-        var handler = Build(new FakeRepository(BuildRun(), "etag-20"),
+        var repo = new FakeRepository(BuildRun(), "etag-20");
+        var handler = Build(repo,
             FakePerEnvManifest.Success([.. BuildStandardEntries(), WorkforceEntry()]),
             writer, FakeHealthzProbe.Success(), new FakeContainerLogFetcher());
 
@@ -1394,6 +1395,8 @@ public sealed class H4bBulkAppSettingsHandlerTests
             .Should().HaveCount(2, "one setting per tenant, no bare key");
         request.ExclusiveListKeys.Should().Equal(["WorkforceIdentity__CustomerTenantIds"],
             "the writer removes any other WorkforceIdentity__CustomerTenantIds__* on both slots");
+        repo.LastWrittenRun!.InterStepState.RewrittenAppSettingLists.Should().Equal(request.ExclusiveListKeys,
+            "H13 does not count a name H4b removes on purpose as missing (#4645)");
     }
 
     [Theory]

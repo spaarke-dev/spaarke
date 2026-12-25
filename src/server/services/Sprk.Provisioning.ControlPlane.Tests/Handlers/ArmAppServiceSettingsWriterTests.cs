@@ -291,6 +291,46 @@ public sealed class ArmAppServiceSettingsWriterTests
         failure.Diagnostic.Should().Contain("staging slot").And.Contain("404").And.NotContain(SecretLookingValue);
     }
 
+    [Fact]
+    public async Task ReadAsync_NoNames_ReturnsEverySettingOfBothSlots()
+    {
+        var arm = new FakeAppServiceArm(
+            production: new() { ["Switch__A"] = "false", ["Not__Known__Here"] = "x" }, staging: new() { ["Only__Staging"] = "" });
+
+        var result = await NewWriter(arm).ReadAsync(
+            new AppServiceSettingsReadRequest(SubscriptionId, ResourceGroupName, AppServiceName, Names: null), CancellationToken.None);
+
+        var read = result.Should().BeOfType<AppServiceSettingsReadResult.Read>().Subject;
+        read.Slots["production"].Should().BeEquivalentTo(new Dictionary<string, string> { ["Switch__A"] = "false", ["Not__Known__Here"] = "x" });
+        read.Slots["staging"].Should().BeEquivalentTo(new Dictionary<string, string> { ["Only__Staging"] = "" });
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.NotFound, "ResourceNotFound", true)]
+    [InlineData(HttpStatusCode.NotFound, "ResourceGroupNotFound", true)]
+    [InlineData(HttpStatusCode.NotFound, "SubscriptionNotFound", false)]
+    [InlineData(HttpStatusCode.Forbidden, "AuthorizationFailed", false)]
+    public async Task ReadAsync_MissingAppIsEmpty_OnlyForAnAppThatIsNotThere(HttpStatusCode status, string code, bool empty)
+    {
+        var writer = new ArmAppServiceSettingsWriter(
+            ArmSdkTestFakes.NewArmClient(ArmSdkTestFakes.NewHandler(_ =>
+                ArmSdkTestFakes.JsonResponse(status, ArmSdkTestFakes.ArmErrorBody(code, "refused")))),
+            NullLogger<ArmAppServiceSettingsWriter>.Instance);
+
+        var result = await writer.ReadAsync(
+            new AppServiceSettingsReadRequest(SubscriptionId, ResourceGroupName, AppServiceName, Names: null, MissingAppIsEmpty: true),
+            CancellationToken.None);
+
+        if (empty)
+        {
+            result.Should().BeOfType<AppServiceSettingsReadResult.Read>().Which.Slots.Values.Should().HaveCount(2).And.OnlyContain(s => s.Count == 0);
+        }
+        else
+        {
+            result.Should().BeOfType<AppServiceSettingsReadResult.Failure>().Which.Diagnostic.Should().Contain(code);
+        }
+    }
+
     // ---------- helpers ----------
 
     private static string SitePath =>

@@ -199,8 +199,18 @@ public sealed class ArmDeploymentRunner : IBicepDeployRunner
             // the CogSvc-soft-lock-persistent diagnostic prefix so H2a maps to
             // Resumable + CogSvcSoftLockPersistent (not Quarantine).
             deployOperation = await RetryOnCogSvcRequestConflictAsync(
-                (attempt, ct) => subscriptionResource.GetArmDeployments()
-                    .CreateOrUpdateAsync(WaitUntil.Completed, deploymentName, content, ct),
+                async (attempt, ct) =>
+                {
+                    try
+                    {
+                        return await subscriptionResource.GetArmDeployments()
+                            .CreateOrUpdateAsync(WaitUntil.Completed, deploymentName, content, ct).ConfigureAwait(false);
+                    }
+                    catch (RequestFailedException ex) when (!ReferenceEquals(request.WithoutSettingValues(ex), ex))
+                    {
+                        throw request.WithoutSettingValues(ex); // Everything below logs or reports this text.
+                    }
+                },
                 DefaultCogSvcRetryBackoffs,
                 Task.Delay,
                 _logger,
@@ -445,8 +455,17 @@ public sealed class ArmDeploymentRunner : IBicepDeployRunner
         {
             payload["openAiLocation"] = new { value = request.OpenAiLocation };
         }
+        // An upgrade keeps the existing app settings: the deploy replaces production's whole set, so the template joins them to its
+        // own (which win). A secureObject parameter: ARM keeps no value of it in the deployment history.
+        if (request.ExistingAppSettings is { Count: > 0 } existing)
+        {
+            payload[ExistingAppSettingsParameter] = new { value = existing };
+        }
         return BinaryData.FromObjectAsJson(payload);
     }
+
+    /// <summary>customer.bicep's secure parameter for the app settings production holds now.</summary>
+    internal const string ExistingAppSettingsParameter = "existingAppSettings";
 
     /// <summary>
     /// The ARM outputs H2a cannot complete without — every name <see cref="MapOutputs"/> reads into a field that

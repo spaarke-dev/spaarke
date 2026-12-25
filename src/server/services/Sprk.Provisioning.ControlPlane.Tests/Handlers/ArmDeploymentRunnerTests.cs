@@ -387,6 +387,50 @@ public sealed class ArmDeploymentRunnerTests
         failure.Diagnostic.Should().Contain("QuotaExceeded");
     }
 
+    // ---------- #4645: an upgrade keeps the existing app settings ----------
+
+    [Fact]
+    public void BuildParametersPayload_SendsTheExistingAppSettingsUnchanged_AndNothingWhenThereAreNone()
+    {
+        var existing = new Dictionary<string, string> { ["Not__Known__Here"] = "[\"a\"]", ["Some__Switch"] = "false", ["Blank"] = "" };
+
+        using var payload = System.Text.Json.JsonDocument.Parse(ArmDeploymentRunner.BuildParametersPayload(
+            NewRequest() with { ExistingAppSettings = existing }, null!).ToString());
+        payload.RootElement.GetProperty("existingAppSettings").GetProperty("value").EnumerateObject()
+            .ToDictionary(p => p.Name, p => p.Value.GetString()!).Should().BeEquivalentTo(existing);
+
+        foreach (var none in new[] { null, new Dictionary<string, string>() })
+        {
+            using var without = System.Text.Json.JsonDocument.Parse(ArmDeploymentRunner.BuildParametersPayload(
+                NewRequest() with { ExistingAppSettings = none }, null!).ToString());
+            without.RootElement.TryGetProperty("existingAppSettings", out _).Should().BeFalse();
+        }
+    }
+
+    [Fact]
+    public async Task DeployAsync_ArmRepeatsASettingValueInItsError_TheValueReachesNoLogAndNoDiagnostic()
+    {
+        const string value = "a value with \"quotes\" that is never shown";
+        var handler = ArmSdkTestFakes.NewHandler(request =>
+            request.RequestUri!.AbsolutePath.Contains("Microsoft.Resources/deployments", StringComparison.OrdinalIgnoreCase)
+                ? ArmSdkTestFakes.JsonResponse(HttpStatusCode.BadRequest, System.Text.Json.JsonSerializer.Serialize(
+                    new { error = new { code = "InvalidTemplateDeployment", message = $"The setting Some__Name = {value} is refused." } }))
+                : RespondHappyPath(request));
+        var logger = new TextLogger<ArmDeploymentRunner>();
+        var runner = new ArmDeploymentRunner(ArmSdkTestFakes.NewArmClient(handler), ArmSdkTestFakes.NewBlobContainerClient(handler),
+            Options.Create(NewOptions()), Identity(), logger);
+
+        var outcome = await runner.DeployAsync(
+            NewRequest() with { ExistingAppSettings = new Dictionary<string, string> { ["Some__Name"] = value } }, CancellationToken.None);
+
+        var diagnostic = outcome.Should().BeOfType<BicepDeployOutcome.Failure>().Subject.Diagnostic;
+        diagnostic.Should().Contain("InvalidTemplateDeployment").And.Contain("Some__Name");
+        foreach (var text in logger.Texts.Append(diagnostic))
+        {
+            text.Should().NotContain("that is never shown");
+        }
+    }
+
     // ---------- T5 manifest missing requested template ----------
 
     [Fact]

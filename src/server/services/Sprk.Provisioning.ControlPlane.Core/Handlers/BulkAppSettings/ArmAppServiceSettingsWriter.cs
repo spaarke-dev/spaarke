@@ -175,21 +175,24 @@ public sealed class ArmAppServiceSettingsWriter : IAppServiceSettingsWriter, IAp
         ArgumentException.ThrowIfNullOrWhiteSpace(request.SubscriptionId);
         ArgumentException.ThrowIfNullOrWhiteSpace(request.ResourceGroupName);
         ArgumentException.ThrowIfNullOrWhiteSpace(request.AppServiceName);
-        ArgumentNullException.ThrowIfNull(request.Names);
 
         var site = _armClient.GetWebSiteResource(WebSiteResource.CreateResourceIdentifier(
             request.SubscriptionId, request.ResourceGroupName, request.AppServiceName));
         var slot = ProductionSlotName;
         try
         {
-            var production = await site.GetApplicationSettingsAsync(cancellationToken).ConfigureAwait(false);
+            var production = await ReadSlotAsync(async () =>
+                (await site.GetApplicationSettingsAsync(cancellationToken).ConfigureAwait(false)).Value.Properties).ConfigureAwait(false);
             slot = StagingSlotName;
-            var stagingSlot = (await site.GetWebSiteSlotAsync(StagingSlotName, cancellationToken).ConfigureAwait(false)).Value;
-            var staging = await stagingSlot.GetApplicationSettingsSlotAsync(cancellationToken).ConfigureAwait(false);
+            var staging = await ReadSlotAsync(async () =>
+            {
+                var stagingSlot = (await site.GetWebSiteSlotAsync(StagingSlotName, cancellationToken).ConfigureAwait(false)).Value;
+                return (await stagingSlot.GetApplicationSettingsSlotAsync(cancellationToken).ConfigureAwait(false)).Value.Properties;
+            }).ConfigureAwait(false);
             return new AppServiceSettingsReadResult.Read(new Dictionary<string, IReadOnlyDictionary<string, string>>(StringComparer.Ordinal)
             {
-                [ProductionSlotName] = SelectNamed(production.Value.Properties, request.Names),
-                [StagingSlotName] = SelectNamed(staging.Value.Properties, request.Names),
+                [ProductionSlotName] = SelectNamed(production, request.Names),
+                [StagingSlotName] = SelectNamed(staging, request.Names),
             });
         }
         catch (RequestFailedException ex)
@@ -202,21 +205,33 @@ public sealed class ArmAppServiceSettingsWriter : IAppServiceSettingsWriter, IAp
                 $"(resource group '{request.ResourceGroupName}', HTTP {ex.Status}, {ex.ErrorCode ?? "no-error-code"}): " +
                 FirstLine(ex.Message));
         }
+
+        async Task<IDictionary<string, string>?> ReadSlotAsync(Func<Task<IDictionary<string, string>>> read)
+        {
+            try
+            {
+                return await read().ConfigureAwait(false);
+            }
+            catch (RequestFailedException ex) when (request.MissingAppIsEmpty && ex.Status == 404
+                && !string.Equals(ex.ErrorCode, "SubscriptionNotFound", StringComparison.OrdinalIgnoreCase))
+            {
+                return null; // The site, the slot or its resource group is not there yet.
+            }
+        }
     }
 
     /// <summary>The named settings present in <paramref name="settings"/> (ordinal names); every other setting is dropped.</summary>
     internal static IReadOnlyDictionary<string, string> SelectNamed(
         IEnumerable<KeyValuePair<string, string>>? settings,
-        IReadOnlyList<string> names)
+        IReadOnlyList<string>? names)
     {
-        ArgumentNullException.ThrowIfNull(names);
-        var wanted = new HashSet<string>(names, StringComparer.Ordinal);
+        var wanted = names is null ? null : new HashSet<string>(names, StringComparer.Ordinal);
         var selected = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var (key, value) in settings ?? [])
         {
-            if (wanted.Contains(key))
+            if (wanted is null || wanted.Contains(key))
             {
-                selected[key] = value;
+                selected[key] = value ?? string.Empty;
             }
         }
         return selected;

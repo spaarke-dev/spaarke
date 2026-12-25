@@ -107,6 +107,36 @@ public static class BicepDeployRejectionCodes
     public const string TemplateOutputsMissing = "template-outputs-missing";
 
     /// <summary>
+    /// The resolved ARM template does not declare the secure parameter that keeps the existing app settings: it was published
+    /// before that was added. Nothing was deployed: Resumable once the current template is published.
+    /// </summary>
+    public const string TemplateParametersMissing = "template-parameters-missing";
+
+    /// <summary>
+    /// Production's app settings could not be read, before the redeploy (nothing was deployed) or after it (Resumable: H2a runs
+    /// again and reads first).
+    /// </summary>
+    public const string AppSettingsUnreadable = "app-settings-unreadable";
+
+    /// <summary>
+    /// App settings that production held at this run's first read are gone. Their values cannot be read any more, so the names
+    /// are listed and an administrator sets them again (QuarantineRequired).
+    /// </summary>
+    public const string AppSettingsMissing = "app-settings-missing";
+
+    /// <summary>
+    /// Exactly one of the two Direct message settings is set on a slot, or the slots hold different pairs, before the redeploy.
+    /// Nothing was deployed; an owner decision (QuarantineRequired).
+    /// </summary>
+    public const string DirectMessageSettingsInconsistent = "direct-message-settings-inconsistent";
+
+    /// <summary>
+    /// After the redeploy the staging slot could not be given the pair of Direct message settings production holds (Resumable: a
+    /// resume runs H2a again, which converges).
+    /// </summary>
+    public const string DirectMessageSettingsSlotFailed = "direct-message-settings-slot-failed";
+
+    /// <summary>
     /// HANDLER-05 (Wave 2 pre-dispatch remediation 2026-08-27) — F10 verbatim.
     /// One of H2a's globally-namespaced resource names (Storage account /
     /// Service Bus namespace / Key Vault when covered) is already taken by
