@@ -77,6 +77,29 @@ internal static class IpRenewalHistorySource
     }
 
     /// <summary>
+    /// The rows at <paramref name="rowIds"/>, as <see cref="ReadRowAsync"/> reads one: a row that is not there is left out of a completed read. ONE query, and
+    /// none for no id. No answer, or a partial one, throws.
+    /// </summary>
+    internal static async Task<IReadOnlyList<Entity>> ReadRowsAtAsync(
+        IGenericEntityService entities, IReadOnlyCollection<Guid> rowIds, IReadOnlyList<string> columns, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(entities);
+        ArgumentNullException.ThrowIfNull(rowIds);
+        ArgumentNullException.ThrowIfNull(columns);
+        if (rowIds.Count == 0)
+            return [];
+        var query = new QueryExpression(IpRenewalPeriodWriter.Table) { ColumnSet = new ColumnSet([.. Columns.Union(columns)]) };
+        var either = new FilterExpression(LogicalOperator.Or);
+        foreach (var chunk in rowIds.Chunk(InChunk))
+            either.AddCondition(IpRenewalPeriodWriter.IdColumn, ConditionOperator.In, chunk.Cast<object>().ToArray());
+        query.Criteria.AddFilter(either);
+
+        var answer = await entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)
+                     ?? throw new InvalidOperationException("The renewal rows were not answered.");
+        return answer.MoreRecords ? throw new InvalidOperationException("The renewal rows did not fit in one page.") : answer.Entities;
+    }
+
+    /// <summary>
     /// The kind of every creator of <paramref name="rows"/> that is not <paramref name="me"/>, and of every on-behalf-of user of a person's row:
     /// each user read once, none when every row is this application's. A completed read that finds no such user is an answer
     /// (<see cref="IpRenewalCreatorKind.NotKnown"/>). A creator's read that fails throws, and nothing is kept between calls, so the retry asks

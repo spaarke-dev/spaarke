@@ -1,4 +1,5 @@
 using Mono.Cecil;
+using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Signals;
 using Xunit;
@@ -12,6 +13,8 @@ namespace Spaarke.ArchTests;
 /// <list type="bullet">
 /// <item><b>The close's record</b> (<c>DecisionRecordWriter.WriteIpPeriodCloseAsync</c>).</item>
 /// <item><b>The correction's records</b> (<c>DecisionRecordWriter.WriteIpPeriodCorrectionAsync</c>): the statement of a mistake, and the true outcome.</item>
+/// <item><b>The statements in force</b> (<c>IpClosedByMistakeReader.ReadInForceAsync</c>, <c>ReadAsync</c>): read as the application, so a caller has decided
+/// who may ask.</item>
 /// </list>
 /// Enforced by: this guard, with must-fire controls (a call, a method group, a lambda) and must-not-fire controls (an allowed caller, a name only, the real
 /// assembly). Not covered: reflection and <c>dynamic</c> (code review).
@@ -24,12 +27,18 @@ public class IpPeriodCloseCallerGuardTests
     private const string Renewals = "Sprk.Bff.Api.Services.Ip.Renewals.";
     private const string Fixtures = "Spaarke.ArchTests.IpPeriodCloseGuardControlFixtures";
 
-    private static readonly string[] PinNames = ["close record", "correction record"];
+    private const string Reader = "Sprk.Bff.Api.Services.Ip.IpClosedByMistakeReader";
+    private const string RightIds = "System.Collections.Generic.IReadOnlyCollection`1<System.Guid>";
+
+    private static readonly string[] PinNames = ["close record", "correction record", "statements in force", "statements and clashes"];
 
     private static (MemberSig Target, IReadOnlySet<MemberSig> Allowed) PinOf(string pin) => pin switch
     {
         "close record" => (Sig(RecordWriter, "WriteIpPeriodCloseAsync", Renewals + "IpPeriodCloseFacts", "System.String", Identities, Ct), new HashSet<MemberSig>()),
         "correction record" => (Sig(RecordWriter, "WriteIpPeriodCorrectionAsync", Renewals + "IpPeriodCorrection", Identities, Ct), new HashSet<MemberSig>()),
+        "statements in force" => (Sig(Reader, "ReadInForceAsync", RightIds, Ct), new HashSet<MemberSig>()),
+        // The reader's own short form is the one caller.
+        "statements and clashes" => (Sig(Reader, "ReadAsync", RightIds, Ct), new HashSet<MemberSig> { Sig(Reader, "ReadInForceAsync", RightIds, Ct) }),
         _ => throw new ArgumentOutOfRangeException(nameof(pin)),
     };
 
@@ -62,6 +71,9 @@ public class IpPeriodCloseCallerGuardTests
     [InlineData("close record", nameof(IpPeriodCloseGuardControlFixtures.CloseMethodGroup))]
     [InlineData("correction record", nameof(IpPeriodCloseGuardControlFixtures.CorrectionCall))]
     [InlineData("correction record", nameof(IpPeriodCloseGuardControlFixtures.CorrectionLambda))]
+    [InlineData("statements in force", nameof(IpPeriodCloseGuardControlFixtures.InForceCall))]
+    [InlineData("statements in force", nameof(IpPeriodCloseGuardControlFixtures.InForceMethodGroup))]
+    [InlineData("statements and clashes", nameof(IpPeriodCloseGuardControlFixtures.StatementsLambda))]
     public void FiresOutsideTheAllowList(string pin, string fixture)
     {
         using var module = ModuleDefinition.ReadModule(typeof(IpPeriodCloseGuardControlFixtures).Assembly.Location);
@@ -107,6 +119,14 @@ internal static class IpPeriodCloseGuardControlFixtures
     internal static Func<IpPeriodCorrection, Task> CorrectionLambda(DecisionRecordWriter records, ApplicationRecordIdentities identities) =>
         correction => records.WriteIpPeriodCorrectionAsync(correction, identities, CancellationToken.None);
 
+    internal static Task<IReadOnlyList<IpClosedByMistake>> InForceCall(IpClosedByMistakeReader reader) => reader.ReadInForceAsync([], CancellationToken.None);
+
+    internal static Func<IReadOnlyCollection<Guid>, CancellationToken, Task<IReadOnlyList<IpClosedByMistake>>> InForceMethodGroup(IpClosedByMistakeReader reader) =>
+        reader.ReadInForceAsync;
+
+    internal static Func<Task<IpMistakeStatements>> StatementsLambda(IpClosedByMistakeReader reader) => () => reader.ReadAsync([], CancellationToken.None);
+
     internal static string NameOnly() =>
-        nameof(DecisionRecordWriter.WriteIpPeriodCloseAsync) + nameof(DecisionRecordWriter.WriteIpPeriodCorrectionAsync);
+        nameof(DecisionRecordWriter.WriteIpPeriodCloseAsync) + nameof(DecisionRecordWriter.WriteIpPeriodCorrectionAsync)
+        + nameof(IpClosedByMistakeReader.ReadInForceAsync) + nameof(IpClosedByMistakeReader.ReadAsync);
 }

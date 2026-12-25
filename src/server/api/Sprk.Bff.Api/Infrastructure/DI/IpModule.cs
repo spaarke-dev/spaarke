@@ -59,6 +59,9 @@ public static class IpModule
             sp.GetRequiredService<Sprk.Bff.Api.Services.Signals.DecisionRecordWriter>().WriterUserIdAsync,
             Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.BffApplicationIdsFrom(sp.GetRequiredService<IConfiguration>()),
             sp.GetRequiredService<ILogger<Sprk.Bff.Api.Services.Ip.IpReinstatementReader>>()));
+        // Close a renewal period by hand, slice S2: THE reader of the statements "closed by mistake" that are in force. It takes the identities of its trust
+        // check from the reader above. Justification (CLAUDE.md section 11) in its remarks.
+        services.AddScoped<Sprk.Bff.Api.Services.Ip.IpClosedByMistakeReader>();
 
         // Task 061 (FR-21): the ONE adapter that reads an IP right's facts. It implements the rules engine's port IIpFactSource and serves
         // GET /api/ip/rights/{id}/facts from the same code. A plain AddScoped, not TryAdd: AddIpModule runs before AddRulesModule, whose
