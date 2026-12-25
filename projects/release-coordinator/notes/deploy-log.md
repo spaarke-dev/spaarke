@@ -2,6 +2,14 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-25 — Control plane (provisioning service) at master `8e32dd6d35`: LIVE, API and Worker
+
+- **Asked by:** provisioning-r1. It also reaches ACME. **Owner's go:** given in this session on 2026-12-25 ("Yes, update it", for this commit). Without #4559.
+- **Checks before:** the Worker's Graph permission read back (granted by the owner's approval in provisioning's session); no environment row with a current run; queue `sprk-provisioning-jobs` 0 active, 0 scheduled, 10 dead letters (left); BFF build 101's watch finished.
+- **Deploy:** `scripts/provisioning/Deploy-ControlPlane.ps1 -Environment dev -Target Both -Swap` from a clean checkout, 15:49:27Z to 15:55:34Z, exit 0, all the script's checks OK (health, queue properties, required settings).
+- **Read-back 15:57Z:** the live API and Worker files both carry `8e32dd6d35`; `/healthz` and `/ping` 200 on both; still no current run; queue unchanged. No provisioning run has used it yet: provisioning's after-checks are to come.
+- **Way back, only while no new run has started:** API: swap the slots back (staging now holds the earlier API, `fd94b72588`). Worker: redeploy `b531468657`. After a run, fix forward.
+
 ## 2026-12-25 — Dev BFF build 101: `421a7378f5` (master): LIVE, watch PASSED
 
 - **Contents since 100:** #4592, #4607, #4608, #4612, #4614, #4619, #4630, #4632, #4640, #4642, #4646, #4649, #4653, #4655, #4656, #4660 (#4664 is a script and tests, #4665 notes). No IP module, no setting or schema step.
