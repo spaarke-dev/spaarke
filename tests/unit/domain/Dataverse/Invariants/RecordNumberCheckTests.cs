@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Frozen;
 using System.Xml.Linq;
 using FluentAssertions;
@@ -694,20 +695,22 @@ internal static class RecordNumberFixture
                 keys.ToDictionary(k => k, _ => InheritedPermission.FromTops([AccessPermissionLevels.Standard]) with { RowVersion = OwnerFixture.ParentVersion }));
     }
 
-    /// <summary>A <see cref="RecordNumberCheck.RecordNumberTaken"/> loader over a fixed set of holders; it records the keys asked.</summary>
+    /// <summary>A <see cref="RecordNumberCheck.RecordNumberTaken"/> loader over a fixed set of holders; it records the keys asked,
+    /// from several classes at the same time (<see cref="Registry"/> is one object).</summary>
     public sealed class TakenLoader(IReadOnlyDictionary<RecordNumberKey, RecordNumberHolders> held)
         : ReferenceFactLoader<RecordNumberKey, RecordNumberHolders>
     {
-        private readonly List<RecordNumberKey> _asked = [];
+        private readonly ConcurrentQueue<RecordNumberKey> _asked = [];
 
-        public IReadOnlyList<RecordNumberKey> Asked => _asked;
+        public IReadOnlyList<RecordNumberKey> Asked => [.. _asked];
 
         public override ReferenceFactKind<RecordNumberKey, RecordNumberHolders> Kind => RecordNumberCheck.RecordNumberTaken;
 
         protected override Task<IReadOnlyDictionary<RecordNumberKey, RecordNumberHolders>> LoadAsync(
             IReadOnlyCollection<RecordNumberKey> keys, InvariantWriteContext context, CancellationToken ct)
         {
-            _asked.AddRange(keys);
+            foreach (var key in keys)
+                _asked.Enqueue(key);
             IReadOnlyDictionary<RecordNumberKey, RecordNumberHolders> found = keys
                 .Select(key => held.FirstOrDefault(h => RecordNumberKey.Comparer.Equals(h.Key, key)))
                 .Where(h => h.Value is not null)

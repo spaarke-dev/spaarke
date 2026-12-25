@@ -284,6 +284,14 @@ internal sealed class InheritedAccessPermissionJudgment
                && (!_holdsPair || (Empty(TypeColumn) && Empty(IdColumn)));
     }
 
+    /// <summary>The answer <see cref="Judge"/> takes from the record <paramref name="id"/> of <paramref name="table"/>; not loaded when
+    /// the row takes none from it: it is no filing parent of the row, or an Update does not move the filing.</summary>
+    internal FactLookup<InheritedPermission> AnswerFrom(InvariantRow row, string table, Guid id, IReferenceSnapshot refs) =>
+        Read(row, out _) is { } filed
+            ? filed.Parents.Where(p => p.Id == id && string.Equals(p.Table, table, StringComparison.OrdinalIgnoreCase))
+                .Select(p => FactOf(p, filed, refs)).FirstOrDefault()
+            : FactLookup<InheritedPermission>.NotLoaded;
+
     /// <summary>What was loaded for <paramref name="parent"/>, under its table and id or under the pair that names it.</summary>
     private static FactLookup<InheritedPermission> FactOf(Parent parent, Filed filed, IReferenceSnapshot refs)
     {

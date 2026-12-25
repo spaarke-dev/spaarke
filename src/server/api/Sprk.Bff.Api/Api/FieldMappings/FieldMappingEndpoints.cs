@@ -1709,7 +1709,7 @@ public static class FieldMappingEndpoints
                 var recordFieldResults = new List<FieldMappingResultDto>();
                 var mappedRules = new List<FieldMappingRuleDto>();
 
-                foreach (var rule in rules.OrderBy(r => r.Priority))
+                foreach (var rule in rules.OrderBy(r => r.Priority).ThenBy(r => r.Id))
                 {
                     // Task 022c (unified-access-control-r2, 2026-11-12): an access column is never a mapping target, on any table
                     // and from any source (RecordCreationService.AccessColumnsNeverMapped, the list Repair uses). A stored rule

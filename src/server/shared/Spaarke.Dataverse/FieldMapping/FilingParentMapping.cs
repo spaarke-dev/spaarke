@@ -36,6 +36,11 @@ public sealed record FilingParentMappingInput
     /// it. An empty map is an answer; leaving the member out does not compile.</summary>
     public required IReadOnlyDictionary<string, string> AlsoNeverFill { get; init; }
 
+    /// <summary>What the caller did about the columns that give somebody access: they are in <see cref="AlsoNeverFill"/>, or why they
+    /// need not be. <see cref="FilingParentMapping.PlanFill"/> refuses to run when it does not fit the table and the operation, or when a
+    /// column of the canonical list is missing that has to be there.</summary>
+    public required ConferringColumns Conferring { get; init; }
+
     /// <summary>The columns the caller's own app-only refusal refuses, each with its code. Reported whether or not the row holds a
     /// value.</summary>
     public required IReadOnlyDictionary<string, string> AlsoRefused { get; init; }
@@ -86,7 +91,12 @@ public sealed record FilingParentMappingResult(
     IReadOnlyList<MappedTargetOutcome> Targets,
     IReadOnlyList<SecuredSourceCopy> SecuredCopies,
     IReadOnlyList<string> AccessModelColumns,
-    IReadOnlySet<string> FaultedTargets);
+    IReadOnlySet<string> FaultedTargets)
+{
+    /// <summary>The value of each target left out because its column does not take it (<see cref="MappedValueFit"/>), as the rules made
+    /// it. A load asks whether a part of the metadata that was not stated is the only reason; Repair does not read it. Never logged.</summary>
+    internal IReadOnlyDictionary<string, object> Misfits { get; init; } = new Dictionary<string, object>();
+}
 
 /// <summary>Which source columns a mapping may read and copy.</summary>
 /// <param name="Copyable">The columns to read and copy, or <c>null</c> when the metadata does not say whether
@@ -159,6 +169,8 @@ public static class FilingParentMapping
     /// <param name="input">What the caller read and decided.</param>
     /// <param name="warnings">Receives the engine's warnings.</param>
     /// <param name="logger">The engine's logger.</param>
+    /// <exception cref="InvalidOperationException">The caller left an access-conferring column out where it may not
+    /// (<see cref="ConferringColumns"/>). Nothing was read or mapped; the message names the table and the columns.</exception>
     public static FilingParentMappingResult PlanFill(FilingParentMappingInput input, List<string> warnings, ILogger logger)
     {
         ArgumentNullException.ThrowIfNull(input);
@@ -171,6 +183,19 @@ public static class FilingParentMapping
             Table = input.Table.Trim().ToLowerInvariant(),
             Rules = [.. input.Rules.Select(MappingColumnRules.NormalizedRule)],
         };
+
+        if (!input.Conferring.Fits(input.Table, input.Operation))
+        {
+            throw new InvalidOperationException(
+                $"The columns that give access must be named to map into a {input.Table} with this operation; nothing was mapped.");
+        }
+
+        if (input.Conferring.MissingFrom(input.Table, input.AlsoNeverFill.Keys) is { Count: > 0 } missing)
+        {
+            throw new InvalidOperationException(
+                $"The columns of a {input.Table} that are never filled do not name {string.Join(", ", missing)}, which give access; nothing "
+                + "was mapped.");
+        }
 
         var columns = input.Rules
             .Select(r => r.TargetField?.Trim())
@@ -212,6 +237,7 @@ public static class FilingParentMapping
         var refused = new Dictionary<string, string>(input.AlsoRefused, StringComparer.OrdinalIgnoreCase);
         var isEmailDocument = input.IsEmailDocument || EmailDocumentMappingRule.IsEmailDocument(input.Row);
         var fill = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
+        var misfits = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
         var outcomes = new List<MappedTargetOutcome>(columns.Length);
         foreach (var column in columns)
         {
@@ -258,6 +284,7 @@ public static class FilingParentMapping
             if (unfit is not null || columnValue is null)
             {
                 // A value Dataverse would refuse is left out, so it cannot fail the whole write.
+                misfits[column] = value;
                 outcomes.Add(new MappedTargetOutcome(
                     column, MappedTargetState.LeftOut, unfit ?? FieldMappingReason.ValueTypeMismatch));
                 continue;
@@ -268,7 +295,8 @@ public static class FilingParentMapping
         }
 
         return new FilingParentMappingResult(
-            fill, outcomes, SecuredCopiesOf(input.Rules, plan.CopiedSecured, fill), plan.AccessModelColumns, faulted);
+            fill, outcomes, SecuredCopiesOf(input.Rules, plan.CopiedSecured, fill), plan.AccessModelColumns, faulted)
+        { Misfits = misfits };
     }
 
     /// <summary>

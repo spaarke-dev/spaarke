@@ -8,11 +8,12 @@
 // declared name sits in the root, Secure Record or the ontology writer's unit. The directly assigned Billing Rule Reader
 // has isinherited 0 and Read at Deep on exactly its file's tables, no team holds it, its root copy is assigned to nobody,
 // and every holder of the customer unit's copy holds its holder privilege and is homed in that unit or below; and the org
-// setting EnableOwnershipAcrossBusinessUnits is on.
+// setting EnableOwnershipAcrossBusinessUnits is on. And the Direct message setup, a required part of every environment: its
+// business unit, team and role pass every check of H7c's, and both BFF settings name them on the production and staging slots.
 //
 // VERDICTS: Passed | Failed (H13 quarantines: drift, or the environment refused — the customer unit is the root, Secure
 // Record, not a direct child of the root …) | Inconclusive (H13 fails Resumable: a missing input or an unreachable
-// Dataverse — no verdict). Never writes: the verifier must not alter what it verifies.
+// Dataverse or settings read — no verdict). Never writes: the verifier must not alter what it verifies.
 //
 // PLACEMENT (CLAUDE.md §11): Existing — H13's secure-isolation census (task 260) grades the Secure Record topology through
 // the BFF, not these teams, and the customer-mailbox check (task 263) is the pattern copied here; Extension — reuses H7c's
@@ -20,6 +21,7 @@
 // — a stamp could reach Ready with a team someone added a member to, and every hard-deny write the BFF makes would refuse.
 // -----------------------------------------------------------------------------
 
+using Sprk.Provisioning.ControlPlane.Handlers.BulkAppSettings;
 using Sprk.Provisioning.ControlPlane.Handlers.CustomerOwnerTeams;
 using Sprk.Provisioning.ControlPlane.Handlers.SecureRecordSetup;
 
@@ -33,12 +35,18 @@ public interface ICustomerOwnerTeamsVerifier
 }
 
 /// <summary>What H13 knows about the run.</summary>
+/// <param name="SubscriptionId">The customer's subscription (intake).</param>
+/// <param name="ResourceGroupName">The stamp's resource group (H2a).</param>
+/// <param name="AppServiceName">The stamp BFF whose settings are read on both slots (H2a).</param>
 /// <param name="OntologyWriterBusinessUnitId">H10's InterStepState.OntologyWriterBusinessUnitId; blank = not recorded (found by name only).</param>
 public sealed record CustomerOwnerTeamsVerificationRequest(
     string TenantId,
     string DataverseUrl,
     string BffAppRegId,
     string CustomerBusinessUnitId,
+    string SubscriptionId,
+    string ResourceGroupName,
+    string AppServiceName,
     string OntologyWriterBusinessUnitId = "");
 
 /// <summary>Passed | Failed | Inconclusive.</summary>
@@ -46,7 +54,7 @@ public abstract record CustomerOwnerTeamsVerificationOutcome
 {
     private CustomerOwnerTeamsVerificationOutcome() { }
 
-    /// <summary>Every declared team and role, and the org setting, are in the declared state.</summary>
+    /// <summary>Every declared team and role, the org setting and the Direct message setup are in the declared state.</summary>
     public sealed record Passed(string Summary) : CustomerOwnerTeamsVerificationOutcome;
 
     /// <summary>The check ran and found drift — every finding listed.</summary>
@@ -60,28 +68,33 @@ public abstract record CustomerOwnerTeamsVerificationOutcome
 public sealed class CustomerOwnerTeamsVerifier : ICustomerOwnerTeamsVerifier
 {
     private readonly ISecureRecordSetupDataverse _dataverse;
+    private readonly IAppServiceSettingsReader _settings;
     private readonly ILogger<CustomerOwnerTeamsVerifier> _logger;
     private readonly Func<CustomerOwnerRoleSet> _roleSet;
     private readonly Func<SecureRecordOwnerRoleSet> _secureRoleSet;
 
     /// <summary>Production: the embedded declared files.</summary>
-    public CustomerOwnerTeamsVerifier(ISecureRecordSetupDataverse dataverse, ILogger<CustomerOwnerTeamsVerifier> logger)
-        : this(dataverse, logger, () => CustomerOwnerRoleSet.Embedded, () => SecureRecordOwnerRoleSet.Embedded)
+    public CustomerOwnerTeamsVerifier(
+        ISecureRecordSetupDataverse dataverse, IAppServiceSettingsReader settings, ILogger<CustomerOwnerTeamsVerifier> logger)
+        : this(dataverse, settings, logger, () => CustomerOwnerRoleSet.Embedded, () => SecureRecordOwnerRoleSet.Embedded)
     {
     }
 
     /// <summary>Test seam.</summary>
     internal CustomerOwnerTeamsVerifier(
         ISecureRecordSetupDataverse dataverse,
+        IAppServiceSettingsReader settings,
         ILogger<CustomerOwnerTeamsVerifier> logger,
         Func<CustomerOwnerRoleSet> roleSet,
         Func<SecureRecordOwnerRoleSet> secureRoleSet)
     {
         ArgumentNullException.ThrowIfNull(dataverse);
+        ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(logger);
         ArgumentNullException.ThrowIfNull(roleSet);
         ArgumentNullException.ThrowIfNull(secureRoleSet);
         _dataverse = dataverse;
+        _settings = settings;
         _logger = logger;
         _roleSet = roleSet;
         _secureRoleSet = secureRoleSet;
@@ -95,7 +108,8 @@ public sealed class CustomerOwnerTeamsVerifier : ICustomerOwnerTeamsVerifier
         var inputs = new (string Name, string Value)[]
         {
             ("tenantId", request.TenantId), ("dataverseEnvUrl", request.DataverseUrl), ("bffAppRegId", request.BffAppRegId),
-            ("customerBusinessUnitId", request.CustomerBusinessUnitId),
+            ("customerBusinessUnitId", request.CustomerBusinessUnitId), ("subscriptionId", request.SubscriptionId),
+            ("resourceGroupName", request.ResourceGroupName), ("appServiceName", request.AppServiceName),
         };
         var missing = inputs.Where(x => string.IsNullOrWhiteSpace(x.Value)).Select(x => x.Name).ToArray();
         if (missing.Length > 0)
@@ -113,6 +127,7 @@ public sealed class CustomerOwnerTeamsVerifier : ICustomerOwnerTeamsVerifier
         var writerUnitId = Guid.TryParse(request.OntologyWriterBusinessUnitId, out var parsedWriterUnit) ? parsedWriterUnit : Guid.Empty;
 
         CustomerOwnerTeamsVerification verification;
+        AppServiceSettingsReadResult settings;
         try
         {
             var procedureRequest = new CustomerOwnerTeamsRequest(
@@ -120,12 +135,34 @@ public sealed class CustomerOwnerTeamsVerifier : ICustomerOwnerTeamsVerifier
                 _roleSet(), _secureRoleSet().BusinessUnitName, customerUnitId, writerUnitId);
             verification = await new CustomerOwnerTeamsProcedure(_dataverse, _logger)
                 .VerifyAsync(procedureRequest, cancellationToken).ConfigureAwait(false);
+            settings = await _settings.ReadAsync(
+                new AppServiceSettingsReadRequest(request.SubscriptionId, request.ResourceGroupName, request.AppServiceName,
+                    [DirectMessageSettings.BusinessUnitName, DirectMessageSettings.OwnerTeamName]),
+                cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             // A read that fails is no verdict — never a pass.
             return new CustomerOwnerTeamsVerificationOutcome.Inconclusive(
                 $"The customer owner teams read did not complete: {ex.GetType().Name}: {ex.Message}");
+        }
+
+        // The settings are read on both slots. A read that fails is no verdict, but never hides drift found in Dataverse.
+        var drift = (verification as CustomerOwnerTeamsVerification.Drifted)?.Findings ?? [];
+        if (settings is AppServiceSettingsReadResult.Read read)
+        {
+            var problems = DirectMessageSettings.Problems(read);
+            if (problems.Count > 0)
+            {
+                verification = new CustomerOwnerTeamsVerification.Drifted(
+                    [.. drift, .. problems.Select(p => p + " H9 writes both settings: start a new (upgrade) run.")]);
+            }
+        }
+        else if (drift.Count == 0)
+        {
+            return new CustomerOwnerTeamsVerificationOutcome.Inconclusive(
+                "The Direct message settings could not be read: " +
+                ((settings as AppServiceSettingsReadResult.Failure)?.Diagnostic ?? "no result."));
         }
 
         switch (verification)
@@ -136,7 +173,9 @@ public sealed class CustomerOwnerTeamsVerifier : ICustomerOwnerTeamsVerifier
                 return new CustomerOwnerTeamsVerificationOutcome.Passed(string.Join("; ",
                     passed.Teams.Select(x => $"'{x.TeamName}' ({x.TeamId}) holds '{x.RoleName}' ({x.RoleCopyId}), {x.PrivilegeCount} privilege(s)")
                         .Concat(passed.Roles.Select(x => $"'{x.RoleName}' ({x.RoleId}) isinherited 0, {x.PrivilegeCount} privilege(s), {x.HolderCount} holder(s) of the customer unit's copy ({x.RoleCopyId})"))
-                        .Append($"{CustomerOwnerRoleSet.CrossUnitOrgSetting} is on")));
+                        .Append($"{CustomerOwnerRoleSet.CrossUnitOrgSetting} is on")
+                        .Append($"'{passed.DirectMessage.TeamName}' ({passed.DirectMessage.TeamId}) holds '{passed.DirectMessage.RoleName}' " +
+                                $"({passed.DirectMessage.RoleCopyId}), {passed.DirectMessage.PrivilegeCount} privilege(s), and both settings name it on both slots")));
             case CustomerOwnerTeamsVerification.Drifted drifted:
                 _logger.LogWarning("H13 customer owner teams FAILED: unit={Unit} problems={Problems}",
                     customerUnitId, string.Join(" | ", drifted.Findings));
