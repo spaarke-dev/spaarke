@@ -3303,3 +3303,5 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-24 ebilling #4642 (#4489, #4484, finance part of #4351): AGREE at 10f50c9662, whole server difference read; CI clean at the head; they merge. #4351 stays open for the record-route and playbook filters (mine).
 - 2026-12-24 onboarding #4630 MERGED as 81fa8927f6 (tree compared, numbers clean). PR 3 comes for one pass, conditions b to g.
 - 2026-12-24 my PR #4646 (one owner rule for unfiled Messages) opened at 9602e0e55b; both passes and the fix round done; a reply into a thread without readers gets the 409 of #4318.
+- 2026-12-24 rules 405h slice 5, server part (refused rows logged and counted): AGREE at a9594a442e, one pass, whole server difference read. Row ids never leave the server. Before the engine jobs go on in an environment with users: a daily grouped alert on event 50534 to the rules administrator. Open: the landed SHA.
+- 2026-12-24 my PR #4646 is now at 4292a922eb (a reader is cleared again before a later grant of the same send); messaging r4 had no objection at 9602e0e55b and reads the one commit.
