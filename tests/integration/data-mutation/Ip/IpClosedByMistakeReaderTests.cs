@@ -39,6 +39,22 @@ public sealed class IpClosedByMistakeReaderTests
             ("sprk_duedate", (due ?? new DateOnly(2026, 6, 1)).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc)),
             ("sprk_graceperiodend", grace ? InMemoryEntityWorld.Day("2026-12-01") : null));
 
+    /// <summary>How the statement of <see cref="Mistake"/> ended with the true outcome recorded at <paramref name="answer"/>.</summary>
+    private static IpSettledMistake SettledBy(Entity answer, string outcome = IpRenewalDecisionKey.OutcomePaid) =>
+        new(Right, Mistake().RecordId, RenewalOf(Right), null, 4)
+        {
+            MistakenOutcome = IpRenewalDecisionKey.OutcomePaidOtherChannel,
+            TrueOutcome = outcome,
+            AnswerId = answer.Id,
+        };
+
+    /// <summary>Only that: nothing in force, no clash, nothing of an earlier row and nothing apart.</summary>
+    private static void OnlySettled(IpMistakeStatements read, params IpSettledMistake[] settled)
+    {
+        read.Settled.Should().Equal(settled);
+        (read.InForce.Count, read.Clashes.Count, read.OfEarlierRows.Count, read.SettledNotTrusted.Count).Should().Be((0, 0, 0, 0));
+    }
+
     private static Entity ChangedForAPerson(Entity record)
     {
         record["modifiedonbehalfby"] = new EntityReference("systemuser", OtherPerson);
@@ -67,15 +83,17 @@ public sealed class IpClosedByMistakeReaderTests
         });
         statement.Trusted.Should().BeTrue();
 
-        Store(Record(TrueOutcome(toWrite: Answered)));
-        (await ReadAsync()).InForce.Should().ContainSingle("the answer is recorded and the row is not written yet");
+        var answer = Store(Record(TrueOutcome(toWrite: Answered)));
+        var read = await ReadAsync();
+        read.InForce.Should().ContainSingle("the answer is recorded and the row is not written yet");
+        (read.Settled.Count, read.SettledNotTrusted.Count).Should().Be((0, 0));
 
         row["sprk_decidedon"] = Answered;
-        (await ReadAsync()).Should().BeEquivalentTo(new IpMistakeStatements([], []));
+        OnlySettled(await ReadAsync(), SettledBy(answer));
 
         row["sprk_decidedon"] = Answered.AddDays(3);
         row["sprk_outcome"] = new OptionSetValue((int)IpFactCodes.OutcomeNotPayable);
-        (await ReadAsync()).InForce.Should().BeEmpty("a later write of the row does not bring it back");
+        OnlySettled(await ReadAsync(), SettledBy(answer));
     }
 
     /// <summary>A row that is deleted and created again has the same id: a statement is about the earlier one, also when the new one holds the same data.</summary>
@@ -99,6 +117,11 @@ public sealed class IpClosedByMistakeReaderTests
         read = await ReadAsync();
         read.InForce.Should().BeEmpty();
         read.OfEarlierRows.Should().Equal(earlier.RecordId);
+        Store(Record(TrueOutcome(earlier, toWrite: ClosedAt)));
+        row["sprk_decidedon"] = ClosedAt;
+        read = await ReadAsync();
+        (read.OfEarlierRows.Count, read.Settled.Count, read.SettledNotTrusted.Count).Should().Be((1, 0, 0), "an answer to it does not settle this row");
+        row["sprk_decidedon"] = held;
 
         var again = earlier with { RowCreatedOn = RowCreatedAt.AddSeconds(1) };
         Store(Record(again));
@@ -167,6 +190,58 @@ public sealed class IpClosedByMistakeReaderTests
 
         row["sprk_decidedon"] = Answered;
         (await ReadAsync()).InForce.Should().BeEmpty();
+    }
+
+    /// <summary>What an administrator's true outcome leaves behind: the statement's record stays as it is, so the period is settled, and the statement is listed
+    /// apart, with the period and the outcome from the trusted answer and nothing from the damaged record.</summary>
+    [Theory]
+    [InlineData(false, IpPeriodCloseRecords.ChangedCode)]
+    [InlineData(true, IpPeriodCloseRecords.UnreadableFactsCode)]
+    public async Task AStatementThatIsNotTrusted_AndSettledByAnAdministrator_IsListedApartWithItsCode(bool unreadable, string code)
+    {
+        Row(decidedOn: Answered);
+        var statement = ChangedForAPerson(Store(Record(Mistake())));
+        if (unreadable)
+        {
+            statement.Attributes.Remove("modifiedonbehalfby");
+            statement["sprk_factsnapshot"] = "{\"facts\":{\"mistakenOutcome\":7}}";
+        }
+
+        var answer = Store(Record(TrueOutcome(outcome: IpRenewalDecisionKey.OutcomeAbandoned, toWrite: Answered) with { StatementNotTrustedCode = code }));
+
+        var read = await ReadAsync();
+
+        (read.InForce.Count, read.Clashes.Count, read.Settled.Count).Should().Be((0, 0, 0));
+        read.SettledNotTrusted.Should().ContainSingle().Which.Should().Be(SettledBy(answer, IpRenewalDecisionKey.OutcomeAbandoned) with
+        {
+            MistakenOutcome = null,
+            NotTrustedCode = code,
+            NotTrustedId = statement.Id,
+        });
+    }
+
+    /// <summary>The row no longer holds the mistake, and the record of its true outcome was changed since.</summary>
+    [Fact]
+    public async Task ATrueOutcomeThatIsNotTrusted_SettlesNothing_AndItsStatementIsListedApart()
+    {
+        var row = Row(decidedOn: Answered);
+        Store(Record(Mistake()));
+        var answer = ChangedForAPerson(Store(Record(TrueOutcome(toWrite: Answered))));
+
+        var read = await ReadAsync();
+
+        (read.InForce.Count, read.Settled.Count).Should().Be((0, 0));
+        read.SettledNotTrusted.Should().ContainSingle().Which.Should().Be(SettledBy(answer) with
+        {
+            TrueOutcome = null,
+            AnswerId = null,
+            NotTrustedCode = IpPeriodCloseRecords.ChangedCode,
+            NotTrustedId = answer.Id,
+        });
+
+        row["sprk_decidedon"] = ClosedAt;
+        read = await ReadAsync();
+        (read.InForce.Count, read.SettledNotTrusted.Count).Should().Be((1, 0), "while the row holds the mistake, the statement is in force");
     }
 
     /// <summary>The record of the answer is older or newer than the row's decided-on: only what it states for the row counts.</summary>
@@ -271,12 +346,14 @@ public sealed class IpClosedByMistakeReaderTests
         (clash.RightId, clash.RenewalId, clash.StatementId).Should().Be((Right, RenewalOf(Right), Mistake().RecordId));
         clash.AnswerIds.Should().BeEquivalentTo([paid.Id, abandoned.Id]);
 
+        (read.Settled.Count, read.SettledNotTrusted.Count).Should().Be((0, 0), "a clash stays a clash");
+
         row["sprk_decidedon"] = Answered.AddSeconds(1);
-        (await ReadAsync()).Clashes.Should().BeEmpty("the row holds neither of them now");
+        OnlySettled(await ReadAsync(), SettledBy(paid) with { TrueOutcome = null, AnswerId = null }); // The row holds neither of them now: nothing tells which.
 
         row["sprk_decidedon"] = Answered;
         ChangedForAPerson(abandoned);
-        (await ReadAsync()).Clashes.Should().BeEmpty("an answer that is not trusted says nothing");
+        OnlySettled(await ReadAsync(), SettledBy(paid)); // An answer that is not trusted says nothing.
     }
 
     /// <summary>The row created again holds, by chance, the very second that both answers to the earlier row's statement wrote.</summary>
@@ -297,15 +374,18 @@ public sealed class IpClosedByMistakeReaderTests
     }
 
     [Fact]
-    public async Task TwoAnswersThatAgree_OrOfWhichTheRowHoldsOne_AreNoClash()
+    public async Task TwoAnswersThatAgree_OrOfWhichTheRowHoldsOne_AreNoClash_AndSettleWithTheOneItHolds()
     {
-        Row(decidedOn: Answered.AddSeconds(1));
+        var row = Row(decidedOn: Answered.AddSeconds(1));
         Store(Record(Mistake()));
-        Store(Record(TrueOutcome(outcome: IpRenewalDecisionKey.OutcomeNotPayable, toWrite: Answered)));
-        Store(Record(TrueOutcome(toWrite: Answered.AddSeconds(1))));
-        Store(Record(TrueOutcome(person: OtherPerson, reference: "RCPT-2", toWrite: Answered.AddSeconds(1))));
+        var notPayable = Store(Record(TrueOutcome(outcome: IpRenewalDecisionKey.OutcomeNotPayable, toWrite: Answered)));
+        var paid = Store(Record(TrueOutcome(toWrite: Answered.AddSeconds(1))));
+        var same = Store(Record(TrueOutcome(person: OtherPerson, reference: "RCPT-2", toWrite: Answered.AddSeconds(1))));
 
-        (await ReadAsync()).Should().BeEquivalentTo(new IpMistakeStatements([], []));
+        OnlySettled(await ReadAsync(), SettledBy(paid.Id.CompareTo(same.Id) < 0 ? paid : same));
+
+        row["sprk_decidedon"] = Answered;
+        OnlySettled(await ReadAsync(), SettledBy(notPayable, IpRenewalDecisionKey.OutcomeNotPayable)); // The others were recorded and never written.
     }
 
     [Fact]
@@ -314,6 +394,9 @@ public sealed class IpClosedByMistakeReaderTests
         Row(due: new DateOnly(2020, 6, 1));
         Row(OtherRight, 3);
         Row(OtherRight, 7);
+        Row(OtherRight, 9, decidedOn: Answered);
+        Store(Record(Mistake(OtherRight, 9), createdOn: "2026-12-20"));
+        Store(Record(TrueOutcome(Mistake(OtherRight, 9), toWrite: Answered), createdOn: "2026-12-24"));
         Store(Record(Mistake(), createdOn: "2026-12-23"));
         Store(Record(Mistake(OtherRight, 3), createdOn: "2026-12-21"));
         Store(Record(Mistake(OtherRight, 7), createdOn: "2026-12-22"));
@@ -324,6 +407,7 @@ public sealed class IpClosedByMistakeReaderTests
         read.InForce.Select(s => (s.RightId, s.PeriodNumber, s.SkippedByReinstatement)).Should().Equal(
             (OtherRight, 3, true), (OtherRight, 7, false), (Right, 4, false));
         read.InForce[^1].DueDate.Should().Be(new DateOnly(2020, 6, 1));
+        read.Settled.Select(s => (s.RightId, s.PeriodNumber)).Should().Equal((OtherRight, 9));
         _world.Queried.Should().Equal("sprk_decisionrecord", "sprk_iprenewal", "sprk_decisionrecord");
     }
 

@@ -78,10 +78,12 @@ public sealed partial class IpRenewalDecisionWriterTests
 
     private IpClosedByMistakeRaise LastMistakeRaise() => _engine.Raises[^1].Should().BeOfType<IpClosedByMistakeRaise>().Subject;
 
-    private async Task<IReadOnlyList<IpClosedByMistake>> StillInForce()
+    private async Task<IReadOnlyList<IpClosedByMistake>> StillInForce() => (await StatementsNow()).InForce;
+
+    private async Task<IpMistakeStatements> StatementsNow()
     {
         TakeWhatWasRecorded();
-        return await OverTheStoredRecords().Mistakes.ReadInForceAsync([Right], default);
+        return await OverTheStoredRecords().Mistakes.ReadAsync([Right], default);
     }
 
     // ── The statement ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -342,7 +344,10 @@ public sealed partial class IpRenewalDecisionWriterTests
         (raise.DecisionRecordId, raise.StatementId, raise.OutcomeCode, raise.DueDate, raise.LastPayableDate)
             .Should().Be((record.Id, (Guid?)statement, truth, new DateOnly(2026, 6, 1), new DateOnly(2026, 12, 1)));
         _engine.RowWhenRaised[^1].Should().Be(stored);
-        (await StillInForce()).Should().BeEmpty();
+        var statements = await StatementsNow();
+        (statements.InForce.Count, statements.SettledNotTrusted.Count).Should().Be((0, 0));
+        statements.Settled.Should().Equal(
+            new IpSettledMistake(Right, statement, Renewal, null, 4) { MistakenOutcome = closed, TrueOutcome = truth, AnswerId = record.Id });
         next?.RowVersion.Should().Be("1", "the next period stays as it is");
         _handLog.Messages.Concat(_log.Messages).Should().NotContain(m => m.Contains("secret-qwop") || m.Contains(IpPeriodCloseSamples.Reference));
     }
@@ -576,7 +581,16 @@ public sealed partial class IpRenewalDecisionWriterTests
         ((IpTrueOutcomeFacts)IpPeriodCloseRecords.StatedFactsOf(answer)!).StatementNotTrustedCode.Should().Be(why);
         answer.GetAttributeValue<EntityReference>("sprk_confirmedby").Id.Should().Be(Ben);
         _records[statement].Attributes.Should().BeEquivalentTo(before.Attributes);
-        (await StillInForce()).Should().BeEmpty();
+        // Settled, and never as a trusted statement: its own record is still the damaged one, so what it names as the mistake is not told.
+        var statements = await StatementsNow();
+        (statements.InForce.Count, statements.Settled.Count).Should().Be((0, 0));
+        statements.SettledNotTrusted.Should().Equal(new IpSettledMistake(Right, statement, Renewal, null, 4)
+        {
+            TrueOutcome = truth,
+            AnswerId = answer.Id,
+            NotTrustedCode = why,
+            NotTrustedId = statement,
+        });
         LastMistakeRaise().StatementId.Should().Be(statement);
 
         // The same request again; and somebody else's.
