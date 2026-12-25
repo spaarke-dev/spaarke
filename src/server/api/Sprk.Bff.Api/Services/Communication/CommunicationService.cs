@@ -1166,7 +1166,10 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     communicationId, senderParticipant.RecordId, correlationId, ReadersAreKnown(sent, preparedRecord)) is var senderRead
                 && senderRead != SenderReadCheck.CanRead)
             {
-                if (!sent.SenderOnly && await IsStrictDirectPairAsync(communicationId, correlationId))
+                // The thread was joined but gives its messages no reader (an untyped or a master thread, or one anchored to something that
+                // owns nothing): no later step grants anybody, so sending again gets the same answer (#4318's 409).
+                var threadHasNoReaders = senderRead == SenderReadCheck.ReadersUnknown && !sent.SenderOnly && sent.Join is null;
+                if (!sent.SenderOnly && !threadHasNoReaders && await IsStrictDirectPairAsync(communicationId, correlationId))
                 {
                     recheckAfterOwnerStep = true;
                 }
@@ -1176,11 +1179,12 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                         communicationId, storedAttachments, correlationId,
                         senderRead switch
                         {
+                            _ when threadHasNoReaders => "joined a thread that gives its messages no reader",
                             SenderReadCheck.ReadersUnknown => "joined a thread but the people who read it could not be read",
                             SenderReadCheck.Unknown => "joined a thread but whether its sender can read it could not be checked",
                             _ => "joined a thread but its sender cannot read it",
                         },
-                        emptyThreadId: sent.SenderOnly ? joinedThreadId : null);
+                        emptyThreadId: sent.SenderOnly ? joinedThreadId : null, threadRefused: threadHasNoReaders);
                 }
             }
             var (directJoin, sentThreadId) = (sent.Join, sent.ThreadId);
@@ -1721,8 +1725,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     public const string MessageNotSavedCode = "sdap.communication.message_not_saved";
 
     /// <summary>
-    /// #4318: the problem code (409) of a Message, filed under no record, whose thread REFUSED it (<see cref="IsThreadRefusal"/>): a
-    /// retry gets the same answer, so it does not say "Try again". What the send stored is undone first, as for
+    /// #4318: the problem code (409) of a Message, filed under no record, whose thread REFUSED it (<see cref="IsThreadRefusal"/>), or gives
+    /// its messages no reader: a retry gets the same answer, so it does not say "Try again". What the send stored is undone first, as for
     /// <see cref="MessageNotSavedCode"/>. One sentence for every refusal; the reason is logged, never returned.
     /// </summary>
     public const string ThreadRefusedMessageCode = "sdap.communication.thread_refused_message";

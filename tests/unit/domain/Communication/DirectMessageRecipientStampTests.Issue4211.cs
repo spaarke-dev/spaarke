@@ -156,6 +156,32 @@ public partial class DirectMessageRecipientStampTests
         _serviceLog.Entries.Should().Contain(e => e.Message.Contains("the people who read it could not be read", StringComparison.Ordinal));
     }
 
+    /// <summary>A reply into a thread that gives its messages no reader is refused for good, not "Try again": the thread has no type, or is
+    /// no longer there. That its sender can read the row (an administrator), or that the row names a pair, changes nothing.</summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task AReplyIntoAThreadThatGivesNobodyRead_Is409ThreadRefused_AndIsUndone(bool threadGone, bool namesAPair)
+    {
+        SenderReadsTheMessage(AccessRights.Read);
+        NoOtherMessageIsInTheThread();
+        _threadRow.Attributes.Remove("sprk_threadtype");
+        if (threadGone)
+            _threadRow = null!;
+        if (namesAPair)
+            _messageRow["sprk_directrecipient"] = new EntityReference("systemuser", Other);
+
+        var act = ReplyIntoTheThread;
+
+        var problem = (await act.Should().ThrowAsync<SdapProblemException>()).Which;
+        problem.StatusCode.Should().Be(409);
+        problem.Code.Should().Be(CommunicationService.ThreadRefusedMessageCode);
+        _entities.Verify(e => e.DeleteAsync("sprk_communication", MessageId, CancellationToken.None), Times.Once);
+        _entities.Verify(e => e.DeleteAsync("sprk_communicationthread", It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+        _enrichment.Invocations.Should().BeEmpty("no later step runs for a failed send");
+    }
+
     // ── Must not fire ──────────────────────────────────────────────────────────────────────────────────────────────────
 
     [Fact]

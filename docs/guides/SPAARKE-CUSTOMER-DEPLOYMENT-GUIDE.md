@@ -1737,6 +1737,7 @@ it; while it is set the BFF hides that communication's email documents from ever
      (dry run), then the same with `-Apply`, then with `-Verify` (must exit 0). It creates the owner team `Spaarke Direct Message
      Owners`, without members, and its role `Direct Message Owner`.
   4. Set `DirectMessage__BusinessUnitName` and `DirectMessage__OwnerTeamName` on the BFF, both together.
+     Check that both are still set after every redeploy of the App Service's settings.
 
   **On an environment that is already in use**, complete the setup before a BFF build with this rule goes there. **On a stamp**
   the provisioning run deploys the BFF first, and the setup follows it; provisioning is taking the setup into its run. While the
