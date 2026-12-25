@@ -23,6 +23,12 @@ internal static class FieldMappingColumns
         "sprk_fieldmappingprofileid,sprk_name,_sprk_sourcerecordtype_value,_sprk_targetrecordtype_value,"
         + "sprk_capabilitymode,sprk_defaultvalue,sprk_description,statecode";
 
+    /// <summary>
+    /// Which active profile applies when a table pair has more than one: the oldest, then the lowest id. A second profile
+    /// added later therefore never takes over from the one in use (#4672).
+    /// </summary>
+    internal const string ProfileOrder = "createdon asc,sprk_fieldmappingprofileid asc";
+
     /// <summary>The first value of the global option set <c>sprk_fieldmappingtypes</c> (Text = 100000000).</summary>
     internal const int FieldTypeOptionSetBase = 100000000;
 

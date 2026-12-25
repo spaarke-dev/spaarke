@@ -792,7 +792,7 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
             var url =
                 $"sprk_fieldmappingprofiles?" +
                 $"$filter=_sprk_sourcerecordtype_value eq {sourceRefId} and _sprk_targetrecordtype_value eq {targetRefId} and statecode eq 0&" +
-                $"$select={FieldMappingColumns.ProfileSelect}";
+                $"$select={FieldMappingColumns.ProfileSelect}&$orderby={FieldMappingColumns.ProfileOrder}";
 
             var response = await SendGetAsync(url, ct);
             response.EnsureSuccessStatusCode();
@@ -809,6 +809,7 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
             };
 
             var profile = MapToFieldMappingProfileEntity(data.Value[0], idToName);
+            WarnWhenMoreThanOneProfile(data.Value, sourceEntity, targetEntity);
 
             // Load rules for this profile (separate 1:N call).
             profile.Rules = (await GetFieldMappingRulesAsync(profile.Id, true, ct)).ToList();
@@ -820,6 +821,24 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
             _logger.LogError(ex, "Error getting field mapping profile for {Source} -> {Target}", sourceEntity, targetEntity);
             throw;
         }
+    }
+
+    /// <summary>
+    /// A table pair has one active profile. When it has more, the first in <see cref="FieldMappingColumns.ProfileOrder"/>
+    /// applies and the others do nothing, so name them for the administrator who has to deactivate them (#4672).
+    /// </summary>
+    private void WarnWhenMoreThanOneProfile(
+        IReadOnlyList<Dictionary<string, JsonElement>> rows, string sourceEntity, string targetEntity)
+    {
+        if (rows.Count < 2)
+            return;
+
+        var ids = rows
+            .Select(row => row.TryGetValue("sprk_fieldmappingprofileid", out var id) ? id.ToString() : "(no id)")
+            .ToArray();
+        _logger.LogWarning(
+            "{Count} active field mapping profiles for {Source} -> {Target}. Applied: {AppliedProfileId}. Not applied: {IgnoredProfileIds}",
+            ids.Length, sourceEntity, targetEntity, ids[0], string.Join(", ", ids.Skip(1)));
     }
 
     /// <summary>
@@ -2211,7 +2230,7 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
             var url =
                 $"sprk_fieldmappingprofiles?" +
                 $"$filter=_sprk_sourcerecordtype_value eq {sourceRefId} and _sprk_targetrecordtype_value eq {targetRefId} and statecode eq 0" +
-                $"&$select={FieldMappingColumns.ProfileSelect}" +
+                $"&$select={FieldMappingColumns.ProfileSelect}&$orderby={FieldMappingColumns.ProfileOrder}" +
                 $"&$expand=sprk_fieldmappingrule_FieldMappingProfile_sprk_fieldmappingprofile({ruleSelect}{ruleFilter}{ruleOrderBy})";
 
             var response = await SendGetAsync(url, ct);
@@ -2229,6 +2248,7 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
             };
 
             var profile = MapToFieldMappingProfileEntity(data.Value[0], idToName);
+            WarnWhenMoreThanOneProfile(data.Value, sourceEntity, targetEntity);
 
             // Extract expanded rules from the response
             if (data.Value[0].TryGetValue("sprk_fieldmappingrule_FieldMappingProfile_sprk_fieldmappingprofile", out var rulesElement)
