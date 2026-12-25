@@ -868,7 +868,7 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
 
             // (3) Associations and every regarding record copied from the inherit-from communication: AppendTo.
             var targets = new List<(string EntitySet, Guid RecordId)>();
-            (string EntitySet, Guid RecordId)? readTarget = null; // #4319: the one target that needs Read too
+            var alsoRead = new HashSet<(string EntitySet, Guid RecordId)>(); // #4319, #4654: the targets that need Read too
             foreach (var association in associations ?? Array.Empty<CommunicationAssociation>())
             {
                 var set = string.IsNullOrWhiteSpace(association?.EntityType)
@@ -877,6 +877,8 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
                 if (set is null || association!.EntityId == Guid.Empty)
                     return Forbidden(reasonCode);
                 targets.Add((set, association.EntityId));
+                if (isMessage)
+                    alsoRead.Add((set, association.EntityId));
             }
 
             // (3b) Task 065 fix round 3 (F3): a send into a thread with no association of its own is filed against the
@@ -906,7 +908,7 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
                         return Forbidden(reasonCode); // a thread regarding we cannot address is never guessed
                     targets.Add((set, threadRecordId));
                     if (isMessage)
-                        readTarget = (set, threadRecordId);
+                        alsoRead.Add((set, threadRecordId));
                 }
             }
 
@@ -943,10 +945,13 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
             if (isMessage && threadId is null)
             {
                 return await ReadAndAppendToDenialAsync(targets, reasonCode)
-                    ?? await CoreRecordDenialAsync(associations, reasonCode);
+                    ?? await CoreRecordDenialAsync(associations, inheritsRecords: inheritFrom is not null, reasonCode);
             }
 
-            return await HaveRightsOnAllAsync(targets, AccessRights.AppendTo, readTarget) ? null : Forbidden(reasonCode);
+            // #4319, #4654: a MESSAGE into a thread needs Read as well as AppendTo on the thread's record and on every record it names. The
+            // core record those belong to (an invoice's matter) is not asked here: a member of the thread's record may reply without
+            // it, and the send makes sure its sender can read the filed message (CommunicationService.SendMessageAsync).
+            return await HaveRightsOnAllAsync(targets, AccessRights.AppendTo, alsoRead) ? null : Forbidden(reasonCode);
         }
 
         /// <summary>
@@ -957,7 +962,8 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
         /// no such step: that row already carries its core record. A derivation that was not answered is the 503; one that can never be
         /// answered (no such record, or more than one core record) is the route's 403.
         /// </summary>
-        private async Task<Denial?> CoreRecordDenialAsync(CommunicationAssociation[]? associations, string reasonCode)
+        private async Task<Denial?> CoreRecordDenialAsync(
+            CommunicationAssociation[]? associations, bool inheritsRecords, string reasonCode)
         {
             if (associations is not { Length: > 0 } || associations[0] is not { } primary)
                 return null;
@@ -973,9 +979,20 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
             if (derived is not { Succeeded: true })
                 return derived is { IsPermanent: true } ? Forbidden(reasonCode) : NotAnswered();
 
+            // #4654: whether the Message joins the named record's own thread, which its members read, not a core record's (an invoice
+            // filed under a work assignment only): the named record comes before every other record the row will carry. Then, as in a
+            // thread that is named, the send makes sure its sender can read it. A record copied from another communication may come
+            // first, so with one this stays the strict check.
+            var joinsItsOwnThread = !inheritsRecords
+                && associations.Skip(1).Select(other => other.EntityType).Concat(derived.Stamps.Select(stamp => stamp.EntityType))
+                    .All(other => RegardingFieldMap.ComesBefore(primary.EntityType, other));
+
             var targets = new List<(string EntitySet, Guid RecordId)>();
             foreach (var stamp in derived.Stamps)
             {
+                if (joinsItsOwnThread)
+                    continue;
+
                 var set = RegardingNameFields.EntitySetName(stamp.EntityType);
                 if (set is null)
                     return Forbidden(reasonCode); // a core record we cannot address is never guessed
@@ -1101,11 +1118,11 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
         private IRecordRightsSource CallerRights =>
             _callerRights ??= new CallerTokenRightsSource(Required<CallerRecordAccessProbe>, _token);
 
-        /// <summary>The caller holds <paramref name="required"/> on every target, and Read as well on
-        /// <paramref name="alsoRead"/> (one of them), all from one rights query.</summary>
+        /// <summary>The caller holds <paramref name="required"/> on every target, and Read as well on those in
+        /// <paramref name="alsoRead"/>, all from one rights query.</summary>
         private Task<bool> HaveRightsOnAllAsync(
             IReadOnlyList<(string EntitySet, Guid RecordId)> targets, AccessRights required,
-            (string EntitySet, Guid RecordId)? alsoRead = null) =>
+            IReadOnlySet<(string EntitySet, Guid RecordId)> alsoRead) =>
             Safely("rights on the body records", async () =>
             {
                 var distinct = targets.Distinct().ToList();
@@ -1115,7 +1132,7 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
                 return rights.Count == distinct.Count
                     && rights.Zip(distinct, (held, target) =>
                     {
-                        var needed = target == alsoRead ? required | AccessRights.Read : required;
+                        var needed = alsoRead.Contains(target) ? required | AccessRights.Read : required;
                         return (held & needed) == needed;
                     }).All(holds => holds);
             });
