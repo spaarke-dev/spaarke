@@ -22,6 +22,7 @@
 | DEF-16 | Deploy steps for the family as a core record (task 030) | to file | OPEN: IP release (main session with the owner) |
 | DEF-39 | A walled IP family aborted the secure-child reconciliation run (task 063); fixed in source on ip-r1/def-31-walled-family, live apply pending | IP module; uac-r2 reviews the reconciler change. Blocks the module merge | #4398 |
 | DEF-46 | A checked way to correct a renewal record the daily check reports | IP module; shape to uac-r2 first. Before a customer relies on renewals | #4474 |
+| DEF-58 | An edit through the shared update service marks an inherited inventor or ownership row as local. **Required before customers use the family push** | IP module main session | [#4661](https://github.com/spaarke-dev/spaarke/issues/4661) |
 | DEF-56 | The create-right wizard names the chosen family as the source of mapped fields. **Required before customers use field mapping from a family** | IP module main session | [#4625](https://github.com/spaarke-dev/spaarke/issues/4625) |
 | DEF-55 | The family window shows the questions about changed fields and sends the person's confirmations. **Required before customers use the family push** | IP module main session | [#4613](https://github.com/spaarke-dev/spaarke/issues/4613) | OPEN |
 | DEF-54 | A family push writes a value to a right only when the right has not changed since it was checked | IP module; decide and build before customers use the family push | #4600 |
@@ -572,7 +573,7 @@ Rules-engine task 601 builds DocketTimelineWidget (Spaarke.AI.Widgets, context {
 Found 2026-12-22 while shaping DEF-40 (c). It fails closed; nothing is written.
 - **Role gap, confirmed on dev (read-only query):** both IP roles lack AppendTo on `sprk_ipclosedreason_ref`. Fix: a separate reviewed role change. **Owner, 2026-12-23: both roles.** Built in the repo on ip-r1/close-role (role files, `Set-IpPartySchema.ps1`, expectations 1.4.0.2, guard). uac-r2 AGREE at dff67a1645, 2026-12-23. **Live order:** the closed reason and stage are secured first (DEF-40), then the roles, each on the owner's go.
   - **By the script:** `-ApplyRoles` grants AppendTo on the closed reason only where both columns are secured, and names the step otherwise; `-Verify` fails where a role holds it without them. No role is changed back. **Expected until DEF-40 is live:** `-Verify` on dev ends in FAIL with this one line for each role; that is the order, not drift.
-  - **By a release:** the package that brings the roles also carries the column security of both columns with the BFF profiles' permissions (DEF-40's source change). An ArchTest fails any SpaarkeMaster version after 1.4.0.1 that has the grant without it. An environment takes that package only once it runs a BFF build with 7be44e7caf. provisioning-r1 is told.
+  - **By a release:** the package that brings the roles also carries the column security of both columns with the BFF profiles' permissions (DEF-40's source change). An ArchTest fails any SpaarkeMaster version after 1.4.0.1 that has the grant without it. An environment that already runs an IP branch build takes that package only once its build contains 7be44e7caf; for one whose BFF has no IP module see "SpaarkeMaster 1.6.0.0" at the end of this file.
 - **Non-routine close check, from source, not confirmed live:** `IpStageChange.CallerCloseAccessAsync` asks for record-level access on two organization-owned tables. Fix in the DEF-40 (c) change.
 - Shape and evidence: `def40-c-stage-change-shape.md` F1, F2, OQ-1, OQ-8.
 
@@ -880,3 +881,13 @@ An import that creates `sprk_iprenewal` rows must leave `sprk_engineruleref` emp
 ## DEF-57 (#4658): deleting a right deletes its child records, after a warning
 
 Owner rule, relayed by uac-r2 and rules-engine-r1, 2026-12-25. Own task, designed with uac-r2: which children go, which records stay as history or block the delete, the warning with counts, who may delete, the same rule for a family, one path for every delete route. After #4475 and the merge of master.
+
+## DEF-58 (#4661): an edit through the shared update service marks an inherited row as local
+
+`RecordUpdateService` adds `IpFieldOwnership.LocalMarksFor` to the same write, on the plain update and the re-file, as the filing route does. After the merge of master (the code moved there); uac-r2 reads the diff. Found in the merge rehearsal, older than the merge.
+
+## SpaarkeMaster 1.6.0.0: what IP brings before it is cut (provisioning-r1, 2026-12-25)
+
+The release with the IP features is planned as 1.6.0.0. It needs the column security of `sprk_stageid` and `sprk_closedreasonid`, with the BFF profiles' permissions, in the solution source (DEF-40, #4405): an IP PR of its own, right after the IP branch is on master; uac-r2 reviews.
+
+The order for every environment, the rule on releases and the rollback rule are in `release-order.md`, the text for the PR to master. #4661 (DEF-58) is fixed before the IP branch goes to master.
