@@ -15,7 +15,7 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Asked by:** provisioning-r1. It also reaches ACME. **Owner's go:** given in this session on 2026-12-25 ("Yes, update it", for this commit). Without #4559.
 - **Checks before:** the Worker's Graph permission read back (granted by the owner's approval in provisioning's session); no environment row with a current run; queue `sprk-provisioning-jobs` 0 active, 0 scheduled, 10 dead letters (left); BFF build 101's watch finished.
 - **Deploy:** `scripts/provisioning/Deploy-ControlPlane.ps1 -Environment dev -Target Both -Swap` from a clean checkout, 15:49:27Z to 15:55:34Z, exit 0, all the script's checks OK (health, queue properties, required settings).
-- **Read-back 15:57Z:** the live API and Worker files both carry `8e32dd6d35`; `/healthz` and `/ping` 200 on both; still no current run; queue unchanged. No provisioning run has used it yet: provisioning's after-checks are to come.
+- **Read-back 15:57Z:** the live API and Worker files both carry `8e32dd6d35`; `/healthz` and `/ping` 200 on both; still no current run; queue unchanged. provisioning's after-checks (its report, 16:29Z): clean, no warnings, errors, 5xx or restarts; one harmless refused connection to the metadata address per service at start. No provisioning run has used it yet.
 - **Way back, only while no new run has started:** API: swap the slots back (staging now holds the earlier API, `fd94b72588`). Worker: redeploy `b531468657`. After a run, fix forward.
 
 ## 2026-12-25 — Dev BFF build 101: `421a7378f5` (master): LIVE, watch PASSED
@@ -54,6 +54,7 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Import (scoped publish):** 15:47:46Z and 15:48:36Z. Both solutions at the new version, import jobs 100, no failure in the job data.
 - **Read-back:** live bundles identical to the build: `7b925673…` (15:48:25Z) and `8cab47b1…` (15:49:04Z).
 - **Browser (the quality-alert session's report, 2026-12-24):** PASS for CommunicationTimeline: v1.0.14 shown and messages load on the Message and Communication Thread forms, polling continues, and moving to another thread while the first response was held back showed only the second thread's messages. Limits: moving between records rebuilds the control, so #4385's in-place switch is covered by unit tests only; CommunicationTimelineRegarding 1.0.12 not checked, no main form uses it (custom pages not searched).
+- **Later check (quality-alert triage's report, 2026-12-25):** the in-place thread switch of #4385 PASSES live on the conversation page (a late answer of a 12-second poll changed nothing). CommunicationTimelineRegarding is on no form on dev and has no dependencies; the owner is asked whether to retire it, so keep it as it is.
 - **Rollback target:** solutions 1.0.13 and 1.0.11, packed from the commit before `45996df8f8`. Live files saved in `C:\code_files\spaarke-restore-points\dev\pcf\20261224T152138Z-timeline`.
 
 ## 2026-12-24 — `sprk_procedurespage` at master `6b3637be4d`: LIVE

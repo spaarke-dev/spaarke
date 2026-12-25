@@ -8,7 +8,7 @@
 | Field | Value |
 |---|---|
 | **Active** | No deploy or watch running. 2026-12-25: BFF build 101 `421a7378f5` (watch passed 15:46:57Z), control plane `8e32dd6d35`, `sprk_procedurespage` and `sprk_invoicereviewpage` `421a7378f5`, Console `6c616a3f30`: all live and logged. Not yet proven in use: peers' checks below |
-| **Next action** | (1) Take in the peers' results: messaging's unfiled-Message test (#4646; a 503 or a wrong owner = rollback decision here), uac-r2's owner and share check, ebilling's two pages, mcp-r3's retest (#4632), provisioning's after-checks. Log each in `notes/deploy-log.md`. (2) When intake reports that the owner's NDA test passed: the engine image swap (approved, steps below). **No planned BFF restart before that test, except a rollback.** (3) Two-hourly session check (:17 plus an offset; schedule lives in this session only, see CronList) |
+| **Next action** | (1) Take in the peers' results: messaging's unfiled-Message test (#4646; a 503 or a wrong owner = rollback decision here), uac-r2's owner and share check, ebilling's two pages, mcp-r3's retest (#4632). Log each in `notes/deploy-log.md`. (2) When intake reports that the owner's NDA test passed: the engine image swap (approved, steps below). **No planned BFF restart before that test, except a rollback.** (3) Two-hourly session check (:17 plus an offset; schedule lives in this session only, see CronList) |
 | **Console** | Only the coordinator publishes it, once the server it needs is live: `gh workflow run deploy-spaarke-ai.yml -f environment=dev`. A merge only builds (checked on #4581's merge run 51592604394: both deploy jobs skipped, live Console unchanged) |
 | **Ribbons (#4570)** | NOT live in the app (feed still old at 13:08Z). The owner answered "later" (2026-12-24) on Regenerate ribbon metadata: do not ask again unprompted. When they say it is done: `scripts/Test-RibbonAppFeed.ps1 -Entity sprk_procedureversion -Rules @{ 'sprk.sprk_procedureversion.FormExisting.DisplayRule'=$true; 'sprk.sprk_procedure.FormExisting.DisplayRule'=$true }`, then ebilling checks in a browser without saved data |
 | **Cleanup** | `C:\wtbffe-421a7378f5` and `C:\wtcp-8e32dd6d35`: remove with `Remove-WorktreeSafe.ps1` (check `git worktree list`). Rollback copies in `deploy/rollback`: builds 99 and 100 |
@@ -75,7 +75,7 @@ Keep one row per surface; add the order it needs (usually BFF first; when a serv
 
 **Second IP condition (rules-engine, 2026-12-25), every environment:** the IP branch stores rules plans that older builds cannot read. Before a build with the IP branch goes to an environment, a master build with `c76d5cd3de` (#4487), `4e04483487` (#4490) and `2700b36dac` (#4660) must already have been live there. After an IP build has run, roll back there only to a build that contains all three. On dev this is met by build 101 (2026-12-25). A brand-new environment may start directly on an IP build, according to IP reading the code (reported by provisioning ~12:50Z); rules-engine has still to confirm it.
 
-**Control plane:** live, see the table. provisioning-r1 tells me before its first run and sends its after-checks. #4559 is no longer held by me.
+**Control plane:** live, see the table. provisioning-r1 tells me before its first run; its after-checks are clean (16:29Z). #4559 is no longer held by me.
 
 ## Steps for each BFF build
 
@@ -103,7 +103,7 @@ Procedure: `docs/procedures/dev-bff-deploy-coordination.md`. Plus: read "Failed:
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6.
 
 1. intake: as Tony Howe, look at RQST-0025, then submit the new NDA (`nda-01-bluefin-harbor-mutual3.docx`, NDA review, email updates on). Can run now on build 101. Holds up the engine image, intake's prompt update and ai-consolidation 063c.
-2. Sign-ins to dev in the session's own browser pane: messaging (unfiled-Message test), mcp-r3 (Copilot and Console retest). field-mapping asks for Chrome instead (unread marks), or "Skip the check".
+2. Sign-ins to dev in the session's own browser pane: messaging (unfiled-Message test), mcp-r3 (Copilot and Console retest), ebilling (Procedures and Invoice Review pages). field-mapping asks for Chrome instead (unread marks), or "Skip the check".
 3. Daily quality-alert triage: (a) `local_57dd8900-9bf9-4033-82d6-4a3a864bb0d9`: open a PR to retire `CommunicationTimelineRegarding`, which is on no form? Recommend yes. (b) `local_66265b0f-2d0e-43be-8529-dc63cfd08a91`: move the daily run until after the nightly checks? Recommend yes. It also found worktree `C:\code_files\spaarke-wt-qa-4046` with one uncommitted change.
 4. accelerator-claude-r2: reopen the session (ai-consolidation needs its answer on the skill side of the rule list) and run L1 in Claude.
 5. code-reuse: the last baseline step (delete the `msal.cache.encryption` cookie, open the Console, send the log; which browser).
@@ -113,6 +113,8 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 Answered or working again on 2026-12-25: intake's state rule, ai-consolidation's fallback clause, ci-self-hosting (four CI cuts, firewall PR #4669), word-add-in ("Yes all three"), messaging (reply notifications), IP (protected fields may be copied), system-monitor (nightly cleanup once open projects are protected), control plane. **Not verified whether answered:** uac-r2 (who may delete shared contacts), rules-engine (ten lapse questions), data-onboarding (import columns on dev); all three sessions were working, so read their last messages at the next check.
 
 Nudged ~16:30Z: field-mapping, merge #4674 (green). If it stops again on this, it goes on this list.
+
+provisioning's #4670 (one step in `ci-router.yml`): no objection; it goes before ci-self-hosting's router changes.
 
 ci-self-hosting: cut 3 (hourly full run on master) agreed here with five conditions; it sends me each head before merging. After cut 3, gate 3 for a deploy needs a manual full run on the exact commit.
 
