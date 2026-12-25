@@ -59,7 +59,12 @@ public static class StampSignalRConnection
         return $"Endpoint=https://{host};AuthType=azure.msi;ClientId={clientId:D};Version=1.0;";
     }
 
-    /// <summary><c>"true"</c> when SignalR was deployed (a host name is present), else <c>null</c> (setting not written).</summary>
-    public static string? EnabledValue(string? signalrHostName)
-        => string.IsNullOrWhiteSpace(signalrHostName) ? null : "true";
+    /// <summary>
+    /// <c>"true"</c> when SignalR was deployed (a host name is present); <c>"false"</c> when it was not and the run's intake
+    /// <c>signalrEnabled</c> says false (parsed as H2a parses it); else <c>null</c> (setting not written).
+    /// </summary>
+    public static string? EnabledValue(string? signalrHostName, string? intakeSignalREnabled)
+        => !string.IsNullOrWhiteSpace(signalrHostName) ? "true"
+            : bool.TryParse(intakeSignalREnabled, out var enabled) && !enabled ? "false"
+            : null;
 }

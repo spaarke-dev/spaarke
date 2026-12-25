@@ -1095,7 +1095,9 @@ per_env_settings:
     notes: >-
       ISS-022. The BFF kill-switch Notifications:SignalR:Enabled, written as
       "true" only together with the connection string above (when SignalR was
-      deployed). The BFF defaults it to true, so it is not load-bearing today;
+      deployed). An explicit intake signalrEnabled = "false" writes "false",
+      because an upgrade keeps the existing app settings.
+      The BFF defaults it to true, so "true" is not load-bearing today;
       writing it makes the intent explicit and survives a changed default.
 
   # --- eBilling (customer-provisioning-orchestration-r1; closes #2232 and #1915 / ebilling-r1 DEF-001) ---------------

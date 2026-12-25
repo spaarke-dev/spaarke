@@ -31,6 +31,7 @@
 // -----------------------------------------------------------------------------
 
 using Sprk.Provisioning.ControlPlane.Core.Models;
+using Sprk.Provisioning.ControlPlane.Handlers.BicepInfraDeploy;
 using Sprk.Provisioning.ControlPlane.Models;
 
 namespace Sprk.Provisioning.ControlPlane.Handlers.BulkAppSettings;
@@ -81,13 +82,15 @@ public static class PerEnvSourceCatalog
             $"InterStepState.{nameof(InterStepState.AppServiceName)} ({HandlerIds.H2a} output) as https://{{name}}.azurewebsites.net",
             r => string.IsNullOrWhiteSpace(r.InterStepState.AppServiceName) ? null : StampBffUrl.Production(r.InterStepState.AppServiceName)),
         // ISS-022 (plan D36): keyless SignalR on a stamp — read by `required: false` entries, so a stamp whose SignalR
-        // is not deployed (no host name) writes neither setting and the BFF keeps its Null-Object delivery service.
+        // is not deployed (no host name) writes neither setting and the BFF keeps its Null-Object delivery service. An explicit
+        // signalrEnabled = "false" writes the switch as "false": an upgrade keeps the existing app settings (#4645).
         new("from-h2a-output:signalr_msi_connection_string", "signalr_msi_connection_string", HandlerIds.H2a,
             $"InterStepState.{nameof(InterStepState.SignalRHostName)} + InterStepState.{nameof(InterStepState.MiClientId)} ({HandlerIds.H2a} outputs) as a managed-identity connection string",
             r => StampSignalRConnection.ManagedIdentityConnectionString(r.InterStepState.SignalRHostName, r.InterStepState.MiClientId)),
         new("from-h2a-output:signalr_enabled", "signalr_enabled", HandlerIds.H2a,
-            $"InterStepState.{nameof(InterStepState.SignalRHostName)} ({HandlerIds.H2a} output) — \"true\" when SignalR was deployed",
-            r => StampSignalRConnection.EnabledValue(r.InterStepState.SignalRHostName)),
+            $"InterStepState.{nameof(InterStepState.SignalRHostName)} ({HandlerIds.H2a} output) — \"true\" when SignalR was deployed, \"false\" when intake '{H2aBicepInfraDeployHandler.SignalREnabledParameterKey}' is false",
+            r => StampSignalRConnection.EnabledValue(r.InterStepState.SignalRHostName,
+                r.Parameters.NonSecret.TryGetValue(H2aBicepInfraDeployHandler.SignalREnabledParameterKey, out var sent) ? sent : null)),
         // eBilling (#2232 / #1915): every eBilling source resolves ONLY when H2a deployed eBilling (InterStepState.EbillingDeployed)
         // and is null otherwise; the manifest entries are `required: false`, so a stamp without eBilling writes none of them
         // (the ISS-022 SignalR pattern) and the BFF keeps Ebilling:Enabled at its default false. The exception is an explicit

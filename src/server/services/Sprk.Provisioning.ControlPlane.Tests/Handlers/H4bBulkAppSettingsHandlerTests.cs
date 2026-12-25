@@ -76,6 +76,7 @@ using Sprk.Provisioning.ControlPlane.Core.Models;
 using Sprk.Provisioning.ControlPlane.Enqueue;
 using Sprk.Provisioning.ControlPlane.Handlers;
 using Sprk.Provisioning.ControlPlane.Handlers.AiSeedChain;
+using Sprk.Provisioning.ControlPlane.Handlers.BicepInfraDeploy;
 using Sprk.Provisioning.ControlPlane.Handlers.BulkAppSettings;
 using Sprk.Provisioning.ControlPlane.Models;
 using Sprk.Provisioning.ControlPlane.Repositories;
@@ -504,6 +505,29 @@ public sealed class H4bBulkAppSettingsHandlerTests
 
         result.Should().BeOfType<HandlerResult.Success>();
         writer.LastRequest!.Settings.Keys.Should().NotContain(k => k.StartsWith("Notifications__SignalR__", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("false", "false")]
+    [InlineData("False", "false")]
+    [InlineData(null, "true")]
+    public async Task SignalR_OnAnUpgrade_ExplicitFalseTurnsTheSwitchOff_AndAbsentKeepsIt(string? intake, string expected)
+    {
+        var run = BuildRun();
+        if (intake is not null) run.Parameters.NonSecret[H2aBicepInfraDeployHandler.SignalREnabledParameterKey] = intake;
+        // What the redeploy kept from the time SignalR was on.
+        var settings = new FakeAppServiceSettings();
+        foreach (var slot in settings.Slots.Values)
+        {
+            (slot["Notifications__SignalR__Enabled"], slot["Notifications__SignalR__ConnectionString"]) = ("true", ExpectedSignalRConnectionString);
+        }
+        var handler = Build(new FakeRepository(run, "etag-signalr-off"), new FilePerEnvSettingsManifest(NullLogger<FilePerEnvSettingsManifest>.Instance),
+            settings, FakeHealthzProbe.Success(), new FakeContainerLogFetcher());
+
+        (await handler.HandleAsync(BuildEnvelope(), CancellationToken.None)).Should().BeOfType<HandlerResult.Success>();
+
+        settings.Slots.Values.Should().OnlyContain(slot => slot["Notifications__SignalR__Enabled"] == expected
+            && slot["Notifications__SignalR__ConnectionString"] == ExpectedSignalRConnectionString);
     }
 
     [Fact]
