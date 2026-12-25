@@ -24,3 +24,14 @@
 - To see on DEV: Restrict on the lookup to `systemuser`, the answer shape of that function, updating the number, memo and choice columns by full definition.
 - **After the DEV apply, in one change:** the SpaarkeMaster export (secured flags, `sprk_loadedby` with its relationship, both new profiles) and `ScriptSecuredColumnsSourceGuardTests` (approval columns and `sprk_loadedby` in its pairs; a second grant shape for the shared columns; the migration reader profile). Not before: the guard would fail without the export.
 - No CI job runs the onboarding Pester suites today.
+
+## uac-r2, first pass at 03713b3e8e (2026-12-25): shape right, four points to build
+
+1. `sprk_triggerpolicyrequest` in the BFF-only list, with its own reason, per-column tests and the script.
+2. "Spaarke Onboarding Migration Field Readers" also reads `sprk_stagedby` and every other secured column the job reads (list from 031, 034, 037); `-Verify` asks the platform for it; `-Rollback` leaves that column secured.
+3. One shared function for the reader exception, used by both batch scripts; the schema script and `docs/data-model/sprk_importbatch.md` follow the same rule.
+4. `-Verify` also checks shares of a single column on a single record (`principalobjectattributeaccessset`).
+
+Confirmed: one refusal of the whole table; `sprk_statuschangedon` as a shared column; a known creator in both settings (a batch without one cannot be approved and is created again, never filled in by hand); white space counts as missing; members added by hand between two `-Apply` runs (the request to the owner names both runs and the exact members).
+
+On DEV, once, after the first `-Apply`: one real attempt by an ordinary test user who holds Write on the table, on a marked test batch: one approval column and the status. The refusal names the column's security and the values read back unchanged. No role is changed for it; if no such user exists, tell uac-r2.

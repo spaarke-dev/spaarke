@@ -68,6 +68,7 @@
     <constraint source="bff-extensions">Scope: the PR. States the Placement Justification (request in the BFF for the caller's identity; deletion in the job, which holds lineage) and the publish-size delta against a fresh master build (≤ 60 MB). No new package.</constraint>
     <constraint source="ADR-015">Scope: logs. Ids, keys, counts, codes; never values.</constraint>
     <constraint source="ADR-038">Scope: tests. Fakes for entity service, staging, senders; module-boundary route tests; Pester for the role.</constraint>
+    <constraint source="uac-r2 2026-12-25 (task 049 review)">Scope: the columns that decide a release. `sprk_baselinedcount`, `sprk_willraisecount` and `sprk_baselinepasscompletedon` are BFF-only and field-secured (`ImportBatchSecuredColumns` and `Setup-OnboardingBatchSecurity.ps1`) before the release route opens.</constraint>
   </constraints>
 
   <knowledge>

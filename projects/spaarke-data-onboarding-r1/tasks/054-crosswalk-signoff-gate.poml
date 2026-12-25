@@ -68,6 +68,7 @@
     <constraint source="NFR-07">Scope: logs from both hosts: ids, codes, counts and hashes only. Legacy labels appear only in the staging report, never in logs, ProblemDetails or the Decision Record.</constraint>
     <constraint source="bff-extensions">Scope: the PR. It states the Placement Justification (`.claude/constraints/bff-extensions.md` §A: B1, the signer's identity goes into the Decision Record). It reports the BFF publish-size delta against a fresh master build (≤ +5 MB without justification; ≤ 60 MB total; `.claude/rules/bff-hygiene.md` item 4). No new package.</constraint>
     <constraint source="ADR-052">Scope: the job check. No reference to `Sprk.Bff.Api`; it reads and writes `sprk_importbatch` through `Spaarke.Dataverse` as the migration identity.</constraint>
+    <constraint source="uac-r2 2026-12-25 (task 049 review)">Scope: the crosswalk sign-off columns. `sprk_crosswalksignoff` and `sprk_crosswalksignedhash` are a decision like the approval: BFF-only and field-secured (added to `ImportBatchSecuredColumns` and `Setup-OnboardingBatchSecurity.ps1`) before any code relies on them. `sprk_crosswalkhash`, `sprk_crosswalkversion` and `sprk_crosswalkopenuncovered` join the shared list then.</constraint>
   </constraints>
 
   <knowledge>
