@@ -19,8 +19,10 @@
 //     the queue is the ids-only signal channel to the rules engine (ImportBatchSignalContract), so there is still no
 //     scale rule and no Receiver grant here.
 //   - Long replica timeout (43200 s default) instead of 600 s; larger default CPU and memory.
-//   - The BFF principal gets ONE grant here, Data Sender on the signal queue (it sends the Released signal). The BFF
-//     does not dispatch to this Job through Azure RBAC.
+//   - The BFF principal gets TWO grants here: Data Sender on the signal queue (it sends the Released signal, task 063)
+//     and a custom start-and-read role on this ONE Job (task 047). Task 018 gave the BFF nothing, because the operator
+//     started the Job from Azure; the BFF route now starts each stage for a recorded person (see "WHY THE BFF MAY
+//     START THIS JOB").
 //   - Dataverse access comes from the job identity's application user in the stamp's Dataverse environment
 //     (task 021), NOT from Azure RBAC; nothing in this module grants Dataverse access.
 //
@@ -33,7 +35,8 @@
 //   - Azure Service Bus Data Sender on the signal queue           (queue scope; sends Loaded and RolledBack)
 //   BFF identity (`bffPrincipalId`, the stamp UAMI):
 //   - Azure Service Bus Data Sender on the signal queue           (queue scope; sends Released)
-//   Both grants are at QUEUE scope, never the namespace: Sender is per queue, not per message type. No Receiver
+//   - Spaarke Onboarding Job Start, a custom role                 (Job scope; starts the Job and reads its state)
+//   Both Sender grants are at QUEUE scope, never the namespace: Sender is per queue, not per message type. No Receiver
 //   grant: the consumer of this queue is the rules engine, which grants itself. The stamp UAMI also holds
 //   namespace-wide Sender + Receiver (bff-runtime-rbac.bicep); the BFF grant here makes the dependency explicit and
 //   survives narrowing that role.
@@ -45,6 +48,18 @@
 //   Exception, deliberate and not a credential: APPLICATIONINSIGHTS_CONNECTION_STRING, the same value the BFF
 //   receives as an app setting (customer.bicep, monitoring.outputs.connectionString). It is held as a Job secret
 //   and read with secretRef, as the intake module does.
+//
+// WHY THE BFF MAY START THIS JOB (task 047, owner D-ON-23 section 5; unified-access-control-r2 conditions 2026-12-08)
+//   The BFF route (task 042) records the person first, then starts one execution. An Azure start alone would record
+//   only an Azure identity. The role below is exactly three actions, listed one by one: start the Job, read the Job,
+//   read its execution history. No wildcard, no data action, no stop (there is no cancel route in R1). No built-in role
+//   is this narrow, and no Contributor-family role may be granted on the Job.
+//   Microsoft.App/jobs/start/action also covers a start that carries its own execution template, which replaces the
+//   Job's template for that run. The BFF therefore sends the Job's current template (jobs/read) and changes only the
+//   container arguments. Grant the role to no other principal: starting the Job means running as the Job.
+//   Scope: the Job resource, never the environment, the resource group or the subscription. The role and its assignment
+//   deploy only with the Job (`image` set). CustomerStampKeylessTemplateTests ("onboarding-job-start") pins the
+//   actions, the scope and the principal. Sources: projects/spaarke-data-onboarding-r1/notes/047-job-start-role.md.
 //
 // ENVIRONMENT VARIABLES (what Sprk.Onboarding.Job reads; ASP.NET Core maps `__` to `:`)
 //   AZURE_CLIENT_ID                          the job identity's client id (OnboardingJobOptions.ManagedIdentityClientId)
@@ -140,7 +155,7 @@ param serviceBusNamespaceName string
 @description('Signal queue created here (task 063): ids-only import-batch signals (ImportBatchLoaded, ImportBatchReleased, ImportBatchRolledBack, ADR-004 envelope). Must equal ImportBatchSignalContract.QueueName.')
 param signalQueueName string = 'onboarding-batch-signals'
 
-@description('Principal (object) id of the BFF identity (the stamp UAMI). Granted Azure Service Bus Data Sender on the signal queue only (the BFF sends the Released signal).')
+@description('Principal (object) id of the BFF identity (the stamp UAMI). Granted Azure Service Bus Data Sender on the signal queue (the BFF sends the Released signal) and the custom job start role on the Job (the BFF starts each stage). Nothing else.')
 @minLength(36)
 param bffPrincipalId string
 
@@ -202,7 +217,7 @@ resource signalQueue 'Microsoft.ServiceBus/namespaces/queues@2022-10-01-preview'
 
 // ============================================================================
 // RBAC -- signal queue scope (Data Sender, two principals) and registry scope
-// (the staging grant is in onboarding-staging-storage.bicep)
+// (the staging grant is in onboarding-staging-storage.bicep; the job start role is after the Job)
 // ============================================================================
 
 resource jobSenderOnSignalQueue 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
@@ -357,6 +372,48 @@ resource onboardingJob 'Microsoft.App/jobs@2025-01-01' = if (deployJob) {
     // The first signal send must not race the grant.
     jobSenderOnSignalQueue
   ]
+}
+
+// ============================================================================
+// CUSTOM ROLE -- start this Job and read its state, nothing else (shape copied from ebilling-file-store.bicep)
+// ============================================================================
+
+// https://learn.microsoft.com/azure/role-based-access-control/permissions/compute#microsoftapp
+resource jobStartRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' = if (deployJob) {
+  name: guid(resourceGroup().id, 'spaarke-onboarding-job-start-role')
+  properties: {
+    roleName: 'Spaarke Onboarding Job Start (${uniqueString(resourceGroup().id)})'
+    description: 'Start the data onboarding Container Apps Job and read the Job and its executions. Cannot stop, change or delete it. Assigned to the BFF identity on that one Job only (spaarke-data-onboarding-r1 task 047).'
+    type: 'customRole'
+    permissions: [
+      {
+        actions: [
+          'Microsoft.App/jobs/start/action'
+          'Microsoft.App/jobs/read'
+          'Microsoft.App/jobs/executions/read'
+        ]
+        notActions: []
+        dataActions: []
+        notDataActions: []
+      }
+    ]
+    assignableScopes: [
+      resourceGroup().id
+    ]
+  }
+}
+
+// Job scope only. The reason: the BFF starts each onboarding stage for a recorded person (task 042).
+resource bffJobStart 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (deployJob) {
+  scope: onboardingJob
+  name: guid(onboardingJob.id, bffPrincipalId, jobStartRole.id)
+  properties: {
+    // The definition is deployed at resource-group scope; an assignment names it by its subscription-level id.
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', jobStartRole.name)
+    principalId: bffPrincipalId
+    principalType: 'ServicePrincipal'
+    description: 'BFF starts an onboarding stage for a recorded person: this Job only (custom role: start and read; spaarke-data-onboarding-r1 task 047)'
+  }
 }
 
 output environmentName string = managedEnvironment.name

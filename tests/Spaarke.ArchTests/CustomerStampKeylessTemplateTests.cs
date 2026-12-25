@@ -78,6 +78,38 @@ public class CustomerStampKeylessTemplateTests
         "Microsoft.Storage/storageAccounts/blobServices/containers/blobs/add/action",
     ];
 
+    /// <summary>The onboarding job start role's whole action list (spaarke-data-onboarding-r1 task 047; names from
+    /// https://learn.microsoft.com/azure/role-based-access-control/permissions/compute#microsoftapp, 2026-12-25).</summary>
+    private static readonly string[] JobStartActions =
+    [
+        "Microsoft.App/jobs/start/action",
+        "Microsoft.App/jobs/read",
+        "Microsoft.App/jobs/executions/read",
+    ];
+
+    private const string JobStartRoleName = "guid(resourceGroup().id, 'spaarke-onboarding-job-start-role')";
+    private const string JobStartScope = "[resourceId('Microsoft.App/jobs', parameters('jobName'))]";
+    private const string JobDeployedCondition = "[variables('deployJob')]";
+
+    /// <summary>Azure Service Bus Data Sender and AcrPull: the onboarding job module's only built-in grants.</summary>
+    private static readonly string[] OnboardingJobBuiltInRoleIds =
+    [
+        "69a216fc-b8fb-44d8-bc22-1f3c2cd27a39",
+        "7f951dda-4ed3-4680-a7ca-43fe172d538d",
+    ];
+
+    /// <summary>Built-in roles that manage or run every Container Apps job in their scope
+    /// (https://learn.microsoft.com/azure/role-based-access-control/built-in-roles, 2026-12-25).</summary>
+    private static readonly IReadOnlyDictionary<string, string> JobManagementRoles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+    {
+        ["8e3af657-a8ff-443c-a75c-2fe8c4bcb635"] = "Owner",
+        ["b24988ac-6180-42a0-ab88-20f7382dd24c"] = "Contributor",
+        ["358470bc-b998-42bd-ab17-a7e34c199c0f"] = "Container Apps Contributor",
+        ["4e3d2b60-56ae-4dc6-a233-09c8e5a82e68"] = "Container Apps Jobs Contributor",
+        ["b9a307c4-5aa3-4b52-ba60-2b17c136cd7b"] = "Container Apps Jobs Operator",
+        ["57cc5028-e6a7-4284-868d-0611c5923f8d"] = "Container Apps ManagedEnvironments Contributor",
+    };
+
     /// <summary>Any ARM <c>list*()</c> call (listKeys, listSecrets, listCredentials, listAccountSas, …), a key-bearing
     /// connection string, or a SAS authorization rule. Scanned over the template with descriptions removed.</summary>
     private static readonly Regex KeyMaterial = new(
@@ -331,6 +363,111 @@ public class CustomerStampKeylessTemplateTests
         Assert.Contains(OnboardingStagingGrantViolations(Deployment(stamp, container, condition, "storageBlobDataContributorRoleId", string.Empty), out _), v => v.Contains("Contributor assignment", StringComparison.Ordinal));
         Assert.Contains(OnboardingStagingGrantViolations(Deployment(stamp, container, condition, "storageBlobDataReaderRoleId", stray), out _), v => v.Contains("3 role assignments", StringComparison.Ordinal));
         Assert.Contains(OnboardingStagingGrantViolations(Deployment(job, container, condition, "storageBlobDataReaderRoleId", string.Empty), out _), v => v.Contains("stamp UAMI", StringComparison.Ordinal));
+    }
+
+    // ---- Onboarding job start role (spaarke-data-onboarding-r1 task 047; unified-access-control-r2 conditions 2026-12-08) --
+
+    [Fact(DisplayName = "onboarding-job-start: one custom role with exactly three actions, assigned once, to the stamp UAMI, at the one onboarding job")]
+    public void OnboardingJobStart_IsThreeActionsForTheBffOnTheOneJob()
+    {
+        var violations = OnboardingJobStartViolations(CustomerTemplate(), out var deployments);
+
+        Assert.True(deployments == 1, $"customer.json has {deployments} onboarding-job deployments (expected exactly 1) — the scan is no longer seeing the module.");
+        Assert.True(violations.Count == 0, "The onboarding job start role differs from the accepted shape (uac-r2 2026-12-08): " + string.Join("; ", violations));
+    }
+
+    [Theory(DisplayName = "onboarding-job-start: must-fire — each widening of the role, its scope, its principal or its switch in the real template is flagged for that reason")]
+    [InlineData("wildcard-action", "wildcard 'Microsoft.App/jobs/*/action'")]
+    [InlineData("star", "wildcard '*'")]
+    [InlineData("stop-action", "actions has unexpected 'Microsoft.App/jobs/stop/action'")]
+    [InlineData("write-action", "actions has unexpected 'Microsoft.App/jobs/write'")]
+    [InlineData("missing-action", "actions lacks 'Microsoft.App/jobs/read'")]
+    [InlineData("data-action", "dataActions has unexpected")]
+    [InlineData("not-action", "notActions is not empty")]
+    [InlineData("subscription-assignable", "assignableScopes is [[subscription().id]]")]
+    [InlineData("role-name", "0 job start role definitions")]
+    [InlineData("second-role", "another custom role holds Microsoft.App actions")]
+    [InlineData("resource-group-scope", "has scope '[resourceGroup().id]'")]
+    [InlineData("deployment-scope", "has scope '(deployment scope)'")]
+    [InlineData("environment-scope", "has scope '[resourceId('Microsoft.App/managedEnvironments', parameters('environmentName'))]'")]
+    [InlineData("other-job-scope", "has scope '[resourceId('Microsoft.App/jobs', 'other')]'")]
+    [InlineData("job-identity-principal", "is for '[parameters('identityPrincipalId')]'")]
+    [InlineData("user-principal-type", "principalType 'User'")]
+    [InlineData("second-principal", "2 assignments of the job start role")]
+    [InlineData("second-principal-in-another-module", "2 assignments of the job start role")]
+    [InlineData("no-assignment", "0 assignments of the job start role")]
+    [InlineData("bff-principal-is-the-job", "bffPrincipalId is passed from")]
+    [InlineData("jobs-contributor-on-the-job", "grants built-in Container Apps Jobs Contributor")]
+    [InlineData("jobs-operator-on-the-job", "grants built-in Container Apps Jobs Operator")]
+    [InlineData("contributor-on-the-group-in-another-module", "grants built-in Contributor at")]
+    [InlineData("unlisted-role-on-the-job", "has an unexpected role")]
+    [InlineData("unconditional-role", "job start role definition has condition 'none'")]
+    [InlineData("unconditional-assignment", "job start assignment has condition 'none'")]
+    [InlineData("module-not-switched", "onboarding-job deployment has condition 'none'")]
+    [InlineData("switch-on-by-default", "deployOnboardingJob does not default to false")]
+    public void OnboardingJobStart_Deviation_IsFlagged(string deviation, string reason)
+    {
+        var template = CustomerTemplate();
+        var deployment = OnboardingJobDeployments(template).Single();
+        var module = deployment["properties"]!["template"]!["resources"]!.AsArray();
+        var role = module.OfType<JsonObject>().Single(r => IsType(r, "Microsoft.Authorization/roleDefinitions"));
+        var assignment = module.OfType<JsonObject>().Single(r => r["scope"]?.GetValue<string>() == JobStartScope);
+        var permissions = role["properties"]!["permissions"]![0]!;
+        var otherModule = Resources(template).Select(r => r.Resource)
+            .First(r => IsType(r, "Microsoft.Resources/deployments") && r != deployment)["properties"]!["template"]!["resources"]!.AsArray();
+
+        static string BuiltIn(string id) => $"[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '{id}')]";
+        JsonObject Copy(string property, string value)
+        {
+            var copy = assignment.DeepClone().AsObject();
+            copy["properties"]![property] = value;
+            return copy;
+        }
+
+        switch (deviation)
+        {
+            case "wildcard-action": permissions["actions"]!.AsArray()[0] = "Microsoft.App/jobs/*/action"; break;
+            case "star": permissions["actions"] = new JsonArray("*"); break;
+            case "stop-action": permissions["actions"]!.AsArray().Add("Microsoft.App/jobs/stop/action"); break;
+            case "write-action": permissions["actions"]!.AsArray().Add("Microsoft.App/jobs/write"); break;
+            case "missing-action": permissions["actions"]!.AsArray().RemoveAt(1); break;
+            case "data-action": permissions["dataActions"]!.AsArray().Add("Microsoft.App/jobs/anything/action"); break;
+            case "not-action": permissions["notActions"]!.AsArray().Add("Microsoft.App/jobs/stop/action"); break;
+            case "subscription-assignable": role["properties"]!["assignableScopes"] = new JsonArray("[subscription().id]"); break;
+            case "role-name": role["name"] = "[guid(subscription().id, 'other')]"; break;
+            case "second-role":
+                var secondRole = role.DeepClone();
+                secondRole["name"] = "[guid(resourceGroup().id, 'other')]";
+                otherModule.Add(secondRole);
+                break;
+            case "resource-group-scope": assignment["scope"] = "[resourceGroup().id]"; break;
+            case "deployment-scope": assignment.Remove("scope"); break;
+            case "environment-scope": assignment["scope"] = "[resourceId('Microsoft.App/managedEnvironments', parameters('environmentName'))]"; break;
+            case "other-job-scope": assignment["scope"] = "[resourceId('Microsoft.App/jobs', 'other')]"; break;
+            case "job-identity-principal": assignment["properties"]!["principalId"] = "[parameters('identityPrincipalId')]"; break;
+            case "user-principal-type": assignment["properties"]!["principalType"] = "User"; break;
+            case "second-principal": module.Add(Copy("principalId", "[parameters('identityPrincipalId')]")); break;
+            case "second-principal-in-another-module": otherModule.Add(Copy("principalId", "[parameters('other')]")); break;
+            case "no-assignment": module.Remove(assignment); break;
+            case "bff-principal-is-the-job":
+                deployment["properties"]!["parameters"]!["bffPrincipalId"] = deployment["properties"]!["parameters"]!["identityPrincipalId"]!.DeepClone();
+                break;
+            case "jobs-contributor-on-the-job": module.Add(Copy("roleDefinitionId", BuiltIn("4e3d2b60-56ae-4dc6-a233-09c8e5a82e68"))); break;
+            case "jobs-operator-on-the-job": module.Add(Copy("roleDefinitionId", BuiltIn("b9a307c4-5aa3-4b52-ba60-2b17c136cd7b"))); break;
+            case "contributor-on-the-group-in-another-module":
+                var contributor = Copy("roleDefinitionId", BuiltIn("b24988ac-6180-42a0-ab88-20f7382dd24c"));
+                contributor.Remove("scope");
+                otherModule.Add(contributor);
+                break;
+            case "unlisted-role-on-the-job": module.Add(Copy("roleDefinitionId", "[parameters('roleId')]")); break;
+            case "unconditional-role": role.Remove("condition"); break;
+            case "unconditional-assignment": assignment.Remove("condition"); break;
+            case "module-not-switched": deployment.Remove("condition"); break;
+            case "switch-on-by-default": template["parameters"]!["deployOnboardingJob"]!["defaultValue"] = true; break;
+            default: throw new ArgumentOutOfRangeException(nameof(deviation));
+        }
+
+        Assert.Contains(OnboardingJobStartViolations(template, out _), v => v.Contains(reason, StringComparison.Ordinal));
     }
 
     // ---- eBilling file store (ebilling-r1 091, option A; unified-access-control-r2 conditions 1 and 4) -----------
@@ -755,11 +892,144 @@ public class CustomerStampKeylessTemplateTests
         return violations;
     }
 
+    /// <summary>The deployments of <c>modules/onboarding-job.bicep</c>, known by the default of <c>signalQueueName</c>.</summary>
+    private static List<JsonObject> OnboardingJobDeployments(JsonNode template) =>
+        Resources(template).Select(r => r.Resource)
+            .Where(r => IsType(r, "Microsoft.Resources/deployments")
+                && r["properties"]?["template"]?["parameters"]?["signalQueueName"]?["defaultValue"]?.GetValue<string>() == "onboarding-batch-signals")
+            .ToList();
+
+    /// <summary>Every way the template differs from the job start access uac-r2 accepted (task 047). One custom role holds
+    /// exactly <see cref="JobStartActions"/>, and no other custom role holds a <c>Microsoft.App</c> action. It is assigned
+    /// once in the whole template, at the onboarding job, to <c>bffPrincipalId</c>, which the stamp passes from its own UAMI.
+    /// The module makes no other grant than its signal-queue and registry ones, and nothing in the template grants one of
+    /// <see cref="JobManagementRoles"/> on a Container Apps resource or the resource group. Role and assignment
+    /// deploy only with the job, and the module only with <c>deployOnboardingJob</c>, which defaults to false.</summary>
+    private static List<string> OnboardingJobStartViolations(JsonNode template, out int deployments)
+    {
+        var violations = new List<string>();
+        var modules = OnboardingJobDeployments(template);
+        deployments = modules.Count;
+
+        static string Text(JsonNode? node) => node?.GetValue<string>() ?? "none";
+
+        if (template["parameters"]?["deployOnboardingJob"]?["defaultValue"]?.GetValueKind() != System.Text.Json.JsonValueKind.False)
+        {
+            violations.Add("deployOnboardingJob does not default to false");
+        }
+
+        var inModule = new HashSet<JsonObject>();
+        foreach (var module in modules)
+        {
+            inModule.UnionWith(Resources(module["properties"]!["template"]!).Select(r => r.Resource));
+            if (Text(module["condition"]) != "[parameters('deployOnboardingJob')]")
+            {
+                violations.Add($"onboarding-job deployment has condition '{Text(module["condition"])}' (expected deployOnboardingJob)");
+            }
+
+            var passed = Text(module["properties"]?["parameters"]?["bffPrincipalId"]?["value"]);
+            if (!passed.Contains("format('uami-{0}', variables('baseName'))", StringComparison.Ordinal)
+                || !passed.EndsWith(".outputs.principalId.value]", StringComparison.Ordinal))
+            {
+                violations.Add($"bffPrincipalId is passed from '{passed}' (expected the stamp UAMI deployment)");
+            }
+        }
+
+        var roles = 0;
+        foreach (var definition in Resources(template).Select(r => r.Resource).Where(r => IsType(r, "Microsoft.Authorization/roleDefinitions")))
+        {
+            if (inModule.Contains(definition) && Name(definition) == $"[{JobStartRoleName}]")
+            {
+                roles++;
+                violations.AddRange(CustomRoleViolations(definition, JobStartActions, []));
+                if (Text(definition["condition"]) != JobDeployedCondition)
+                {
+                    violations.Add($"job start role definition has condition '{Text(definition["condition"])}' (expected {JobDeployedCondition})");
+                }
+            }
+            else if ((definition["properties"]?["permissions"] as JsonArray ?? new JsonArray())
+                .SelectMany(p => p?["actions"] as JsonArray ?? new JsonArray())
+                .Any(a => Text(a) == "*" || Text(a).StartsWith("Microsoft.App/", StringComparison.OrdinalIgnoreCase)))
+            {
+                violations.Add($"another custom role holds Microsoft.App actions: '{Name(definition)}'");
+            }
+        }
+
+        if (roles != 1)
+        {
+            violations.Add($"{roles} job start role definitions named [{JobStartRoleName}] in the module (expected exactly 1)");
+        }
+
+        var grants = 0;
+        foreach (var (assignment, variables) in Resources(template).Where(r => IsType(r.Resource, "Microsoft.Authorization/roleAssignments")))
+        {
+            var roleExpression = Text(assignment["properties"]?["roleDefinitionId"]);
+            var variable = Regex.Match(roleExpression, @"variables\('([^']+)'\)").Groups[1].Value;
+            var role = variable.Length > 0 ? variables?[variable]?.GetValue<string>() ?? roleExpression : roleExpression;
+            var scope = assignment["scope"]?.GetValue<string>() ?? "(deployment scope)";
+
+            if (role.Contains(JobStartRoleName, StringComparison.Ordinal))
+            {
+                grants++;
+                var principal = Text(assignment["properties"]?["principalId"]);
+                var principalType = Text(assignment["properties"]?["principalType"]);
+                if (scope != JobStartScope)
+                {
+                    violations.Add($"job start assignment has scope '{scope}' (expected {JobStartScope})");
+                }
+
+                if (principal != "[parameters('bffPrincipalId')]" || principalType != "ServicePrincipal")
+                {
+                    violations.Add($"job start assignment is for '{principal}', principalType '{principalType}' (expected the bffPrincipalId service principal)");
+                }
+
+                if (Text(assignment["condition"]) != JobDeployedCondition)
+                {
+                    violations.Add($"job start assignment has condition '{Text(assignment["condition"])}' (expected {JobDeployedCondition})");
+                }
+
+                continue;
+            }
+
+            var management = JobManagementRoles.FirstOrDefault(r => role.Contains(r.Key, StringComparison.OrdinalIgnoreCase)).Value;
+            var coversJobs = scope is "(deployment scope)" or "[resourceGroup().id]" || scope.Contains("Microsoft.App/", StringComparison.OrdinalIgnoreCase);
+            if (management is not null && (coversJobs || inModule.Contains(assignment)))
+            {
+                violations.Add($"assignment '{Name(assignment)}' grants built-in {management} at '{scope}'");
+            }
+            else if (inModule.Contains(assignment) && !OnboardingJobBuiltInRoleIds.Any(id => role.Contains(id, StringComparison.OrdinalIgnoreCase)))
+            {
+                violations.Add($"assignment '{Name(assignment)}' has an unexpected role '{role}' at '{scope}'");
+            }
+        }
+
+        if (grants != 1)
+        {
+            violations.Add($"{grants} assignments of the job start role in the template (expected exactly 1)");
+        }
+
+        return violations;
+    }
+
     /// <summary>Every way <paramref name="definition"/> differs from the file-store role uac-r2 accepted: one permission
     /// block whose actions are exactly <see cref="ContributorActions"/> and whose dataActions are exactly
     /// <see cref="ContributorDataActions"/> plus <see cref="BlobTagsReadDataAction"/>; no wildcard; empty notActions and
     /// notDataActions; no condition; assignable only at the deployment's resource group.</summary>
     private static List<string> FileStoreRoleViolations(JsonObject definition)
+    {
+        var violations = CustomRoleViolations(definition, ContributorActions, ContributorDataActions.Append(BlobTagsReadDataAction));
+        violations.AddRange((definition["properties"]?["permissions"] as JsonArray ?? new JsonArray())
+            .SelectMany(p => p?["dataActions"] as JsonArray ?? new JsonArray())
+            .Select(a => a?.GetValue<string>() ?? string.Empty)
+            .Where(a => a.Contains("/tags/write", StringComparison.OrdinalIgnoreCase))
+            .Select(a => $"tag write '{a}'"));
+        return violations;
+    }
+
+    /// <summary>Every way <paramref name="definition"/> differs from a custom role with one permission block of exactly
+    /// <paramref name="expectedActions"/> and <paramref name="expectedDataActions"/>: no wildcard; empty notActions and
+    /// notDataActions; no condition; assignable only at the deployment's resource group.</summary>
+    private static List<string> CustomRoleViolations(JsonObject definition, IEnumerable<string> expectedActions, IEnumerable<string> expectedDataActions)
     {
         var violations = new List<string>();
         var properties = definition["properties"];
@@ -783,10 +1053,9 @@ public class CustomerStampKeylessTemplateTests
         var block = permissions.FirstOrDefault();
         var actions = permissions.SelectMany(p => Values(p, "actions")).ToList();
         var dataActions = permissions.SelectMany(p => Values(p, "dataActions")).ToList();
-        CompareSet("actions", actions, ContributorActions);
-        CompareSet("dataActions", dataActions, ContributorDataActions.Append(BlobTagsReadDataAction));
+        CompareSet("actions", actions, expectedActions);
+        CompareSet("dataActions", dataActions, expectedDataActions);
         violations.AddRange(actions.Concat(dataActions).Where(a => a.Contains('*', StringComparison.Ordinal)).Select(a => $"wildcard '{a}'"));
-        violations.AddRange(dataActions.Where(a => a.Contains("/tags/write", StringComparison.OrdinalIgnoreCase)).Select(a => $"tag write '{a}'"));
         foreach (var key in new[] { "notActions", "notDataActions" })
         {
             var values = permissions.SelectMany(p => Values(p, key)).ToList();

@@ -48,6 +48,7 @@
     <constraint source="azure-deployment.md">Scope: Bicep. Deploy through `/azure-deploy` only, with a what-if shown to the owner before each deployment. Flag `deployOnboardingJob=true`; `deployOnboardingSqlRepository` stays false (task 020 is gated).</constraint>
     <constraint source="ADR-028">Scope: identity. The application user is created for the onboarding identity's client id (the stamp output), never the BFF's. No secret is created or stored anywhere. Read `.claude/constraints/provisioning.md` "KV credential lifecycle" first; this task touches no Key Vault secret.</constraint>
     <constraint source="project">Scope: order. Schema 011, then schema 012 with the key status check, then the BFF, then stamp infrastructure without the image, then the owner's AcrPull grant, then the stamp with the image, then the role and the user, then the noop run, then the guard check. A failed step stops the sequence; it is not skipped.</constraint>
+    <constraint source="task 047, 2026-12-25">Scope: `notes/dev-onboarding-job.bicep`. It no longer compiles: since task 063 the job module requires `serviceBusNamespaceName` and `bffPrincipalId`. Before any what-if: pass both, check in which resource group DEV's Service Bus namespace is (the module looks for it in its own group), and correct the header's "the onboarding job has no queues".</constraint>
   </constraints>
 
   <knowledge>

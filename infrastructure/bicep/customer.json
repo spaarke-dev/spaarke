@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.49.2.45890",
-      "templateHash": "7900627890984810249"
+      "templateHash": "5274626883097378446"
     }
   },
   "parameters": {
@@ -233,7 +233,7 @@
       "type": "bool",
       "defaultValue": false,
       "metadata": {
-        "description": "Deploy the data onboarding job: its own user-assigned identity, a Container Apps environment + manually triggered Job (the operator starts each stage), and the stamp-private `onboarding-staging` blob container with one container-scope grant for that identity. One Service Bus queue (`onboarding-batch-signals`, task 063) with two queue-scope Data Sender grants. Default false: existing stamps are unchanged until provisioning opts in (customer-provisioning-orchestration-r1 owns that call)."
+        "description": "Deploy the data onboarding job: its own user-assigned identity, a Container Apps environment + manually triggered Job (the operator starts each stage), and the stamp-private `onboarding-staging` blob container with one container-scope grant for that identity. One Service Bus queue (`onboarding-batch-signals`, task 063) with two queue-scope Data Sender grants. With the image, one custom role (start and read that Job) assigned to the BFF identity at the Job (task 047). Default false: existing stamps are unchanged until provisioning opts in (customer-provisioning-orchestration-r1 owns that call)."
       }
     },
     "onboardingJobImage": {
@@ -5731,7 +5731,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.49.2.45890",
-              "templateHash": "16588070215413425119"
+              "templateHash": "13945132769155661294"
             }
           },
           "parameters": {
@@ -5884,7 +5884,7 @@
               "type": "string",
               "minLength": 36,
               "metadata": {
-                "description": "Principal (object) id of the BFF identity (the stamp UAMI). Granted Azure Service Bus Data Sender on the signal queue only (the BFF sends the Released signal)."
+                "description": "Principal (object) id of the BFF identity (the stamp UAMI). Granted Azure Service Bus Data Sender on the signal queue (the BFF sends the Released signal) and the custom job start role on the Job (the BFF starts each stage). Nothing else."
               }
             },
             "tags": {
@@ -6091,6 +6091,49 @@
                 "[extensionResourceId(resourceId('Microsoft.ContainerRegistry/registries', parameters('registryName')), 'Microsoft.Authorization/roleAssignments', guid(resourceId('Microsoft.ContainerRegistry/registries', parameters('registryName')), parameters('identityPrincipalId'), variables('acrPullRoleId')))]",
                 "[extensionResourceId(resourceId('Microsoft.ServiceBus/namespaces/queues', parameters('serviceBusNamespaceName'), parameters('signalQueueName')), 'Microsoft.Authorization/roleAssignments', guid(resourceId('Microsoft.ServiceBus/namespaces/queues', parameters('serviceBusNamespaceName'), parameters('signalQueueName')), parameters('identityPrincipalId'), variables('serviceBusDataSenderRoleId')))]",
                 "[resourceId('Microsoft.App/managedEnvironments', parameters('environmentName'))]"
+              ]
+            },
+            {
+              "condition": "[variables('deployJob')]",
+              "type": "Microsoft.Authorization/roleDefinitions",
+              "apiVersion": "2022-04-01",
+              "name": "[guid(resourceGroup().id, 'spaarke-onboarding-job-start-role')]",
+              "properties": {
+                "roleName": "[format('Spaarke Onboarding Job Start ({0})', uniqueString(resourceGroup().id))]",
+                "description": "Start the data onboarding Container Apps Job and read the Job and its executions. Cannot stop, change or delete it. Assigned to the BFF identity on that one Job only (spaarke-data-onboarding-r1 task 047).",
+                "type": "customRole",
+                "permissions": [
+                  {
+                    "actions": [
+                      "Microsoft.App/jobs/start/action",
+                      "Microsoft.App/jobs/read",
+                      "Microsoft.App/jobs/executions/read"
+                    ],
+                    "notActions": [],
+                    "dataActions": [],
+                    "notDataActions": []
+                  }
+                ],
+                "assignableScopes": [
+                  "[resourceGroup().id]"
+                ]
+              }
+            },
+            {
+              "condition": "[variables('deployJob')]",
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.App/jobs', parameters('jobName'))]",
+              "name": "[guid(resourceId('Microsoft.App/jobs', parameters('jobName')), parameters('bffPrincipalId'), resourceId('Microsoft.Authorization/roleDefinitions', guid(resourceGroup().id, 'spaarke-onboarding-job-start-role')))]",
+              "properties": {
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', guid(resourceGroup().id, 'spaarke-onboarding-job-start-role'))]",
+                "principalId": "[parameters('bffPrincipalId')]",
+                "principalType": "ServicePrincipal",
+                "description": "BFF starts an onboarding stage for a recorded person: this Job only (custom role: start and read; spaarke-data-onboarding-r1 task 047)"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Authorization/roleDefinitions', guid(resourceGroup().id, 'spaarke-onboarding-job-start-role'))]",
+                "[resourceId('Microsoft.App/jobs', parameters('jobName'))]"
               ]
             }
           ],
