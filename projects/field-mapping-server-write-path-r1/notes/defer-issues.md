@@ -729,7 +729,7 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4657 |
 | **Failure** | Create, Repair and push sort rules by the order number only and otherwise keep the order Dataverse returns, which is not defined. With two rules on one column and the same number, the value can differ between runs, and between a bulk load (which breaks the tie by rule id) and Repair. Found by reading; not seen on real data. |
 | **Fix** | Execution Order, then rule id, in `CreateTimeFieldMapping.ApplyAll`, the push and its preview, with a test each that gives the rules in both orders; one line in the maker guide. |
-| **Status** | In Progress: PR #4674 (2026-12-25). |
+| **Status** | Done 2026-12-25: PR #4674 merged d7d73a5300; #4657 closed. |
 
 ## DI-072 — Push Updates preview can differ from the push when two rules fill one column
 
