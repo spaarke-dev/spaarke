@@ -234,6 +234,105 @@ public class WriterOnlyTablesUpdateRefusalTests
             .Contains("sprk_batchstatus").Should().BeFalse("the stored batch keeps its status");
     }
 
+    // Task 049 (uac-r2 DEF-45): the same for every column that decides whether a batch may load, on each update path here.
+
+    public static TheoryData<string> ImportBatchSecured => ImportBatchSecuredColumnCases.All();
+
+    [Theory(DisplayName = "049 (must fire): an Update Record node writing an import batch's secured column fails as a validation failure, by field, typed mapping or lookup")]
+    [MemberData(nameof(ImportBatchSecured))]
+    public async Task Node_AnImportBatchSecuredColumn_IsRefused(string column)
+    {
+        var configs = ImportBatchSecuredColumnCases.LookupOf(column) is { } lookup
+            ? new object[]
+            {
+                new { entityLogicalName = ImportBatch, recordId = Row, fields = new { sprk_name = "Renamed" }, lookups = new Dictionary<string, object> { [column] = new { targetEntity = lookup.Table, targetId = lookup.Id } } },
+            }
+            :
+            [
+                new { entityLogicalName = ImportBatch, recordId = Row, fields = new Dictionary<string, object> { [column] = ImportBatchSecuredColumnCases.ValueOf(column) } },
+                new { entityLogicalName = ImportBatch, recordId = Row, fieldMappings = new[] { new { field = column, type = "String", value = ImportBatchSecuredColumnCases.ValueOf(column).ToString() } } },
+            ];
+
+        foreach (var config in configs)
+        {
+            var context = NodeContext(ImportBatch);
+            context = context with { Node = context.Node with { ConfigJson = System.Text.Json.JsonSerializer.Serialize(config) } };
+
+            // A lookup payload reads its target's entity set (metadata) first; no row is read before the refusal.
+            var result = await Node(MetadataScopes()).ExecuteAsync(context, CancellationToken.None);
+
+            result.Success.Should().BeFalse();
+            result.ErrorCode.Should().Be(NodeErrorCodes.ValidationFailed);
+            result.ErrorMessage.Should().Be(RecordTableRules.ChangedOnlyByItsWriterMessage(ImportBatch));
+        }
+
+        _writes.Invocations.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "049 (must fire): the Update Record core refuses an import batch's secured column, app-only, as a person and from a confirmed proposal")]
+    [MemberData(nameof(ImportBatchSecured))]
+    public async Task Core_AnImportBatchSecuredColumn_IsRefused(string column)
+    {
+        var lookup = ImportBatchSecuredColumnCases.LookupOf(column);
+        foreach (var source in new[] { "configuration-app-only", "configuration-as-person", "confirmed-proposal-as-person" })
+        {
+            var input = CoreInput(ImportBatch, Row, source) with
+            {
+                LegacyFields = lookup is null
+                    ? new Dictionary<string, string?> { [column] = ImportBatchSecuredColumnCases.ValueOf(column).ToString() }
+                    : null,
+                Lookups = lookup is { } l ? [new RenderedLookup(column, l.Table, l.Id.ToString())] : null,
+            };
+
+            var update = () => Core().UpdateAsync(input, CancellationToken.None);
+
+            (await update.Should().ThrowAsync<RecordOwnerUnresolvedException>()).Which.RefusalCode
+                .Should().Be(RecordTableRules.ChangedOnlyByItsWriterReasonCode);
+        }
+
+        _writes.Invocations.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "049 (must fire): a playbook's output mapping of an import batch's secured column is refused, app-only and as the run's user")]
+    [MemberData(nameof(ImportBatchSecured))]
+    public async Task OutputMapping_AnImportBatchSecuredColumn_IsRefused(string column)
+    {
+        object value = ImportBatchSecuredColumnCases.LookupOf(column) is { } lookup
+            ? new Microsoft.Xrm.Sdk.EntityReference(lookup.Table, lookup.Id)
+            : ImportBatchSecuredColumnCases.ValueOf(column);
+
+        foreach (var person in new Guid?[] { null, Person })
+        {
+            var update = () => Handler(World(ImportBatch)).UpdateAsync(
+                ImportBatch, Row, new Dictionary<string, object?> { [column] = value }, ConcurrencyMode.None, maxRetries: 1,
+                CancellationToken.None, impersonateSystemUserId: person);
+
+            (await update.Should().ThrowAsync<RecordOwnerUnresolvedException>()).Which.RefusalCode
+                .Should().Be(RecordTableRules.ChangedOnlyByItsWriterReasonCode);
+        }
+
+        _writes.Invocations.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "049 (must fire): the field-mapping push's child writer refuses a rule onto an import batch's secured column")]
+    [MemberData(nameof(ImportBatchSecured))]
+    public async Task PushChildWriter_AnImportBatchSecuredColumn_FailsTheChild(string column)
+    {
+        var (updated, failed, _, errors, _) = await Sprk.Bff.Api.Api.FieldMappings.FieldMappingEndpoints.ApplyMappingsToChildRecordsAsync(
+            Sprk.Bff.Api.Tests.Domain.Dataverse.FieldMapping.PermissivePushSourceGate.AllowingEveryChild(),
+            _writes.Object, World(ImportBatch).Restamper,
+            [new Sprk.Bff.Api.Models.FieldMapping.FieldMappingRuleDto
+            {
+                SourceField = "sprk_name", TargetField = column, SourceFieldType = "String", TargetFieldType = "String", Priority = 1,
+            }],
+            new Dictionary<string, object?> { ["sprk_name"] = "1" },
+            ImportBatch, [Row], Person, NullLogger.Instance, CancellationToken.None);
+
+        (updated, failed).Should().Be((0, 1));
+        errors.Should().ContainSingle().Which.Error.Should().Be(RecordTableRules.ChangedOnlyByItsWriterMessage(ImportBatch));
+        _writes.Invocations.Should().BeEmpty();
+    }
+
     [Fact(DisplayName = "036b gate (must not fire): the same app-only status-shaped write to an unrelated table is written")]
     public async Task OutputMapping_AnUnrelatedTable_IsStillWritten()
     {
@@ -291,10 +390,12 @@ public class WriterOnlyTablesUpdateRefusalTests
         PayloadSource: source == "confirmed-proposal-as-person" ? UpdateRecordPayloadSource.ConfirmedProposal : UpdateRecordPayloadSource.Configuration);
 
     private UpdateRecordActionCore Core() => new(
-        _writes.Object,
+        _writes.Object, MetadataScopes(), NullLogger.Instance);
+
+    /// <summary>A scope that answers entity set names only.</summary>
+    private static IServiceScopeFactory MetadataScopes() =>
         new ServiceCollection().AddSingleton(EntitySetNameFixtures.Service()).BuildServiceProvider()
-            .GetRequiredService<IServiceScopeFactory>(),
-        NullLogger.Instance);
+            .GetRequiredService<IServiceScopeFactory>();
 
     private UpdateRecordNodeExecutor Node(IServiceScopeFactory scopes) => new(
         new TemplateEngine(NullLogger<TemplateEngine>.Instance), _writes.Object, scopes, NullLogger<UpdateRecordNodeExecutor>.Instance);

@@ -3,6 +3,7 @@ using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.RecordCreation;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 using Directory = Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory;
 
@@ -131,6 +132,47 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         RecordTableRules.Get("sprk_event").GenericCreateRefused.Should().BeFalse();
 
         await CreateAsync_AnEvent_IsStillCreated_TheRefusalDoesNotFire();
+    }
+
+    // ── spaarke-data-onboarding-r1 task 049 (uac-r2 DEF-45): each column that decides whether a batch may load ─────────
+
+    public static TheoryData<string, string> ImportBatchColumnsAndWays()
+    {
+        var data = new TheoryData<string, string>();
+        foreach (var column in Spaarke.Dataverse.Onboarding.ImportBatchSecuredColumns.All)
+        {
+            foreach (var way in new[] { "caller-webapi", "caller-mapped", "system" }) data.Add(column, way);
+        }
+
+        return data;
+    }
+
+    [Theory(DisplayName = "049 (must fire): a create of an import batch carrying a secured column is refused before any read, for the caller and the system principal")]
+    [MemberData(nameof(ImportBatchColumnsAndWays))]
+    public async Task CreateAsync_AnImportBatchCarryingASecuredColumn_IsRefused(string column, string way)
+    {
+        const string table = ImportBatchSecuredColumnCases.Table;
+        var (key, value) = ImportBatchSecuredColumnCases.WebApiProperty(column);
+        var body = new Dictionary<string, object?> { [key] = value };
+        RecordCreationPayload payload = way == "caller-webapi"
+            ? new RecordCreationPayload.WebApi(JsonSerializer.SerializeToElement(body))
+            : new RecordCreationPayload.Mapped(new DataverseWriteItemMapper.MappedItem(JsonSerializer.Serialize(body), [column])
+            {
+                Lookups = ImportBatchSecuredColumnCases.LookupOf(column) is { } lookup
+                    ? [new DataverseWriteItemMapper.MappedLookup(column, lookup.Table, lookup.Set, lookup.Id)]
+                    : [],
+            });
+
+        var outcome = await Service().CreateAsync(new RecordCreationRequest(table, payload) { CorrelationId = FixedCorrelation },
+            way == "system" ? RecordCreationPrincipal.ForSystem() : AsCaller(), CancellationToken.None);
+
+        outcome.Succeeded.Should().BeFalse();
+        outcome.Refusal!.Code.Should().Be(RecordCreationRefusal.TableUnsupportedCode);
+        outcome.Refusal.Detail.Should().Be($"'{table}' records are not created here.");
+        _createAttempts.Should().BeEmpty();
+        _journal.Should().BeEmpty("refused before the pipeline asks anything");
+        _scripted.Posts.Should().BeEmpty();
+        _scripted.Patches.Should().BeEmpty();
     }
 
     /// <summary>A create of <paramref name="table"/> filed under the Secure matter, the way <paramref name="way"/> names.</summary>

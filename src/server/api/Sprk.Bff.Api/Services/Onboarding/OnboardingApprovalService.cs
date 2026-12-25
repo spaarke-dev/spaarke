@@ -35,7 +35,7 @@ public enum OnboardingApprovalOutcome
     /// <summary>The batch, its staged report or its policy differ from the request, or changed during the approval (409).</summary>
     Changed,
 
-    /// <summary>Four-eyes is on and a person who staged or validated the batch is not known (409).</summary>
+    /// <summary>The batch's creator is not known, or four-eyes is on and another person of the batch is not known (409).</summary>
     StagerUnknown,
 
     /// <summary>Four-eyes is on and the approver staged or validated the batch (403).</summary>
@@ -65,7 +65,8 @@ public sealed record OnboardingApprovalResult(
 /// the same approved inputs, approved by this caller, is the idempotent repeat (200, nothing written). Anything else is 409 WRONG_STATE.</item>
 /// <item>The request's report hash and mapping version equal the batch's, and its policy hash equals the hash of the stored policy
 /// (<see cref="ImportBatchStateMachine.PolicyHashOf"/>), else 409 CHANGED.</item>
-/// <item>Four-eyes (switch on): the approver against the batch's own <c>sprk_createdbyperson</c> (task 048: the creator chose the trigger
+/// <item>The batch's creator is known (<c>sprk_createdbyperson</c>), whatever the four-eyes switch: the record names them. Unknown: 409
+/// STAGER_UNKNOWN. Then four-eyes (switch on): the approver against the batch's own <c>sprk_createdbyperson</c> (task 048: the creator chose the trigger
 /// policy request), its <c>sprk_triggerpolicyrequestedby</c> (task 048, uac-r2 F1(A): the author of the request in force, which no stage
 /// start overwrites), <c>sprk_stagedby</c> and the <c>sprk_createdbyperson</c> of EVERY stage run of the batch. Any unknown person: 409
 /// STAGER_UNKNOWN. A match: 403 FOUR_EYES_REQUIRED. Switch off: the stager and run persons are recorded.</item>
@@ -199,24 +200,32 @@ public class OnboardingApprovalService
             return Changed("The report hash, mapping version or trigger policy hash differs from the batch's.");
         }
 
-        // (4) Four-eyes.
+        // (4) The record names the batch's creator whatever the four-eyes setting is (uac-r2 DEF-45), so an unknown creator refuses first.
+        var creator = PersonOf(batch, ImportBatchStore.CreatedByPersonColumn);
+        if (creator is null)
+        {
+            _logger.LogWarning("Import batch {BatchId}: the person who created it is unknown; not approved", batchId);
+            return new OnboardingApprovalResult(OnboardingApprovalOutcome.StagerUnknown, StagerUnknownCode,
+                "Who created this batch is not known, so it cannot be approved.");
+        }
+
+        // Four-eyes.
         var options = _options.Value;
         var runPersons = await StageRunPersonsAsync(batchId, ct).ConfigureAwait(false);
         if (options.RequireFourEyes)
         {
             // Task 048 (uac-r2 2026-12-09, answer d): the batch's creator chose content the approval covers (the trigger policy request,
-            // the source system), so the creator is barred as the stager and the runs' persons are. Unknown fails closed, as they do.
-            var creator = PersonOf(batch, ImportBatchStore.CreatedByPersonColumn);
+            // the source system), so the creator is barred as the stager and the runs' persons are.
             // uac-r2 F1(A): the author of the request in force; a stage start never overwrites it, so it is barred however often the batch
             // was staged after the change.
             var requester = PersonOf(batch, ImportBatchStore.TriggerPolicyRequestedByColumn);
             if (runPersons is null || batch.StagedById is not { } stager || stager == Guid.Empty || runPersons.Count == 0
-                || runPersons.Any(p => p is null || p == Guid.Empty) || creator is null || requester is null)
+                || runPersons.Any(p => p is null || p == Guid.Empty) || requester is null)
             {
                 _logger.LogWarning(
-                    "Import batch {BatchId}: four-eyes is on and a person who created, staged or validated it is unknown; not approved", batchId);
+                    "Import batch {BatchId}: four-eyes is on and a person who staged or validated it, or wrote its policy request, is unknown; not approved", batchId);
                 return new OnboardingApprovalResult(OnboardingApprovalOutcome.StagerUnknown, StagerUnknownCode,
-                    "Who created, staged or validated this batch is not known, so it cannot be approved while four-eyes is on.");
+                    "Who staged or validated this batch, or wrote its trigger policy request, is not known, so it cannot be approved while four-eyes is on.");
             }
 
             if (creator == approverSystemUserId || requester == approverSystemUserId || stager == approverSystemUserId
@@ -271,7 +280,7 @@ public class OnboardingApprovalService
             record = await _decisions.WriteImportBatchDecisionAsync(new ImportBatchDecisionRecordRequest(
                 batchId, approverSystemUserId, batch.ReportHash!, batch.MappingVersion!.Value, input.TriggerPolicyHash.Trim().ToLowerInvariant(),
                 batch.StagedById, runPersons ?? [], options.RequireFourEyes, fileId, validatedOn,
-                CreatedBy: PersonOf(batch, ImportBatchStore.CreatedByPersonColumn),
+                CreatedBy: creator,
                 PolicyRequestedBy: PersonOf(batch, ImportBatchStore.TriggerPolicyRequestedByColumn)),
                 ct).ConfigureAwait(false);
         }

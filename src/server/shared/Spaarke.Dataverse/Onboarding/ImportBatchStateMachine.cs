@@ -139,7 +139,7 @@ public static class ImportBatchStateMachine
     /// True when the batch still carries the approval its mapping version, report hash and trigger policy were approved under: every
     /// value is set, the approval's Decision Record is linked (<paramref name="approvalId"/>, <c>sprk_approval</c>), each approved
     /// value equals the batch's own, and the stored trigger policy still hashes to the approved <paramref name="triggerPolicyHash"/>.
-    /// Anything missing is false (fail closed).
+    /// Anything missing is false (fail closed), and text of white space only is missing.
     /// </summary>
     public static bool ApprovedFieldsMatch(
         int? mappingVersion, int? approvedMappingVersion, string? reportHash, string? approvedReportHash,
@@ -149,11 +149,11 @@ public static class ImportBatchStateMachine
         && mappingVersion is not null
         && approvedMappingVersion is not null
         && mappingVersion == approvedMappingVersion
-        && !string.IsNullOrEmpty(reportHash)
-        && !string.IsNullOrEmpty(approvedReportHash)
+        && !string.IsNullOrWhiteSpace(reportHash)
+        && !string.IsNullOrWhiteSpace(approvedReportHash)
         && string.Equals(reportHash, approvedReportHash, StringComparison.OrdinalIgnoreCase)
-        && !string.IsNullOrEmpty(triggerPolicy)
-        && !string.IsNullOrEmpty(triggerPolicyHash)
+        && !string.IsNullOrWhiteSpace(triggerPolicy)
+        && !string.IsNullOrWhiteSpace(triggerPolicyHash)
         && string.Equals(PolicyHashOf(triggerPolicy), triggerPolicyHash, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>

@@ -677,6 +677,45 @@ public sealed class OnboardingApprovalServiceTests
         facts.Should().Contain("\"off\"").And.Contain(Approver.ToString()).And.Contain(Validator.ToString());
     }
 
+    [Theory(DisplayName = "049 (uac-r2 DEF-45): the approval's record states the configured two-person setting, the batch's creator and the approver, on and off")]
+    [InlineData(true, "on")]
+    [InlineData(false, "off")]
+    public async Task TheRecord_StatesTheSettingTheCreatorAndTheApprover_OnAndOff(bool requireFourEyes, string stated)
+    {
+        var world = new World();
+        world.Options.RequireFourEyes = requireFourEyes;
+
+        var result = await world.ApproveAsync();
+
+        result.Outcome.Should().Be(OnboardingApprovalOutcome.Approved, result.Detail);
+        using var snapshot = JsonDocument.Parse(world.Decisions.Row.GetAttributeValue<string>("sprk_factsnapshot"));
+        var facts = snapshot.RootElement.GetProperty("facts");
+        using var all = new FluentAssertions.Execution.AssertionScope();
+        facts.GetProperty("fourEyes").GetString().Should().Be(stated);
+        facts.GetProperty("createdBy").GetString().Should().Be(Creator.ToString());
+        facts.GetProperty("approver").GetString().Should().Be(Approver.ToString());
+    }
+
+    [Theory(DisplayName = "049 (uac-r2 DEF-45, must fire): a batch whose creator is not known is refused with the two-person setting on and off; nothing is written")]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task AnUnknownCreator_IsRefused_OnAndOff(bool requireFourEyes, bool emptyId)
+    {
+        var world = new World(noCreator: true, requestedBy: Creator);
+        if (emptyId) world.BatchRow[ImportBatchStore.CreatedByPersonColumn] = new EntityReference("systemuser", Guid.Empty);
+        world.Options.RequireFourEyes = requireFourEyes;
+
+        var result = await world.ApproveAsync();
+
+        result.Outcome.Should().Be(OnboardingApprovalOutcome.StagerUnknown);
+        result.Code.Should().Be(OnboardingApprovalService.StagerUnknownCode);
+        result.Detail.Should().Be("Who created this batch is not known, so it cannot be approved.");
+        world.NothingWritten();
+        world.BatchRow.GetAttributeValue<OptionSetValue>(ImportBatchStore.StatusColumn).Value.Should().Be((int)ImportBatchStatus.Validated);
+    }
+
     [Fact(DisplayName = "036c: four-eyes is on unless configured off")]
     public void FourEyes_DefaultsOn() => new OnboardingAdminOptions().RequireFourEyes.Should().BeTrue();
 

@@ -340,8 +340,7 @@ public class ImportBatchStore
     public const int MaxTriggerPolicyRequestLength = 100_000;
 
     /// <summary>The columns a re-map clears (Approved to Staged): the approved fields, the approval link and the approved policy hash.</summary>
-    private static readonly string[] ApprovalColumns =
-        [ApprovedMappingVersionColumn, ApprovedReportHashColumn, ApprovalColumn, TriggerPolicyHashColumn];
+    private static readonly string[] ApprovalColumns = [.. ImportBatchSecuredColumns.Approval];
 
     /// <summary>The columns the job writes at validate: accepted only on a move into Validated (from Staged or Validated).</summary>
     private static readonly string[] ValidateColumns = [MappingVersionColumn, ReportHashColumn, TriggerPolicyColumn];

@@ -383,6 +383,53 @@ public class ImportBatchStateMachineTests
 
     private static readonly Guid ApprovalRecord = Guid.Parse("03600000-0000-4000-8000-0000000000a9");
 
+    /// <summary>The compared pairs, and the three forms of a missing text value.</summary>
+    public static TheoryData<string?, string?> MissingTexts()
+    {
+        string?[] missing = [null, "", "   ", " \t\r\n"];
+        var data = new TheoryData<string?, string?>();
+        foreach (var own in missing)
+        {
+            foreach (var approved in missing) data.Add(own, approved);
+        }
+
+        return data;
+    }
+
+    [Theory(DisplayName = "049 (must fire): a report hash that is null, empty or spaces, on the batch, on the approval or on both, never matches")]
+    [MemberData(nameof(MissingTexts))]
+    public void ApprovedFieldsMatch_AMissingReportHash_IsFalse(string? own, string? approved)
+    {
+        ImportBatchStateMachine.ApprovedFieldsMatch(3, 3, own, "aa", Policy, PolicyHash, ApprovalRecord).Should().BeFalse("the batch's own is missing");
+        ImportBatchStateMachine.ApprovedFieldsMatch(3, 3, "aa", approved, Policy, PolicyHash, ApprovalRecord).Should().BeFalse("the approved one is missing");
+        ImportBatchStateMachine.ApprovedFieldsMatch(3, 3, own, approved, Policy, PolicyHash, ApprovalRecord).Should().BeFalse("both are missing");
+    }
+
+    [Theory(DisplayName = "049 (must fire): a trigger policy or policy hash that is null, empty or spaces, on one side or both, never matches")]
+    [MemberData(nameof(MissingTexts))]
+    public void ApprovedFieldsMatch_AMissingPolicyOrPolicyHash_IsFalse(string? policy, string? approvedHash)
+    {
+        // The approved hash of the missing policy itself: only the missing policy can refuse it.
+        var hashOfPolicy = ImportBatchStateMachine.PolicyHashOf(policy ?? string.Empty);
+
+        ImportBatchStateMachine.ApprovedFieldsMatch(3, 3, "aa", "aa", policy, hashOfPolicy, ApprovalRecord).Should().BeFalse("the batch's policy is missing");
+        ImportBatchStateMachine.ApprovedFieldsMatch(3, 3, "aa", "aa", Policy, approvedHash, ApprovalRecord).Should().BeFalse("the approved policy hash is missing");
+        ImportBatchStateMachine.ApprovedFieldsMatch(3, 3, "aa", "aa", policy, approvedHash, ApprovalRecord).Should().BeFalse("both are missing");
+    }
+
+    [Fact(DisplayName = "049 (must fire): a missing mapping version, on one side or both, and a missing approval link never match")]
+    public void ApprovedFieldsMatch_AMissingVersionOrApproval_IsFalse()
+    {
+        ImportBatchStateMachine.ApprovedFieldsMatch(null, 3, "aa", "aa", Policy, PolicyHash, ApprovalRecord).Should().BeFalse();
+        ImportBatchStateMachine.ApprovedFieldsMatch(3, null, "aa", "aa", Policy, PolicyHash, ApprovalRecord).Should().BeFalse();
+        ImportBatchStateMachine.ApprovedFieldsMatch(null, null, "aa", "aa", Policy, PolicyHash, ApprovalRecord).Should().BeFalse();
+        ImportBatchStateMachine.ApprovedFieldsMatch(3, 3, "aa", "aa", Policy, PolicyHash, null).Should().BeFalse();
+        ImportBatchStateMachine.ApprovedFieldsMatch(3, 3, "aa", "aa", Policy, PolicyHash, Guid.Empty).Should().BeFalse();
+
+        // Must not fire: the same call with every value set.
+        ImportBatchStateMachine.ApprovedFieldsMatch(3, 3, "aa", "aa", Policy, PolicyHash, ApprovalRecord).Should().BeTrue();
+    }
+
     [Fact]
     public void PolicyHashOf_IsTheLowercaseSha256OfTheUtf8Text()
     {

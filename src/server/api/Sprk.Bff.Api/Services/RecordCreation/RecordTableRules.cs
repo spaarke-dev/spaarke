@@ -593,8 +593,10 @@ internal static partial class RecordTableRules
         // An import batch's status, approval and counts are written only by its writers: ImportBatchStore (the one writer of the
         // status, Spaarke.Dataverse) and the onboarding job that drives it. The generic create, update and delete paths refuse the
         // table (CreatedOnlyByItsWriter), so a playbook Update Record or output mapping cannot move a batch past the store's gates.
-        // No field-security profile on the status or approval columns: the BFF's own app identity is both the store's writer and
-        // the identity a System-run playbook writes as, so a profile cannot tell them apart; this in-code rule is the control.
+        // The columns that decide whether a batch may load are field-secured as well (ImportBatchSecuredColumns; the profiles are set by
+        // scripts/dataverse/Setup-OnboardingBatchSecurity.ps1). Field security says which identity writes a column. The BFF's own app
+        // identity is both the store's writer and the identity a System-run playbook writes as, so only this in-code rule tells the two
+        // apart: it covers every column of the table and stays the one refusal for the generic paths.
 
         new RecordTableRule
         {

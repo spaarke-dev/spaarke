@@ -202,6 +202,24 @@ public sealed partial class DecisionRecordWriterTests
         facts.Should().Contain("\"off\"").And.Contain(IbStager.ToString());
     }
 
+    [Theory(DisplayName = "049 (uac-r2 DEF-45): the record states the two-person setting, the batch's creator and the approver, with the setting on and off")]
+    [InlineData(true, "on")]
+    [InlineData(false, "off")]
+    public async Task ImportBatch_StatesTheSettingTheCreatorAndTheApprover_OnAndOff(bool fourEyes, string stated)
+    {
+        var h = ImportBatchHarness();
+
+        await h.Writer.WriteImportBatchDecisionAsync(Approval(fourEyes: fourEyes));
+
+        using var snapshot = JsonDocument.Parse(h.Row.GetAttributeValue<string>("sprk_factsnapshot"));
+        var facts = snapshot.RootElement.GetProperty("facts");
+        using var all = new FluentAssertions.Execution.AssertionScope();
+        facts.GetProperty("fourEyes").GetString().Should().Be(stated);
+        facts.GetProperty("createdBy").GetString().Should().Be(IbCreator.ToString());
+        facts.GetProperty("approver").GetString().Should().Be(IbApprover.ToString());
+        h.Row.GetAttributeValue<EntityReference>("sprk_confirmedby").Id.Should().Be(IbApprover);
+    }
+
     // ── Item (a): the approver team owns it; an assignee never moves it ─────────────────────────────────────────────────────
 
     /// <summary>The batch, its approver team (by name and unit, as task 036a configures it) and an assignee in ANOTHER unit.</summary>

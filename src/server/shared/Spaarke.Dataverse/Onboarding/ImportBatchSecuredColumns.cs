@@ -1,0 +1,38 @@
+namespace Spaarke.Dataverse.Onboarding;
+
+/// <summary>
+/// The <c>sprk_importbatch</c> columns that decide whether a batch may load, grouped by who may write them (uac-r2 DEF-45, task 049).
+/// The one list in code; <c>scripts/dataverse/Setup-OnboardingBatchSecurity.ps1</c> field-secures exactly these columns.
+/// </summary>
+/// <remarks>
+/// <para>Enforced by: <c>ImportBatchSecuredColumnsGuardTests</c> (these lists equal the script's, and hold every column
+/// <see cref="ImportBatchStateMachine.ApprovedFieldsMatch"/> compares or the store holds against the approval's Decision Record). The
+/// person lookups are not here: the schema script secures them.</para>
+/// <para>Component justification (CLAUDE.md §11): Existing: the column names on <see cref="ImportBatchStore"/>, reused here. Extension:
+/// the store's own lists say which move writes a column, not who may write it. Cost of doing nothing: the script and the tests would each
+/// keep their own list, and a compared column could stay unsecured without a failing test.</para>
+/// </remarks>
+public static class ImportBatchSecuredColumns
+{
+    /// <summary>What was approved, and the approval itself. Only the BFF writes them; the migration identity reads them.</summary>
+    public static IReadOnlyList<string> Approval { get; } =
+    [
+        ImportBatchStore.ApprovalColumn, ImportBatchStore.ApprovedMappingVersionColumn, ImportBatchStore.ApprovedReportHashColumn,
+        ImportBatchStore.TriggerPolicyHashColumn,
+    ];
+
+    /// <summary>The batch's status and what validation wrote. The BFF and the migration identity write them, so none of them alone
+    /// proves an approval. <c>sprk_statuschangedon</c> is one of them because the approval check reads it: it names the validation cycle the
+    /// approval's Decision Record must state.</summary>
+    public static IReadOnlyList<string> Shared { get; } =
+    [
+        ImportBatchStore.StatusColumn, ImportBatchStore.ReportHashColumn, ImportBatchStore.MappingVersionColumn,
+        ImportBatchStore.TriggerPolicyColumn, ImportBatchStore.StatusChangedOnColumn,
+    ];
+
+    /// <summary>The identity that loads the batch. Only the BFF writes it; the migration identity reads it.</summary>
+    public const string LoadedBy = ImportBatchStore.LoadedByColumn;
+
+    /// <summary>Every column above.</summary>
+    public static IReadOnlyList<string> All { get; } = [.. Approval, .. Shared, LoadedBy];
+}
