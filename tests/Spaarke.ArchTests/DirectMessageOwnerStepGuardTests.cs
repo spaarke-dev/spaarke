@@ -4,9 +4,11 @@ using Xunit;
 namespace Spaarke.ArchTests;
 
 /// <summary>
-/// field-mapping-server-write-path-r1 task 054 piece 3a. A communication is assigned to the Direct message owner team in exactly one
-/// member: <c>DirectMessageOwnerStep.WriteDirectTeamOwnerAsync</c>, which runs only after the grant, only for a Direct message filed
-/// under no record, and only when the lookup resolved. The team's id comes only from the lookup (<c>DirectMessageOwnerTeam</c>).
+/// field-mapping-server-write-path-r1 task 054 piece 3a. An EXISTING communication is assigned to the Direct message owner team in
+/// exactly one member: <c>DirectMessageOwnerStep.WriteDirectTeamOwnerAsync</c>, which runs only for a Direct message filed under no
+/// record, and only when the lookup resolved. A NEW Message row filed under no record is owned by that team from its create, by the
+/// record ownership resolver's answer (<c>UnfiledOwnership.DirectMessageTeam</c>), asked for in one member:
+/// <c>CommunicationService.ResolveOutboundOwnerAsync</c>. The team's id comes only from the lookup (<c>DirectMessageOwnerTeam</c>).
 /// </summary>
 /// <remarks>
 /// <para><b>The signal.</b> A source scan of <c>src/server/**</c>. A file <b>reads the Direct team</b> when it names the lookup type
@@ -22,6 +24,10 @@ namespace Spaarke.ArchTests;
 /// The owner step writes an owner only in its one member. A listed file writes an owner only in the members listed for it, each write
 /// keeps the file's own rule when it has one, and no member of it both reads the Direct team and writes an owner, except a member of
 /// <see cref="DirectTeamUnfileMembers"/>.</para>
+/// <para><b>The create rule.</b> Every member of <c>src/server/**</c> that builds a new <c>sprk_communication</c> row takes its owner
+/// from <c>ResolveOutboundOwnerAsync</c>, or is listed with its reason (<see cref="MessageCreateListing"/>): it writes a row of type
+/// Email only. The creators that take their table as data build no such literal, so the scan does not see them; each is listed with
+/// its reason (<see cref="TableAsDataCreators"/>).</para>
 /// <para><b>Limits.</b> A team id passed on from a listed file to another file, a team id carried between members of one file, and a
 /// key held in a local variable, are not seen. The lookup's own file is not a reader (it computes the answer).</para>
 /// <para><b>Controls.</b> <see cref="Detector_MustFireAndMustNotFire"/> runs the same rules over inline sources.</para>
@@ -32,7 +38,7 @@ public class DirectMessageOwnerStepGuardTests
     private const string OwnerStep = "src/server/api/Sprk.Bff.Api/Services/Communication/Access/DirectMessageOwnerStep.cs";
     private const string Reconciler = "src/server/api/Sprk.Bff.Api/Services/Access/SecureChildReconciler.cs";
 
-    /// <summary>The one member that may assign a communication to the Direct team.</summary>
+    /// <summary>The one member that may assign an existing communication to the Direct team.</summary>
     private const string OwnerStepMember = "WriteDirectTeamOwnerAsync";
 
     /// <summary>
@@ -64,14 +70,17 @@ public class DirectMessageOwnerStepGuardTests
     private static readonly IReadOnlyDictionary<string, Listed> Listing = new Dictionary<string, Listed>
     {
         ["src/server/api/Sprk.Bff.Api/Services/Access/DirectMessageParticipantShares.cs"] = new(
-            "uac-r2 task 198: compares a message's owning team with the resolved Direct team to decide its participant shares.", NoWrites),
+            "uac-r2 task 198: compares a message's owning team with the resolved Direct team to decide its participant shares, and its " +
+            "content rows' shares.", NoWrites),
         ["src/server/api/Sprk.Bff.Api/Services/Access/SecureChildShareReconciliationJob.cs"] = new(
-            "uac-r2 task 198: lists the messages the resolved Direct team owns, to re-grant their participants.", NoWrites),
+            "uac-r2 task 198: lists the messages the resolved Direct team owns, to re-grant their participants; a shared Message an " +
+            "application user still owns is moved by the owner step (MoveSharedMessageAsync), never by a write of its own.", NoWrites),
         ["src/server/api/Sprk.Bff.Api/Infrastructure/DI/CommunicationModule.cs"] = new(
             "registers the lookup in DI.", NoWrites),
         ["src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs"] = new(
             "messaging-communication-app-r4 #4211: the Direct pair send's recheck after the owner step asks whether the message's " +
-            "owner is the resolved Direct team (then the share job repairs a missed share, and the send is kept); it writes no owner.",
+            "owner is the resolved Direct team (then the share job repairs a missed share, and the send is kept). It writes no owner " +
+            "itself: a new row's owner is the record ownership resolver's answer, written by RecordOwnerResolution.ApplyTo.",
             NoWrites),
         ["src/server/api/Sprk.Bff.Api/Infrastructure/DI/ExternalAccessModule.cs"] = new(
             "uac-r2 task 191c: passes the lookup to ExternalTeamShareSynchronizer.", NoWrites),
@@ -102,10 +111,11 @@ public class DirectMessageOwnerStepGuardTests
                 static (write, code) => AssignsOnly("sprk_decisionrecord", write, code))),
         ["src/server/api/Sprk.Bff.Api/Services/Dataverse/RecordOwnershipResolver.cs"] = new(
             "fm task 054 (F1): answers the owner of a message's content row; a row whose message the Direct team owns is the " +
-            "Direct team's, decided by the lookup and the shared Direct-team check, never a default team.",
+            "Direct team's, decided by the lookup and the shared Direct-team check, never a default team. It also answers the owner " +
+            "of a new Message filed under no record: the resolved Direct team, or a refusal (UnfiledMessageOwnerAsync).",
             new Dictionary<string, string>
             {
-                ["ApplyTo"] = "writes a resolved owner onto a new row (RecordOwnerResolution.ApplyTo).",
+                ["ApplyTo"] = "writes a resolved owner onto a new row (RecordOwnerResolution.ApplyTo), a new Message's Direct team included.",
                 ["SettleOwnerAsync"] = "the re-file's owner write, to the team the rule answered.",
                 ["ReleaseOwnSecureWriteAsync"] = "puts back the ordinary owner a re-file's own Secure write replaced.",
             }),
@@ -144,8 +154,8 @@ public class DirectMessageOwnerStepGuardTests
 
         var problems = Judge(files, OwnerStep, OwnerStepMember, Listing);
         Assert.True(problems.Count == 0,
-            "A communication is assigned to the Direct message owner team only by DirectMessageOwnerStep.WriteDirectTeamOwnerAsync " +
-            "(fm task 054 piece 3a). A new reader of the team is listed with its reason, and writes an owner only where it is listed to:\n" +
+            "An existing communication is assigned to the Direct message owner team only by " +
+            "DirectMessageOwnerStep.WriteDirectTeamOwnerAsync (fm task 054 piece 3a). A new reader of the team is listed with its reason, and writes an owner only where it is listed to:\n" +
             string.Join("\n", problems));
     }
 
@@ -216,6 +226,213 @@ public class DirectMessageOwnerStepGuardTests
         Assert.DoesNotContain(OwnerWrites(StepControl.Split('\n')), w => w.Member == "ReadsAsync");
         Assert.DoesNotContain(OwnerWrites(StepControl.Split('\n')), w => w.Member == "ColumnsAsync");
     }
+
+    // ── the create rule ────────────────────────────────────────────────────────────────────────────────────────
+
+    private const string Outbound = "src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs";
+    private const string Resolver = "src/server/api/Sprk.Bff.Api/Services/Dataverse/RecordOwnershipResolver.cs";
+
+    /// <summary>The member every Message create takes its owner from.</summary>
+    private const string OwnerQuestion = "ResolveOutboundOwnerAsync";
+
+    /// <summary>The members that build a <c>sprk_communication</c> row without asking <see cref="OwnerQuestion"/>, each with its
+    /// reason. Each must stamp the type Email and never the type Message.</summary>
+    private static readonly IReadOnlyDictionary<(string File, string Member), string> MessageCreateListing =
+        new Dictionary<(string File, string Member), string>
+        {
+            [("src/server/api/Sprk.Bff.Api/Services/Communication/IncomingCommunicationProcessor.cs", "CreateCommunicationRecordAsync")] =
+                "the inbound email capture: an email keeps its own owner rule (its association's records, or its creator).",
+            [("src/server/api/Sprk.Bff.Api/Services/Communication/EmailUploadCaptureService.cs", "BuildCommunicationEntity")] =
+                "the uploaded email capture: an email keeps its own owner rule (its association's records, or its creator).",
+        };
+
+    /// <summary>The creators that take their table as data, by the text that lets them name a communication, with why none of them
+    /// writes a Message filed under no record as the application.</summary>
+    private static readonly IReadOnlyDictionary<string, (string Token, string Reason)> TableAsDataCreators =
+        new Dictionary<string, (string Token, string Reason)>
+        {
+            ["src/server/api/Sprk.Bff.Api/Services/Dataverse/OwnedChildWrite.cs"] = ("KeepsItsCreatorWhenUnfiled",
+                "chooses the chat create tool's path: a communication filed under nothing is created AS the person, who owns it."),
+            ["src/server/api/Sprk.Bff.Api/Services/Ai/Handlers/DataverseCreateRecordHandler.cs"] = ("OwnedChildWrite.PathFor",
+                "the chat create tool: an unfiled communication takes the run-as-person path above; a filed one is its record's."),
+            ["src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordTableRules.cs"] = ("UnfiledCommunicationKeepsCreator",
+                "the one server create refuses a communication filed under nothing (OwnershipException)."),
+        };
+
+    [Fact(DisplayName = "every create of a sprk_communication row takes its owner from the resolver's answer, or is listed with its reason")]
+    public void EveryMessageCreate_TakesItsOwnerFromTheResolver()
+    {
+        var files = SourceScan.ServerSourceFiles()
+            .Select(f => (File: SourceScan.Relative(f).Replace('\\', '/'), Lines: (IReadOnlyList<string>)SourceScan.ReadLines(f)))
+            .ToList();
+
+        // Non-vacuity: the outbound creates and every listed creator are seen; every table-as-data creator still holds its text.
+        var creates = files.SelectMany(f => CommunicationCreates(f.Lines).Select(c => (f.File, c.Member))).ToList();
+        Assert.True(creates.Count(c => c.File == Outbound) >= 4, "The outbound creates should be seen: the scan lost its signal.");
+        foreach (var listed in MessageCreateListing.Keys)
+            Assert.True(creates.Contains(listed), $"{listed.File} should be seen building a sprk_communication row in {listed.Member}.");
+        foreach (var (file, (token, _)) in TableAsDataCreators)
+            Assert.True(files.Single(f => f.File == file).Lines.Any(l => l.Contains(token, StringComparison.Ordinal)), $"{file} should name {token}.");
+
+        var problems = JudgeCreates(files, MessageCreateListing);
+        Assert.True(problems.Count == 0,
+            "A new sprk_communication row takes its owner from CommunicationService.ResolveOutboundOwnerAsync, so a Message filed under " +
+            "no record is owned by the Direct message owner team from its create. Ask it, or list an Email-only creator with its reason:\n" +
+            string.Join("\n", problems));
+
+        // One member asks the resolver for the Direct team, and it asks for a Message filed under no record.
+        var askers = files.Where(f => f.File != Resolver)
+            .SelectMany(f => MembersMatching(f.Lines, DirectTeamQuestion).Select(m => (f.File, Member: m))).ToList();
+        Assert.Equal([(Outbound, OwnerQuestion)], askers);
+        Assert.Matches(@"IsMessageFiledUnderNoRecord\(\w+\)\s*\?\s*[\w.]*UnfiledOwnership\.DirectMessageTeam",
+            MemberText(files.Single(f => f.File == Outbound).Lines, OwnerQuestion));
+    }
+
+    [Fact(DisplayName = "guard control: a create that asks no resolver, or a listed one that is not Email-only, fires; the sanctioned shapes do not")]
+    public void CreateDetector_MustFireAndMustNotFire()
+    {
+        var files = new List<(string File, IReadOnlyList<string> Lines)> { ("creates.cs", CreateControl.Split('\n')) };
+        var listing = new Dictionary<(string File, string Member), string>
+        {
+            [("creates.cs", "ListedEmailAsync")] = "control",
+            [("creates.cs", "ListedMessageAsync")] = "control",
+            [("creates.cs", "ListedUntypedAsync")] = "control",
+        };
+
+        var problems = JudgeCreates(files, listing);
+
+        // Must fire: a create that does not ask, one named by a constant, one by its LogicalName, and a listed creator that writes the
+        // type Message or no type.
+        foreach (var member in new[] { "NeverAsksAsync", "ByConstantAsync", "ByLogicalNameAsync", "ListedMessageAsync", "ListedUntypedAsync" })
+            Assert.Contains(problems, p => p.Contains($" {member}:", StringComparison.Ordinal));
+
+        // Must not fire: a create that asks, a listed Email creator, a row built to update (it names an id), another table, a comment.
+        Assert.True(problems.Count == 5, string.Join("\n", problems));
+
+        // The question: a member that asks it is found; one that names it only in a comment or a string is not.
+        Assert.Equal(["AsksTheTeamAsync"], MembersMatching(CreateControl.Split('\n'), DirectTeamQuestion));
+    }
+
+    /// <summary>A NEW communication row: built with no id, or by its logical name.</summary>
+    private static readonly Regex NewCommunicationRow = new(
+        @"\bnew\s+(?:[\w.]+\.)?(?:Dataverse)?Entity\(\s*(?:""sprk_communication""|(?:\w+\.)*Communication(?:Table|Entity|EntityName|LogicalName))\s*\)" +
+        @"|(?<!\w)LogicalName\s*=\s*""sprk_communication""",
+        RegexOptions.Compiled);
+
+    private static readonly Regex DirectTeamQuestion = new(@"\bUnfiledOwnership\.DirectMessageTeam\b", RegexOptions.Compiled);
+
+    private static List<(int Line, string Member)> CommunicationCreates(IReadOnlyList<string> lines)
+    {
+        var code = lines.Select(SourceScan.StripLineComment).ToList();
+        var members = MembersByLine(Bare(code));
+        return Enumerable.Range(0, code.Count)
+            .Where(i => !IsDocComment(code[i]) && NewCommunicationRow.IsMatch(code[i]))
+            .Select(i => (i + 1, members[i]))
+            .ToList();
+    }
+
+    /// <summary>The members holding a code line that matches <paramref name="shape"/>; a comment or a string that names it does not count.</summary>
+    private static IEnumerable<string> MembersMatching(IReadOnlyList<string> lines, Regex shape)
+    {
+        var bare = Bare(lines.Select(SourceScan.StripLineComment).ToList());
+        var members = MembersByLine(bare);
+        return Enumerable.Range(0, bare.Count).Where(i => !IsDocComment(bare[i]) && shape.IsMatch(bare[i])).Select(i => members[i]).Distinct();
+    }
+
+    /// <summary>The code lines (no comments) of the members named <paramref name="member"/>.</summary>
+    private static string MemberText(IReadOnlyList<string> lines, string member)
+    {
+        var code = lines.Select(SourceScan.StripLineComment).ToList();
+        var members = MembersByLine(Bare(code));
+        return string.Join("\n", Enumerable.Range(0, code.Count).Where(i => members[i] == member && !IsDocComment(code[i])).Select(i => code[i]));
+    }
+
+    private static List<string> JudgeCreates(
+        IReadOnlyList<(string File, IReadOnlyList<string> Lines)> files, IReadOnlyDictionary<(string File, string Member), string> listing)
+    {
+        var problems = new List<string>();
+        foreach (var (file, lines) in files.OrderBy(f => f.File, StringComparer.Ordinal))
+        {
+            foreach (var (line, member) in CommunicationCreates(lines))
+            {
+                var text = MemberText(lines, member);
+                if (listing.ContainsKey((file, member)))
+                {
+                    if (!text.Contains("CommunicationType.Email", StringComparison.Ordinal) || text.Contains("CommunicationType.Message", StringComparison.Ordinal))
+                        problems.Add($"{file}:{line} {member}: a listed creator writes a row of type Email only");
+                }
+                else if (!Regex.IsMatch(text, $@"\bawait\s+{OwnerQuestion}\("))
+                {
+                    problems.Add($"{file}:{line} {member}: builds a sprk_communication row and does not take its owner from {OwnerQuestion}");
+                }
+            }
+        }
+
+        return problems;
+    }
+
+    private const string CreateControl = """
+        internal sealed class Creates
+        {
+            private async Task AsksAsync(CancellationToken ct)
+            {
+                var row = new Entity("sprk_communication") { ["sprk_communicationtype"] = new OptionSetValue((int)CommunicationType.Message) };
+                var owner = await ResolveOutboundOwnerAsync(row, ct);
+                owner.ApplyTo(row);
+            }
+
+            private async Task NeverAsksAsync(CancellationToken ct)
+            {
+                // await ResolveOutboundOwnerAsync(row, ct);
+                var row = new DataverseEntity("sprk_communication");
+                await _dataverse.CreateAsync(row, ct);
+            }
+
+            private async Task ByConstantAsync(CancellationToken ct)
+            {
+                await _dataverse.CreateAsync(new Microsoft.Xrm.Sdk.Entity(Names.CommunicationTable), ct);
+            }
+
+            private async Task ByLogicalNameAsync(CancellationToken ct)
+            {
+                await _dataverse.CreateAsync(new Entity { LogicalName = "sprk_communication" }, ct);
+            }
+
+            private async Task ListedEmailAsync(CancellationToken ct)
+            {
+                var row = new Entity("sprk_communication") { ["sprk_communicationtype"] = new OptionSetValue((int)CommunicationType.Email) };
+                await _dataverse.CreateAsync(row, ct);
+            }
+
+            private async Task ListedMessageAsync(CancellationToken ct)
+            {
+                var row = new Entity("sprk_communication") { ["sprk_communicationtype"] = new OptionSetValue((int)CommunicationType.Message) };
+                await _dataverse.CreateAsync(row, ct);
+            }
+
+            private async Task ListedUntypedAsync(CancellationToken ct)
+            {
+                await _dataverse.CreateAsync(new Entity("sprk_communication"), ct);
+            }
+
+            private async Task AsksTheTeamAsync(CancellationToken ct)
+            {
+                await _owners.ResolveOwnerAsync(new RecordOwnershipContext { WhenUnfiled = UnfiledOwnership.DirectMessageTeam }, ct);
+            }
+
+            private async Task UpdatesAsync(Guid id, CancellationToken ct)
+            {
+                // UnfiledOwnership.DirectMessageTeam
+                _logger.LogInformation("UnfiledOwnership.DirectMessageTeam");
+                await _dataverse.UpdateAsync(new Entity("sprk_communication", id), ct);
+            }
+
+            private async Task AnotherTableAsync(CancellationToken ct)
+            {
+                await _dataverse.CreateAsync(new Entity("sprk_communicationattachment"), ct);
+            }
+        }
+        """;
 
     // ── the scan ───────────────────────────────────────────────────────────────────────────────────────────────
 

@@ -4,6 +4,7 @@
 # environment and no network: the shared module's single request function (Invoke-Dv) is replaced inside the module by an in-memory
 # Dataverse, and the real script runs against it end to end. A second -Apply run must create nothing and publish only sprk_event.
 # Task 405h slice 1: the field-secured column sprk_engineseal, its grant, and the start of sealing (sprk_RulesSealStartedOn).
+# Task 405h slice 6: -SecureChangingValues, the field security of the five values that change, a part of its own and off by default.
 
 BeforeAll {
     $script:RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..' '..')).Path
@@ -21,6 +22,13 @@ BeforeAll {
             $e.Data['Status'] = 404
             throw $e
         }
+        # The whole definition of a column, as a typed read gives it; a choice's options only when they are asked for.
+        function script:Get-FakeDefinition($Attr, [string]$Kind, [bool]$WithOptions) {
+            if ($Attr.Type -ne $Kind) { throw "fake: the column is $($Attr.Type), not $Kind" }
+            $d = [ordered]@{ AttributeType = $Attr.Type; MaxLength = $Attr.Max; IsSecured = [bool]$Attr.IsSecured; IsAuditEnabled = [ordered]@{ Value = [bool]$Attr.IsAuditEnabled }; DisplayName = 'a label' }
+            if ($WithOptions) { $d.OptionSet = [ordered]@{ Options = @($Attr.Options | ForEach-Object { [ordered]@{ Value = $_.Value; Label = $_.Label } }) } }
+            return [pscustomobject]$d
+        }
         function script:Invoke-Dv {
             param([string]$Path, [string]$Method = 'GET', $Body = $null, [hashtable]$ExtraHeaders = @{}, [switch]$NoRetry)
             $f = $global:Fake
@@ -37,6 +45,8 @@ BeforeAll {
                 if ($Path -match "^EntityDefinitions\(LogicalName='(?<t>[a-z_]+)'\)/Attributes\(LogicalName='(?<c>[a-z_]+)'\)(?<rest>.*)$") {
                     $attr = $f.Attrs["$($Matches.t).$($Matches.c)"]
                     if (-not $attr) { New-NotFound $Path }
+                    # The full definition of one column, as -SecureChangingValues reads it before it sends it back.
+                    if ($Matches.rest -match '^/Microsoft\.Dynamics\.CRM\.(?<k>\w+)AttributeMetadata(?<x>\?\$expand=OptionSet)?$') { return Get-FakeDefinition $attr $Matches.k ([bool]$Matches.x) }
                     if ($Matches.rest -like '/Microsoft.Dynamics.CRM.PicklistAttributeMetadata*') {
                         # A test can make the options read of one column find nothing (the 404 a metadata read gives after its retries).
                         if (@($f.FailOptionsRead) -contains "$($Matches.t).$($Matches.c)") { New-NotFound $Path }
@@ -46,7 +56,17 @@ BeforeAll {
                     if ($Matches.rest -like '/Microsoft.Dynamics.CRM.LookupAttributeMetadata*') { return [pscustomobject]@{ Targets = @($attr.Target) } }
                     return [pscustomobject]@{ LogicalName = $Matches.c; AttributeType = $attr.Type; MaxLength = $attr.Max
                         IsSecured = [bool]$attr.IsSecured; IsAuditEnabled = [pscustomobject]@{ Value = [bool]$attr.IsAuditEnabled }
-                        MetadataId = $(if (-not $f.NoMetadataId) { "id-of-$($Matches.t).$($Matches.c)" }) }
+                        MetadataId = $(if (-not $f.NoMetadataId) { "id-of-$($Matches.t).$($Matches.c)" })
+                        CanBeSecuredForRead = $attr.CannotSecure -ne 'Read'; CanBeSecuredForCreate = $attr.CannotSecure -ne 'Create'; CanBeSecuredForUpdate = $attr.CannotSecure -ne 'Update' }
+                }
+                # What names the columns: only the columns asked for, in pages, as Dataverse answers.
+                if ($Path -match '^(https://fake/)?(?<set>savedqueries|userqueries|systemforms|savedqueryvisualizations|userqueryvisualizations|workflows)\?\$select=(?<cols>[^&]+)(?<filter>&\$filter=type eq 1)?(&page=(?<page>\d+))?$') {
+                    if ($f.NoList -eq $Matches.set) { return [pscustomobject]@{ error = 'not a list' } }
+                    $set = $Matches.set; $cols = $Matches.cols -split ','; $page = [int]$Matches.page; $base = $Path -replace '^https://fake/' -replace '&page=\d+$'
+                    $rows = @($f.Uses | Where-Object { $_.Set -eq $set -and (-not $Matches.filter -or $_.Row.type -eq 1) } | ForEach-Object { $_.Row })
+                    $answer = [ordered]@{ value = @($rows | Select-Object -Skip ($page * 2) -First 2 | Select-Object -Property $cols) }
+                    if ($rows.Count -gt ($page + 1) * 2) { $answer['@odata.nextLink'] = "https://fake/$base&page=$($page + 1)" }
+                    return [pscustomobject]$answer
                 }
                 if ($Path -match "^fieldsecurityprofiles\?.*name eq '(?<n>[^']+)'") { return [pscustomobject]@{ value = @($f.Profiles | Where-Object { $_.name -eq $Matches.n }) } }
                 if ($Path -match '^fieldsecurityprofiles\((?<id>[^)]+)\)/systemuserprofiles_association') { return [pscustomobject]@{ value = @($f.UserMembers) } }
@@ -55,6 +75,17 @@ BeforeAll {
                 if ($Path -match '^principalobjectattributeaccessset\?.*\$filter=attributeid eq (?<id>\S+)$') { return [pscustomobject]@{ value = @($f.Shares | Where-Object { $_.attributeid -eq $Matches.id }) } }
                 if ($Path -match "^environmentvariabledefinitions\?.*schemaname eq 'sprk_RulesSealStartedOn'") { return [pscustomobject]@{ value = @($f.Definitions) } }
                 throw "fake: unexpected GET $Path"
+            }
+            if ($Method -eq 'PUT' -and $Path -match "^EntityDefinitions\(LogicalName='(?<t>[a-z_]+)'\)/Attributes\(LogicalName='(?<c>[a-z_]+)'\)/Microsoft\.Dynamics\.CRM\.(?<k>\w+)AttributeMetadata$") {
+                $name = "$($Matches.t).$($Matches.c)"; $attr = $f.Attrs[$name]; $withOptions = [bool]$Body.PSObject.Properties['OptionSet']
+                if ($ExtraHeaders['MSCRM.MergeLabels'] -ne 'true') { throw 'fake: a definition must be sent with MSCRM.MergeLabels' }
+                if ($f.ChoiceNeedsOptions -and $attr.Type -eq 'Picklist' -and -not $withOptions) { throw [System.Exception]::new("API error (PUT $Path) HTTP 400: OptionSet is required") }
+                if ($f.SetBackFails -and -not $Body.IsSecured) { throw [System.Exception]::new("API error (PUT $Path) HTTP 400: set back refused") }
+                # Anything but IsSecured that differs from what the column has now is a fault of the script.
+                $wanted = Get-FakeDefinition $attr $Matches.k $withOptions; $wanted.IsSecured = $Body.IsSecured
+                if (($wanted | ConvertTo-Json -Depth 10) -cne ($Body | ConvertTo-Json -Depth 10)) { throw "fake: the PUT of $name changes more than IsSecured" }
+                if (-not $f.SecureIgnored) { $attr.IsSecured = $Body.IsSecured }
+                $f.Writes.Add("secured $name=$($Body.IsSecured)"); return $null
             }
             if ($Path -like 'EntityDefinitions(LogicalName=*)/Attributes') {
                 $t = ($Path -split "'")[1]
@@ -131,9 +162,9 @@ BeforeAll {
     $script:BffApps = @('5967251e-171c-46fe-a6c2-ef843c90309d', '1e40baad-e065-4aea-a8d4-4b7ab273458c')
     $script:FirstStart = '2027-01-05T09:30:15Z'
 
-    # Adds a permission on sprk_engineseal to the fake, as another script or an administrator would have.
-    function Add-FakePermission([string]$ProfileId, [string]$Name, [int]$Read, [int]$Create, [int]$Update) {
-        $global:Fake.Permissions.Add([pscustomobject]@{ Column = 'sprk_engineseal'; canread = $Read; cancreate = $Create; canupdate = $Update
+    # Adds a permission (on sprk_engineseal, or the column given) to the fake, as another script or an administrator would have.
+    function Add-FakePermission([string]$ProfileId, [string]$Name, [int]$Read, [int]$Create, [int]$Update, [string]$Column = 'sprk_engineseal') {
+        $global:Fake.Permissions.Add([pscustomobject]@{ Column = $Column; canread = $Read; cancreate = $Create; canupdate = $Update
                 _fieldsecurityprofileid_value = $ProfileId; fieldsecurityprofileid = [pscustomobject]@{ name = $Name } })
     }
 
@@ -150,6 +181,11 @@ BeforeAll {
             Permissions = [System.Collections.Generic.List[object]]::new(); GrantRefusals = 0; GrantRefusal = ''; CreatesUnsecured = $false
             Definitions = [System.Collections.Generic.List[object]]::new(); Values = [System.Collections.Generic.List[object]]::new(); OtherRunRecords = $null; AllowToken = $false
             Shares = [System.Collections.Generic.List[object]]::new(); NoMetadataId = $false; HideOverriddenCreatedOn = $false; Date = 'Wed, 06 Jan 2027 12:00:00 GMT'; RowCreatedOn = '2027-01-05T09:30:16Z'
+            ChoiceNeedsOptions = $false; SetBackFails = $false; SecureIgnored = $false; NoList = $null
+            # Two definitions of sprk_event that name none of the five, as every environment has some.
+            Uses = [System.Collections.Generic.List[object]]::new(@(
+                    @{ Set = 'savedqueries'; Row = [pscustomobject]@{ savedqueryid = 'v0'; name = 'All Events'; returnedtypecode = 'sprk_event'; fetchxml = '<fetch><entity name="sprk_event"><attribute name="sprk_eventname"/></entity></fetch>'; layoutxml = '<grid/>' } }
+                    @{ Set = 'systemforms'; Row = [pscustomobject]@{ formid = 'f0'; name = 'Main'; objecttypecode = 'sprk_event'; formxml = '<form><control datafieldname="sprk_eventname"/></form>' } }))
             Attrs = @{ 'sprk_event.sprk_source' = @{ Type = 'Picklist'; Options = @($SourceOptions.Keys | ForEach-Object { @{ Value = [int]$_; Label = $SourceOptions[$_] } }) } }
         }
         if (-not $NoStart) {
@@ -284,7 +320,13 @@ Describe '-Apply: creates once, then is idempotent' {
     }
 
     It 'the script never deletes, retypes or relabels (text check)' {
-        $script:Text | Should -Not -Match "-Method\s+'?(PUT|PATCH|DELETE)"
+        $script:Text | Should -Not -Match "-Method\s+'?(PATCH|DELETE)"
+        # Task 405h slice 6: the one PUT is Set-ColumnSecured. That it changes only IsSecured is checked by the fake on every PUT.
+        $puts = [regex]::Matches($script:Text, "-Method\s+'?PUT")
+        $puts.Count | Should -Be 1
+        $body = [System.Management.Automation.Language.Parser]::ParseFile($script:ScriptPath, [ref]$null, [ref]$null).Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Set-ColumnSecured' }, $true)
+        $puts[0].Index | Should -BeGreaterThan $body.Extent.StartOffset
+        $puts[0].Index | Should -BeLessThan $body.Extent.EndOffset
         # The tenant-wide publish is banned repo-wide by the scoped-publish lint (Publish-SolutionComponents.Tests.ps1), which
         # also scans this script; naming it here would trip that lint.
         $script:Text | Should -Not -Match 'UpdateOptionValue|DeleteOptionValue'
@@ -968,6 +1010,307 @@ Describe '-RecordSealStart records the start once per environment (task 405h)' {
         $r.Exit | Should -Be 1
         $r.Out | Should -Match 'Run -Apply first'
         $global:Fake.Writes.Count | Should -Be 0
+    }
+}
+
+Describe '-SecureChangingValues: a part of its own, off by default (task 405h slice 6)' {
+    BeforeAll {
+        $script:Five = [ordered]@{ sprk_runid = 'String'; sprk_fieldprovenance = 'Memo'; sprk_completionoutcome = 'Picklist'; sprk_confidenceband = 'Picklist'; sprk_confirmationstate = 'Picklist' }
+        $script:ListingSets = '^GET (https://fake/)?(savedqueries|userqueries|systemforms|savedqueryvisualizations|userqueryvisualizations|workflows)\?'
+        $script:NotApplied = 'Part 3, field security of the five changing values: NOT APPLIED\. Not applied yet: '
+        function Get-SecuredFive { return @($script:Five.Keys | Where-Object { $global:Fake.Attrs["sprk_event.$_"].IsSecured }) }
+        function Add-FakeUse([string]$Set, [hashtable]$Row) { $global:Fake.Uses.Add(@{ Set = $Set; Row = [pscustomobject]$Row }) }
+        # One of each kind on sprk_event, each naming another of the five.
+        function Add-EveryUse {
+            Add-FakeUse 'savedqueries' @{ savedqueryid = 'v1'; name = 'By run'; returnedtypecode = 'sprk_event'; fetchxml = '<attribute name="sprk_runid"/>'; layoutxml = '<grid/>' }
+            Add-FakeUse 'savedqueries' @{ savedqueryid = 'v2'; name = 'By outcome'; returnedtypecode = 'sprk_event'; fetchxml = '<fetch/>'; layoutxml = '<cell name="sprk_completionoutcome"/>' }
+            Add-FakeUse 'userqueries' @{ userqueryid = 'p1'; name = 'Mine'; returnedtypecode = 'sprk_event'; fetchxml = '<condition attribute="sprk_confirmationstate"/>'; layoutxml = '<grid/>' }
+            Add-FakeUse 'systemforms' @{ formid = 'f1'; name = 'Review'; objecttypecode = 'sprk_event'; formxml = '<control datafieldname="sprk_confidenceband"/>' }
+            Add-FakeUse 'savedqueryvisualizations' @{ savedqueryvisualizationid = 'c1'; name = 'Bands'; primaryentitytypecode = 'sprk_event'; datadescription = '<attribute name="sprk_confidenceband"/>'; presentationdescription = '<Chart/>' }
+            Add-FakeUse 'userqueryvisualizations' @{ userqueryvisualizationid = 'c2'; name = 'My chart'; primaryentitytypecode = 'sprk_event'; datadescription = '<x/>'; presentationdescription = '<y name="sprk_fieldprovenance"/>' }
+            Add-FakeUse 'workflows' @{ workflowid = 'w1'; name = 'Notify'; primaryentity = 'none'; type = 1; clientdata = '{"entityName":"sprk_events","$select":"sprk_confirmationstate"}'; xaml = $null }
+            Add-FakeUse 'workflows' @{ workflowid = 'w2'; name = 'A running copy'; primaryentity = 'sprk_event'; type = 2; clientdata = $null; xaml = 'sprk_runid' }
+        }
+    }
+    BeforeEach {
+        Mock Start-Sleep {}
+        New-Fake
+        $null = Invoke-Script @{ Apply = $true }
+        $global:Fake.Writes.Clear(); $global:Fake.Calls.Clear(); $global:Fake.Publishes.Clear()
+    }
+
+    Context 'the run without the switch' {
+        It '-Apply and -WhatIf secure and grant none of the five, send no PUT and read no listing (must not fire)' {
+            foreach ($mode in 'Apply', 'WhatIf') {
+                New-Fake -NoStart
+                $r = Invoke-Script @{ $mode = $true }
+                $r.Exit | Should -Be 0 -Because $r.Out
+                @($global:Fake.Calls | Where-Object { $_ -match $script:ListingSets -or $_ -like 'PUT *' }) | Should -BeNullOrEmpty
+                @($global:Fake.Permissions | Where-Object { $_.Column -ne 'sprk_engineseal' }) | Should -BeNullOrEmpty
+                Get-SecuredFive | Should -BeNullOrEmpty
+                $r.Out | Should -Not -Match 'What names'
+            }
+        }
+        It 'the plan says that the part is not in it, and the plan of the part holds only the part' {
+            $global:Fake.Calls.Clear()
+            (Invoke-Script @{ PlanOnly = $true }).Out | Should -Match 'not in this plan: field security of sprk_runid, .*add -SecureChangingValues'
+            $plan = Invoke-Script @{ PlanOnly = $true; SecureChangingValues = $true }
+            $plan.Exit | Should -Be 0
+            foreach ($c in $script:Five.Keys) { $plan.Out | Should -Match "$c\s+field-secured, then 'Spaarke Rules Engine Field Writers' read=4 create=4 update=4" }
+            $plan.Out | Should -Match 'saved views, personal views, forms, charts, personal charts, flows and processes'
+            $plan.Out | Should -Not -Match 'sprk_engineseal|sprk_rulekey|alternate key'
+            $global:Fake.Calls.Count | Should -Be 0
+        }
+        It 'the switch is not a mode of its own and never goes with -RecordSealStart (must fire)' {
+            { & $script:ScriptPath -SecureChangingValues } | Should -Throw '*Choose a mode*'
+            { & $script:ScriptPath -RecordSealStart -SecureChangingValues } | Should -Throw '*never with -RecordSealStart*'
+        }
+    }
+
+    Context '-Apply -SecureChangingValues' {
+        It 'secures and grants exactly the five, one after the other, and publishes sprk_event only (must fire)' {
+            $r = Invoke-Script @{ Apply = $true; SecureChangingValues = $true }
+            $r.Exit | Should -Be 0 -Because $r.Out
+            @($global:Fake.Writes) | Should -Be @($script:Five.Keys | ForEach-Object { "secured sprk_event.$_=True"; "permission sprk_event.$_ $($script:WriterId) r=4 c=4 u=4" })
+            $global:Fake.Publishes | Should -Be @('<importexportxml><entities><entity>sprk_event</entity></entities></importexportxml>')
+            foreach ($c in $script:Five.Keys) { $global:Fake.Attrs["sprk_event.$c"].Type | Should -Be $script:Five[$c] }
+        }
+        It 'reads the whole listing before its first write (must fire)' {
+            $null = Invoke-Script @{ Apply = $true; SecureChangingValues = $true }
+            $calls = @($global:Fake.Calls)
+            $firstWrite = [array]::FindIndex([string[]]$calls, [Predicate[string]] { param($c) $c -notlike 'GET *' })
+            $lastListing = [array]::FindLastIndex([string[]]$calls, [Predicate[string]] { param($c) $c -match $script:ListingSets })
+            $lastListing | Should -BeGreaterThan 0
+            $firstWrite | Should -BeGreaterThan $lastListing
+            @($calls | Where-Object { $_ -match $script:ListingSets }).Count | Should -BeGreaterOrEqual 6
+        }
+        It 'does nothing of the other parts: a missing column of the plan stays missing (must not fire)' {
+            $global:Fake.Attrs.Remove('sprk_event.sprk_rulekey')
+            (Invoke-Script @{ Apply = $true; SecureChangingValues = $true }).Exit | Should -Be 0
+            $global:Fake.Attrs.ContainsKey('sprk_event.sprk_rulekey') | Should -BeFalse
+        }
+        It 'a second run changes nothing and says so' {
+            $null = Invoke-Script @{ Apply = $true; SecureChangingValues = $true }
+            $global:Fake.Writes.Clear()
+            $r = Invoke-Script @{ Apply = $true; SecureChangingValues = $true }
+            $r.Exit | Should -Be 0
+            $global:Fake.Writes.Count | Should -Be 0
+            $r.Out | Should -Match 'created : 0'
+            $r.Out | Should -Match 'changed : 0'
+            $r.Out | Should -Match 'skipped : 10'
+        }
+        It 'a choice that is refused without its options is sent once more with them' {
+            $global:Fake.ChoiceNeedsOptions = $true
+            $r = Invoke-Script @{ Apply = $true; SecureChangingValues = $true }
+            $r.Exit | Should -Be 0 -Because $r.Out
+            (Get-SecuredFive).Count | Should -Be 5
+            @($global:Fake.Calls | Where-Object { $_ -like 'PUT *' }).Count | Should -Be 8 -Because 'the three choices are sent twice, the two text columns once'
+        }
+        It 'the default -Apply still works after it, and changes nothing' {
+            $null = Invoke-Script @{ Apply = $true; SecureChangingValues = $true }
+            $global:Fake.Writes.Clear()
+            (Invoke-Script @{ Apply = $true }).Exit | Should -Be 0
+            $global:Fake.Writes.Count | Should -Be 0
+            (Get-SecuredFive).Count | Should -Be 5
+        }
+    }
+
+    Context 'refusals before the first write' {
+        It '<Case> stops with exit 2 and writes nothing (must fire)' -TestCases @(
+            @{ Case = 'the last column does not exist'; Change = { $global:Fake.Attrs.Remove('sprk_event.sprk_confidenceband') }; Says = 'sprk_event.sprk_confidenceband does not exist' }
+            @{ Case = 'a column of another type'; Change = { $global:Fake.Attrs['sprk_event.sprk_runid'].Type = 'Integer' }; Says = "sprk_event.sprk_runid is 'Integer', expected String" }
+            @{ Case = 'a column that cannot be secured for read'; Change = { $global:Fake.Attrs['sprk_event.sprk_confidenceband'].CannotSecure = 'Read' }; Says = 'sprk_event.sprk_confidenceband cannot be field-secured' }
+            @{ Case = 'a column that cannot be secured for create'; Change = { $global:Fake.Attrs['sprk_event.sprk_confidenceband'].CannotSecure = 'Create' }; Says = 'sprk_event.sprk_confidenceband cannot be field-secured' }
+            @{ Case = 'a column that cannot be secured for update'; Change = { $global:Fake.Attrs['sprk_event.sprk_confidenceband'].CannotSecure = 'Update' }; Says = 'sprk_event.sprk_confidenceband cannot be field-secured' }
+            @{ Case = 'no writer profile'; Change = { $global:Fake.Profiles = @() }; Says = '0 found, expected 1' }
+            @{ Case = 'a member that is not a BFF application user'; Change = { $global:Fake.UserMembers += [pscustomobject]@{ systemuserid = 'p'; fullname = 'A Person'; applicationid = $null } }; Says = "member 'p', which is not one" }
+            @{ Case = 'another profile with a permission'; Change = { Add-FakePermission 'other' 'Another Profile' 4 0 0 'sprk_confidenceband' }; Says = "profile 'Another Profile'" }
+            @{ Case = 'an incomplete permission of the writers'; Change = { Add-FakePermission $script:WriterId 'Spaarke Rules Engine Field Writers' 4 0 4 'sprk_confidenceband' }; Says = 'read=4 create=0 update=4, expected' }
+            @{ Case = 'a column shared on a record'; Change = { $global:Fake.Shares.Add([pscustomobject]@{ attributeid = 'id-of-sprk_event.sprk_confidenceband' }) }; Says = 'sprk_event.sprk_confidenceband is shared on single records' }
+        ) {
+            & $Change
+            foreach ($mode in 'WhatIf', 'Apply') {
+                $r = Invoke-Script @{ $mode = $true; SecureChangingValues = $true }
+                $r.Exit | Should -Be 2 -Because "$mode : $($r.Out)"
+                $r.Out | Should -Match ([regex]::Escape($Says))
+                $r.Out | Should -Not -MatchExactly 'A Person'
+                $global:Fake.Writes.Count | Should -Be 0
+                @($global:Fake.Calls | Where-Object { $_ -notlike 'GET *' }) | Should -BeNullOrEmpty
+            }
+        }
+        It 'a listing that cannot be read is never reported as empty: <Case> stops with exit 1 and writes nothing (must fire)' -TestCases @(
+            @{ Case = 'saved views refused'; Change = { $global:Fake.Fail['^GET savedqueries\?'] = 'denied' }; Says = 'the saved views could not be read' }
+            @{ Case = 'personal views refused'; Change = { $global:Fake.Fail['^GET userqueries\?'] = 'denied' }; Says = 'the personal views could not be read' }
+            @{ Case = 'forms refused'; Change = { $global:Fake.Fail['^GET systemforms\?'] = 'denied' }; Says = 'the forms could not be read' }
+            @{ Case = 'charts refused'; Change = { $global:Fake.Fail['^GET savedqueryvisualizations\?'] = 'denied' }; Says = 'the charts could not be read' }
+            @{ Case = 'personal charts refused'; Change = { $global:Fake.Fail['^GET userqueryvisualizations\?'] = 'denied' }; Says = 'the personal charts could not be read' }
+            @{ Case = 'flows refused'; Change = { $global:Fake.Fail['^GET workflows\?'] = 'denied' }; Says = 'the flows and processes could not be read' }
+            @{ Case = 'an answer with no list in it'; Change = { $global:Fake.NoList = 'workflows' }; Says = 'the flows and processes could not be read: the answer to workflows' }
+            @{ Case = 'a second page refused'; Change = { Add-EveryUse; $global:Fake.Fail['^GET https://fake/savedqueries'] = 'denied' }; Says = 'the saved views could not be read' }
+            @{ Case = 'no saved view of sprk_event in the answer'; Change = { $global:Fake.Uses.RemoveAt(0) }; Says = 'no saved view of sprk_event was in the answer' }
+            @{ Case = 'no form of sprk_event in the answer'; Change = { $global:Fake.Uses.RemoveAt(1) }; Says = 'no form of sprk_event was in the answer' }
+            @{ Case = 'flows without any definition'; Change = { Add-FakeUse 'workflows' @{ workflowid = 'w9'; name = 'Hidden'; primaryentity = 'none'; type = 1; clientdata = $null; xaml = $null } }; Says = '1 flow or process(s) were in the answer, none with its definition' }
+        ) {
+            & $Change
+            foreach ($mode in 'WhatIf', 'Apply') {
+                $r = Invoke-Script @{ $mode = $true; SecureChangingValues = $true }
+                $r.Exit | Should -Be 1 -Because "$mode : $($r.Out)"
+                $r.Out | Should -Match 'THE LIST COULD NOT BE READ'
+                $r.Out | Should -Match ([regex]::Escape($Says))
+                $r.Out | Should -Not -Match 'NAMED BY'
+                $global:Fake.Writes.Count | Should -Be 0
+                Get-SecuredFive | Should -BeNullOrEmpty
+            }
+        }
+    }
+
+    Context 'the listing (-WhatIf -SecureChangingValues)' {
+        It 'names every definition that holds one of the five, over all pages, then what it would do, and writes nothing (must fire)' {
+            Add-EveryUse
+            $r = Invoke-Script @{ WhatIf = $true; SecureChangingValues = $true }
+            $r.Exit | Should -Be 0 -Because $r.Out
+            $r.Out | Should -Match 'NAMED BY 7\.'
+            foreach ($line in "saved view 'By run' (v1) on sprk_event: sprk_runid", "saved view 'By outcome' (v2) on sprk_event: sprk_completionoutcome",
+                "personal view 'Mine' (p1) on sprk_event: sprk_confirmationstate", "form 'Review' (f1) on sprk_event: sprk_confidenceband",
+                "chart 'Bands' (c1) on sprk_event: sprk_confidenceband", "personal chart 'My chart' (c2) on sprk_event: sprk_fieldprovenance",
+                "flow or process 'Notify' (w1) on none: sprk_confirmationstate") { $r.Out | Should -Match ([regex]::Escape($line)) }
+            $r.Out | Should -Match 'read: saved view 3, personal view 1, form 2, chart 1, personal chart 1, flow or process 1'
+            $r.Out | Should -Not -Match 'All Events|A running copy'
+            $r.Out | Should -Match 'counts only when the signed-in account is a System Administrator'
+            foreach ($c in $script:Five.Keys) { $r.Out | Should -Match "WOULD SET sprk_event.$c field-secured"; $r.Out | Should -Match "WOULD GRANT permission of 'Spaarke Rules Engine Field Writers' on sprk_event.$c " }
+            @($global:Fake.Calls | Where-Object { $_ -notlike 'GET *' }) | Should -BeNullOrEmpty
+        }
+        It 'says that nothing names them only after it read definitions of sprk_event (must not fire)' {
+            $r = Invoke-Script @{ WhatIf = $true; SecureChangingValues = $true }
+            $r.Exit | Should -Be 0
+            $r.Out | Should -Match 'NAMED BY: none of the definitions read'
+            $r.Out | Should -Match 'read: saved view 1, personal view 0, form 1'
+        }
+        It 'a same-named column of another table is set apart, a longer name of another column is not one of the five, and a missing definition is named' {
+            Add-FakeUse 'savedqueries' @{ savedqueryid = 'v5'; name = 'Jobs'; returnedtypecode = 'sprk_other'; fetchxml = '<attribute name="sprk_runid"/>'; layoutxml = '<grid/>' }
+            Add-FakeUse 'savedqueries' @{ savedqueryid = 'v6'; name = 'Types'; returnedtypecode = 'sprk_eventtype_ref'; fetchxml = '<attribute name="sprk_completionoutcomes"/>'; layoutxml = '<grid/>' }
+            Add-FakeUse 'savedqueries' @{ savedqueryid = 'v7'; name = 'Joined'; returnedtypecode = 'sprk_other'; fetchxml = '<link-entity name="sprk_event"><attribute name="sprk_runid"/></link-entity>'; layoutxml = '<grid/>' }
+            Add-FakeUse 'savedqueries' @{ savedqueryid = 'v8'; name = 'Hidden'; returnedtypecode = 'sprk_event'; fetchxml = $null; layoutxml = $null }
+            Add-FakeUse 'savedqueries' @{ savedqueryid = 'v9'; name = 'By label'; returnedtypecode = 'sprk_event'; fetchxml = '<fetch/>'; layoutxml = '<cell name="sprk_confidencebandname"/>' }
+            $r = Invoke-Script @{ WhatIf = $true; SecureChangingValues = $true }
+            $r.Exit | Should -Be 0 -Because $r.Out
+            $r.Out | Should -Match 'NAMED BY 2\.'
+            $r.Out | Should -Match "(?s)NAMED BY 2.*'Joined' \(v7\).*'By label' \(v9\).*The same column name, without sprk_event in the definition \(1\).*'Jobs' \(v5\).*No definition in the answer, to be checked by hand \(1\).*'Hidden' \(v8\)"
+            $r.Out | Should -Not -Match "'Types'"
+        }
+    }
+
+    Context 'a failure while it applies' {
+        It 'a refused grant sets that column back, publishes it, and leaves the finished ones done; a re-run does the rest (must fire)' {
+            # The first is done already; the grant of the next one is refused once.
+            $global:Fake.Attrs['sprk_event.sprk_runid'].IsSecured = $true
+            Add-FakePermission $script:WriterId 'Spaarke Rules Engine Field Writers' 4 4 4 'sprk_runid'
+            $global:Fake.GrantRefusals = 1
+            $global:Fake.GrantRefusal = '0x80040220: refused'
+            $r = Invoke-Script @{ Apply = $true; SecureChangingValues = $true }
+            $r.Exit | Should -Be 1
+            $r.Out | Should -Match 'the grant of sprk_event.sprk_fieldprovenance failed: .*0x80040220'
+            $r.Out | Should -Match 'SET BACK sprk_event.sprk_fieldprovenance as it was before this run'
+            $r.Out | Should -Not -Match 'RECOVERY REQUIRED|on purpose'
+            Get-SecuredFive | Should -Be @('sprk_runid') -Because 'this run did not secure that one, so it does not set it back'
+            @($global:Fake.Writes) | Should -Be @('secured sprk_event.sprk_fieldprovenance=True', 'secured sprk_event.sprk_fieldprovenance=False')
+            $global:Fake.Publishes.Count | Should -Be 1
+            $again = Invoke-Script @{ Apply = $true; SecureChangingValues = $true }
+            $again.Exit | Should -Be 0 -Because $again.Out
+            (Get-SecuredFive).Count | Should -Be 5
+            $global:Fake.Permissions.Count | Should -Be 6 -Because 'the seal and the five, each once'
+        }
+        It 'a column secured before the run is not set back when its grant is refused (must not fire)' {
+            $global:Fake.Attrs['sprk_event.sprk_runid'].IsSecured = $true
+            $global:Fake.Fail['^POST fieldpermissions$'] = '0x80040220: refused'
+            (Invoke-Script @{ Apply = $true; SecureChangingValues = $true }).Exit | Should -Be 1
+            Get-SecuredFive | Should -Be @('sprk_runid')
+            $global:Fake.Writes.Count | Should -Be 0
+        }
+        It 'says that recovery is required when the column cannot be set back (must fire)' {
+            $global:Fake.Fail['^POST fieldpermissions$'] = '0x80040220: refused'
+            $global:Fake.SetBackFails = $true
+            $r = Invoke-Script @{ Apply = $true; SecureChangingValues = $true }
+            $r.Exit | Should -Be 1
+            $r.Out | Should -Match 'RECOVERY REQUIRED: sprk_event.sprk_runid could not be set back as it was \(.*set back refused'
+            $r.Out | Should -Not -MatchExactly 'SET BACK '
+            # What it says to do then works.
+            $global:Fake.Fail.Clear()
+            (Invoke-Script @{ Apply = $true; SecureChangingValues = $true }).Exit | Should -Be 0
+            (Invoke-Script @{ Verify = $true; SecureChangingValues = $true }).Exit | Should -Be 0
+        }
+        It 'a refused securing stops with exit 1, grants nothing and leaves the column as it was (must fire)' {
+            $global:Fake.Fail["^PUT .*'sprk_runid'"] = 'refused'
+            $r = Invoke-Script @{ Apply = $true; SecureChangingValues = $true }
+            $r.Exit | Should -Be 1
+            Get-SecuredFive | Should -BeNullOrEmpty
+            @($global:Fake.Writes) | Should -BeNullOrEmpty
+        }
+        It 'stops with exit 2 and grants nothing when the column does not read as secured afterwards (must fire)' {
+            $global:Fake.SecureIgnored = $true
+            $r = Invoke-Script @{ Apply = $true; SecureChangingValues = $true }
+            $r.Exit | Should -Be 2
+            $r.Out | Should -Match 'sprk_event.sprk_runid was set to field-secured but does not read as field-secured'
+            @($global:Fake.Writes | Where-Object { $_ -like 'permission *' }) | Should -BeNullOrEmpty
+        }
+    }
+
+    Context '-Verify part 3' {
+        It 'none applied: says so, names the five, and only fails when the part is asked for' {
+            $r = Invoke-Script @{ Verify = $true }
+            $r.Exit | Should -Be 0 -Because 'the start of sealing is recorded before this step'
+            $r.Out | Should -Match $script:NotApplied
+            foreach ($c in $script:Five.Keys) { $r.Out | Should -Match "Not applied yet: .*$c" }
+            $asked = Invoke-Script @{ Verify = $true; SecureChangingValues = $true }
+            $asked.Exit | Should -Be 1
+            $asked.Out | Should -Match 'Part 3, .*: FAIL\. NOT APPLIED'
+            @($global:Fake.Calls | Where-Object { $_ -match $script:ListingSets -or $_ -notlike 'GET *' }) | Should -BeNullOrEmpty
+        }
+        It 'all applied: passes with and without the switch (must not fire)' {
+            $null = Invoke-Script @{ Apply = $true; SecureChangingValues = $true }
+            foreach ($a in @{ Verify = $true }, @{ Verify = $true; SecureChangingValues = $true }) {
+                $r = Invoke-Script $a
+                $r.Exit | Should -Be 0 -Because $r.Out
+                $r.Out | Should -Match 'Part 3, field security of the five changing values: PASS\. Applied: sprk_runid, .*, as the signed-in account reads them\.'
+            }
+        }
+        It 'fails in part 3 only, and says which is applied and which is not: <Case> (must fire)' -TestCases @(
+            @{ Case = 'one not secured'; Change = { $global:Fake.Attrs['sprk_event.sprk_confidenceband'].IsSecured = $false }; Says = 'sprk_confidenceband is not field-secured' }
+            @{ Case = 'one not granted'; Change = { $global:Fake.Permissions.RemoveAll({ param($p) $p.Column -eq 'sprk_confidenceband' }) }; Says = 'has no permission on sprk_event.sprk_confidenceband' }
+            @{ Case = 'one granted in part'; Change = { ($global:Fake.Permissions | Where-Object { $_.Column -eq 'sprk_confidenceband' }).canupdate = 0 }; Says = 'read=4 create=4 update=0, expected' }
+            @{ Case = 'one granted to another profile'; Change = { Add-FakePermission 'other' 'Another Profile' 4 0 0 'sprk_confidenceband' }; Says = "profile 'Another Profile' (other) is granted" }
+            @{ Case = 'one shared on a record'; Change = { $global:Fake.Shares.Add([pscustomobject]@{ attributeid = 'id-of-sprk_event.sprk_confidenceband' }) }; Says = 'sprk_event.sprk_confidenceband is shared on single records' }
+        ) {
+            $null = Invoke-Script @{ Apply = $true; SecureChangingValues = $true }
+            & $Change
+            $r = Invoke-Script @{ Verify = $true }
+            $r.Exit | Should -Be 1
+            $r.Out | Should -Match 'Part 1, column checks: PASS'
+            $r.Out | Should -Match 'Part 2, start of sealing: PASS'
+            $r.Out | Should -Match 'Part 3, .*: FAIL\. As required: (sprk_[a-z]+(, )?){4}\. Not as required: sprk_confidenceband\.'
+            $r.Out | Should -Match ([regex]::Escape($Says))
+        }
+        It 'a missing column fails part 1 and is named as to be resolved before the step (must fire)' {
+            $global:Fake.Attrs.Remove('sprk_event.sprk_runid')
+            $r = Invoke-Script @{ Verify = $true }
+            $r.Exit | Should -Be 1
+            $r.Out | Should -Match $script:NotApplied
+            $r.Out | Should -Match 'to be resolved before that step: sprk_event.sprk_runid does not exist'
+        }
+        It 'a failed read is a failure of part 3, never "not applied" (must fire)' {
+            $global:Fake.Fail["^GET fieldpermissions.*'sprk_runid'"] = 'denied'
+            $r = Invoke-Script @{ Verify = $true }
+            $r.Exit | Should -Be 1
+            $r.Out | Should -Match 'Part 1, column checks: PASS'
+            $r.Out | Should -Match 'Part 3, .*: FAIL\. It could not be read: .*denied'
+            $r.Out | Should -Not -Match 'NOT APPLIED'
+        }
+        It '-RecordSealStart does not depend on part 3, applied in part or not (must not fire)' {
+            $global:Fake.Values.Clear()
+            $global:Fake.Date = 'Tue, 05 Jan 2027 09:30:15 GMT'
+            $global:Fake.Attrs['sprk_event.sprk_runid'].IsSecured = $true
+            (Invoke-Script @{ RecordSealStart = $true }).Exit | Should -Be 0
+        }
     }
 }
 

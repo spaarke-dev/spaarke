@@ -231,14 +231,13 @@ public partial class CommunicationPostSendTests
     // ── The guard ──────────────────────────────────────────────────────────────────────────────────────────────
 
     [Fact]
-    public async Task Deferred_OnAMessage_OrWithServerSendOptions_IsRefusedBeforeAnythingIsSent()
+    public async Task Deferred_WithServerSendOptions_IsRefusedBeforeAnythingIsSent()
     {
         // bff-performance-r1 task 021: a send into a thread, or with attachments, may now be deferred (see the Interactive_ tests);
-        // a server send's in-memory attachments have no document version the job could read, so it keeps its tail inline.
+        // a server send's in-memory attachments have no document version the job could read, so it keeps its tail inline. #4504: a
+        // Message may be deferred too (CommunicationServiceMessageSendCharacterizationTests, the PostSend part).
         var h = Build();
 
-        await FluentActions.Invoking(() => h.Sut.SendAsync(AssignTaskShape(defer: true) with { CommunicationType = CommunicationType.Message }, UserContext()))
-            .Should().ThrowAsync<InvalidOperationException>();
         await FluentActions.Invoking(() => h.Sut.SendAsync(AssignTaskShape(defer: true) with { ServerSend = new ServerSendOptions() }, UserContext()))
             .Should().ThrowAsync<InvalidOperationException>().WithMessage("A deferred post-send*");
 
@@ -346,6 +345,72 @@ public partial class CommunicationPostSendTests
         h.UploadFails = false;
         (await handler.ProcessAsync(job, CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
         h.ArchivedEmls.Should().ContainSingle();
+        h.EnrichCalls.Should().Be(1);
+        handler.Arrived.Should().Be(1);
+    }
+
+    // ── #4652: a host that stops while the job runs loses no step ─────────────────────────────────────────────
+
+    [Fact]
+    public async Task TheJob_TheHostStopsDuringTheEnrichment_TheStepsAreNotCancelled_AndArrivedIsEmitted()
+    {
+        var h = Build();
+        await h.Sut.SendAsync(AssignTaskShape(defer: true), UserContext());
+        using var host = new CancellationTokenSource();
+        h.ReviewQueryAsked = host.Cancel; // the enrichment's first read
+        var handler = h.Handler();
+
+        (await handler.ProcessAsync(h.PostSendJobs.Single(), host.Token)).Status.Should().Be(JobStatus.Completed);
+
+        host.IsCancellationRequested.Should().BeTrue();
+        Enrichments(h).Should().ContainSingle().Which.Token.CanBeCanceled.Should().BeFalse(
+            "the steps swallow a cancellation, so they would be skipped and marked done");
+        h.ParticipantRows.Should().NotBeEmpty();
+        h.Entities.Verify(e => e.CreateAsync(
+            It.Is<Entity>(x => x.LogicalName == "sprk_communicationparticipant"), It.Is<CancellationToken>(t => t.CanBeCanceled)), Times.Never);
+        handler.Arrived.Should().Be(1);
+        handler.ArrivedToken.CanBeCanceled.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task TheJob_TheHostStopsDuringTheArchive_TheRestIsLeftForTheRedelivery()
+    {
+        var h = Build();
+        await h.Sut.SendAsync(AssignTaskShape(defer: true), UserContext());
+        var job = h.PostSendJobs.Single();
+        using var host = new CancellationTokenSource();
+        h.UploadGate = () => { host.Cancel(); return Task.CompletedTask; };
+        var handler = h.Handler();
+
+        var stopped = () => handler.ProcessAsync(job, host.Token);
+        await stopped.Should().ThrowAsync<OperationCanceledException>("an unsettled job is redelivered");
+        h.EnrichCalls.Should().Be(0);
+        handler.Arrived.Should().Be(0);
+
+        h.UploadGate = null;
+        (await handler.ProcessAsync(job, CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+        h.ArchivedEmls.Should().ContainSingle();
+        h.EnrichCalls.Should().Be(1);
+        handler.Arrived.Should().Be(1);
+        h.ThreadCalls.Should().ContainSingle().Which.Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task TheJob_TheHostStopsOnTheFinalDelivery_WhoseArchiveFailed_StillBellsTheSender()
+    {
+        var h = Build();
+        await h.Sut.SendAsync(AssignTaskShape(defer: true), UserContext());
+        var job = h.PostSendJobs.Single();
+        job.DeliveryCount = JobContract.MaxDeliveryCount;
+        using var host = new CancellationTokenSource();
+        h.UploadFails = true;
+        h.UploadGate = () => { host.Cancel(); return Task.CompletedTask; };
+        var handler = h.Handler();
+
+        (await handler.ProcessAsync(job, host.Token)).Status.Should().Be(JobStatus.Failed);
+
+        host.IsCancellationRequested.Should().BeTrue();
+        h.Bells.Should().ContainSingle();
         h.EnrichCalls.Should().Be(1);
         handler.Arrived.Should().Be(1);
     }
@@ -1696,6 +1761,9 @@ public partial class CommunicationPostSendTests
         /// <summary>Thrown by the <c>sprk_emailreviewlog</c> query (enrichment's re-run guard) when set.</summary>
         public Exception? ReviewQueryFault { get; set; }
 
+        /// <summary>Called when the <c>sprk_emailreviewlog</c> query is asked, at the start of a send's enrichment.</summary>
+        public Action? ReviewQueryAsked { get; set; }
+
         /// <summary>Thrown by every <c>sprk_communication</c> read when set.</summary>
         public Exception? RowReadFault { get; set; }
 
@@ -1841,9 +1909,13 @@ public partial class CommunicationPostSendTests
         /// <summary>Thrown by the arrived emit when set (a fault outside the archive).</summary>
         public Exception? ArrivedFault { get; set; }
 
+        /// <summary>The token the last arrived emit ran with.</summary>
+        public CancellationToken ArrivedToken { get; private set; }
+
         internal override Task EmitArrivedAsync(Guid communicationId, CancellationToken ct)
         {
             if (ArrivedFault is { } fault) return Task.FromException(fault);
+            ArrivedToken = ct;
             Arrived++;
             return Task.CompletedTask;
         }
@@ -1964,6 +2036,7 @@ public partial class CommunicationPostSendTests
             .Setup(s => s.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((QueryExpression q, CancellationToken _) =>
             {
+                if (q.EntityName == "sprk_emailreviewlog") harness?.ReviewQueryAsked?.Invoke();
                 if (q.EntityName == "sprk_emailreviewlog" && harness?.ReviewQueryFault is { } fault) throw fault;
                 lock (created)
                 {

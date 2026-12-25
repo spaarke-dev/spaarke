@@ -752,8 +752,8 @@ operate on a CUSTOMER's environment, not the control plane's own hosting.
 
 **Command:**
 ```powershell
-# Dev: publish + deploy BOTH targets; .Api lands on staging slot only
-.\scripts\provisioning\Deploy-ControlPlane.ps1
+# Dev: publish + deploy BOTH targets; the Worker follows once .Api is in production
+.\scripts\provisioning\Deploy-ControlPlane.ps1 -Swap
 
 # Dev: deploy + swap .Api to production once staging is verified healthy
 .\scripts\provisioning\Deploy-ControlPlane.ps1 -Target Api -Swap
@@ -762,7 +762,7 @@ operate on a CUSTOMER's environment, not the control plane's own hosting.
 .\scripts\provisioning\Deploy-ControlPlane.ps1 -WhatIf
 ```
 
-**Parameters:** `-Environment` (dev/staging/production) · `-Target` (Api/Worker/Both) · `-Swap` (promote `.Api` staging -> production) · `-SkipBuild` · `-SkipQueueVerification` / `-SkipConfigVerification` · `-DryRun` (alias for `-WhatIf`) · full reference in the script's comment-based help (`Get-Help .\scripts\provisioning\Deploy-ControlPlane.ps1 -Full`).
+**Parameters:** `-Environment` (dev/staging/production) · `-Target` (Api/Worker/Both) · `-Swap` (promote `.Api` staging -> production) · `-WorkerWithoutApi` (acknowledge a Worker deploy that leaves production's `.Api` as it is; refused otherwise) · `-SkipBuild` · `-SkipQueueVerification` / `-SkipConfigVerification` · `-DryRun` (alias for `-WhatIf`) · full reference in the script's comment-based help (`Get-Help .\scripts\provisioning\Deploy-ControlPlane.ps1 -Full`).
 
 **Known gap (documented in the script's own `.DESCRIPTION`, not hidden):** the `.Worker` App Service's Bicep-declared config-key shape still diverges from `.Api`'s canonical NFR-05 shape (task 109 fixed `.Api` only; the Worker follow-on was filed but has no owning task number as of this writing). The script's config-key check uses the Worker's ACTUAL current key shape so the check reflects reality instead of always failing.
 

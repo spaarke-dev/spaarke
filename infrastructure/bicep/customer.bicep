@@ -183,6 +183,10 @@ param rulesJobRegistryLoginServer string = ''
 @description('Deploy the eBilling resources: a separate file-store storage account wired through modules/ebilling-file-store.bicep (custom least-privilege role granted to the stamp UAMI per container; Defender malware scanning on prod stamps) and an Azure Content Understanding account with its model deployments. Default false: a stamp without eBilling is unchanged. Sent by H2a from intake `ebillingEnabled` (Model 1 only; POST /api/runs refuses it for Model 2).')
 param deployEbilling bool = false
 
+@description('Every app setting production holds now (name: value). H2a reads them before a redeploy and sends them here, because an upgrade keeps the existing app settings: the template joins them to its own names, which win. Empty = a new environment. Deploying this template by hand onto an environment in use without them leaves only the names of this template.')
+@secure()
+param existingAppSettings object = {}
+
 // --- Tags ---
 
 // task 249 (D19, 2026-10-02): `createdDate: utcNow(...)` was dropped from the default. A `utcNow()`
@@ -831,6 +835,7 @@ module bffApi 'modules/app-service.bicep' = {
       // gives the staging slot the same value (L46).
       WEBSITES_CONTAINER_START_TIME_LIMIT: '600'
     }
+    existingAppSettings: existingAppSettings
     tags: tags
   }
 }
