@@ -499,9 +499,9 @@ describe('documented codes', () => {
     );
   });
 
-  it('422 rules.closure.no_source_action says that an item still waiting to be confirmed can be deleted', () => {
-    expect(messageForFailure(422, 'rules.closure.no_source_action', null)).toMatch(
-      /If it still waits to be confirmed, delete it;/
+  it('422 rules.closure.no_source_action says to record the Action again, and advises no delete', () => {
+    expect(messageForFailure(422, 'rules.closure.no_source_action', null)).toBe(
+      "This item doesn't name the Action it came from, so it can't be closed or confirmed here. If its date still matters, record the Action again."
     );
   });
 

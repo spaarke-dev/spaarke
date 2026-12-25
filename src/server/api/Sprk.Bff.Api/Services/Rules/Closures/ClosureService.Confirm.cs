@@ -87,7 +87,7 @@ internal sealed partial class ClosureService
     private const string ConfirmNotVerifiedText = "The item's rules marking could not be verified, so it cannot be confirmed here. Ask an administrator to check the item.";
 
     internal const string NoSourceActionText =
-        "This item no longer names the Action it came from (deleted or removed), so it can't be confirmed. Delete it; if it is still needed, the next calculation makes a new one.";
+        "This item no longer names the Action it came from (deleted or removed), so it can't be confirmed. If its date still matters, record the Action again.";
 
     private const string RowChangedText = "The item changed while it was confirmed. Try again.";
 

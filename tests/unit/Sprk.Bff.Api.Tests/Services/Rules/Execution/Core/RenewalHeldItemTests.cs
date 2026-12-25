@@ -1602,7 +1602,8 @@ public sealed class RenewalHeldItemTests
             (Items().Count, _world.Members.Count).Should().Be((1, 0));
         }
 
-        ExecutorCodes.PeriodBlockedByClosedItemText.Should().Contain("Delete the closed Task").And.Contain("ask someone who may");
+        ExecutorCodes.PeriodBlockedByClosedItemText.Should().Be(
+            "This renewal period is planned again, and its Task was closed without being confirmed, so the period has no Task. Check the period's dates; if it still needs a Task, create one yourself.");
         var copy = Copy(item);
         await PassAsync(Held(_world.Make(version: 4).Only(Due)), "check-4", ordinary: ordinary);
         Items().Should().HaveCount(2, "another rule version has its own key");
@@ -2518,19 +2519,20 @@ public sealed class RenewalHeldItemTests
         HeldItemDates.Above(null, [New, Lines], 2000).Should().Be(New + Environment.NewLine + Lines);
     }
 
-    [Fact(DisplayName = "405n (uac-r2 2026-12-24): only the text for a settled period says to close the item, because closing frees no key; the others say to delete it, or to shorten its description. One that was not updated, or whose Action is about another right, says neither. One whose rules marking could not be verified is for an administrator, with no word of a delete (task 405ag)")]
+    [Fact(DisplayName = "405n (uac-r2 2026-12-24): only the text for a settled period says to close the item, because closing frees no key; the others say to delete it, or to shorten its description. One that was not updated, whose Action is gone or about another right, or whose closed Task keeps the key, says neither. One whose rules marking could not be verified is for an administrator, with no word of a delete (task 405ag)")]
     public void TheTexts_SayWhatHelps()
     {
         RenewalItemCodes.NotNeededText.Should().Contain("Close it");
         string[] others = [ExecutorCodes.HeldItemOtherActionText,
-            ClosureService.NoSourceActionText, ExecutorCodes.HeldItemNewerVersionText, ExecutorCodes.PeriodBlockedByClosedItemText, RenewalItemCodes.NotPlannedText];
+            ExecutorCodes.HeldItemNewerVersionText, RenewalItemCodes.NotPlannedText];
         others.Should().OnlyContain(t => t.Contains("delete", StringComparison.OrdinalIgnoreCase));
         ExecutorCodes.HeldItemTextFullText.Should().Contain("Shorten the description");
-        ClosureService.NoSourceActionText.Should().Contain("the next calculation").And.NotContain("administrator");
+        ClosureService.NoSourceActionText.Should().Be(
+            "This item no longer names the Action it came from (deleted or removed), so it can't be confirmed. If its date still matters, record the Action again.");
         ExecutorCodes.HeldItemNotUpdatedText.Should().Be("This item may be out of date and was not updated. Check it.");
         string[] unverified = [ExecutorCodes.PeriodTaskUnprovenText, RenewalItemCodes.PeriodTaskUnprovenText];
         unverified.Should().OnlyContain(t => t.EndsWith(" Ask an administrator to check it.", StringComparison.Ordinal) && !t.Contains("delete", StringComparison.OrdinalIgnoreCase));
-        others.Concat(unverified).Concat([ExecutorCodes.HeldItemTextFullText, ExecutorCodes.HeldItemNotUpdatedText, ExecutorCodes.HeldItemActionMovedText]).Should().OnlyContain(t => !t.Contains("close it", StringComparison.OrdinalIgnoreCase) && !t.Contains("or close", StringComparison.OrdinalIgnoreCase));
+        others.Concat(unverified).Concat([ExecutorCodes.HeldItemTextFullText, ExecutorCodes.HeldItemNotUpdatedText, ExecutorCodes.HeldItemActionMovedText, ClosureService.NoSourceActionText, ExecutorCodes.PeriodBlockedByClosedItemText]).Should().OnlyContain(t => !t.Contains("close it", StringComparison.OrdinalIgnoreCase) && !t.Contains("or close", StringComparison.OrdinalIgnoreCase));
     }
 
     // ── Helpers ──

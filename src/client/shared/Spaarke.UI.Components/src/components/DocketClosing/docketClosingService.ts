@@ -183,7 +183,7 @@ const CODE_MESSAGES: Readonly<Record<string, string>> = {
   'rules.closure.not_engine_task': "This item wasn't created by the rules engine, so it can't be closed here.",
   // Of a close and of a confirmation alike (task 405ae)
   'rules.closure.no_source_action':
-    "This item doesn't name the Action it came from, so it can't be closed or confirmed here. If it still waits to be confirmed, delete it; if it is still needed, the next calculation makes a new one.",
+    "This item doesn't name the Action it came from, so it can't be closed or confirmed here. If its date still matters, record the Action again.",
   'rules.closure.source_action_deleted':
     "This task no longer names the Action it came from (deleted or removed). It can't be closed any more; someone who may delete records can delete it.",
   'rules.closure.no_task_type': "This Task has no type, so it can't be closed here.",
