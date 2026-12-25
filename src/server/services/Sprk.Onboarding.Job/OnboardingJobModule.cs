@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Spaarke.Dataverse;
+using Sprk.Onboarding.Job.Mapping;
 using Sprk.Onboarding.Job.Registry;
 using Sprk.Onboarding.Job.Signals;
 using Sprk.Onboarding.Job.Stages;
@@ -92,6 +93,7 @@ public static class OnboardingJobModule
         services.AddSingleton<StageDispatcher>();
         services.AddOnboardingSignals(configuration); // task 063: the batch signal sender (Loaded, RolledBack); built lazily
         services.AddOnboardingRegistries(); // task 030: the table descriptors and the plug-in registries
+        services.AddOnboardingMapping(); // task 032: the mapping definition, its versions, and the transform functions
 
         return services;
     }

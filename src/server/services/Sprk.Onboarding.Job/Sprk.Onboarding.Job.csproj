@@ -35,6 +35,9 @@
     <PackageReference Include="Azure.Messaging.ServiceBus" Version="7.20.2" />
     <PackageReference Include="Azure.Monitor.OpenTelemetry.AspNetCore" Version="1.6.0" />
     <PackageReference Include="Azure.Storage.Blobs" Version="12.29.1" />
+    <!-- Task 032: the mapping definition (YAML, checked against a JSON Schema), at the versions the control plane and the BFF use. -->
+    <PackageReference Include="JsonSchema.Net" Version="7.3.4" />
+    <PackageReference Include="YamlDotNet" Version="18.1.2" />
   </ItemGroup>
 
   <ItemGroup>
@@ -49,6 +52,12 @@
   <ItemGroup>
     <!-- Task 030: the table descriptors, read by Registry/TableDescriptorRegistry.cs at start. -->
     <EmbeddedResource Include="Registry\Descriptors\*.json" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Task 032: the schema of the mapping definition, and the source templates read beside the job (none in R1, D-ON-04). -->
+    <EmbeddedResource Include="Mapping\Schema\*.json" />
+    <Content Include="SourceTemplates\**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

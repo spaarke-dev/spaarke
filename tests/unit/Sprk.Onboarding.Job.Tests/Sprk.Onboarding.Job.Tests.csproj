@@ -22,4 +22,8 @@
   <ItemGroup>
     <ProjectReference Include="..\..\..\src\server\services\Sprk.Onboarding.Job\Sprk.Onboarding.Job.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- Task 032: synthetic mapping definitions and a source template, read from disk as the job reads them. -->
+    <Content Include="Mapping\Fixtures\**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

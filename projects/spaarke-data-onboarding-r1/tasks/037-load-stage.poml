@@ -72,6 +72,7 @@
     <constraint source="task 030 review, 2026-12-25">Scope: second pass. The bulk writer must admit the descriptors' `deferred` lookups on its update path.</constraint>
     <constraint source="task 030 review, 2026-12-25">Scope: `sprk_organization`. It needs its entry in `RecordInvariants` (Q-F5) before the bulk writer accepts the table.</constraint>
     <constraint source="task 030, 2026-12-25">Scope: second pass, found in the writer's code and to be settled in this task's design: (a) a second `WriteAsync` for the same batch and table reuses the chunk ids, so the ledger key needs the pass; (b) `sprk_sourceetag` hashes the columns sent, so a pass with only the deferred columns must not replace the full row's hash; (c) filing an event under an event or communication is judged again: its matter or project and its owner must stay as stored; (d) an event under an event of the same call needs one call per level; (e) `LoadingIdentityId` must be set.</constraint>
+    <constraint source="task 032, 2026-12-25">Scope: dates. `parse_date` gives `yyyy-MM-ddTHH:mm:sszzz` with the source zone's offset. A date-only column takes the first ten characters, any other column the moment; a test covers both and a time-zone-independent column.</constraint>
   </constraints>
 
   <knowledge>

@@ -52,6 +52,7 @@
     <constraint source="ADR-015">Scope: script output and notes. Batch ids, blob counts and codes; never blob names derived from customer data or row values.</constraint>
     <constraint source="project">Scope: coordination. `intake-staging-storage.bicep` belongs to spaarke-intake-pipeline-r1 and `customer.bicep` wiring to customer-provisioning-orchestration-r1: tell both (through the main session) before the PR merges, and check `gh pr list` for open PRs on those files first.</constraint>
     <constraint source="ADR-038">Scope: tests. The template test reads the compiled `customer.json`, with a must-fire control (a template carrying two policies fails) and a must-not-fire control (the real template passes); Pester covers the refusal rules and the blob plan with fakes.</constraint>
+    <constraint source="task 032, 2026-12-25">Scope: mapping history. The versions of a customer's mapping are kept in the staging ledger under an id made from customer and source system (`MappingVersionStore.HistoryIdFor`), not a batch id, and hold user principal names and code values. A purge by batch does not reach them: the retention rule must name them and a purge must delete them.</constraint>
   </constraints>
 
   <knowledge>
