@@ -2,7 +2,7 @@
 
 > **Project**: spaarke-data-onboarding-r1, task 012 (FR-13, FR-17, FR-19, FR-23; closes the ontology landing-contract defer ISS-007 / #1381 for these tables)
 > **Last Updated**: 2026-12-15 (owner decisions Q-O5: no `sprk_externalidentifier`; E-4: the lookup only on `sprk_invoice`)
-> **Status**: Draft. The script is written and dry-run tested; the live DEV apply waits for the owner's OK (and for task 011, which creates `sprk_importbatch`). This page describes the schema the script creates, not yet tables read back from DEV.
+> **Status**: Current. Applied on DEV on 2026-12-25 and read back as planned by the script's verify step; all seven source keys are Active, and a second run changed nothing. No other environment has it yet.
 > **Script**: [`scripts/dataverse/Setup-OnboardingLandingSchema.ps1`](../../scripts/dataverse/Setup-OnboardingLandingSchema.ps1) (idempotent, `-DryRun`, DEV only, unmanaged solution `SpaarkeMaster`, entity-scoped publish).
 > **Design**: `projects/spaarke-data-onboarding-r1/design.md` section 7.1. **Batch table**: [`sprk_importbatch.md`](sprk_importbatch.md).
 

@@ -1,5 +1,27 @@
 # Task 012 - landing columns, alternate keys, choice values, labels: notes
 
+**Status 2026-12-25: applied on DEV and verified** (owner's go in chat that day). The evidence is in "Live run on DEV" below; the sections after it describe the state before the run.
+
+## Live run on DEV, 2026-12-25
+
+- Dry run right before it: exit 0, 46 to create, 0 to change, no conflict. Live run: exit 0, **46 created, 0 changed, 0 skipped**. Second live run: exit 0, **0 created, 0 changed, 46 skipped**, "Nothing to create or change".
+- Verify: all columns, lengths, DateTimeBehavior, options, lookups and keys read back as planned.
+- The option values of `sprk_event.sprk_source` on DEV were 0, 1, 2, 3 and 5 (Engine) before the run; 4 (Migration) was free and is now added.
+
+| Table | Rows | Key Active after | Empty-pair rows |
+|---|---|---|---|
+| `sprk_organization` | 6 | 1:27 | 6 of 6, no collision |
+| `contact` | 28 | 1:25 | 28 of 28, no collision |
+| `sprk_matter` | 67 | 1:23 | 67 of 67, no collision |
+| `sprk_project` | 38 | 1:20 | 38 of 38, no collision |
+| `sprk_event` | 154 | 1:17 | 154 of 154, no collision |
+| `sprk_communication` | 456 | 1:15 | 456 of 456, no collision |
+| `sprk_document` | 835 | 1:13 | 835 of 835, no collision |
+
+The keys were created one after another and polled together, so the times differ by when each was created, not by row count. Build time on a customer-sized table is still unmeasured (M-ON-5).
+
+## State before the run (2026-12-08)
+
 Status 2026-12-08: script, fake-Dataverse tests and docs are done. **The DEV live apply is pending the owner's OK, and cannot start before task 011 is applied** (`sprk_importbatch` does not exist in DEV; the script refuses a live run with exit 2 until it does). Nothing was written to Dataverse.
 
 ## Live state read (read-only Web API GET with Consistency: Strong; the Dataverse MCP `describe` was refused again: "not entitled")
