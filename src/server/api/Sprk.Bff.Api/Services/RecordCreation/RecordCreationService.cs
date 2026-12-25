@@ -713,6 +713,9 @@ internal sealed partial class RecordCreationService
         /// <summary>Task 039 (FR-38): the client-supplied search-index values dropped before step 5 (logged at step 12, when the id is known).</summary>
         public IReadOnlyList<RecordTableRules.DroppedSearchIndexValue> SearchIndexDrops { get; init; } = [];
 
+        /// <summary>DEF-31: a right's columns to record as its family's (<see cref="IpFamilyValueWriter"/>), each while it holds what is said.</summary>
+        public IReadOnlyList<IpFamilyValues.Candidate> FamilyValues { get; init; } = [];
+
         public static Decision Refuse(RecordCreationRefusal refusal) => new() { Refusal = refusal };
     }
 
@@ -956,6 +959,10 @@ internal sealed partial class RecordCreationService
 
         // #4315: the columns Copy rules filled from that filing record (MappingStep.CopiedFromFilingParent).
         IReadOnlySet<string> copiedFromFilingParent = NoDefaultColumns;
+
+        // DEF-31: not null when a right's values are mapped from its own family (MappingStep.FamilyValues).
+        IReadOnlyList<IpFamilyValues.Candidate>? familyValues = null;
+        var familyIsOpen = false;
         if (rule.MappingExclusion is { } exclusion)
         {
             trace.Record(RecordCreationStep.FieldMapping, RecordCreationStepState.Skipped, $"not mapped ({exclusion.Name})");
@@ -995,6 +1002,8 @@ internal sealed partial class RecordCreationService
             stepThreeMappedColumns = mapped.Values.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
             mappedFromFilingParent = mapped.Values.Count > 0 && mapped.FromFilingParent;
             copiedFromFilingParent = mapped.CopiedFromFilingParent;
+            familyValues = mapped.FamilyValues;
+            familyIsOpen = mapped.FamilyIsOpen;
             // A mapped value with no gate read is checked as "not told" (fail closed), never skipped. Task 022b (review K2): its
             // source is unknown, never taken to be the target table.
             mappingGate = mapped.Values.Count > 0 ? mapped.Gate ?? new MappedSourceGate(null, null) : null;
@@ -1389,7 +1398,22 @@ internal sealed partial class RecordCreationService
             MakerSystemUserId = callerSystemUserId,
             MappingWarnings = referenceWarnings.Count == 0 ? mappingWarnings : [.. referenceWarnings, .. mappingWarnings],
             SearchIndexDrops = indexDrops,
+            FamilyValues = FamilyValuesToRecord(),
         };
+
+        // DEF-31: the family's values that are still in the row after every check and removal, never a default, and what step 3 says of the
+        // columns it did not fill. Nothing at all when the family's values may not be copied to this right (secure or Restricted): the two rules
+        // above take every mapped value then, so without one left it is not known that they may. A value dropped for another reason takes only its own entry.
+        IReadOnlyList<IpFamilyValues.Candidate> FamilyValuesToRecord()
+        {
+            if (familyValues is null)
+                return [];
+
+            var landed = mappedValues.Where(m => !defaultColumns.Contains(m.Key)).Select(m => new IpFamilyValues.Candidate(m.Key, m.Value)).ToList();
+            return landed.Count == 0 && !familyIsOpen
+                ? []
+                : [.. familyValues.Where(f => !f.TypedOver || item.Columns.Contains(f.Column, StringComparer.OrdinalIgnoreCase)), .. landed];
+        }
     }
 
     /// <summary>
@@ -3040,6 +3064,15 @@ internal sealed partial class RecordCreationService
                 _membership, _entities, table, id, new EntityReference("team", team), correlationId, _logger, CancellationToken.None);
         }
 
+        // DEF-31: last, so after every step that can remove or change the row: what the family gave a right is recorded, each column only
+        // while it holds that value and has no entry yet. Without it the next push asks about a column that holds a value; one that is emptied
+        // before that push is filled again.
+        if (decision.FamilyValues.Count > 0)
+        {
+            await AfterCreateStepAsync("record of the family's values", table, id,
+                () => IpFamilyValueWriter.RecordAsync(_entities, id, decision.FamilyValues, before: null, "create", _logger)).ConfigureAwait(false);
+        }
+
         return null;
     }
 
@@ -3663,10 +3696,13 @@ internal sealed class RecordCreationMapping
     /// <param name="documentShown">Task 043: the route's answer to the external document narrowing for a <c>sprk_document</c>
     /// source (<see cref="MappingSourceReader.DocumentShown"/>); none means a document source maps nothing.</param>
     /// <param name="purpose">Task 034: the field-mapping purpose the creating flow names, if any.</param>
+    /// <param name="callerIsInternal">The route's answer to whether the caller is an internal user, for an IP family source
+    /// (<see cref="MappingSourceReader.CallerIsInternal"/>); none means a family source maps nothing.</param>
     internal static RecordCreationMapping ForCaller(
         CallerRecordAccessProbe probe, string? callerBearerToken, string? sourceTable = null, Guid? sourceId = null,
-        Func<Guid, CancellationToken, Task<bool>>? documentShown = null, string? purpose = null) =>
-        new(MappingSourceReader.ForCaller(probe, callerBearerToken, documentShown), sourceTable, sourceId, purpose);
+        Func<Guid, CancellationToken, Task<bool>>? documentShown = null, string? purpose = null,
+        Func<CancellationToken, Task<bool>>? callerIsInternal = null) =>
+        new(MappingSourceReader.ForCaller(probe, callerBearerToken, documentShown, callerIsInternal: callerIsInternal), sourceTable, sourceId, purpose);
 }
 
 /// <summary>

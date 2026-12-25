@@ -2058,13 +2058,13 @@ internal static class OwnedChildWrite
     /// <summary>
     /// Task 035, uac-r2 review F1: the ONE way the server adds its own marks to a caller's update — <paramref name="item"/> with
     /// <paramref name="marks"/> set over it (<see cref="WithColumnsSet(string, DataverseWriteItemMapper.MappedItem, IReadOnlyDictionary{string, object?})"/>).
-    /// The marks are columns the caller may NOT set (a right's list of local fields is writer-only; a party row's inherited flag is
-    /// fixed after create), so every column and shape refusal a writer runs must run on the CALLER's item, and the marks are added
+    /// The marks are columns the caller may NOT set (a party row's inherited flag is fixed after create), so every column and shape
+    /// refusal a writer runs must run on the CALLER's item, and the marks are added
     /// only afterwards: <see cref="RefileAsync"/> does so for its own write (its <c>serverMarks</c> parameter) and a route that writes
     /// the caller's PATCH itself (<see cref="PlainUpdateAsync"/>) calls this for the item it writes. Nothing is exempt by name: each
-    /// mark must be one <see cref="Sprk.Bff.Api.Services.Ip.IpFieldOwnership.IsServerMark"/> lists (today the list of local fields
-    /// and the inherited flag cleared), so a caller's value for either is refused as before and a future path cannot use this to
-    /// write any other column. A new mark is added to that list, with its must-fire test.
+    /// mark must be one <see cref="Sprk.Bff.Api.Services.Ip.IpFieldOwnership.IsServerMark"/> lists (today the inherited flag
+    /// cleared), so a caller's value for it is refused as before and a future path cannot use this to write any other column. A new mark
+    /// is added to that list, with its must-fire test.
     /// </summary>
     /// <exception cref="ArgumentException">A column or value that is not one of the server's marks for <paramref name="table"/>.</exception>
     internal static DataverseWriteItemMapper.MappedItem WithServerMarks(

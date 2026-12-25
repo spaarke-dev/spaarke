@@ -2047,7 +2047,17 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
             _logger.LogError(
                 "UpdateExistingRecordFieldsAsync PATCH failed: {StatusCode} for {Entity}({Id}). Fields: [{FieldNames}]. ErrorCode: {ErrorCode}",
                 response.StatusCode, entityLogicalName, recordId, string.Join(", ", fields.Keys), errorCode);
-            response.EnsureSuccessStatusCode(); // still throw for the caller
+            try
+            {
+                response.EnsureSuccessStatusCode(); // still throw for the caller
+            }
+            catch (HttpRequestException failure)
+            {
+                // The code only, never the message: DataverseWebApiClient.ErrorCodeOf reads it.
+                if (errorCode is not null)
+                    failure.Data[DataverseWebApiClient.ErrorCodeDataKey] = errorCode;
+                throw;
+            }
         }
 
         _logger.LogDebug("Existing record updated: {Entity}({Id})", entityLogicalName, recordId);

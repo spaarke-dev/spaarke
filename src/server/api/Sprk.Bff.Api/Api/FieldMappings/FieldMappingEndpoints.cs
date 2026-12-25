@@ -770,7 +770,8 @@ public static class FieldMappingEndpoints
                 sourceFields,
                 sourceAttributeRows,
                 callerSystemUserId.Value,
-                ct);
+                ct,
+                withFieldSecurity: IpFamilyValues.Tracks(request.TargetEntity));
             var sourceValues = callerRead.Values;
 
             if (sourceValues is null)
@@ -792,6 +793,15 @@ public static class FieldMappingEndpoints
             // read did not return and the app-only read did (C7 logs them, after the write).
             var callerValues = new Dictionary<string, object?>(sourceValues, sourceValues.Comparer);
             var liftedFields = new HashSet<string>(StringComparer.Ordinal);
+
+            // DEF-31: into an IP right, the source fields whose rules are always asked about: the caller's own read returned nothing for them and the
+            // column is field-secured, or its metadata does not say that it is not. Decided on the caller's read alone, before the one below.
+            var hiddenFields = IpFamilyValues.Tracks(request.TargetEntity)
+                ? callerValues
+                    .Where(v => v.Value is null && !callerRead.NotSecured.Contains(v.Key) && !AccessModelSourceColumns.Contains(v.Key))
+                    .Select(v => v.Key)
+                    .ToHashSet(StringComparer.Ordinal)
+                : null;
             if (filedUnderTheSource)
             {
                 var accessModelTargets = AccessModelSourceColumns.TargetsOfRulesReadingOne(selection.Rules);
@@ -811,7 +821,12 @@ public static class FieldMappingEndpoints
                 foreach (var (field, value) in lifted)
                 {
                     if (value is not null && sourceValues.GetValueOrDefault(field) is null)
+                    {
+                        // A column that is not secured was empty when the caller read it: a value since then waits for the next push.
+                        if (hiddenFields?.Contains(field) == false)
+                            continue;
                         liftedFields.Add(field);
+                    }
 
                     sourceValues[field] = value;
                 }
@@ -902,8 +917,11 @@ public static class FieldMappingEndpoints
             {
                 var preview = await FieldMappingPushFamily.PreviewAsync(
                     new FieldMappingPushFamily.PreviewInput(
-                        request.TargetEntity, familyChildren, familyTruncated, rules, callerValues, lookupBinds,
-                        skippedRuleCount, isAssignedToColumn, sourceGate, refusedChildIds),
+                        request.TargetEntity, familyChildren, familyTruncated, rules,
+                        // DEF-31: into an IP right what the caller can't see is a Confirm item with a fixed text, as in the apply.
+                        IpFamilyValues.Tracks(request.TargetEntity) ? sourceValues : callerValues, lookupBinds,
+                        skippedRuleCount, isAssignedToColumn, sourceGate, refusedChildIds,
+                        HiddenSourceFields: hiddenFields),
                     TokenHelper.ExtractBearerTokenOrNull(httpContext),
                     callerSystemUserId.Value,
                     probe,
@@ -943,9 +961,10 @@ public static class FieldMappingEndpoints
             }
 
             // Step 4: For each child, apply mapping rules and update
-            var writtenTargets = new HashSet<string>(StringComparer.Ordinal);
+            var writtenRules = new HashSet<Guid>();
             var emailDocumentSkips = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
             var confirmList = new List<PushConfirmItem>();
+            var confirmedUnseen = new HashSet<Guid>();
             // DI-045 (#2098): a push writes one child at a time and must answer before the host's request limit, so it stops
             // starting children once the budget is spent and returns the ones it never started (the client sends them again).
             var childWriteBudget = ResolveChildWriteBudget(configuration, logger);
@@ -969,14 +988,16 @@ public static class FieldMappingEndpoints
                 impersonatedQuery,
                 // #2799: a locked invoice-family column is checked as the caller (this probe, naming them) and written as the app.
                 lockedWriteProbe: probe,
-                writtenTargets: writtenTargets,
+                writtenRules: writtenRules,
                 emailDocumentSkippedColumns: emailDocumentSkips,
+                confirmedUnseen: confirmedUnseen,
                 // Task 080 (UAC-r2 condition 1): the email-document markers are read only for children the caller may write.
                 writableAmong: (ids, token) => CallerWritableAmongAsync(
                     probe, TokenHelper.ExtractBearerTokenOrNull(httpContext), entityService, request.TargetEntity, ids, token),
-                // Task 035: the local fields the person confirmed, and where the ones kept are reported.
+                // Task 035: the overwrites the person confirmed, and where the fields kept are reported.
                 confirmedOverwrites: request.ConfirmedOverwrites,
                 confirmItems: confirmList,
+                hiddenSourceFields: hiddenFields,
                 budget: budget,
                 renewals: httpContext.RequestServices?.GetService<Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>>());
 
@@ -990,10 +1011,14 @@ public static class FieldMappingEndpoints
             // Task 080: each column a rule did not write on at least one email-document child is named once (the column only).
             sourceRuleWarnings = [.. sourceRuleWarnings, .. emailDocumentSkips.Select(EmailDocumentMappingTargets.SkipWarning)];
 
+            // DEF-31: said once whenever a field was confirmed whose new value the person can't see, whatever became of it.
+            if (confirmedUnseen.Count > 0)
+                sourceRuleWarnings = [.. sourceRuleWarnings, FieldMappingPushFamilyValues.UnseenWarning];
+
             // Task 067 (C7): one Information line per rule that wrote, into at least one child, a value of the filing parent the
             // caller's own read did not return: the rule id and the source and target column names, never the value. Only after
             // the writes, so a refused, previewed or unwritten push logs nothing.
-            foreach (var rule in rules.Where(r => liftedFields.Contains(r.SourceField) && writtenTargets.Contains(r.TargetField)))
+            foreach (var rule in rules.Where(r => liftedFields.Contains(r.SourceField) && writtenRules.Contains(r.Id)))
             {
                 logger.LogInformation(
                     "[FIELD-MAPPING-SOURCE] push: rule {RuleId} copied {SourceTable}.{SourceColumn} into {TargetColumn} from " +
@@ -1023,7 +1048,7 @@ public static class FieldMappingEndpoints
                 Warnings = sourceRuleWarnings,
                 SkippedRuleCount = skippedRuleCount,
                 OneTimeRuleColumns = [.. selection.OneTimeRuleColumns],
-                ConfirmItems = IpFieldOwnership.TracksLocalFields(request.TargetEntity) ? [.. confirmList] : null,
+                ConfirmItems = IpFamilyValues.Tracks(request.TargetEntity) ? [.. confirmList] : null,
                 NotAttemptedChildIds = notAttemptedChildIds.Count > 0 ? [.. notAttemptedChildIds] : null,
             });
         }
@@ -1209,6 +1234,8 @@ public static class FieldMappingEndpoints
     /// made Dataverse reject the whole read (400 0x80060888) and every push of the profile 500ed. Only when a selected
     /// field is a lookup are the source's relationships read, to learn which table each single-table lookup
     /// references.</para>
+    /// <para><paramref name="withFieldSecurity"/>: the catalog is read with each column's <c>IsSecured</c>, for
+    /// <see cref="SourceRecordRead.NotSecured"/>.</para>
     /// </remarks>
     private static async Task<SourceRecordRead> RetrieveSourceRecordValuesAsCallerAsync(
         IImpersonatedCommunicationQuery impersonatedQuery,
@@ -1218,15 +1245,18 @@ public static class FieldMappingEndpoints
         string[] fields,
         IReadOnlyList<Dictionary<string, System.Text.Json.JsonElement>>? sourceAttributeRows,
         Guid callerSystemUserId,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool withFieldSecurity)
     {
         // DI-051: when step 2a read the catalog as the caller (with IsSecured) to split the rules, it is not read twice. A push
         // that lifts the field-secured-source rule (task 065) skips step 2a, so the catalog is read here, as the caller.
-        var attributes = FieldMappingPushLookups.ReadableAttributes(sourceAttributeRows ?? await impersonatedQuery.QueryAsync(
+        sourceAttributeRows ??= await impersonatedQuery.QueryAsync(
             FieldMappingPushLookups.AttributeMetadataPath(sourceEntity),
-            FieldMappingPushLookups.AttributeMetadataQuery,
+            withFieldSecurity ? FieldMappingPushLookups.SourceAttributeMetadataQuery : FieldMappingPushLookups.AttributeMetadataQuery,
             callerSystemUserId,
-            ct));
+            ct);
+        var attributes = FieldMappingPushLookups.ReadableAttributes(sourceAttributeRows);
+        var notSecured = FieldMappingPushLookups.ColumnsNotSecured(sourceAttributeRows);
 
         var selectsALookup = fields.Any(f => attributes.TryGetValue(f, out var type) && FieldMappingPushLookups.IsLookupType(type));
         var referents = selectsALookup
@@ -1243,11 +1273,11 @@ public static class FieldMappingEndpoints
 
         if (rows.Count == 0)
         {
-            return new SourceRecordRead(null, entitySet, attributes, referents);
+            return new SourceRecordRead(null, entitySet, attributes, referents, notSecured);
         }
 
         return new SourceRecordRead(
-            FieldMappingPushLookups.MapSourceRow(rows[0], fields, attributes, referents, ToClrValue), entitySet, attributes, referents);
+            FieldMappingPushLookups.MapSourceRow(rows[0], fields, attributes, referents, ToClrValue), entitySet, attributes, referents, notSecured);
     }
 
     /// <summary>
@@ -1255,12 +1285,14 @@ public static class FieldMappingEndpoints
     /// <see langword="null"/> when no row came back; and what the read was built from (the entity set, the source's readable
     /// attributes and its single-table lookup referents, all read as the caller), so a Filing-edge push's app-only read of the
     /// same row (<see cref="RetrieveFilingParentValuesAppOnlyAsync"/>) selects and converts the same way.
+    /// <paramref name="NotSecured"/> are the columns the catalog says are not field-secured; empty when it was read without that.
     /// </summary>
     private sealed record SourceRecordRead(
         Dictionary<string, object?>? Values,
         string EntitySet,
         IReadOnlyDictionary<string, string> Attributes,
-        IReadOnlyDictionary<string, string> Referents);
+        IReadOnlyDictionary<string, string> Referents,
+        IReadOnlySet<string> NotSecured);
 
     /// <summary>
     /// Task 067 (owner 2026-11-27; UAC-r2 C1, C3, C4): a Filing-edge push's app-only read of the ONE source row it already read as
@@ -1332,7 +1364,7 @@ public static class FieldMappingEndpoints
     /// own token — the one identity path that cannot be fooled). The try covers the decision only.
     /// <para>Task 043 (owner 2026-11-04): the entity set is the mapping-source one
     /// (<see cref="MappingSourceReadProbe.TryResolveSourceEntitySet"/>: that map, then <c>sprk_document</c> on the Document
-    /// access path's set). A document source is also put to THE external document narrowing
+    /// access path's set, and an IP family, which only an internal user pushes from). A document source is also put to THE external document narrowing
     /// (<see cref="InternalPlaneDocumentNarrowing.ForCallerAsync"/>) after the caller's Read allowed it: a caller who is not an
     /// internal systemuser pushes from it only when the narrowing shows it, and a narrowing fault shows none (the same 404).</para>
     /// </remarks>
@@ -1356,8 +1388,8 @@ public static class FieldMappingEndpoints
             if (read.Decision == CallerReadDecision.EntityTypeNotAuthorizable)
             {
                 logger.LogWarning(
-                    "[FIELD-MAPPING-PUSH] Denied: source entity '{SourceEntity}' is not in EntityAccessFilter's map, so the "
-                    + "caller's rights on it cannot be evaluated. Answered 404.", request.SourceEntity);
+                    "[FIELD-MAPPING-PUSH] Denied: source entity '{SourceEntity}' is not a table a push is authorized from. "
+                    + "Answered 404.", request.SourceEntity);
                 return null;
             }
 
@@ -1389,6 +1421,17 @@ public static class FieldMappingEndpoints
                         + "caller. Answered 404 — nothing read or written.");
                     return null;
                 }
+            }
+
+            // spaarke-ip-module-r1: an IP family is pushed from by internal users only. Any other caller, and one who cannot be told
+            // to be internal, gets the answer of a caller without Read, before the family is read.
+            if (MappingSourceReadProbe.IsIpFamilySource(request.SourceEntity)
+                && !await MappingSourceReadProbe.IsInternalCallerAsync(httpContext, logger, ct))
+            {
+                logger.LogWarning(
+                    "[FIELD-MAPPING-PUSH] Denied: a push from an IP family is for internal users only. Answered 404 — nothing "
+                    + "read or written.");
+                return null;
             }
 
             var callerSystemUserId = await probe.GetCallerSystemUserIdAsync(token, ct);
@@ -1622,11 +1665,13 @@ public static class FieldMappingEndpoints
     /// column (InternalsVisibleTo).
     /// <para>Task 022 fix round 4: <paramref name="sourceGate"/> is the mapping-source rule for the push's source. It is a
     /// required, non-nullable parameter, so the compiler holds every caller to pass one.</para>
-    /// <para>Task 067 (C7): when <paramref name="writtenTargets"/> is given, the target column of each rule that a WRITTEN child's
+    /// <para>Task 067 (C7): when <paramref name="writtenRules"/> is given, the id of each rule that a WRITTEN child's
     /// write carried is added to it (a rule mapped on a child that was refused, or whose key was dropped, is not).</para>
     /// <para>DI-045 (#2098): when <paramref name="budget"/> says it is spent before a child other than the first, no child from that
     /// one on is started; their ids are added to <see cref="PushChildBudget.NotAttempted"/> and are in none of the counts. With no
-    /// <paramref name="budget"/> every child is attempted, as before.</para></remarks>
+    /// <paramref name="budget"/> every child is attempted, as before.</para>
+    /// <para>DEF-31: <paramref name="hiddenSourceFields"/> are the source fields the caller can't see; they count on a right only. When
+    /// <paramref name="confirmedUnseen"/> is given, each right whose confirmation of such a field counted is added to it.</para></remarks>
     internal static async Task<(int Updated, int Failed, int Skipped, PushFieldMappingsError[] Errors, FieldMappingResultDto[] FieldResults)> ApplyMappingsToChildRecordsAsync(
         FieldMappingPushSourceGate sourceGate,
         IFieldMappingDataverseService dataverseService,
@@ -1644,11 +1689,13 @@ public static class FieldMappingEndpoints
         IGenericEntityService? appOnlyEntities = null,
         IImpersonatedCommunicationQuery? callerQuery = null,
         CallerRecordAccessProbe? lockedWriteProbe = null,
-        ISet<string>? writtenTargets = null,
+        ISet<Guid>? writtenRules = null,
         ISet<string>? emailDocumentSkippedColumns = null,
+        ISet<Guid>? confirmedUnseen = null,
         Func<IReadOnlyList<Guid>, CancellationToken, Task<IReadOnlyCollection<Guid>>>? writableAmong = null,
         IReadOnlyCollection<PushConfirmedOverwrite>? confirmedOverwrites = null,
         IList<PushConfirmItem>? confirmItems = null,
+        IReadOnlySet<string>? hiddenSourceFields = null,
         PushChildBudget? budget = null,
         Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>? renewals = null)
     {
@@ -1683,14 +1730,68 @@ public static class FieldMappingEndpoints
             ct,
             notWritable: notWritable);
 
-        for (var childIndex = 0; childIndex < childRecordIds.Length; childIndex++)
+        static PushFieldMappingsError SourceRefused(Guid id, string code) =>
+            new() { RecordId = id, Error = FieldMappingPushSourceGate.MessageFor(code), ReasonCode = code };
+
+        // DEF-31: which rights the person may write, asked as the person before the application writes anything to one: once for all of them,
+        // when it is first needed. An answer that cannot be had is a no, and the next right asks again.
+        IReadOnlyCollection<Guid>? writableRights = null;
+        async Task<bool> MayWriteAsync(Guid id, CancellationToken token)
+        {
+            try
+            {
+                writableRights ??= await (writableAmong ?? NoChildWritable)(childRecordIds, token);
+                return writableRights.Contains(id);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !token.IsCancellationRequested)
+            {
+                logger.LogWarning(
+                    "Field-mapping push: the caller's rights on {Table} {RecordId} could not be asked: {Fault}", targetEntity, id, ex.GetType().Name);
+                return false;
+            }
+        }
+
+        // DEF-31: the target's columns that are not field-secured, read as the person once, when a right is first decided on.
+        IReadOnlySet<string>? notSecured = null;
+        async Task<IReadOnlySet<string>> NotSecuredAsync(CancellationToken token) =>
+            notSecured ??= FieldMappingPushLookups.ColumnsNotSecured(await callerQuery!.QueryAsync(
+                FieldMappingPushLookups.AttributeMetadataPath(targetEntity), FieldMappingPushLookups.SourceAttributeMetadataQuery, callerSystemUserId, token));
+
+        // DEF-31: the right that is being written with a field the person confirmed without seeing its new value; null for every other child.
+        FieldMappingPushFamilyValues.UnseenWrite? unseen = null;
+
+        // The child after this one. A right that could not be written with such a field in it comes once more, without it and on the same
+        // decision; what the first try counted and reported is taken back. There is no third.
+        int NextChild(int index)
+        {
+            if (unseen is not { IsSecondTry: false, IsFinal: false } first || failed == first.Failed)
+            {
+                unseen = null;
+                return index + 1;
+            }
+
+            logger.LogWarning(
+                "Field-mapping push: {Table} {RecordId} could not be written with {Columns} (rules {RuleIds}): {Fault}; it is done once more without",
+                targetEntity, childRecordIds[index], string.Join(',', first.Columns), string.Join(',', first.RuleIds), first.Fault);
+            (updated, failed) = (first.Updated, first.Failed);
+            errors.RemoveRange(first.Errors, errors.Count - first.Errors);
+            first.IsSecondTry = true;
+            return index;
+        }
+
+        // DEF-31: a right that changed between its decision and its mark is started again from its first step; how often this one was.
+        var (startedChild, starts) = (-1, 0);
+        var confirmItemsBefore = 0;
+        for (var childIndex = 0; childIndex < childRecordIds.Length; childIndex = NextChild(childIndex))
         {
             ct.ThrowIfCancellationRequested();
+            if (unseen is null)
+                (startedChild, starts) = (childIndex, childIndex == startedChild ? starts + 1 : 1);
 
             // DI-045 (#2098): checked between children, never inside one, so a child that starts always finishes its follow-up steps
             // (re-file owner step, core-ancestor restamp). The first child is always attempted, so every request makes progress. The
             // children left are reported, not failed: none of them was written, and sending them again continues the push.
-            if (childIndex > 0 && budget?.IsSpent() == true)
+            if (childIndex > 0 && unseen is null && budget?.IsSpent() == true)
             {
                 budget.NotAttempted.AddRange(childRecordIds[childIndex..]);
                 break;
@@ -1715,11 +1816,13 @@ public static class FieldMappingEndpoints
 
             try
             {
-                var updatePayload = new Dictionary<string, object?>();
-                var recordFieldResults = new List<FieldMappingResultDto>();
-                var mappedRules = new List<FieldMappingRuleDto>();
+                // DEF-31: a second try (NextChild) has its payload and its decision already.
+                var updatePayload = unseen?.Payload ?? [];
+                var recordFieldResults = unseen?.Results ?? [];
+                var mappedRules = unseen?.Rules ?? [];
+                var hiddenKeys = new HashSet<string>(StringComparer.Ordinal);
 
-                foreach (var rule in rules.OrderBy(r => r.Priority))
+                foreach (var rule in unseen is null ? rules.OrderBy(r => r.Priority) : Enumerable.Empty<FieldMappingRuleDto>())
                 {
                     // Task 022c (unified-access-control-r2, 2026-11-12): an access column is never a mapping target, on any table
                     // and from any source (RecordCreationService.AccessColumnsNeverMapped, the list Repair uses). A stored rule
@@ -1820,9 +1923,23 @@ public static class FieldMappingEndpoints
                         continue;
                     }
 
-                    var fieldResult = ApplyMappingRule(rule, sourceValues, updatePayload, lookupBinds, logger);
+                    FieldMappingResultDto fieldResult;
+                    var gaveNothing = false;
+                    if (IpFamilyValues.Tracks(targetEntity))
+                    {
+                        (fieldResult, var key, var wire, var hidden) =
+                            FieldMappingPushFamilyValues.ApplyRule(rule, sourceValues, hiddenSourceFields, lookupBinds, logger);
+                        if (key is not null)
+                            FieldMappingPushFamilyValues.Put(updatePayload, hiddenKeys, key, wire, hidden);
+                        gaveNothing = FieldMappingPushFamilyValues.IsNothing(wire);
+                    }
+                    else
+                    {
+                        fieldResult = ApplyMappingRule(rule, sourceValues, updatePayload, lookupBinds, logger);
+                    }
+
                     recordFieldResults.Add(fieldResult);
-                    if (fieldResult.Status == FieldMappingStatus.Mapped)
+                    if (fieldResult.Status == FieldMappingStatus.Mapped && !gaveNothing)
                         mappedRules.Add(rule);
                 }
 
@@ -1846,25 +1963,58 @@ public static class FieldMappingEndpoints
                     updatePayload.Remove(key);
                 }
 
-                // Task 035 (FR-13, FR-20): on a table that tracks local fields (a right) a field edited on the record itself is NOT
-                // overwritten: it stays, and the push returns a Confirm item with the old and new value. A field the person confirmed is
-                // written in this same write and becomes inherited (the list is rewritten with it). Every other table: untouched.
-                if (updatePayload.Count > 0 && IpFieldOwnership.TracksLocalFields(targetEntity))
+                // Task 035, DEF-31 (FR-13, FR-20): on a right, a field that holds something else than the family gave last is NOT
+                // overwritten: it stays, and the push returns a Confirm item with the old and new value. A field that holds the family's
+                // value already is not written either. Every other table: untouched.
+                var familyValues = unseen?.Gate;
+                var alreadyTheSame = unseen?.AlreadyTheSame ?? [];
+                if (unseen is null)
+                    confirmItemsBefore = confirmItems?.Count ?? 0;
+                if (unseen is null && updatePayload.Count > 0 && IpFamilyValues.Tracks(targetEntity))
                 {
-                    var localGate = await FieldMappingPushLocalFields.GateAsync(
+                    // The source rule comes first, as in the preview: a right the source's values may not be copied to is only refused, never
+                    // asked about. It is asked again below on what is left to write.
+                    if (await sourceGate.RefusalForChildAsync(
+                            targetEntity, childRecordId, FieldMappingPushFamilyValues.ForTheSourceRule(updatePayload, hiddenKeys), ct) is { } notCopied)
+                    {
+                        failed++;
+                        errors.Add(SourceRefused(childRecordId, notCopied));
+                        continue;
+                    }
+
+                    familyValues = await FieldMappingPushFamilyValues.GateAsync(
                         callerQuery, appOnlyEntities, targetEntity, childRecordId, updatePayload, confirmedOverwrites,
-                        callerSystemUserId, ct, logger);
-                    if (localGate.Failure is { } unreadable)
+                        callerSystemUserId, hiddenKeys, NotSecuredAsync, sourceGate.SourceRecord, ct, logger);
+                    if (familyValues.Failure is { } unreadable)
                     {
                         failed++;
                         errors.Add(new PushFieldMappingsError { RecordId = childRecordId, Error = unreadable });
                         continue;
                     }
 
-                    foreach (var kept in localGate.DroppedKeys)
+                    // The application marks a right before the person's write (Write, below), so their Write on it is asked first. No Write, or
+                    // no answer: neither writes it, and nothing about it is reported but the refusal. It is asked for a confirmed field whose new
+                    // value the person can't see too, from any source: no write of theirs may follow to answer it.
+                    if (updatePayload.Count > familyValues.SameKeys.Count + familyValues.KeptKeys.Count
+                        && (sourceGate.IsFrom(IpFamilyInvariant.FamilyTable)
+                            || updatePayload.Keys.Any(k => hiddenKeys.Contains(k) && !familyValues.KeptKeys.Contains(k)))
+                        && !await MayWriteAsync(childRecordId, ct))
+                    {
+                        failed++;
+                        errors.Add(new PushFieldMappingsError { RecordId = childRecordId, Error = ChildNotWritableMessage, ReasonCode = ChildNotWritableCode });
+                        continue;
+                    }
+
+                    foreach (var key in familyValues.SameKeys)
+                    {
+                        if (updatePayload.Remove(key, out var value))
+                            alreadyTheSame[key] = value;
+                    }
+
+                    foreach (var kept in familyValues.KeptKeys)
                     {
                         updatePayload.Remove(kept);
-                        var keptColumn = FieldMappingPushLocalFields.ColumnOfKey(kept);
+                        var keptColumn = FieldMappingPushFamilyValues.ColumnOfKey(kept);
                         for (var i = 0; i < recordFieldResults.Count; i++)
                         {
                             if (string.Equals(recordFieldResults[i].TargetField, keptColumn, StringComparison.OrdinalIgnoreCase)
@@ -1873,17 +2023,23 @@ public static class FieldMappingEndpoints
                                 recordFieldResults[i] = recordFieldResults[i] with
                                 {
                                     Status = FieldMappingStatus.Skipped,
-                                    ErrorMessage = FieldMappingPushLocalFields.KeptLocalMessage,
+                                    ErrorMessage = FieldMappingPushFamilyValues.KeptMessage,
                                     RecordId = childRecordId,
                                 };
                             }
                         }
                     }
 
-                    if (updatePayload.Count > 0 && localGate.ListChanged)
-                        updatePayload[IpFieldOwnership.LocalFieldsColumn] = localGate.NewList;
-                    foreach (var item in localGate.Confirm)
+                    foreach (var item in familyValues.Confirm)
                         confirmItems?.Add(item);
+
+                    var unseenKeys = updatePayload.Keys.Where(hiddenKeys.Contains).ToHashSet(StringComparer.Ordinal);
+                    FieldMappingPushFamilyValues.RemoveNothing(updatePayload);
+                    if (unseenKeys.Count > 0)
+                    {
+                        unseen = new FieldMappingPushFamilyValues.UnseenWrite(
+                            unseenKeys, updatePayload, familyValues, alreadyTheSame, recordFieldResults, mappedRules, updated, failed, errors.Count);
+                    }
                 }
 
                 if (updatePayload.Count > 0)
@@ -1895,14 +2051,13 @@ public static class FieldMappingEndpoints
                     if (await sourceGate.RefusalForChildAsync(targetEntity, childRecordId, updatePayload, ct) is { } sourceRefusal)
                     {
                         failed++;
-                        errors.Add(new PushFieldMappingsError
-                        {
-                            RecordId = childRecordId,
-                            Error = FieldMappingPushSourceGate.MessageFor(sourceRefusal),
-                            ReasonCode = sourceRefusal,
-                        });
+                        errors.Add(SourceRefused(childRecordId, sourceRefusal));
+                        unseen?.Fault = sourceRefusal;
                         continue;
                     }
+
+                    if (unseen is not null)
+                        confirmedUnseen?.Add(childRecordId);
 
                     // ebilling-r1 DEF-022 (#2056): an invoice or invoice line names exactly one core record, a line regards its
                     // invoice's, and an invoice re-file keeps its lines (D-96) — decided before the write on the stored lookups
@@ -2088,6 +2243,14 @@ public static class FieldMappingEndpoints
                     var recordNotFound = false;
                     async Task Write(CancellationToken token)
                     {
+                        // DEF-31: after the last refusal and in front of every way a right is written, the application marks the columns this
+                        // write holds. Not marked: not written. The mark of a first try stands for its second one.
+                        if (familyValues is not null && unseen?.IsMarked != true)
+                        {
+                            await FieldMappingPushFamilyValues.MarkAsync(appOnlyEntities, sourceGate, childRecordId, familyValues, updatePayload.Keys, token);
+                            unseen?.IsMarked = true;
+                        }
+
                         if (Sprk.Bff.Api.Services.Dataverse.InvoiceFamilyCoreRecordGuard.IsUpdateOnlyTarget(targetEntity))
                         {
                             goneCode = await Sprk.Bff.Api.Services.Dataverse.InvoiceFamilyLockedWrite.UpdateExistingSplitAsync(
@@ -2256,10 +2419,48 @@ public static class FieldMappingEndpoints
                             refiledBy = reparent;
                         }
                     }
+                    catch (FieldMappingPushFamilyValues.NotMarkedException notMarked)
+                    {
+                        // Nothing was written as the person. A right that changed since it was decided on is read and decided again, whole. Not
+                        // one that has nothing to write but fields the person confirmed unseen: it is done, as when the family holds nothing.
+                        if (unseen is not { OnlyUnseen: true })
+                        {
+                            while (confirmItems?.Count > confirmItemsBefore)
+                                confirmItems.RemoveAt(confirmItems.Count - 1);
+                            if (notMarked.RowChanged && starts < IpFamilyValueWriter.MaxTries)
+                            {
+                                confirmedUnseen?.Remove(childRecordId);
+                                unseen = null;
+                                childIndex--;
+                                continue;
+                            }
+
+                            unseen?.IsFinal = true;
+                        }
+
+                        unseen?.Fault = FieldMappingPushFamilyValues.FaultOf(notMarked.InnerException!);
+
+                        logger.LogWarning(
+                            "Field-mapping push: {Table} {RecordId} was not written, because its record of the family's values could not be marked: {Fault}",
+                            targetEntity, childRecordId, notMarked.InnerException!.GetType().Name);
+                        failed++;
+                        errors.Add(new PushFieldMappingsError
+                        {
+                            RecordId = childRecordId,
+                            Error = notMarked.RowChanged
+                                ? FieldMappingPushFamilyValues.ChangedMeanwhileMessage
+                                : FieldMappingPushFamilyValues.UnreadableMessage,
+                        });
+                        continue;
+                    }
                     catch (KeyNotFoundException) when (recordNotFound)
                     {
                         // The record is gone (or never existed), or a row a lookup in this write names does not exist (both answer
                         // 404); nothing was written or re-owned.
+                        // DEF-31: a record a field confirmed unseen names may be the one that is not there; without such a field it is the
+                        // right, or a record the other fields name, and it stays so.
+                        unseen?.IsFinal = !unseen.OnlyUnseen && !unseen.NamesARecord;
+                        unseen?.Fault = nameof(KeyNotFoundException);
                         failed++;
                         var notFound = Sprk.Bff.Api.Services.Dataverse.DataverseUpdateHandler.RecordNotFoundPhrase(
                             personWording: false,
@@ -2287,13 +2488,19 @@ public static class FieldMappingEndpoints
                     }
 
                     updated++;
-                    if (writtenTargets is not null)
+
+                    // DEF-31: the values are written, so what the family gave is recorded over the marks, by the application. Never cancelled
+                    // with the request, never fails the child.
+                    if (familyValues is not null)
+                        await FieldMappingPushFamilyValues.RecordAsync(appOnlyEntities, sourceGate, childRecordId, familyValues, logger);
+
+                    if (writtenRules is not null)
                     {
-                        foreach (var mapped in mappedRules)
+                        foreach (var mapped in mappedRules.GroupBy(m => m.TargetField, StringComparer.Ordinal).Select(g => g.Last())) // the last rule on a column is the one that wrote it
                         {
                             var bindKey = lookupBinds is not null && lookupBinds.TryGetValue(mapped, out var plan) ? plan.BindKey : null;
                             if (updatePayload.ContainsKey(mapped.TargetField) || (bindKey is not null && updatePayload.ContainsKey(bindKey)))
-                                writtenTargets.Add(mapped.TargetField);
+                                writtenRules.Add(mapped.Id);
                         }
                     }
 
@@ -2339,15 +2546,34 @@ public static class FieldMappingEndpoints
                 }
                 else
                 {
-                    skipped++;
+                    // DEF-31: a confirmed field the source has nothing for counts as one that was written, and so does one that could not be.
+                    if (unseen is not null)
+                    {
+                        updated++;
+                        confirmedUnseen?.Add(childRecordId);
+                    }
+                    else
+                    {
+                        skipped++;
+                    }
+
+                    // DEF-31: nothing to write, but the record of what the family gave may be missing.
+                    if (familyValues?.Give.Count > 0)
+                    {
+                        await FieldMappingPushFamilyValues.RecordUnwrittenAsync(
+                            appOnlyEntities, sourceGate, MayWriteAsync, targetEntity, childRecordId, familyValues, alreadyTheSame,
+                            logger, ct);
+                    }
                 }
 
                 fieldResults.AddRange(recordFieldResults);
 
                 // Task 080: a column is named only from a child whose results are reported (a child refused whole is not).
+                // Only for that reason: a field that is kept on an IP right is a skip of its own.
                 if (emailDocumentSkippedColumns is not null)
                 {
-                    foreach (var skip in recordFieldResults.Where(r => r.RecordId is not null && r.Status == FieldMappingStatus.Skipped))
+                    foreach (var skip in recordFieldResults.Where(r => r.RecordId is not null && r.Status == FieldMappingStatus.Skipped
+                                 && EmailDocumentMappingTargets.Refuses(targetEntity, r.TargetField, emailDocuments.Contains(childRecordId))))
                         emailDocumentSkippedColumns.Add(skip.TargetField);
                 }
             }
@@ -2395,9 +2621,20 @@ public static class FieldMappingEndpoints
                 // carry a table, an id, a column or a Dataverse fault body, so it goes to the log only, with the correlation id
                 // that lets support find the entry.
                 var correlationId = System.Diagnostics.Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("N");
-                logger.LogWarning(ex,
-                    "Failed to update child record. TargetEntity={TargetEntity}, RecordId={RecordId}, CorrelationId={CorrelationId}",
-                    targetEntity, childRecordId, correlationId);
+                if (unseen is null)
+                {
+                    logger.LogWarning(ex,
+                        "Failed to update child record. TargetEntity={TargetEntity}, RecordId={RecordId}, CorrelationId={CorrelationId}",
+                        targetEntity, childRecordId, correlationId);
+                }
+                else
+                {
+                    // DEF-31: a write with a field the person confirmed unseen is logged with the failure's code only.
+                    unseen.Fault = FieldMappingPushFamilyValues.FaultOf(ex);
+                    logger.LogWarning(
+                        "Failed to update child record. TargetEntity={TargetEntity}, RecordId={RecordId}, Fault={Fault}, CorrelationId={CorrelationId}",
+                        targetEntity, childRecordId, unseen.Fault, correlationId);
+                }
 
                 failed++;
                 errors.Add(new PushFieldMappingsError
@@ -2615,7 +2852,8 @@ public static class FieldMappingEndpoints
         Task.FromResult<IReadOnlyCollection<Guid>>([]);
 
     /// <summary>Task 080: the children among <paramref name="ids"/> the CALLER may write, asked as the caller in one batch (the
-    /// preview's question). An answer that cannot be had reads as no Write.</summary>
+    /// preview's question). An answer that cannot be had reads as no Write, and so does every one when their number is not that of the
+    /// ids: which answer is whose is not known then.</summary>
     private static async Task<IReadOnlyCollection<Guid>> CallerWritableAmongAsync(
         CallerRecordAccessProbe probe, string? callerToken, IGenericEntityService entityService, string targetEntity,
         IReadOnlyList<Guid> ids, CancellationToken ct)
@@ -2624,7 +2862,9 @@ public static class FieldMappingEndpoints
             return [];
         var set = await entityService.GetEntitySetNameAsync(targetEntity, ct);
         var rights = await probe.GetCallerRightsForRecordsAsync(callerToken, ids.Select(id => (set, id)).ToList(), ct);
-        return ids.Where((_, i) => i < rights.Count && OperationAccessPolicy.HasRequiredRights(rights[i], WriteOperation)).ToList();
+        return rights.Count != ids.Count
+            ? []
+            : ids.Where((_, i) => OperationAccessPolicy.HasRequiredRights(rights[i], WriteOperation)).ToList();
     }
 
     /// <summary>

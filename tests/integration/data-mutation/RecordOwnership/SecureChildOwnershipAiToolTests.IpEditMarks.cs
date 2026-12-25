@@ -2,18 +2,19 @@ using System.Text.Json;
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
 using Sprk.Bff.Api.Api;
 using Xunit;
+using Directory = Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership;
 
 /// <summary>
 /// spaarke-ip-module-r1 task 035, uac-r2 review F1 and F3: an ordinary edit of a right, an inventor link or an ownership row goes
 /// through the REAL child-records update (<see cref="ChildRecordEndpoints.UpdateAsync"/>: the route's checks, the mapper, the edit
-/// hook, the re-file core and the caller's own PATCH over the scripted Dataverse) and is answered 204 with the server's marks in
-/// the SAME PATCH (the list of local fields on a right; the inherited flag cleared on a party row). The marks are columns the
-/// server owns (writer-only, fixed after create), so the re-file core must not run its column refusals on them: it did, and every
-/// ordinary edit of these three tables was answered 400. The caller's own values for those columns are still refused.
+/// hook, the re-file core and the caller's own PATCH over the scripted Dataverse) and is answered 204. On a right the caller's PATCH is the
+/// only write: nothing marks an edit (DEF-31); on a party row the inherited flag is cleared in the caller's PATCH. The marks are columns the server owns (writer-only, fixed after create), so the re-file core does not run its column refusals on
+/// them; the caller's own values for those columns are refused.
 /// </summary>
 public sealed partial class SecureChildOwnershipAiToolTests
 {
@@ -26,10 +27,12 @@ public sealed partial class SecureChildOwnershipAiToolTests
             table, id, Payload(body), _user, _world.Resolver(), Restamper(), Children(), HttpContextOfCaller(),
             NullLogger<Program>.Instance, CancellationToken.None);
 
-    /// <summary>The body of the one PATCH the caller's client received.</summary>
+    /// <summary>
+    /// The body of the one PATCH the caller's client received. A party row's inherited flag travels in it.
+    /// </summary>
     private JsonElement TheOnePatch()
     {
-        var (_, body) = _user.Patches.Should().ContainSingle("the edit and its marks are ONE write").Subject;
+        var (_, body) = _user.Patches.Should().ContainSingle("the caller is sent one PATCH for the edit").Subject;
         return JsonDocument.Parse(body).RootElement.Clone();
     }
 
@@ -37,38 +40,35 @@ public sealed partial class SecureChildOwnershipAiToolTests
 
     // ── A right ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-    [Fact(DisplayName = "035 F3: an ordinary edit of a right is 204, and the list of local fields is written in the same PATCH")]
-    public async Task IpRightEdit_AnOrdinaryField_Is204_AndTheListRidesTheSamePatch()
+    [Fact(DisplayName = "035 F3, DEF-31: an ordinary edit of a right is 204; the caller's PATCH is the only write, and holds what they sent")]
+    public async Task IpRightEdit_AnOrdinaryField_Is204_AndTheCallersPatchIsTheOnlyWrite()
     {
         var result = await IpEdit("sprk_ipright", IpEditRight, new() { ["sprk_name"] = "Renamed" });
 
         Status(result).Should().Be(StatusCodes.Status204NoContent, Detail(result));
-        var patch = TheOnePatch();
-        patch.GetProperty("sprk_name").GetString().Should().Be("Renamed", "the caller's edit is written as sent");
-        patch.GetProperty("sprk_localfields").GetString().Should().Be("sprk_name", "the edited field is now local");
-        _user.Posts.Should().BeEmpty();
-    }
-
-    [Fact(DisplayName = "035 F3: an edit of a right whose list already names a field adds the edited one to it, in the same PATCH")]
-    public async Task IpRightEdit_WithAListAlready_KeepsItAndAddsTheEditedField()
-    {
-        _user.RowValues[IpEditRight] = new() { ["sprk_localfields"] = "sprk_claimscount" };
-
-        var result = await IpEdit("sprk_ipright", IpEditRight, new() { ["sprk_name"] = "Renamed" });
-
-        Status(result).Should().Be(StatusCodes.Status204NoContent, Detail(result));
-        TheOnePatch().GetProperty("sprk_localfields").GetString().Should().Be("sprk_claimscount,sprk_name");
-    }
-
-    [Fact(DisplayName = "035 F3 (must not fire): an edit of a field already local writes the caller's columns and no list")]
-    public async Task IpRightEdit_OfAFieldAlreadyLocal_AddsNoList()
-    {
-        _user.RowValues[IpEditRight] = new() { ["sprk_localfields"] = "sprk_name" };
-
-        var result = await IpEdit("sprk_ipright", IpEditRight, new() { ["sprk_name"] = "Again" });
-
-        Status(result).Should().Be(StatusCodes.Status204NoContent, Detail(result));
+        TheOnePatch().GetProperty("sprk_name").GetString().Should().Be("Renamed", "the caller's edit is written as sent");
         KeysOf(TheOnePatch()).Should().Equal("sprk_name");
+        TheApplicationWroteNothing();
+    }
+
+    [Fact(DisplayName = "035 F3, DEF-31: an edit of a right that is a re-file is 204 too, with the caller's PATCH alone")]
+    public async Task IpRightEdit_ThatIsAReFile_Is204_WithTheCallersPatchAlone()
+    {
+        _world.WithRecord("sprk_ipright", IpEditRight, Directory.ChildBu, isSecure: false);
+
+        var result = await IpEdit("sprk_ipright", IpEditRight, new() { ["sprk_remarks"] = null, ["sprk_name"] = "Renamed" });
+
+        Status(result).Should().Be(StatusCodes.Status204NoContent, Detail(result));
+        KeysOf(TheOnePatch()).Should().Equal("sprk_name", "sprk_remarks");
+        TheApplicationWroteNothing();
+    }
+
+    /// <summary>No read or write of the right as the application's.</summary>
+    private void TheApplicationWroteNothing()
+    {
+        _user.Posts.Should().BeEmpty();
+        _appOnly.Invocations.Where(i => i.Arguments.Count > 0 && Equals(i.Arguments[0], "sprk_ipright") && i.Method.Name.StartsWith("Update", StringComparison.Ordinal))
+            .Should().BeEmpty();
     }
 
     // ── A party row ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -94,7 +94,7 @@ public sealed partial class SecureChildOwnershipAiToolTests
         patch.GetProperty(column).GetString().Should().Be(value);
         patch.GetProperty("sprk_inheritedfromfamily").GetBoolean().Should().BeFalse("the row is the right's own now");
         KeysOf(patch).Should().BeEquivalentTo(new[] { column, "sprk_inheritedfromfamily" });
-        reads.Should().NotContain(r => r.Contains("sprk_localfields", StringComparison.Ordinal), "a party row has no list to read");
+        reads.Should().NotContain(r => r.Contains("sprk_familyvalues", StringComparison.Ordinal), "a party row has no record to read");
     }
 
     [Theory(DisplayName = "035 F3 (must not fire): an edit of a party row's own name, which no family copy sets, is 204 and clears nothing")]
@@ -112,12 +112,12 @@ public sealed partial class SecureChildOwnershipAiToolTests
 
     // ── What a caller sends is still refused (the exemption is the server's marks, never a caller's value) ─────────────
 
-    [Theory(DisplayName = "035 F1 (must fire): a caller who sends the list of local fields is refused, alone or beside an ordinary edit; nothing is written")]
+    [Theory(DisplayName = "035 F1 (must fire): a caller who sends the record of the family's values is refused, alone or beside an ordinary edit; nothing is written")]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task IpRightEdit_ACallerWhoSendsTheList_IsRefused_AndNothingIsWritten(bool withAnOrdinaryEdit)
+    public async Task IpRightEdit_ACallerWhoSendsTheRecord_IsRefused_AndNothingIsWritten(bool withAnOrdinaryEdit)
     {
-        var body = new Dictionary<string, object?> { ["sprk_localfields"] = "" };
+        var body = new Dictionary<string, object?> { ["sprk_familyvalues"] = "" };
         if (withAnOrdinaryEdit)
             body["sprk_name"] = "Renamed";
 

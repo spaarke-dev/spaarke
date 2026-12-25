@@ -115,6 +115,12 @@ internal sealed class FieldMappingPushSourceGate
         new(entities, sourceTable, sourceId,
             ct => SecureChildShareSynchronizer.ResolveSecureOwnerTeamForCopyGateAsync(entities, configuration, ct), logger);
 
+    /// <summary>The push's source record, by table and id: what a confirmation is bound to.</summary>
+    internal string SourceRecord => $"{_sourceTable?.Trim().ToLowerInvariant()}:{_sourceId:D}";
+
+    /// <summary>Whether the push's source is a row of <paramref name="table"/>.</summary>
+    internal bool IsFrom(string table) => string.Equals(_sourceTable?.Trim(), table, StringComparison.OrdinalIgnoreCase);
+
     /// <summary>The fixed per-child text of a reason code this gate gives.</summary>
     internal static string MessageFor(string reasonCode) => reasonCode switch
     {
