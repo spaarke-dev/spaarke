@@ -26,6 +26,7 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Build:** ahead in `C:\wtbffe-421a7378f5`, 185 files, all 7 widgets embedded, zip 46.45 MB. Deployed with `-SkipBuild` 15:15:51Z to 15:17:50Z.
 - **Read-back:** ProductVersion exact, on master; healthz and healthz/dataverse 200; `/api/me` 401; 245 settings; four switches absent; both DirectMessage settings present. Application started 15:16:57Z. First messages: no 5xx, no exception.
 - **Watch:** PASS, 15:16:57Z to 15:46:57Z. 44 requests, no 5xx, no 403, no exception; the no-access job ran 6 times, all ok; census warnings at the usual level. Very light traffic: Messages, record create and update, filing, finance and share writes are not proven. messaging's unfiled-Message test (#4646) waits for the owner's sign-in in its browser pane.
+- **Unfiled Message (#4646), messaging's report: PASS**, sent 20:21:57Z on 101. uac-r2 still reads the row (owner and shares).
 - **Rollback target:** build 100, `deploy/rollback/wwwroot-20261225T144827Z`. Let the `CommunicationPostSend` queue run empty first and note the time for messaging. No data step.
 
 ## 2026-12-24 — PCF CommunicationConversationPanel 1.18.20 at master `3a9fd07b69`: LIVE
