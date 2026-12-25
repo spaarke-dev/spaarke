@@ -646,6 +646,44 @@ public class DirectThreadAccessServiceTests
         world.Entities.Invocations.Should().BeEmpty("a team-owned message has no user-owned gate record to look for");
     }
 
+    // ── #4504: the post-send job's grant adds no reader to a message the Direct team does not own ────────────
+
+    private static ThreadAssignment JobJoin => ThreadAssignment.DirectJoined(ThreadId, [Caller, Other], pair: false);
+
+    /// <summary>The thread has a person the message is not shared with; the job neither reads the thread nor shares the message.</summary>
+    [Theory]
+    [InlineData("a user")]
+    [InlineData("a team")]
+    [InlineData("a record's team, the Direct team being set up")]
+    public async Task GrantMessageAccessAsync_TheJobsJoin_OnAMessageTheDirectTeamDoesNotOwn_AddsNoReader(string owner)
+    {
+        if (owner != "a user")
+            MessageOwnedByOrdinaryTeam(TeamId);
+        SetupThread(ThreadId, ThreadTypeDirect, ownerId: Caller);
+        _accessGrant
+            .Setup(g => g.GetPrincipalAccessOrThrowAsync("sprk_communicationthread", ThreadId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Shares(Other, ThirdUser));
+
+        await (owner.EndsWith("set up", StringComparison.Ordinal) ? DirectTeamSut() : BuildSut())
+            .GrantMessageAccessAsync(CommunicationId, JobJoin);
+
+        _accessGrant.Verify(
+            g => g.GrantAccessAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<DataversePrincipalRef>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+        _accessGrant.Verify(
+            g => g.GetPrincipalAccessOrThrowAsync("sprk_communicationthread", It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task GrantMessageAccessAsync_TheJobsJoin_OnAUserOwnedMessage_ItsGateDecisionRecordsFollowTheReadersItHas()
+    {
+        var world = GateRecordWorld();
+
+        await BuildSut(world.Sharing).GrantMessageAccessAsync(CommunicationId, JobJoin);
+
+        world.RecordSharees(GateRecordId).Should().Equal(Other);
+    }
+
     [Fact]
     public async Task GrantMessageAccessAsync_DirectThread_GrantsReadAccessToBothParticipantsOnTheMessage()
     {

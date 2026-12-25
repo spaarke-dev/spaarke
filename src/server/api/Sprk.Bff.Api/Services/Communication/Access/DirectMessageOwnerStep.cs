@@ -178,7 +178,8 @@ public sealed class DirectMessageOwnerStep
     /// participant index; on the inbound capture the review logs too), so they move with the message and the second grant covers them. Never throws for a
     /// Dataverse fault; cancellation of <paramref name="ct"/> propagates.
     /// </summary>
-    public async Task OwnDirectAfterContentAsync(DirectOwnerJoin join, CancellationToken ct)
+    /// <returns><c>true</c> when the Direct team owns the message and the second grant ran; <c>false</c> when it keeps another owner.</returns>
+    public async Task<bool> OwnDirectAfterContentAsync(DirectOwnerJoin join, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(join);
         var (communicationId, assignment) = (join.CommunicationId, join.Assignment);
@@ -186,21 +187,23 @@ public sealed class DirectMessageOwnerStep
         try
         {
             if (await ConfirmDirectMoveAsync(communicationId, assignment.ThreadId, unfile: false, ct).ConfigureAwait(false) is not { } move)
-                return;
+                return false;
 
             // Created owned by the Direct team: only a content row the path wrote under the creating identity still has to follow it.
             if (move.AlreadyDirect)
                 await MoveContentRowsAsync(communicationId, move.PreviousOwner, move.TeamId, messageFilingBefore: null, ct).ConfigureAwait(false);
             else if (!await WriteDirectMoveAsync(move, leavesSecureOwner: false, messageFilingBefore: null, ct).ConfigureAwait(false))
-                return;
+                return false;
 
             await _access.GrantMessageAccessAsync(communicationId, assignment, ct).ConfigureAwait(false);
+            return true;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             _logger.LogError(OwnerNotSetEvent, ex,
                 "Message {CommunicationId} keeps its owner: the Direct owner step faulted (ThreadId={ThreadId}).",
                 communicationId, assignment.ThreadId);
+            return false;
         }
     }
 
