@@ -11,14 +11,19 @@ namespace Sprk.Onboarding.Job.Mapping.Transforms;
 /// </summary>
 /// <remarks>
 /// <para>The format is a .NET custom format, read by the invariant rules, so month names are English. A text whose format reads an offset
-/// (<c>K</c>, <c>zzz</c>) keeps its moment and is written in the source's zone. A date without a time is midnight.</para>
+/// (<c>K</c>, <c>zzz</c>) keeps its moment and is written in the source's zone. A <c>Z</c> in quotes or after a backslash is fixed text and
+/// reads no offset, so the format may hold one only where the zone is <c>UTC</c>. A date without a time is midnight, and a year of two
+/// digits lies between 1950 and 2049.</para>
 /// <para>The zone is an IANA name (<c>Europe/Berlin</c>) or <c>UTC</c>: the job's image has no table for Windows names. An hour the clock
 /// repeats in autumn is taken at the standard offset. An hour it skips in spring is no time and fails, except midnight, which stands for
 /// the day and moves to the day's first moment.</para>
 /// </remarks>
 internal sealed partial class ParseDateFunction : ITransformFunction
 {
-    private static readonly DateTime Sample = new(2001, 2, 3, 16, 0, 0, DateTimeKind.Unspecified);
+    // The first has a day and a month of one digit, the second one of two and minutes that are no month. UTC, so that an offset reads back as zero.
+    private static readonly DateTime[] Samples = [new(2001, 2, 3, 16, 0, 0, DateTimeKind.Utc), new(2034, 12, 25, 17, 48, 0, DateTimeKind.Utc)];
+
+    private const string Utc = "UTC";
 
     public string Name => "parse_date";
 
@@ -38,9 +43,13 @@ internal sealed partial class ParseDateFunction : ITransformFunction
         {
             reasons.Add("argument 2, the format, must be a constant text such as \"dd.MM.yyyy\"");
         }
-        else if (!NamesADay(format))
+        else if (!Samples.All(sample => ReadsBack(sample, format)))
         {
-            reasons.Add("argument 2, the format, does not state the day, the month and the year, or states a 12-hour clock without AM and PM");
+            reasons.Add("argument 2, the format, does not state the day, the month and the year, or states a time that cannot be read back: a 12-hour clock without AM and PM, or the month (MM) in the place of the minutes (mm)");
+        }
+        else if (TransformValues.ConstantText(arguments, 2) != Utc && HoldsZAsText(format))
+        {
+            reasons.Add("argument 2, the format, holds a Z in quotes or after a backslash, which reads no offset, so a time in UTC would be taken as the source's own; write K, which reads the Z");
         }
 
         if (TransformValues.ConstantText(arguments, 2) is not { } zone || Zone(zone) is null)
@@ -88,22 +97,41 @@ internal sealed partial class ParseDateFunction : ITransformFunction
     private static bool TryParse(string text, string format, out DateTime read) =>
         DateTime.TryParseExact(text, format, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out read);
 
-    private static bool NamesADay(string format)
+    /// <summary>Whether the format states the day of <paramref name="sample"/>, and its time where it states one.</summary>
+    private static bool ReadsBack(DateTime sample, string format)
     {
+        string text;
         try
         {
-            return TryParse(Sample.ToString(format, CultureInfo.InvariantCulture), format, out var read)
-                && (read.Kind == DateTimeKind.Utc ? Math.Abs((read - Sample).TotalHours) <= 14 : read.Date == Sample.Date && (read.Hour == Sample.Hour || read.TimeOfDay == TimeSpan.Zero));
+            text = sample.ToString(format, CultureInfo.InvariantCulture);
         }
         catch (FormatException)
         {
             return false;
         }
+
+        // An hour may stand without minutes, but not beside a second month: that one was meant to be the minutes.
+        return TryParse(text, format, out var read)
+            && read.Date == sample.Date
+            && (read.TimeOfDay == TimeSpan.Zero
+                || (read.Hour == sample.Hour && (read.Minute == sample.Minute || (read.Minute == 0 && December().Count(text) == 1))));
+    }
+
+    private static bool HoldsZAsText(string format)
+    {
+        var text = Samples[0].ToString(format, CultureInfo.InvariantCulture);
+        return ZAlone().IsMatch(text) && TryParse(text, format, out var read) && read.Kind != DateTimeKind.Utc;
     }
 
     private static TimeZoneInfo? Zone(string id) =>
-        id == "UTC" || AreaAndPlace().IsMatch(id) ? TimeZoneInfo.TryFindSystemTimeZoneById(id, out var zone) ? zone : null : null;
+        id == Utc || AreaAndPlace().IsMatch(id) ? TimeZoneInfo.TryFindSystemTimeZoneById(id, out var zone) ? zone : null : null;
 
     [GeneratedRegex(@"^[A-Za-z]+(/[A-Za-z0-9_+-]+){1,2}\z", RegexOptions.CultureInvariant)]
     private static partial Regex AreaAndPlace();
+
+    [GeneratedRegex("12|Dec", RegexOptions.CultureInvariant)]
+    private static partial Regex December();
+
+    [GeneratedRegex("(?<![A-Za-z])Z(?![A-Za-z])", RegexOptions.CultureInvariant)]
+    private static partial Regex ZAlone();
 }

@@ -45,7 +45,7 @@ mapping:
       fields:
         sprk_sourceid: { fn: source_key, args: [OFFICE, CASE_ID] }
         sprk_mattername: { fn: concat, args: [{ const: ' - ' }, CASE_NO, TITLE] }
-        sprk_openeddate: { fn: parse_date, args: [OPENED, { const: dd/MM/yyyy }, { const: America/New_York }] }
+        sprk_openeddate: { fn: parse_date, args: [OPENED, { const: dd/MM/yyyy }, { const: UTC }] }
         sprk_highpriority: { fn: parse_bool, args: [URGENT, { const: [Y, 1] }, { const: [N, 0] }] }
 
     sprk_event:

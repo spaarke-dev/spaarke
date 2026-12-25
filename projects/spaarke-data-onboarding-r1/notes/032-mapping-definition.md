@@ -80,8 +80,9 @@ mapping:
 Values: a plain `null`, `true`, `false` or a number written as JSON writes one has that type; everything else is text. So
 `007`, `no` and `2026-01-02` stay text, and a code that looks like `12` needs quotes where text matters.
 
-Refused, each with its line: type tags, anchors, aliases, a repeated key, a second document, more than 32 levels, NUL
-characters, an empty file, any member the schema does not know. A definition with one error does not load; all errors are
+One leading byte order mark is dropped. Refused, each with its line: type tags, anchors, aliases, a repeated key, a second
+document, more than 32 levels, NUL characters, one half of a surrogate pair, a code-list key or filter value with white space around
+it (a row's value is compared trimmed), code-list keys that differ in case only in a list with `ignoreCase: true`, an empty file, any member the schema does not know. A definition with one error does not load; all errors are
 reported together, except that a file the YAML parser cannot read to its end reports the errors up to there.
 
 ## 2. The functions (closed list)
@@ -103,14 +104,30 @@ reported together, except that a file the YAML parser cannot read to its end rep
   tables mix date-only, user-local and time-zone-independent columns, so both the day the source shows and the moment must
   survive. A date-only column takes the first ten characters; any other column takes the moment. The repeated autumn hour is
   taken at the standard offset, the skipped spring hour fails, and midnight on a day that starts later moves to the first moment.
+  - A year of two digits lies between 1950 and 2049: `49` is 2049, `50` is 1950. Older two-digit years need another export.
+  - `K` (or `zzz`) reads an offset. A `Z` in quotes or after a backslash (`'Z'`, `\Z`, the standard format `u`) is fixed text and reads
+    none, so it is refused unless the zone is `UTC`. A plain `Z` reads the offset as `K` does. Other fixed words such as `'UTC'` and
+    `'GMT'` are not looked for: use the zone `UTC` with them.
+  - The format must read back two sample dates, so a month in the place of the minutes (`HH:MM`) is refused. An hour without minutes is fine.
 - **`parse_number`** knows 13 cultures from a table in the code. The job runs with invariant globalization, where
   `CultureInfo` knows none, and Windows zone names are unknown there too. Another culture is one line and a test.
-- **`source_key`**: one value that `SourceKey.ValidateSourceId` accepts is kept (trimmed); any other single value is the
-  SHA-256 of it in hex; several values are the SHA-256 of `\n{length}:{text}` for each, so `("a","bc")` and `("ab","c")`
+  Accepted: a leading `-` or `+`, no whole part before decimals (`.5`, `-.50`, `,5` in `de-DE`), and U+2212 (the minus sign) in `sv-SE`,
+  the one culture of the table whose locale data writes it. Row errors: a trailing minus (`5-`), brackets (`(5)`), a sign apart from
+  its digits, a point without decimals (`12.`), an exponent, a currency or percent sign.
+- **`source_key`**: one value that is printable ASCII and that `SourceKey.ValidateSourceId` accepts is kept (trimmed); any other
+  single value is the SHA-256 of it in hex; several values are the SHA-256 of `\n{length}:{text}` for each, so `("a","bc")` and `("ab","c")`
   differ. The 11 reserved characters are `Spaarke.Dataverse`'s, never listed again here. **The derivation is pinned by a test:
   changing it would load every customer's rows a second time.**
 - `parent_key` with the same values as the parent's `source_key` gives the same key. The loader checks that the number of
   values and the constants among them agree.
+- **For authors, keys:**
+  - *Ids that differ in case only* (15-character ids such as `001a...` and `001A...`) are one key to Dataverse. Write
+    `source_key` with a constant before the column, `[{ const: x }, ID]`: several values always give a hash, and the hash differs.
+    The same constant stands in every `parent_key` that names these rows.
+  - *Two entities that fill one table* with ids from two number ranges (client 17 and contact 17) need a constant each, for the same
+    reason, or their rows share a key. The loader does not refuse the case: one source set may rightly be split over two entities.
+    The validation stage (034) rejects both rows of a shared key.
+  - *An accent written in two ways* (composed, U+00E9, or decomposed, `e` and U+0301) gives two keys. See section 5.
 - A reason names the rule's format, zone or culture, never the row's value.
 
 Design §6.1's example `normalise_st13(APP_NO, COUNTRY)` is **not** expressible. Its target is an IP table, and none of the seven
@@ -129,14 +146,23 @@ replaces, which is what a version needs, and it makes two saves at once safe: th
   culture change neither. A setting left out has no entry, so a later optional member of the format leaves stored hashes as they are.
   The hash of the fixture is pinned by a test.
 - **Companion files** (YAML files beside the definition, by name) are part of a version. A change shows as one entry
-  `companions["docket-crosswalk.yaml"]` with the hash of its content. A save states all companions: one that is left out is removed.
+  `companions["docket-crosswalk.yaml"]` with the hash of its content. There a number counts as the file writes it (`1.0`, `1` and
+  `1.00` are three contents), because the file's reader may take it as text. The definition's own settings that are read as text
+  (adapter options, filter values, quality-rule arguments) count as written too; constants and code-list targets are read as
+  numbers, where `1.0` is `1`. A save states all companions: one that is left out is removed.
 - Files that do not load are never stored.
+- **Stored versions stay readable:** a new member of `MappingVersion` is optional, never `required`, because an old entry lacks it
+  and would no longer read. Enforced by `GetAsync_VersionStoredWithTheFirstMembers_IsReadable`.
+- The pinned hash of the fixture changed on purpose in the review round of 032 (numbers in companions, and the fixture's zone is now
+  `UTC`). Nothing was stored anywhere before that. The keys pinned before the round did not change.
 - Logs carry customer id, source system, version, hash and the number of changes.
 
 ## 4. What later tasks must know
 
 **033 (code lists, load steps)**
 - `MappingDefinition.CodeLists` holds the lists; `Values` keeps `long`, `decimal`, `bool` or text; `Default` null means reject.
+- **The comparison of source values is `CodeList.KeyComparer(ignoreCase)`** (ordinal, or ordinal without case). The loader refuses
+  clashing keys by it, and `Values` is a dictionary with that comparer: trim the row's value and look it up in `Values`, nothing more.
 - `code_list` becomes a 14th `ITransformFunction` registered in `AddOnboardingMapping()`. A function's `CheckArguments` cannot
   see the definition's lists, so the check that the named list exists belongs in `MappingDefinitionLoader`, beside `Checked(...)`.
   Until then a rule that names `code_list` does not load ("There is no function"). `Names_AreTheClosedListOfR1` is the test to extend.
@@ -154,6 +180,9 @@ replaces, which is what a version needs, and it makes two saves at once safe: th
   a missing value is a row error.
 
 **035 (users)**
+- A contact's `sourceKey` is the stored `sprk_sourceid`. For a contact whose key is a hash (more than one value, a reserved character,
+  a character beyond ASCII) that is the hash, which no author writes by hand: 035 decides how the source user names such a contact.
+- User names in `map` are not checked for white space around them or for names that differ in case only.
 - `Users` is optional, and `defaultPersonField` is checked to be a lookup of its table. `user_ref` is another function to register.
 - Add the server-owned-columns rule next to the `WriterOwned` check in the loader's `Field(...)`. An owner column is refused
   already, as a column its table's descriptor does not hold.
@@ -181,13 +210,28 @@ load gives `Mapping.Errors`. `template.Files` can be saved as a customer's first
 - `sprk_sourceid` is required per entity and takes `source_key` only. Without it the bulk writer refuses every row.
 - `relationships` takes lookups to a table the job loads. A lookup may also stand under `fields`, because `code_list` (033) and
   `user_ref` (035) fill one there; the loader cannot tell a function that gives such a value from one that does not.
-- Two source ids that differ in case or accents only are one key to Dataverse. `source_key` keeps both as they are, and the bulk
-  writer reports the duplicate (`SourceKey.Comparer`).
+- Two source ids that differ in case, accents or width only are one key to Dataverse. The bulk writer's `SourceKey.Comparer` finds
+  such a pair by culture data, which the job lacks (invariant globalization): there it sees case only, and an accent pair would reach
+  Dataverse as two rows. So `source_key` keeps printable ASCII only and hashes everything beyond it, control characters included. A pair
+  that differs in case only is kept, and the writer reports it.
+- **No Unicode normalisation.** `string.Normalize` returns its input unchanged under invariant globalization (measured on .NET 10.0.16),
+  so the composed and the decomposed spelling of one id give two keys. Normalising only where it works would give one id two keys in two
+  environments. One export writes one form; a source that mixes them shows as a missing parent in the validation report. The way out, if a
+  source needs it, is culture data in the job (the base image has ICU), decided before the first load because it changes keys.
 - JsonSchema.Net gives a wrong `SchemaLocation` below a `$ref`, so `MarkedSchema` walks the evaluation path itself.
 - YamlDotNet throws several exception kinds besides `YamlException` on malformed text (found by 300,000 random mutations of the
   fixture), so the reader turns any exception into a load error.
 
-## 6. Tests beyond the acceptance criteria, and why they stay
+## 6. Running the tests
+
+- The test project runs with culture data, the job without. `JobSettingTests` runs all mapping tests again in a second process
+  with `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` and checks by name that each one ran and passed.
+- Left out there, each with the trait `Needs`: tests that set a named culture (`cultures`), and on Windows those that use a named time
+  zone (`zones`). On Linux CI the zone tests run in the job's setting too.
+- **IANA zone names do not resolve on Windows in that mode.** So a local run of the job on Windows refuses each definition whose `parse_date`
+  names another zone than `UTC`. Set `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=0` for such a run; the image on Linux has the zone table (tzdata).
+
+## 7. Tests beyond the acceptance criteria, and why they stay
 
 | Test | Reason |
 |---|---|
@@ -198,3 +242,6 @@ load gives `Mapping.Errors`. `template.Files` can be saved as a customer's first
 | `SourceKey_KnownValues_...`, `SaveAsync_KnownDefinition_...` | pin the two derivations whose change would reload or re-version everything |
 | `SaveAsync_OneSettingChanged_...` | a setting missing from the content would change a mapping without a version |
 | `SaveAsync_AnotherSave...` | the store has no lock; the ledger decides |
+| `JobSettingTests` | the job compares, folds and normalises text by other rules than the test project |
+| `GetAsync_VersionStoredWithTheFirstMembers_...` | a required member would make every stored version unreadable |
+| `OnboardingJobImageContextGuardTests` (ArchTests) | a file from outside the job's folder breaks the image build only, which no local build shows |

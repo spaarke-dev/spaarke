@@ -146,9 +146,13 @@ internal static class MappingContent
     /// <summary>The order of the values of a filter has no meaning.</summary>
     private static IEnumerable<string>? Set(IReadOnlyList<string>? values) => values?.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
 
-    /// <summary>The file as JSON with the members of each object in ordinal order.</summary>
+    /// <summary>
+    /// The file as JSON with the members of each object in ordinal order. A number stands as the file writes it, because its reader may take
+    /// it as text (a code <c>1.0</c>).
+    /// </summary>
     private static JsonNode? Sorted(MarkedNode node) =>
         node.Members is { } members ? new JsonObject(members.OrderBy(m => m.Key, StringComparer.Ordinal).Select(m => KeyValuePair.Create(m.Key, Sorted(m.Value))))
         : node.Items is { } items ? new JsonArray([.. items.Select(Sorted)])
+        : node.Value is long or decimal ? JsonNode.Parse(node.Text!)
         : node.ToJson();
 }

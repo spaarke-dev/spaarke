@@ -5,6 +5,7 @@
 !global.json
 !Directory.Build.props
 !.editorconfig
+!src/server/shared/Contracts/ImportBatchSignalContract.cs
 !src/server/shared/Spaarke.Dataverse/**
 !src/server/services/Sprk.Onboarding.Job/**
 # Local build output never enters the image build.

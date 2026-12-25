@@ -110,7 +110,10 @@ public sealed record CodeList
     /// <summary>What the values translate to.</summary>
     public required CodeListTarget Target { get; init; }
 
-    /// <summary>The target value (a text, a <see cref="long"/>, a <see cref="decimal"/> or a <see cref="bool"/>) by source value.</summary>
+    /// <summary>
+    /// The target value (a text, a <see cref="long"/>, a <see cref="decimal"/> or a <see cref="bool"/>) by source value. The dictionary
+    /// compares with <see cref="KeyComparer"/>. No key has white space around it: a row's value is trimmed, then looked up.
+    /// </summary>
     public required IReadOnlyDictionary<string, object> Values { get; init; }
 
     /// <summary>The target of a source value the list lacks. Null: such a value is unmapped, and the row keeps no value.</summary>
@@ -118,6 +121,9 @@ public sealed record CodeList
 
     /// <summary>Whether source values are compared without regard to case.</summary>
     public bool IgnoreCase { get; init; }
+
+    /// <summary>How two source values are the same: exactly, or without regard to case. The one comparison for the keys and the rows.</summary>
+    public static StringComparer KeyComparer(bool ignoreCase) => ignoreCase ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 }
 
 /// <summary>The source's users and what becomes of those who left.</summary>

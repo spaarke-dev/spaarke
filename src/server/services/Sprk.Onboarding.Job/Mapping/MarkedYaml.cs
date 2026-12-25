@@ -87,11 +87,15 @@ internal static partial class MarkedYaml
     /// </summary>
     public static MarkedNode? Read(string text, List<MappingLoadError> errors)
     {
-        // The parser takes a NUL for the end of the text, so what follows one would be lost without a word.
-        var nul = text.IndexOf('\0', StringComparison.Ordinal);
-        if (nul >= 0)
+        // A byte order mark belongs to the encoding, not to the text.
+        text = text.StartsWith('\uFEFF') ? text[1..] : text;
+
+        // The parser takes a NUL for the end of the text, so what follows one would be lost without a word. Half a surrogate pair is no
+        // character: writing it as UTF-8 puts one replacement in the place of every such half, so two texts would have one hash.
+        var broken = BrokenAt(text);
+        if (broken >= 0)
         {
-            errors.Add(new(1 + text.AsSpan(0, nul).Count('\n'), "The file holds a NUL character, so it is not a UTF-8 text file."));
+            errors.Add(new(1 + text.AsSpan(0, broken).Count('\n'), $"The file holds {(text[broken] == '\0' ? "a NUL character" : "one half of a surrogate pair")}, so it is not a UTF-8 text file."));
             return null;
         }
 
@@ -129,6 +133,24 @@ internal static partial class MarkedYaml
             errors.Add(new(parser.Current is { } last ? LineOf(last.End) : 1, "The YAML cannot be read. The mistake is on this line or shortly after it."));
             return null;
         }
+    }
+
+    /// <summary>The index of the first NUL or lone surrogate, or -1.</summary>
+    private static int BrokenAt(ReadOnlySpan<char> text)
+    {
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (i + 1 < text.Length && char.IsSurrogatePair(text[i], text[i + 1]))
+            {
+                i++;
+            }
+            else if (text[i] == '\0' || char.IsSurrogate(text[i]))
+            {
+                return i;
+            }
+        }
+
+        return -1;
     }
 
     private static MarkedNode Node(Parser parser, List<MappingLoadError> errors, int depth)

@@ -71,6 +71,8 @@
     <constraint source="uac-r2 2026-12-25 (two-person rule)">Scope: what counts as the last extract. A recorded run counts from the moment it is recorded, also when its start failed or was never confirmed. Validate refuses until a later extract has finished. Tests: the last recorded extract failed to start, and one never confirmed, each after an earlier finished extract: refused.</constraint>
     <constraint source="task 030 review, 2026-12-25">Scope: findings. A finding names the staged row by its position as well as its source id, because a source id may be missing or shared by two rows; both rows are then told apart.</constraint>
     <constraint source="task 030, 2026-12-25">Scope: row positions. `IStagingStore.ReadRowsAsync` without a part does not say which part a row is in, and parts cannot be listed. Either the map stage guarantees contiguous, non-empty parts from 0, or the store gets a way to list them; decide before the checks are written. A check also reports an event that fills both deferred lookups (event and communication), because the filing of such a row is ambiguous.</constraint>
+    <constraint source="task 032 review, 2026-12-25">Scope: shared source ids. Two mapped rows of one table with the same `sprk_sourceid` (compared as `SourceKey.Comparer` does), also when they come from different entities, are both rejected and listed; the last one never wins. Negative test across two entities.</constraint>
+    <constraint source="task 032 review, 2026-12-25">Scope: referential check. A relationship's `parent` names one entity, but several may fill the table: a child is resolved by table and key, not by entity.</constraint>
   </constraints>
 
   <knowledge>

@@ -52,12 +52,14 @@ on:
     paths:
       - 'src/server/services/Sprk.Onboarding.Job/**'
       - 'src/server/shared/Spaarke.Dataverse/**'
+      - 'src/server/shared/Contracts/**'
       - 'tests/unit/Sprk.Onboarding.Job.Tests/**'
       - '.github/workflows/build-onboarding-job-image.yml'
   pull_request:
     paths:
       - 'src/server/services/Sprk.Onboarding.Job/**'
       - 'src/server/shared/Spaarke.Dataverse/**'
+      - 'src/server/shared/Contracts/**'
       - 'tests/unit/Sprk.Onboarding.Job.Tests/**'
       - '.github/workflows/build-onboarding-job-image.yml'
   workflow_dispatch:

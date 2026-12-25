@@ -60,6 +60,8 @@
     <constraint source="ADR-052">Scope: the job project. No reference to `Sprk.Bff.Api`; registrations via the crosswalk extension `OnboardingJobModule` calls (ADR-010: concretes; `ITargetVocabulary` is the only interface).</constraint>
     <constraint source="FR-11">Scope: all code in this task. No branch on a table logical name. The docket table and its columns come from the crosswalk header (`docketTable`, `codeColumn`, `labelColumn`, `context` column map, `openRule`), which names the source columns.</constraint>
     <constraint source="task 030 review, 2026-12-25">Scope: descriptors. `TableDescriptor` refuses unknown members: a periodic flag or a series key is added to the model together with its start-up check.</constraint>
+    <constraint source="task 032 review, 2026-12-25">Scope: crosswalk as a companion file. The version hash of a companion sees the order of a list, while the crosswalk's own hash must not change with it: reordering entries makes a new mapping version, and an approval bound to the older version would no longer fit at the load gate (037). Decide which hash the approval binds to.</constraint>
+    <constraint source="task 032 review, 2026-12-25">Scope: trigger-date formats. The definition has formats only inside `parse_date` rules; a trigger-date column that no field uses has none. Give the crosswalk header the format and zone (051 reads them).</constraint>
   </constraints>
 
   <knowledge>

@@ -137,6 +137,13 @@ public sealed class MappingDefinitionLoaderTests : IDisposable
     [InlineData("args: [sprk_mattername]", "args: [sprk_nosuchcolumn]", "sprk_nosuchcolumn", "The quality rule 'sample_required': it takes one column of the table.")]
     [InlineData("key: [sprk_mattername,", "key: [sprk_nosuchcolumn,", "sprk_nosuchcolumn", "The table 'sprk_matter' has no column 'sprk_nosuchcolumn'")]
     [InlineData("  qualityRules:\n    patents:", "  qualityRules:\n    designs:", "    designs:", "The definition has no entity 'designs'.")]
+    // Values a row's value is compared with, after trimming.
+    [InlineData("values: { PEND: 1,", "values: { PEND: 1,\n        \"DONE \": 3,", "DONE", "This source value has white space around it")]
+    [InlineData("values: { PEND: 1,", "values: { PEND: 1,\n        \"\\u00A0DONE\": 3,", "DONE", "This source value has white space around it")]
+    [InlineData("values: { PAT: Patent,", "values: { PAT: Patent,\n        pat: Patent,", "pat: Patent", "in another case, and the list has 'ignoreCase: true'.")]
+    [InlineData("values: { PAT: Patent,", "values: { \u00C9T: Patent,\n        \u00E9t: Patent,", "\u00E9t: Patent", "in another case, and the list has 'ignoreCase: true'.")]
+    [InlineData("in: [TM]", "in: [TM,\n          ' SM']", "' SM'", "This source value has white space around it")]
+    [InlineData("notIn: [DELETED, 9]", "notIn: [DELETED,\n          \"9\\t\"]", "\"9", "This source value has white space around it")]
     // The source.
     [InlineData("system: legacy-ipms", "system: Legacy IPMS", "Legacy IPMS", "The source system must be a code of lower-case letters, digits and hyphens")]
     public void Load_OneMistake_ReportsItsLineAndReason(string text, string replacement, string marker, string reason)
@@ -144,6 +151,31 @@ public sealed class MappingDefinitionLoaderTests : IDisposable
         var yaml = MappingFixture.With(text, replacement);
 
         ErrorsOf(yaml).Should().Contain(error => error.Line == MappingFixture.LineOf(yaml, marker) && error.Reason.Contains(reason, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Load_CodeListKeys_AreFoundByTheListsOwnComparison()
+    {
+        var yaml = MappingFixture.With("values: { PEND: 1,", "values: { PEND: 1, pend: 3, 1.0: 4, \"\": 5,");
+
+        var result = _fixture.Loader.Load(yaml);
+
+        result.Errors.Should().BeEmpty("the list compares exactly");
+        var exact = result.Definition!.CodeLists["status"].Values;
+        exact["pend"].Should().Be(3L);
+        exact["1.0"].Should().Be(4L);
+        exact.ContainsKey("1").Should().BeFalse();
+        result.Definition.CodeLists["matter_type"].Values["pat"].Should().Be("Patent", "the list has 'ignoreCase: true'");
+    }
+
+    [Fact]
+    public void Load_FileWithAByteOrderMark_IsTheSameDefinition()
+    {
+        var bad = MappingFixture.With("fn: trim", "fn: shout");
+
+        _fixture.Loader.Load("\uFEFF" + MappingFixture.Definition).Errors.Should().BeEmpty();
+        ErrorsOf("\uFEFF" + bad).Should().Equal(ErrorsOf(bad));
+        ErrorsOf("\uFEFF").Should().Equal(new MappingLoadError(1, "The file is empty."));
     }
 
     [Fact]
@@ -171,11 +203,26 @@ public sealed class MappingDefinitionLoaderTests : IDisposable
     [InlineData("a: 1\nb: \"\\UFFFFFFFF\"", 2, "The YAML cannot be read.")]
     [InlineData("a: 1\nb: [ #x]\nc: 2", 2, "The YAML cannot be read.")]
     [InlineData("a: 1\nb: x\0c: y", 2, "The file holds a NUL character")]
+    [InlineData("a: 1\nb: \"\\uD83D\"", 2, "The YAML cannot be read.")]
     [InlineData("", 1, "The file is empty.")]
     [InlineData("# only a comment\n---\n", 1, "The file is empty.")]
     [InlineData("just a sentence", 1, "Value is \"string\" but should be \"object\".")]
     public void Load_FileThatIsNoPlainYaml_ReportsItsLineAndNeverThrows(string yaml, int line, string reason) =>
         ErrorsOf(yaml).Should().Contain(error => error.Line == line && error.Reason.StartsWith(reason, StringComparison.Ordinal));
+
+    // An attribute cannot hold half a pair, so < and > stand for the two halves.
+    [Theory]
+    [InlineData("a: 1\nb: x<\nc: y", 2)]
+    [InlineData("a: 1\nb: >", 2)]
+    [InlineData("a: 1\nb: 1\nc: ><", 3)]
+    [InlineData("a: <>\nb: <<>", 2)]
+    public void Load_HalfASurrogatePair_ReportsItsLine(string yaml, int line) =>
+        ErrorsOf(yaml.Replace('<', '\uD83D').Replace('>', '\uDE00')).Should().Equal(
+            new MappingLoadError(line, "The file holds one half of a surrogate pair, so it is not a UTF-8 text file."));
+
+    [Fact]
+    public void Load_CharacterOfTwoHalves_IsText() =>
+        _fixture.Loader.Load(MappingFixture.With("Sample practice", "\U0001F600 \U0001F600")).Definition!.Name.Should().Be("\U0001F600 \U0001F600");
 
     [Fact]
     public void Load_AliasesThatWouldExpandWithoutBoundOrDeepNesting_AreRefusedAtOnce()
@@ -195,7 +242,7 @@ public sealed class MappingDefinitionLoaderTests : IDisposable
             .Replace("AOLD: { kind: contact, sourceKey: P-100 }", $"\"{value}\": {{ kind: contact }}", StringComparison.Ordinal)
             .Replace("PEND: 1", $"\"{value}\": [\"{value}\"]", StringComparison.Ordinal)
             .Replace("in: [TM]", $"in: \"{value}\"", StringComparison.Ordinal)
-            .Replace("{ const: America/New_York }", $"{{ const: \"{value}\" }}", StringComparison.Ordinal)
+            .Replace("{ const: UTC }", $"{{ const: \"{value}\" }}", StringComparison.Ordinal)
             .Replace("name: Sample practice", $"name: [\"{value}\"]", StringComparison.Ordinal);
 
         var errors = ErrorsOf(yaml);
@@ -227,6 +274,7 @@ public sealed class MappingDefinitionLoaderTests : IDisposable
     }
 
     [Fact]
+    [Trait(JobSettingTests.Needs, JobSettingTests.Cultures)]
     public void Load_ManyAtOnceInAnotherCulture_GivesEachItsOwnErrors()
     {
         var bad = MappingFixture.With("ignoreCase: true", "ignoreCase: 1.5");

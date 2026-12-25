@@ -60,32 +60,39 @@ public sealed class TransformFunctionTests : IDisposable
         Apply("split", value, ",", part).Should().Be(TransformResult.Of(expected));
 
     [Theory]
+    [Trait(JobSettingTests.Needs, JobSettingTests.Zones)]
     [InlineData("31/01/2020", "dd/MM/yyyy", "America/New_York", "2020-01-31T00:00:00-05:00")]
     [InlineData("31/07/2020", "dd/MM/yyyy", "America/New_York", "2020-07-31T00:00:00-04:00")]
     [InlineData("2020-01-31 17:45", "yyyy-MM-dd HH:mm", "Europe/Berlin", "2020-01-31T17:45:00+01:00")]
-    [InlineData("31 Jan 2020", "dd MMM yyyy", "UTC", "2020-01-31T00:00:00+00:00")]
     [InlineData("2020-01-31T23:30:00Z", "yyyy-MM-ddTHH:mm:ssK", "Europe/Berlin", "2020-02-01T00:30:00+01:00")]
     [InlineData("2020-10-25 02:30", "yyyy-MM-dd HH:mm", "Europe/Berlin", "2020-10-25T02:30:00+01:00")] // the hour the clock repeats
     [InlineData("2020-10-25T00:30:00Z", "yyyy-MM-ddTHH:mm:ssK", "Europe/Berlin", "2020-10-25T02:30:00+02:00")] // its first pass, stated by the offset
     [InlineData("2018-11-04", "yyyy-MM-dd", "America/Sao_Paulo", "2018-11-04T01:00:00-02:00")] // a day that starts at one o'clock
-    [InlineData("  ", "dd/MM/yyyy", "UTC", null)]
-    [InlineData(null, "dd/MM/yyyy", "UTC", null)]
     public void ParseDate_DateInTheSourcesZone_KeepsTheDayAndTheMoment(string? value, string format, string zone, string? expected) =>
         Apply("parse_date", value, format, zone).Should().Be(TransformResult.Of(expected));
 
     [Theory]
-    [InlineData("31/02/2020", "dd/MM/yyyy", "date-invalid")]
-    [InlineData("01/31/2020", "dd/MM/yyyy", "date-invalid")]
-    [InlineData("Confidential", "dd/MM/yyyy", "date-invalid")]
-    [InlineData("2020-03-29 02:30", "yyyy-MM-dd HH:mm", "date-not-in-zone")] // the hour the clock skips
-    public void ParseDate_NoSuchDate_FailsTheRowWithoutItsValue(string value, string format, string code)
-    {
-        var result = Apply("parse_date", value, format, "Europe/Berlin");
+    [InlineData("31 Jan 2020", "dd MMM yyyy", "2020-01-31T00:00:00+00:00")]
+    [InlineData("2020-01-31T23:30:00Z", "yyyy-MM-ddTHH:mm:ss'Z'", "2020-01-31T23:30:00+00:00")]
+    [InlineData("31/12/49", "dd/MM/yy", "2049-12-31T00:00:00+00:00")] // where a year of two digits changes its century
+    [InlineData("01/01/50", "dd/MM/yy", "1950-01-01T00:00:00+00:00")]
+    [InlineData("  ", "dd/MM/yyyy", null)]
+    [InlineData(null, "dd/MM/yyyy", null)]
+    public void ParseDate_DateInUtc_KeepsTheDayAndTheMoment(string? value, string format, string? expected) =>
+        Apply("parse_date", value, format, "UTC").Should().Be(TransformResult.Of(expected));
 
-        result.ErrorCode.Should().Be(code);
-        result.Value.Should().BeNull();
-        result.Reason.Should().NotBeNullOrEmpty().And.NotContain(value);
-    }
+    [Theory]
+    [InlineData("31/02/2020")]
+    [InlineData("01/31/2020")]
+    [InlineData("Confidential")]
+    public void ParseDate_NoSuchDate_FailsTheRowWithoutItsValue(string value) =>
+        Apply("parse_date", value, "dd/MM/yyyy", "UTC").Should().Be(TransformResult.Failed("date-invalid", "The value is not a date in the format dd/MM/yyyy."));
+
+    [Fact]
+    [Trait(JobSettingTests.Needs, JobSettingTests.Zones)]
+    public void ParseDate_HourTheClockSkips_FailsTheRowWithoutItsValue() =>
+        Apply("parse_date", "2020-03-29 02:30", "yyyy-MM-dd HH:mm", "Europe/Berlin").Should().Be(
+            TransformResult.Failed("date-not-in-zone", "The clock in Europe/Berlin skips the hour the value states."));
 
     [Theory]
     [InlineData("1,234,567.50", "en-US", "1234567.5")]
@@ -95,6 +102,13 @@ public sealed class TransformFunctionTests : IDisposable
     [InlineData("1'234.5", "de-CH", "1234.5")]
     [InlineData("-12", "en-GB", "-12")]
     [InlineData("1234.5", "en-US", "1234.5")]
+    [InlineData(".5", "en-US", "0.5")]
+    [InlineData("-.50", "en-US", "-0.5")]
+    [InlineData(",5", "de-DE", "0.5")]
+    [InlineData("+1,234.5", "en-US", "1234.5")]
+    [InlineData("+,5", "fr-FR", "0.5")]
+    [InlineData("\u22121\u00A0234,5", "sv-SE", "-1234.5")]
+    [InlineData("-1234,5", "sv-SE", "-1234.5")]
     public void ParseNumber_AsItsCultureWritesIt_GivesTheNumber(string value, string culture, string expected) =>
         Apply("parse_number", value, culture).Value.Should().Be(decimal.Parse(expected, System.Globalization.CultureInfo.InvariantCulture));
 
@@ -105,16 +119,20 @@ public sealed class TransformFunctionTests : IDisposable
     [InlineData("1.2.3", "en-US")]
     [InlineData("12.", "en-US")]
     [InlineData("-", "en-US")]
+    [InlineData("+", "en-US")]
+    [InlineData(".", "en-US")]
+    [InlineData("-.", "en-US")]
+    [InlineData("+-5", "en-US")]
+    [InlineData(",5", "en-US")]
+    [InlineData(",234.5", "en-US")]
+    [InlineData("5-", "en-US")]
+    [InlineData("(5)", "en-US")]
+    [InlineData("\u22125", "en-US")]
     [InlineData("1e5", "en-US")]
     [InlineData("\u0661\u0662", "en-US")]
     [InlineData("99999999999999999999999999999999", "en-US")]
-    public void ParseNumber_NotWrittenInItsCulture_FailsTheRowWithoutItsValue(string value, string culture)
-    {
-        var result = Apply("parse_number", value, culture);
-
-        result.ErrorCode.Should().Be("number-invalid");
-        result.Reason.Should().NotContain(value + " ");
-    }
+    public void ParseNumber_NotWrittenInItsCulture_FailsTheRowWithoutItsValue(string value, string culture) =>
+        Apply("parse_number", value, culture).Should().Be(TransformResult.Failed("number-invalid", $"The value is not a number as {culture} writes it."));
 
     [Fact]
     public void ParseNumber_ValueThatIsANumberOrMissing_StaysAsItIs()
@@ -162,12 +180,37 @@ public sealed class TransformFunctionTests : IDisposable
     public void SourceKey_ReservedCharacter_GivesAHashInHex(string character) =>
         Apply("source_key", $"A{character}1").Value.Should().BeOfType<string>().Which.Should().MatchRegex("^[0-9a-f]{64}$");
 
+    // Characters that Dataverse compares as equal to another one, or to none, and the job without culture data does not.
+    [Theory]
+    [InlineData("caf\u00E9")]
+    [InlineData("cafe\u0301")]
+    [InlineData("\uFF21\uFF11")]
+    [InlineData("A\u00A01")]
+    [InlineData("A\u200B1")]
+    [InlineData("A\u00011")]
+    [InlineData("A\u007F1")]
+    public void SourceKey_BeyondPrintableAscii_GivesAHashInHexAndTheParentRuleTheSame(string value)
+    {
+        Apply("source_key", value).Value.Should().BeOfType<string>().Which.Should().MatchRegex("^[0-9a-f]{64}$");
+        Apply("parent_key", value).Should().Be(Apply("source_key", value));
+    }
+
+    [Fact]
+    public void SourceKey_IdsThatDifferInCaseOnly_AreTwoKeysBehindAConstant()
+    {
+        object?[] keys = [Apply("source_key", "ids", "001a").Value, Apply("source_key", "ids", "001A").Value];
+
+        keys.Should().OnlyHaveUniqueItems().And.AllSatisfy(key => key.Should().BeOfType<string>().Which.Should().MatchRegex("^[0-9a-f]{64}$"));
+        Apply("parent_key", "ids", "001a").Value.Should().Be(keys[0]);
+    }
+
     [Fact]
     public void SourceKey_KnownValues_GiveTheSameKeyInEveryRelease()
     {
         // The keys of loaded rows: another derivation would load every row a second time.
         Apply("source_key", "A/1").Value.Should().Be("a5b3d27a72bcfbb32966f423463d0d09925355e7e8153363c2054dadcd9db118");
         Apply("source_key", "a", "bc").Value.Should().Be("a852168f1cf659711c23533847e8b365635d5e1f22d35452eebc7c5bee300690");
+        Apply("source_key", "caf\u00E9").Value.Should().Be("850f7dc43910ff890f8879c0ed26fe697c93a067ad93a7d50f466a7028a9bf4e");
         Apply("source_key", new string('x', 101)).Value.Should().BeOfType<string>().Which.Should().HaveLength(64, "a longer value does not fit the column");
     }
 
@@ -213,13 +256,36 @@ public sealed class TransformFunctionTests : IDisposable
         Check("concat", "", AColumn, "x").Should().BeEmpty();
         Check("split", AColumn, ",", 1L).Should().BeEmpty();
         Check("trim", AColumn).Should().BeEmpty();
-        Check("parse_date", AColumn, "MM/dd/yyyy hh:mm tt", "America/Indiana/Knox").Should().BeEmpty();
+        Check("parse_date", AColumn, "MM/dd/yyyy hh:mm tt", "UTC").Should().BeEmpty();
         Check("parse_date", AColumn, "yyyy-MM-ddTHH:mm:sszzz", "UTC").Should().BeEmpty();
+        Check("parse_date", AColumn, "yyyy-MM-dd HH:mm:ss\\Z", "UTC").Should().BeEmpty();
+        Check("parse_date", AColumn, "yyyyMMddHH", "UTC").Should().BeEmpty("an hour may stand without minutes");
+        Check("parse_date", AColumn, "dd MMM yyyy HH", "UTC").Should().BeEmpty();
         Check("parse_number", AColumn, "sv-SE").Should().BeEmpty();
         Check("parse_bool", AColumn, List("Y", 1L), List("N")).Should().BeEmpty();
         Check("source_key", "EP", AColumn).Should().BeEmpty();
         Check("parent_key", AColumn).Should().BeEmpty();
     }
+
+    [Theory]
+    [Trait(JobSettingTests.Needs, JobSettingTests.Zones)]
+    [InlineData("MM/dd/yyyy hh:mm tt", "America/Indiana/Knox")]
+    [InlineData("yyyy-MM-ddTHH:mm:ssK", "Europe/Berlin")]
+    [InlineData("yyyy-MM-ddTHH:mm:ssZ", "Europe/Berlin")] // a plain Z reads an offset, as K does
+    [InlineData("yyyy-MM-ddTHH:mm:ss'Z'zzz", "Europe/Berlin")]
+    [InlineData("'Zeit' yyyy-MM-dd HH:mm", "Europe/Berlin")]
+    public void CheckArguments_DateFormatInANamedZone_GivesNoReason(string format, string zone) =>
+        Check("parse_date", AColumn, format, zone).Should().BeEmpty();
+
+    [Theory]
+    [Trait(JobSettingTests.Needs, JobSettingTests.Zones)]
+    [InlineData("yyyy-MM-ddTHH:mm:ss'Z'")]
+    [InlineData("yyyy-MM-ddTHH:mm:ss\"Z\"")]
+    [InlineData("yyyy-MM-ddTHH:mm:ss\\Z")]
+    [InlineData("yyyyMMdd'T'HHmmss' Z'")]
+    [InlineData("u")]
+    public void CheckArguments_ZThatIsTextInANamedZone_SaysToUseK(string format) =>
+        Check("parse_date", AColumn, format, "Europe/Berlin").Should().ContainSingle().Which.Should().EndWith("write K, which reads the Z");
 
     public static TheoryData<string, object?[]> WrongArguments => new()
     {
@@ -240,6 +306,10 @@ public sealed class TransformFunctionTests : IDisposable
         { "parse_date", [AColumn, "MM/yyyy", "UTC"] },
         { "parse_date", [AColumn, "dd/mm/yyyy", "UTC"] },
         { "parse_date", [AColumn, "dd/MM/yyyy hh:mm", "UTC"] },
+        { "parse_date", [AColumn, "dd/MM/yyyy HH:MM", "UTC"] },
+        { "parse_date", [AColumn, "dd MMM yyyy HH:MM", "UTC"] },
+        { "parse_date", [AColumn, "yyyy-MM-ddTHH:MM:ssK", "UTC"] },
+        { "parse_date", [AColumn, "dd/MM/yyyy mm", "UTC"] },
         { "parse_date", [AColumn, "%", "UTC"] },
         { "parse_date", [AColumn, "dd/MM/yyyy", "Europe/Atlantis"] },
         { "parse_date", [AColumn, "dd/MM/yyyy", "Eastern Standard Time"] },

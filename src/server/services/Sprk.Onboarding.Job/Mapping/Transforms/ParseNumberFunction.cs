@@ -7,33 +7,35 @@ namespace Sprk.Onboarding.Job.Mapping.Transforms;
 
 /// <summary>
 /// <c>parse_number(column, {const: culture})</c>: the number the text states, as that culture writes numbers. The groups of a grouped
-/// number have three digits each, so <c>1,5</c> is no number in <c>en-US</c> rather than fifteen. A value the source already holds as a
-/// number is taken as it is.
+/// number have three digits each, so <c>1,5</c> is no number in <c>en-US</c> rather than fifteen. One sign may stand before the digits, and
+/// the whole part may be left out before decimals (<c>-.50</c>). A value the source already holds as a number is taken as it is.
 /// </summary>
 /// <remarks>
-/// The separators of each culture stand here, not in the machine's culture data: the job runs without that data, and the data changes
+/// The separators and the minus signs of each culture stand here, not in the machine's culture data: the job runs without that data, and the data changes
 /// between versions. Another culture is one more line, with its test.
 /// </remarks>
 internal sealed class ParseNumberFunction : ITransformFunction
 {
     private const string Spaces = " \u00A0\u202F";
     private const string Apostrophes = "'\u2019";
+    private const string Hyphen = "-";
+    private const string HyphenOrMinusSign = "-\u2212";
 
-    private static readonly FrozenDictionary<string, (char Point, string Groups)> Cultures = new Dictionary<string, (char, string)>
+    private static readonly FrozenDictionary<string, (char Point, string Groups, string Minus)> Cultures = new Dictionary<string, (char, string, string)>
     {
-        ["de-CH"] = ('.', Apostrophes),
-        ["de-DE"] = (',', "."),
-        ["en-AU"] = ('.', ","),
-        ["en-CA"] = ('.', ","),
-        ["en-GB"] = ('.', ","),
-        ["en-US"] = ('.', ","),
-        ["es-ES"] = (',', "."),
-        ["fr-FR"] = (',', Spaces),
-        ["it-IT"] = (',', "."),
-        ["nl-NL"] = (',', "."),
-        ["pl-PL"] = (',', Spaces),
-        ["pt-BR"] = (',', "."),
-        ["sv-SE"] = (',', Spaces),
+        ["de-CH"] = ('.', Apostrophes, Hyphen),
+        ["de-DE"] = (',', ".", Hyphen),
+        ["en-AU"] = ('.', ",", Hyphen),
+        ["en-CA"] = ('.', ",", Hyphen),
+        ["en-GB"] = ('.', ",", Hyphen),
+        ["en-US"] = ('.', ",", Hyphen),
+        ["es-ES"] = (',', ".", Hyphen),
+        ["fr-FR"] = (',', Spaces, Hyphen),
+        ["it-IT"] = (',', ".", Hyphen),
+        ["nl-NL"] = (',', ".", Hyphen),
+        ["pl-PL"] = (',', Spaces, Hyphen),
+        ["pt-BR"] = (',', ".", Hyphen),
+        ["sv-SE"] = (',', Spaces, HyphenOrMinusSign),
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
     public string Name => "parse_number";
@@ -78,10 +80,15 @@ internal sealed class ParseNumberFunction : ITransformFunction
     }
 
     /// <summary>The number with a point and without groups, or null when <paramref name="text"/> is not written that way.</summary>
-    private static string? Plain(string text, (char Point, string Groups) culture)
+    private static string? Plain(string text, (char Point, string Groups, string Minus) culture)
     {
-        var negative = text[0] == '-';
-        var halves = text[(negative ? 1 : 0)..].Split(culture.Point);
+        var negative = culture.Minus.Contains(text[0]);
+        var halves = text[(negative || text[0] == '+' ? 1 : 0)..].Split(culture.Point);
+        if (halves is ["", _])
+        {
+            halves[0] = "0";
+        }
+
         var whole = halves[0];
         var separator = whole.FirstOrDefault(culture.Groups.Contains);
         var groups = separator == default ? [whole] : whole.Split(separator);

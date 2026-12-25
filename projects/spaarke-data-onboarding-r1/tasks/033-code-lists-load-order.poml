@@ -51,6 +51,7 @@
     <constraint source="ADR-015">Scope: logs from these components. Counts and list names only; unmapped values appear in the report (staging), never in logs or telemetry (NFR-07).</constraint>
     <constraint source="ADR-038">Scope: tests added by this task. Synthetic descriptors and values only; Dataverse reads via a fake `IGenericEntityService`.</constraint>
     <constraint source="task 030 review, 2026-12-25">Scope: the parent graph. A lookup the descriptor marks `deferred` is no edge of the load order and is filled in the second pass (organisation primary and billing contacts, an event's event and communication). The registry refuses a set whose other lookups form a cycle, so the graph needs no choice of which edge to defer.</constraint>
+    <constraint source="task 032 review, 2026-12-25">Scope: code-list matching. Use the comparison that `MappingDefinitionLoader` uses to refuse clashing keys (notes/032-mapping-definition.md), so a list that loads has one answer per value.</constraint>
   </constraints>
 
   <knowledge>

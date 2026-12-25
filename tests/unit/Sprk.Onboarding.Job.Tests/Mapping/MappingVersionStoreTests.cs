@@ -52,6 +52,7 @@ public sealed class MappingVersionStoreTests : IDisposable
     }
 
     [Fact]
+    [Trait(JobSettingTests.Needs, JobSettingTests.Cultures)]
     public async Task SaveAsync_OtherKeyOrderCommentsQuotesOrCulture_CreatesNoVersion()
     {
         var first = await SaveNew(Files(MappingFixture.Definition));
@@ -73,7 +74,24 @@ public sealed class MappingVersionStoreTests : IDisposable
     [Fact]
     public async Task SaveAsync_KnownDefinition_HasTheSameHashInEveryRelease() =>
         // Another hash for the same file would make a version, and a full re-map, out of nothing.
-        (await SaveNew(Files(MappingFixture.Definition, ("docket-crosswalk.yaml", "codes: { B: 1.0, A: x }")))).Hash.Should().Be("aa9bedc7d8157c1c10c6562a0efe3ae310305efae3ccaedcfe3382835adcb90b");
+        (await SaveNew(Files(MappingFixture.Definition, ("docket-crosswalk.yaml", "codes: { B: 1.0, A: x }")))).Hash.Should().Be("9976e90284100bb243f861aaac1e6e8179998c7399fc6dd0cdfdb440c21ea25c");
+
+    [Fact]
+    public async Task GetAsync_VersionStoredWithTheFirstMembers_IsReadable()
+    {
+        // As version 1 of the format writes it. A later member of the record is optional, or every stored version becomes unreadable.
+        const string stored = """
+            {"Version":1,"Hash":"ab","Files":{"Definition":"mapping: {}","Companions":{"docket-crosswalk.yaml":"a: 1"}},
+             "Changes":[{"Kind":"Changed","Path":"name","OldValue":"a","NewValue":"b"}],"Content":{"name":"b"}}
+            """;
+        await _fixture.Staging.AppendLedgerEntryAsync(MappingVersionStore.HistoryIdFor(Customer, System), "mapping_versions", "v000000001", BinaryData.FromString(stored));
+
+        var version = await Store.GetAsync(Customer, System, 1);
+
+        version!.Files.Companions.Should().ContainKey("docket-crosswalk.yaml");
+        version.Changes.Should().Equal(new MappingChange(MappingChangeKind.Changed, "name", "a", "b"));
+        version.Content.Should().ContainKey("name");
+    }
 
     [Fact]
     public async Task SaveAsync_BackToAnEarlierContent_IsANewVersion()
@@ -97,6 +115,20 @@ public sealed class MappingVersionStoreTests : IDisposable
         second.Changes.Should().ContainSingle().Which.Path.Should().Be("companions[\"docket-crosswalk.yaml\"]");
         (await Store.GetAsync(Customer, System, 2))!.Files.Companions.Should().Equal(second.Files.Companions);
         third.Changes.Should().ContainSingle().Which.Kind.Should().Be(MappingChangeKind.Removed);
+    }
+
+    // The reader of a companion may take a number as text, where 1.0 is another code than 1.
+    [Theory]
+    [InlineData("1.0", "1")]
+    [InlineData("1.0", "1.00")]
+    [InlineData("1", "\"1\"")]
+    [InlineData("0.12345678901234567890123456789", "0.123456789012345678901234567890")]
+    public async Task SaveAsync_CompanionNumberWrittenAnotherWay_IsAnotherContent(string before, string after)
+    {
+        await SaveNew(Files(MappingFixture.Definition, ("docket-crosswalk.yaml", $"codes: {{ A: [{before}] }}\n")));
+
+        (await SaveNew(Files(MappingFixture.Definition, ("docket-crosswalk.yaml", $"codes: {{ A: [{after}] }}\n")))).Changes
+            .Should().ContainSingle().Which.Path.Should().Be("companions[\"docket-crosswalk.yaml\"]");
     }
 
     [Fact]
@@ -129,7 +161,7 @@ public sealed class MappingVersionStoreTests : IDisposable
     {
         await SaveNew(Files(MappingFixture.Definition));
         var other = Files(MappingFixture.With("order: 2", "order: 3"));
-        var late = new MappingVersionStore(new SaveInBetween(_fixture.Staging, () => SaveNew(other)), _fixture.Loader, _fixture.Logs.For<MappingVersionStore>());
+        var late = Over(new RecordingStore(_fixture.Staging, () => SaveNew(other)));
 
         var result = await late.SaveAsync(Customer, Files(MappingFixture.With("order: 2", "order: 4")));
 
@@ -144,8 +176,7 @@ public sealed class MappingVersionStoreTests : IDisposable
     [InlineData("# another comment\n")]
     public async Task SaveAsync_AnotherSaveOfTheSameContentComesFirst_CreatesNoSecondVersion(string comment)
     {
-        var late = new MappingVersionStore(
-            new SaveInBetween(_fixture.Staging, () => SaveNew(Files(MappingFixture.Definition))), _fixture.Loader, _fixture.Logs.For<MappingVersionStore>());
+        var late = Over(new RecordingStore(_fixture.Staging, () => SaveNew(Files(MappingFixture.Definition))));
 
         var result = await late.SaveAsync(Customer, Files(comment + MappingFixture.Definition));
 
@@ -202,9 +233,11 @@ public sealed class MappingVersionStoreTests : IDisposable
     [InlineData("description: Synthetic data for the tests", "description: Other", "description")]
     [InlineData("format: csv", "format: json", "source.format")]
     [InlineData("headerRows: 1", "headerRows: 2", "source.options.headerRows")]
+    [InlineData("headerRows: 1", "headerRows: 1.0", "source.options.headerRows")]
     [InlineData("source: PEOPLE", "source: PERSONS", "entities.people.source")]
     [InlineData("in: [TM]", "in: [TM, SM]", "entities.trademarks.filter.CASE_TYPE.in")]
     [InlineData("notIn: [DELETED, 9]", "notIn: [DELETED]", "entities.patents.filter.STATUS.notIn")]
+    [InlineData("notIn: [DELETED, 9]", "notIn: [DELETED, 9.0]", "entities.patents.filter.STATUS.notIn")]
     [InlineData("order: 2", "order: 3", "entities.trademarks.order")]
     [InlineData("E-Mail: emailaddress1", "E Mail: emailaddress1", "entities.people.fields.emailaddress1")]
     [InlineData("matchOn: emailaddress1", "matchOn: lastname", "relationships.patents.sprk_assignedattorney1")]
@@ -228,27 +261,33 @@ public sealed class MappingVersionStoreTests : IDisposable
     [Fact]
     public async Task SaveAsync_AnyDefinition_WritesToNoBatchAndNoOtherPartOfStaging()
     {
-        await SaveNew(Files(MappingFixture.Definition));
+        var staging = new RecordingStore(_fixture.Staging);
+
+        (await Over(staging).SaveAsync(Customer, Files(MappingFixture.Definition))).Created.Should().BeTrue();
 
         var history = MappingVersionStore.HistoryIdFor(Customer, System);
-        foreach (var area in Enum.GetValues<StagingArea>())
-        {
-            (await _fixture.Staging.ListTablesAsync(history, area)).Should().BeEmpty();
-        }
-
+        staging.Writes.Should().Equal($"ledger {history} mapping_versions v000000001");
         history.Should().NotBe(Spaarke.Dataverse.Onboarding.ImportBatchStore.BatchIdFor(Customer, System));
     }
 
-    /// <summary>The staging store with another save between this one's read of the latest version and its write.</summary>
-    private sealed class SaveInBetween(IStagingStore inner, Func<Task> save) : IStagingStore
+    private MappingVersionStore Over(IStagingStore staging) => new(staging, _fixture.Loader, _fixture.Logs.For<MappingVersionStore>());
+
+    /// <summary>
+    /// The staging store with a record of every write to it, and where a test asks for it with another save between this one's read of the
+    /// latest version and its first write.
+    /// </summary>
+    private sealed class RecordingStore(IStagingStore inner, Func<Task>? saveInBetween = null) : IStagingStore
     {
-        private bool _saved;
+        private Func<Task>? _saveInBetween = saveInBetween;
+
+        public List<string> Writes { get; } = [];
 
         public async Task<bool> AppendLedgerEntryAsync(Guid batchId, string table, string chunkId, BinaryData entry, CancellationToken ct = default)
         {
-            if (!_saved)
+            Writes.Add($"ledger {batchId} {table} {chunkId}");
+            if (_saveInBetween is { } save)
             {
-                _saved = true;
+                _saveInBetween = null;
                 await save();
             }
 
@@ -259,15 +298,22 @@ public sealed class MappingVersionStoreTests : IDisposable
             inner.ReadLedgerAsync(batchId, table, chunkId, ct);
 
         public Task<long> WriteRowsAsync(
-            Guid batchId, StagingArea area, string table, int part, IAsyncEnumerable<IReadOnlyDictionary<string, object?>> rows, bool overwrite = false, CancellationToken ct = default) =>
-            inner.WriteRowsAsync(batchId, area, table, part, rows, overwrite, ct);
+            Guid batchId, StagingArea area, string table, int part, IAsyncEnumerable<IReadOnlyDictionary<string, object?>> rows, bool overwrite = false, CancellationToken ct = default)
+        {
+            Writes.Add($"rows {batchId} {area} {table} {part}");
+            return inner.WriteRowsAsync(batchId, area, table, part, rows, overwrite, ct);
+        }
 
         public IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadRowsAsync(
             Guid batchId, StagingArea area, string table, int? part = null, CancellationToken ct = default) => inner.ReadRowsAsync(batchId, area, table, part, ct);
 
         public Task<IReadOnlyList<string>> ListTablesAsync(Guid batchId, StagingArea area, CancellationToken ct = default) => inner.ListTablesAsync(batchId, area, ct);
 
-        public Task PutReportAsync(Guid batchId, StagingReportName name, BinaryData content, CancellationToken ct = default) => inner.PutReportAsync(batchId, name, content, ct);
+        public Task PutReportAsync(Guid batchId, StagingReportName name, BinaryData content, CancellationToken ct = default)
+        {
+            Writes.Add($"report {batchId} {name}");
+            return inner.PutReportAsync(batchId, name, content, ct);
+        }
 
         public Task<BinaryData?> GetReportAsync(Guid batchId, StagingReportName name, CancellationToken ct = default) => inner.GetReportAsync(batchId, name, ct);
     }

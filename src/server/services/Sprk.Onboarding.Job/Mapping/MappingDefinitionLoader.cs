@@ -104,7 +104,7 @@ public sealed class MappingDefinitionLoader(TableDescriptorRegistry tables, Tran
                 Source = Text(node.Get("source")),
                 Order = node.Get("order").Value as long? ?? 0,
                 Filters = [.. node.Get("filter").MembersOrNone.OrderBy(filter => filter.Key, StringComparer.Ordinal)
-                    .Select(filter => new SourceFilter(filter.Key, Texts(filter.Value.Get("in")), Texts(filter.Value.Get("notIn"))))],
+                    .Select(filter => new SourceFilter(filter.Key, Compared(filter.Value.Get("in")), Compared(filter.Value.Get("notIn"))))],
                 Fields = [.. fields.Values],
             };
 
@@ -265,15 +265,49 @@ public sealed class MappingDefinitionLoader(TableDescriptorRegistry tables, Tran
                 Column(column, descriptor, choice);
             }
 
+            var ignoreCase = node.Get("ignoreCase").Value is true;
+            var values = new Dictionary<string, object>(CodeList.KeyComparer(ignoreCase));
+            var lines = new Dictionary<string, int>(CodeList.KeyComparer(ignoreCase));
+            foreach (var (source, value) in node.Get("values").MembersOrNone)
+            {
+                CheckTrimmed(value, source);
+                if (!lines.TryAdd(source, value.Line))
+                {
+                    Error(value, $"This source value is the one on line {lines[source]} in another case, and the list has 'ignoreCase: true'.");
+                }
+                else if (value.Value is { } code)
+                {
+                    values.Add(source, code);
+                }
+            }
+
             return new CodeList
             {
                 Name = name,
                 Target = new(kind, Text(table), Text(column)),
-                Values = node.Get("values").MembersOrNone.Where(value => value.Value.Value is not null)
-                    .ToDictionary(value => value.Key, value => value.Value.Value!, StringComparer.Ordinal),
+                Values = values,
                 Default = node.Get("default").Value,
-                IgnoreCase = node.Get("ignoreCase").Value is true,
+                IgnoreCase = ignoreCase,
             };
+        }
+
+        /// <summary>The values of a filter, which a row's value is compared with after trimming.</summary>
+        private IReadOnlyList<string>? Compared(MarkedNode node)
+        {
+            foreach (var item in node.ItemsOrNone)
+            {
+                CheckTrimmed(item, Text(item));
+            }
+
+            return Texts(node);
+        }
+
+        private void CheckTrimmed(MarkedNode at, string text)
+        {
+            if (text.Length != text.Trim().Length)
+            {
+                Error(at, "This source value has white space around it, and a row's value is compared without, so it would never match.");
+            }
         }
 
         private UsersMap Users(MarkedNode node)

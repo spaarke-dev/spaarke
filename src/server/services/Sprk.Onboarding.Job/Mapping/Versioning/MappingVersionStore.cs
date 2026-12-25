@@ -11,6 +11,7 @@ namespace Sprk.Onboarding.Job.Mapping.Versioning;
 public sealed record MappingFiles(string Definition, IReadOnlyDictionary<string, string> Companions);
 
 /// <summary>One stored version of a customer's mapping for one source system. It never changes once written.</summary>
+/// <remarks>A version is stored as this record reads it, for good: a further member is optional, never <c>required</c>.</remarks>
 public sealed record MappingVersion
 {
     /// <summary>The version number, from 1 without a gap; a batch pins it (<c>sprk_mappingversion</c>).</summary>

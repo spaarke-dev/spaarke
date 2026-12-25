@@ -59,6 +59,7 @@
     <constraint source="project">Scope: content files. `docket-abbreviations.json` and `docket-target-aliases.json` hold only generic docketing vocabulary, never a customer's label. Every alias targets an event-type code that exists in `sprk_eventtype_ref`. Both carry a `version` and are copied to the job output as content. Rules-engine codes are never used as alias targets.</constraint>
     <constraint source="NFR-07">Scope: logs. Batch id, counts per method and status, and duration only. Labels go only into the working crosswalk and the `docketCrosswalkSuggestions` section in staging.</constraint>
     <constraint source="ADR-052">Scope: the job. No reference to `Sprk.Bff.Api`; registered as `IOnboardingStage` through its own Suggestions extension method; deterministic, so a re-run on the same input is byte-identical.</constraint>
+    <constraint source="task 032 review, 2026-12-25">Scope: template lookup. A source system is often customer-specific while a template is per product, and `SourceTemplateLoader.LoadAsync` answers null for an unknown name. Add an optional `source.template` to the definition, and tell a named template that does not exist from none named. A template's files saved as they are would file the history under the template's own source system: replace it first.</constraint>
   </constraints>
 
   <knowledge>
