@@ -72,7 +72,7 @@ internal sealed record EngineEventMiss(Guid EventId, EngineEventStamp Stamp, Dat
 /// be period work of the right it is about. The write is for that version only, so whatever the caller checked still holds.
 /// </summary>
 /// <param name="SourceActionId">The Action the Task was read under; its intent key must bind it to that Action and to its member key.</param>
-/// <param name="Outcome">Completed or Abandoned, nothing else.</param>
+/// <param name="Outcome">Completed, Abandoned or NotApplicable, nothing else.</param>
 /// <param name="ClosedOn">The day recorded (the completed date with Completed).</param>
 internal sealed record EngineEventActionClose(
     Guid EventId, EngineEventStamp Stamp, Guid SourceActionId, Spaarke.Rules.Model.ContentCompletionOutcome Outcome, DateOnly ClosedOn, long RowVersion);
@@ -911,14 +911,15 @@ internal sealed class EngineEventWriter
 
     /// <summary>
     /// Task 405b part 2 (ruling R4): closes the open renewal Task <see cref="EngineEventActionClose.EventId"/> because its period's outcome is recorded by
-    /// an Action, through the close's own write (<see cref="CloseFields"/>, <see cref="WriteClosesAsync"/>): Completed or Abandoned, the completion
-    /// Action's run id, and the application's own systemuser as the closer, source <see cref="Outcomes.Fields.FieldValueSource.Engine"/>. Never a person,
+    /// an Action, through the close's own write (<see cref="CloseFields"/>, <see cref="WriteClosesAsync"/>): Completed, Abandoned or
+    /// (a period closed as Not payable, task 405ad) NotApplicable, the completion Action's run id, and the application's own systemuser as the closer,
+    /// source <see cref="Outcomes.Fields.FieldValueSource.Engine"/>. Never a person,
     /// never a delete. Only the renewal completion intake calls it (<c>EngineEventWriterCallerGuardTests</c>).
     /// </summary>
     /// <remarks>
     /// <para><b>Order of checks (each fails closed; nothing is written on a refusal).</b> (1) the route is a known <see cref="EngineRunKind.ActionClose"/>
-    /// route, else <see cref="RouteUnknownCode"/> / <see cref="ActionCloseRouteCode"/>; (2) the close names a row, an Action, a day and Completed or
-    /// Abandoned, else <see cref="CloseShapeCode"/>, with a complete stamp, else <see cref="StampIncompleteCode"/>; (3) the application's systemuser is
+    /// route, else <see cref="RouteUnknownCode"/> / <see cref="ActionCloseRouteCode"/>; (2) the close names a row, an Action, a day and Completed,
+    /// Abandoned or NotApplicable, else <see cref="CloseShapeCode"/>, with a complete stamp, else <see cref="StampIncompleteCode"/>; (3) the application's systemuser is
     /// read, else <see cref="ActionCloseActorUnknownCode"/>; (4) the row is read app-only: absent is <see cref="EngineEventWriteOutcome.NotFound"/>, and a
     /// version other than the caller's is a <see cref="EngineEventWriteOutcome.Conflict"/>; then the engine's stamps, creator and seal
     /// (<see cref="NotEngineEventCode"/>, <see cref="NotEngineTaskCode"/>, <see cref="Core.ExecutorCodes.SealRefused"/>), the rule key, open work (<see cref="NotOpenCode"/>), a renewal period's
@@ -937,7 +938,8 @@ internal sealed class EngineEventWriter
         }
 
         if (close.EventId == Guid.Empty || close.SourceActionId == Guid.Empty || close.ClosedOn == default
-            || close.Outcome is not (Spaarke.Rules.Model.ContentCompletionOutcome.Completed or Spaarke.Rules.Model.ContentCompletionOutcome.Abandoned))
+            || close.Outcome is not (Spaarke.Rules.Model.ContentCompletionOutcome.Completed or Spaarke.Rules.Model.ContentCompletionOutcome.Abandoned
+                or Spaarke.Rules.Model.ContentCompletionOutcome.NotApplicable))
         {
             return EngineEventWriteResult.Refused(CloseShapeCode);
         }

@@ -198,7 +198,7 @@ public sealed class ClosureConfirmRenewalTests
         OutOfDateOrNoted(result, switchedOn);
         if (switchedOn)
             result.Refusal!.Extensions.Should().BeNull("the answer never says which input it was");
-        _log.Text.Should().Contain("rules.exec.").And.NotContain("2022").And.NotContain("asset.dates");
+        _log.Text.Should().Contain("rules.exec.").And.NotMatchRegex("(?<![0-9a-fA-F-])2022(?![0-9a-fA-F])").And.NotContain("asset.dates");
     }
 
     [Theory(DisplayName = "405n must-fire: the period has an outcome already: with the renewal switch on nothing is written; off, the item is confirmed, nothing is written to the renewal (no date, no outcome), and the note stays with the record of who confirmed")]

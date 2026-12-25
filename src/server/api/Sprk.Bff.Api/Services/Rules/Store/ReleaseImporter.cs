@@ -61,6 +61,12 @@ public static class ReleaseImportErrors
     public const string StoredBundleInvalid = "rules.release.stored_bundle_invalid";
 
     /// <summary>
+    /// A stored release holds a rule with a domain or a trigger this build does not know, or with a reserved name it does not evaluate
+    /// (task 405ad, rule 18a). The whole release is refused: no evaluation runs on it. The detail names the rule and the kind.
+    /// </summary>
+    public const string UnknownMarker = "rules.release.unknown_marker";
+
+    /// <summary>
     /// uac-r2 K3 (notes/fix-404-k3-held-secure.md), TEMPORARY: the bundle has an UpdateField outcome whose field is a column of the engine
     /// event (a final due date or a base date), whose held change could carry values. Nothing was written. Lifted when 413c brings the
     /// opaque-token storage.

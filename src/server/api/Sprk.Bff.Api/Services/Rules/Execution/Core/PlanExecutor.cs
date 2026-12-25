@@ -336,14 +336,14 @@ internal static class ExecutorCodes
 
     /// <summary>
     /// Task 405n (uac-r2, 2026-12-24): the period is planned and has no Task, because the held item that has the Task's key was closed without being confirmed. The key
-    /// cannot be used twice, so nothing is made, and the plan's Task never counts as applied. What to do: delete the closed item; the next evaluation makes the
-    /// period's Task again. The review item beside the text names the closed item (<see cref="Evaluation.RunDiagnostic.RowIds"/>) and the period
+    /// cannot be used twice, so nothing is made, and the plan's Task never counts as applied. What to do: check the period's dates, and
+    /// create a Task by hand when it still needs one; a run that is complete is not made again. The review item beside the text names the closed item (<see cref="Evaluation.RunDiagnostic.RowIds"/>) and the period
     /// (<see cref="Evaluation.RunDiagnostic.MemberKey"/>).
     /// </summary>
     internal const string PeriodBlockedByClosedItem = "rules.exec.period_blocked_by_closed_item";
 
     internal const string PeriodBlockedByClosedItemText =
-        "This renewal period is planned again, and its Task was closed without being confirmed, so the period has no Task. Delete the closed Task; it is created again the next time the renewal period is planned. If you may not delete it, ask someone who may.";
+        "This renewal period is planned again, and its Task was closed without being confirmed, so the period has no Task. Check the period's dates; if it still needs a Task, create one yourself.";
 
     /// <summary>
     /// Task 405n: the period's held item is of a later version of its rule than the one in force, so it is not updated and no second item is made. What to do: put

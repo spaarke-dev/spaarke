@@ -316,7 +316,8 @@ public sealed partial class IpRenewalCompletionIntakeTests
                     });
                 }
 
-                test._log.Text.Should().NotContain("secret-405").And.NotContain("2027-01").And.NotMatchRegex("(?<![0-9a-fA-F-])1999(?![0-9a-fA-F])").And.NotContain("Mars").And.NotContain("UTC+01");
+                test._log.Text.Should().NotContain("secret-405").And.NotContain("2027-01").And.NotContain("Mars").And.NotContain("UTC+01")
+                    .And.NotMatchRegex("(?<![0-9a-fA-F-])1999(?![0-9a-fA-F])", "the base date is not logged; an id may hold these digits");
             }
     }
 
@@ -449,22 +450,23 @@ public sealed partial class IpRenewalCompletionIntakeTests
     }
 
     [Theory(DisplayName = "405b part 2 F1: which of IP's outcomes each kind accepts, over every value of the column")]
-    [InlineData(null, "period_not_recorded", "period_not_recorded")]
-    [InlineData(IpFactCodes.OutcomePaid, null, "period_paid")]
-    [InlineData(IpFactCodes.OutcomePaidOtherChannel, null, "period_paid")]
-    [InlineData(100000002L, "period_not_paid", "period_not_abandoned")] // Not payable
-    [InlineData(IpFactCodes.OutcomeAbandoned, "period_not_paid", null)]
-    [InlineData(100000004L, "period_not_paid", "period_not_abandoned")] // Cancelled
-    [InlineData(IpFactCodes.OutcomeOnHold, "period_not_recorded", "period_not_recorded")]
-    [InlineData(100000009L, "renewal_untrusted", "renewal_untrusted")] // a value this code does not know
-    public async Task EachKind_AcceptsItsOutcomes(long? outcome, string? completed, string? lapse)
+    [InlineData(null, "period_not_recorded", "period_not_recorded", "period_not_recorded")]
+    [InlineData(IpFactCodes.OutcomePaid, null, "period_paid", "period_other_outcome")]
+    [InlineData(IpFactCodes.OutcomePaidOtherChannel, null, "period_paid", "period_other_outcome")]
+    [InlineData(100000002L, "period_not_paid", "period_not_abandoned", null)] // Not payable
+    [InlineData(IpFactCodes.OutcomeAbandoned, "period_not_paid", null, "period_other_outcome")]
+    [InlineData(100000004L, "period_not_paid", "period_not_abandoned", "period_other_outcome")] // Cancelled
+    [InlineData(IpFactCodes.OutcomeOnHold, "period_not_recorded", "period_not_recorded", "period_not_recorded")]
+    [InlineData(100000009L, "renewal_untrusted", "renewal_untrusted", "renewal_untrusted")] // a value this code does not know
+    public async Task EachKind_AcceptsItsOutcomes(long? outcome, string? completed, string? lapse, string? notPayable)
     {
         foreach (var kind in Enum.GetValues<IpRenewalOutcomeKind>())
         {
             var test = new IpRenewalCompletionIntakeTests();
             var task = test._world.AddTask(Due, member: $"period:{N}/due").Id;
             test._ip.Row(N, outcome, "2027-01-15", "2027-01-11T14:30:00Z").Closed(kind == IpRenewalOutcomeKind.Lapsed);
-            var code = kind == IpRenewalOutcomeKind.Completed ? completed : lapse;
+            test._world.ReleaseRead = NotPayableRelease;
+            var code = kind == IpRenewalOutcomeKind.Completed ? completed : kind == IpRenewalOutcomeKind.NotPayable ? notPayable : lapse;
 
             var result = await test.RaiseAsync(Raise(kind));
 
@@ -867,7 +869,7 @@ public sealed partial class IpRenewalCompletionIntakeTests
         (await RaiseAsync(Raise())).Code.Should().Be(IpRenewalCompletionCodes.RenewalUnavailable, "a time-out that is not the caller's is a fault");
     }
 
-    [Theory(DisplayName = "405b part 2: of IP's data a raise reads the period's own row, eleven columns, and for Lapsed alone the right's lifecycle; nothing else")]
+    [Theory(DisplayName = "405b part 2: of IP's data a raise reads the period's own row, twelve columns, and for Lapsed alone the right's lifecycle; nothing else")]
     [InlineData(nameof(IpRenewalOutcomeKind.Completed))]
     [InlineData(nameof(IpRenewalOutcomeKind.LapseInstructed))]
     [InlineData(nameof(IpRenewalOutcomeKind.Lapsed))]
@@ -879,7 +881,7 @@ public sealed partial class IpRenewalCompletionIntakeTests
         await RaiseAsync(Raise(kind));
 
         var row = (IpRenewalPeriodWriter.Table, IpRenewalRowId.RowIdOf(Right, null, N),
-            "createdby,createdonbehalfby,sprk_decidedon,sprk_designitemid,sprk_duedate,sprk_officetimezone,sprk_outcome,sprk_paidon,sprk_periodnumber,sprk_periodscovered,sprk_rightid");
+            "createdby,createdonbehalfby,sprk_decidedon,sprk_designitemid,sprk_duedate,sprk_engineruleref,sprk_officetimezone,sprk_outcome,sprk_paidon,sprk_periodnumber,sprk_periodscovered,sprk_rightid");
         _ip.Reads.Should().Equal(kind == IpRenewalOutcomeKind.Lapsed ? [row, ("sprk_ipright", Right, "sprk_lifecycle")] : [row]);
     }
 
@@ -974,8 +976,9 @@ public sealed partial class IpRenewalCompletionIntakeTests
         rig.Switch, NullLogger<IpRenewalCompletionIntake>.Instance);
 
     private static IpRenewalCompletion Raise(IpRenewalOutcomeKind kind = IpRenewalOutcomeKind.Completed, int period = N) => new(
-        "1.6.0", IpRenewalRowId.RowIdOf(Right, null, period), Right, null, period, kind, kind == IpRenewalOutcomeKind.Completed ? "PAID" : "ABANDONED",
-        new LocalDate(2027, 1, 14), "USER", null, Instant.FromUtc(2027, 1, 14, 9, 0));
+        "1.6.0", IpRenewalRowId.RowIdOf(Right, null, period), Right, null, period, kind,
+        kind == IpRenewalOutcomeKind.Completed ? "PAID" : kind == IpRenewalOutcomeKind.NotPayable ? "NOT_PAYABLE" : "ABANDONED",
+        new LocalDate(2027, 1, 14), "USER", kind == IpRenewalOutcomeKind.NotPayable ? CloseRecord : null, Instant.FromUtc(2027, 1, 14, 9, 0));
 
     private static IpRenewalCompletion WithDesignItem(IpRenewalCompletion raise, Guid item) =>
         raise with { DesignItemId = item, RenewalId = IpRenewalRowId.RowIdOf(raise.RightId, item, raise.PeriodNumber) };
@@ -1079,6 +1082,7 @@ public sealed partial class IpRenewalCompletionIntakeTests
                 ["sprk_periodnumber"] = period,
                 ["sprk_duedate"] = new DateTime(2027, 1, 31),
                 ["sprk_officetimezone"] = "America/New_York",
+                ["sprk_engineruleref"] = EventOutcomeTestData.RuleKey,
             };
             if (outcome is { } value)
                 row["sprk_outcome"] = new OptionSetValue((int)value);

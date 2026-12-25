@@ -41,7 +41,7 @@ public sealed class ActionRuleLookup
         // and looks at that version's trigger after.
         var byTrigger = byKey.Values
             .SelectMany(versions => versions
-                .Select(i => rules[i].Document.Match.Trigger).OfType<ActionTypeTrigger>().Select(t => t.Code).Distinct(StringComparer.Ordinal)
+                .Select(i => rules[i].Document.Match.Trigger).OfType<ActionTypeTrigger>().SelectMany(t => t.Codes).Distinct(StringComparer.Ordinal)
                 .Select(code => (Code: code, Versions: versions)))
             .GroupBy(t => t.Code, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.SelectMany(t => t.Versions).Order().ToArray(), StringComparer.Ordinal);

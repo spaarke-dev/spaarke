@@ -28,16 +28,16 @@ export interface Facet {
   count: number;
 }
 
-/** Facets cover the whole release; filters never change them. `stage` is absent until the server provides it (task 606b). */
+/** Facets cover the whole release; filters never change them. `stages` is absent when the server does not send it (task 606b). */
 export interface RuleFacets {
   jurisdictions: Facet[];
   ipTypes: Facet[];
   ruleTypes: Facet[];
   triggers: Facet[];
-  stage?: Facet[];
+  stages?: Facet[];
 }
 
-/** One rule version in the list. `trigger` (the Action type code) is the rule family. */
+/** One rule version in the list. `triggers` (every Action type code the rule triggers on, in its order) is the rule family. */
 export interface RuleSummary {
   ruleKey: string;
   version: number;
@@ -45,7 +45,7 @@ export interface RuleSummary {
   ruleType: string;
   jurisdictions: string[];
   ipTypes: string[];
-  trigger: string | null;
+  triggers: string[];
   /** Task 606b; absent or null before it. */
   stage?: string | null;
   assurance: string;
@@ -85,7 +85,7 @@ export interface RuleDetail {
   ruleType: string;
   jurisdictions: string[];
   ipTypes: string[];
-  trigger: string | null;
+  triggers: string[];
   stage?: string | null;
   assurance: string;
   assuranceLabel: string;
@@ -171,6 +171,9 @@ const textOrNull = (v: unknown): string | null => (typeof v === 'string' && v.le
 const num = (v: unknown, fallback = 0): number => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
 const texts = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
 
+/** Every trigger of a rule. An answer without `triggers` has one trigger at most, in `trigger`. */
+const triggersOf = (raw: Json): string[] => (Array.isArray(raw.triggers) ? texts(raw.triggers) : texts([textOrNull(raw.trigger)]));
+
 function facets(v: unknown): Facet[] {
   if (!Array.isArray(v)) return [];
   return v.filter(isObject).map(f => ({ value: text(f.value), count: num(f.count) }));
@@ -184,7 +187,7 @@ function summary(raw: Json): RuleSummary {
     ruleType: text(raw.ruleType),
     jurisdictions: texts(raw.jurisdictions),
     ipTypes: texts(raw.ipTypes),
-    trigger: textOrNull(raw.trigger),
+    triggers: triggersOf(raw),
     stage: textOrNull(raw.stage),
     assurance: text(raw.assurance),
     assuranceLabel: text(raw.assuranceLabel),
@@ -212,7 +215,7 @@ export function readPage(body: unknown): RulesPage {
       ruleTypes: facets(f.ruleTypes),
       triggers: facets(f.triggers),
       // Present only when the server sends it (task 606b): the page shows the stage filter only then.
-      ...(Array.isArray(f.stage) ? { stage: facets(f.stage) } : {}),
+      ...(Array.isArray(f.stages) ? { stages: facets(f.stages) } : {}),
     },
   };
 }
@@ -228,7 +231,7 @@ export function readDetail(body: unknown): RuleDetail {
     ruleType: text(raw.ruleType),
     jurisdictions: texts(raw.jurisdictions),
     ipTypes: texts(raw.ipTypes),
-    trigger: textOrNull(raw.trigger),
+    triggers: triggersOf(raw),
     stage: textOrNull(raw.stage),
     assurance: text(raw.assurance),
     assuranceLabel: text(raw.assuranceLabel),

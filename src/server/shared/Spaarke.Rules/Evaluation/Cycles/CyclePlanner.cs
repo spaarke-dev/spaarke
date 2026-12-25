@@ -249,15 +249,17 @@ internal sealed class CyclePlan
 /// lifecycle (contract 1.3.0 section 3.4 step 7: the right stays In force until the office confirms the lapse). Neither holds for a period at
 /// or below the limit of the right's reinstatement (below).</item>
 /// <item>An open period (<c>openPeriodNumber</c>) is planned again (a recalculation; W3 updates the open row and refuses N+1).</item>
-/// <item>Otherwise the first period after the last recorded one; with parameter 14a the parent's last paid period counts too.</item>
+/// <item>Otherwise the first period after the highest of the last recorded one, with parameter 14a the parent's last paid one, and the last one that is not
+/// payable (<c>lastNotPayablePeriod</c>, contract 1.10.0; task 405ad). A document that leaves that fact out has none. It is no record of the right: it does not
+/// say whether the right was abandoned, and one of the parent does not count.</item>
 /// <item>With no renewal history, the first period still payable on the as-of date: its grace end (or due date, without grace),
 /// rolled, is on or after the as-of date. A right imported mid-life gets its current period.</item>
 /// </list>
 /// <para><b>A reinstated right (contract 1.9.0; task 405d).</b> <c>asset.renewal.reinstatement</c> is there only for a right that was reinstated; without it
 /// everything is as above. Its <c>skippedThroughPeriod</c> is the limit: a period at or below it is history, whatever was recorded for it, and it counts as
-/// done. The next period is then the first after it, after the last recorded one and after the parent's paid ones that was still payable on the day the plan
-/// judges by: its grace end, or its due date without grace, rolled, is on or after that day. With a period of the right recorded above the limit (any recorded
-/// one when there is no limit) that day is <c>reinstatedOn</c>: the series goes on, and the period does not change from one as-of date to the next. With none it
+/// done. The next period is then the first after it, after the last recorded one, after the parent's paid ones and after the last not payable one that was still
+/// payable on the day the plan judges by: its grace end, or its due date without grace, rolled, is on or after that day. With a period of the right recorded, or
+/// not payable, above the limit (any one when there is no limit) that day is <c>reinstatedOn</c>: the series goes on, and the period does not change from one as-of date to the next. With none it
 /// is the later of <c>reinstatedOn</c> and the as-of date, as for a right with no history: the current period is planned. A period the parent paid counts as
 /// done, but is no record of this right. The periods before the planned one are passed over and returned (<see cref="CyclePlan.PassedOver"/>). A last
 /// payable day that cannot be rolled has passed only when it was before that day by more than a roll can move it (<c>RollReachDays</c>); otherwise the plan
@@ -284,6 +286,7 @@ internal static class CyclePlanner
     internal const string LastRecordedFact = "asset.renewal.lastRecordedPeriod";
     internal const string LastPaidFact = "asset.renewal.lastPaidPeriod";
     internal const string OpenPeriodFact = "asset.renewal.openPeriodNumber";
+    internal const string LastNotPayableFact = "asset.renewal.lastNotPayablePeriod";
     internal const string UnavailableFact = "asset.unavailableFacts";
     internal const string SkippedThroughFact = "asset.renewal.reinstatement.skippedThroughPeriod";
     internal const string ReinstatedOnFact = "asset.renewal.reinstatement.reinstatedOn";
@@ -406,6 +409,11 @@ internal static class CyclePlanner
         var lastPaid = Integer(LastPaidFact, RenewalFact, facts, missing);
         var open = Integer(OpenPeriodFact, RenewalFact, facts, missing);
 
+        // The last period that is not payable (contract 1.10.0; task 405ad). Left out it is none, never a missing fact; the trace names it only when there is one.
+        var lastNotPayable = untraced.TryRead(LastNotPayableFact, out var notPayable) && notPayable.Kind != FactKind.Null
+            ? Integer(LastNotPayableFact, null, facts, missing)
+            : null;
+
         // Parameter 14a: terms paid at the procedural parent count for this right.
         var parentPaid = cycle.InheritPaidTermsFromParent ? Integer(ParentPaidFact, ParentFact, facts, missing) : null;
 
@@ -472,6 +480,8 @@ internal static class CyclePlanner
             return new CyclePlan { Kind = CyclePlanKind.Abandoned }; // one payment for several terms, of which the last is above the limit
         }
 
+        // What the plan starts after. The limit of a reinstatement comes on top, below.
+        var done = Max(Max(lastRecorded, parentPaid), lastNotPayable);
         var view = View(ctx, cycle.Roll);
         var passedOver = new List<PassedOver>();
         CyclePeriod? selected;
@@ -481,19 +491,20 @@ internal static class CyclePlanner
                 ?? throw Stop.With(Defect("The open renewal period " + Diagnostics.Number(openNumber) + " is not a term of this series."));
             if (reinstatement is not null)
             {
-                passedOver = Beside(selected, reinstatement.On, Max(Max(lastRecorded, parentPaid), limit), cycle, periods, view);
+                passedOver = Beside(selected, reinstatement.On, Max(done, limit), cycle, periods, view);
             }
         }
         else if (reinstatement is not null)
         {
-            // With nothing of the right recorded above the limit the series starts again, from the as-of date when that is the later day.
-            var goesOn = lastRecorded is not null && !(lastRecorded <= limit);
+            // With nothing of the right recorded or not payable above the limit the series starts again, from the as-of date when that is the later day.
+            var own = Max(lastRecorded, lastNotPayable);
+            var goesOn = own is not null && !(own <= limit);
             var day = goesOn ? reinstatement.On : LocalDate.Max(reinstatement.On, ctx.AsOf);
-            selected = PayableOn(day, Max(Max(lastRecorded, parentPaid), limit), cycle, periods, view, passedOver);
+            selected = PayableOn(day, Max(done, limit), cycle, periods, view, passedOver);
         }
-        else if (Max(lastRecorded, parentPaid) is { } done)
+        else if (done is { } last)
         {
-            selected = periods.FirstOrDefault(p => p.FirstTerm > done);
+            selected = periods.FirstOrDefault(p => p.FirstTerm > last);
         }
         else
         {

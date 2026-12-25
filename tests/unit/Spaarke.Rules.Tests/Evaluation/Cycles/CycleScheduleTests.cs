@@ -1367,9 +1367,11 @@ public sealed class CycleScheduleTests
     {
         foreach (var rule in new[] { ExampleRule("rule.valid.cycle-schedule.json"), ExampleRule("rule.valid.cycle-schedule-helios.json"), SpikeRule("US/US-TM-MADRID-S71.json"), SpikeRule("US/US-TM-RENEWAL-S8-S9.json") })
         {
-            var trigger = rule["match"]!["trigger"]!.GetValue<string>();
-            var plan = Evaluator.Evaluate(Ctx([rule], Patent(Date("2023-08-15")), trigger, Date("2023-08-15")));
-            plan.Validate();
+            foreach (var trigger in ((ActionTypeTrigger)Compile(rule).Document.Match.Trigger).Codes)
+            {
+                var plan = Evaluator.Evaluate(Ctx([rule], Patent(Date("2023-08-15")), trigger, Date("2023-08-15")));
+                plan.Validate();
+            }
         }
     }
 

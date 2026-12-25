@@ -659,7 +659,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
             {
                 RuleStoreLoadState.NoRelease => "rules.release.none",
                 RuleStoreLoadState.Pending => "rules.release.pending",
-                _ => "rules.release.unavailable",
+                _ => load.ErrorCode ?? "rules.release.unavailable",
             };
             return await FailAsync(job, recorder, state, code, retryable: true, stopwatch, ct).ConfigureAwait(false);
         }

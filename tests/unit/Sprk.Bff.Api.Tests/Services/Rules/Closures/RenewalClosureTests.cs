@@ -492,6 +492,56 @@ public sealed class RenewalClosureTests
         _r.Rig.Submitted.Should().BeEmpty();
     }
 
+    // ── The period closed by a person at IP (task 405ad, rule 8) ──
+
+    /// <summary>A person closed the period at IP as Not payable: the outcome, the time and the person, and no paid date.</summary>
+    private void ClosedAtIpAsNotPayable()
+    {
+        _r.RenewalRow!["sprk_outcome"] = new OptionSetValue((int)IpRenewalDecisionRules.OutcomeNotPayable);
+        _r.RenewalRow["sprk_decidedon"] = new DateTime(2027, 1, 18, 9, 0, 0, DateTimeKind.Utc);
+        _r.RenewalRow["sprk_decidedbyid"] = new EntityReference("systemuser", OtherPerson);
+        _r.RenewalRow.RowVersion = (long.Parse(_r.RenewalRow.RowVersion) + 1).ToString();
+    }
+
+    /// <summary>The Task is closed, IP keeps the person's outcome, and the close recorded nothing beyond itself.</summary>
+    private void OnlyTheTaskIsClosed()
+    {
+        _r.Rig.Status(DueTask).Should().Be(EventStatusCode.Completed, "the close is kept");
+        _r.RenewalRow!.GetAttributeValue<OptionSetValue>("sprk_outcome").Value.Should().Be((int)IpRenewalDecisionRules.OutcomeNotPayable);
+        (_r.IpWrites, _r.PaidOnAtIp, _r.Rig.Writes.Count, _r.Rig.Claims.Rows.Count, _r.Rig.Submitted.Count).Should().Be((0, null, 1, 0, 0));
+    }
+
+    [Fact(DisplayName = "405ad rule 8: a Task's close that IP could not take, repeated after a person closed the period as Not payable, is final: 422 renewal_refused with IP's decision_closed, asked once per request and the same every time; no Action")]
+    public async Task RepeatedClose_DecisionClosed_IsFinal()
+    {
+        _r.FailIpReads = true;
+        (await _r.CloseAsync(DueTask, on: new DateOnly(2027, 1, 15))).Refusal!.ErrorCode.Should().Be(ClosureCodes.RenewalNotRecorded);
+        _r.FailIpReads = false;
+        ClosedAtIpAsNotPayable();
+
+        for (var repeat = 1; repeat <= 2; repeat++)
+        {
+            var asked = _r.WriterAsked;
+            var refusal = (await _r.CloseAsync(DueTask)).Refusal!;
+
+            (refusal.Status, refusal.ErrorCode, refusal.ReasonCode).Should().Be((422, ClosureCodes.RenewalRefused, "ip_renewal.decision_closed"));
+            (_r.WriterAsked - asked).Should().Be(1, "the engine does not ask IP again by itself");
+            OnlyTheTaskIsClosed();
+        }
+    }
+
+    [Fact(DisplayName = "405ad: a person closes the period at IP while its Task is being closed as Completed: IP keeps the person's outcome, and the one who closed the Task is told, 422 renewal_refused with decision_closed; no Action")]
+    public async Task PersonAndTaskCloseAtOnce_OneOutcome_TheOtherIsTold()
+    {
+        _r.Rig.OnWritten = ClosedAtIpAsNotPayable; // after the close read the period as open, before it tells IP
+
+        var refusal = (await _r.CloseAsync(DueTask, on: new DateOnly(2027, 1, 15))).Refusal!;
+
+        (refusal.Status, refusal.ErrorCode, refusal.ReasonCode).Should().Be((422, ClosureCodes.RenewalRefused, IpRenewalDecisionRules.DecisionClosedCode));
+        refusal.Detail.Should().Be("The Task was closed, but the renewal could not be recorded as paid, so its next period was not planned. Check the renewal.");
+        OnlyTheTaskIsClosed();
+    }
+
     // ── A Task closed while its record is still open ──
 
     /// <summary>A first close opened the record and was not written; the Task was then set to Completed with the same outcome and date elsewhere.</summary>

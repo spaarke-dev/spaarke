@@ -104,8 +104,8 @@ internal sealed class ReleaseSet
             var d = rule.Document;
             if (d.Match.Trigger is not ActionTypeTrigger trigger || !d.Scope.IpTypes.Contains(key.IpType)) continue;
             if (!d.Scope.Offices.Contains(key.Office, StringComparer.Ordinal) && !d.Scope.Offices.Contains("ANY", StringComparer.Ordinal)) continue;
-            if (d.RuleType == RuleType.CycleSchedule) cycle.Add(trigger.Code);
-            else if (d.RuleType == RuleType.DeadlineFamily) other.Add(trigger.Code);
+            if (d.RuleType == RuleType.CycleSchedule) cycle.UnionWith(trigger.Codes);
+            else if (d.RuleType == RuleType.DeadlineFamily) other.UnionWith(trigger.Codes);
         }
         return new KeyTriggers(cycle.ToArray(), other.ToArray());
     });

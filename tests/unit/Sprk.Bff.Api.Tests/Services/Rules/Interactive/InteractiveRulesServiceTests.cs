@@ -436,6 +436,22 @@ public sealed class InteractiveRulesServiceTests(Xunit.Abstractions.ITestOutputH
         result.Refusal.ReasonCode.Should().Be("rules.release.none");
     }
 
+    [Fact(DisplayName = "405ad: with a release that holds a marker the preview is a 503 whose reason is the release's own code")]
+    public async Task Preview_WithAMarkerInTheRelease_Is503WithItsCode()
+    {
+        var rig = await EvaluationRig.CreateAsync();
+        rig.Store.ReplaceStored(Store.RulesReleaseFiles.WithMarker("UnknownTrigger").Release);
+        rig.Rows.AddAction(EvaluationRig.ActionId, "US.PAT.OA.NONFINAL.MAILED", BaseDate);
+        var right = RulesFactTestSupport.RightIdOf("patent-us-continuation");
+        var service = new InteractiveRulesService(rig.Rows.Service, rig.Facts, rig.Store.Store, new RecordingExecutor(), rig.Recorder, rig.Time, NullLogger<InteractiveRulesService>.Instance);
+
+        var result = await service.PreviewAsync(EvaluationRig.ActionId, new InteractivePreviewRequest(right), Caller, CancellationToken.None);
+
+        result.Refusal!.Status.Should().Be(503);
+        result.Refusal.ErrorCode.Should().Be(InteractiveCodes.ReleaseUnavailable);
+        result.Refusal.ReasonCode.Should().Be("rules.release.unknown_marker");
+    }
+
     [Fact(DisplayName = "408 NFR-02 smoke: preview then commit, in process, stay far under 1 s at p95 (the real p95 on DEV is task 018's)")]
     public async Task LatencySmoke_PreviewAndCommit_AreFarUnderOneSecond()
     {

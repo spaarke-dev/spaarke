@@ -265,6 +265,24 @@ public class EvaluateActionJobHandlerTests
         rig.Rows.Runs.Single().GetAttributeValue<OptionSetValue>(RunRecorder.StatusColumn).Value.Should().Be((int)ProcessingJobStatus.Failed);
     }
 
+    [Theory]
+    [MemberData(nameof(Spaarke.Rules.Tests.Bundles.UnknownMarkerCases.Kinds), MemberType = typeof(Spaarke.Rules.Tests.Bundles.UnknownMarkerCases))]
+    public async Task A_release_with_a_marker_runs_no_evaluation_and_the_run_names_the_code(string kind)
+    {
+        var rig = await EvaluationRig.CreateAsync();
+        rig.Store.ReplaceStored(Store.RulesReleaseFiles.WithMarker(kind).Release);
+        rig.Rows.AddAction(EvaluationRig.ActionId, "US.PAT.OA.NONFINAL.MAILED", BaseDate);
+        var payload = PayloadFor();
+
+        (await rig.RunAsync(payload, deliveryCount: JobContract.MaxDeliveryCount)).Status.Should().Be(JobStatus.Failed);
+
+        var state = rig.StoredState(EvaluationRig.RunId(payload));
+        state.Status.Should().Be(RulesRunStatus.Failed);
+        state.ErrorCode.Should().Be("rules.release.unknown_marker");
+        state.PlanStored.Should().BeFalse();
+        rig.Executor.Requests.Should().BeEmpty();
+    }
+
     [Fact]
     public async Task Failed_run_is_taken_up_again_on_the_same_row_and_completes()
     {

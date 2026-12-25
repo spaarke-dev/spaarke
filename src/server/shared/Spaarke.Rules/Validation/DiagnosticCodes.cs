@@ -84,6 +84,12 @@ public static class DiagnosticCodes
     /// <summary>The effective window ends before it starts.</summary>
     public const string EffectiveWindowInverted = "RV028";
 
+    /// <summary>
+    /// A list of triggers that is not allowed: only a next-fee rule has one, that is a CycleSchedule rule, and every code of it is the paid or
+    /// filed Action or the notPayableAction of its due Task type (task 405ad, rule 18).
+    /// </summary>
+    public const string TriggerListNotAllowed = "RV029";
+
     // ── RV03x: date formulas ─────────────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>The formula has the wrong number of steps, does not start with its anchor, or has a second anchor.</summary>
@@ -251,6 +257,7 @@ public static class DiagnosticCodes
         Info(SourcesMissing, nameof(SourcesMissing), ContentSeverity.Warning, "The rule has no authority citation (error at publish and for authored drafts)."),
         Info(ScopeInvalid, nameof(ScopeInvalid), ContentSeverity.Error, "ANY is listed with other offices."),
         Info(EffectiveWindowInverted, nameof(EffectiveWindowInverted), ContentSeverity.Error, "The effective window ends before it starts."),
+        Info(TriggerListNotAllowed, nameof(TriggerListNotAllowed), ContentSeverity.Error, "A list of triggers is for a next-fee rule, and names only the paid or filed Action and the notPayableAction of its due Task type."),
         Info(FormulaShape, nameof(FormulaShape), ContentSeverity.Error, "A formula has 2 to 12 steps and one anchor, first."),
         Info(FormulaRollCount, nameof(FormulaRollCount), ContentSeverity.Error, "A formula has exactly one roll step."),
         Info(StepRepeated, nameof(StepRepeated), ContentSeverity.Error, "A step that may occur once occurs again."),

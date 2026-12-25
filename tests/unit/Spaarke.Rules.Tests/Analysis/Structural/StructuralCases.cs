@@ -30,6 +30,13 @@ internal static class StructuralCases
 
     private const string Orphan = "US.PAT.ORPHAN.DONE";
 
+    /// <summary>The trigger of a next-fee rule of <c>PAT.MAINT.FEE</c>: the paid Action alone, or with <see cref="ReleaseFixture.NotPayableAction"/>.</summary>
+    private const string Paid = "\"US.PAT.MAINT_FEE.PAID\"";
+    private const string PaidOrNotPayable = "[" + Paid + ", \"" + ReleaseFixture.NotPayableAction + "\"]";
+
+    /// <summary>A cycle base that is the date of the Action.</summary>
+    private const string ActionDate = "{ \"kind\": \"actionBaseDate\" }";
+
     private static readonly Func<ReleaseFixture, JsonObject> Dl = f => f.Deadline;
     private static readonly Func<ReleaseFixture, JsonObject> Dv = f => f.Derivation;
     private static readonly Func<ReleaseFixture, JsonObject> Wt = f => f.Watch;
@@ -93,6 +100,8 @@ internal static class StructuralCases
 
     private static Action<ReleaseFixture> OrphanAction() => f => f.AddAction(Orphan, "completion");
 
+    private static Action<ReleaseFixture> NotPayable() => f => f.AddNotPayable();
+
     private static Action<ReleaseFixture> WithSettings(IEnumerable<string> creationTimeDateFacts) => f =>
         f.Settings = AnalysisSettings.Create([], creationTimeDateFacts).Value ?? throw new InvalidOperationException("The settings did not build.");
 
@@ -111,6 +120,7 @@ internal static class StructuralCases
         // ── SA101 TriggerScopeDisjoint ───────────────────────────────────────────────────────────────────────────────────
         Fire(StructuralChecks.TriggerScopeDisjoint, "the rule's offices miss the trigger Action type's", InDeadline("/scope"), Set(Dl, "/scope/offices", "[\"EP\"]")),
         Fire(StructuralChecks.TriggerScopeDisjoint, "the rule's IP types miss the trigger Action type's", InDeadline("/scope"), Set(Dl, "/scope/ipTypes", "[\"DESIGN\"]")),
+        Fire(StructuralChecks.TriggerScopeDisjoint, "the rule's offices miss those of the second trigger of a list", InDeadline("/scope"), Many(Set(Ct, "/actionTypes/5/scope/offices", "[\"EP\"]"), Set(Dl, "/match/trigger", "[\"" + ReleaseFixture.Trigger + "\", \"US.PAT.MAINT_FEE.PAID\"]"))),
         Quiet(StructuralChecks.TriggerScopeDisjoint, "the offices overlap in one office", Set(Dl, "/scope/offices", "[\"EP\", \"US\"]")),
         Quiet(StructuralChecks.TriggerScopeDisjoint, "the trigger Action type applies to every office (ANY)", Many(Set(Ct, "/actionTypes/0/scope/offices", "[\"ANY\"]"), Set(Dl, "/scope/offices", "[\"EP\"]"))),
 
@@ -120,6 +130,13 @@ internal static class StructuralCases
         Quiet(StructuralChecks.TriggerScopeNarrowerIpTypes, "the trigger Action type covers every IP type of the rule", Many(Set(Ct, "/actionTypes/0/scope/ipTypes", "[\"PATENT\", \"DESIGN\"]"), Set(Dl, "/scope/ipTypes", "[\"PATENT\", \"DESIGN\"]"))),
         Quiet(StructuralChecks.TriggerScopeNarrowerIpTypes, "the rule is narrower than its trigger Action type", Set(Ct, "/actionTypes/0/scope/ipTypes", "[\"PATENT\", \"DESIGN\"]")),
         Quiet(StructuralChecks.TriggerScopeNarrowerIpTypes, "no IP type meets: SA101 alone, not SA106 as well", Set(Dl, "/scope/ipTypes", "[\"DESIGN\"]"), StructuralChecks.TriggerScopeDisjoint),
+
+        // ── SA107 NextFeeLeavesOutNotPayable (task 405ad, rule 20) ───────────────────────────────────────────────────────
+        Fire(StructuralChecks.NextFeeLeavesOutNotPayable, "a next-fee rule answers the paid Action alone", InCycle("/match/trigger"), Many(NotPayable(), Set(Cy, "/match/trigger", Paid))),
+        Quiet(StructuralChecks.NextFeeLeavesOutNotPayable, "a next-fee rule answers both Actions", Many(NotPayable(), Set(Cy, "/match/trigger", PaidOrNotPayable))),
+        Quiet(StructuralChecks.NextFeeLeavesOutNotPayable, "the Task type has no notPayableAction", Set(Cy, "/match/trigger", Paid)),
+        Quiet(StructuralChecks.NextFeeLeavesOutNotPayable, "the first-fee rule of a Task type that has one", NotPayable()),
+        Quiet(StructuralChecks.NextFeeLeavesOutNotPayable, "a rule of another type on the paid Action", Many(NotPayable(), Set(Dl, "/match/trigger", Paid))),
 
         // ── SA102 UnsatisfiableTests ─────────────────────────────────────────────────────────────────────────────────────
         Fire(StructuralChecks.UnsatisfiableTests, "a range whose minimum is above its maximum", InDeadline("/match/tests/2"), Tests("{ \"attr\": \"asset.claimCount\", \"test\": \"range\", \"min\": 10, \"max\": 5 }")),
@@ -141,6 +158,12 @@ internal static class StructuralCases
         Quiet(StructuralChecks.TriggerNeverRecorded, "the trigger is a completion Action type a Task type records", Set(Dl, "/match/trigger", "\"US.PAT.MAINT_FEE.PAID\"")),
         Quiet(StructuralChecks.TriggerNeverRecorded, "the trigger is a filing Action type", Many(f => f.AddAction("US.PAT.NEW.FILED", "filing"), Set(Dl, "/match/trigger", "\"US.PAT.NEW.FILED\""))),
 
+        Fire(StructuralChecks.TriggerNeverRecorded, "the second trigger of a list is a completion Action type no Task type records", InDeadline("/match/trigger/1"), Many(OrphanAction(), Set(Dl, "/match/trigger", "[\"" + ReleaseFixture.Trigger + "\", \"" + Orphan + "\"]"))),
+        Quiet(StructuralChecks.TriggerNeverRecorded, "both triggers of a list are recorded", Set(Dl, "/match/trigger", "[\"" + ReleaseFixture.Trigger + "\", \"US.PAT.MAINT_FEE.PAID\"]")),
+
+        Quiet(StructuralChecks.TriggerNeverRecorded, "NotPayableAction_CountsAsRecorded: the trigger is the notPayableAction of a Task type", Many(NotPayable(), Set(Dl, "/match/trigger", "\"" + ReleaseFixture.NotPayableAction + "\""))),
+        Fire(StructuralChecks.TriggerNeverRecorded, "ACodeNoTaskTypeRecords_IsStillReported: another Action than the notPayableAction", InDeadline("/match/trigger"), Many(NotPayable(), OrphanAction(), Set(Dl, "/match/trigger", "\"" + Orphan + "\""))),
+
         // ── SA104 ActivationNeverReached ─────────────────────────────────────────────────────────────────────────────────
         Fire(StructuralChecks.ActivationNeverReached, "a member starts on an outcome its Task type cannot be closed with", InDeadline("/members/4/activation/outcome"), Set(Dl, "/members/4/activation", "{ \"on\": \"outcome\", \"member\": \"reportClient\", \"outcome\": \"Extended\" }")),
         Quiet(StructuralChecks.ActivationNeverReached, "the outcome is one the Task type lists", Set(Dl, "/members/4/activation", "{ \"on\": \"outcome\", \"member\": \"reportClient\", \"outcome\": \"Completed\" }")),
@@ -153,6 +176,7 @@ internal static class StructuralCases
 
         // ── SA111 UnknownActionCode ──────────────────────────────────────────────────────────────────────────────────────
         Fire(StructuralChecks.UnknownActionCode, "the trigger", InDeadline("/match/trigger"), Set(Dl, "/match/trigger", "\"US.PAT.NOPE\"")),
+        Fire(StructuralChecks.UnknownActionCode, "the second trigger of a list", InDeadline("/match/trigger/1"), Set(Dl, "/match/trigger", "[\"" + ReleaseFixture.Trigger + "\", \"US.PAT.NOPE\"]")),
         Fire(StructuralChecks.UnknownActionCode, "a closing Action of a closure group", InDeadline("/closureGroups/0/closingActions/0/actionTypeCode"), Set(Dl, "/closureGroups/0/closingActions/0/actionTypeCode", "\"US.PAT.NOPE\"")),
         Fire(StructuralChecks.UnknownActionCode, "a block-closing Action", InDeadline("/blockClosingActions/0/actionTypeCode"), Set(Dl, "/blockClosingActions/0/actionTypeCode", "\"US.PAT.NOPE\""), StructuralChecks.UnusedActionType),
         Fire(StructuralChecks.UnknownActionCode, "the Action that activates a member", InDeadline("/members/4/activation/actionTypeCode"), Set(Dl, "/members/4/activation", "{ \"on\": \"action\", \"actionTypeCode\": \"US.PAT.NOPE\" }")),
@@ -173,6 +197,8 @@ internal static class StructuralCases
         // ── SA113 UnusedActionType ───────────────────────────────────────────────────────────────────────────────────────
         Fire(StructuralChecks.UnusedActionType, "an Action type no rule, Task type or signal-map entry uses", InCatalog("/actionTypes/9/code"), f => f.AddAction("US.PAT.UNUSED")),
         Fire(StructuralChecks.UnusedActionType, "a completion Action type no Task type records", InCatalog("/actionTypes/9/code"), OrphanAction()),
+        Fire(StructuralChecks.UnusedActionType, "ACodeNoTaskTypeRecords_IsStillReported: another completion Action type than the notPayableAction", InCatalog("/actionTypes/10/code"), Many(NotPayable(), OrphanAction())),
+        Quiet(StructuralChecks.UnusedActionType, "NotPayableAction_CountsAsRecorded: the notPayableAction of a Task type", NotPayable()),
         Quiet(StructuralChecks.UnusedActionType, "an unused system Action type", f => f.AddAction("SYS.NOBODY.NAMES.THIS", "system")),
         Quiet(StructuralChecks.UnusedActionType, "an Action type only a signal-map entry maps to", f =>
         {
@@ -217,6 +243,9 @@ internal static class StructuralCases
 
         // ── SA125 ClosingActionIsTrigger ─────────────────────────────────────────────────────────────────────────────────
         Fire(StructuralChecks.ClosingActionIsTrigger, "a block-closing Action is the trigger", InDeadline("/blockClosingActions/1/actionTypeCode"), Add(Dl, "/blockClosingActions", "{ \"actionTypeCode\": \"" + ReleaseFixture.Trigger + "\", \"closeOutcome\": \"NotApplicable\" }")),
+        Fire(StructuralChecks.ClosingActionIsTrigger, "a block-closing Action is the second trigger of a list", InDeadline("/blockClosingActions/1/actionTypeCode"), Many(
+            Set(Dl, "/match/trigger", "[\"" + ReleaseFixture.Trigger + "\", \"US.PAT.MAINT_FEE.PAID\"]"),
+            Add(Dl, "/blockClosingActions", "{ \"actionTypeCode\": \"US.PAT.MAINT_FEE.PAID\", \"closeOutcome\": \"NotApplicable\" }"))),
         Fire(StructuralChecks.ClosingActionIsTrigger, "a closing Action of a group is the trigger", InDeadline("/closureGroups/0/closingActions/2/actionTypeCode"), Add(Dl, "/closureGroups/0/closingActions", "{ \"actionTypeCode\": \"" + ReleaseFixture.Trigger + "\", \"closeOutcome\": \"Completed\", \"target\": \"allOpen\" }")),
         Fire(StructuralChecks.ClosingActionIsTrigger, "a confirming Action of a watch is the trigger", InWatch("/watch/confirmingActions/1"), Add(Wt, "/watch/confirmingActions", "\"WO.DES.IR.PUBLISHED\"")),
         Quiet(StructuralChecks.ClosingActionIsTrigger, "a block-closing Action other than the trigger", Add(Dl, "/blockClosingActions", "{ \"actionTypeCode\": \"US.PAT.EXTENSION.FILED\", \"closeOutcome\": \"NotApplicable\" }")),
@@ -230,6 +259,7 @@ internal static class StructuralCases
         Fire(StructuralChecks.ClosingActionNeverRecorded, "a closing completion Action of a group nothing records", InDeadline("/closureGroups/0/closingActions/2/actionTypeCode"), Many(OrphanAction(), Add(Dl, "/closureGroups/0/closingActions", "{ \"actionTypeCode\": \"" + Orphan + "\", \"closeOutcome\": \"Completed\", \"target\": \"allOpen\" }"))),
         Fire(StructuralChecks.ClosingActionNeverRecorded, "a confirming completion Action of a watch nothing records", InWatch("/watch/confirmingActions/1"), Many(OrphanAction(), Add(Wt, "/watch/confirmingActions", "\"" + Orphan + "\""))),
         Quiet(StructuralChecks.ClosingActionNeverRecorded, "a block-closing completion Action a Task type records", Add(Dl, "/blockClosingActions", "{ \"actionTypeCode\": \"US.PAT.MAINT_FEE.PAID\", \"closeOutcome\": \"NotApplicable\" }")),
+        Quiet(StructuralChecks.ClosingActionNeverRecorded, "NotPayableAction_CountsAsRecorded: a block-closing Action that is a Task type's notPayableAction", Many(NotPayable(), Add(Dl, "/blockClosingActions", "{ \"actionTypeCode\": \"" + ReleaseFixture.NotPayableAction + "\", \"closeOutcome\": \"NotApplicable\" }"))),
         Quiet(StructuralChecks.ClosingActionNeverRecorded, "a block-closing filing Action", Many(f => f.AddAction("US.PAT.NEW.FILED", "filing"), Add(Dl, "/blockClosingActions", "{ \"actionTypeCode\": \"US.PAT.NEW.FILED\", \"closeOutcome\": \"NotApplicable\" }"))),
 
         // ── SA128 NoClosurePath ──────────────────────────────────────────────────────────────────────────────────────────
@@ -243,6 +273,13 @@ internal static class StructuralCases
         Fire(StructuralChecks.AssetDateAnchorWithoutMilestone, "a cycle bases on a date no milestone Action records", InCycle("/cycle/base/fact"), Set(Cy, "/cycle/base/fact", "\"asset.dates.registration\"")),
         Quiet(StructuralChecks.AssetDateAnchorWithoutMilestone, "a date a milestone Action records", Set(Dv, "/outcomes/1/formula/0/fact", "\"asset.dates.grant\"")),
         Quiet(StructuralChecks.AssetDateAnchorWithoutMilestone, "a date the settings say exists at creation", Many(Set(Dv, "/outcomes/1/formula/0/fact", "\"asset.dates.publication\""), WithSettings(["asset.dates.filing", "asset.dates.publication"]))),
+
+        // ── SA132 NextFeeBaseIsActionDate (task 405ad, rule 20) ──────────────────────────────────────────────────────────
+        Fire(StructuralChecks.NextFeeBaseIsActionDate, "a next-fee rule on the paid Action", InCycle("/cycle/base/kind"), Many(Set(Cy, "/match/trigger", Paid), Set(Cy, "/cycle/base", ActionDate))),
+        Fire(StructuralChecks.NextFeeBaseIsActionDate, "a next-fee rule on both Actions", InCycle("/cycle/base/kind"), Many(NotPayable(), Set(Cy, "/match/trigger", PaidOrNotPayable), Set(Cy, "/cycle/base", ActionDate))),
+        Fire(StructuralChecks.NextFeeBaseIsActionDate, "a rule on the Not payable Action alone", InCycle("/cycle/base/kind"), Many(NotPayable(), Set(Cy, "/match/trigger", "\"" + ReleaseFixture.NotPayableAction + "\""), Set(Cy, "/cycle/base", ActionDate))),
+        Quiet(StructuralChecks.NextFeeBaseIsActionDate, "a next-fee rule on an asset date", Set(Cy, "/match/trigger", Paid)),
+        Quiet(StructuralChecks.NextFeeBaseIsActionDate, "the first-fee rule on the date of its Action", Set(Cy, "/cycle/base", ActionDate)),
 
         // ── SA141..SA147 IP reference codes ──────────────────────────────────────────────────────────────────────────────
         Fire(StructuralChecks.UnknownStageCode, "a stage code an UpdateField writes", InDerivation("/outcomes/0/value"), Set(Dv, "/outcomes/0/value", "\"BOGUS\"")),

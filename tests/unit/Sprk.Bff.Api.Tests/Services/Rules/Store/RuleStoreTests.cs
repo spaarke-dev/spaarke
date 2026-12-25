@@ -364,6 +364,65 @@ public sealed class RuleStoreTests
             .Should().Equal(before.Intents.Where(i => i.Rule.RuleKey != "US-TM-RENEWAL").Select(i => i.IntentId)).And.NotBeEmpty();
     }
 
+    [Theory(DisplayName = "405ad: a stored release with a rule that holds a marker is refused as a whole with its own code; the detail names the rule and the kind")]
+    [MemberData(nameof(Spaarke.Rules.Tests.Bundles.UnknownMarkerCases.Kinds), MemberType = typeof(Spaarke.Rules.Tests.Bundles.UnknownMarkerCases))]
+    public async Task StoredRelease_WithAMarker_IsRefusedWithItsCode(string kind)
+    {
+        var rig = await ImportedAsync();
+        var (release, ruleKey) = RulesReleaseFiles.WithMarker(kind);
+        Replace(rig, release);
+
+        var load = await rig.Store.LoadCurrentAsync(Tenant, Settings, CancellationToken.None);
+
+        load.State.Should().Be(RuleStoreLoadState.Unavailable);
+        load.Index.Should().BeNull("no rule of the release is served without the refused one");
+        load.ErrorCode.Should().Be("rules.release.unknown_marker");
+        load.Detail.Should().Contain("rule " + ruleKey + " v1 holds " + kind);
+    }
+
+    [Theory(DisplayName = "405ad: a new import of a bundle with a marker is refused, and nothing is stored")]
+    [MemberData(nameof(Spaarke.Rules.Tests.Bundles.UnknownMarkerCases.Kinds), MemberType = typeof(Spaarke.Rules.Tests.Bundles.UnknownMarkerCases))]
+    public async Task Import_WithAMarker_IsRefused(string kind)
+    {
+        var rig = new RulesStoreRig();
+        var ((bundle, manifest), ruleKey) = RulesReleaseFiles.WithMarker(kind);
+
+        var result = await rig.ImportAsync(bundle, manifest);
+
+        result.ErrorCode.Should().Be(ReleaseImportErrors.ContentInvalid);
+        result.Detail.Should().Contain(ruleKey);
+        rig.RuleSets.Rows.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "405ad: a release refused for another reason has no marker code")]
+    public async Task StoredRelease_RefusedForAnotherReason_HasNoMarkerCode()
+    {
+        var rig = await ImportedAsync();
+        Replace(rig, RulesReleaseFiles.WithRule("US-PAT-OA-NONFINAL", rule => rule.Remove("title")));
+
+        var load = await rig.Store.LoadCurrentAsync(Tenant, Settings, CancellationToken.None);
+
+        load.State.Should().Be(RuleStoreLoadState.Unavailable);
+        load.Reason.Should().Be(nameof(VerifiedBundleOutcome.Unloadable));
+        load.ErrorCode.Should().BeNull();
+    }
+
+    [Theory(DisplayName = "405ad: each committed release still loads from the store")]
+    [MemberData(nameof(CommittedLabels))]
+    public async Task EachCommittedRelease_StillLoads(string versionLabel)
+    {
+        var rig = new RulesStoreRig();
+        var (bundle, manifest) = RulesReleaseFiles.Committed(versionLabel);
+        (await rig.ImportAsync(bundle, manifest)).Outcome.Should().Be(ReleaseImportOutcome.Applied);
+
+        var load = await rig.Store.LoadCurrentAsync(Tenant, Settings, CancellationToken.None);
+
+        load.State.Should().Be(RuleStoreLoadState.Loaded, load.Reason);
+        load.ErrorCode.Should().BeNull();
+    }
+
+    public static IEnumerable<object[]> CommittedLabels() => RulesReleaseFiles.CommittedVersionLabels().Select(label => new object[] { label });
+
     /// <summary>The plan of a US trademark registration recorded on 2026-11-03 (golden case <c>US-TM-RENEWAL/p1-new-registration</c>) over the release's rules.</summary>
     private static OutcomePlan Evaluate(ReleaseBundleContent content) => Evaluator.Evaluate(new EvaluationContext
     {
@@ -392,14 +451,7 @@ public sealed class RuleStoreTests
     /// <summary>Puts another bundle and manifest, consistent with each other, in place of the stored release's: a release that was stored earlier.</summary>
     private static void Replace(RulesStoreRig rig, (byte[] Bundle, byte[] Manifest) release)
     {
-        var parent = new StoredFileParent(StoredFileParentKind.RuleSet, RulesStoreRig.RuleSetId);
-        foreach (var (id, bytes) in new[] { (RulesStoreRig.BundleFileId, release.Bundle), (RulesStoreRig.ManifestFileId, release.Manifest) })
-        {
-            rig.Files.Gateway.Get(StoredFileSchema.RulesContainer, StoredFileBlobName.Build(rig.Files.TenantId, parent, id))!.Content = bytes;
-            rig.Files.Dataverse.Rows[id][StoredFileSchema.Sha256] = Convert.ToHexStringLower(SHA256.HashData(bytes));
-        }
-
-        rig.RuleSets.Only()[ReleaseManifestRow.ContentHashColumn] = Spaarke.Rules.Canonical.ContentHash.OfCanonicalBytes(release.Bundle);
+        rig.ReplaceStored(release);
         rig.Cache.Invalidate(Tenant);
     }
 
