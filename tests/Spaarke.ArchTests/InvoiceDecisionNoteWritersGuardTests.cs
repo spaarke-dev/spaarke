@@ -73,7 +73,7 @@ public sealed class InvoiceDecisionNoteWritersGuardTests
         (typeof(InvoiceSubmissionPersister), "FillInvoice"),
     ];
 
-    private static readonly Assembly[] Scanned = [typeof(InvoiceSubmissionPersister).Assembly, typeof(IGenericEntityService).Assembly];
+    private static readonly Assembly[] Scanned = [typeof(InvoiceSubmissionPersister).Assembly, typeof(IGenericEntityService).Assembly, OnboardingJobHostAssembly.Value];
 
     [Fact(DisplayName = "095f-2a EB-D-240: only the lifecycle transition, the override release and the totals path name sprk_invoice.sprk_decisionnote")]
     public void OnlyTheReviewedWritersNameTheDecisionNote()

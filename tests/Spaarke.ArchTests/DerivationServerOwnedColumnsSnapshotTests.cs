@@ -13,8 +13,7 @@ namespace Spaarke.ArchTests;
 /// </summary>
 /// <remarks>
 /// <para><b>What is read.</b> The production types are those of the assemblies <see cref="EventWriterOnlyColumnsRefusalOnlyGuardTests.ProductionAssemblies"/>
-/// lists (the BFF and its <c>Spaarke.</c> / <c>Sprk.</c> referenced-assembly closure, pinned by name there; no onboarding job
-/// assembly exists in this tree yet). The triples come from the production registrations, <see cref="RecordInvariants.Entries"/>: a derivation is
+/// lists (the BFF, the onboarding job and their <c>Spaarke.</c> / <c>Sprk.</c> referenced-assembly closure, pinned by name there). The triples come from the production registrations, <see cref="RecordInvariants.Entries"/>: a derivation is
 /// registered per table, and the registration is what scopes its declaration (the registry reads only the declarations of the
 /// table it evaluates). Two production derivations exist: the core ancestor stamp (data-onboarding task 015 slice 4d-2), which
 /// declares no column, and the inherited Access Permission (slice 4d-3).</para>

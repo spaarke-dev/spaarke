@@ -147,8 +147,8 @@ public sealed record CheckResult
     {
         IsAccepted = accepted;
         Code = code;
-        Column = column;
-        Reason = reason;
+        Column = ShownColumnName.Of(column);
+        Reason = ShownColumnName.In(reason, column);
         IsLasting = isLasting;
     }
 
@@ -161,7 +161,7 @@ public sealed record CheckResult
     /// <summary>For a rejection, the stable code (for example <c>invariant.&lt;I-n&gt;.&lt;reason&gt;</c>); null when accepted.</summary>
     public string? Code { get; }
 
-    /// <summary>For a rejection, the column at fault, when there is one.</summary>
+    /// <summary>For a rejection, the column at fault as it is shown (<see cref="ShownColumnName"/>), when there is one.</summary>
     public string? Column { get; }
 
     /// <summary>For a rejection, the explanation. It may quote row values, so callers return it and never log it (NFR-07).</summary>
@@ -194,8 +194,8 @@ public sealed record DerivationResult
         IsRejected = rejected;
         Proposed = proposed;
         Code = code;
-        Column = column;
-        Reason = reason;
+        Column = ShownColumnName.Of(column);
+        Reason = ShownColumnName.In(reason, column);
         IsLasting = isLasting;
     }
 
@@ -211,7 +211,7 @@ public sealed record DerivationResult
     /// <summary>For a rejection, the stable code; null otherwise.</summary>
     public string? Code { get; }
 
-    /// <summary>For a rejection, the column at fault, when there is one.</summary>
+    /// <summary>For a rejection, the column at fault as it is shown (<see cref="ShownColumnName"/>), when there is one.</summary>
     public string? Column { get; }
 
     /// <summary>For a rejection, the explanation. It may quote row values, so callers return it and never log it (NFR-07).</summary>

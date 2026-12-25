@@ -1,3 +1,5 @@
+using Spaarke.Dataverse.Invariants;
+
 namespace Spaarke.Dataverse.Bulk;
 
 /// <summary>What became of one input row of a <see cref="IBulkRecordWriter.WriteAsync"/> call.</summary>
@@ -29,7 +31,7 @@ public enum BulkWriteRowStatus
 /// <param name="Id">The record id Dataverse returned for a created or updated row.</param>
 /// <param name="Code">A stable code (<see cref="BulkWriteCodes"/>, an invariant code <c>invariant.*</c>, or a
 /// <see cref="BulkFaultCodes"/> value) for every status but Created and Updated.</param>
-/// <param name="Column">The column at fault, when known.</param>
+/// <param name="Column">The column at fault as it is shown (<see cref="ShownColumnName"/>), when known.</param>
 /// <param name="Reason">An explanation. It may quote row values: callers store it with the batch report and never log it
 /// (NFR-07).</param>
 /// <param name="ErrorCode">Dataverse's own error code for a faulted row.</param>
@@ -43,6 +45,15 @@ public sealed record BulkWriteRowResult(
     string? Reason = null,
     int? ErrorCode = null)
 {
+    private readonly string? _column = ShownColumnName.Of(Column);
+
+    /// <summary>The column at fault as it is shown, when known. It may come from the source row, so it is never the raw key.</summary>
+    public string? Column
+    {
+        get => _column;
+        init => _column = ShownColumnName.Of(value);
+    }
+
     /// <summary>For a <see cref="BulkWriteRowStatus.Rejected"/> row, whether the refusal is lasting: the source row alone causes it, so the
     /// same row is refused again whatever else changes. False for every other refusal and status: the row can be loaded once the cause is
     /// put right. A chunk with a refusal that is not lasting is not recorded, so the next run judges it again.</summary>

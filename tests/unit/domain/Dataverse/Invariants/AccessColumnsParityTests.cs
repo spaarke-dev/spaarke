@@ -111,9 +111,8 @@ public class AccessColumnsParityTests
             bulk.Code.Should().Be(bff.RefusalCode, "contract §2.5: the same code, {0} ({1})", because, operation);
             if (bulk.Code == AppOnlyColumnRule.Codes.Malformed)
             {
-                keys.Should().Contain(bulk.Column!, "the malformed key is named as given");
-                if (bulk.Column!.All(c => c is >= ' ' and <= '~'))
-                    bff.Reason.Should().Contain($"('{bulk.Column}')", "the same key, {0} ({1})", because, operation);
+                keys.Select(ShownColumnName.Of).Should().Contain(bulk.Column, "the malformed key is named as it is shown");
+                bff.Reason.Should().Contain($"('{bulk.Column}')", "the same key, {0} ({1})", because, operation);
             }
             else
             {

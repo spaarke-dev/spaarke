@@ -421,7 +421,7 @@ public sealed class RecordInvariantRegistry : IRecordInvariantRegistry
             return InvariantRowDecision.Reject(
                 NonCanonicalColumnCode,
                 nonCanonical,
-                $"A derivation proposed '{nonCanonical}', which is not a canonical logical name ('{Canonical(nonCanonical)}').");
+                $"A derivation proposed '{nonCanonical}', which is not a canonical logical name ('{ShownColumnName.Of(Canonical(nonCanonical))}').");
         }
 
         var policy = RecordColumnSets.R1TableColumnPolicies.TryGetValue(table.Trim(), out var r1) ? r1 : TableColumnPolicy.None;

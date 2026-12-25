@@ -53,8 +53,8 @@ public sealed class ResubmissionOfAppOnlyWriteGuardTests
     /// <summary>The reviewed types that hold a table and no client: they must reach no Dataverse client at all.</summary>
     private static readonly Type[] DataOnlyTypes = [typeof(SecureChildLineage)];
 
-    /// <summary>The assemblies whose types may reach Dataverse: the BFF and its data layer.</summary>
-    private static readonly Assembly[] Scanned = [typeof(InvoiceSubmissionService).Assembly, typeof(IGenericEntityService).Assembly];
+    /// <summary>The assemblies whose types may reach Dataverse: the BFF, the onboarding job and their data layer.</summary>
+    private static readonly Assembly[] Scanned = [typeof(InvoiceSubmissionService).Assembly, typeof(IGenericEntityService).Assembly, OnboardingJobHostAssembly.Value];
 
     [Fact(DisplayName = "097 F2 C1: only the reviewed types name sprk_resubmissionof (a new writer must be reviewed for its identity)")]
     public void OnlyTheReviewedTypesNameTheColumn()

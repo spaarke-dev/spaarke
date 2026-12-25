@@ -223,7 +223,7 @@ Merge conditions carried forward:
 - **K1, a merge condition of slice 4e (before any derivation is registered):** derived keys never reach row 2.
   - AccessColumnsCheck judges JudgedColumns, which is computed before derivations, and DerivedKeyRefusal asks only row 1. A probe derivation proposing contact.sprk_standinggrant, sprk_externalobjectid, sprk_matter.sprk_issecure, sprk_document.sprk_parentdocument and sprk_communication.sprk_isinternalonly was accepted.
   - Fix: DerivedKeyRefusal also runs AppOnlyColumnRule.FirstRefusal (app-only, R1 inputs) on every derived key and refuses any hit. Keep the probe as a must-fire test.
-- **K3, a merge condition of the BulkRecordWriter PR (next to the census):** a malformed key can reach a decision's Column raw, including CR/LF inside a lowercase key. Escape Column (the ShownKey helper) wherever it is logged or returned.
+- **K3, a merge condition of the BulkRecordWriter PR (next to the census):** a malformed key can reach a decision's Column raw, including CR/LF inside a lowercase key. Escape Column (the ShownKey helper) wherever it is logged or returned. MET 2026-12-25: `ShownColumnName` (shared; the BFF helper moved into it) in `CheckResult`, `InvariantRowDecision` and `BulkWriteRowResult`. The two other conditions of this PR: `BulkMessageSenderCensusTests`, and `RecordInvariantRegistrySourceGuardTests` with the job in the guard lists.
 - **K2 (no action):** five per-rule pre-filters pass no logger. They still refuse as Undecided, and the write paths behind them log.
 - **Coordination:** SharedSetCopyPinTests `accessNotNamed` vs field-mapping's #4412 (the fix for #4409). Whichever PR merges second updates the pin and the citation.
 

@@ -61,8 +61,8 @@ public sealed class InvoiceFirmHoldAppOnlyGuardTests
         typeof(Spaarke.Dataverse.FieldMapping.AccessModelSourceColumns), // Exact: a mapping never reads the column past the caller's view; reads and writes no row
     ];
 
-    /// <summary>The assemblies whose types may reach Dataverse: the BFF and its data layer.</summary>
-    private static readonly Assembly[] Scanned = [typeof(InvoiceSubmissionPersister).Assembly, typeof(IGenericEntityService).Assembly];
+    /// <summary>The assemblies whose types may reach Dataverse: the BFF, the onboarding job and their data layer.</summary>
+    private static readonly Assembly[] Scanned = [typeof(InvoiceSubmissionPersister).Assembly, typeof(IGenericEntityService).Assembly, OnboardingJobHostAssembly.Value];
 
     [Fact(DisplayName = "095c-5 C1: only the reviewed types name sprk_invoice.sprk_firmhold (a new reader or writer must be reviewed for its identity)")]
     public void OnlyTheReviewedTypesNameTheColumn()

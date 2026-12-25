@@ -49,7 +49,7 @@ public sealed class SubmissionTrackingScopeNotAccessGuardTests
         typeof(ExternalInvoiceSubmissionEndpoints), // ReplacementGate and VisibleSubmissionsAsync
     ];
 
-    private static readonly Assembly[] Scanned = [typeof(InvoiceSubmissionService).Assembly, typeof(IGenericEntityService).Assembly];
+    private static readonly Assembly[] Scanned = [typeof(InvoiceSubmissionService).Assembly, typeof(IGenericEntityService).Assembly, OnboardingJobHostAssembly.Value];
 
     [Fact(DisplayName = "095c: only the reviewed types name sprk_trackingscope (a new reader must be reviewed: the scope is never an access input)")]
     public void OnlyTheReviewedTypesNameTheColumn()

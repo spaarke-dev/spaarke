@@ -827,10 +827,7 @@ internal static class InheritedAccessPermission
     /// create-time mapping). Only that rule is skipped; the code is kept in the message as the other skips keep theirs.
     /// </summary>
     internal static string MalformedMappingTargetSkipped(string target) =>
-        $"The rule's target '{ShownKey(target)}' is not a valid column name, so the rule was skipped ({ColumnKeyMalformedReasonCode}).";
-
-    /// <summary>The most characters of a malformed key the refusal's reason shows (<see cref="ShownKey"/>).</summary>
-    private const int ShownKeyMaxLength = 64;
+        $"The rule's target '{Spaarke.Dataverse.Invariants.ShownColumnName.Of(target)}' is not a valid column name, so the rule was skipped ({ColumnKeyMalformedReasonCode}).";
 
     /// <summary>
     /// #2247: a row's owner, in every column Dataverse names it by. The owner decides who may read the row, and the BFF app
@@ -1628,23 +1625,10 @@ internal static class InheritedAccessPermission
         if (hit?.Arm == Spaarke.Dataverse.Invariants.AppOnlyColumnArm.Malformed)
         {
             return RecordOwnerResolution.Refused(ColumnKeyMalformedReasonCode,
-                $"the payload names a column key Spaarke does not accept ('{ShownKey(column!)}'), so nothing was written");
+                $"the payload names a column key Spaarke does not accept ('{Spaarke.Dataverse.Invariants.ShownColumnName.Of(column!)}'), so nothing was written");
         }
 
         return null;
-    }
-
-    /// <summary>
-    /// A malformed key as the refusal's reason shows it: every character outside printable ASCII (a control character, a
-    /// non-breaking space, a fullwidth <c>＠</c>) as <c>\uXXXX</c>, so the reason says what was wrong and cannot forge a line;
-    /// capped at <see cref="ShownKeyMaxLength"/> characters of the key, then <c>...</c>. Spaces are kept, inside the quotes.
-    /// </summary>
-    private static string ShownKey(string key)
-    {
-        var shown = new System.Text.StringBuilder();
-        foreach (var c in key.Length > ShownKeyMaxLength ? key[..ShownKeyMaxLength] : key)
-            shown.Append(c is >= ' ' and <= '~' ? c.ToString() : $"\\u{(int)c:X4}");
-        return key.Length > ShownKeyMaxLength ? shown.Append("...").ToString() : shown.ToString();
     }
 
     /// <summary>The empty column set, for a table with no access or writer-only columns (<see cref="RefuseAppOnlyWrite"/>).</summary>
