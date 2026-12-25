@@ -9,11 +9,15 @@
 // Part of H2aBicepInfraDeployHandlerTests: the same run, probes and helpers.
 // -----------------------------------------------------------------------------
 
+using System.Net;
 using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Sprk.Provisioning.ControlPlane.Handlers;
 using Sprk.Provisioning.ControlPlane.Handlers.BicepInfraDeploy;
+using Sprk.Provisioning.ControlPlane.Handlers.BulkAppSettings;
+using Sprk.Provisioning.ControlPlane.Handlers.E2EAcceptance;
 using Sprk.Provisioning.ControlPlane.Models;
 using Xunit;
 
@@ -73,7 +77,7 @@ public sealed partial class H2aBicepInfraDeployHandlerTests
             .Should().BeOfType<HandlerResult.Failure>().Subject;
 
         (failure.RejectionCode, failure.Class).Should().Be((BicepDeployRejectionCodes.AppSettingsUnreadable, FailureClass.Resumable));
-        failure.Diagnostic.Should().Contain("Nothing has been deployed").And.Contain(throws ? "ARM timed out" : "HTTP 403");
+        failure.Diagnostic.Should().Contain("Nothing has been deployed").And.Contain(throws ? "TimeoutException" : "HTTP 403").And.NotContain("ARM timed out");
         (runner.CallCount, drift.CallCount).Should().Be((0, 0));
         repo.LastWrittenRun!.InterStepState.ProductionAppSettingNames.Should().BeNull("a failed read is not an empty one");
     }
@@ -87,7 +91,7 @@ public sealed partial class H2aBicepInfraDeployHandlerTests
 
         (await Handler(repo, runner, settings).HandleAsync(BuildEnvelope(), CancellationToken.None)).Should().BeOfType<HandlerResult.Success>();
 
-        settings.ReadRequests.Should().ContainSingle().Which.MissingAppIsEmpty.Should().BeTrue();
+        settings.ReadRequests.Should().ContainSingle().Which.MissingAppIsAnswer.Should().BeTrue();
         runner.LastRequest!.ExistingAppSettings.Should().BeEmpty();
         repo.LastWrittenRun!.InterStepState.ProductionAppSettingNames.Should().NotBeNull().And.BeEmpty();
         settings.Slots[Production].Should().NotContainKeys(UnitSetting, TeamSetting);
@@ -186,6 +190,106 @@ public sealed partial class H2aBicepInfraDeployHandlerTests
         settings.Merges.Should().BeEmpty();
     }
 
+    [Fact]
+    public async Task DirectSettings_OnStagingOnly_StopTheRun_BeforeAnythingIsDeployed()
+    {
+        var settings = FakeAppServiceSettings.Configured();
+        settings.Slots[Production].Remove(UnitSetting);
+        settings.Slots[Production].Remove(TeamSetting);
+        var runner = new RedeployingRunner(settings);
+
+        var failure = (await Handler(new FakeRepository(BuildRun(includeProvisionedOn: true), etag: "etag-staging"), runner, settings)
+            .HandleAsync(BuildEnvelope(), CancellationToken.None)).Should().BeOfType<HandlerResult.Failure>().Subject;
+
+        (failure.RejectionCode, failure.Class).Should().Be((BicepDeployRejectionCodes.DirectMessageSettingsInconsistent, FailureClass.QuarantineRequired));
+        failure.Diagnostic.Should().Contain("set on the staging slot and not on the production slot");
+        (runner.CallCount, settings.Merges.Count).Should().Be((0, 0));
+    }
+
+    [Fact]
+    public async Task Names_AreComparedCaseInsensitively_LikeTheTemplatesJoin()
+    {
+        var settings = FakeAppServiceSettings.Configured();
+        foreach (var slot in settings.Slots.Values)
+        {
+            foreach (var name in new[] { UnitSetting, TeamSetting })
+            {
+                slot.Remove(name, out var value);
+                slot[name.ToLowerInvariant()] = value!;
+            }
+        }
+        settings.Slots[Staging].Remove(TeamSetting.ToLowerInvariant());
+        settings.Slots[Staging].Remove(UnitSetting.ToLowerInvariant());
+        settings.Slots[Production]["openai_endpoint"] = "https://earlier.example/";
+        var repo = new FakeRepository(BuildRun(includeProvisionedOn: true), etag: "etag-case");
+
+        (await Handler(repo, new RedeployingRunner(settings), settings).HandleAsync(BuildEnvelope(), CancellationToken.None))
+            .Should().BeOfType<HandlerResult.Success>();
+
+        repo.LastWrittenRun!.InterStepState.AppSettingNamesChangedByTemplate.Should().Equal("openai_endpoint");
+        settings.Slots[Staging].Should().ContainKeys(UnitSetting, TeamSetting);
+        settings.Slots[Production].Keys.Where(k => k.StartsWith("directmessage__", StringComparison.OrdinalIgnoreCase))
+            .Should().HaveCount(2, "a name in another casing is the same setting, never written twice");
+    }
+
+    // ---------- an App Service that is not there; a setting that carries a key ----------
+
+    [Theory]
+    [InlineData("provisionedOn")]
+    [InlineData("upgradeOfProvisionedOn")]
+    public async Task ExistingSettings_AnUpgradeWhoseAppServiceIsNotFound_StopsBeforeAnythingIsDeployed(string marker)
+    {
+        var settings = FakeAppServiceSettings.NoApp();
+        var runner = new RedeployingRunner(settings);
+        var run = BuildRun();
+        run.Parameters.NonSecret[marker] = "2026-08-01T00:00:00Z";
+        var repo = new FakeRepository(run, etag: "etag-404");
+
+        var failure = (await Handler(repo, runner, settings).HandleAsync(BuildEnvelope(), CancellationToken.None))
+            .Should().BeOfType<HandlerResult.Failure>().Subject;
+
+        (failure.RejectionCode, failure.Class).Should().Be((BicepDeployRejectionCodes.AppServiceNotFoundOnUpgrade, FailureClass.Resumable));
+        runner.CallCount.Should().Be(0);
+        repo.LastWrittenRun!.InterStepState.ProductionAppSettingNames.Should().BeNull("nothing was read, so nothing is recorded");
+    }
+
+    [Fact]
+    public async Task ASettingThatCarriesAKey_StopsBeforeAnythingIsSavedOrDeployed_AndTheRemedyItNamesPasses()
+    {
+        var named = StampKeySettingCatalog.SettingNames[0];
+        var settings = ExistingApp(new()
+        {
+            ["Some__Setting"] = "x",
+            [named] = "zq7",
+            ["By__Its__Value"] = "Endpoint=x;SharedAccessKey=zq8",
+            [StampKeySettingCatalog.SettingNames[1]] = "",
+        });
+        settings.Slots[Staging][named] = "zq7";
+        var runner = new RedeployingRunner(settings);
+        var repo = new FakeRepository(BuildRun(includeProvisionedOn: true), etag: "etag-key");
+
+        var failure = (await Handler(repo, runner, settings).HandleAsync(BuildEnvelope(), CancellationToken.None))
+            .Should().BeOfType<HandlerResult.Failure>().Subject;
+
+        (failure.RejectionCode, failure.Class).Should().Be((BicepDeployRejectionCodes.KeySettingsPresent, FailureClass.Resumable));
+        failure.Diagnostic.Should().Contain(named).And.Contain("By__Its__Value").And.Contain("the production and the staging slot, then resume")
+            .And.NotContain(StampKeySettingCatalog.SettingNames[1], "a blank one carries no key").And.NotContain("zq7").And.NotContain("zq8");
+        runner.CallCount.Should().Be(0);
+        var stored = repo.LastWrittenRun!;
+        stored.InterStepState.ProductionAppSettingNames.Should().BeNull("the first read is taken once they are gone");
+
+        foreach (var slot in settings.Slots.Values)
+        {
+            slot.Remove(named);
+            slot.Remove("By__Its__Value");
+        }
+        var again = new FakeRepository(stored, etag: "etag-key-2");
+        (await Handler(again, runner, settings).HandleAsync(BuildEnvelope(), CancellationToken.None)).Should().BeOfType<HandlerResult.Success>();
+        var recorded = again.LastWrittenRun!.InterStepState.ProductionAppSettingNames;
+        recorded.Should().Contain("Some__Setting").And.NotContain(named);
+        KeptAppSettings.Missing(recorded, settings.Slots[Production].Keys).Should().BeEmpty("H13's comparison passes too");
+    }
+
     // ---------- H2a again, after a stop halfway ----------
 
     [Theory]
@@ -266,46 +370,64 @@ public sealed partial class H2aBicepInfraDeployHandlerTests
 
     // ---------- values ----------
 
+    /// <summary>What ARM may answer: it repeats a value of three characters, and one with the characters JSON writers escape differently.</summary>
+    private const string ArmBodyWithValues =
+        """{"error":{"code":"InvalidTemplateDeployment","message":"Some__Name = zq7, Some__Other = say \"hi\" + <b> & 'c' > d are refused.","details":[{"code":"BadRequest","message":"zq7 say \"hi\" + <b> & 'c' > d"}]}}""";
+
     [Theory]
     [InlineData("succeeds")]
-    [InlineData("deploy fails")]
+    [InlineData("deploy refused by ARM")]
     [InlineData("deploy throws")]
-    [InlineData("what-if throws")]
-    public async Task ExistingSettings_NoValueReachesALog_TheRun_OrAnError(string outcome)
+    [InlineData("what-if refused by ARM")]
+    [InlineData("the read throws")]
+    [InlineData("the slot write throws")]
+    public async Task ExistingSettings_NoValueAndNoArmTextReachesALog_TheRun_OrAnError(string outcome)
     {
-        const string value = "a-setting-value-never-shown";
         var settings = FakeAppServiceSettings.Configured();
-        settings.Slots[Production]["Some__Name"] = value;
-        settings.Slots[Production]["OPENAI_ENDPOINT"] = value + "-2";
-        var values = settings.Slots[Production].Values.Where(v => v != "kept").Distinct().ToList();
+        settings.Slots[Staging].Clear();
+        settings.Slots[Production]["Some__Name"] = "zq7";
+        settings.Slots[Production]["Some__Other"] = "say \"hi\" + <b> & 'c' > d";
+        var http = ArmSdkTestFakes.NewHandler(request => request.RequestUri!.AbsolutePath.Contains("/deployments/", StringComparison.OrdinalIgnoreCase)
+            ? ArmSdkTestFakes.JsonResponse(HttpStatusCode.BadRequest, ArmBodyWithValues)
+            : ArmSdkTestFakes.JsonResponse(HttpStatusCode.OK, ArmSdkTestFakes.ResourceGroupBody("22222222-3333-4444-5555-666666666666", "rg-spaarke-acme-prod")));
+        var identity = Options.Create(new ControlPlaneIdentityOptions { PrincipalObjectId = "00000000-0000-0000-0000-0000000000aa" });
+        var armLog = new TextLogger<ArmDeploymentRunner>();
+        var logger = new TextLogger<H2aBicepInfraDeployHandler>();
+        var fault = new Azure.RequestFailedException(400, ArmBodyWithValues, "InvalidTemplateDeployment", new InvalidOperationException(ArmBodyWithValues));
         var runner = new RedeployingRunner(settings);
-        var arm = $"ARM says Some__Name = {string.Join(" and ", values)}";
         runner.AfterRedeploy = outcome switch
         {
-            "deploy fails" => () => new BicepDeployOutcome.Failure(arm),
-            "deploy throws" => () => throw new Azure.RequestFailedException(400, arm),
+            "deploy refused by ARM" => () => new ArmDeploymentRunner(ArmSdkTestFakes.NewArmClient(http), ArmSdkTestFakes.NewBlobContainerClient(http),
+                Options.Create(new BicepInfraDeployOptions()), identity, armLog).DeployAsync(runner.LastRequest!, CancellationToken.None).GetAwaiter().GetResult(),
+            "deploy throws" => () => throw fault,
             _ => null,
         };
-        var logger = new TextLogger<H2aBicepInfraDeployHandler>();
-        var repo = new FakeRepository(BuildRun(includeProvisionedOn: true), etag: "etag-values");
+        settings.ReadThrows = outcome == "the read throws" ? fault : null;
+        settings.Throws = outcome == "the slot write throws" ? fault : null;
+        var run = BuildRun(includeProvisionedOn: true);
+        run.Parameters.NonSecret[H2aBicepInfraDeployHandler.SubscriptionIdParameterKey] = "22222222-3333-4444-5555-666666666666";   // ARM's own client accepts only a GUID
+        var repo = new FakeRepository(run, etag: "etag-values");
 
-        var result = await Handler(repo, runner, settings, logger,
-            outcome == "what-if throws" ? new ThrowingDriftDetector(new InvalidOperationException(arm)) : null)
+        var result = await Handler(repo, runner, settings, logger, outcome == "what-if refused by ARM"
+                ? new ArmWhatIfDriftDetector(ArmSdkTestFakes.NewArmClient(http), identity, Microsoft.Extensions.Logging.Abstractions.NullLogger<ArmWhatIfDriftDetector>.Instance)
+                : null)
             .HandleAsync(BuildEnvelope(), CancellationToken.None);
 
-        var texts = logger.Texts.Append(JsonSerializer.Serialize(repo.LastWrittenRun)).ToList();
+        var texts = logger.Texts.Concat(armLog.Texts).Append(repo.LastWrittenRun!.ErrorDetail ?? "")
+            .Append(JsonSerializer.Serialize(repo.LastWrittenRun)).ToList();
         if (result is HandlerResult.Failure failure)
         {
-            failure.Diagnostic.Should().Contain("ARM says Some__Name");
+            failure.Diagnostic.Should().Contain("HTTP 400, InvalidTemplateDeployment");
+            repo.LastWrittenRun!.ErrorDetail.Should().Contain("HTTP 400, InvalidTemplateDeployment");
             texts.Add(failure.Diagnostic);
         }
         result.GetType().Should().Be(outcome == "succeeds" ? typeof(HandlerResult.Success) : typeof(HandlerResult.Failure));
         logger.Texts.Should().NotBeEmpty();
-        foreach (var never in values)
+        foreach (var never in new[] { "zq7", "hi\\\"", "\"hi", "<b>", "are refused", "Spaarke Direct Message Owners" })
         {
             texts.Should().NotContain(t => t.Contains(never, StringComparison.Ordinal), never);
         }
-        runner.LastRequest?.ToString().Should().NotContain(value);
+        runner.LastRequest?.ToString().Should().NotContain("zq7");
     }
 
     // ---------- helpers ----------
@@ -315,6 +437,7 @@ public sealed partial class H2aBicepInfraDeployHandlerTests
     {
         var settings = FakeAppServiceSettings.NoApp();
         settings.Slots[Production] = production;
+        settings.Slots[Staging] = [];
         return settings;
     }
 
@@ -353,6 +476,10 @@ public sealed partial class H2aBicepInfraDeployHandlerTests
             var site = new Dictionary<string, string>(request.ExistingAppSettings ?? new Dictionary<string, string>(), StringComparer.Ordinal);
             foreach (var (name, value) in Template)
             {
+                foreach (var other in site.Keys.Where(k => string.Equals(k, name, StringComparison.OrdinalIgnoreCase)).ToList())
+                {
+                    site.Remove(other); // union compares names case-insensitively
+                }
                 site[name] = value;
             }
             if (Loses is not null)
@@ -362,11 +489,6 @@ public sealed partial class H2aBicepInfraDeployHandlerTests
             settings.Slots[Production] = site;
             return Task.FromResult(AfterRedeploy?.Invoke() ?? new BicepDeployOutcome.Success(BuildOutputs()));
         }
-    }
-
-    private sealed class ThrowingDriftDetector(Exception fault) : IUpgradeDriftDetector
-    {
-        public Task<UpgradeDriftDetectionResult> DetectDriftAsync(BicepDeployRequest request, CancellationToken ct) => throw fault;
     }
 }
 

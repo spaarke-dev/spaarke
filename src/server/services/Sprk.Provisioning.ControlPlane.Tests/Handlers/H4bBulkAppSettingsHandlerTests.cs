@@ -682,6 +682,56 @@ public sealed class H4bBulkAppSettingsHandlerTests
         writer.LastRequest!.Settings.Keys.Should().NotContain(EbillingSettingKeys);
     }
 
+    [Fact]
+    public async Task Ebilling_ExplicitFalseOnAnUpgrade_TurnsTheSwitchesOff_AndKeepsEveryOtherName()
+    {
+        var run = BuildRun();
+        run.Parameters.NonSecret[IntakeParameterCatalog.EbillingEnabled] = "false";
+        run.InterStepState.EbillingDeployed = false;
+        run.InterStepState.DataverseOrganizationId = DataverseOrganizationId;
+        // What the redeploy kept from the time eBilling was on.
+        var settings = new FakeAppServiceSettings();
+        foreach (var slot in settings.Slots.Values)
+        {
+            (slot["Ebilling__Enabled"], slot["Finance__FileStore__BlobEndpoint"]) = ("true", EbillingBlobEndpoint);
+        }
+        run.InterStepState.ProductionAppSettingNames = [.. settings.Slots["production"].Keys];
+        var repo = new FakeRepository(run, "etag-ebill-false");
+        var handler = Build(repo, new FilePerEnvSettingsManifest(NullLogger<FilePerEnvSettingsManifest>.Instance),
+            settings, FakeHealthzProbe.Success(), new FakeContainerLogFetcher());
+
+        (await handler.HandleAsync(BuildEnvelope(), CancellationToken.None)).Should().BeOfType<HandlerResult.Success>();
+
+        settings.Slots.Values.Should().OnlyContain(slot => slot["Ebilling__Enabled"] == "false" && slot["Ebilling__StoredFileReconcileEnabled"] == "false"
+            && slot["Finance__FileStore__BlobEndpoint"] == EbillingBlobEndpoint && !slot.ContainsKey("ContentUnderstanding__Endpoint"));
+        var state = repo.LastWrittenRun!.InterStepState;
+        KeptAppSettings.Missing(state.ProductionAppSettingNames, settings.Slots["production"].Keys, state.RewrittenAppSettingLists).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task CredentialOrder_IsWrittenWhole_AndEntriesAPersonAddedToAnotherListStay()
+    {
+        var settings = new FakeAppServiceSettings();
+        foreach (var slot in settings.Slots.Values)
+        {
+            (slot["Graph__Credentials__Order__0"], slot["Graph__Credentials__Order__1"]) = ("Earlier", "Earlier2");
+            slot["Cors__AllowedOrigins__7"] = "https://added.example";
+        }
+        var run = BuildRun();
+        run.InterStepState.ProductionAppSettingNames = [.. settings.Slots["production"].Keys];
+        var repo = new FakeRepository(run, "etag-order");
+        var handler = Build(repo, new FilePerEnvSettingsManifest(NullLogger<FilePerEnvSettingsManifest>.Instance),
+            settings, FakeHealthzProbe.Success(), new FakeContainerLogFetcher());
+
+        (await handler.HandleAsync(BuildEnvelope(), CancellationToken.None)).Should().BeOfType<HandlerResult.Success>();
+
+        settings.Slots.Values.Should().OnlyContain(slot => slot["Graph__Credentials__Order__0"] == "ManagedIdentityFederated"
+            && !slot.ContainsKey("Graph__Credentials__Order__1") && slot["Cors__AllowedOrigins__7"] == "https://added.example");
+        var state = repo.LastWrittenRun!.InterStepState;
+        KeptAppSettings.Missing(state.ProductionAppSettingNames, settings.Slots["production"].Keys, state.RewrittenAppSettingLists)
+            .Should().BeEmpty("a name H4b removes on purpose is not missing");
+    }
+
     [Theory]
     [InlineData("prod", false)]   // prod: Defender scans; MalwareScanningEnabled absent (= on in the BFF)
     [InlineData("dev", true)]     // non-prod: no scanning; told "false"
@@ -857,7 +907,8 @@ public sealed class H4bBulkAppSettingsHandlerTests
         var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
         failure.Class.Should().Be(FailureClass.Resumable);
         failure.RejectionCode.Should().Be(BulkAppSettingsRejectionCodes.AppSettingsWriteFailed);
-        failure.Diagnostic.Should().Contain("credential unavailable").And.Contain(AppServiceName);
+        failure.Diagnostic.Should().Contain("InvalidOperationException").And.Contain(AppServiceName)
+            .And.NotContain("credential unavailable", "an exception's text may repeat a setting's value");
         probe.CallCount.Should().Be(0);
     }
 
@@ -1563,7 +1614,8 @@ public sealed class H4bBulkAppSettingsHandlerTests
             "H4b must write exactly what Configure-AppServiceSettings.generated.ps1 wrote — same names, same values, " +
             "same Key Vault references (re-run Invoke-CatalogGenerator.ps1 if the manifest changed)");
         // T255: and own (remove stale indices of) exactly the lists the script owns.
-        writer.LastRequest.ExclusiveListKeys.Should().BeEquivalentTo(scriptListKeys);
+        // The credential order is H4b's alone: an upgrade keeps the existing app settings, so an earlier entry must be removed.
+        writer.LastRequest.ExclusiveListKeys.Should().BeEquivalentTo(scriptListKeys.Concat(H4bBulkAppSettingsHandler.WholeListsWrittenByEntry));
         scriptListKeys.Should().BeEquivalentTo(["AiSearch__AllowedIndexes", "WorkforceIdentity__CustomerTenantIds"]);
         scriptSettings["AiSearch__AllowedIndexes__0"].Should().Be(AiSearchIndexNames[0]);   // T186 follow-up
         scriptSettings["AiSearch__AllowedIndexes__6"].Should().Be(AiSearchIndexNames[6]);

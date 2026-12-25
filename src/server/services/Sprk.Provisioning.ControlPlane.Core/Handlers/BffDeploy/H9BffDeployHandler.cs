@@ -556,12 +556,13 @@ public sealed class H9BffDeployHandler : IProvisioningHandler
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            _logger.LogError(ex,
-                "H9 Direct message settings read fault: runId={RunId} customerId={CustomerId}",
-                envelope.RunId, envelope.CustomerId);
+            var fault = SettingsCallFault.Of(ex);
+            _logger.LogError(
+                "H9 Direct message settings read fault: runId={RunId} customerId={CustomerId} fault={Fault}",
+                envelope.RunId, envelope.CustomerId, fault);
             return await FailAsync(run, etag, FailureClass.RetryableWithCleanup,
                 BffDeployRejectionCodes.DirectMessageSettingsInfraFault,
-                $"The Direct message settings on '{appServiceName}' could not be read: {ex.GetType().Name}: {ex.Message}. Nothing was " +
+                $"The Direct message settings on '{appServiceName}' could not be read: {fault}. Nothing was " +
                 "written or deployed.",
                 cancellationToken).ConfigureAwait(false);
         }
@@ -606,12 +607,13 @@ public sealed class H9BffDeployHandler : IProvisioningHandler
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _logger.LogError(ex,
-                "H9 scheduled-jobs slot guard infrastructure fault: runId={RunId} customerId={CustomerId}",
-                envelope.RunId, envelope.CustomerId);
+            var fault = SettingsCallFault.Of(ex); // The guard writes the slot's whole set of settings.
+            _logger.LogError(
+                "H9 scheduled-jobs slot guard infrastructure fault: runId={RunId} customerId={CustomerId} fault={Fault}",
+                envelope.RunId, envelope.CustomerId, fault);
             return await FailAsync(run, etag, FailureClass.RetryableWithCleanup,
                 BffDeployRejectionCodes.ScheduledJobsSlotGuardInfraFault,
-                $"Scheduled-jobs slot guard infrastructure error on slot '{stagingSlotName}': {ex.GetType().Name}: {ex.Message}. " +
+                $"Scheduled-jobs slot guard infrastructure error on slot '{stagingSlotName}': {fault}. " +
                 "No zip-deploy attempted (fail closed — ADR-036 A1 rule 2); production untouched. The guard is a merge — retry is safe.",
                 cancellationToken).ConfigureAwait(false);
         }
@@ -662,12 +664,13 @@ public sealed class H9BffDeployHandler : IProvisioningHandler
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _logger.LogError(ex,
-                "H9 Direct message settings infrastructure fault: runId={RunId} customerId={CustomerId}",
-                envelope.RunId, envelope.CustomerId);
+            var fault = SettingsCallFault.Of(ex);
+            _logger.LogError(
+                "H9 Direct message settings infrastructure fault: runId={RunId} customerId={CustomerId} fault={Fault}",
+                envelope.RunId, envelope.CustomerId, fault);
             return await FailAsync(run, etag, FailureClass.RetryableWithCleanup,
                 BffDeployRejectionCodes.DirectMessageSettingsInfraFault,
-                $"Direct message settings infrastructure error on '{appServiceName}': {ex.GetType().Name}: {ex.Message}. No zip-deploy " +
+                $"Direct message settings infrastructure error on '{appServiceName}': {fault}. No zip-deploy " +
                 "attempted; the running build was not replaced. Retry H9: it writes only what is missing.",
                 cancellationToken).ConfigureAwait(false);
         }

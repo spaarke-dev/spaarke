@@ -137,15 +137,14 @@ public sealed class ArmAppServiceSettingsWriter : IAppServiceSettingsWriter, IAp
             }
             LogSlot(request, StagingSlotName, staging.ChangedNames);
         }
-        catch (RequestFailedException ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _logger.LogWarning(ex,
-                "H4b app-settings merge failed: appService={AppService} slot={Slot} status={Status} errorCode={ErrorCode}",
-                request.AppServiceName, slot, ex.Status, ex.ErrorCode);
+            var fault = SettingsCallFault.Of(ex);
+            _logger.LogWarning(
+                "App-settings merge failed: appService={AppService} slot={Slot} fault={Fault}", request.AppServiceName, slot, fault);
             return new AppServiceSettingsWriteResult.Failure(
-                $"ARM refused the app-settings merge on the {slot} slot of App Service '{request.AppServiceName}' " +
-                $"(resource group '{request.ResourceGroupName}', HTTP {ex.Status}, {ex.ErrorCode ?? "no-error-code"}): " +
-                $"{FirstLine(ex.Message)}" +
+                $"The app-settings merge on the {slot} slot of App Service '{request.AppServiceName}' (resource group " +
+                $"'{request.ResourceGroupName}') failed: {fault}." +
                 (written.Count > 0 ? $" Already written: {string.Join(", ", written)} — a re-run converges." : string.Empty));
         }
 
@@ -189,21 +188,24 @@ public sealed class ArmAppServiceSettingsWriter : IAppServiceSettingsWriter, IAp
                 var stagingSlot = (await site.GetWebSiteSlotAsync(StagingSlotName, cancellationToken).ConfigureAwait(false)).Value;
                 return (await stagingSlot.GetApplicationSettingsSlotAsync(cancellationToken).ConfigureAwait(false)).Value.Properties;
             }).ConfigureAwait(false);
-            return new AppServiceSettingsReadResult.Read(new Dictionary<string, IReadOnlyDictionary<string, string>>(StringComparer.Ordinal)
+            var slots = new Dictionary<string, IReadOnlyDictionary<string, string>>(StringComparer.Ordinal);
+            foreach (var (name, settings) in new[] { (ProductionSlotName, production), (StagingSlotName, staging) })
             {
-                [ProductionSlotName] = SelectNamed(production, request.Names),
-                [StagingSlotName] = SelectNamed(staging, request.Names),
-            });
+                if (settings is not null)
+                {
+                    slots[name] = SelectNamed(settings, request.Names);
+                }
+            }
+            return new AppServiceSettingsReadResult.Read(slots);
         }
-        catch (RequestFailedException ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _logger.LogWarning(ex,
-                "App-settings read failed: appService={AppService} slot={Slot} status={Status} errorCode={ErrorCode}",
-                request.AppServiceName, slot, ex.Status, ex.ErrorCode);
+            var fault = SettingsCallFault.Of(ex);
+            _logger.LogWarning(
+                "App-settings read failed: appService={AppService} slot={Slot} fault={Fault}", request.AppServiceName, slot, fault);
             return new AppServiceSettingsReadResult.Failure(
-                $"ARM refused the app-settings read on the {slot} slot of App Service '{request.AppServiceName}' " +
-                $"(resource group '{request.ResourceGroupName}', HTTP {ex.Status}, {ex.ErrorCode ?? "no-error-code"}): " +
-                FirstLine(ex.Message));
+                $"The app-settings read on the {slot} slot of App Service '{request.AppServiceName}' (resource group " +
+                $"'{request.ResourceGroupName}') failed: {fault}");
         }
 
         async Task<IDictionary<string, string>?> ReadSlotAsync(Func<Task<IDictionary<string, string>>> read)
@@ -212,7 +214,7 @@ public sealed class ArmAppServiceSettingsWriter : IAppServiceSettingsWriter, IAp
             {
                 return await read().ConfigureAwait(false);
             }
-            catch (RequestFailedException ex) when (request.MissingAppIsEmpty && ex.Status == 404
+            catch (RequestFailedException ex) when (request.MissingAppIsAnswer && ex.Status == 404
                 && !string.Equals(ex.ErrorCode, "SubscriptionNotFound", StringComparison.OrdinalIgnoreCase))
             {
                 return null; // The site, the slot or its resource group is not there yet.
@@ -220,13 +222,16 @@ public sealed class ArmAppServiceSettingsWriter : IAppServiceSettingsWriter, IAp
         }
     }
 
-    /// <summary>The named settings present in <paramref name="settings"/> (ordinal names); every other setting is dropped.</summary>
+    /// <summary>
+    /// The named settings present in <paramref name="settings"/>; every other setting is dropped. Names are compared
+    /// case-insensitively, as App Service and the BFF's configuration do, here and in the result.
+    /// </summary>
     internal static IReadOnlyDictionary<string, string> SelectNamed(
         IEnumerable<KeyValuePair<string, string>>? settings,
         IReadOnlyList<string>? names)
     {
-        var wanted = names is null ? null : new HashSet<string>(names, StringComparer.Ordinal);
-        var selected = new Dictionary<string, string>(StringComparer.Ordinal);
+        var wanted = names is null ? null : new HashSet<string>(names, StringComparer.OrdinalIgnoreCase);
+        var selected = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (key, value) in settings ?? [])
         {
             if (wanted is null || wanted.Contains(key))
@@ -240,10 +245,11 @@ public sealed class ArmAppServiceSettingsWriter : IAppServiceSettingsWriter, IAp
     /// <summary>
     /// Pure merge of a slot's app settings with the requested ones: every existing setting is kept; each requested
     /// setting takes its requested value. <c>ChangedNames</c> lists the requested settings that were absent or held
-    /// another value (ordinal) — empty means the slot already matches and nothing needs writing.
+    /// another value — empty means the slot already matches and nothing needs writing.
     /// Task 255: an existing setting under one of <paramref name="exclusiveListKeys"/> (see
     /// <see cref="IsUnderListKey"/>) that <paramref name="requested"/> does not name is removed, and listed in
-    /// <c>ChangedNames</c>.
+    /// <c>ChangedNames</c>. Names are compared case-insensitively: a setting the site holds in another casing is updated under
+    /// its own name, never written twice.
     /// </summary>
     internal static (IReadOnlyDictionary<string, string> Settings, IReadOnlyList<string> ChangedNames) MergeAppSettings(
         IEnumerable<KeyValuePair<string, string>>? currentSettings,
@@ -252,7 +258,7 @@ public sealed class ArmAppServiceSettingsWriter : IAppServiceSettingsWriter, IAp
     {
         ArgumentNullException.ThrowIfNull(requested);
 
-        var settings = new Dictionary<string, string>(StringComparer.Ordinal);
+        var settings = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         if (currentSettings is not null)
         {
             foreach (var (key, value) in currentSettings)
@@ -261,12 +267,13 @@ public sealed class ArmAppServiceSettingsWriter : IAppServiceSettingsWriter, IAp
             }
         }
 
+        var requestedNames = requested.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var changed = new List<string>();
         foreach (var listKey in exclusiveListKeys ?? [])
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(listKey);
             foreach (var stale in settings.Keys
-                         .Where(k => IsUnderListKey(k, listKey) && !requested.ContainsKey(k))
+                         .Where(k => IsUnderListKey(k, listKey) && !requestedNames.Contains(k))
                          .OrderBy(k => k, StringComparer.Ordinal)
                          .ToList())
             {
@@ -319,10 +326,4 @@ public sealed class ArmAppServiceSettingsWriter : IAppServiceSettingsWriter, IAp
         => _logger.LogInformation(
             "H4b app settings merged: appService={AppService} slot={Slot} requested={RequestedCount} changed={ChangedCount} changedNames={ChangedNames}",
             request.AppServiceName, slot, request.Settings.Count, changedNames.Count, string.Join(",", changedNames));
-
-    private static string FirstLine(string message)
-    {
-        var newline = message.IndexOfAny(['\r', '\n']);
-        return newline < 0 ? message : message[..newline];
-    }
 }

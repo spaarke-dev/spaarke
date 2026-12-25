@@ -69,6 +69,7 @@ using Microsoft.Extensions.Options;
 using Sprk.Provisioning.ControlPlane.Enqueue;
 using Sprk.Provisioning.ControlPlane.Handlers;
 using Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed;
+using Sprk.Provisioning.ControlPlane.Handlers.BulkAppSettings;
 using Sprk.Provisioning.ControlPlane.Handlers.E2EAcceptance;
 using Sprk.Provisioning.ControlPlane.Models;
 using Sprk.Provisioning.ControlPlane.Reconciler;
@@ -886,7 +887,11 @@ public sealed class H13E2EAcceptanceGateHandlerTests
         var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
         failure.Class.Should().Be(FailureClass.QuarantineRequired);
         failure.RejectionCode.Should().Be(H13Rejections.StampKeyAuthEnabled);
-        failure.Diagnostic.Should().Contain("allowSharedKeyAccess").And.Contain("AzureOpenAI__ApiKey");
+        failure.Diagnostic.Should().Contain("allowSharedKeyAccess").And.Contain("AzureOpenAI__ApiKey")
+            .And.Contain("give it an empty value on the production and the staging slot");
+        // That remedy passes both checks: a blank setting carries no key, and its name is still there.
+        StampKeySettingCatalog.KeyBearingSettingNames([("AzureOpenAI__ApiKey", "")]).Should().BeEmpty();
+        KeptAppSettings.Missing(["AzureOpenAI__ApiKey"], ["AzureOpenAI__ApiKey"]).Should().BeEmpty();
         seams.Registry.CallCount.Should().Be(0, "a stamp that accepts keys never reaches Ready");
     }
 
@@ -1344,14 +1349,25 @@ public sealed class H13E2EAcceptanceGateHandlerTests
         seams.Registry.CallCount.Should().Be(0);
     }
 
-    [Fact]
-    public async Task ExistingAppSettings_NothingRecorded_IsNotCompared()
+    [Theory]
+    [InlineData(false, "recorded no app-setting names")]
+    [InlineData(true, "held no app settings")]   // a first setup: there was no App Service yet
+    public async Task ExistingAppSettings_NothingRecorded_IsReportedAsNotChecked_AndTheRunCompletes(bool emptyFirstRead, string reason)
     {
         var settings = new FakeAppServiceSettings { ReadFailure = "HTTP 403" };
-        var handler = BuildHandler(new FakeRepository(BuildRun(), etag: "etag-4645b"), out _, configureSeams: s => s.AppSettings = settings);
+        var run = BuildRun();
+        run.InterStepState.ProductionAppSettingNames = emptyFirstRead ? [] : null;
+        var repo = new FakeRepository(run, etag: "etag-4645b");
+        var handler = BuildHandler(repo, out _, configureSeams: s => s.AppSettings = settings);
 
         (await handler.HandleAsync(BuildEnvelope(), CancellationToken.None)).Should().BeOfType<HandlerResult.Success>();
+
         settings.ReadRequests.Should().BeEmpty();
+        repo.LastWrittenRun!.Status.Should().Be(RunStatus.Completed);
+        var gate = repo.LastWrittenRun!.GateStates[H13Gates.AppSettingsKeptVerified];
+        gate.Status.Should().Be(GateState.Cleared, "it was not verified, and nothing is owed on a completed run");
+        gate.Evidence!.Value.GetProperty("outcome").GetString().Should().Be("not-checked");
+        gate.Evidence!.Value.GetProperty("reason").GetString().Should().Contain(reason);
     }
 
     private readonly FakeOwnerTeamsVerifier _ownerTeamsVerifier = new();

@@ -30,9 +30,9 @@ public interface IAppServiceSettingsReader
 /// <param name="SubscriptionId">The customer's subscription (intake <c>subscriptionId</c>).</param>
 /// <param name="ResourceGroupName">The stamp's resource group (H2a output).</param>
 /// <param name="AppServiceName">The stamp's BFF App Service (H2a output).</param>
-/// <param name="Names">The settings to read (ordinal names, as App Service compares them). Null = every setting (H2a, H13).</param>
-/// <param name="MissingAppIsEmpty">
-/// True = a site or slot that does not exist yet (HTTP 404) reads as holding none of the settings (H2a, before the deploy that
+/// <param name="Names">The settings to read (names compared case-insensitively, as App Service does). Null = every setting (H2a, H13).</param>
+/// <param name="MissingAppIsAnswer">
+/// True = a site or slot that does not exist (HTTP 404) is left out of the result's slots (H2a, before the deploy that
 /// creates it). Default false: it is a <see cref="AppServiceSettingsReadResult.Failure"/>, as every other refusal always is.
 /// </param>
 public sealed record AppServiceSettingsReadRequest(
@@ -40,7 +40,7 @@ public sealed record AppServiceSettingsReadRequest(
     string ResourceGroupName,
     string AppServiceName,
     IReadOnlyList<string>? Names,
-    bool MissingAppIsEmpty = false);
+    bool MissingAppIsAnswer = false);
 
 /// <summary>Discriminated result of <see cref="IAppServiceSettingsReader.ReadAsync"/>.</summary>
 public abstract record AppServiceSettingsReadResult
@@ -49,10 +49,10 @@ public abstract record AppServiceSettingsReadResult
 
     /// <summary>
     /// Slot name (<c>production</c> / <c>staging</c>) → the requested settings present on that slot, name → value.
-    /// Both slots are always present.
+    /// Both slots are always present, except one that does not exist when <see cref="AppServiceSettingsReadRequest.MissingAppIsAnswer"/>.
     /// </summary>
     public sealed record Read(IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> Slots) : AppServiceSettingsReadResult;
 
-    /// <summary>ARM refused a read (a missing slot included, unless <see cref="AppServiceSettingsReadRequest.MissingAppIsEmpty"/>). The diagnostic names the slot, never a value.</summary>
+    /// <summary>ARM refused a read (a missing slot included, unless <see cref="AppServiceSettingsReadRequest.MissingAppIsAnswer"/>). The diagnostic names the slot, never a value.</summary>
     public sealed record Failure(string Diagnostic) : AppServiceSettingsReadResult;
 }

@@ -100,7 +100,7 @@ public interface IBicepDeployRunner
 /// <param name="ExistingAppSettings">
 /// Every app setting production holds now, by name, which the redeploy keeps (customer.bicep's secure parameter
 /// <c>existingAppSettings</c>): an upgrade keeps the existing app settings. Null or empty = there is no App Service yet, and the
-/// parameter is not sent. Values go to ARM only: no log, no run state, no message (<see cref="WithoutSettingValues(string)"/>).
+/// parameter is not sent. Values go to ARM only: no log, no run state, no message (<see cref="BulkAppSettings.SettingsCallFault"/>).
 /// </param>
 public sealed record BicepDeployRequest(
     string CustomerId,
@@ -115,41 +115,6 @@ public sealed record BicepDeployRequest(
     bool EbillingEnabled = false,
     IReadOnlyDictionary<string, string>? ExistingAppSettings = null)
 {
-    // A shorter value ("true", a number) is an ordinary word in an ARM message; replacing it would only garble the text.
-    private const int ShortestReplacedValue = 6;
-
-    /// <summary>
-    /// <paramref name="text"/> with every value of <see cref="ExistingAppSettings"/> taken out (also as JSON writes it), for ARM
-    /// text that goes to a log, a message or the run.
-    /// </summary>
-    public string WithoutSettingValues(string text)
-    {
-        foreach (var value in (ExistingAppSettings?.Values ?? []).Where(v => v.Length >= ShortestReplacedValue)
-                     .Distinct(StringComparer.Ordinal).OrderByDescending(v => v.Length))
-        {
-            text = text.Replace(value, SettingValuePlaceholder, StringComparison.Ordinal)
-                .Replace(System.Text.Json.JsonSerializer.Serialize(value)[1..^1], SettingValuePlaceholder, StringComparison.Ordinal);
-        }
-        return text;
-    }
-
-    /// <summary><paramref name="ex"/> itself when its text holds no setting value; else one with the same status and code and the text without them.</summary>
-    public Exception WithoutSettingValues(Exception ex)
-    {
-        ArgumentNullException.ThrowIfNull(ex);
-        var text = ex.ToString();
-        if (string.Equals(WithoutSettingValues(text), text, StringComparison.Ordinal))
-        {
-            return ex;
-        }
-        var message = WithoutSettingValues(ex.Message);
-        return ex is Azure.RequestFailedException failed
-            ? new Azure.RequestFailedException(failed.Status, message, failed.ErrorCode, innerException: null)
-            : new InvalidOperationException($"{ex.GetType().Name}: {message}");
-    }
-
-    private const string SettingValuePlaceholder = "(setting value not shown)";
-
     /// <summary>The template's content version — the <c>bicepVer</c> of <c>infra-{customerId}-{bicepVer}</c>.</summary>
     public string BicepVersion => Template.Version;
 }

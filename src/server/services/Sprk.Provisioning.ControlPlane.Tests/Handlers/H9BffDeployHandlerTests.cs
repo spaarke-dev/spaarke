@@ -1077,6 +1077,25 @@ public sealed class H9BffDeployHandlerTests : IDisposable
             && slot["DirectMessage__OwnerTeamName"] == "Spaarke Direct Message Owners");
     }
 
+    [Theory]
+    [InlineData("read")]
+    [InlineData("write")]
+    [InlineData("slot guard")]
+    public async Task SettingsCalls_ThatThrow_LeaveArmsTextOutOfTheErrorAndTheRun(string call)
+    {
+        var fault = new Azure.RequestFailedException(400, "Some__Name = zq7", "BadRequest", new InvalidOperationException("zq7"));
+        var settings = new FakeAppServiceSettings { ReadThrows = call == "read" ? fault : null, Throws = call == "write" ? fault : null };
+        var seams = FreshGreenSeams();
+        var repo = new FakeRepository(BuildRun(), etag: "etag-dm6");
+        var handler = BuildHandler(repo, seams.Verifier, seams.Downloader, seams.Kudu, seams.Swapper, seams.Probe, seams.Sizer,
+            slotGuard: call == "slot guard" ? FakeSlotGuard.Throws(fault) : FakeSlotGuard.Success(), settings: settings);
+
+        var failure = (await handler.HandleAsync(BuildEnvelope(), CancellationToken.None)).Should().BeOfType<HandlerResult.Failure>().Subject;
+
+        failure.Diagnostic.Should().Contain("HTTP 400, BadRequest").And.NotContain("zq7");
+        System.Text.Json.JsonSerializer.Serialize(repo.LastWrittenRun).Should().Contain("HTTP 400, BadRequest").And.NotContain("zq7");
+    }
+
     // ---------- helpers ----------
 
     private H9BffDeployHandler BuildHandler(

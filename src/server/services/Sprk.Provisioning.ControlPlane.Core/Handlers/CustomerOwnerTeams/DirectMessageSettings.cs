@@ -29,8 +29,9 @@ public static class DirectMessageSettings
 
     /// <summary>
     /// What a stamp holds now: production's pair when both settings are set there, null when neither is (a blank setting is not
-    /// set), or why a redeploy must stop: exactly one of the two is set on a slot, or the slots hold different pairs. The text
-    /// names settings and slots, never a value.
+    /// set), or why a redeploy must stop: exactly one of the two is set on a slot, the slots hold different pairs, or staging holds
+    /// a pair production lacks (every step that writes the pair writes production first). A pair on production alone is fine. The
+    /// text names settings and slots, never a value.
     /// </summary>
     public static (IReadOnlyDictionary<string, string>? Pair, string? Stop) Current(AppServiceSettingsReadResult.Read read)
     {
@@ -39,8 +40,7 @@ public static class DirectMessageSettings
         var half = new List<string>();
         foreach (var slot in new[] { ArmAppServiceSettingsWriter.ProductionSlotName, ArmAppServiceSettingsWriter.StagingSlotName })
         {
-            var unit = read.Slots.GetValueOrDefault(slot)?.GetValueOrDefault(BusinessUnitName);
-            var team = read.Slots.GetValueOrDefault(slot)?.GetValueOrDefault(OwnerTeamName);
+            var (unit, team) = (ValueOf(read.Slots.GetValueOrDefault(slot), BusinessUnitName), ValueOf(read.Slots.GetValueOrDefault(slot), OwnerTeamName));
             var (hasUnit, hasTeam) = (!string.IsNullOrWhiteSpace(unit), !string.IsNullOrWhiteSpace(team));
             if (hasUnit != hasTeam)
             {
@@ -55,12 +55,20 @@ public static class DirectMessageSettings
         }
         var production = pairs[ArmAppServiceSettingsWriter.ProductionSlotName];
         var staging = pairs[ArmAppServiceSettingsWriter.StagingSlotName];
-        return production is not null && staging is not null && production != staging
-            ? (null, $"{BusinessUnitName} and {OwnerTeamName} are not the same on the production and staging slots")
-            : (production is not { } pair
-                ? null
-                : new Dictionary<string, string>(StringComparer.Ordinal) { [BusinessUnitName] = pair.Unit, [OwnerTeamName] = pair.Team }, null);
+        if (staging is not null && staging != production)
+        {
+            return (null, $"{BusinessUnitName} and {OwnerTeamName} are " + (production is null
+                ? "set on the staging slot and not on the production slot"
+                : "not the same on the production and staging slots"));
+        }
+        return (production is { } pair
+            ? new Dictionary<string, string>(StringComparer.Ordinal) { [BusinessUnitName] = pair.Unit, [OwnerTeamName] = pair.Team }
+            : null, null);
     }
+
+    /// <summary>A slot's value of one setting; names are compared case-insensitively, as App Service and the BFF's configuration do.</summary>
+    private static string? ValueOf(IReadOnlyDictionary<string, string>? settings, string name)
+        => settings?.FirstOrDefault(s => string.Equals(s.Key, name, StringComparison.OrdinalIgnoreCase)).Value;
 
     /// <summary>
     /// The settings that are set to another value than <see cref="Values"/>, on either slot. A blank or absent setting is not
@@ -73,7 +81,7 @@ public static class DirectMessageSettings
         [
             .. from slot in read.Slots
                from expected in Values()
-               let value = slot.Value.GetValueOrDefault(expected.Key)
+               let value = ValueOf(slot.Value, expected.Key)
                where !string.IsNullOrWhiteSpace(value) && !string.Equals(value, expected.Value, StringComparison.Ordinal)
                select $"{expected.Key} on the {slot.Key} slot",
         ];
@@ -92,7 +100,7 @@ public static class DirectMessageSettings
             var settings = read.Slots.GetValueOrDefault(slot);
             foreach (var (name, expected) in Values())
             {
-                var value = settings?.GetValueOrDefault(name);
+                var value = ValueOf(settings, name);
                 if (!string.Equals(value, expected, StringComparison.Ordinal))
                 {
                     problems.Add($"DIRECT SETTING: {name} is {(string.IsNullOrWhiteSpace(value) ? "not set" : "set to another value")} on the {slot} slot.");

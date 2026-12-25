@@ -334,7 +334,7 @@ public static class H13Gates
     /// <summary>Flips to Verified when both customer owner teams H7c set up and the Direct message setup are in the declared state (#2429).</summary>
     public const string CustomerOwnerTeamsVerified = "h13-customer-owner-teams";
 
-    /// <summary>Flips to Verified when production holds every app setting name H2a first read in this run (#4645).</summary>
+    /// <summary>Flips to Verified when production holds every app setting name H2a first read in this run (#4645); Cleared, with evidence saying it was not checked and why, when no names were recorded.</summary>
     public const string AppSettingsKeptVerified = "h13-app-settings-kept";
 
     /// <summary>Flips to Verified when every ontology policy and version H12b seeded is present, active and in sync (#2300).</summary>

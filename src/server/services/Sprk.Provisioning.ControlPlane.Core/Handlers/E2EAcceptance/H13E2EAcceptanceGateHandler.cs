@@ -118,6 +118,7 @@
 // -----------------------------------------------------------------------------
 
 using System.Diagnostics;
+using System.Text.Json;
 using Microsoft.Extensions.Options;
 using Spaarke.Contracts.Provisioning;
 using Sprk.Provisioning.ControlPlane.Enqueue;
@@ -695,7 +696,8 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
         }
 
         // (7k) An upgrade keeps the existing app settings (#4645): production still holds every name H2a first read in this run,
-        //      except in the lists H4b wrote whole. Names only; read-only. Nothing recorded = nothing to compare.
+        //      except in the lists H4b wrote whole. Names only; read-only. Nothing recorded = not checked, and the
+        //      gate says so (PrepareRunStateForCompletion); the run still completes.
         //      Missing -> QuarantineRequired; no verdict -> Resumable.
         IReadOnlyList<string> settingsMissing = [];
         string? settingsUnreadable = null;
@@ -719,8 +721,9 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
-                _logger.LogError(ex, "H13 app settings check infra fault: runId={RunId} customerId={CustomerId}", envelope.RunId, envelope.CustomerId);
-                settingsUnreadable = $"{ex.GetType().Name}: {ex.Message}";
+                settingsUnreadable = SettingsCallFault.Of(ex);
+                _logger.LogError("H13 app settings check infra fault: runId={RunId} customerId={CustomerId} fault={Fault}",
+                    envelope.RunId, envelope.CustomerId, settingsUnreadable);
             }
         }
 
@@ -871,8 +874,11 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
         {
             return await FailAsync(run, etag, FailureClass.QuarantineRequired,
                 H13Rejections.StampKeyAuthEnabled,
-                $"The stamp is not keyless (owner D13): {string.Join(" | ", keyed.Violations)}. Disable key auth in the " +
-                "module / remove the setting, redeploy (H2a / H4b), then resume.",
+                $"The stamp is not keyless (owner D13): {string.Join(" | ", keyed.Violations)}. Key auth on a " +
+                "resource: turn it off on the resource, and in its module so that the next deploy keeps it off. An app setting that is a " +
+                "key: give it an empty value on the production and the staging slot (a resume does not repeat H2a or H4b, a redeploy keeps " +
+                "existing settings, and a removed name may count as missing). A connection string: remove it from both slots. Then clear " +
+                "the quarantine and resume this run.",
                 cancellationToken).ConfigureAwait(false);
         }
         if (mailboxOutcome is CustomerMailboxVerificationOutcome.Failed mailboxFailed)
@@ -1587,7 +1593,7 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
     /// H13 acceptance success. Sets <see cref="ProvisioningRun.Status"/> to
     /// <see cref="RunStatus.Completed"/>, stamps <see cref="ProvisioningRun.CompletedOn"/>,
     /// appends the H13 <see cref="CompletedPhase"/> row, stamps every H13 gate
-    /// as <see cref="GateState.Verified"/>, and attaches the advisory-drift
+    /// as <see cref="GateState.Verified"/> (the app-settings gate only when it was checked), and attaches the advisory-drift
     /// <c>ErrorDetail</c> when cost drift exceeded the advisory threshold.
     ///
     /// PURE (in-memory only). No I/O. Feeds <see cref="WriteCompletionToCosmosAsync"/>
@@ -1651,7 +1657,27 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
         run.GateStates[H13Gates.ExternalInvoiceFilesConfigurationVerified] = verified;   // #2960
         run.GateStates[H13Gates.CustomerOwnerTeamsVerified] = verified;   // #2429
         run.GateStates[H13Gates.PolicyConfigurationVerified] = verified;   // #2300
-        run.GateStates[H13Gates.AppSettingsKeptVerified] = verified;   // #4645
+        // #4645: Verified only when there were names to compare. Otherwise Cleared (nothing is owed on a Completed run),
+        // with evidence that says it was not checked, and why.
+        if (run.InterStepState.ProductionAppSettingNames is { Count: > 0 })
+        {
+            run.GateStates[H13Gates.AppSettingsKeptVerified] = verified;
+        }
+        else
+        {
+            var reason = run.InterStepState.ProductionAppSettingNames is null
+                ? "H2a recorded no app-setting names in this run"
+                : "production held no app settings when H2a first read them";
+            run.GateStates[H13Gates.AppSettingsKeptVerified] = new GateEntry
+            {
+                Status = GateState.Cleared,
+                VerifiedAt = completedAt,
+                VerifierHandler = HandlerIdentifier,
+                Evidence = JsonSerializer.SerializeToElement(new { outcome = "not-checked", reason }),
+            };
+            _logger.LogWarning("H13 did not check whether the existing app settings were kept: runId={RunId} customerId={CustomerId} reason={Reason}",
+                envelope.RunId, envelope.CustomerId, reason);
+        }
         run.GateStates[H13Gates.TrapCatalogVerified] = verified;
         run.GateStates[H13Gates.InvariantCatalogVerified] = verified;
         run.GateStates[H13Gates.CostEnvelopeVerified] = new GateEntry

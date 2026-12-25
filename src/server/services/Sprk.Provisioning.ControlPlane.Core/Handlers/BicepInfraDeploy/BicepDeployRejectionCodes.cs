@@ -125,7 +125,20 @@ public static class BicepDeployRejectionCodes
     public const string AppSettingsMissing = "app-settings-missing";
 
     /// <summary>
-    /// Exactly one of the two Direct message settings is set on a slot, or the slots hold different pairs, before the redeploy.
+    /// The run is against an existing stamp, but its App Service was not found where the run looks. Nothing was deployed: it is not
+    /// taken for a first setup (Resumable once the App Service is there; a wrong run parameter needs a new run).
+    /// </summary>
+    public const string AppServiceNotFoundOnUpgrade = "app-service-not-found-on-upgrade";
+
+    /// <summary>
+    /// Production holds a key setting (<see cref="E2EAcceptance.StampKeySettingCatalog"/>), which H13 refuses. A redeploy keeps the
+    /// existing app settings, so it is removed first. Nothing was saved or deployed: Resumable, and the resumed H2a takes the run's
+    /// first read without it.
+    /// </summary>
+    public const string KeySettingsPresent = "app-settings-hold-a-key";
+
+    /// <summary>
+    /// Exactly one of the two Direct message settings is set on a slot, the slots hold different pairs, or only staging holds one, before the redeploy.
     /// Nothing was deployed; an owner decision (QuarantineRequired).
     /// </summary>
     public const string DirectMessageSettingsInconsistent = "direct-message-settings-inconsistent";
@@ -149,15 +162,15 @@ public static class BicepDeployRejectionCodes
     /// <summary>
     /// eBilling: an upgrade run of a stamp that has its eBilling Content Understanding account
     /// (<c>sprk-{customerId}-{env}-cu</c>) does not send <c>ebillingEnabled</c>. Deploying would send
-    /// <c>deployEbilling = false</c>, and H2a's redeploy of the App Service replaces its app settings, so the stamp would
-    /// silently lose eBilling. Nothing deployed. Run parameters are fixed: the operator cancels the run and starts a new
+    /// <c>deployEbilling = false</c> while the kept app settings leave eBilling on, and later steps would treat the stamp as one
+    /// without eBilling. Nothing deployed. Run parameters are fixed: the operator cancels the run and starts a new
     /// one with <c>ebillingEnabled</c> <c>true</c> (keep it) or <c>false</c> (turn it off deliberately).
     /// </summary>
     public const string EbillingFlagRequiredOnUpgrade = "ebilling-flag-required-on-upgrade";
 
     /// <summary>
     /// eBilling: the upgrade-run check for an existing Content Understanding account could not read ARM. Nothing deployed;
-    /// fails closed (deploying without the answer could strip eBilling). Resumable — a transient ARM fault clears.
+    /// fails closed (deploying without the answer could leave eBilling half on). Resumable — a transient ARM fault clears.
     /// </summary>
     public const string EbillingUpgradeCheckFailed = "ebilling-upgrade-check-failed";
 

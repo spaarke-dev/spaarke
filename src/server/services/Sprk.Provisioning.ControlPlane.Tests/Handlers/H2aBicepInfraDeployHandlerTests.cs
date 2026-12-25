@@ -1307,7 +1307,7 @@ public sealed partial class H2aBicepInfraDeployHandlerTests
         FakeAppServiceSettings? settings = null,
         Microsoft.Extensions.Logging.ILogger<H2aBicepInfraDeployHandler>? logger = null)
     {
-        settings ??= FakeAppServiceSettings.NoApp();
+        settings ??= new FakeAppServiceSettings();
         var options = Options.Create(optionsOverride ?? new BicepInfraDeployOptions
         {
             RunNotesDirectory = runNotesDir

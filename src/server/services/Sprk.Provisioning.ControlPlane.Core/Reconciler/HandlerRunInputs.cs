@@ -164,6 +164,7 @@ public static class HandlerRunInputs
                 RunInput.Output(nameof(InterStepState.SignalRHostName), required: false),   // ISS-022: Notifications__SignalR__* (only when SignalR deployed)
                 // eBilling (#2232 / #1915): Ebilling__*, Finance__FileStore__*, ContentUnderstanding__Endpoint — only when deployed,
                 // and only after step (5b) set up the Content Understanding defaults + analyzers on ContentUnderstandingEndpoint.
+                RunInput.Intake(IntakeParameterCatalog.EbillingEnabled, required: false),   // an explicit "false" writes the two Ebilling__* switches as "false"
                 RunInput.Output(nameof(InterStepState.EbillingDeployed), required: false),
                 RunInput.Output(nameof(InterStepState.EbillingFileStoreBlobEndpoint), required: false),
                 RunInput.Output(nameof(InterStepState.ContentUnderstandingEndpoint), required: false),

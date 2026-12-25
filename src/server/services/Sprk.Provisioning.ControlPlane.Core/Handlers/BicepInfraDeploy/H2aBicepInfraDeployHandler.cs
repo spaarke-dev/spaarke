@@ -101,6 +101,7 @@ using Microsoft.Extensions.Options;
 using Sprk.Provisioning.ControlPlane.Enqueue;
 using Sprk.Provisioning.ControlPlane.Handlers.BulkAppSettings;
 using Sprk.Provisioning.ControlPlane.Handlers.CustomerOwnerTeams;
+using Sprk.Provisioning.ControlPlane.Handlers.E2EAcceptance;
 using Sprk.Provisioning.ControlPlane.Models;
 using Sprk.Provisioning.ControlPlane.Repositories;
 
@@ -353,10 +354,9 @@ public sealed class H2aBicepInfraDeployHandler : IProvisioningHandler
         var ebillingSent = TryGetNonEmpty(parameters, EbillingEnabledParameterKey, out var ebillingRaw);
         var ebillingEnabled = ebillingSent && string.Equals(ebillingRaw, "true", StringComparison.Ordinal);
 
-        // (6.1) eBilling on a run against an existing stamp: an absent ebillingEnabled deploys deployEbilling=false,
-        //       and the redeploy replaces the App Service's app settings — a stamp that has eBilling would silently
-        //       lose it. When the stamp already has its Content Understanding account, the operator must say which they
-        //       mean. An explicit 'false' proceeds (turning eBilling off deliberately). Checked before any deploy;
+        // (6.1) eBilling on a run against an existing stamp: an absent ebillingEnabled deploys deployEbilling=false, while the
+        //       redeploy keeps the app settings that turn eBilling on — neither on nor off. When the stamp already has its Content Understanding account, the operator must say which they
+        //       mean. An explicit 'false' proceeds: H4b then writes the eBilling switches as false. Checked before any deploy;
         //       an ARM fault fails closed.
         //       Model 1 only: EbillingIntakeRule refuses ebillingEnabled on a Model 2 stamp, which can never have the
         //       account, so a Model 2 run makes no ARM lookup.
@@ -387,7 +387,7 @@ public sealed class H2aBicepInfraDeployHandler : IProvisioningHandler
                     BicepDeployRejectionCodes.EbillingUpgradeCheckFailed,
                     $"Could not check whether the stamp has its eBilling Content Understanding account '{cuAccountName}' " +
                     $"in resource group '{stampResourceGroup}': {ex.GetType().Name}: {ex.Message}. This run does not send " +
-                    $"'{EbillingEnabledParameterKey}', and deploying without knowing could remove eBilling from the stamp. " +
+                    $"'{EbillingEnabledParameterKey}', and deploying without knowing could leave eBilling half on. " +
                     "Nothing has been deployed. Resume once ARM is reachable and the control-plane (L2) identity can read " +
                     $"the stamp: an HTTP 403 means it lacks Reader access on resource group '{stampResourceGroup}' " +
                     "(a stamp's Owner grant on the subscription covers it).",
@@ -399,10 +399,9 @@ public sealed class H2aBicepInfraDeployHandler : IProvisioningHandler
                     BicepDeployRejectionCodes.EbillingFlagRequiredOnUpgrade,
                     $"The stamp has its eBilling Content Understanding account '{cuAccountName}' (resource group " +
                     $"'{stampResourceGroup}'), but this run does not send '{EbillingEnabledParameterKey}'. Deploying would " +
-                    "send deployEbilling = false and replace the App Service's app settings, so the stamp would lose " +
-                    "eBilling. Nothing has been deployed. A run's parameters are fixed once it is created: cancel this run " +
+                    "send deployEbilling = false while the kept app settings leave eBilling on. Nothing has been deployed. A run's parameters are fixed once it is created: cancel this run " +
                     $"and start a new one with '{EbillingEnabledParameterKey}' = 'true' to keep eBilling, or 'false' to " +
-                    "turn it off deliberately.",
+                    "turn it off (the run then writes Ebilling__Enabled = false; no resource is removed).",
                     cancellationToken).ConfigureAwait(false);
             }
         }
@@ -413,13 +412,13 @@ public sealed class H2aBicepInfraDeployHandler : IProvisioningHandler
             : null;
 
         // (6.2) An upgrade keeps the existing app settings (#4645). The deploy replaces production's whole set, so everything it
-        //       holds now goes along and the template joins it to its own names. No App Service yet: nothing to keep. A read that
-        //       fails stops H2a, never "nothing". The NAMES of the run's first read are saved before anything is deployed and
+        //       holds now goes along and the template joins it to its own names. No App Service yet: nothing to keep on a first setup;
+        //       on a run against an existing stamp it stops H2a. A read that fails stops H2a, never "nothing". The NAMES of the run's first read are saved before anything is deployed and
         //       never replaced: when H2a runs again and one is missing, its value cannot be read any more, so it stops.
         var stampGroup = StampResourceGroupName(envelope.CustomerId, environmentName);
         var stampApp = StampAppServiceName(envelope.CustomerId, environmentName);
         var (readSettings, unreadable) = await ReadAppSettingsAsync(
-            subscriptionId, stampGroup, stampApp, missingAppIsEmpty: true, envelope, cancellationToken).ConfigureAwait(false);
+            subscriptionId, stampGroup, stampApp, missingAppIsAnswer: true, envelope, cancellationToken).ConfigureAwait(false);
         if (readSettings is null)
         {
             return await FailAsync(run, etag, FailureClass.Resumable, BicepDeployRejectionCodes.AppSettingsUnreadable,
@@ -427,16 +426,37 @@ public sealed class H2aBicepInfraDeployHandler : IProvisioningHandler
                 $"{unreadable}. Nothing has been deployed. Resume once the control-plane (L2) identity can read them.",
                 cancellationToken).ConfigureAwait(false);
         }
-        var existingSettings = readSettings.Slots.GetValueOrDefault(ArmAppServiceSettingsWriter.ProductionSlotName)
-                               ?? new Dictionary<string, string>(StringComparer.Ordinal);
+        var productionSettings = readSettings.Slots.GetValueOrDefault(ArmAppServiceSettingsWriter.ProductionSlotName);
+        if (productionSettings is null && isRunAgainstExistingStamp)
+        {
+            return await FailAsync(run, etag, FailureClass.Resumable, BicepDeployRejectionCodes.AppServiceNotFoundOnUpgrade,
+                $"This run is against an existing stamp ('{ProvisionedOnParameterKey}' or " +
+                $"'{IntakeParameterCatalog.UpgradeOfProvisionedOn}' is sent), but App Service '{stampApp}' was not found in resource " +
+                $"group '{stampGroup}' of subscription '{subscriptionId}', so its app settings cannot be kept. Nothing has been " +
+                "deployed. Check the subscription and the environment name: a run's parameters are fixed, so when one is wrong, cancel " +
+                "this run and start a new one. When the App Service was deleted, restore it, then resume this run.",
+                cancellationToken).ConfigureAwait(false);
+        }
+        var existingSettings = productionSettings ?? new Dictionary<string, string>(StringComparer.Ordinal);
         if (KeptAppSettings.Missing(run.InterStepState.ProductionAppSettingNames, existingSettings.Keys) is { Count: > 0 } missingBefore)
         {
             return await FailAsync(run, etag, FailureClass.QuarantineRequired, BicepDeployRejectionCodes.AppSettingsMissing,
                 KeptAppSettings.MissingDiagnostic(stampApp, missingBefore) + " Nothing was deployed by this attempt.",
                 cancellationToken).ConfigureAwait(false);
         }
+        // H13 refuses a key setting, and the redeploy would keep it: it is removed first, by a person, before the first read is saved.
+        if (StampKeySettingCatalog.KeyBearingSettingNames(existingSettings.Select(s => (s.Key, (string?)s.Value))).ToList()
+            is { Count: > 0 } keySettings)
+        {
+            return await FailAsync(run, etag, FailureClass.Resumable, BicepDeployRejectionCodes.KeySettingsPresent,
+                $"App Service '{stampApp}' (production) holds {keySettings.Count} app setting(s) that carry a key: " +
+                $"{string.Join(", ", keySettings)}. A stamp uses no keys (owner D13), and a redeploy keeps the existing app settings. " +
+                "Nothing has been saved or deployed. Remove each of them from the production and the staging slot, then resume this run: " +
+                "H2a reads the app settings again, without them.",
+                cancellationToken).ConfigureAwait(false);
+        }
         // Blank counts as absent. Both Direct message settings: kept with the rest. Neither: H9 is the only step that writes them
-        // first. Exactly one, or two slots that differ: stop.
+        // first. Exactly one, two different pairs, or a pair on staging that production lacks: stop.
         var (directMessage, inconsistent) = DirectMessageSettings.Current(readSettings);
         if (inconsistent is not null)
         {
@@ -607,14 +627,14 @@ public sealed class H2aBicepInfraDeployHandler : IProvisioningHandler
                         BicepDeployRejectionCodes.UpgradeModeDrift, diagnostic, cancellationToken).ConfigureAwait(false);
                 }
             }
-            catch (Exception raw) when (raw is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                var ex = request.WithoutSettingValues(raw);
-                _logger.LogError(ex,
-                    "H2a upgrade drift-detector infrastructure fault: runId={RunId} customerId={CustomerId}",
-                    envelope.RunId, envelope.CustomerId);
+                var fault = SettingsCallFault.Of(ex); // The what-if sends app-setting values: ARM's text and the exception go nowhere.
+                _logger.LogError(
+                    "H2a upgrade drift-detector infrastructure fault: runId={RunId} customerId={CustomerId} fault={Fault}",
+                    envelope.RunId, envelope.CustomerId, fault);
                 var diagnostic =
-                    $"Upgrade drift detector infrastructure error: {ex.GetType().Name}: {ex.Message}. " +
+                    $"Upgrade drift detector infrastructure error (ARM what-if): {fault}. " +
                     "Verify the L2 identity has 'Reader' RBAC on the target subscription (ARM what-if).";
                 return await FailAsync(run, etag, FailureClass.Resumable,
                     BicepDeployRejectionCodes.UpgradeModeDrift, diagnostic, cancellationToken).ConfigureAwait(false);
@@ -634,14 +654,14 @@ public sealed class H2aBicepInfraDeployHandler : IProvisioningHandler
         {
             outcome = await _runner.DeployAsync(request, cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception raw) when (raw is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            var ex = request.WithoutSettingValues(raw);
-            _logger.LogError(ex,
-                "H2a Bicep-deploy infrastructure fault: runId={RunId} customerId={CustomerId}",
-                envelope.RunId, envelope.CustomerId);
+            var fault = SettingsCallFault.Of(ex); // The deployment sends app-setting values: ARM's text and the exception go nowhere.
+            _logger.LogError(
+                "H2a Bicep-deploy infrastructure fault: runId={RunId} customerId={CustomerId} fault={Fault}",
+                envelope.RunId, envelope.CustomerId, fault);
             var diagnostic =
-                $"Bicep deploy infrastructure error: {ex.GetType().Name}: {ex.Message}. " +
+                $"Bicep deploy infrastructure error: {fault}. " +
                 "Partial resource state may exist — treated as Quarantine-required per §4C.";
             await CompareAppSettingsAsync(run, request, stampGroup, stampApp, envelope, cancellationToken).ConfigureAwait(false);
             return await FailAsync(run, etag, FailureClass.QuarantineRequired,
@@ -656,17 +676,16 @@ public sealed class H2aBicepInfraDeployHandler : IProvisioningHandler
             // concurrent CogSvc operation completes; NOT Quarantine because
             // no partial state was committed — the whole ARM deploy rolls
             // back on 409 RequestConflict).
-            var deployDiagnostic = request.WithoutSettingValues(runnerFailure.Diagnostic);
             await CompareAppSettingsAsync(run, request, stampGroup, stampApp, envelope, cancellationToken).ConfigureAwait(false);
             if (runnerFailure.Diagnostic.StartsWith(
                     ArmDeploymentRunner.CogSvcSoftLockDiagnosticPrefix, StringComparison.Ordinal))
             {
                 return await FailAsync(run, etag, FailureClass.Resumable,
-                    BicepDeployRejectionCodes.CogSvcSoftLockPersistent, deployDiagnostic, cancellationToken)
+                    BicepDeployRejectionCodes.CogSvcSoftLockPersistent, runnerFailure.Diagnostic, cancellationToken)
                     .ConfigureAwait(false);
             }
             return await FailAsync(run, etag, FailureClass.QuarantineRequired,
-                BicepDeployRejectionCodes.BicepDeployFailed, deployDiagnostic, cancellationToken)
+                BicepDeployRejectionCodes.BicepDeployFailed, runnerFailure.Diagnostic, cancellationToken)
                 .ConfigureAwait(false);
         }
 
@@ -756,10 +775,10 @@ public sealed class H2aBicepInfraDeployHandler : IProvisioningHandler
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
-                _logger.LogError(ex,
-                    "H2a Direct message settings slot fault: runId={RunId} customerId={CustomerId}",
-                    envelope.RunId, envelope.CustomerId);
-                slotProblem = $"{ex.GetType().Name}: {ex.Message}";
+                slotProblem = SettingsCallFault.Of(ex);
+                _logger.LogError(
+                    "H2a Direct message settings slot fault: runId={RunId} customerId={CustomerId} fault={Fault}",
+                    envelope.RunId, envelope.CustomerId, slotProblem);
             }
             if (slotProblem is not null)
             {
@@ -787,13 +806,13 @@ public sealed class H2aBicepInfraDeployHandler : IProvisioningHandler
 
     /// <summary>Every app setting of both slots, or why they could not be read (never a value).</summary>
     private async Task<(AppServiceSettingsReadResult.Read? Read, string? Unreadable)> ReadAppSettingsAsync(
-        string subscriptionId, string resourceGroupName, string appServiceName, bool missingAppIsEmpty,
+        string subscriptionId, string resourceGroupName, string appServiceName, bool missingAppIsAnswer,
         HandlerEnvelope envelope, CancellationToken cancellationToken)
     {
         try
         {
             var result = await _settingsReader.ReadAsync(
-                new AppServiceSettingsReadRequest(subscriptionId, resourceGroupName, appServiceName, Names: null, missingAppIsEmpty),
+                new AppServiceSettingsReadRequest(subscriptionId, resourceGroupName, appServiceName, Names: null, missingAppIsAnswer),
                 cancellationToken).ConfigureAwait(false);
             return result is AppServiceSettingsReadResult.Read read
                 ? (read, null)
@@ -801,10 +820,11 @@ public sealed class H2aBicepInfraDeployHandler : IProvisioningHandler
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            _logger.LogWarning(ex,
-                "H2a could not read the app settings: runId={RunId} customerId={CustomerId} appService={AppService}",
-                envelope.RunId, envelope.CustomerId, appServiceName);
-            return (null, $"{ex.GetType().Name}: {ex.Message}");
+            var fault = SettingsCallFault.Of(ex);
+            _logger.LogWarning(
+                "H2a could not read the app settings: runId={RunId} customerId={CustomerId} appService={AppService} fault={Fault}",
+                envelope.RunId, envelope.CustomerId, appServiceName, fault);
+            return (null, fault);
         }
     }
 
@@ -821,14 +841,14 @@ public sealed class H2aBicepInfraDeployHandler : IProvisioningHandler
             return ([], null);
         }
         var (read, unreadable) = await ReadAppSettingsAsync(
-            request.SubscriptionId, resourceGroupName, appServiceName, missingAppIsEmpty: false, envelope, cancellationToken).ConfigureAwait(false);
+            request.SubscriptionId, resourceGroupName, appServiceName, missingAppIsAnswer: false, envelope, cancellationToken).ConfigureAwait(false);
         if (read is null)
         {
             return ([], unreadable);
         }
         var after = new Dictionary<string, string>(
             read.Slots.GetValueOrDefault(ArmAppServiceSettingsWriter.ProductionSlotName) ?? new Dictionary<string, string>(),
-            StringComparer.Ordinal);
+            StringComparer.OrdinalIgnoreCase); // The template's join and App Service compare names the same way.
         var changed = before.Where(b => after.TryGetValue(b.Key, out var now) && !string.Equals(now, b.Value, StringComparison.Ordinal))
             .Select(b => b.Key)
             .Union(run.InterStepState.AppSettingNamesChangedByTemplate ?? [], StringComparer.Ordinal)

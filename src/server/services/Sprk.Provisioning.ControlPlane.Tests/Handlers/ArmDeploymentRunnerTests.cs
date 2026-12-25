@@ -408,13 +408,12 @@ public sealed class ArmDeploymentRunnerTests
     }
 
     [Fact]
-    public async Task DeployAsync_ArmRepeatsASettingValueInItsError_TheValueReachesNoLogAndNoDiagnostic()
+    public async Task DeployAsync_ArmRepeatsASettingValueInItsError_OnlyStatusCodeAndDeploymentNameAreKept()
     {
-        const string value = "a value with \"quotes\" that is never shown";
+        const string value = "zq7";
         var handler = ArmSdkTestFakes.NewHandler(request =>
             request.RequestUri!.AbsolutePath.Contains("Microsoft.Resources/deployments", StringComparison.OrdinalIgnoreCase)
-                ? ArmSdkTestFakes.JsonResponse(HttpStatusCode.BadRequest, System.Text.Json.JsonSerializer.Serialize(
-                    new { error = new { code = "InvalidTemplateDeployment", message = $"The setting Some__Name = {value} is refused." } }))
+                ? Refused()
                 : RespondHappyPath(request));
         var logger = new TextLogger<ArmDeploymentRunner>();
         var runner = new ArmDeploymentRunner(ArmSdkTestFakes.NewArmClient(handler), ArmSdkTestFakes.NewBlobContainerClient(handler),
@@ -424,11 +423,33 @@ public sealed class ArmDeploymentRunnerTests
             NewRequest() with { ExistingAppSettings = new Dictionary<string, string> { ["Some__Name"] = value } }, CancellationToken.None);
 
         var diagnostic = outcome.Should().BeOfType<BicepDeployOutcome.Failure>().Subject.Diagnostic;
-        diagnostic.Should().Contain("InvalidTemplateDeployment").And.Contain("Some__Name");
+        diagnostic.Should().Contain("HTTP 400, InvalidTemplateDeployment, correlation id 0a1b-2c").And.Contain("customer-acme-");
         foreach (var text in logger.Texts.Append(diagnostic))
         {
-            text.Should().NotContain("that is never shown");
+            text.Should().NotContain(value).And.NotContain("Some__Name");
         }
+
+        static HttpResponseMessage Refused()
+        {
+            var response = ArmSdkTestFakes.JsonResponse(HttpStatusCode.BadRequest,
+                """{"error":{"code":"InvalidTemplateDeployment","message":"The setting Some__Name = zq7 is refused."}}""");
+            response.Headers.Add("x-ms-correlation-request-id", "0a1b-2c");
+            return response;
+        }
+    }
+
+    [Fact]
+    public async Task RetryHelper_TheSoftLockAnswer_IsKeptWithoutItsText()
+    {
+        var logger = new TextLogger<ArmDeploymentRunner>();
+
+        var act = () => ArmDeploymentRunner.RetryOnCogSvcRequestConflictAsync<int>(
+            (_, _) => throw new Azure.RequestFailedException(409, "Some__Name = zq7", "RequestConflict", new InvalidOperationException("zq7")),
+            [TimeSpan.Zero], (_, _) => Task.CompletedTask, logger, CancellationToken.None);
+
+        var thrown = (await act.Should().ThrowAsync<CogSvcSoftLockPersistentException>()).Which;
+        thrown.ToString().Should().Contain("HTTP 409, RequestConflict").And.NotContain("zq7");
+        logger.Texts.Should().NotBeEmpty().And.OnlyContain(t => !t.Contains("zq7"));
     }
 
     // ---------- T5 manifest missing requested template ----------

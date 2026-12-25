@@ -43,10 +43,7 @@ internal sealed class FakeAppServiceSettings : IAppServiceSettingsWriter, IAppSe
     public static FakeAppServiceSettings NoApp()
     {
         var fake = new FakeAppServiceSettings();
-        foreach (var slot in fake.Slots.Values)
-        {
-            slot.Clear();
-        }
+        fake.Slots.Clear();
         return fake;
     }
 
@@ -79,7 +76,7 @@ internal sealed class FakeAppServiceSettings : IAppServiceSettingsWriter, IAppSe
             {
                 return Task.FromResult<AppServiceSettingsWriteResult>(new AppServiceSettingsWriteResult.Failure($"HTTP 403 on the {slot} slot"));
             }
-            var (settings, changed) = ArmAppServiceSettingsWriter.MergeAppSettings(Slots[slot], request.Settings, request.ExclusiveListKeys);
+            var (settings, changed) = ArmAppServiceSettingsWriter.MergeAppSettings(Slots.GetValueOrDefault(slot), request.Settings, request.ExclusiveListKeys);
             if (changed.Count > 0 && slot != IgnoreWriteOf)
             {
                 Slots[slot] = new Dictionary<string, string>(settings, StringComparer.Ordinal);
