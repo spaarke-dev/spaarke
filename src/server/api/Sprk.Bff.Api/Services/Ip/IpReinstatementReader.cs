@@ -38,8 +38,10 @@ internal abstract record IpLastingReinstatement
         internal IReadOnlyList<(Guid RecordId, string Code)> OlderNotTrusted { get; init; } = [];
     }
 
-    /// <summary>The latest reinstatement is not to be used, and why (a code of <see cref="IpReinstatementRecord"/>). An older one is never used in its place.</summary>
-    internal sealed record NotTrusted(string Code) : IpLastingReinstatement
+    /// <summary>The latest reinstatement is not to be used, and why. An older one is never used in its place.</summary>
+    /// <param name="RecordId">The Decision Record <paramref name="Code"/> is about: of several, the one created last.</param>
+    /// <param name="Code">A code of <see cref="IpReinstatementRecord"/>.</param>
+    internal sealed record NotTrusted(Guid RecordId, string Code) : IpLastingReinstatement
     {
         internal override int? SkippedThroughPeriod => null;
     }
@@ -210,9 +212,10 @@ internal sealed class IpReinstatementReader
         bool IsOlder(Entity row) => latest is { } trusted
             && IpReinstatementRecord.StatedDateOf(row) <= trusted.Facts.Answers.ReinstatedOn && CreatedOn(row) < trusted.CreatedOn;
         var notTrusted = records.Where(r => r.Trust is IpReinstatementTrust.NotTrusted && !IsOlder(r.Row))
-            .OrderByDescending(r => CreatedOn(r.Row)).Select(r => (IpReinstatementTrust.NotTrusted)r.Trust).FirstOrDefault();
+            .OrderByDescending(r => CreatedOn(r.Row))
+            .Select(r => new IpLastingReinstatement.NotTrusted(r.Row.Id, ((IpReinstatementTrust.NotTrusted)r.Trust).Code)).FirstOrDefault();
         if (notTrusted is not null)
-            return new IpLastingReinstatement.NotTrusted(notTrusted.Code);
+            return notTrusted;
 
         // Max of no value is null: a record that found no lapsed period neither adds to the limit nor takes from it.
         return new IpLastingReinstatement.Found(latest!.Value.Id, latest.Value.Facts,

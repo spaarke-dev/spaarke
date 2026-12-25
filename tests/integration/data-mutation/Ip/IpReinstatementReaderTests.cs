@@ -130,7 +130,7 @@ public sealed class IpReinstatementReaderTests
         };
         (IpReinstatementFacts.Parse((string)latest["sprk_factsnapshot"]) is null).Should().Be(snapshot != "the snapshot as written", "the test's premise");
 
-        (await ReadAsync()).Should().Be(new IpLastingReinstatement.NotTrusted(IpReinstatementRecord.OtherActionCode));
+        (await ReadAsync()).Should().Be(new IpLastingReinstatement.NotTrusted(latest.Id, IpReinstatementRecord.OtherActionCode));
     }
 
     /// <summary>The right's other decisions are not reinstatements, whatever is wrong with them: a close, and a standing renewal decision.</summary>
@@ -227,18 +227,32 @@ public sealed class IpReinstatementReaderTests
     public async Task ALatestRecordThatIsNotTrusted_IsTheAnswer_NotTheOlderOne(string on, string created)
     {
         Add(4, "2026-12-05", "2026-12-06", "1");
-        ChangedForAPerson(Add(9, on, created, "2"));
+        var latest = ChangedForAPerson(Add(9, on, created, "2"));
 
-        (await ReadAsync()).Should().Be(new IpLastingReinstatement.NotTrusted(IpReinstatementRecord.ChangedCode));
+        (await ReadAsync()).Should().Be(new IpLastingReinstatement.NotTrusted(latest.Id, IpReinstatementRecord.ChangedCode));
     }
 
     [Fact]
     public async Task ARecordWhoseFactsCannotBeRead_CannotBePlaced_SoItIsNeverOlder()
     {
         Add(4, "2026-12-05", "2026-12-06", "1");
-        Add(9, "2026-12-01", "2026-12-02", "2")["sprk_factsnapshot"] = "not json";
+        var unreadable = Add(9, "2026-12-01", "2026-12-02", "2");
+        unreadable["sprk_factsnapshot"] = "not json";
 
-        (await ReadAsync()).Should().Be(new IpLastingReinstatement.NotTrusted(IpReinstatementRecord.UnreadableFactsCode));
+        (await ReadAsync()).Should().Be(new IpLastingReinstatement.NotTrusted(unreadable.Id, IpReinstatementRecord.UnreadableFactsCode));
+    }
+
+    /// <summary>The answer names the record its code is about: of several that are not trusted, the one created last, in any order of the rows.</summary>
+    [Fact]
+    public async Task OfSeveralRecordsThatAreNotTrusted_TheOneCreatedLast_IsNamed_WithItsOwnCode()
+    {
+        ChangedForAPerson(Add(4, "2026-12-20", "2026-12-21", "1"));
+        var last = Add(9, "2026-12-01", "2026-12-22", "2");
+        last["sprk_factsnapshot"] = "not json";
+        ChangedForAPerson(Add(5, "2026-12-10", "2026-12-11", "3"));
+
+        for (var order = 0; order < 2; order++, _records.Reverse())
+            (await ReadAsync()).Should().Be(new IpLastingReinstatement.NotTrusted(last.Id, IpReinstatementRecord.UnreadableFactsCode));
     }
 
     [Theory]
