@@ -268,7 +268,7 @@ internal static class FieldMappingPushFamily
         // asked with below is the apply's, and a child the apply would write is never hidden by a bind it would not write.
         var lookupBinds = FieldMappingPushLookups.ConfineToNamedColumn(input.TargetEntity, input.LookupBinds);
         var result = new List<PlannedChange>();
-        foreach (var rule in input.Rules.OrderBy(r => r.Priority))
+        foreach (var rule in input.Rules.OrderBy(r => r.Priority).ThenBy(r => r.Id))
         {
             if (!FieldMappingEndpoints.PushMayWrite(input.TargetEntity, rule.TargetField))
                 continue;
@@ -281,6 +281,10 @@ internal static class FieldMappingPushFamily
             }
 
             var (key, wire) = scratch.Single();
+            // DI-071 (#4657): of the values the caller can read, the last rule's is listed, as the apply writes the last rule's. A rule
+            // that reads a column the caller cannot read gives no value here, so an earlier rule's stays listed (#4671).
+            result.RemoveAll(p => p.Key == key
+                && string.Equals(p.Rule.TargetField, rule.TargetField, StringComparison.OrdinalIgnoreCase));
             var assignedTo = input.IsAssignedToColumn(input.TargetEntity, rule.TargetField);
             if (key.EndsWith("@odata.bind", StringComparison.Ordinal))
             {
