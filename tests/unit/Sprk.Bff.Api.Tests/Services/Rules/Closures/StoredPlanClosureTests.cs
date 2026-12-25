@@ -101,7 +101,7 @@ public sealed class StoredPlanClosureTests
             s.AddSingleton(new IpRenewalDecisionWriter(
                 new Mock<IGenericEntityService>(MockBehavior.Strict).Object, new Mock<IScheduledJobLease>(MockBehavior.Strict).Object,
                 new NoEngineRenewalTaskConfirmation(), _ => throw new InvalidOperationException("not asked"), (_, _) => throw new InvalidOperationException("not asked"),
-                TimeProvider.System, Shared.Ip.IpReinstatementSamples.NoneReader(), NullLogger<IpRenewalDecisionWriter>.Instance));
+                TimeProvider.System, Shared.Ip.IpReinstatementSamples.NoneReader(), Shared.Ip.IpPeriodCloseSamples.NoStatements(), NullLogger<IpRenewalDecisionWriter>.Instance));
             s.AddSingleton(RenewalGuards.Guard(_rig.Dataverse.Object, new RenewalInputsDouble(_rig.Dataverse.Object, switchedOn: false)));
             s.AddSingleton(new RenewalPeriodTaskGuard(_rig.Dataverse.Object, NullLogger<RenewalPeriodTaskGuard>.Instance));
         };
