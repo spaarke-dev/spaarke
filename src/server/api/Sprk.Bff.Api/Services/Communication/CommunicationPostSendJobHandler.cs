@@ -18,7 +18,8 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// Cc, Bcc, From, subject, body, In-Reply-To) is read from the <c>sprk_communication</c> row by id.
 /// </summary>
 /// <param name="CommunicationId">The sent, persisted communication.</param>
-/// <param name="RequestedByObjectId">The sender's Entra object id: the archive document's requester (task 146 c1-r1). Null when unknown.</param>
+/// <param name="RequestedByObjectId">The sender's Entra object id: the archive document's requester (task 146 c1-r1). For a saved
+/// email, the person who saved it (#4448). Null when unknown.</param>
 /// <param name="Archive">True when the send decided to archive the .eml (D-217 or <c>ArchiveToSpe</c>, and the sender's opt-in).</param>
 /// <param name="Enrich">True when the send would have enriched the email inline.</param>
 /// <param name="CreateThreadPrivate">The one fact not on the row: a thread this email creates is created Private (task 176, D-216).</param>
@@ -511,6 +512,7 @@ public class CommunicationPostSendJobHandler : IJobHandler
             if (payload.CapturedIncoming)
             {
                 message = AsCaptured(message);
+                message = message with { MayBeSentBySaver = await MayBeSentBySaverAsync(message.From, payload, ct).ConfigureAwait(false) };
 
                 // Task 167: the save left the AI labels to this job. Before the start marker (a host that stops here is redelivered, and
                 // stored labels are not asked for again) and before the steps, which read them from the row.
@@ -544,6 +546,34 @@ public class CommunicationPostSendJobHandler : IJobHandler
         Subject = message.Subject == EmailUploadCaptureService.MissingSubject ? null : message.Subject,
         From = message.From == EmailUploadCaptureService.MissingSender ? null : message.From,
     };
+
+    /// <summary>
+    /// #4448: whether a saved email may be one the person who saved it sent: its sender is their own mail address or sign-in name. An
+    /// unknown person or a failed read answers true, because the only effect is that a task found in it waits for approval.
+    /// </summary>
+    private async Task<bool> MayBeSentBySaverAsync(string? from, CommunicationPostSendPayload payload, CancellationToken ct)
+    {
+        if (payload.RequestedByObjectId is not { } savedBy)
+            return true;
+
+        try
+        {
+            if (await _communication.FindEnabledSystemUserAsync(savedBy, ct).ConfigureAwait(false) is not { } userId)
+                return true;
+
+            var user = await _entities.RetrieveAsync("systemuser", userId, ["internalemailaddress", "domainname"], ct).ConfigureAwait(false);
+            string?[] own = [user?.GetAttributeValue<string>("internalemailaddress"), user?.GetAttributeValue<string>("domainname")];
+            return own.All(string.IsNullOrWhiteSpace)
+                || own.Any(address => string.Equals(address?.Trim(), from?.Trim(), StringComparison.OrdinalIgnoreCase));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(CommunicationPostSendEvents.PostSendRetry,
+                "[COMM-POSTSEND] saved email {CommunicationId}: who sent it could not be checked ({ExceptionType}); its tasks wait for approval.",
+                payload.CommunicationId, ex.GetType().Name);
+            return true;
+        }
+    }
 
     /// <summary>True when enrichment already wrote a review row for the communication (its propose and create-task steps do).</summary>
     private async Task<bool> HasReviewRowsAsync(Guid id, CancellationToken ct)
