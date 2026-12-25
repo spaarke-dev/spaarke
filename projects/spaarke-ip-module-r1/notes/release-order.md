@@ -64,4 +64,7 @@ Notes:
 - **Before an environment's first build with the IP branch:**
   - The count of reinstatement Decision Records there is 0 (DEV: 0 on 2026-12-25). Another count stops that build, and it is settled with uac-r2 first.
   - The Ontology writer's identity resolves.
-  - The held renewal items made by planner 2 are counted, and counted again after they have been calculated again (DEV: 0 on 2026-12-25).
+  - The held renewal items made by planner 2 and 3 are counted, and counted again after they have been calculated again (DEV: 0 on 2026-12-25).
+  - `sprk_fieldmappingprofile.sprk_purposekey` exists, as `sprk_ipright.sprk_familyvalues` does: the BFF filters on it when it reads the mapping of a pair.
+- **Control plane.** It deploys apart from the BFF. The build whose seeder looks a pair up with `sprk_purposekey eq null` needs SpaarkeMaster 1.3.7.0 or later in the environment first.
+- **Rules releases.** One with a list of triggers or a notPayableAction is published in an environment only when every instance there runs a build with 5546d40522, and the new rules browser is live there.
