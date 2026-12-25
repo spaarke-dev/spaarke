@@ -776,7 +776,8 @@ Found while building the DEF-40 (c) review fixes, 2026-12-22 (def40-c-notes.md, 
 - **Until then, on the development environment** (the only one where the script applies a target), a SpaarkeMaster import is one step with the script's `-Verify` and, if needed, `-Apply`, with no users working in between. The import is finished only when `-Verify` passes. `Rules:IpRenewals:Enabled` is off for that time.
 - `-Verify` names both cases an import can leave, each with what to run: a column that is no longer field-secured, and a column that is still field-secured while a profile has no row on it (users read it as empty, and the application's writes can fail).
 - **Guard:** a column of a target that the source secures has its rows in the source too: the reader's, the writer's and, where it applies, the Ontology writer's (`IpFieldSecurityTargetsGuardTests`).
-- **State 2026-12-25:** `IpRightStatus` is in the source, pinned both ways to the script's list. The other three targets are not.
+- **State 2026-12-25:** `IpRightStatus` is in the source, pinned both ways to the script's list. The other three targets are not: a change of their own, before a customer environment uses the module.
+- **Not tried:** `-Revert` in an environment that got the rows by a managed import. To check there: whether the package's rows can be deleted, and whether the next import secures the columns again. The help text says so.
 - **Done when:** the source holds the security for all four targets, the guards require it, and `-Verify` passes after an import without an `-Apply`.
 
 **Tested 2026-12-23 on the development environment:** a field-security profile without rows imports. A later managed import (stage and upgrade, overwrite unmanaged customizations, as a release does) removes profile rows that were added in the environment.

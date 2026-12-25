@@ -496,7 +496,7 @@ Write-Host ("Mode        : {0}" -f $(if ($Verify) { 'VERIFY (read-only)' } elsei
 # ── -Revert (IP targets): the target's own columns are NOT field-secured again; the profiles and their members stay as they are ──
 if ($Revert) {
     Write-Host "`nRevert (run it BEFORE a BFF build older than the one the target needs is deployed)"
-    if ($TargetSpec.InPackage) { Report 'INFO' 'the SpaarkeMaster package holds this target: its next import secures these columns again. No such import runs while a BFF build older than the one the target needs is deployed' }
+    if ($TargetSpec.InPackage) { Report 'INFO' 'the SpaarkeMaster package holds this target: its next import can secure these columns again: run -Verify after the import, and -Apply if it fails. No such import runs while a BFF build older than the one the target needs is deployed' }
     foreach ($p in $Pairs) {
         $Table = $p.Table
         try {

@@ -141,8 +141,14 @@ public class IpEndpointsContractTests
         using var scope = _factory.Services.CreateScope();
         var availability = scope.ServiceProvider.GetRequiredService<IpRenewalCloseAvailability>();
 
+        var engine = scope.ServiceProvider.GetRequiredService<IIpRulesEngineGateway>().Capabilities;
+
         foreach (var route in Enum.GetValues<IpRenewalCloseRoute>())
+        {
+            IpRenewalCloseAvailability.MissingOf(route, IpRenewalDecisionKey.OutcomePaid, engine, switchedOn: true, IpFactReadModel.ContractVersion)
+                .Should().Be(IpRenewalCloseAvailability.EngineCode, "that is the reason, whatever the switch says");
             (await availability.IsAvailableAsync(route, IpRenewalDecisionKey.OutcomePaid, CancellationToken.None)).Should().BeFalse(route.ToString());
+        }
     }
 
     [Fact]

@@ -25,14 +25,14 @@ An environment without the IP module follows "Customers" below: all steps in one
 
 ## DEV
 1. The build with the IP module.
-2. The BFF's application users are members of the field-security profiles; read back.
+2. The BFF's application users are members of the field-security profiles, and every business unit's default team, except the reserved units', is on the reader profile; read back.
 3. Only then the columns are secured. A live step in uac-r2's session, on the owner's go.
 
 ## Customers (a BFF without the IP module today)
 Steps 1 to 5 in one maintenance window.
 0. Before the import: the control plane contains #4559. Find who already holds one of the two IP roles, and settle that.
 1. Import SpaarkeMaster 1.6.0.0: the columns, the column security, the profiles' permissions.
-2. Profile memberships: the BFF's application users, and the Ontology writer in its own profile.
+2. Profile memberships: the BFF's application users, the Ontology writer in its own profile, and every business unit's default team, except the reserved units', is on the reader profile. Read back.
 3. The release's field-security check (`-Verify`, every secured target) passes, and the memberships are read back, not only set.
 4. The BFF with the IP module, and its web pages.
 5. Read-back of the live BFF.

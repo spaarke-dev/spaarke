@@ -61,7 +61,9 @@
                                    application's writes can fail.
 
     ROLLBACK, per target: -Revert -Apply FIRST, then deploy the older BFF. The next import of a SpaarkeMaster package that holds the target
-    secures its columns again, so no such import runs while the older BFF is deployed.
+    can secure its columns again, so no such import runs while the older BFF is deployed; run -Verify after the import, and -Apply if it
+    fails. NOT TRIED where the package came by a managed import: whether that import secures the columns again, and whether -Revert can
+    delete the package's rows (it makes the column unsecured first, and says REVERT INCOMPLETE for a row it cannot delete).
 
     A RUN THAT STOPS: -Apply makes the column it was working on unsecured again, or says RECOVERY REQUIRED with the steps. Re-run -Apply: it
     does only what is left. A -Revert that ends with REVERT INCOMPLETE is re-run the same way.

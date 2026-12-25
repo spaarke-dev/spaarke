@@ -342,7 +342,7 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
         It '-Revert says that the next SpaarkeMaster import secures the columns again, for a target that the package holds and for no other' {
             foreach ($state in 'Locked', 'Before') {
                 $w = Reset-World $Name $state
-                (Invoke-Script $Name @{ Revert = $true }).Output -match 'INFO\s+the SpaarkeMaster package holds this target: its next import secures these columns again' |
+                (Invoke-Script $Name @{ Revert = $true }).Output -match 'INFO\s+the SpaarkeMaster package holds this target: its next import can secure these columns again: run -Verify after the import, and -Apply if it fails' |
                     Should -Be ($Name -eq 'IpRightStatus')
             }
         }
