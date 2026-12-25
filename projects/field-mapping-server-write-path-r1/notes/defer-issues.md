@@ -777,7 +777,7 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4682 |
 | **Failure** | `LookupRecordTypeIdsAsync` reads `sprk_recordtype_ref` without an active filter or an order, and the last row wins; with an old inactive row the read can find no profile. Dev has no duplicate (2026-12-25). |
 | **Fix** | Active rows only, fixed order, a warning on more than one. |
-| **Status** | In Progress (2026-12-25), PR #4693. |
+| **Status** | Done (2026-12-25), PR #4693, cbb43e0449. |
 
 ## DI-076 — Provisioning can add a second profile for a pair when the first was renamed
 
@@ -789,4 +789,4 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4683 |
 | **Failure** | The seeder finds an existing profile by name only; after a rename, a second run adds another active profile whose rules do nothing. |
 | **Fix** | Look up by source and target record type with a blank Purpose Key; agree with provisioning-r1, who own the seeder. |
-| **Status** | Open. |
+| **Status** | In Progress (2026-12-25), PR #4694. |

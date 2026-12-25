@@ -8,9 +8,9 @@
 | Field | Value |
 |---|---|
 | **Worktree / branch** | `C:\code_files\spaarke-wt-field-mapping-server-write-path-r1`, `work/field-mapping-server-write-path-r1` (docs branch; reaches master with the next project-branch merge) |
-| **Status** | Every task done (090 closed 2026-12-08). Owner 2026-12-23: "continue with next work items" (the project's open issues). In progress: #4682 (DI-075), worktree `C:\wt\fm-di075`, branch `work/fm-record-type-twice`, PR #4693. |
-| **Last finished** | #4673 (PR #4692, 5825fb10d4), #4671 (PR #4689, 46dc6b0a68), #4657 (PR #4674, d7d73a5300) and #4672 (PR #4684, a28b41fc4c), all merged 2026-12-25; the Release coordinator has all four for the next BFF build. |
-| **Next action** | (1) PR #4693, head 9b5eeffe20: independent review done, no access code. When every check is green and no log has "Failed!": merge pinned to the head, tell the owner, the Release coordinator (BFF, and web resource `sprk_fieldmapping_push.js`) and provisioning-r1 (one-line seeder order), DI-075 Done, remove the worktree with the safe script. (2) #4683 (DI-076) with provisioning-r1. (3) IP: check the mapping side of its next master merge (conflict with #4689 and #4692; uac-r2 reviews the conflict). |
+| **Status** | Every task done (090 closed 2026-12-08). Owner 2026-12-23: "continue with next work items" (the project's open issues). In progress: #4683 (DI-076), worktree `C:\wt\fm-di076`, branch `work/fm-seeder-profile-by-pair`, PR #4694. |
+| **Last finished** | #4682 (PR #4693, cbb43e0449), #4673 (PR #4692, 5825fb10d4), #4671 (PR #4689, 46dc6b0a68), #4657 (PR #4674, d7d73a5300) and #4672 (PR #4684, a28b41fc4c), all merged 2026-12-25; the Release coordinator has all five for the next BFF build, #4693 also with web resource `sprk_fieldmapping_push.js`. |
+| **Next action** | (1) PR #4694, head 9962ced9f6: provisioning-r1 (owns the seeder) agreed the design and was asked for AGREE on that head; no merge before it. When every check is green and no log has "Failed!": merge pinned to the head, tell the owner, provisioning-r1 and the Release coordinator (next control-plane deploy, owner's go), DI-076 Done, remove the worktree with the safe script. (2) IP: check the mapping side of its next master merge (conflict with #4689 and #4692; uac-r2 reviews it); the seeder's pair lookup then needs `sprk_purposekey eq null`, as the BFF's pair reads get there. (3) Next issue: #4638 (DI-070). |
 
 ## Unread marks on dev: checked
 
