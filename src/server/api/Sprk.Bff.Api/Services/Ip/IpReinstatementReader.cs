@@ -20,6 +20,12 @@ internal abstract record IpLastingReinstatement
     /// </summary>
     internal abstract int? SkippedThroughPeriod { get; }
 
+    /// <summary>
+    /// Every reinstatement record of the right that the read judged, the latest included, newest created first: its id, and its code when it is not trusted
+    /// (null: trusted). Empty for <see cref="None"/>. Throws for <see cref="Unavailable"/>, as <see cref="SkippedThroughPeriod"/> does.
+    /// </summary>
+    internal virtual IReadOnlyList<(Guid RecordId, string? Code)> Records { get; init; } = [];
+
     /// <summary>The right was never reinstated.</summary>
     internal sealed record None : IpLastingReinstatement
     {
@@ -34,6 +40,8 @@ internal abstract record IpLastingReinstatement
     {
         internal override int? SkippedThroughPeriod => Limit;
 
+        internal override IReadOnlyList<(Guid RecordId, string? Code)> Records { get; init; } = [(RecordId, null)];
+
         /// <summary>The older records that are not trusted, each with its code: they add nothing to the limit.</summary>
         internal IReadOnlyList<(Guid RecordId, string Code)> OlderNotTrusted { get; init; } = [];
     }
@@ -44,6 +52,8 @@ internal abstract record IpLastingReinstatement
     internal sealed record NotTrusted(Guid RecordId, string Code) : IpLastingReinstatement
     {
         internal override int? SkippedThroughPeriod => null;
+
+        internal override IReadOnlyList<(Guid RecordId, string? Code)> Records { get; init; } = [(RecordId, Code)];
     }
 
     /// <summary>It could not be read or checked now: not used.</summary>
@@ -53,6 +63,9 @@ internal abstract record IpLastingReinstatement
     {
         internal override int? SkippedThroughPeriod =>
             throw new InvalidOperationException("The right's reinstatement was not read; the renewal history cannot be judged.");
+
+        internal override IReadOnlyList<(Guid RecordId, string? Code)> Records =>
+            throw new InvalidOperationException("The right's reinstatement was not read; its records are not known.");
     }
 }
 
@@ -214,8 +227,10 @@ internal sealed class IpReinstatementReader
         var notTrusted = records.Where(r => r.Trust is IpReinstatementTrust.NotTrusted && !IsOlder(r.Row))
             .OrderByDescending(r => CreatedOn(r.Row))
             .Select(r => new IpLastingReinstatement.NotTrusted(r.Row.Id, ((IpReinstatementTrust.NotTrusted)r.Trust).Code)).FirstOrDefault();
+        var all = records.OrderByDescending(r => CreatedOn(r.Row)).ThenByDescending(r => r.Row.Id)
+            .Select(r => (r.Row.Id, (r.Trust as IpReinstatementTrust.NotTrusted)?.Code)).ToList();
         if (notTrusted is not null)
-            return notTrusted;
+            return notTrusted with { Records = all };
 
         // Max of no value is null: a record that found no lapsed period neither adds to the limit nor takes from it.
         return new IpLastingReinstatement.Found(latest!.Value.Id, latest.Value.Facts,
@@ -223,6 +238,7 @@ internal sealed class IpReinstatementReader
         {
             OlderNotTrusted = records.Where(r => r.Trust is IpReinstatementTrust.NotTrusted)
                 .Select(r => (r.Row.Id, ((IpReinstatementTrust.NotTrusted)r.Trust).Code)).ToList(),
+            Records = all,
         };
     }
 }

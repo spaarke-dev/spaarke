@@ -61,6 +61,12 @@ public sealed class IpReinstatementReaderTests
         return (await reader.ReadAsync([Right], reader.NewIdentities(), ct))[Right];
     }
 
+    private static void ShouldBeNotTrusted(IpLastingReinstatement answer, Guid recordId, string code)
+    {
+        var notTrusted = answer.Should().BeOfType<IpLastingReinstatement.NotTrusted>().Subject;
+        (notTrusted.RecordId, notTrusted.Code).Should().Be((recordId, code));
+    }
+
     private Entity Add(int? lapsedPeriod, string reinstatedOn, string createdOn, string version)
     {
         var record = Record(Facts(Right, lapsedPeriod, reinstatedOn, version), createdOn);
@@ -130,7 +136,7 @@ public sealed class IpReinstatementReaderTests
         };
         (IpReinstatementFacts.Parse((string)latest["sprk_factsnapshot"]) is null).Should().Be(snapshot != "the snapshot as written", "the test's premise");
 
-        (await ReadAsync()).Should().Be(new IpLastingReinstatement.NotTrusted(latest.Id, IpReinstatementRecord.OtherActionCode));
+        ShouldBeNotTrusted(await ReadAsync(), latest.Id, IpReinstatementRecord.OtherActionCode);
     }
 
     /// <summary>The right's other decisions are not reinstatements, whatever is wrong with them: a close, and a standing renewal decision.</summary>
@@ -229,7 +235,7 @@ public sealed class IpReinstatementReaderTests
         Add(4, "2026-12-05", "2026-12-06", "1");
         var latest = ChangedForAPerson(Add(9, on, created, "2"));
 
-        (await ReadAsync()).Should().Be(new IpLastingReinstatement.NotTrusted(latest.Id, IpReinstatementRecord.ChangedCode));
+        ShouldBeNotTrusted(await ReadAsync(), latest.Id, IpReinstatementRecord.ChangedCode);
     }
 
     [Fact]
@@ -239,7 +245,7 @@ public sealed class IpReinstatementReaderTests
         var unreadable = Add(9, "2026-12-01", "2026-12-02", "2");
         unreadable["sprk_factsnapshot"] = "not json";
 
-        (await ReadAsync()).Should().Be(new IpLastingReinstatement.NotTrusted(unreadable.Id, IpReinstatementRecord.UnreadableFactsCode));
+        ShouldBeNotTrusted(await ReadAsync(), unreadable.Id, IpReinstatementRecord.UnreadableFactsCode);
     }
 
     /// <summary>The answer names the record its code is about: of several that are not trusted, the one created last, in any order of the rows.</summary>
@@ -252,7 +258,68 @@ public sealed class IpReinstatementReaderTests
         ChangedForAPerson(Add(5, "2026-12-10", "2026-12-11", "3"));
 
         for (var order = 0; order < 2; order++, _records.Reverse())
-            (await ReadAsync()).Should().Be(new IpLastingReinstatement.NotTrusted(last.Id, IpReinstatementRecord.UnreadableFactsCode));
+            ShouldBeNotTrusted(await ReadAsync(), last.Id, IpReinstatementRecord.UnreadableFactsCode);
+    }
+
+    /// <summary>Every record that was judged is listed, trusted or not, newest created first, in any order of the rows and from the one query.</summary>
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)] // the older one is not trusted
+    [InlineData(true, false)] // the latest is not trusted
+    [InlineData(false, false)]
+    public async Task EveryReinstatementRecordOfTheRight_IsListed_NewestCreatedFirst(bool olderIsTrusted, bool latestIsTrusted)
+    {
+        // The latest by the office's decision was recorded first when both are trusted: the list goes by the time of creation.
+        var bothTrusted = olderIsTrusted && latestIsTrusted;
+        var older = Add(4, "2026-12-01", bothTrusted ? "2026-12-20" : "2026-12-02", "1");
+        var latest = Add(9, "2026-12-05", "2026-12-06", "2");
+        _records.Add(OtherDecision(Right, "ip-close-abandoned", new { rightId = Right, closedReason = "ABANDONED", stage = "CLOSED" }));
+        if (!olderIsTrusted)
+            ChangedForAPerson(older);
+        if (!latestIsTrusted)
+            ChangedForAPerson(latest);
+        (Guid, string?) olderListed = (older.Id, olderIsTrusted ? null : IpReinstatementRecord.ChangedCode);
+        (Guid, string?) latestListed = (latest.Id, latestIsTrusted ? null : IpReinstatementRecord.ChangedCode);
+
+        for (var order = 0; order < 2; order++, _records.Reverse())
+        {
+            _queried.Clear();
+            var answer = await ReadAsync();
+
+            (answer is IpLastingReinstatement.Found).Should().Be(latestIsTrusted);
+            answer.Records.Should().Equal(bothTrusted ? [olderListed, latestListed] : [latestListed, olderListed]);
+            _queried.Should().Equal("sprk_decisionrecord");
+        }
+    }
+
+    [Fact]
+    public async Task ARecordThatIsGone_IsNotListed_AndTheOtherIs()
+    {
+        var older = Add(4, "2026-12-01", "2026-12-02", "1");
+        var latest = Add(9, "2026-12-05", "2026-12-06", "2");
+        (await ReadAsync()).Records.Should().Equal((latest.Id, null), (older.Id, null));
+
+        _records.Remove(latest);
+        (await ReadAsync()).Records.Should().Equal((older.Id, null));
+
+        _records.Remove(older);
+        (await ReadAsync()).Records.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task EachRightOfABatch_ListsItsOwnRecordsOnly()
+    {
+        var own = Add(4, "2026-12-01", "2026-12-02", "1");
+        var others = ChangedForAPerson(Record(Facts(Other, 7)));
+        _records.Add(others);
+        var third = Guid.Parse("a064e000-0000-4000-8000-0000000000d3");
+        var reader = NewReader();
+
+        var answers = await reader.ReadAsync([Right, Other, third], reader.NewIdentities(), default);
+
+        answers[Right].Records.Should().Equal((own.Id, null));
+        answers[Other].Records.Should().Equal((others.Id, IpReinstatementRecord.ChangedCode));
+        answers[third].Records.Should().BeEmpty();
     }
 
     [Theory]
@@ -317,6 +384,7 @@ public sealed class IpReinstatementReaderTests
 
         answer.Should().Be(new IpLastingReinstatement.Unavailable());
         FluentActions.Invoking(() => answer.SkippedThroughPeriod).Should().Throw<InvalidOperationException>("not read is not none");
+        FluentActions.Invoking(() => answer.Records).Should().Throw<InvalidOperationException>("not read is not none");
     }
 
     /// <summary>Each cause of a failed read is one Error with a code of its own, whatever the number of rights; no exception's text, and no second Error for a right.</summary>
@@ -349,7 +417,7 @@ public sealed class IpReinstatementReaderTests
             foreach (var (right, answer) in answers)
                 IpReinstatementReader.LogNotUsed(_log.Object, right, answer);
 
-            answers.Values.Should().HaveCount(rights.Length).And.AllBeEquivalentTo(new IpLastingReinstatement.Unavailable(), o => o.Excluding(u => u.SkippedThroughPeriod));
+            answers.Values.Should().HaveCount(rights.Length).And.AllBeEquivalentTo(new IpLastingReinstatement.Unavailable(), o => o.Excluding(u => u.SkippedThroughPeriod).Excluding(u => u.Records));
             Lines().Where(l => l.Level == LogLevel.Error).Should().ContainSingle().Which.Text.Should().Be(
                 $"[IP-REINSTATE] records not read | RightIds: {string.Join(", ", rights)} | Code: {code} | ExceptionType: {exceptionType}");
             Lines().Should().OnlyContain(l => !l.Text.Contains(secret) && l.Exception == null);
