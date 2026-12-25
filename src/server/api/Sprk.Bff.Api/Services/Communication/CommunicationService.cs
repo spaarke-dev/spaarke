@@ -2782,6 +2782,11 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 extensions: new Dictionary<string, object> { ["correlationId"] = correlationId });
         }
 
+        // #4644: a post is a message in the conversation like any other, so the people in it are told. Never throws; the row is
+        // committed, so a caller that has gone away does not stop it.
+        if (_arrivedProducer is not null)
+            await _arrivedProducer.EmitCommunicationArrivedAsync(communicationId, CancellationToken.None);
+
         return new ThreadPostResult(communicationId, postedAt, subject, body, BodyFormat.PlainText, direction, threadId);
     }
 
