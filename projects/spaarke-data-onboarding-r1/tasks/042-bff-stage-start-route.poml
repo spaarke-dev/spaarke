@@ -78,6 +78,7 @@
       (4) The store's move takes an explicit BFF side that the job's composition cannot supply; a guard with a must-fire case shows that no job code reaches it.
       (5) With the two-person rule on, the new stager cannot approve.
       Each point has a test.</constraint>
+    <constraint source="uac-r2 2026-12-25 (two-person rule)">Scope: EVERY extract start (from Draft, Staged, Validated or Approved). The route writes the stager and the status Staged together, in one write conditional on the row version, before the job starts; never the person alone. Tests, from Validated and from Staged: A staged the batch, B starts a new extract and the start fails; A's approval is refused, and so is a validate.</constraint>
   </constraints>
 
   <knowledge>
