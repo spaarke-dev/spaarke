@@ -1183,7 +1183,7 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
             ["sprk_privilegeclassification"] = 100000000,
         };
         // The source is filed to a matter the caller may not attach to; the column naming it is the one the read did not return.
-        foreach (var (_, field) in RegardingFieldMap.All.Where(x => x.RegardingField != "sprk_regardingmatter"))
+        foreach (var field in RegardingFieldMap.FilingRegardingFields.Where(f => f != "sprk_regardingmatter"))
             columns[$"_{field}_value"] = null;
         _host.Query.Visible(CommunicationSet, source, JsonSerializer.Serialize(columns));
         AppOnlyCommunication(source);
@@ -1195,6 +1195,71 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         await ShouldCarryReasonCode(response, CommunicationRecordAuthorizationFilter.SendDenyReasonCode);
         AssertNothingSent();
+    }
+
+    /// <summary>
+    /// A reply takes every record its source is filed under. An IP right or an IP family is a record the send cannot address (until
+    /// #4023), so a source filed under one is refused with the send's one 403 before anything is sent, a Message and an email alike,
+    /// also when the source is filed under a matter the caller may use as well. The control: the matter alone is sent.
+    /// </summary>
+    [Theory]
+    [InlineData("sprk_regardingipfamily", false, "Message", HttpStatusCode.Forbidden)]
+    [InlineData("sprk_regardingipright", false, "Message", HttpStatusCode.Forbidden)]
+    [InlineData("sprk_regardingipfamily", true, "Message", HttpStatusCode.Forbidden)]
+    [InlineData("sprk_regardingipright", true, "Message", HttpStatusCode.Forbidden)]
+    [InlineData("sprk_regardingipfamily", false, "Email", HttpStatusCode.Forbidden)]
+    [InlineData("sprk_regardingipright", false, "Email", HttpStatusCode.Forbidden)]
+    [InlineData(null, true, "Message", HttpStatusCode.OK)]
+    [InlineData(null, true, "Email", HttpStatusCode.OK)]
+    public async Task Send_InheritingFromACommunicationFiledUnderAnIpRecord_Is403_AndUnderAMatterOnly_IsSent(
+        string? ipColumn, bool underAMatter, string type, HttpStatusCode expected)
+    {
+        var source = Guid.NewGuid();
+        var matter = Guid.NewGuid();
+        VisibleCommunication(source, regardingMatter: underAMatter ? matter : null, alsoReturned: ipColumn is null
+            ? null
+            : new Dictionary<string, object?> { [$"_{ipColumn}_value"] = Guid.NewGuid().ToString() });
+        AppOnlyCommunication(source);
+        _host.Probe.Grant(MatterSet, matter, AccessRights.Read | AccessRights.AppendTo);
+
+        var response = await _host.SendAsync(Request(HttpMethod.Post, "/api/communications/send",
+            SendBody(type: type, inheritFrom: source)));
+
+        if (expected == HttpStatusCode.OK && type == "Email")
+        {
+            response.StatusCode.Should().Be(expected, await response.Content.ReadAsStringAsync());
+            _host.EmailSender.Sent.Should().ContainSingle();
+            return;
+        }
+
+        await ShouldAnswerTheSend(response, expected);
+        if (expected == HttpStatusCode.Forbidden)
+        {
+            var unknown = await _host.SendAsync(Request(HttpMethod.Post, "/api/communications/send",
+                SendBody(type: type, inheritFrom: Guid.NewGuid())));
+            (await NormalizedBodyAsync(response)).Should().Be(await NormalizedBodyAsync(unknown), "the refusal names nothing");
+        }
+    }
+
+    /// <summary>An IP lookup of the source that was not returned, or holds no id, is unknown: refused, never read as "not filed".</summary>
+    [Theory]
+    [InlineData("sprk_regardingipfamily", false)]
+    [InlineData("sprk_regardingipright", false)]
+    [InlineData("sprk_regardingipfamily", true)]
+    [InlineData("sprk_regardingipright", true)]
+    public async Task Send_InheritingFromACommunicationWhoseIpLookupIsUnreadable_Is403_AndNothingIsSent(string column, bool returned)
+    {
+        var source = Guid.NewGuid();
+        VisibleCommunication(
+            source,
+            alsoReturned: returned ? new Dictionary<string, object?> { [$"_{column}_value"] = "not-an-id" } : null,
+            notReturned: returned ? null : column);
+        AppOnlyCommunication(source);
+
+        var response = await _host.SendAsync(Request(HttpMethod.Post, "/api/communications/send",
+            SendBody(type: "Message", inheritFrom: source)));
+
+        await ShouldAnswerTheSend(response, HttpStatusCode.Forbidden);
     }
 
     [Fact]
@@ -1213,6 +1278,7 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
         read.Should().NotBeEmpty();
         var select = read[0].OData!.Split("$select=")[1].Split('&')[0].Split(',');
         select.Should().Contain(RegardingFieldMap.All.Select(x => $"_{x.RegardingField}_value"));
+        select.Should().Contain(["_sprk_regardingipright_value", "_sprk_regardingipfamily_value"]);
     }
 
     [Fact]
@@ -2509,7 +2575,9 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
     // Helpers
     // =============================================================================================
 
-    private void VisibleCommunication(Guid id, bool internalOnly = false, Guid? regardingMatter = null)
+    private void VisibleCommunication(
+        Guid id, bool internalOnly = false, Guid? regardingMatter = null,
+        IReadOnlyDictionary<string, object?>? alsoReturned = null, string? notReturned = null)
     {
         var columns = new Dictionary<string, object?>
         {
@@ -2518,12 +2586,15 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
             ["sprk_privilegeclassification"] = 100000000,
         };
         // Fix round 3e: every selected regarding lookup is returned, an unset one as an explicit null.
-        foreach (var (_, field) in RegardingFieldMap.All)
+        foreach (var field in RegardingFieldMap.FilingRegardingFields.Where(f => f != notReturned))
             columns[$"_{field}_value"] = null;
         if (regardingMatter is { } matter)
         {
             columns["_sprk_regardingmatter_value"] = matter.ToString();
         }
+
+        foreach (var (column, value) in alsoReturned ?? new Dictionary<string, object?>())
+            columns[column] = value;
 
         _host.Query.Visible(CommunicationSet, id, JsonSerializer.Serialize(columns));
     }

@@ -10,8 +10,10 @@ namespace Sprk.Bff.Api.Tests.Services.Communication;
 
 /// <summary>
 /// spaarke-ip-module-r1 (uac-r2 2026-12-25, rule 6): a Message filed under an IP family or an IP right is filed. It never goes to the
-/// Direct message owner team, it is never routed as a Direct send, and what it is filed under is what its reply and its owner are
-/// decided from. Taking the filing off makes it an unfiled Message again, as with every other record.
+/// Direct message owner team, it is never routed as a Direct send, and its owner is decided from that record. A reply that takes its
+/// records from such a Message is refused before the send, until the send can address the two tables (#4023):
+/// <c>CommunicationRecordAuthorizationFilter</c>, tested in <c>CommunicationRecordAuthorizationContractTests</c>. Taking the filing off
+/// makes it an unfiled Message again, as with every other record.
 /// </summary>
 public partial class DirectMessageOwnerStepTests
 {

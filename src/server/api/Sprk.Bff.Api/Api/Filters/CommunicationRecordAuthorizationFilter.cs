@@ -914,12 +914,15 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
 
             if (inheritFrom is { } sourceId)
             {
-                var lookupColumns = RegardingFieldMap.All.Select(x => $"_{x.RegardingField}_value").ToArray();
+                // Every lookup that files a communication, the IP right and the IP family included (FilingRegardingFields). Those two are
+                // not in RegardingFieldMap.All until #4023, so a source filed under one names a record this route cannot address: the
+                // send is refused below, before anything is sent, also when the source is filed under another record as well.
+                var lookupColumns = RegardingFieldMap.FilingRegardingFields.Select(field => $"_{field}_value").ToArray();
                 var source = await ReadVisibleCommunicationAsync(sourceId, lookupColumns);
                 if (source is null)
                     return Forbidden(reasonCode);
 
-                foreach (var (entityLogicalName, field) in RegardingFieldMap.All)
+                foreach (var field in RegardingFieldMap.FilingRegardingFields)
                 {
                     // Fix round 3e: a Web API row lists an empty lookup as an explicit JSON null (not filed: nothing to copy). A
                     // column the read did not return, or one that is not a GUID, is UNREADABLE: which record the send would be
@@ -932,7 +935,8 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
                     if (copiedId == Guid.Empty)
                         continue;
 
-                    var set = RegardingNameFields.EntitySetName(entityLogicalName);
+                    var entityLogicalName = RegardingFieldMap.All.FirstOrDefault(x => x.RegardingField == field).EntityLogicalName;
+                    var set = entityLogicalName is null ? null : RegardingNameFields.EntitySetName(entityLogicalName);
                     if (set is null)
                         return Forbidden(reasonCode); // a copied regarding we cannot address is never guessed
                     targets.Add((set, copiedId));
