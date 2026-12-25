@@ -1649,6 +1649,44 @@ public class DirectThreadAccessServiceTests
         VerifyNeverGranted(ThirdUser);
     }
 
+    /// <summary>A reader whose grant failed at the join passes the bars again before a later grant: a bar that applies by then holds.</summary>
+    [Theory]
+    [InlineData("flagged external")]
+    [InlineData("disabled")]
+    [InlineData("flags unreadable")]
+    public async Task Unpaired_AReaderNotGrantedAtTheJoin_WhomABarHoldsBackByTheNextGrant_IsNotGranted(string shape)
+    {
+        UnpairedMessageWorld(Other);
+        var attempts = 0;
+        _accessGrant
+            .Setup(g => g.GrantAccessAsync("sprk_communications", CommunicationId, User(Other), "ReadAccess", It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                attempts++;
+                return Task.FromException(new HttpRequestException("simulated 429"));
+            });
+        var users = new UserFlagDirectoryDouble().Internal(Caller, Other);
+        // probe: the Restricted bar can read the message, so it clears a user flagged external and the visibility predicate decides.
+        var sut = DirectTeamSut(users: users, probe: true, scopes: Scopes(NoRootDirectMessage().Seam));
+
+        await sut.GrantMessageAccessAsync(CommunicationId, _send);
+        attempts.Should().Be(2, "both tries of the join failed");
+        if (shape == "disabled")
+            users.Disabled[Other] = true;
+        else if (shape == "flagged external")
+            users.Flags[Other] = true;
+        else
+            users.Faults = true;
+        await sut.GrantMessageAccessAsync(CommunicationId, _send);
+
+        attempts.Should().Be(2, "the next grant does not try them");
+        _send.JoinReaders!.Users.Should().BeEquivalentTo([Caller, Other], "the set the join decided stands");
+        _accessGrant.Verify(
+            g => g.GrantAccessAsync("sprk_documents", DocumentRowId, User(Caller), "ReadAccess", It.IsAny<CancellationToken>()), Times.AtLeastOnce);
+        _accessGrant.Verify(
+            g => g.GrantAccessAsync("sprk_documents", DocumentRowId, User(Other), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     /// <summary>One person who can never be granted: the others read the message and its content, and the last grant names that person in
     /// an Error.</summary>
     [Fact]

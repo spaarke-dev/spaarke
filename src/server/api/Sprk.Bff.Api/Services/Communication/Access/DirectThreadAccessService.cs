@@ -817,7 +817,7 @@ public sealed class DirectThreadAccessService : IDirectThreadAccessService
 
     /// <summary>
     /// Read on a message with no pair to each of <paramref name="readers"/> who does not hold it, the owner checked before and after
-    /// each try. One person who cannot be granted never stops the others: after the join it is an Error naming them; at the join a
+    /// each try. After the join they pass the bars again first (<see cref="ClearUnpairedParticipantsAsync"/>). One person who cannot be granted never stops the others: after the join it is an Error naming them; at the join a
     /// Warning, because the same send grants again. <c>false</c>: the message's shares could not be read or its owner changed, and the
     /// caller grants nothing more.
     /// </summary>
@@ -835,6 +835,24 @@ public sealed class DirectThreadAccessService : IDirectThreadAccessService
                     s.Principal == DataversePrincipalRef.User(u) && (s.AccessRightsMask & ReadAccessMask) != 0)).ToList();
                 if (missing.Count == 0)
                     return true;
+
+                // After the join, whoever still lacks Read is cleared again: a bar that applies by now holds. This only ever narrows the
+                // set the join decided.
+                if (!atJoin)
+                {
+                    var cleared = await ClearUnpairedParticipantsAsync(communicationId, threadId, missing, ct) ?? [];
+                    if (cleared.Count < missing.Count)
+                    {
+                        _logger.LogWarning(
+                            "Message {CommunicationId} ({Reason}): {NotGranted} were readers at its join and are not cleared now, so they are " +
+                            "not granted Read on it (ThreadId={ThreadId}).",
+                            communicationId, noPair, string.Join(",", missing.Except(cleared)), threadId);
+                    }
+
+                    missing = cleared;
+                    if (missing.Count == 0)
+                        return true;
+                }
 
                 if (!await DirectMessageParticipantShares.OwnerUnchangedAsync(_entityService, communicationId, directTeam, "grant", _logger, ct))
                 {
