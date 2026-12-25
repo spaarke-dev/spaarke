@@ -12,15 +12,19 @@
 | **Public repo rule** | Say what is REQUIRED, not what is missing. Detail goes in the shared notes folder `C:\Users\ralph\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_b9a9f678-1823-4647-8d9b-2711c112dbc7`. |
 | **Owner's go** | 2026-12-25 "Yes update from master": master into THIS branch, once, after 405d slices 1 and 2. Bringing the IP branch to master, deploys and live steps each still need a go. |
 
-## Running (background agents; read each result before the next step)
+## In progress
 
-1. **Hand close of a renewal period, S1 to S4** (DEF-47, #4475): `C:\wt\iplint`, branch `ip-r1/close-period`, at 7c6b8098f7. First Opus review done and fixed. Being built: the row's `createdon` as a fact and part of the key of a person's close. Plan `ip-close-period-build-plan.md`, sections 8 to 12.
-   **Then:** merge the work branch into it, rerun; uac-r2 takes the head (range, numbers, breaks, and the question on two references in section 12); complete run; land. S5 to S7, S9 next; S8 (contract 1.10.0) only in the same build as 405ad.
-2. **Before the IP branch goes to master:** `C:\wt\ipmerge`, branch `ip-r1/before-master`, DEF-59 (#4663) and DEF-60 (#4666). Brief `ip-before-master-brief.md`. Diffs to uac-r2, then land.
+1. **Hand close of a renewal period, S1 to S4** (DEF-47, #4475): `C:\wt\iplint`, branch `ip-r1/close-period`, local, at a40fd914cb (the work branch 826007fa38 is merged in; a close and a statement now name their row by `createdon`). An agent is still running its last tests and reports. Plan `ip-close-period-build-plan.md`, sections 8 to 12.
+2. **Before the IP branch goes to master:** `C:\wt\ipmerge`, branch `ip-r1/before-master`, local: 57bc0167c5 (DEF-60, #4666) and d27d0f134d (DEF-59, #4663), read by me, sent to uac-r2, answer open. No complete run yet.
 
 ## Exact next action
 
-Read both agents' results. Then the held-back right as a mapping source (b582428a47), which field-mapping-r1 reviews.
+1. Read the report on a40fd914cb. Merge `ip-r1/before-master` into `ip-r1/close-period`; one complete run on that head (`/tmp/full3.sh` for iplint; audit on, no `NuGetAudit=false`), size against the work branch.
+2. Send uac-r2 the hand close head: range from 4ad32d7b33 (without the merges), numbers by project, breaks, and the question in section 12 (two references with the same paid date). Land each part after its AGREE; send rules-engine-r1 the SHA (its 405ad is written against a40fd914cb).
+3. S5 to S7, then S9. S8 (contract 1.10.0) in the same build as 405ad.
+4. The held-back right as a mapping source (b582428a47); field-mapping-r1 reviews.
+
+Master has two more rules engine merges (421a7378f5). The owner's go to bring master in was for once and is used: ask again before the PR to master.
 
 ## After that
 
