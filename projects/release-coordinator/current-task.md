@@ -115,15 +115,13 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 8. mcp-r2: go for its browser checks (019, 029, 039) and wrap-up 090.
 9. Here: the add-ins' Email tab (`.md` file; remove a file during upload); Regenerate ribbon metadata ("later", do not ask). Optional: the two redirect URIs on the BFF's app registration.
 
-10. ci-self-hosting `local_2bd1e4d1-f78e-4e18-93de-aeb33d98fc82`: should a cancelled unit test shard turn Router red (recommend yes: a cancelled job is not a pass)? Holds up cut 2, and cut 3 after it.
-
 Answered since the last survey: uac-r2's shared contacts ("Keep as is"), retiring the control. data-onboarding's import columns: "Yes add columns" (dev only), given in and relayed by the owner's session `local_2f77890e…`; not confirmed that data-onboarding has read it or run the step.
 
 provisioning merged #4670 (`a1e584d708`). Nudged ~17:50Z: the cleanup-rule session (#4677 green, merge; must be in before Sunday 2026-12-27 06:00). If it stops again on this, it goes on the list.
 
 provisioning's #4670 (one step in `ci-router.yml`): no objection; it goes before ci-self-hosting's router changes.
 
-Cut 1 is merged (#4681, `882c1c734a`): from it on a commit has THREE unit test shards (api-integration, api-ai-finance-external, rest), the nightly stays split. Cut 4 is #4685 (script test jobs run on a PR only when their files change; master still runs all): no hold. Cut 2: do not merge its PR; it waits for the owner (item 10). ci-self-hosting: cut 3 (hourly full run on master) agreed here with five conditions; it sends me each head before merging. After cut 3, gate 3 for a deploy needs a manual full run on the exact commit.
+Cut 1 is merged (#4681, `882c1c734a`): from it on a commit has THREE unit test shards (api-integration, api-ai-finance-external, rest), the nightly stays split. Cut 4 is merged (#4685, `c68cc3a86f`): script test jobs run on a PR only when their files change; master still runs all. Cut 2 is #4686: the owner decided (2026-12-25, in that session) that a cancelled or timed-out unit shard fails Router; it sends me the final head before merging. After it, "Router red, no-verdict" = re-run the failed jobs of that run. ci-self-hosting: cut 3 (hourly full run on master) agreed here with five conditions; it sends me each head before merging. After cut 3, gate 3 for a deploy needs a manual full run on the exact commit.
 
 When the owner approves an Acme server update: the Direct message setup must exist there first (#4646, uac-r2); the commit must contain #4462, #4488, #4515, #4569; if it also holds #4680, Acme's add-ins go live with or before the server; tell word-add-in the commit and time.
 
