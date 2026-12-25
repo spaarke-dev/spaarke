@@ -99,7 +99,11 @@ public partial class FieldMappingPushFamilyContractTests
                 world.Host.AppOnly.ExtraColumns[$"_{unseen}_value"] = JsonSerializer.SerializeToElement(hidden.ToString("D"));
             var response = await world.PostAsync(new
             {
-                sourceEntity = "sprk_matter", sourceRecordId = MatterId, targetEntity = "sprk_event", preview = true, includeAssignedTo = true,
+                sourceEntity = "sprk_matter",
+                sourceRecordId = MatterId,
+                targetEntity = "sprk_event",
+                preview = true,
+                includeAssignedTo = true,
             });
             world.Host.MetadataQueries.Count(q => q.Path == "EntityDefinitions(LogicalName='sprk_matter')/Attributes").Should().Be(1);
             return await response.Content.ReadAsStringAsync();
