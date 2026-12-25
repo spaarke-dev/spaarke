@@ -668,7 +668,8 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
     // once auth (SRFR-053) started allowing requests through.
 
     /// <summary>
-    /// Two-step helper: resolves entity logical names to sprk_recordtype_ref GUIDs.
+    /// Two-step helper: resolves entity logical names to sprk_recordtype_ref GUIDs. A name listed more than once resolves to its
+    /// first active row by id (an inactive row counts only when there is no active one), and the log names the others (#4682).
     /// </summary>
     /// <param name="logicalNames">Distinct entity logical names to look up (e.g. "sprk_matter").</param>
     /// <returns>Dictionary from logical name to record-type-ref GUID. Names not found are omitted.</returns>
@@ -693,7 +694,8 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
         var url =
             $"sprk_recordtype_refs?" +
             $"$select=sprk_recordtype_refid,sprk_recordlogicalname&" +
-            $"$filter={orClauses}";
+            $"$filter={orClauses}&" +
+            "$orderby=statecode asc,sprk_recordtype_refid asc";
 
         var response = await SendGetAsync(url, ct);
         response.EnsureSuccessStatusCode();
@@ -714,7 +716,12 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
             if (name is null || idStr is null || !Guid.TryParse(idStr, out var id))
                 continue;
 
-            map[name] = id;
+            if (!map.TryAdd(name, id))
+            {
+                _logger.LogWarning(
+                    "The table {Table} is listed more than once in sprk_recordtype_ref. Used for field mapping: {UsedId}. Not used: {OtherId}; a profile on that row does not apply",
+                    name, map[name], id);
+            }
         }
 
         return map;

@@ -70,7 +70,8 @@ internal static class FieldMappingPushFamilyValues
 
     private const string BindSuffix = "@odata.bind";
 
-    /// <summary>The column a payload key writes: a bind key without its suffix, lower case.</summary>
+    /// <summary>The column a payload key writes: a bind key without its suffix, lower case. Every lookup of a right names one table, so its bind key is
+    /// its column. A lookup that can name several has a key per table: then a right's payload is to be keyed by the rule's target column.</summary>
     internal static string ColumnOfKey(string key) =>
         (key.EndsWith(BindSuffix, StringComparison.Ordinal) ? key[..^BindSuffix.Length] : key).ToLowerInvariant();
 
