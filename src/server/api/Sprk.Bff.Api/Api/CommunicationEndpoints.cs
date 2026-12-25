@@ -599,7 +599,8 @@ public static class CommunicationEndpoints
     {
         // bff-performance-r1 task 021 (FR-01): an interactive email returns once it is sent, recorded, threaded and its attachment rows
         // exist; the archive, enrichment, participant index and communication-arrived run in the CommunicationPostSend job (or inline
-        // when the job cannot be queued). A Message takes its own path and is not deferred.
+        // when the job cannot be queued). A Message (#4504) returns once it is stored, in its conversation, indexed and readable; its
+        // enrichment and communication-arrived run in the same job.
         // Task 010 (FR-06): the send's owner questions in this request read the business-unit and team configuration once each.
         if (request.CommunicationType == CommunicationType.Email)
         {
@@ -609,6 +610,10 @@ public static class CommunicationEndpoints
                 ResolveThreadInline = true,
                 OwnerConfigurationReads = Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache.ForRequest(context),
             };
+        }
+        else if (request.CommunicationType == CommunicationType.Message)
+        {
+            request = request with { DeferPostSend = true };
         }
 
         var response = await communicationService.SendAsync(request, context, ct);

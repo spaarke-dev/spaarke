@@ -229,6 +229,24 @@ public sealed class ProvisioningRun
     public IDictionary<string, int> HandlerAutoRetries { get; set; }
         = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// Fields of the stored document this build does not know, written by a newer one: read and written back unchanged, so a
+    /// host that is one release behind does not drop them. Cosmos's own <c>_</c> fields are not kept. Null when there are none.
+    /// </summary>
+    [JsonIgnore]
+    [Newtonsoft.Json.JsonExtensionData]
+    public IDictionary<string, Newtonsoft.Json.Linq.JToken>? UnknownFields { get; set; }
+
+    [System.Runtime.Serialization.OnDeserialized]
+    internal void DropCosmosOwnFields(System.Runtime.Serialization.StreamingContext context)
+    {
+        foreach (var name in (UnknownFields?.Keys ?? []).Where(n => n.StartsWith('_')).ToList())
+        {
+            UnknownFields!.Remove(name);
+        }
+        UnknownFields = UnknownFields is { Count: > 0 } ? UnknownFields : null;
+    }
+
     /// <summary>An operator re-dispatch (resume, gate advance) gives the handler a fresh auto-retry budget (T186 L44).</summary>
     public void ResetAutoRetries(string handlerId) => HandlerAutoRetries.Remove(handlerId);
 

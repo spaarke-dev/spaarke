@@ -3,8 +3,7 @@
 //
 // L2 CONTROL-PLANE H9b — the two document-pointer settings of the stamp BFF (#4203 item 2; DocumentPointerSettingNames).
 //
-// WHY: a stamp redeploy (H2a) replaces the production site's app settings, so a value a person set there is lost, and a new
-//   stamp never got one. H9b checks the stamp's documents on every run and writes each setting only when its check holds.
+// WHY: a new stamp never got a value, and a stamp set up earlier may lack one (a redeploy keeps the existing app settings, H2a). H9b checks the stamp's documents on every run and writes each setting only when its check holds.
 //
 // WHAT, in this order:
 //   1. The Worker can be relied on to read both columns. If not: refuse; no count is reported.

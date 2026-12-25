@@ -570,6 +570,62 @@ public sealed class InterStepState
     public string? ExternalCollaboratorsCreatedRoleId { get; set; }
 
     /// <summary>
+    /// H2a: the NAMES (never a value) of the app settings production held when H2a FIRST read them in this run, before any
+    /// redeploy. Written once and never replaced: a repeated H2a, and H13 at the end, compare with this list, because the value
+    /// of a setting that is gone cannot be read again. Empty = there was no App Service yet; null = H2a has not read them.
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (#4645).</remarks>
+    [JsonPropertyName("productionAppSettingNames")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H2a)]
+    public List<string>? ProductionAppSettingNames { get; set; }
+
+    /// <summary>
+    /// H2a: the NAMES of the app settings production held whose value the customer template changed (the template's own names
+    /// win). Null = not known yet, or an attempt stopped before it could compare.
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (#4645).</remarks>
+    [JsonPropertyName("appSettingNamesChangedByTemplate")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H2a)]
+    public List<string>? AppSettingNamesChangedByTemplate { get; set; }
+
+    /// <summary>
+    /// H4b: the settings lists it wrote whole in this run (the base names it passes as exclusive lists). It removes every other
+    /// setting under them on purpose, so those names do not count as missing.
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (#4645).</remarks>
+    [JsonPropertyName("rewrittenAppSettingLists")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H4b)]
+    public List<string>? RewrittenAppSettingLists { get; set; }
+
+    /// <summary>
+    /// H7c: the id (GUID "D") of the Direct-message business unit H7c CREATED in this run and has not verified yet, saved the
+    /// moment the create returned. A resume finishes that unit instead of refusing it; a unit H7c did not create keeps the
+    /// refusal. Null when there is none, and again once H7c completes.
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (same discipline as <see cref="ExternalCollaboratorsCreatedUnitId"/>).</remarks>
+    [JsonPropertyName("directMessageCreatedUnitId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H7c)]
+    public string? DirectMessageCreatedUnitId { get; set; }
+
+    /// <summary>H7c: as <see cref="DirectMessageCreatedUnitId"/>, for the Direct-message owner team.</summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (same discipline as <see cref="ExternalCollaboratorsCreatedUnitId"/>).</remarks>
+    [JsonPropertyName("directMessageCreatedTeamId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H7c)]
+    public string? DirectMessageCreatedTeamId { get; set; }
+
+    /// <summary>H7c: as <see cref="DirectMessageCreatedUnitId"/>, for the Direct-message owner role (the root role).</summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (same discipline as <see cref="ExternalCollaboratorsCreatedUnitId"/>).</remarks>
+    [JsonPropertyName("directMessageCreatedRoleId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H7c)]
+    public string? DirectMessageCreatedRoleId { get; set; }
+
+    /// <summary>
     /// The stamp's own BFF base URL — the production slot H9 deployed to and health-probed
     /// (<c>https://{appServiceName}.azurewebsites.net</c>, no <c>/api</c> suffix). Task 245b: H7 writes it
     /// as <c>sprk_BffApiBaseUrl</c>, H13 probes it.
@@ -623,4 +679,13 @@ public sealed class InterStepState
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     [ProducedBy(HandlerIds.H9b)]
     public IList<OwedItem>? OwedItems { get; set; }
+
+    /// <summary>
+    /// Fields of the stored document this build does not know, written by a newer one: read and written back unchanged, so a
+    /// host that is one release behind does not drop them. Cosmos's own <c>_</c> fields are not kept. Null when there are none.
+    /// </summary>
+    [JsonIgnore]
+    [Newtonsoft.Json.JsonExtensionData]
+    [NoProducer("Fields of a newer build, carried through unread.")]
+    public IDictionary<string, Newtonsoft.Json.Linq.JToken>? UnknownFields { get; set; }
 }

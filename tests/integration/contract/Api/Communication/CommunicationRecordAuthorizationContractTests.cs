@@ -1819,6 +1819,22 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
         return _host.SendAsync(Request(HttpMethod.Post, "/api/communications/send", body));
     }
 
+    /// <summary>#4504: the route answers a Message before its enrichment and notification, which it queues with ids and flags only.</summary>
+    [Fact]
+    public async Task Send_AMessage_QueuesTheWorkAfterTheSend_WithNoTextOrAddressInTheJob()
+    {
+        var matter = Guid.NewGuid();
+        _host.Probe.Grant(MatterSet, matter, ReadAndAppendTo);
+
+        var response = await SendMessageRegarding(matter);
+
+        await ShouldAnswerTheSend(response, HttpStatusCode.OK);
+        var job = _host.SubmittedJobs.Should().ContainSingle(j => j.JobType == Sprk.Bff.Api.Services.Communication.CommunicationPostSendJobHandler.JobTypeName).Which;
+        var payload = job.Payload!.RootElement.GetRawText();
+        payload.Should().Contain("\"Message\":{");
+        payload.Should().NotContain("Please see attached").And.NotContain("recipient@outside.com").And.NotContain("Re: the matter");
+    }
+
     private async Task ShouldAnswerTheSend(HttpResponseMessage response, HttpStatusCode expected)
     {
         response.StatusCode.Should().Be(expected, await response.Content.ReadAsStringAsync());
