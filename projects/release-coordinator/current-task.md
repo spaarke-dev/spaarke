@@ -1,6 +1,6 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-25 ~11:50Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-25 ~13:50Z. State, not history: rewrite at every checkpoint.
 > Deployed work: `notes/deploy-log.md`. How-to, and uac-r2's handover: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -78,7 +78,7 @@ Keep one row per surface; add the order it needs (usually BFF first; when a serv
 
 **First build with the IP module (not on master; merges only on the owner's go):** the column `sprk_ipright.sprk_familyvalues` must exist in the environment BEFORE the build runs there, dev included; otherwise field-mapping pushes into IP rights are refused and Repair fails. Gate: `scripts/Set-IpFieldOwnershipSchema.ps1 -Verify` passes (script on `work/spaarke-ip-module-r1`, `3ad2d8f440`). On dev the column exists since 2026-12-25 03:27Z (read by me; `-Verify` still to be run at the gate). At every gate, check whether the diff brings in `sprk_familyvalues`.
 
-**Second IP condition (rules-engine, 2026-12-25), every environment:** the IP branch stores rules plans that older builds cannot read. Before a build with the IP branch goes to an environment, a master build with `c76d5cd3de` (#4487), `4e04483487` (#4490) and `2700b36dac` (#4660) must already have been live there. After an IP build has run, roll back there only to a build that contains all three. Dev build 100 has the first two, not #4660: so the next dev build must be master at or after `2700b36dac`, without IP, and once an IP build has run on dev, build 100 is no longer a rollback target.
+**Second IP condition (rules-engine, 2026-12-25), every environment:** the IP branch stores rules plans that older builds cannot read. Before a build with the IP branch goes to an environment, a master build with `c76d5cd3de` (#4487), `4e04483487` (#4490) and `2700b36dac` (#4660) must already have been live there. After an IP build has run, roll back there only to a build that contains all three. Dev build 100 has the first two, not #4660: so the next dev build must be master at or after `2700b36dac`, without IP, and once an IP build has run on dev, build 100 is no longer a rollback target. A brand-new environment may start directly on an IP build, according to IP reading the code (reported by provisioning ~12:50Z); rules-engine has still to confirm it.
 
 **Control plane (provisioning-r1): NEEDS THE OWNER'S GO HERE (asked 2026-12-25 ~04:00Z), because it also reaches ACME.** Also first: the owner gives the Worker's identity the Graph permission `CrossTenantInformation.ReadBasic.All` (not there yet; read it back; ids are in provisioning-r1's message of ~04:00Z). I run it: `scripts/provisioning/Deploy-ControlPlane.ps1 -Environment dev -Target Both -Swap` from a clean checkout of `8e32dd6d35` (without #4559). Right before: `sprk_currentrunid` empty on every environment row, queue `sprk-provisioning-jobs` 0 active and 0 scheduled (leave its 10 dead letters), no BFF deploy or watch running. Way back: API swaps back; Worker redeploys `b531468657`, safe ONLY while the new version has started no run; after a run, fix forward. provisioning-r1 starts no run until I call it good, and checks afterwards.
 
@@ -103,7 +103,7 @@ Procedure: `docs/procedures/dev-bff-deploy-coordination.md`. Plus: read "Failed:
 - **Rules job (#4555, rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`):** stays undeployed (`deployRulesJob = false`); the first deployment needs the owner's go.
 - **mcp-r3** (`local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`): tell it when the build with #4566 is live. Dev Redis (`spaarke-bff-redis-dev`, Balanced_B0, AllKeysLRU, about 1% used) is small for its 42 MB, 4-hour drafts: small files first. Its MCP route now takes 48 MiB requests (owner decision 2026-12-12; sign-in and rate limit run before the body is read); one such call can use about 250 to 420 MiB of BFF memory (#4242), so it tells me before a large test and I watch memory.
 
-## Open for the owner (survey of the sessions, 2026-12-25 ~11:47Z)
+## Open for the owner (survey of the sessions, 2026-12-25 ~13:47Z)
 
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6 (#4610, on master `3ee8f7f82a`); intake, ebilling and mcp-r3 were pointed to it ~16:05Z.
 
@@ -120,10 +120,11 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 11. Here: **go for the control plane deploy (row in "Steps")**; the add-ins' Email tab (`.md` file; remove a file during upload); Regenerate ribbon metadata ("later"). Optional: the two redirect URIs on the BFF's app registration.
 12. rules-engine: ten questions on lapse and reinstatement (listed under "Open owner questions" in its `current-task.md`, worktree `spaarke-wt-rre-t405`). Its recommendation: "yes to all", plus the name of the person who confirms the legal rules per country (question 10). Holds up the lapse and reinstatement design, not the IP merge.
 13. provisioning: run the two Worker permission commands (part of item 11).
-14. uac-r2: may ordinary users keep deleting contacts that their whole business unit shares (imported ones included), or administrators only? It recommends keeping it. Nothing is held up.
+14. uac-r2: may ordinary users keep deleting contacts that their whole business unit shares (imported ones included), or administrators only? It recommends keeping it. Holds up the import account's role check (data-onboarding task 021), so also the first import.
 15. Daily quality-alert triage (`local_66265b0f-2d0e-43be-8529-dc63cfd08a91`): move the daily run (about 10:09Z) until after the nightly checks and the Monday sweep (10:40Z)? Recommend yes. It also found worktree `C:\code_files\spaarke-wt-qa-4046` with one uncommitted change (`host-budget.json`) and no PR found; left alone.
+16. data-onboarding: run the task 012 script on dev, adding the import's columns, links and keys (its read-only preview: 46 additions, no conflicts, no change to anything that exists)? Recommend yes. A schema change, so the owner's go; task 030 and the building work after it wait for it.
 
-No nudge open: data-onboarding is working, rre-414 merged #4665 and waits for IP. IP has merged master into its branch (field-mapping: no objection to the push; its agreement for master comes on the PR); IP is working. #4664 (rules-engine, script and tests only) is on master: nothing to deploy, and its live steps need the owner's go.
+No nudge open: data-onboarding waits for item 16 (a full test run of its merged branch was under way), rre-414 merged #4665 and waits for IP. IP has merged master into its branch (field-mapping: no objection to the push; its agreement for master comes on the PR); IP is working. #4664 (rules-engine, script and tests only) is on master: nothing to deploy, and its live steps need the owner's go.
 
 When the owner approves an Acme server update: the Direct message setup must exist there first (#4646, uac-r2); the commit must contain #4462, #4488, #4515, #4569; tell word-add-in the commit and time.
 
