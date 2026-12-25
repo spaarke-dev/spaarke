@@ -11,7 +11,7 @@
 | Field | Value |
 |---|---|
 | **Mode** | Wrap-up. uac-r2 is the access gate for peers: read, answer AGREE or findings at a full SHA, record in `decisions.md`. **DEPLOYS: only the Release coordinator (local_3e41986c-c4c9-45e5-8384-395a824ad1c3).** Any other live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go (design decisions may be relayed). At most 2 agents; Opus; two passes for auth. Each session merges its own PRs with my AGREE and clean checks. |
-| **Owner questions** | ONE OPEN (2026-12-25): may ordinary users delete the contacts their whole unit shares (keep, or administrators only)? The answer, verbatim, goes to onboarding (local_88c89de6, task 021). The rules session asks the owner its own (lapse, reinstatement Task, Tasks with notes or documents on them). |
+| **Owner questions** | None open here. Answered 2026-12-25: contacts a whole unit shares, "Keep as is" (sent to onboarding, task 021). The rules session asks the owner its own (lapse, reinstatement Task, Tasks with notes or documents on them). |
 | **NEXT ACTION** | Wait for messages; the first two below are the next to arrive. No agent runs. Nothing of mine is uncommitted. |
 
 ## Awaited, in this order
