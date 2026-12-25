@@ -1093,6 +1093,39 @@ public partial class FieldMappingPushFamilyContractTests
         preview["changes"]!.AsArray().Should().BeEmpty();
     }
 
+    /// <summary>The apply's own question: with fewer or more answers than children, no child is written, not even one the caller may write, and each is
+    /// refused with the ordinary code.</summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(-1)]
+    public async Task AnotherTable_AnApply_WithRightsAnswersOfAnotherNumberThanTheChildren_WritesNone_AndRefusesEach(int more)
+    {
+        await using var world = await World.StartAsync([ChildA, ChildB, ChildC], target: "sprk_document", targetSet: "sprk_documents",
+            rules: [.. EmailDocumentLinkTargets.Select(t => PushHost.Rule(Column, 0, t, 0))], filingColumn: "sprk_matter",
+            configure: services => services.AddSingleton<CallerRecordAccessProbe>(new FamilyProbe([ChildA, ChildB, ChildC])
+            {
+                Answers = answers => more > 0 ? [.. answers, AccessRights.Read | AccessRights.Write] : [.. answers.Skip(1)],
+            }));
+        world.Dataverse.AttributeNames.UnionWith(EmailDocumentLinkTargets);
+
+        var response = await world.PostAsync(new
+        {
+            sourceEntity = "sprk_matter",
+            sourceRecordId = MatterId,
+            targetEntity = "sprk_document",
+            childIds = new[] { ChildA, ChildB, ChildC },
+        });
+
+        var text = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, text);
+        var applied = JsonNode.Parse(text)!;
+        CountOf(applied, "updatedCount").Should().Be(0);
+        CountOf(applied, "failedCount").Should().Be(3);
+        applied["errors"]!.AsArray().Select(e => (e!["recordId"]!.GetValue<string>(), e["reasonCode"]!.GetValue<string>()))
+            .Should().BeEquivalentTo(new[] { ChildA, ChildB, ChildC }.Select(id => (id.ToString("D"), FieldMappingEndpoints.ChildNotWritableCode)));
+        world.Host.Writes.Should().BeEmpty();
+    }
+
     [Fact]
     public async Task Ip_ARequestThePersonCancels_IsNotTriedAgain_WithAConfirmedHiddenColumn()
     {
