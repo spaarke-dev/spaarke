@@ -446,7 +446,8 @@ public class RecordSyncJob : IScheduledJob
     /// <summary>
     /// The run's message: the faults of the run (a record type that failed to sync or to remove deleted rows), then, when any, the
     /// records left out because their import batch's status could not be read (data onboarding task 016: not a fault of the run, but
-    /// those records are not indexed until the next run reads them again). Null when there is nothing to say.
+    /// those records are not indexed until the next run reads them again), and those of a batch that names no person who released or
+    /// rolled it back (reading them again changes nothing until the batch is put right). Null when there is nothing to say.
     /// </summary>
     private static string? RunMessage(RecordSyncCounts counts)
     {
@@ -458,6 +459,12 @@ public class RecordSyncJob : IScheduledJob
         {
             var unreadable = $"{counts.UnreadableBatch} records were not indexed because the status of their import batch could not be read; the next run reads them again.";
             message = message is null ? unreadable : $"{message} {unreadable}";
+        }
+
+        if (counts.BatchPersonMissing > 0)
+        {
+            var personMissing = $"{counts.BatchPersonMissing} records were not indexed because their import batch names no person who released or rolled it back; this does not clear by itself: correct the batch, or the job's right to read its person columns.";
+            message = message is null ? personMissing : $"{message} {personMissing}";
         }
 
         return message;
@@ -565,6 +572,7 @@ public class RecordSyncJob : IScheduledJob
         if (counts is not null)
         {
             counts.UnreadableBatch += guarded.Unreadable;
+            counts.BatchPersonMissing += guarded.PersonMissing;
         }
 
         if (guarded.HoldAt is { } hold)
@@ -633,20 +641,23 @@ public class RecordSyncJob : IScheduledJob
 
     /// <summary>What <see cref="DropSuppressedAsync"/> kept and what it left out.</summary>
     /// <param name="Kept">The records MigrationGuard does not suppress, in their order.</param>
-    /// <param name="HoldAt">The <c>modifiedon</c> of the first record whose batch status could not be read; null when none. A watermark
-    /// writer holds the watermark there.</param>
+    /// <param name="HoldAt">The <c>modifiedon</c> of the first record whose batch status could not be read or names no person; null when
+    /// none. A watermark writer holds the watermark there.</param>
     /// <param name="Unreleased">Records left out because their batch is not Released (or rolled back).</param>
-    /// <param name="Unreadable">Records left out because their batch status could not be read, or names no person who released or rolled the
-    /// batch back (a hidden person column reads as an empty one). The guard fails closed.</param>
-    internal readonly record struct GuardedRecords(List<JsonElement> Kept, DateTimeOffset? HoldAt, int Unreleased, int Unreadable);
+    /// <param name="Unreadable">Records left out because their batch status could not be read. The guard fails closed.</param>
+    /// <param name="PersonMissing">Records left out because their batch names no person who released or rolled it back (a hidden person
+    /// column reads as an empty one). The guard fails closed.</param>
+    internal readonly record struct GuardedRecords(List<JsonElement> Kept, DateTimeOffset? HoldAt, int Unreleased, int Unreadable, int PersonMissing);
 
     private const string SkippedRecordTemplate = "{Writer}: {EntityType} {RecordId} not indexed, suppressed ({ReasonCode})";
 
     /// <summary>
     /// Data onboarding task 016 (E-5): the records MigrationGuard does not suppress (the unreleased ones are not indexed), with the
-    /// <c>modifiedon</c> of the first record whose batch status could not be read, at which a watermark writer holds its watermark.
-    /// Each skip is logged at <paramref name="skipLevel"/> with the record's id and the reason code only; one information line per
-    /// reason follows with the counts. <paramref name="writer"/> names the caller in the log (the scheduled job or the admin re-sync).
+    /// <c>modifiedon</c> of the first record whose batch status could not be read or names no person, at which a watermark writer holds its
+    /// watermark. Each skip is logged at <paramref name="skipLevel"/> with the record's id and the reason code only; one information line
+    /// per reason follows with the counts, and for a missing person one warning per batch with the batch's id and
+    /// <see cref="MigrationGuard.BatchPersonMissingCode"/> (the guard's own warning is not repeated while its answer is cached).
+    /// <paramref name="writer"/> names the caller in the log (the scheduled job or the admin re-sync).
     /// </summary>
     internal static async Task<GuardedRecords> DropSuppressedAsync(
         MigrationGuard guard, ILogger logger, string writer, EntityConfig entity, IEnumerable<JsonElement> records, CancellationToken ct,
@@ -656,6 +667,7 @@ public class RecordSyncJob : IScheduledJob
         DateTimeOffset? holdAt = null;
         var unreleased = 0;
         var unreadable = 0;
+        var personMissing = new Dictionary<Guid, int>();
         foreach (var record in records)
         {
             Guid? batch = Guid.TryParse(GetString(record, ImportBatchSelect), out var id) ? id : null;
@@ -669,7 +681,15 @@ public class RecordSyncJob : IScheduledJob
             logger.Log(skipLevel, SkippedRecordTemplate, writer, entity.EntityLogicalName, GetString(record, entity.IdField), suppression.ReasonCode);
             if (suppression.ReasonCode is MigrationGuard.ReasonBatchUnreadable or MigrationGuard.ReasonPersonMissing)
             {
-                unreadable++;
+                if (suppression.ReasonCode == MigrationGuard.ReasonPersonMissing && batch is { } personless)
+                {
+                    personMissing[personless] = personMissing.GetValueOrDefault(personless) + 1;
+                }
+                else
+                {
+                    unreadable++;
+                }
+
                 var modified = record.GetProperty("modifiedon").GetDateTimeOffset();
                 holdAt = holdAt is { } earlier && earlier <= modified ? earlier : modified;
             }
@@ -693,7 +713,14 @@ public class RecordSyncJob : IScheduledJob
                 writer, unreadable, entity.EntityLogicalName);
         }
 
-        return new GuardedRecords(kept, holdAt, unreleased, unreadable);
+        foreach (var (batchId, count) in personMissing)
+        {
+            logger.LogWarning(
+                "{Code}: {Writer}: {Count} {EntityType} records of import batch {ImportBatchId} were not indexed because the batch names no person who released or rolled it back (MigrationGuard); this does not clear by itself",
+                MigrationGuard.BatchPersonMissingCode, writer, count, entity.EntityLogicalName, batchId);
+        }
+
+        return new GuardedRecords(kept, holdAt, unreleased, unreadable, personMissing.Values.Sum());
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -1361,4 +1388,10 @@ internal sealed class RecordSyncCounts
     /// faults: the guard failed closed, and the next run reads these records again.
     /// </summary>
     public int UnreadableBatch { get; set; }
+
+    /// <summary>
+    /// Data onboarding tasks 016 and 049: records not indexed because their import batch names no person who released or rolled it back.
+    /// Counted apart from <see cref="UnreadableBatch"/>: the next run reads them again too, but the cause does not clear by itself.
+    /// </summary>
+    public int BatchPersonMissing { get; set; }
 }

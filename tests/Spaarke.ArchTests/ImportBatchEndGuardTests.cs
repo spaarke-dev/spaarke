@@ -14,9 +14,10 @@ namespace Spaarke.ArchTests;
 /// <remarks>
 /// <para><b>Signal.</b> A scan of the syntax tree of every server source file that names the batch status. A finding is: Released or
 /// RolledBack of <see cref="ImportBatchStatus"/>, by name or by option value (a number, or a string that holds it); an ordering comparison
-/// with any status (it takes in the two without naming them); the signal contract's status lists; the enum imported by
-/// <c>using static</c> or an alias. Two uses are allowed: the target of a <c>TransitionAsync</c> call (a move, not a reading) and the members
-/// in <see cref="Allowed"/>, each with its reason. An allowed member that no longer names a status fails.</para>
+/// with any status (it takes in the two without naming them); <see cref="ImportBatchEnd.None"/> excluded (<c>!=</c>, <c>is not</c>), which
+/// takes in a batch whose person is missing; the signal contract's status lists; the enum imported by <c>using static</c> or an alias. Two
+/// uses are allowed: the target of a <c>TransitionAsync</c> call (a move, not a reading) and the members in <see cref="Allowed"/>, each
+/// with its reason. An allowed member that no longer names a status fails.</para>
 /// <para><b>Known limits.</b> A reader that excludes other statuses (<c>!= Loading</c>) and so takes in the two is not seen, nor a
 /// comparison of the status's text. Enforced by: this guard (ArchTests in CI and the Stop hook).</para>
 /// </remarks>
@@ -50,6 +51,7 @@ public class ImportBatchEndGuardTests
         var findings = new List<Finding>();
         if (!source.Contains("ImportBatchSt", StringComparison.Ordinal)
             && !source.Contains("ImportBatchSnapshot", StringComparison.Ordinal)
+            && !source.Contains(nameof(ImportBatchEnd), StringComparison.Ordinal)
             && !source.Contains("ImportBatchSignalContract", StringComparison.Ordinal)
             && !source.Contains(ImportBatchStore.StatusColumn, StringComparison.OrdinalIgnoreCase))
         {
@@ -73,6 +75,15 @@ public class ImportBatchEndGuardTests
                         Add(member, $"an ordering comparison with {name}");
                     }
 
+                    break;
+                // A lone "x is ImportBatchStatus.Released" parses as a type test: the right side is a qualified name, no member access.
+                case QualifiedNameSyntax { Left: var type, Right.Identifier.ValueText: var name } qualified
+                    when LastName(type) == nameof(ImportBatchStatus) && Ends.Contains(name) && qualified.FirstAncestorOrSelf<UsingDirectiveSyntax>() is null:
+                    Add(qualified, $"{name} read or listed");
+                    break;
+                case MemberAccessExpressionSyntax { Name.Identifier.ValueText: nameof(ImportBatchEnd.None) } none
+                    when LastName(none.Expression) == nameof(ImportBatchEnd) && IsExcluded(none):
+                    Add(none, $"{nameof(ImportBatchEnd)}.{nameof(ImportBatchEnd.None)} excluded, which takes in {nameof(ImportBatchEnd.PersonMissing)}; name the ends meant instead");
                     break;
                 case LiteralExpressionSyntax { Token.Value: int number } literal when EndValues.Contains(number):
                     Add(literal, $"the option value {number}");
@@ -143,6 +154,24 @@ public class ImportBatchEndGuardTests
         || (Around(status) is BinaryExpressionSyntax binary && binary.Kind() is SyntaxKind.LessThanExpression or SyntaxKind.LessThanOrEqualExpression
             or SyntaxKind.GreaterThanExpression or SyntaxKind.GreaterThanOrEqualExpression);
 
+    /// <summary><c>!= value</c>, or <c>is not value</c> with no other value beside it.</summary>
+    private static bool IsExcluded(ExpressionSyntax value)
+    {
+        var around = Around(value);
+        if (around is not ConstantPatternSyntax pattern)
+        {
+            return around is BinaryExpressionSyntax binary && binary.IsKind(SyntaxKind.NotEqualsExpression);
+        }
+
+        var outer = pattern.Parent;
+        while (outer is ParenthesizedPatternSyntax)
+        {
+            outer = outer.Parent;
+        }
+
+        return outer is UnaryPatternSyntax;
+    }
+
     /// <summary>The status is what a <c>TransitionAsync</c> call moves the batch to, directly or as an arm of a conditional.</summary>
     private static bool IsTransitionTarget(ExpressionSyntax status)
     {
@@ -193,6 +222,11 @@ public class ImportBatchEndGuardTests
     [Theory(DisplayName = "Tasks 016 and 049 guard control (must fire): a consumer that decides on the status alone")]
     [InlineData("if (batch.Status == ImportBatchStatus.Released) Index(row);")]
     [InlineData("if (batch.Status is ImportBatchStatus.Released or ImportBatchStatus.RolledBack) Index(row);")]
+    [InlineData("if (batch.Status is ImportBatchStatus.Released) Index(row);")]
+    [InlineData("var lifted = batch.Status is ImportBatchStatus.RolledBack;")]
+    [InlineData("var lifted = batch.Status is Spaarke.Dataverse.Onboarding.ImportBatchStatus.Released && batch.ReleasedById is not null;")]
+    [InlineData("if (facts.End != ImportBatchEnd.None) Index(row);")]
+    [InlineData("if (ImportBatchStatuses.EndOf(status, releasedBy, rolledBackBy) is not ImportBatchEnd.None) Index(row);")]
     [InlineData("if (ImportBatchStatus.RolledBack != batch.Status) return;")]
     [InlineData("if (batch.Status == ImportBatchStatus.Released && batch.ReleasedById is not null) Index(row);")]
     [InlineData("switch (batch.Status) { case ImportBatchStatus.Released: Index(row); break; }")]
@@ -224,6 +258,12 @@ public class ImportBatchEndGuardTests
     [InlineData("if (batch.Status is ImportBatchStatus.Staged or ImportBatchStatus.Loading) return; // not ImportBatchStatus.Released, 100000007")]
     [InlineData("if (value == 100000007) return;")]
     [InlineData("if (request.Status == ReleaseStatus.Released) return;")]
+    [InlineData("if (batch.Status is ImportBatchStatus.Loading) return;")]
+    [InlineData("if (facts.End == ImportBatchEnd.None) return;")]
+    [InlineData("if (facts.End is not (ImportBatchEnd.None or ImportBatchEnd.PersonMissing)) Index(row);")]
     public void Control_OtherCode_IsNotFound(string statement) =>
         Assert.Empty(Findings($"class Consumer {{ async Task Run() {{ {statement}\n }} }}"));
+
+    [Fact(DisplayName = "Tasks 016 and 049 guard control (must not fire): a using alias of a type named like an end status")]
+    public void Control_AUsingAlias_IsNotFound() => Assert.Empty(Findings("using Done = Contoso.ImportBatchStatus.Released; class C { }"));
 }

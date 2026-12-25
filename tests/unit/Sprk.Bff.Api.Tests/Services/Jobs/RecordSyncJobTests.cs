@@ -665,7 +665,10 @@ public class RecordSyncJobTests
         $$"""{ "sprk_matterid": "{{id}}", "sprk_mattername": "Matter {{id}}", "modifiedon": "{{modifiedOn}}"{{(batch is { } b ? $", \"_sprk_importbatch_value\": \"{b}\"" : "")}} }""")
         .RootElement.Clone();
 
-    private static (TestableRecordSyncJob Job, Func<DateTimeOffset?> Watermark) GuardedJob(params string[] matterColumns)
+    private static (TestableRecordSyncJob Job, Func<DateTimeOffset?> Watermark) GuardedJob(params string[] matterColumns) =>
+        GuardedJob(Mock.Of<ILogger<RecordSyncJob>>(), matterColumns);
+
+    private static (TestableRecordSyncJob Job, Func<DateTimeOffset?> Watermark) GuardedJob(ILogger<RecordSyncJob> logger, params string[] matterColumns)
     {
         var entities = new Mock<Spaarke.Dataverse.IGenericEntityService>();
         entities.WithBatch(UnreleasedBatch, Spaarke.Dataverse.Onboarding.ImportBatchStatus.Loaded);
@@ -684,7 +687,7 @@ public class RecordSyncJobTests
              .Returns(Task.CompletedTask);
 
         var job = new TestableRecordSyncJob(
-            cache.Object, Mock.Of<IHttpClientFactory>(), Options.Create(DefaultOptions()), Mock.Of<ILogger<RecordSyncJob>>(),
+            cache.Object, Mock.Of<IHttpClientFactory>(), Options.Create(DefaultOptions()), logger,
             TestMigrationGuard.Over(entities.Object));
         return (job, () => written is null ? null : DateTimeOffset.Parse(Encoding.UTF8.GetString(written)));
     }
@@ -783,6 +786,7 @@ public class RecordSyncJobTests
             MatterRow("m-unreadable-2", "2026-12-02T09:00:00Z", UnreadableBatch),
             MatterRow("m-unreleased", "2026-12-03T09:00:00Z", UnreleasedBatch),
             MatterRow("m-released", "2026-12-04T09:00:00Z", ReleasedBatch),
+            MatterRow("m-personless", "2026-12-05T09:00:00Z", PersonlessBatch),
         ];
         var counts = new RecordSyncCounts();
 
@@ -790,6 +794,7 @@ public class RecordSyncJobTests
 
         indexed.Should().Be(1);
         counts.UnreadableBatch.Should().Be(2, "only the unreadable-status records are counted: the unreleased one is not");
+        counts.BatchPersonMissing.Should().Be(1, "a batch that names no person is counted on its own");
     }
 
     [Fact]
@@ -804,7 +809,48 @@ public class RecordSyncJobTests
 
         result.Success.Should().BeTrue("the guard failing closed is not a fault of the run");
         result.ErrorMessage.Should().Contain("import batch could not be read").And.Contain("the next run reads them again");
+        result.ErrorMessage.Should().NotContain("names no person");
         JsonDocument.Parse(result.ResultJson!).RootElement.GetProperty("unreadableBatch").GetInt32().Should().BeGreaterThan(0);
+        JsonDocument.Parse(result.ResultJson!).RootElement.GetProperty("batchPersonMissing").GetInt32().Should().Be(0);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_ReportsTheRecordsOfABatchThatNamesNoPerson_AsACauseThatDoesNotClearByItself()
+    {
+        var (job, watermark) = GuardedJob("sprk_importbatch");
+        job.DataverseRecordsToReturn = [MatterRow("m-personless", "2026-12-01T09:00:00Z", PersonlessBatch)];
+
+        var result = await job.ExecuteAsync(
+            new Spaarke.Scheduling.JobRunContext(Guid.NewGuid(), "corr", Spaarke.Scheduling.JobRunTrigger.Scheduled, new Dictionary<string, object>()),
+            CancellationToken.None);
+
+        result.Success.Should().BeTrue("the guard failing closed is not a fault of the run");
+        result.ErrorMessage.Should().Contain("names no person who released or rolled it back").And.Contain("does not clear by itself");
+        result.ErrorMessage.Should().NotContain("could not be read").And.NotContain("the next run reads them again");
+        JsonDocument.Parse(result.ResultJson!).RootElement.GetProperty("batchPersonMissing").GetInt32().Should().BeGreaterThan(0);
+        JsonDocument.Parse(result.ResultJson!).RootElement.GetProperty("unreadableBatch").GetInt32().Should().Be(0);
+        watermark().Should().NotBe(DateTimeOffset.Parse("2026-12-01T09:00:00Z"), "the watermark is held before the record");
+    }
+
+    // The guard caches its answer and then logs nothing, so the job's own line names the batch in every run.
+    [Fact]
+    public async Task SyncEntityAsync_ABatchThatNamesNoPerson_IsLoggedWithItsCodeAndId_InEveryRun()
+    {
+        var logger = new CapturingLogger();
+        var (job, _) = GuardedJob(logger, "sprk_importbatch");
+        job.DataverseRecordsToReturn =
+        [
+            MatterRow("m-personless-1", "2026-12-01T09:00:00Z", PersonlessBatch),
+            MatterRow("m-personless-2", "2026-12-02T09:00:00Z", PersonlessBatch),
+            MatterRow("m-unreadable", "2026-12-03T09:00:00Z", UnreadableBatch),
+        ];
+
+        await job.SyncEntityAsync(Catalogue("sprk_matter"), CancellationToken.None);
+        await job.SyncEntityAsync(Catalogue("sprk_matter"), CancellationToken.None);
+
+        logger.Messages.Where(m => m.Contains(Spaarke.Dataverse.Onboarding.MigrationGuard.BatchPersonMissingCode))
+            .Should().HaveCount(2, "one line per batch and run").And.OnlyContain(m => m.Contains(PersonlessBatch.ToString()) && m.Contains(": 2 sprk_matter records"));
+        logger.Messages.Should().NotContain(m => m.Contains(UnreadableBatch.ToString()) && m.Contains(Spaarke.Dataverse.Onboarding.MigrationGuard.BatchPersonMissingCode));
     }
 
     [Fact]
