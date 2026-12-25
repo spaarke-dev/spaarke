@@ -165,6 +165,14 @@ The writer states the supplied columns, the loading identity, the mapped creator
 - **Nothing where something is always held is no answer (fix 2):** an empty record-type catalog, a loaded table without a record type, and a profile without any rule row are "could not be told". Provisioning seeds all six types; `sprk_communication` was added later, so the check before the first load (037) also proves that the catalog holds the type of every loaded table.
 - **For 034:** a Copy rule without a source column, or with one the table does not have, gives no engine warning, only "no value" on its target; 034 finds it from the metadata.
 
+## 0i. What the IP merge asks of this code (2026-12-25; ip-module-r1's rehearsal d56c1dc3a5, read only)
+
+Do these in the merge that brings the IP project to this branch, before anything else is built on it:
+
+1. **Purpose key.** IP adds `sprk_purposekey` to `sprk_fieldmappingprofile`; a pair may then have several active profiles, and every general read takes the BLANK one only. `MappingPlanSource` must do the same: read the key, count and use only profiles whose key is blank (null, empty or spaces); only profiles with a purpose = "no profile". As it is, a pair with one purpose profile and no blank one would be mapped by it, and one with both would be `SeveralProfiles`. The column must exist in the environment first. Tests for the four cases.
+2. **`Reject` on `CheckResult` and `InvariantRowDecision`.** Both sides added a parameter (ours `isLasting`, theirs `details`): keep one form that carries both, and pass both on in `RecordInvariantRegistry` (two places). An IP rule says "not lasting" until it states otherwise.
+3. **IP links stay refused** (event, communication, document) until uac-r2 and we decide what a loaded row under a family or a right gets, and the column policy of the IP tables (4f, task 070). Those refusals are lasting, so opening them needs the ledger's check version (task 037).
+
 ## 0e. Conditions for PR 3 (field-mapping-r1, 2026-12-24, with its AGREE on PR #4630 at 8eeadec4b8)
 
 Both before any load runs. `FieldMappingFromFilingParentJudgment.Apply` drops two things `PlanFill` returns:

@@ -3,6 +3,13 @@
 > **Last Updated**: 2026-12-24 (4d-4 PR 1 built, in review)
 > **Format**: CURRENT state only; rewritten at each checkpoint.
 
+## NOW (2026-12-25)
+
+- **Slice 4d-4 is done on this branch** (PR 3 at 19ac6a2d5e, uac-r2 and field-mapping-r1 AGREE, complete run clean). No agent runs, nothing is uncommitted.
+- **Open owner question:** start task 030 (import table descriptions), yes / not now. Do nothing on 030 before the answer.
+- **When the IP merge lands:** design 0i (purpose key, `Reject`, IP links), then 4f. ip-module-r1 was told that its shared files fit.
+- Everything below is older detail.
+
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
