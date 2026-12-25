@@ -26,7 +26,7 @@ These were confirmed with the product owner on 2026-05-12 and remain non-negotia
   // INV-1
   cacheLocation: 'localStorage',     // NOT 'sessionStorage' — must survive tab close
   // INV-2
-  storeAuthStateInCookie: true,      // NOT false — required for ssoSilent when 3rd-party cookies are blocked
+  storeAuthStateInCookie: true,      // msal-browser 3.x/4.x only: NOT false — required for ssoSilent when 3rd-party cookies are blocked. The option does not exist in 5.x
   // INV-3
   authority: 'https://login.microsoftonline.com/{tenantId}',
                                      // NEVER /organizations or /common
@@ -36,7 +36,7 @@ These were confirmed with the product owner on 2026-05-12 and remain non-negotia
 | # | Invariant | Why |
 |---|---|---|
 | **INV-1** | `cacheLocation: 'localStorage'` | `sessionStorage` wipes on tab close → popup every new tab |
-| **INV-2** | `storeAuthStateInCookie: true` | Browser 3rd-party cookie blocking breaks `ssoSilent` inside iframes; cookie state lets MSAL track auth across redirects |
+| **INV-2** | `storeAuthStateInCookie: true` on msal-browser 3.x and 4.x. The option does not exist in 5.x: leave it out there, and never add it back (`src/msalCompat.ts` decides by the bundled version) | Browser 3rd-party cookie blocking breaks `ssoSilent` inside iframes; cookie state lets MSAL track auth across redirects |
 | **INV-3** | Tenant-specific authority (NOT `/organizations` or `/common`) | AAD can't disambiguate session cookies inside iframes when authority is multi-tenant → `ssoSilent` fails → popup fires |
 | **INV-4** | Tenant resolved from `sprk_TenantId` env var (primary) → Xrm frame-walk (fallback) — NOT hardcoded | Allows per-customer deployment without code changes |
 | **INV-5** | UPN (NOT display name) as MSAL `loginHint` | `AADSTS50058: none of the currently signed in user(s) match the requested login hint` if display name is used (display names contain spaces and aren't unique) |
@@ -44,7 +44,7 @@ These were confirmed with the product owner on 2026-05-12 and remain non-negotia
 | **INV-7** | All consumers share ONE `PublicClientApplication` instance via `@spaarke/auth`'s `getAuthProvider()` | Direct `new PublicClientApplication(...)` in a consumer = isolated MSAL cache = silent SSO failure |
 | **INV-8** | **Bundling Reality** — every consumer of `@spaarke/auth` MUST be rebuilt + redeployed when the library version changes | TypeScript libraries are bundled at consumer build time. Skipping a consumer = it bundles the OLD library = popup-firing regression |
 | **INV-9** | Inside Dataverse the MSAL `redirectUri` is a redirect **page** under `/WebResources/`, never the org root: `sprk_authredirect.html` (empty) for msal-browser 3.x/4.x, `sprk_authbridge.html` (`broadcastResponseToMainFrame`) for 5.x. `BrowserMsalStrategy` replaces a bare same-origin `redirectUri` with the right page by the bundled msal version (`src/redirectPage.ts`); an explicit page path is kept | Dynamics redirects the org root to `/main.aspx` and drops the `#code=…` hash, so a silent iframe or popup on the root never returns a response (cold-start `monitor_window_timeout` / `timed_out`, #3691). Both page URLs must be registered as SPA redirect URIs (H3 does this for new stamps) and both web resources deployed BEFORE any page built with this library reaches an environment |
-| **INV-10** | Sign-in a user can rely on is **started by an explicit user action** (a click handler). A surface whose silent sign-in can fail MUST offer a sign-in action that calls `getAuthProvider().signInInteractive()` from the click; the result is `{ ok, failure }` and fails closed when the Dataverse user cannot be read or the account does not match (#1656). A popup the user did not start is only a last resort: `BrowserMsalStrategy.acquire()` step 3, which browsers block unless pop-ups are allowed for the site, and which `requireSilentOnly` suppresses. Never add a new load-time, mount-time or background popup | Browsers block a popup that no user action opened, so a load-time popup only works where pop-ups are allowed for the site; without a click-driven action a user with no cached account and blocked third-party cookies is stuck (#4110, #4113) |
+| **INV-10** | Sign-in a user can rely on is **started by an explicit user action** (a click handler). A surface whose silent sign-in can fail MUST offer a sign-in action that calls `getAuthProvider().signInInteractive()` from the click; the result is `{ ok, failure }` and fails closed when the Dataverse user cannot be read or the account does not match (#1656). A popup the user did not start is only a last resort: `BrowserMsalStrategy.acquire()` step 3, which browsers block unless pop-ups are allowed for the site, and which `requireSilentOnly` suppresses. Never add a new load-time, mount-time or background popup. On msal-browser 5.x a clicked sign-in window may stay open for up to 5 minutes, and a new click replaces it; requests waiting on a window that opened by itself stop after about 60 seconds. While a Sign in button is showing, at most one window per page load may open by itself (`holdAutomaticPopups`) | Browsers block a popup that no user action opened, so a load-time popup only works where pop-ups are allowed for the site; without a click-driven action a user with no cached account and blocked third-party cookies is stuck (#4110, #4113) |
 
 ## v2 Token Acquisition Model (simplified — supersedes 6-strategy cascade)
 
@@ -54,7 +54,7 @@ The pre-v2 `SpaarkeAuthProvider` had a 6-strategy cascade (CacheStrategy → Ses
 - Multiple cache layers caused unpredictable refresh behavior
 - The cascade defeated MSAL's own caching guarantees (MSAL.localStorage is the canonical cross-tab cache)
 
-**v2 model**: pluggable `AuthStrategy` interface. Default is `BrowserMsalStrategy` (wraps MSAL.js v3). `InMemoryCache` wrapper sits above the strategy with explicit JWT exp validation (5-min buffer). MSAL.js's own `localStorage` cache is the cross-tab/iframe sharing mechanism.
+**v2 model**: pluggable `AuthStrategy` interface. Default is `BrowserMsalStrategy` (wraps msal-browser 3.x, 4.x or 5.x, whichever the consumer bundles). `InMemoryCache` wrapper sits above the strategy with explicit JWT exp validation (5-min buffer). MSAL.js's own `localStorage` cache is the cross-tab/iframe sharing mechanism.
 
 Future strategies: `OfficeNaaStrategy` (Office Add-ins NAA flow — Phase B4).
 
