@@ -16,11 +16,16 @@ namespace Spaarke.ArchTests;
 /// them out (<see cref="SeamExclusions"/>). The nightly has no Tier 1 job and runs them in its shards.</para>
 /// <para>One PR shard runs several nightly shards (<see cref="MergedShards"/>): a PR run pays every job's build, and
 /// the nightly, which runs each shard three times and measures coverage, stays split.</para>
+/// <para><c>office-addins-tests.yml</c> <c>server-tests</c> selects a subset of the same tests (task 013). Its legs run only
+/// when the router does not run the unit tests; its <c>start-delay</c> job decides that with a copy of the router's path
+/// lists. The rules here hold the copy equal, every test the legs select inside a router PR job, and the condition.</para>
 /// <para><b>MAINTENANCE PROCEDURE</b>: a failure names the shard or namespace. Rebalance in all three matrices in one
 /// PR (and <c>EXPECTED_SHARDS</c> in the flake-hunt analysis); a filter change in a nightly shard of
 /// <see cref="MergedShards"/> goes into its PR shard too. If the seam job's filter changes, change
 /// <see cref="SeamExclusions"/> and the PR shard filters with it. A path added to the router's <c>dotnet_tests</c>
-/// filter goes into Tier 1's <c>bff_seam</c> filter too. <c>other-projects</c> is coverage-only (the other test
+/// filter goes into Tier 1's <c>bff_seam</c> filter and the Office workflow's copy too. A change to when the router runs
+/// the unit tests (<c>tier2</c> <c>if:</c>, <c>run-unit-tests</c>, <c>docs_only</c>, the pull_request trigger) changes the
+/// Office workflow's <c>start-delay</c> and the expected lines here with it. <c>other-projects</c> is coverage-only (the other test
 /// projects of Spaarke.sln) and is not compared.</para>
 /// <para>Per <c>tests/CLAUDE.md</c> "Structural fitness functions" this file is MAINTAIN-class.</para>
 /// </remarks>
@@ -34,6 +39,33 @@ public class TestShardFilterSyncGuardTests
     private const string SeamJobName = "bff-seam-tests";
     private const string SeamJobCondition =
         "${{ github.event_name == 'workflow_dispatch' || needs.classify-tier1.outputs.bff_seam != 'false' }}";
+
+    private const string OfficeWorkflow = ".github/workflows/office-addins-tests.yml";
+    private const string OfficeJobName = "server-tests";
+
+    /// <summary>The router's path lists that the Office workflow copies.</summary>
+    private static readonly string[] CopiedPathLists = ["dotnet_tests", "docs", "non_docs"];
+
+    /// <summary>
+    /// The lines that decide whether the Office legs run, and the router lines they mirror: workflow, job and the
+    /// line without its indent.
+    /// </summary>
+    private static readonly (string Workflow, string Job, string Line)[] OfficeConditionLines =
+    [
+        (OfficeWorkflow, OfficeJobName,
+            "if: ${{ !cancelled() && github.event.pull_request.draft != true && needs.start-delay.outputs.router_runs_unit_tests != 'true' }}"),
+        (OfficeWorkflow, "start-delay", "router_runs_unit_tests: ${{ steps.router.outputs.runs_unit_tests }}"),
+        (OfficeWorkflow, "start-delay",
+            "if: github.event_name == 'push' || (github.base_ref == 'master' && github.event.pull_request.draft != true)"),
+        (OfficeWorkflow, "start-delay", "predicate-quantifier: 'every'"),
+        (OfficeWorkflow, "start-delay",
+            "if [[ \"$DOTNET_TESTS\" == \"true\" ]] && [[ \"$DOCS\" == \"false\" || \"$NON_DOCS\" == \"true\" || \"${CHANGED_FILES:-0}\" -gt 3000 ]]; then"),
+        (RouterWorkflow, "classify", "predicate-quantifier: 'every'"),
+        (RouterWorkflow, "classify", "if [[ \"${changed_files:-0}\" -gt 3000 ]]; then"),
+        (RouterWorkflow, "classify", "elif [[ \"$docs\" == \"true\" && \"$non_docs\" == \"false\" ]]; then"),
+        (RouterWorkflow, "tier2", "if: needs.classify.outputs.docs_only != 'true' && github.event.pull_request.draft != true"),
+        (RouterWorkflow, "tier2", "run-unit-tests: ${{ needs.classify.outputs.dotnet_tests == 'true' && 'true' || 'false' }}"),
+    ];
 
     /// <summary>Shards that exist only in the nightly coverage matrix, by design.</summary>
     private static readonly IReadOnlySet<string> CoverageOnlyShards = new HashSet<string>(StringComparer.Ordinal) { "other-projects" };
@@ -109,6 +141,102 @@ public class TestShardFilterSyncGuardTests
         Assert.True(match.Success, $"{NightlyWorkflow} no longer declares EXPECTED_SHARDS; update this test.");
 
         Assert.Equal(ShardFilters(nightly, "flake-hunt-run").Count, int.Parse(match.Groups[1].Value));
+    }
+
+    [Fact(DisplayName = "CI shards: the Office workflow classifies a diff with the router's path lists")]
+    public void OfficeWorkflow_CopiesTheRoutersPathLists()
+    {
+        var problems = PathListProblems(Read(OfficeWorkflow), Read(RouterWorkflow));
+
+        Assert.True(problems.Count == 0,
+            $"{OfficeWorkflow} must decide from the same paths as {RouterWorkflow}: " + string.Join("; ", problems));
+    }
+
+    [Fact(DisplayName = "CI shards: every test the Office legs select is selected by a router PR job")]
+    public void OfficeLegs_SelectOnlyTestsARouterPrJobRuns()
+    {
+        var office = Read(OfficeWorkflow);
+        var pr = Read(PrWorkflow);
+        var (seamFilter, seamProject) = SeamJob(Read(Tier1Workflow));
+        // The legs run the seam job's project, which the shards reach through the whole solution (no project argument).
+        Assert.Matches($@"dotnet test {Regex.Escape(seamProject)} \\\n\s*-c Debug --filter ""\$TEST_FILTER""", office);
+        Assert.Matches(@"dotnet test -c \$\{\{ matrix\.configuration \}\} --no-build `\n\s*--filter ""\$\{\{ matrix\.filter \}\}""", pr);
+
+        var problems = OfficeCoverageProblems(
+            TestClasses(seamProject), LegFilters(office), seamFilter, ShardFilters(pr, "full-unit-tests-shard"));
+
+        Assert.True(problems.Count == 0,
+            $"{OfficeWorkflow} {OfficeJobName} is skipped when the router runs the unit tests, so the router must run "
+            + "everything it selects: " + string.Join("; ", problems));
+    }
+
+    [Fact(DisplayName = "CI shards: the Office server legs run unless the router runs the unit tests")]
+    public void OfficeServerTests_RunUnlessTheRouterRunsThem()
+    {
+        var problems = ConditionProblems(Read(OfficeWorkflow), Read(RouterWorkflow));
+
+        Assert.True(problems.Count == 0,
+            $"{OfficeWorkflow} and {RouterWorkflow} no longer agree on when the Office server tests run: "
+            + string.Join("; ", problems));
+    }
+
+    [Theory(DisplayName = "CI shards: negative control — a path list that differs from the router's by one entry is flagged")]
+    [InlineData("office", "- 'global.json'", "- 'other.json'", "dotnet_tests: 'global.json'")]
+    [InlineData("router", "- 'tests/fixtures/**'", "- 'tests/new-area/**'", "dotnet_tests: 'tests/new-area/**'")]
+    [InlineData("office", "- 'memory/**'", "- 'notes/**'", "docs: 'notes/**'")]
+    [InlineData("router", "- '!knowledge/**'", "- '!research/**'", "non_docs: '!research/**'")]
+    public void OfficePathLists_NegativeControl(string side, string from, string to, string expected)
+    {
+        var (office, router) = Mutated(side, from, to);
+
+        Assert.Contains(PathListProblems(office, router), p => p.StartsWith(expected, StringComparison.Ordinal));
+    }
+
+    [Theory(DisplayName = "CI shards: negative control — another Office condition, or a change to when the router runs tests, is flagged")]
+    [InlineData("office", "router_runs_unit_tests != 'true' }}", "router_runs_unit_tests == 'false' }}")]
+    [InlineData("office", "steps.router.outputs.runs_unit_tests", "steps.filter.outputs.dotnet_tests")]
+    [InlineData("office", "github.base_ref == 'master' && ", "")]
+    [InlineData("office", " || \"$NON_DOCS\" == \"true\"", "")]
+    [InlineData("router", "run-unit-tests: ${{ needs.classify.outputs.dotnet_tests", "run-unit-tests: ${{ needs.classify.outputs.bff")]
+    [InlineData("router", "name: Tier 2 (Advisory)\n    needs: classify\n    if: ", "name: Tier 2 (Advisory)\n    needs: classify\n    if: false && ")]
+    [InlineData("router", "&& \"$non_docs\" == \"false\"", "")]
+    [InlineData("router", "types: [opened, synchronize, reopened, ready_for_review]", "types: [opened, synchronize, reopened]")]
+    [InlineData("router", "branches: [master]\n    # ready_for_review", "branches: [release]\n    # ready_for_review")]
+    public void OfficeCondition_NegativeControl(string side, string from, string to)
+    {
+        var (office, router) = Mutated(side, from, to);
+
+        Assert.NotEmpty(ConditionProblems(office, router));
+    }
+
+    [Fact(DisplayName = "CI shards: negative control — an Office leg that selects a test no router job runs, or nothing, is flagged")]
+    public void OfficeCoverage_NegativeControl_FlagsALostTestAndADeadTerm()
+    {
+        var legs = new Dictionary<string, string>
+        {
+            ["one"] = "FullyQualifiedName~T.Office.|FullyQualifiedName~T.Left.OfficeThing",
+            ["two"] = "FullyQualifiedName~T.Renamed.",
+        };
+
+        var problems = OfficeCoverageProblems(
+            [("T.Office", "ATests"), ("T.Left", "OfficeThingTests"), ("T.Left", "OtherTests")],
+            legs, "FullyQualifiedName~T.Seam.", new Dictionary<string, string> { ["s"] = "FullyQualifiedName~T.Office." });
+
+        Assert.Equal(2, problems.Count);
+        Assert.Contains("leg 'one' selects T.Left.OfficeThingTests, which no router PR job runs", problems);
+        Assert.Contains("leg 'two': 'T.Renamed.' selects no test class", problems);
+    }
+
+    [Fact(DisplayName = "CI shards: positive control — Office legs inside the seam job and the shards pass")]
+    public void OfficeCoverage_PositiveControl_CoveredLegsPass()
+    {
+        var legs = LegFilters("jobs:\n  server-tests:\n    strategy:\n      matrix:\n        include:\n"
+            + "          - leg: a\n            # floor\n            min_selected: '1'\n"
+            + "            filter: 'FullyQualifiedName~T.Office.|FullyQualifiedName~T.Seam.Office.'\n");
+
+        Assert.Empty(OfficeCoverageProblems(
+            [("T.Office", "ATests"), ("T.Seam.Office", "BTests"), ("T.Elsewhere", "CTests")],
+            legs, "FullyQualifiedName~T.Seam.", new Dictionary<string, string> { ["s"] = "FullyQualifiedName~T.Office." }));
     }
 
     [Fact(DisplayName = "CI shards: negative control — a nightly matrix missing a shard or with another filter is flagged")]
@@ -290,10 +418,43 @@ public class TestShardFilterSyncGuardTests
     }
 
     /// <summary>
-    /// The namespaces declared in test source, and whether the file compiles into <paramref name="seamProject"/>
-    /// (its own folder and its <c>Compile Include</c> folders).
+    /// The namespaces declared in test source, and whether the file compiles into <paramref name="seamProject"/>.
     /// </summary>
-    private static IReadOnlyList<(string Name, bool InSeamProject)> TestNamespaces(string seamProject)
+    private static IReadOnlyList<(string Name, bool InSeamProject)> TestNamespaces(string seamProject) =>
+        TestSources(seamProject)
+            .SelectMany(file => Regex.Matches(file.Text, @"^\s*namespace\s+([A-Za-z_][A-Za-z0-9_.]*)", RegexOptions.Multiline)
+                .Select(m => (Name: m.Groups[1].Value, InSeamProject: file.InSeamProject)))
+            .Distinct()
+            .ToList();
+
+    /// <summary>The classes compiled into <paramref name="seamProject"/>; an Office leg can select by class name.</summary>
+    private static IReadOnlyList<(string Namespace, string Name)> TestClasses(string seamProject)
+    {
+        var declaration = new Regex(
+            @"^[ \t]*(?:namespace[ \t]+(?<ns>[A-Za-z_][A-Za-z0-9_.]*)|(?:\[[^\]\n]*\][ \t]*)*"
+            + @"(?:(?:public|internal|private|protected|sealed|abstract|partial|static|file)[ \t]+)*(?:class|record)[ \t]+(?<type>[A-Z_]\w*))",
+            RegexOptions.Multiline);
+        var classes = new HashSet<(string, string)>();
+        foreach (var (text, _) in TestSources(seamProject).Where(file => file.InSeamProject))
+        {
+            var ns = string.Empty;
+            foreach (Match match in declaration.Matches(text))
+            {
+                if (match.Groups["ns"].Success)
+                    ns = match.Groups["ns"].Value;
+                else
+                    classes.Add((ns, match.Groups["type"].Value));
+            }
+        }
+
+        return classes.ToList();
+    }
+
+    /// <summary>
+    /// Every test source file, and whether it compiles into <paramref name="seamProject"/> (its own folder and its
+    /// <c>Compile Include</c> folders).
+    /// </summary>
+    private static IEnumerable<(string Text, bool InSeamProject)> TestSources(string seamProject)
     {
         var projectPath = Path.Combine(SourceScan.RepoRoot, seamProject);
         var projectDir = Path.GetDirectoryName(Path.GetFullPath(projectPath))!;
@@ -306,14 +467,89 @@ public class TestShardFilterSyncGuardTests
             .Where(f => f.Contains($".Tests{Path.DirectorySeparatorChar}", StringComparison.Ordinal));
 
         return SourceScan.TestSourceFiles().Concat(testProjectsUnderSrc)
-            .SelectMany(file =>
+            .Select(file => (
+                SourceScan.ReadText(file),
+                compiled.Any(root => Path.GetFullPath(file).StartsWith(root, StringComparison.OrdinalIgnoreCase))));
+    }
+
+    /// <summary>The <c>- leg: x</c> / <c>filter: '…'</c> pairs of the Office server job.</summary>
+    private static Dictionary<string, string> LegFilters(string office)
+    {
+        var block = JobBlock(office, OfficeJobName);
+        var legs = Regex.Matches(block, @"-\s*leg:\s*([A-Za-z0-9_-]+)\s*\n(?:\s*(?:#|min_selected:)[^\n]*\n)*\s*filter:\s*'([^']*)'")
+            .ToDictionary(m => m.Groups[1].Value, m => m.Groups[2].Value, StringComparer.Ordinal);
+        Assert.True(legs.Count > 0 && legs.Count == Regex.Matches(block, @"^\s*- leg:", RegexOptions.Multiline).Count,
+            $"Job '{OfficeJobName}' has a leg whose filter this test cannot read; update this test.");
+        return legs;
+    }
+
+    /// <summary>
+    /// What an Office leg selects that the router does not run, and leg terms that no longer select any class (on a
+    /// commit where the legs are skipped, their own count floor does not run).
+    /// </summary>
+    private static List<string> OfficeCoverageProblems(
+        IReadOnlyList<(string Namespace, string Name)> classes,
+        IReadOnlyDictionary<string, string> legs,
+        string seamFilter,
+        IReadOnlyDictionary<string, string> shards)
+    {
+        var tests = classes.Select(c => (Class: $"{c.Namespace}.{c.Name}", Probe: $"{c.Namespace}.{c.Name}.Some_Case")).ToList();
+        var problems = new List<string>();
+        foreach (var (leg, filter) in legs)
+        {
+            problems.AddRange(Regex.Matches(filter, @"FullyQualifiedName~([A-Za-z0-9_.]+)")
+                .Select(m => m.Groups[1].Value)
+                .Where(term => !tests.Any(t => t.Probe.Contains(term, StringComparison.OrdinalIgnoreCase)))
+                .Select(term => $"leg '{leg}': '{term}' selects no test class"));
+            problems.AddRange(tests
+                .Where(t => Matches(filter, t.Probe) && !Matches(seamFilter, t.Probe) && !shards.Values.Any(s => Matches(s, t.Probe)))
+                .Select(t => $"leg '{leg}' selects {t.Class}, which no router PR job runs"));
+        }
+
+        return problems;
+    }
+
+    /// <summary>The entries of the copied path lists that only one of the two workflows has.</summary>
+    private static List<string> PathListProblems(string office, string router) =>
+        CopiedPathLists.SelectMany(name =>
+        {
+            var copy = PathFilter(office, name);
+            var source = PathFilter(router, name);
+            return source.Except(copy).Select(p => $"{name}: '{p}' is in {RouterWorkflow} only")
+                .Concat(copy.Except(source).Select(p => $"{name}: '{p}' is in {OfficeWorkflow} only"));
+        }).ToList();
+
+    private static List<string> ConditionProblems(string office, string router)
+    {
+        var problems = OfficeConditionLines
+            .Where(expected =>
             {
-                var inProject = compiled.Any(root => Path.GetFullPath(file).StartsWith(root, StringComparison.OrdinalIgnoreCase));
-                return Regex.Matches(SourceScan.ReadText(file), @"^\s*namespace\s+([A-Za-z_][A-Za-z0-9_.]*)", RegexOptions.Multiline)
-                    .Select(m => (Name: m.Groups[1].Value, InSeamProject: inProject));
+                var workflow = expected.Workflow == OfficeWorkflow ? office : router;
+                var block = JobBlock(workflow, expected.Job);
+                return !block.Split('\n').Any(line => line.Trim() == expected.Line);
             })
-            .Distinct()
+            .Select(expected => $"{expected.Workflow} {expected.Job} no longer has the line '{expected.Line}'")
             .ToList();
+
+        // The legs are skipped on a pull_request event only if the router runs for the same event. (The office
+        // workflow also skips the classification for a PR that does not target master.)
+        if (!Regex.IsMatch(router, @"^  pull_request:\n    branches: \[master\]$", RegexOptions.Multiline))
+            problems.Add($"{RouterWorkflow} no longer runs on pull_request for master only");
+        static string Types(string workflow) => Regex.Match(workflow, @"^    types:\s*(\[[^\]]*\])", RegexOptions.Multiline).Groups[1].Value;
+        if (Types(office).Length == 0 || Types(office) != Types(router))
+            problems.Add("the pull_request types of the two workflows differ");
+        return problems;
+    }
+
+    /// <summary>The two real workflows with one text replaced in one of them.</summary>
+    private static (string Office, string Router) Mutated(string side, string from, string to)
+    {
+        var office = Read(OfficeWorkflow);
+        var router = Read(RouterWorkflow);
+        var target = side == "office" ? office : router;
+        Assert.Contains(from, target, StringComparison.Ordinal);
+        var changed = target.Replace(from, to);
+        return side == "office" ? (changed, router) : (office, changed);
     }
 
     /// <summary>A test name in a namespace; the filters select by namespace prefix.</summary>
