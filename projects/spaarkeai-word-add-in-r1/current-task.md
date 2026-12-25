@@ -7,9 +7,9 @@
 | Field | Value |
 |-------|-------|
 | **Task** | 170 (HTML email body text, #4448; owner 2026-12-24 "Yes, fix it"). 169 waits for an Acme update |
-| **Step** | 170: worktree `C:\wt170`, branch `task/wai-170-html-body-text`, base 2e832e1017, commit d66fd6efb0 (not pushed). 5 new tests fail on the old code; 5,035 related tests pass with the fix. Opus review done: no blocker, three effects to settle |
-| **Status** | waiting for the owner: add the three safeguards to 170? (recommended yes) |
-| **Next Action** | 170: on the owner's yes, add the safeguards (details: `word-add-in-170-review.md` in the session group's shared notes, private), add a test for the in-app message path, re-check the fix diff, full run, publish size, PR, merge under the merge rule. 169: when the Release coordinator reports an Acme update containing #4462, #4488, #4515, #4569, time one save and one Change there (approved; made-up email through the API), then ask about option A |
+| **Step** | 170: worktree `C:\wt170`, branch `task/wai-170-html-body-text`, base 2e832e1017, commit d66fd6efb0 plus UNCOMMITTED safeguards with tests (Quick Save files only what the engine would file itself; tasks found in sent messages wait for approval; welcome email is system mail without BCC). Add-in tests 56 pass; server tests and a scoped Sonnet re-check running |
+| **Status** | in progress; owner 2026-12-25 "Yes all three" |
+| **Next Action** | 170: fix re-check findings, commit, full run (BFF halves in turn; ArchTests after the running-session check), publish size vs fresh master, PR (`Closes #4448`), merge under the merge rule. Release order: the add-in build must go to dev with or before the server build; tell the Release coordinator. Then close out POML/TASK-INDEX/ISS-056 and remove `C:\wt170`. 169: when the Release coordinator reports an Acme update containing #4462, #4488, #4515, #4569, time one save and one Change there (approved; made-up email through the API), then ask about option A |
 
 PR #4605 (shared UI library in the add-in build paths) is merged, 36e1782103. The dev add-ins are LIVE at master 95ed14b0dc since 2026-12-24 13:45Z (run 51597106896; Release coordinator: all 65 files match the build; rollback 6cca022eba). Not checked in Outlook or Word; the owner can check the Email tab after reopening the pane (.md attachment; remove a file during upload, then Send).
 
@@ -36,6 +36,7 @@ Local tests on this PC: check that no other session runs `Spaarke.ArchTests` bef
 7. #4453 item 2: tell the user when the first "already saved?" check fails? (recommended: message + Retry, saving still possible)
 
 ## Owner decisions
+- 2026-12-25 ("Yes all three", 170): Quick Save uses a suggestion only when the engine would file by itself; every task found in a sent message waits for approval; the demo welcome email is stored without its password and kept out of AI.
 - 2026-12-24 ("Yes, sent too", 170): the AI also reads the text of sent HTML emails; undated follow-ups found there become tasks without approval, as for plain-text sent emails.
 - 2026-12-23 ("Yes both merges"): merge our own PRs without asking when checks are green, the test logs show no failure, and uac-r2 agrees at the exact head where access, ownership, roles or BFF authorization are touched. Fix a failing test that still matters in the same PR; delete one whose subject is gone, with the reason. Deploys, dev data and test emails still need a separate yes.
 - 2026-12-22: fix the slow save and Change here; remove "Save again" for emails (Word keeps its own).
