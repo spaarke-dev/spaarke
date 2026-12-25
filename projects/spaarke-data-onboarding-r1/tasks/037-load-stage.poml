@@ -66,6 +66,7 @@
     <constraint source="uac-r2 2026-12-25">Scope: before the first load in an environment. `Setup-OnboardingBatchSecurity.ps1 -Verify` (049) and the role check with team roles (021) have passed there; the job does not load before.</constraint>
     <constraint source="uac-r2 2026-12-25 (task 049 review)">Scope: batch kind, cutover date, source system and customer id. Where a stage reads one of them after the approval, either the approved report or policy covers its value (and the stage compares it), or the column is field-secured. Answer it per column in the task notes, with a test.</constraint>
     <constraint source="uac-r2 2026-12-22 and 2026-12-25">Scope: moved here from 049. (1) Entering and holding Loading also reads the approval columns (`ApprovedFieldsMatch`), in the bulk writer's own batch check too. (2) Before the first load: no mapped field-secured column has a masking rule that applies to the migration identity (`ColumnReadProof` looks at `canread` only); no mapped secured column is loaded before that check exists.</constraint>
+    <constraint source="uac-r2 2026-12-25 (AGREE on 021)">Scope: before the first load in an environment, `Deploy-OnboardingMigrationRole.ps1 -Verify` and `Set-OnboardingMigrationUser.ps1 -VerifyRoles` both pass in the same session: the first proves the depths the closed list of the second relies on.</constraint>
   </constraints>
 
   <knowledge>

@@ -4,7 +4,7 @@
     <title>Bicep: custom "onboarding job start" role on the one job, assigned to the BFF identity</title>
     <phase>2 Mapping, validation and lineage</phase>
     <gate>after 018; what-if and deploy each need the owner's go</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tag auth: a new Azure RBAC role definition and assignment for the BFF identity.</rigor-reason>
     <model-tier>opus</model-tier>

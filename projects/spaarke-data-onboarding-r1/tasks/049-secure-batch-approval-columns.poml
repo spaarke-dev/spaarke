@@ -4,7 +4,7 @@
     <title>Secure the import batch's status and approval columns</title>
     <phase>2 Pipeline</phase>
     <gate>uac-r2 gate before merge (two Opus passes, script and BFF refusals together); the BFF refusals are deployed before any column is secured; each live apply needs the owner's go; done before 037 writes its first real row</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags bff-api, auth and dataverse: decides who can approve and load a batch.</rigor-reason>
     <model-tier>opus</model-tier>
@@ -47,6 +47,7 @@
     <constraint source="uac-r2 2026-12-25">Scope: `-Apply` and `-Verify`. Refuses while a batch is Loading or a stage run is active. Checks first, then per column: secure, grant at once, read back (secured, exact rights, no other profile), revert if a grant fails; if the revert fails, stop, name the column and its state, exit with an error. A second run picks up from any half-done state. Approval columns first, `sprk_approval` first of all. `-Verify` fails if one column is missing.</constraint>
     <constraint source="uac-r2 2026-12-25">Scope: `sprk_releasedby` and `sprk_rolledbackby`. `-Verify` proves the migration identity cannot write them, before the job loads. Their links to `systemuser` become Restrict on delete with the other Restrict changes (ip-module's helper), or the runbook (080) says the user record is never deleted.</constraint>
     <constraint source="uac-r2 2026-12-25 (rollback, run person)">Scope: the migration readers profile also reads `sprk_rolledbackby` and `sprk_processingjob.sprk_createdbyperson`, without create or update; it holds no Read on `sprk_releasedby`. `-Verify` requires exactly that.</constraint>
+    <constraint source="uac-r2 2026-12-25 (AGREE on the code at ba08adff0c)">Scope: still binding. (1) `onboarding-script-tests` has run green on GitHub, with the suites really run, before this goes to master. (2) No rollback route before 062 changes the store's rollback write. (3) Restrict on delete for the person lookups, or the runbook rule, before the first release. (4) The masking check by 037. (5) Live step: 042 and 031 live on DEV first; then uac-r2 gets the merged SHA, the dry run's list and the exact members for both `-Apply` runs and asks the owner; afterwards the solution export and the source guard change in one PR, and one real refused write. The output stays out of git.</constraint>
   </constraints>
 
   <steps mode="directional">
