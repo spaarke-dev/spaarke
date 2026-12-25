@@ -16,8 +16,8 @@
 
 ## Awaited, in this order
 1. **Rules 405d slices 1+2** LANDED bb53c7bdcb on IP's branch, first pass closed. Next there: slices 3-9 (item 5), second pass on the whole of 405d.
-2. **IP's merge of master: REVIEW RUNNING** (local_81160a7a). Head 3be5bbe089, merge commit e9516a70d6 (239054be98 + 2700b36dac), local branch, not pushed; note N/ip-real-merge-handover-2026-12-25.md. Read so far: the hand-made resolutions equal the rehearsal's except rules files; seven of the nine commits fine. Left: code of ef0f03ddcb, 60f8e3b452, f7bc2a53ee, a4270c7638; reason for the deleted `UnwrittenPlanContentGuardTests`; answer their two questions (guard 191b #4663; local mark of the app-only writers); then AGREE for exactly this head or points. No push before my AGREE. After it: IP DEF-40 PR (column security); no SpaarkeMaster release in between.
-3. IP #4661 (local mark in `RecordUpdateService`): is commit f7bc2a53ee of that merge.
+2. **IP's merge of master: AGREE 3be5bbe089** (local_81160a7a pushes to its branch and sends the landed SHA). Then, before the IP branch goes to master: IP DEF-40 PR (column security; no SpaarkeMaster release in between), #4663 guard, local mark of the app-only writers (diff to me).
+3. IP #4661: done with that merge (f7bc2a53ee).
 4. IP Part 1 + E (hand close of a renewal period): head after S4 (pass 1), then S1-S8 (pass 2).
 5. Rules: one changed design for 405d slices 3-9 + 405ah (draft 3, after the owner's answers; key list of a recreated period row); 405ag build (shape agreed, one pass). Slice 3 and the daily check list open held items at or below the limit.
 6. Messaging: #4655 MERGED dd914fa083. After the next dev build that contains #4646 (8d62006b57): one marked test Message to Test User 1; I check owner and shares read-only.
