@@ -8,9 +8,9 @@
 | Field | Value |
 |---|---|
 | **Worktree / branch** | `C:\code_files\spaarke-wt-field-mapping-server-write-path-r1`, `work/field-mapping-server-write-path-r1` (docs branch; reaches master with the next project-branch merge) |
-| **Status** | Every task done (090 closed 2026-12-08). Owner 2026-12-23: "continue with next work items" (the project's open issues). No open PR, no temporary worktree. |
+| **Status** | Every task done (090 closed 2026-12-08). Owner 2026-12-23: "continue with next work items" (the project's open issues). In progress: #4671 (DI-072), owner "Yes, start it" 2026-12-25; worktree `C:\wt\fm-di072`, branch `work/fm-preview-matches-push` from master 54e9bd477f, no PR yet. |
 | **Last finished** | #4657 (PR #4674, d7d73a5300) and #4672 (PR #4684, a28b41fc4c), both merged 2026-12-25; the Release coordinator has both for the next BFF build. |
-| **Next action** | Next open issue: #4671 (preview and push can differ; uac-r2 reviews), then #4673, #4682. IP reviews below as they arrive. |
+| **Next action** | #4671: server change written, uncommitted in `C:\wt\fm-di072` (`FieldMappingEndpoints.cs`, `FieldMappingPushFamily.cs`): one entry per target column in preview and push; fixed text in the preview when the last rule reads a field the person may not see. Then: tests in `FieldMappingPushFamilyContractTests*.cs`, framework doc (preview lines), affected tests, publish delta, one independent review, PR. uac-r2 was asked to check the design (three points); its AGREE must stand on the PR head before merge. Tell the IP session the merge commit (it changes the same two methods). Then #4673, #4682. |
 
 ## Unread marks on dev: checked
 
