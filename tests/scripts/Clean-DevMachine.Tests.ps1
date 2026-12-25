@@ -4,7 +4,7 @@
 # worktrees and publish-size scratch folders removed by hand).
 #
 # Technique: a real temp git repo with a bare origin and one worktree per rule, plus a fake "C:\tmp" and a fake "C:\".
-# EVERY call passes -RepoRoot, -ScratchRoot, -DriveRoot and -SessionRoot into the fixture: the defaults are the real machine.
+# EVERY call passes -RepoRoot, -ScratchRoot, -DriveRoot, -SessionRoot and -TranscriptRoot into the fixture: the defaults are the real machine.
 # `gh` is a stand-in gh.ps1 first on PATH. Pester 5 (5.7.1 in CI).
 # Run: Invoke-Pester tests/scripts/Clean-DevMachine.Tests.ps1
 # ---------------------------------------------------------------------------
@@ -51,6 +51,25 @@ BeforeAll {
         Add-File "$($f.Sessions)\account\org\local_$Name.json" ($Record | ConvertTo-Json)
     }
 
+    function Publish-File { param($f, [string]$Relative, [string[]]$Value)
+        # commits a file to master and pushes it, so origin/master has it
+        Add-File (Join-Path $f.Main $Relative) ($Value -join "`n")
+        Invoke-Git $f.Main @('add', '-A') | Out-Null
+        Invoke-Git $f.Main @('commit', '-q', '-m', "publish $Relative") | Out-Null
+        Invoke-Git $f.Main @('push', '-q', 'origin', 'master') | Out-Null
+    }
+
+    function New-Project { param($f, [string]$Name, [string]$Folder = "spaarke-wt-$Name", [string]$Branch = "work/$Name")
+        $p = Join-Path $f.Wts $Folder
+        Invoke-Git $f.Main @('worktree', 'add', '-q', '-b', $Branch, $p) | Out-Null
+        return $p
+    }
+
+    function Get-Marker { param([string]$Path, [string]$Branch, [string]$Status = 'Completed',
+            [string]$Remark = '(PRESERVED - not removed by this skill; clean up separately if desired)')
+        @('Archived: 2020-01-01', "Final status: $Status", "Worktree: $($Path -replace '\\', '/') $Remark".TrimEnd(), "Remote branch: $Branch (still on origin)")
+    }
+
     function New-Fixture {
         $temp = $env:RUNNER_TEMP ? $env:RUNNER_TEMP : [IO.Path]::GetTempPath()
         $root = Join-Path $temp ('cdm-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -62,6 +81,8 @@ BeforeAll {
         Invoke-Git $f.Main @('init', '-q', '-b', 'master') | Out-Null
         Set-Content -LiteralPath "$($f.Main)\.gitignore" -Value @(
             'node_modules/', 'bin/', 'dist/', 'deploy/', '*.log', '.env', '.vscode/', 'shots/', '.claude/settings.local.json')
+        Add-File "$($f.Main)\projects\INDEX.md" "| Project | Branch | Worktree Path |`n|---|---|---|`n| ``open-r1`` | ``work/open-r1`` | ``C:/none/spaarke-wt-open-r1`` |"
+        New-Item -ItemType Directory -Path "$root\transcripts" | Out-Null
         Invoke-Git $f.Main @('add', '-A') | Out-Null
         Invoke-Git $f.Main @('commit', '-q', '-m', 'init') | Out-Null
         Invoke-Git $f.Root @('init', '-q', '--bare', "$root\origin.git") | Out-Null
@@ -83,6 +104,7 @@ exit 1
                '-DriveRoot', $f.Drive, '-MinIdleDays', "$MinIdleDays", '-ScratchMinIdleDays', "$ScratchMinIdleDays")
         if ('-ProjectMinIdleDays' -notin $More) { $a += '-ProjectMinIdleDays', "$MinIdleDays" }
         if ('-SessionRoot' -notin $More) { $a += '-SessionRoot', $f.Sessions }
+        if ('-TranscriptRoot' -notin $More) { $a += '-TranscriptRoot', "$($f.Root)\transcripts" }
         $a += $More
         if ($WhatIf) { $a += '-WhatIf' }
         $path = $env:PATH
@@ -286,19 +308,19 @@ Describe 'Clean-DevMachine.ps1 recent activity on an old commit' {
         foreach ($p in $ast.ParamBlock.Parameters) { $default[$p.Name.VariablePath.UserPath] = "$($p.DefaultValue)" }
         $default.MinIdleDays | Should -Be '3'
         $default.ProjectMinIdleDays | Should -Be '14'
-        $project = New-Worktree $script:F 'spaarke-wt-x'
+        $project = New-Project $script:F 'x'
+        Publish-File $script:F 'projects/x/.archived' (Get-Marker $project 'work/x')
         Test-Reported (Invoke-Clean $script:F -MinIdleDays 60 -More '-ProjectMinIdleDays', '0') $project 'active 0 day\(s\) ago \(< 60\)'
     }
 }
 
-Describe 'Clean-DevMachine.ps1 project worktrees wait longer' {
+Describe 'Clean-DevMachine.ps1 finished project worktrees wait longer' {
     BeforeAll {
         $script:F = New-Fixture
-        # created today: temporary worktrees wait 0 days here, project worktrees 14
+        # created today: temporary worktrees wait 0 days here, a finished project's 14
         $script:Temporary = New-Worktree $script:F 'temporary'
-        $script:Folder = New-Worktree $script:F 'spaarke-wt-paused'
-        $script:Branch = New-Worktree $script:F 'other'
-        Invoke-Git $script:Branch @('checkout', '-q', '-b', 'work/paused') | Out-Null
+        $script:Finished = New-Project $script:F 'finished-r1'
+        Publish-File $script:F 'projects/finished-r1/.archived' (Get-Marker $script:Finished 'work/finished-r1')
         $script:R = Invoke-Clean $script:F -More '-ProjectMinIdleDays', '14'
     }
     AfterAll { Remove-Fixture $script:F }
@@ -309,9 +331,187 @@ Describe 'Clean-DevMachine.ps1 project worktrees wait longer' {
         $script:R.Out | Should -Match ('removed worktree: ' + [regex]::Escape($script:Temporary) + ' \(\d')
     }
 
-    It 'keeps a project worktree, known by its folder or its branch' {
-        Test-Reported $script:R $script:Folder 'active 0 day\(s\) ago \(< 14\)'
-        Test-Reported $script:R $script:Branch 'active 0 day\(s\) ago \(< 14\)'
+    It 'keeps the worktree of a finished project that was used today' {
+        Test-Reported $script:R $script:Finished 'active 0 day\(s\) ago \(< 14\)'
+    }
+}
+
+Describe 'Clean-DevMachine.ps1 open and finished projects' {
+    BeforeAll {
+        $f = $script:F = New-Fixture
+        # every commit and reflog entry here is 60 days old: only the project rules can keep these worktrees
+        $env:GIT_COMMITTER_DATE = $env:GIT_AUTHOR_DATE = [DateTime]::UtcNow.AddDays(-60).ToString('yyyy-MM-ddTHH:mm:ssZ')
+        try {
+            Invoke-Git $f.Main @('commit', '--amend', '-q', '-m', 'old init') | Out-Null
+            Invoke-Git $f.Main @('push', '-q', '--force', 'origin', 'master') | Out-Null
+            $script:P = @{}
+            function Add-Archived([string]$Name, [hashtable]$Change = @{}) {
+                $script:P[$Name] = New-Project $f $Name
+                $marker = @{ Path = $script:P[$Name]; Branch = "work/$Name" }
+                foreach ($k in $Change.Keys) { $marker[$k] = $Change[$k] }
+                Publish-File $f "projects/$Name/.archived" (Get-Marker @marker)
+            }
+            # must remove
+            Add-Archived 'done-r1'
+            Add-Archived 'cancelled-r1' @{ Status = 'Cancelled'; Remark = "(PRESERVED $([char]0x2014) not removed by this skill; clean up separately if desired)" }
+            $script:P['finished-oddfolder'] = New-Project $f 'odd-r1' -Folder 'odd-folder'
+            Publish-File $f 'projects/odd-r1/.archived' (Get-Marker $script:P['finished-oddfolder'] 'work/odd-r1')
+            # must keep
+            $script:P['quiet-r1'] = New-Project $f 'quiet-r1'
+            $script:P['branch-only'] = New-Project $f 'sidework' -Folder 'side'
+            Add-Archived 'other-r1' @{ Path = 'C:\none\spaarke-wt-other-r1' }
+            Add-Archived 'unrecorded-r1' @{ Status = 'not recorded' }
+            Add-Archived 'halfway-r1' @{ Status = 'Completed except task 9' }
+            Add-Archived 'wanted-r1' @{ Remark = '(PRESERVED - intentionally kept open per owner instruction; clean up separately if desired)' }
+            Add-Archived 'asked-r1' @{ Remark = "(PRESERVED $([char]0x2014) kept open per operator request; not removed by this skill; clean up separately if desired)" }
+            Add-Archived 'bare-r1' @{ Remark = '' }
+            Add-Archived 'reused-r1'
+            Invoke-Git $script:P['reused-r1'] @('checkout', '-q', '-b', 'work/reused-r2') | Out-Null
+            Add-Archived 'detached-r1'
+            Invoke-Git $script:P['detached-r1'] @('checkout', '-q', '--detach') | Out-Null
+            $script:P['garbage-r1'] = New-Project $f 'garbage-r1'
+            Publish-File $f 'projects/garbage-r1/.archived' 'done, I think'
+            Add-Archived 'twice-r1'
+            Publish-File $f 'projects/twice-copy/.archived' (Get-Marker $script:P['twice-r1'] 'work/twice-r1')
+            Add-Archived 'contradicts-r1'
+            Publish-File $f 'projects/contradicts-r1/.archived' (@(Get-Marker $script:P['contradicts-r1'] 'work/contradicts-r1') + 'Final status: Cancelled')
+            Add-Archived 'listed-r1'
+            # an INDEX-listed folder and branch that look like nobody's project, and an archived project still listed
+            $script:P['friendly-nash'] = New-Project $f 'x' -Folder 'friendly-nash' -Branch 'claude/hosting'
+            $script:P['plain'] = New-Project $f 'y' -Folder 'plain' -Branch 'claude/by-branch'
+            $script:P['unlisted'] = New-Project $f 'z' -Folder 'unlisted' -Branch 'claude/unlisted'
+            Publish-File $f 'projects/INDEX.md' @('| Project | Branch | Worktree Path |', '|---|---|---|',
+                "| ``hosting-r1`` | ``claude/renamed`` | ``$($script:P['friendly-nash'] -replace '\\', '/')`` |",
+                '| `by-branch-r1` | `claude/by-branch` | `C:/elsewhere/by-branch` |', '| `listed-r1` | `work/old` | `C:/elsewhere/listed` |')
+            # an open project whose own branch says it is finished: only origin/master counts
+            Add-File "$($script:P['quiet-r1'])\projects\quiet-r1\.archived" ((Get-Marker $script:P['quiet-r1'] 'work/quiet-r1') -join "`n")
+        }
+        finally { Remove-Item Env:GIT_COMMITTER_DATE, Env:GIT_AUTHOR_DATE -ErrorAction SilentlyContinue }
+        $script:R = Invoke-Clean $f -MinIdleDays 3 -More '-ProjectMinIdleDays', '14'
+    }
+    AfterAll { Remove-Fixture $script:F }
+
+    It 'removes it: <name>' -ForEach @(@{ name = 'done-r1' }, @{ name = 'cancelled-r1' }, @{ name = 'finished-oddfolder' }, @{ name = 'unlisted' }) {
+        $script:R.Code | Should -Be 0 -Because $script:R.Out
+        Test-Path -LiteralPath $script:P[$name] | Should -BeFalse -Because $script:R.Out
+    }
+
+    It 'keeps it after 60 quiet days: <name>' -ForEach @(
+        @{ name = 'quiet-r1'; why = 'no archived project names this folder' }
+        @{ name = 'branch-only'; why = 'no archived project names this folder' }
+        @{ name = 'other-r1'; why = 'no archived project names this folder' }
+        @{ name = 'garbage-r1'; why = 'no archived project names this folder' }
+        @{ name = 'unrecorded-r1'; why = 'unrecorded-r1/.archived does not say Completed or Cancelled' }
+        @{ name = 'halfway-r1'; why = 'halfway-r1/.archived does not say Completed or Cancelled' }
+        @{ name = 'contradicts-r1'; why = 'contradicts-r1/.archived does not say Completed or Cancelled' }
+        @{ name = 'wanted-r1'; why = 'wanted-r1/.archived has its own instruction for the worktree' }
+        @{ name = 'asked-r1'; why = 'asked-r1/.archived has its own instruction for the worktree' }
+        @{ name = 'bare-r1'; why = 'bare-r1/.archived has its own instruction for the worktree' }
+        @{ name = 'reused-r1'; why = 'reused-r1 is archived, but this folder is on another branch' }
+        @{ name = 'detached-r1'; why = 'detached-r1 is archived, but this folder is on another branch' }
+        @{ name = 'twice-r1'; why = 'more than one archived project names this folder \(twice-copy, twice-r1\)' }
+        @{ name = 'listed-r1'; why = 'listed-r1 is archived but projects/INDEX.md still lists it' }
+        @{ name = 'friendly-nash'; why = 'projects/INDEX.md lists this folder' }
+        @{ name = 'plain'; why = 'projects/INDEX.md lists its branch claude/by-branch' }) {
+        Test-Reported $script:R $script:P[$name] "project worktree, not marked finished: $why"
+    }
+}
+
+Describe 'Clean-DevMachine.ps1 unreadable project register' {
+    BeforeAll {
+        $script:F = New-Fixture
+        $script:Temporary = New-Worktree $script:F 'temporary'
+    }
+    AfterAll { Remove-Fixture $script:F }
+
+    It 'keeps every worktree and exits 1 when INDEX.md lists no project' {
+        Publish-File $script:F 'projects/INDEX.md' '# moved elsewhere'
+        $r = Invoke-Clean $script:F
+        $r.Code | Should -Be 1 -Because $r.Out
+        Test-Reported $r $script:Temporary 'cannot tell which projects are open: projects/INDEX.md lists no project'
+    }
+
+    It 'keeps every worktree and exits 1 when INDEX.md is gone' {
+        Invoke-Git $script:F.Main @('rm', '-q', 'projects/INDEX.md') | Out-Null
+        Publish-File $script:F 'note.txt' 'x'
+        $r = Invoke-Clean $script:F
+        $r.Code | Should -Be 1 -Because $r.Out
+        Test-Reported $r $script:Temporary 'cannot tell which projects are open: cannot read projects/INDEX.md'
+    }
+
+    It 'keeps every worktree and exits 1 when origin cannot be fetched' {
+        Invoke-Git $script:F.Main @('remote', 'set-url', 'origin', "$($script:F.Root)\nowhere.git") | Out-Null
+        $r = Invoke-Clean $script:F
+        $r.Code | Should -Be 1 -Because $r.Out
+        Test-Reported $r $script:Temporary 'cannot tell which projects are open: cannot fetch origin/master'
+    }
+}
+
+Describe 'Clean-DevMachine.ps1 folders a session used' {
+    BeforeAll {
+        $f = $script:F = New-Fixture
+        $script:Used = @{}
+        foreach ($n in 'shell', 'moved', 'anchor', 'wrote', 'archived') { $script:Used[$n] = New-Worktree $f "used-$n" }
+        Add-Session $f 'u' @{ cwd = $f.Main; isArchived = $false; shellFolders = @("$($script:Used.shell)\src")
+            cwdMoves = @(@{ at = 1; directory = $script:Used.moved }); gitAnchors = @(@{ gitRoot = $script:Used.anchor })
+            writtenBranches = @("$($script:Used.wrote)$([char]0)task/used-wrote") }
+        Add-Session $f 'v' @{ cwd = $f.Main; isArchived = $true; shellFolders = @($script:Used.archived) }
+
+        # a terminal session leaves only a transcript folder, named after the folder it was started in
+        function Add-Transcript([string]$Folder, [int]$DaysAgo) {
+            $file = "$($f.Root)\transcripts\$($Folder -replace '[^A-Za-z0-9]', '-')\s.jsonl"
+            Add-File $file '{}'
+            (Get-Item -LiteralPath $file).LastWriteTimeUtc = [DateTime]::UtcNow.AddDays(-$DaysAgo)
+        }
+        $script:Terminal = New-Worktree $f 'terminal.one'
+        Add-Transcript $script:Terminal 10
+        $script:TerminalSub = New-Worktree $f 'terminal-sub'
+        Add-Transcript "$($script:TerminalSub)\src" 10
+        $script:TerminalOld = New-Worktree $f 'past'
+        Add-Transcript $script:TerminalOld 20
+        $script:R = Invoke-Clean $f -More '-ProjectMinIdleDays', '14'
+    }
+    AfterAll { Remove-Fixture $script:F }
+
+    It 'keeps a worktree a session that is not archived has worked in: <name>' -ForEach @(
+        @{ name = 'shell' }, @{ name = 'moved' }, @{ name = 'anchor' }, @{ name = 'wrote' }) {
+        Test-Reported $script:R $script:Used[$name] 'a Claude session that is not archived has worked in it'
+    }
+
+    It 'keeps a worktree a terminal session was started in 10 days ago' {
+        Test-Reported $script:R $script:Terminal 'a Claude session ran in it 10 day\(s\) ago \(< 14\)'
+        Test-Reported $script:R $script:TerminalSub 'a Claude session ran in it 10 day\(s\) ago \(< 14\)'
+    }
+
+    It 'removes one only an archived session used, and one whose last transcript is 20 days old' {
+        $script:R.Code | Should -Be 0 -Because $script:R.Out
+        Test-Path -LiteralPath $script:Used.archived | Should -BeFalse -Because $script:R.Out
+        Test-Path -LiteralPath $script:TerminalOld | Should -BeFalse -Because $script:R.Out
+    }
+}
+
+Describe 'Clean-DevMachine.ps1 scratch folder that denies access' {
+    BeforeAll {
+        $script:F = New-Fixture
+        $script:Denied = "$($script:F.Tmp)\denied"
+        Add-File "$($script:Denied)\a.txt"
+        $script:Me = [Security.Principal.WindowsIdentity]::GetCurrent().User
+        $script:Rule = [Security.AccessControl.FileSystemAccessRule]::new($script:Me, 'ListDirectory', 'Deny')
+        $acl = Get-Acl -LiteralPath $script:Denied
+        $acl.AddAccessRule($script:Rule)
+        Set-Acl -LiteralPath $script:Denied -AclObject $acl
+        $script:R = Invoke-Clean $script:F
+    }
+    AfterAll {
+        $acl = Get-Acl -LiteralPath $script:Denied
+        $acl.RemoveAccessRuleSpecific($script:Rule)
+        Set-Acl -LiteralPath $script:Denied -AclObject $acl
+        Remove-Fixture $script:F
+    }
+
+    It 'is kept with the reason, and is not a failure' {
+        $script:R.Code | Should -Be 0 -Because $script:R.Out
+        Test-Reported $script:R $script:Denied 'cannot read it \(access denied\)'
     }
 }
 
@@ -405,15 +605,15 @@ Describe 'Clean-DevMachine.ps1 unreadable session records' {
         Set-Content -LiteralPath $script:Record -Value $text
         $r = Invoke-Clean $script:F
         $r.Code | Should -Be 1 -Because $r.Out
-        $r.Out | Should -Match "WORKTREES SKIPPED: cannot tell which folders are home to a Claude session: $why"
-        Test-Reported $r $script:Done 'cannot tell which folders are home'
+        $r.Out | Should -Match "WORKTREES SKIPPED: cannot tell which folders a Claude session uses: $why"
+        Test-Reported $r $script:Done 'cannot tell which folders a Claude session uses'
     }
 
     It 'keeps every worktree and exits 1 when there are no records at all' {
         New-Item -ItemType Directory -Path "$($script:F.Root)\empty" | Out-Null
         $r = Invoke-Clean $script:F -More '-SessionRoot', "$($script:F.Root)\empty"
         $r.Code | Should -Be 1 -Because $r.Out
-        Test-Reported $r $script:Done 'cannot tell which folders are home to a Claude session: no session records found'
+        Test-Reported $r $script:Done 'cannot tell which folders a Claude session uses: no session records found'
     }
 
     It 'removes it once the records are readable again' {
