@@ -1,17 +1,17 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-25 ~13:50Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-25 ~16:35Z. State, not history: rewrite at every checkpoint.
 > Deployed work: `notes/deploy-log.md`. How-to, and uac-r2's handover: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |---|---|
-| **Active** | No deploy running. Panel PCF 1.18.20 live 22:31Z from `3a9fd07b69` (deploy log). Next: the BFF build and the Console, both after the owner's NDA test. Console and conversation page live from `2e832e1017` (deploy log). Both pages and the message timeline checked inside the app ~19:05Z: PASS. The owner's incognito check inside the app: PASS (code-reuse). Open: field-mapping's result. Optional, not asked for now: the two redirect URIs on the BFF's app registration (direct-URL sign-in only; owner's decision). Tell code-reuse before any later publish that changes `@spaarke/auth` or a page's MSAL version. Dev now: BFF build 100 `437893234b`, Console and conversation page `2e832e1017`, `sprk_procedurespage` `6b3637be4d`, add-ins `95ed14b0dc`, timeline PCFs 1.0.14/1.0.12, panel 1.18.20; engine image `81b77e8e`; owner's NDA test not started at 18:02Z |
-| **Next action** | (1) Keep project sessions moving: approved by the owner in this session, 2026-12-24 ~14:39Z (rule: `docs/procedures/release-coordination.md`). The check runs every two hours at :17 plus an offset, from a schedule that lives only in this session (CronList; ends after 30 days; set it again after a restart). (2) Wait for the owner's look at the add-ins' Email tab, mcp-r3's live checks, and the owner's NDA test. **No dev BFF restart before intake reports that test, except a rollback.** When it passes: the engine image swap (approved, steps below), then the next BFF build |
+| **Active** | No deploy or watch running. 2026-12-25: BFF build 101 `421a7378f5` (watch passed 15:46:57Z), control plane `8e32dd6d35`, `sprk_procedurespage` and `sprk_invoicereviewpage` `421a7378f5`, Console `6c616a3f30`: all live and logged. Not yet proven in use: peers' checks below |
+| **Next action** | (1) Take in the peers' results: messaging's unfiled-Message test (#4646; a 503 or a wrong owner = rollback decision here), uac-r2's owner and share check, ebilling's two pages, mcp-r3's retest (#4632), provisioning's after-checks. Log each in `notes/deploy-log.md`. (2) When intake reports that the owner's NDA test passed: the engine image swap (approved, steps below). **No planned BFF restart before that test, except a rollback.** (3) Two-hourly session check (:17 plus an offset; schedule lives in this session only, see CronList) |
 | **Console** | Only the coordinator publishes it, once the server it needs is live: `gh workflow run deploy-spaarke-ai.yml -f environment=dev`. A merge only builds (checked on #4581's merge run 51592604394: both deploy jobs skipped, live Console unchanged) |
 | **Ribbons (#4570)** | NOT live in the app (feed still old at 13:08Z). The owner answered "later" (2026-12-24) on Regenerate ribbon metadata: do not ask again unprompted. When they say it is done: `scripts/Test-RibbonAppFeed.ps1 -Entity sprk_procedureversion -Rules @{ 'sprk.sprk_procedureversion.FormExisting.DisplayRule'=$true; 'sprk.sprk_procedure.FormExisting.DisplayRule'=$true }`, then ebilling checks in a browser without saved data |
-| **Cleanup** | None. Only build 99's rollback copy is left in `deploy/rollback` |
+| **Cleanup** | `C:\wtbffe-421a7378f5` and `C:\wtcp-8e32dd6d35`: remove with `Remove-WorktreeSafe.ps1` (check `git worktree list`). Rollback copies in `deploy/rollback`: builds 99 and 100 |
 | **Background jobs** | The two-hourly session check (this session's schedule) |
 | **Uncommitted** | None |
 
@@ -32,19 +32,21 @@ Panel rollback: see the deploy log.
 
 | Surface | Commit / version | Rollback |
 |---|---|---|
-| BFF | Build 100 `437893234b` (master), since 2026-12-24 05:28:30Z, 245 settings | Build 99 `d5723217e0`: snapshot `deploy/rollback/wwwroot-20261224T043812Z`. OpenAI key rotated 2026-12-23 22:05Z: never restore those two settings from an older settings snapshot |
-| Console `sprk_spaarkeai` | `3442e94243` (same inputs as `437893234b`), 2026-12-24 06:05:12Z, sha `c482fef0…` | `sprk_spaarkeai-20261224T041845Z.html` |
-| `sprk_procedurespage` | `6b3637be4d`, 2026-12-24 14:14:33Z, sha `e7245548…` | `sprk_procedurespage-20261224T060534Z.html` |
-| `sprk_communicationconversationpage.html` | `668569bc6b` (2026-12-24 00:17Z) | Restore points |
+| BFF | Build 101 `421a7378f5` (master), since 2026-12-25 15:16:57Z, 245 settings | Build 100 `437893234b`: snapshot `deploy/rollback/wwwroot-20261225T144827Z`. Let the `CommunicationPostSend` queue run empty first; note the time for messaging; no data step; keep both DirectMessage settings. Never restore the two OpenAI key settings from a settings snapshot older than 2026-12-23 22:05Z |
+| Console `sprk_spaarkeai` | `6c616a3f30`, 2026-12-25 16:16:29Z, sha `9d72446a…` | `sprk_spaarkeai-20261224T182345Z.html` |
+| `sprk_procedurespage` | `421a7378f5`, 2026-12-25 16:12:22Z, sha `1a5f8b62…` | `sprk_procedurespage-20261224T141433Z.html` |
+| `sprk_invoicereviewpage` | `421a7378f5`, 2026-12-25 16:12:34Z, sha `5df855e5…` | `sprk_invoicereviewpage-20261211T055711Z.html` |
+| Control plane (API and Worker) | `8e32dd6d35`, 2026-12-25 15:55Z | Only while no new run has started: swap the API slots back (`fd94b72588`), redeploy the Worker at `b531468657`. After a run, fix forward |
+| `sprk_communicationconversationpage.html` | `2e832e1017` (2026-12-24, see the deploy log) | Restore points |
 | `sprk_recorddecisions` | `28fa3ef6a6` (19:45Z) | Restore points |
 | Other web resources | No single commit; full read-back of 301 on 2026-12-23 ~19:00Z | Restore points, `drift-20261223T1900Z` |
 | PCF | 24 controls, own versions; newest CommunicationTimeline 1.0.14 and CommunicationTimelineRegarding 1.0.12 (`45996df8f8`, 15:49Z; browser check passed), CommunicationConversationPanel 1.18.20 (`3a9fd07b69`) and CommunicationMessageActions 1.0.14 (`b6e96807ac`) | Previous solution version |
 
-## Build 100: conditions still running
+## Build 101: conditions still running
 
-- After 100: no dev restart until intake reports the NDA test, or ask intake first.
-- **Rolling back 100 to 99: restore the Console too** (`sprk_spaarkeai-20261224T041845Z.html`).
-- Record create and update: PASS in the Console and Cowork, FAIL in Copilot Chat (#4621), no rollback asked (mcp-r3). Still unproven on 100: large files (mcp-r3 tells me first), finance writes, shares, the intake engine. Tell uac-r2 if `NoAccessShareReconciliationJob` times out two runs in a row or clearly more often.
+- No planned dev restart until intake reports the NDA test.
+- Still unproven: Messages, large files (mcp-r3 tells me first), finance writes, shares, the intake engine on 101. Tell uac-r2 if `NoAccessShareReconciliationJob` times out two runs in a row or clearly more often.
+- rules-engine's condition for an IP build on dev is met by 101 (it holds all three reader commits). Once an IP build has run on dev, 101 is the oldest rollback target.
 
 ## Merges and the next build
 
@@ -64,23 +66,16 @@ Keep one row per surface; add the order it needs (usually BFF first; when a serv
 
 | Surface | On dev | Waiting on master |
 |---|---|---|
-| Console | `2e832e1017` | #4632 (row below), after the BFF. It touches shared client code: check which other pages bundle it |
-| Office add-ins | `95ed14b0dc` (2026-12-24 13:45Z) | Nothing |
-| BFF, then Console | `437893234b` | #4632 `26d98fd6f8` (mcp-r3: Copilot create/update loop #4621, new-record lookup #4622, same-named files #4623): uac-r2 and mcp-r2 agree at `e8d233f26f`; +0.003 MB (44.122); no setting or schema. BFF first, then the Console; tell mcp-r3 when each is live, it retests |
-| BFF, then `sprk_invoicereview` and `sprk_procedurespage` | `437893234b`; pages before it | #4642 `0a1a13b4f7` (ebilling: an unanswered permission check says so; still refused): uac-r2 and ontology agree; no schema, role or setting; pages also work with the older BFF. Tell ebilling the build; it checks both pages |
-| BFF | `437893234b` | #4646 `8d62006b57` (uac-r2: one owner rule for unfiled Messages). **Only where the Direct message setup is complete** (business unit, owner team, role, settings `DirectMessage__BusinessUnitName` and `DirectMessage__OwnerTeamName`): dev has both settings (read 2026-12-25 ~00:10Z; dev has no staging slot). **Never to ACME until it has the setup.** Send uac-r2 the SHA before deploying. uac-r2 confirmed the unit, team and role on dev. After: send uac-r2 the start time; rollback to `437893234b` is safe, no data step (missing shares aren't repaired until the new build is back; note the time for messaging); keep both settings; it runs the test Message with messaging's marked test users (no session sends as the owner) and reports; a 503 or a wrong owner means a rollback decision here |
-| BFF | `437893234b` | messaging: #4640 `dd5559c5e9`, #4649 `12eaf4b32a`, #4653 `f7beae0f68` (a Message is answered before its follow-up work; no new queue, setting or right), #4655 `dd914fa083`. **Rollback: let the job queue drain first;** the old build finishes queued Message jobs under its email rules (nothing lost; a deleted message could still be announced, a Direct message's readers may miss its review log). #4656 `104fee2e03`. The request is complete. **Build from master at or after `2700b36dac`** (rules-engine #4660, readers only: 45 passed, 9 skipped, 0 failed). Send messaging the SHA; uac-r2 does a live check. #4643 (Console, conversation page, five PCFs) is a separate request, on hold for the owner |
-| BFF | `437893234b` | #4619 `be28ba564b` (filing parents in create and Repair; uac-r2 agreed; +430 bytes; nothing to run after) |
-| BFF | `437893234b` | #4608 `5663dfd408` (no file names in Office save logs); word-add-in agrees |
-| BFF | `437893234b` | #4607 `1a08045aec` (two access columns never copied between records); uac-r2 and field-mapping agreed to it, notices for the build still to be asked |
-| BFF | `437893234b` | #4592 `1e5e79a593` (rules-engine): order does not matter; the field lock is live on dev (read 13:20Z), run by uac-r2 on the owner's go. rules-engine OK, no rules switch changes. No BFF restart before the owner's NDA test |
+| BFF | `421a7378f5` | field-mapping #4674 (a rule-order fix; green at ~16:28Z, its session merges it). Its OKs and conditions still to be asked |
+| Console, conversation page, five PCFs | See above | messaging #4643 (on hold) and its new reply-notification PR: wait for its request |
+| Other pages that bundle `EntityCreationService` or the email composer (the create wizards, for one) | Before #4632 | #4632 changed both files; mcp-r3 asked only for the Console. Goes out with their next deploy |
 | `sprk_agentprofile`, `sprk_rulereviewpage` | Before #4598 | #4598 `e9ee1c1f5c`: a refactor with no behaviour change. Goes out with the next deploy of either page |
 
 **First build with the IP module (not on master; merges only on the owner's go):** the column `sprk_ipright.sprk_familyvalues` must exist in the environment BEFORE the build runs there, dev included; otherwise field-mapping pushes into IP rights are refused and Repair fails. Gate: `scripts/Set-IpFieldOwnershipSchema.ps1 -Verify` passes (script on `work/spaarke-ip-module-r1`, `3ad2d8f440`). On dev the column exists since 2026-12-25 03:27Z (read by me; `-Verify` still to be run at the gate). At every gate, check whether the diff brings in `sprk_familyvalues`.
 
-**Second IP condition (rules-engine, 2026-12-25), every environment:** the IP branch stores rules plans that older builds cannot read. Before a build with the IP branch goes to an environment, a master build with `c76d5cd3de` (#4487), `4e04483487` (#4490) and `2700b36dac` (#4660) must already have been live there. After an IP build has run, roll back there only to a build that contains all three. Dev build 100 has the first two, not #4660: so the next dev build must be master at or after `2700b36dac`, without IP, and once an IP build has run on dev, build 100 is no longer a rollback target. A brand-new environment may start directly on an IP build, according to IP reading the code (reported by provisioning ~12:50Z); rules-engine has still to confirm it.
+**Second IP condition (rules-engine, 2026-12-25), every environment:** the IP branch stores rules plans that older builds cannot read. Before a build with the IP branch goes to an environment, a master build with `c76d5cd3de` (#4487), `4e04483487` (#4490) and `2700b36dac` (#4660) must already have been live there. After an IP build has run, roll back there only to a build that contains all three. On dev this is met by build 101 (2026-12-25). A brand-new environment may start directly on an IP build, according to IP reading the code (reported by provisioning ~12:50Z); rules-engine has still to confirm it.
 
-**Control plane (provisioning-r1): NEEDS THE OWNER'S GO HERE (asked 2026-12-25 ~04:00Z), because it also reaches ACME.** Also first: the owner gives the Worker's identity the Graph permission `CrossTenantInformation.ReadBasic.All` (not there yet; read it back; ids are in provisioning-r1's message of ~04:00Z). I run it: `scripts/provisioning/Deploy-ControlPlane.ps1 -Environment dev -Target Both -Swap` from a clean checkout of `8e32dd6d35` (without #4559). Right before: `sprk_currentrunid` empty on every environment row, queue `sprk-provisioning-jobs` 0 active and 0 scheduled (leave its 10 dead letters), no BFF deploy or watch running. Way back: API swaps back; Worker redeploys `b531468657`, safe ONLY while the new version has started no run; after a run, fix forward. provisioning-r1 starts no run until I call it good, and checks afterwards.
+**Control plane:** live, see the table. provisioning-r1 tells me before its first run and sends its after-checks. #4559 is no longer held by me.
 
 ## Steps for each BFF build
 
@@ -103,33 +98,25 @@ Procedure: `docs/procedures/dev-bff-deploy-coordination.md`. Plus: read "Failed:
 - **Rules job (#4555, rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`):** stays undeployed (`deployRulesJob = false`); the first deployment needs the owner's go.
 - **mcp-r3** (`local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`): tell it when the build with #4566 is live. Dev Redis (`spaarke-bff-redis-dev`, Balanced_B0, AllKeysLRU, about 1% used) is small for its 42 MB, 4-hour drafts: small files first. Its MCP route now takes 48 MiB requests (owner decision 2026-12-12; sign-in and rate limit run before the body is read); one such call can use about 250 to 420 MiB of BFF memory (#4242), so it tells me before a large test and I watch memory.
 
-## Open for the owner (survey of the sessions, 2026-12-25 ~13:47Z)
+## Open for the owner (survey of the sessions, 2026-12-25 ~16:15Z)
 
-The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6 (#4610, on master `3ee8f7f82a`); intake, ebilling and mcp-r3 were pointed to it ~16:05Z.
+The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6.
 
-1. intake: (a) the test NDA as Tony Howe (RQST-0025 to look at first), not started; holds up the engine image and the next BFF build. (b) The state rule: use another state only when it is a party's home state and the standard calls for it (intake's recommendation), or keep today's rule; one answer covers ai-consolidation too.
-2. word-add-in: add all three safeguards to its email text fix (Quick Save only on a sure match; tasks found in sent emails wait for approval; the demo welcome email stored without its password)? Recommend yes to all. Its fix is on hold until then.
-3. ci-self-hosting: benchmark finished, VM shut down. (a) Work out design and cost for one reserved VM plus extras on demand, (b) the production deploy gate (five GitHub environment settings), (c) a PR for the firewall fix, (d) keep the switched-off VM (about $25-40 a month). Recommend yes to all; (a) is a study, no purchase. Flaky timing tests: #4647.
-4. field-mapping: sign in to dev in its browser pane (its thread list check). Panel PCF 1.18.20 is live. #4619 waits for the next BFF build.
-5. code-reuse: (a) Console sign-in after a slow silent sign-in needs one click instead of a window opening by itself (recommends yes), (b) the new INV-2 and INV-10 wording, (c) the cookie check. The MSAL 5 library is not pushed yet.
-6. messaging: #4643 on hold: who is notified of a reply, everyone in the conversation (its recommendation) or only the people the sender picks. Archiving waits for #4643.
-7. mcp-r2: go for its browser checks (019, 029, 039) and wrap-up 090.
-8. accelerator-claude-r2: run L1 in Claude (since 2026-12-22).
-9. ai-consolidation: when a clause already meets the NDA standard's fallback position, should the server accept it (recommends yes) or keep editing?
-10. system-monitor: update `C:\code_files\spaarke` to master before Sunday 06:00, so the weekly cleanup uses the new rules. New: may it ask the session that made 86 old code review copies in Temp (about 92 GB) whether they can go? Recommend yes; nothing is deleted by asking.
-11. Here: **go for the control plane deploy (row in "Steps")**; the add-ins' Email tab (`.md` file; remove a file during upload); Regenerate ribbon metadata ("later"). Optional: the two redirect URIs on the BFF's app registration.
-12. rules-engine: ten questions on lapse and reinstatement (listed under "Open owner questions" in its `current-task.md`, worktree `spaarke-wt-rre-t405`). Its recommendation: "yes to all", plus the name of the person who confirms the legal rules per country (question 10). Holds up the lapse and reinstatement design, not the IP merge.
-13. provisioning: run the two Worker permission commands (part of item 11).
-14. uac-r2: may ordinary users keep deleting contacts that their whole business unit shares (imported ones included), or administrators only? It recommends keeping it. Holds up the import account's role check (data-onboarding task 021), so also the first import.
-15. Daily quality-alert triage (`local_66265b0f-2d0e-43be-8529-dc63cfd08a91`): move the daily run (about 10:09Z) until after the nightly checks and the Monday sweep (10:40Z)? Recommend yes. It also found worktree `C:\code_files\spaarke-wt-qa-4046` with one uncommitted change (`host-budget.json`) and no PR found; left alone.
-16. data-onboarding: run the task 012 script on dev, adding the import's columns, links and keys (its read-only preview: 46 additions, no conflicts, no change to anything that exists)? Recommend yes. A schema change, so the owner's go; task 030 and the building work after it wait for it.
+1. intake: as Tony Howe, look at RQST-0025, then submit the new NDA (`nda-01-bluefin-harbor-mutual3.docx`, NDA review, email updates on). Can run now on build 101. Holds up the engine image, intake's prompt update and ai-consolidation 063c.
+2. Sign-ins to dev in the session's own browser pane: messaging (unfiled-Message test), mcp-r3 (Copilot and Console retest). field-mapping asks for Chrome instead (unread marks), or "Skip the check".
+3. Daily quality-alert triage: (a) `local_57dd8900-9bf9-4033-82d6-4a3a864bb0d9`: open a PR to retire `CommunicationTimelineRegarding`, which is on no form? Recommend yes. (b) `local_66265b0f-2d0e-43be-8529-dc63cfd08a91`: move the daily run until after the nightly checks? Recommend yes. It also found worktree `C:\code_files\spaarke-wt-qa-4046` with one uncommitted change.
+4. accelerator-claude-r2: reopen the session (ai-consolidation needs its answer on the skill side of the rule list) and run L1 in Claude.
+5. code-reuse: the last baseline step (delete the `msal.cache.encryption` cookie, open the Console, send the log; which browser).
+6. mcp-r2: go for its browser checks (019, 029, 039) and wrap-up 090.
+7. Here: the add-ins' Email tab (`.md` file; remove a file during upload); Regenerate ribbon metadata ("later", do not ask). Optional: the two redirect URIs on the BFF's app registration.
 
-No nudge open: data-onboarding waits for item 16 (a full test run of its merged branch was under way), rre-414 merged #4665 and waits for IP. IP has merged master into its branch (field-mapping: no objection to the push; its agreement for master comes on the PR); IP is working. #4664 (rules-engine, script and tests only) is on master: nothing to deploy, and its live steps need the owner's go.
+Answered or working again on 2026-12-25: intake's state rule, ai-consolidation's fallback clause, ci-self-hosting (four CI cuts, firewall PR #4669), word-add-in ("Yes all three"), messaging (reply notifications), IP (protected fields may be copied), system-monitor (nightly cleanup once open projects are protected), control plane. **Not verified whether answered:** uac-r2 (who may delete shared contacts), rules-engine (ten lapse questions), data-onboarding (import columns on dev); all three sessions were working, so read their last messages at the next check.
+
+Nudged ~16:30Z: field-mapping, merge #4674 (green). If it stops again on this, it goes on this list.
+
+ci-self-hosting: cut 3 (hourly full run on master) agreed here with five conditions; it sends me each head before merging. After cut 3, gate 3 for a deploy needs a manual full run on the exact commit.
 
 When the owner approves an Acme server update: the Direct message setup must exist there first (#4646, uac-r2); the commit must contain #4462, #4488, #4515, #4569; tell word-add-in the commit and time.
-
-#4608 and #4610 are merged.
-Working or nothing to do: uac-r2, ip-module, data-onboarding, provisioning (release PR being built), rules-engine, rre-414 (waits for IP's data source and tables), ebilling, ontology, contracts-r2, ai-consolidation. rre-408b: the owner said leave it; do not raise 408b-2 again.
 
 ## Later: self-hosted CI runners
 
