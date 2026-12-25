@@ -422,7 +422,7 @@ public sealed class SecureRecordSetupProcedure
 
     /// <summary>
     /// S24: the ontology-writer field-security profile for four status columns of an IP right (spaarke-ip-module-r1 DEF-40).
-    /// Ships in SpaarkeMaster, first in the release after 1.4.0.1; its only member is the ontology writer's application user.
+    /// Ships in SpaarkeMaster, first in 1.5.0.0; its only member is the ontology writer's application user.
     /// It may ship without permission rows: S24 checks membership, never the rows.
     /// </summary>
     public const string OntologyWriterIpRightProfileName = "Spaarke Ontology Writer IP Right Writers";
@@ -822,7 +822,7 @@ public sealed class SecureRecordSetupProcedure
                 return Refuse(FailureClass.Resumable, SecureRecordSetupRejectionCodes.OntologyWriterProfileUnresolved,
                     $"Field-security profile '{profileName}': found {found.Count} (expected exactly one). All ontology-writer " +
                     $"profiles ship in SpaarkeMaster; '{OntologyWriterFirmReasonProfileName}' first in 1.3.0.0, " +
-                    $"'{OntologyWriterIpRightProfileName}' first in the release after 1.4.0.1. Upgrade SpaarkeMaster " +
+                    $"'{OntologyWriterIpRightProfileName}' first in 1.5.0.0. Upgrade SpaarkeMaster " +
                     "(H6), then resume. Nothing was written.");
             }
             var members = await dv.ListProfileUsersAsync(t, found[0], ct).ConfigureAwait(false);

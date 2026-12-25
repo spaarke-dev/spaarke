@@ -2179,7 +2179,7 @@ public sealed class SecureRecordSetupProcedureTests
 
         var refused = Refused(await RunAsync(dv), SecureRecordSetupRejectionCodes.OntologyWriterProfileUnresolved, FailureClass.Resumable);
 
-        refused.Diagnostic.Should().Contain($"'{profile}': found 0").And.Contain("1.3.0.0").And.Contain("after 1.4.0.1").And.Contain("H6");
+        refused.Diagnostic.Should().Contain($"'{profile}': found 0").And.Contain("1.3.0.0").And.Contain("1.5.0.0").And.Contain("H6");
         dv.Writes.Should().BeEmpty();
     }
 

@@ -2571,8 +2571,8 @@ no solution import can create. Since T256, **H7b creates it on every run**, afte
   `ontologyWriterBusinessUnitId`), holds exactly **that unit's** copy of `Spaarke Ontology Service` and is the ONLY member
   of `Spaarke Ontology Writer Field Writers`, `Spaarke Ontology Writer Firm Reason Writers` and (procedure version 19)
   `Spaarke Ontology Writer IP Right Writers`. All three ship in SpaarkeMaster; Firm Reason Writers first in 1.3.0.0, IP
-  Right Writers first in the release after 1.4.0.1. **Deploy a control plane with procedure version 19 only after that
-  release is published**: until then every run stops here (`secure_setup.ontology_writer_profile_unresolved`). IP Right
+  Right Writers first in 1.5.0.0. **Deploy a control plane with procedure version 19 for stamps that have
+  SpaarkeMaster 1.5.0.0 or later**: on an older one every run stops here (`secure_setup.ontology_writer_profile_unresolved`). IP Right
   Writers ships without permission rows, which S24 accepts; do not add the writer to it by hand on a stamp that an older
   control plane still serves, because that one quarantines the run
   (`secure_setup.ontology_writer_holds_other_profile`). **Rolling the control plane back** below procedure version 19 has the
