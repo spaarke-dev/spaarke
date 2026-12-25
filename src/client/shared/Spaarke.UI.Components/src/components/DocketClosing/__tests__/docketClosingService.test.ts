@@ -429,6 +429,13 @@ describe('documented codes', () => {
     );
   });
 
+  it.each([
+    [422, 'rules.closure.no_source_action'],
+    [409, 'rules.renewal.period_task_unproven'],
+  ])('%s %s says that an item still waiting to be confirmed can be deleted', (status, code) => {
+    expect(messageForFailure(status, code, null)).toMatch(/If it still waits to be confirmed, delete it[;,]/);
+  });
+
   it('a period that ended without a payment, and a missing date, each say what the person can do', () => {
     expect(messageForFailure(409, 'rules.closure.renewal_ended', null)).toMatch(
       /nothing was closed.*another outcome, or ask an administrator/

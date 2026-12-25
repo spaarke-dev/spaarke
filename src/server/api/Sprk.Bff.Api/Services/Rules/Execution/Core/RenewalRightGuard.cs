@@ -189,6 +189,18 @@ internal sealed class RenewalRightGuard
             }
         }
 
+        /// <summary>
+        /// What the comparison says now about what another run of this right recorded (task 405ae): that run's own Action and family, the same reads, the same decision and
+        /// no proof, so no write. For a held item of another Action, which this session's run only shows.
+        /// </summary>
+        /// <exception cref="RenewalGuardUnavailableException">A read is not available now.</exception>
+        public async Task<RenewalInputsAnswer> LookAtRunAsync(Guid action, Guid? family, RenewalInputs recorded, string ruleKey, int period, CancellationToken ct)
+        {
+            ArgumentNullException.ThrowIfNull(recorded);
+            await using var other = new Session(_guard, _request with { ActionEventId = action, FamilyId = family, RenewalInputs = recorded }, _kind, _underRelease);
+            return (await other.LookAsync(ruleKey, period, ct).ConfigureAwait(false)).Now.Inputs;
+        }
+
         /// <summary>The comparison, and whether a write may follow it. "Cannot be computed" is thrown while the comparison decides: it is retried.</summary>
         private async Task<(bool GoesOn, RenewalInputsNow Now)> CompareAsync(bool decides, string ruleKey, int period, CancellationToken ct)
         {

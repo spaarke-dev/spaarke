@@ -23,7 +23,11 @@ internal readonly record struct PeriodTaskLookup(Guid? ExistingId, Guid? Lookali
 
 /// <summary>One item of a renewal period that was held for a person and never confirmed (<see cref="RenewalPeriodTaskGuard.FindHeldAsync"/>).</summary>
 /// <param name="Own">The verified row. Who wrote it last is not asked: its seal says that what the engine relies on is as the engine wrote it.</param>
-internal readonly record struct HeldPeriodItem(VerifiedEngineRow Own)
+/// <param name="ActionMoved">
+/// Whether its own source Action, read now, is about another right than the item (task 405ae; uac-r2, 2026-12-24). No evaluation of the item's right plans it again and
+/// its confirmation is refused, so it is only shown.
+/// </param>
+internal readonly record struct HeldPeriodItem(VerifiedEngineRow Own, bool ActionMoved = false)
 {
     /// <summary>Whether it still waits: its own status says so, whether or not the row is active. False: a person closed it without confirming it.</summary>
     public bool IsOpen => Own.Row.GetAttributeValue<OptionSetValue>(EventStateColumns.StatusCode) is { } status && EventStatusCode.IsOpenWork(status.Value);
@@ -150,7 +154,7 @@ internal sealed class RenewalPeriodTaskGuard
     /// <summary>
     /// Task 405n (slice 2e): the held renewal Tasks of one period and slot, now, under any key: verified rows of the right whose rule is one of the
     /// slot's and whose member is a Task of the period, not confirmed. One that a person closed is among them (<see cref="HeldPeriodItem.IsOpen"/>), because it keeps its
-    /// key. An item has no Task type yet, so <see cref="FindAsync"/> never takes one for the period's Task; and a row that is not verified is that look-up's to
+    /// key, and so is one whose own Action is about another right now (<see cref="HeldPeriodItem.ActionMoved"/>). An item has no Task type yet, so <see cref="FindAsync"/> never takes one for the period's Task; and a row that is not verified is that look-up's to
     /// answer. A read that faults, or an answer that is not whole, is thrown.
     /// </summary>
     public async Task<IReadOnlyList<HeldPeriodItem>> FindHeldAsync(PlanExecutionRequest request, RenewalCheckPeriod period, CancellationToken ct)
@@ -178,9 +182,9 @@ internal sealed class RenewalPeriodTaskGuard
         foreach (var row in pending)
         {
             if (EngineRowSeal.Verify(row, app).Verified is { TypeCode: null } own && period.CoversRule(own.RuleKey) && period.CoversMember(own.MemberKey)
-                && RenewalTaskMember.ClaimPeriodOf(own.MemberKey) is null && await SourceIsAboutAsync(own, request, ct).ConfigureAwait(false))
+                && RenewalTaskMember.ClaimPeriodOf(own.MemberKey) is null)
             {
-                found.Add(new HeldPeriodItem(own));
+                found.Add(new HeldPeriodItem(own, ActionMoved: !await SourceIsAboutAsync(own, request, ct).ConfigureAwait(false)));
             }
         }
 

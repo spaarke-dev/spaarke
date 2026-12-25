@@ -157,6 +157,9 @@ internal sealed class RenewalWorld : IEngineEventCreator
     /// <summary>The right's grant date, the one fact these tests change.</summary>
     public LocalDate Grant { get; set; } = OldGrant;
 
+    /// <summary>The content hash of the release in force, for the inputs of a plan and for a read of them alike.</summary>
+    public string ReleaseHash { get; set; } = RenewalInputsDouble.Now(Guid.Empty).ReleaseContentHash;
+
     /// <summary>The faults of the inputs read.</summary>
     public Exception? InputsFault { get; set; }
 
@@ -291,7 +294,7 @@ internal sealed class RenewalWorld : IEngineEventCreator
         var plan = new OutcomePlan
         {
             SchemaVersion = OutcomePlan.SupportedSchemaVersion,
-            Source = new PlanSource { ActionId = source.ToString("D"), ActionTypeCode = "ASSET.GRANT.RECORDED" },
+            Source = new PlanSource { ActionId = source.ToString("D"), ActionTypeCode = TypeOf(source) },
             AsOf = new LocalDate(2026, 1, 1),
             Release = "2027.Q1-full-draft",
             EngineVersion = "engine-1",
@@ -299,8 +302,14 @@ internal sealed class RenewalWorld : IEngineEventCreator
             Intents = intents,
             Diagnostics = [],
         };
-        return new MadePlan(plan, RenewalInputsDouble.InputsOf(plan, RightId, n => n with { ActionTypeCode = TypeOf(source), Facts = FactsOf(from), Rows = Rows() }));
+        return new MadePlan(plan, RenewalInputsDouble.InputsOf(plan, RightId, n => Of(source, n) with { Facts = FactsOf(from), Rows = Rows() }));
     }
+
+    /// <summary>The base date of an Action, when a test gives it another one than <see cref="RenewalInputsDouble.Now"/>'s.</summary>
+    public Dictionary<Guid, LocalDate> BaseDates { get; } = [];
+
+    private RenewalInputsRead Of(Guid action, RenewalInputsRead read) =>
+        read with { ActionTypeCode = TypeOf(action), ActionBaseDate = BaseDates.GetValueOrDefault(action, read.ActionBaseDate), ReleaseContentHash = ReleaseHash };
 
     private string TypeOf(Guid action) => ActionTypes.GetValueOrDefault(action, "ASSET.GRANT.RECORDED");
 
@@ -340,7 +349,7 @@ internal sealed class RenewalWorld : IEngineEventCreator
             if (world.InputsFault is { } fault)
                 throw fault;
             var rows = await IpRenewalRowReader.ReadRightAsync(world.Entities.Object, request.RightId, ct);
-            var read = world.Changed(RenewalInputsDouble.Now(request.RightId) with { ActionTypeCode = world.TypeOf(request.ActionEventId), Facts = FactsOf(world.Grant), Rows = rows });
+            var read = world.Changed(world.Of(request.ActionEventId, RenewalInputsDouble.Now(request.RightId)) with { Facts = FactsOf(world.Grant), Rows = rows });
             if (world.AfterInputs is { } hook)
                 await hook();
             return read;

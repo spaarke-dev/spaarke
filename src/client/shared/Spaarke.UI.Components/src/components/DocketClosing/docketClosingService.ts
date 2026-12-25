@@ -180,7 +180,9 @@ const CODE_MESSAGES: Readonly<Record<string, string>> = {
   'rules.closure.decision_member': 'This Task needs a decision. Open it in the decision flow instead.',
   'rules.closure.needs_confirm': 'This Task can be closed here only as Completed. Other outcomes need a confirmation.',
   'rules.closure.not_engine_task': "This item wasn't created by the rules engine, so it can't be closed here.",
-  'rules.closure.no_source_action': "This item isn't linked to the record it came from, so it can't be closed here.",
+  // Of a close and of a confirmation alike (task 405ae)
+  'rules.closure.no_source_action':
+    "This item doesn't name the Action it came from, so it can't be closed or confirmed here. If it still waits to be confirmed, delete it; if it is still needed, the next calculation makes a new one.",
   'rules.closure.source_action_deleted':
     "This task no longer names the Action it came from (deleted or removed). It can't be closed any more; someone who may delete records can delete it.",
   'rules.closure.no_task_type': "This Task has no type, so it can't be closed here.",
@@ -261,7 +263,7 @@ const CODE_MESSAGES: Readonly<Record<string, string>> = {
     'This item is out of date: what it was planned from has changed, so nothing was written. Recalculate the renewal period again; the new plan replaces this item.',
   [RENEWAL_PERIOD_TASK_EXISTS]: 'This renewal period already has this Task, so nothing was written.',
   [RENEWAL_PERIOD_TASK_UNPROVEN]:
-    'This renewal period has a Task whose rules marking could not be verified, so nothing was written. Ask an administrator to check it.',
+    'This renewal period has another item or Task whose rules marking could not be verified, so nothing was written. If it still waits to be confirmed, delete it, then confirm this item again. If it is a Task, ask an administrator to check it.',
   'rules.renewal.unavailable':
     'Whether this item is still up to date could not be checked now, so nothing was written. Try again.',
   // Of a review item, never of a refusal

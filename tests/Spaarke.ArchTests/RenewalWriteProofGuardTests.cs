@@ -81,7 +81,7 @@ public sealed class RenewalWriteProofGuardTests
     /// <summary>Task 405n slice 2g: what an evaluation does with the held items of a period's Task; the only way to <see cref="UpdateHeldItem"/>.</summary>
     internal static readonly MemberSig HeldItem = Sig(Executor, "HeldItemAsync",
         Request, "Sprk.Bff.Api.Services.Rules.Execution.EngineRunRoute", "Spaarke.Rules.Plans.CreateTaskIntent", "Spaarke.Rules.Model.ContentGate",
-        CoreNs + ".RenewalRightGuard/Session", "System.Int32", "Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalPeriodRowState", Executor + "/PeriodChoice",
+        CoreNs + ".RenewalRightGuard/Session", "System.Int32", "Sprk.Bff.Api.Services.Rules.Evaluation.RenewalInputsNow", Executor + "/PeriodChoice",
         "System.Collections.Generic.List`1<Sprk.Bff.Api.Services.Rules.Evaluation.RunDiagnostic>", Token);
 
     /// <summary>Task 405n slice 2g: the plan of a held renewal item, whose run may be another Action's of the same right.</summary>
@@ -101,7 +101,8 @@ public sealed class RenewalWriteProofGuardTests
         },
         [ReadPlanOfItem] = new Dictionary<MemberSig, string>
         {
-            [Sig(Executor, "JudgeAsync", Request, "Spaarke.Rules.Plans.CreateTaskIntent", "System.Int32", CoreNs + ".HeldPeriodItem", Token)] = "what an item was planned from, before it is updated",
+            [Sig(Executor, "JudgeAsync", Request, CoreNs + ".RenewalRightGuard/Session", "Spaarke.Rules.Plans.CreateTaskIntent", "System.Int32", CoreNs + ".HeldPeriodItem",
+                "Sprk.Bff.Api.Services.Rules.Evaluation.RenewalInputsNow", Token)] = "what an item was planned from, before it is updated",
             [Sig("Sprk.Bff.Api.Services.Rules.Closures.ClosureService", "ReadStoredPlanAsync", "Microsoft.Xrm.Sdk.Entity", "System.Guid", "System.Guid", Token,
                 "Sprk.Bff.Api.Services.Rules.Execution.VerifiedEngineRow")] = "the confirmation of a renewal period's item",
         },

@@ -86,6 +86,9 @@ internal sealed partial class ClosureService
 
     private const string ConfirmNotVerifiedText = "The item's rules marking could not be verified, so it cannot be confirmed here. Ask an administrator to check the item.";
 
+    internal const string NoSourceActionText =
+        "This item no longer names the Action it came from (deleted or removed), so it can't be confirmed. Delete it; if it is still needed, the next calculation makes a new one.";
+
     private const string RowChangedText = "The item changed while it was confirmed. Try again.";
 
     /// <summary>One try of <see cref="ConfirmAsync"/>. Null: the item changed after its version was checked, nothing was written, and another try says what it is now.</summary>
@@ -110,7 +113,12 @@ internal sealed partial class ClosureService
         if (!EngineEventColumns.IsEngineStamped(item))
             return ConfirmResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.NotEngineTask, "Only an item the rules engine created can be confirmed here.");
         if (item.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id is not { } action || action == Guid.Empty)
-            return ConfirmResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.NoSourceAction, "The item names no source Action.");
+        {
+            // Task 405ae: an item that still waits says what helps; a row that no longer does is not one to delete for this.
+            return ConfirmResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.NoSourceAction,
+                item.GetAttributeValue<OptionSetValue>(EngineEventColumns.ConfirmationState)?.Value == (int)EngineConfirmationState.Pending ? NoSourceActionText : "The item names no source Action.");
+        }
+
 
         // (3a) Task 409c (uac-r2 ruling a): the confirm files a Task under the Action, so the caller must hold Read and Write on it, asked as the close
         // asks it and before the origin check (#4436: that check tells whether the Action exists).
