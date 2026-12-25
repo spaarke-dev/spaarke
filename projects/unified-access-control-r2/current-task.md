@@ -16,7 +16,7 @@
 
 ## Awaited, in this order
 1. **Rules 405d slices 1+2** LANDED bb53c7bdcb on IP's branch, first pass closed. Next there: slices 3-9 (item 5), second pass on the whole of 405d.
-2. **IP's merge of master: LANDED 3be5bbe089** on IP's branch (local_81160a7a). AGREE d27d0f134d (#4663, #4666) if their full run is clean. DEF-40 goes on the branch, diff to me. **Hand close S1-S4: pass 1 done at 1ffbbed870**, four small fixes sent; next their fix diff (I read it alone) and complete run, then AGREE. Bindings for later slices in decisions.md.
+2. **IP's merge of master: LANDED 3be5bbe089** on IP's branch (local_81160a7a). AGREE d27d0f134d (#4663, #4666) if their full run is clean. DEF-40 goes on the branch, diff to me. **Hand close S1-S4: AGREE at b5ad07a85765f0c45f38042fb96ea0cde96ad427** if the complete run is clean; pass 2 on S1-S8. Bindings for later slices in decisions.md.
 3. IP #4661: done with that merge (f7bc2a53ee).
 4. IP Part 1 + E (hand close of a renewal period): head after S4 (pass 1), then S1-S8 (pass 2).
 5. Rules: one changed design for 405d slices 3-9 + 405ah (draft 3, after the owner's answers; key list of a recreated period row); 405ag build (shape agreed, one pass). Slice 3 and the daily check list open held items at or below the limit.
