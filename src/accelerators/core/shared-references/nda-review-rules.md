@@ -64,6 +64,12 @@ Skill: SKILL.md "Change only the party role names, to the agreement's own define
 Plan: "Only party role names may change, to the terms the draft itself defines"
 Replan: "Only party role names may change, to the terms the draft itself defines"
 
+## rule: nda.review.governing-law-state
+Rule: Replace the model language's state only with a party's home state, and only where the topic's Preferred or If missing line calls for it.
+Skill: conflicts: SKILL.md "the jurisdiction when the "If missing" line directs it"
+Plan: conflicts: "Where the draft's governing law or venue names a different U.S. state, that state (and its county) may replace the one in the Model language."
+Replan: conflicts: "Where the draft's governing law or venue names a different U.S. state, that state (and its county) may replace the one in the Model language."
+
 ## rule: nda.review.deleted-clause
 Rule: Delete a clause body by replacing it with "Intentionally Omitted.", so the numbering stays.
 Skill: SKILL.md "`"Intentionally Omitted."` to delete a clause body"
