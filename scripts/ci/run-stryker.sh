@@ -3,12 +3,14 @@
 # Sprk.Bff.Api.Tests project. Used by .github/workflows/mutation-nightly.yml and
 # runnable locally (set STRYKER_TOOL to the dotnet-stryker executable).
 #
-# usage: run-stryker.sh <label> <project.csproj> <project-dir-prefix> <changed-files.txt> <since-sha>
+# usage: run-stryker.sh <label> <project.csproj> <project-dir-prefix> <changed-files.txt> <since-sha> [spans]
 #   label               bff | dataverse (names the output directory)
 #   project.csproj      the project to mutate, e.g. Sprk.Bff.Api.csproj
 #   project-dir-prefix  repo-relative dir of that project, with trailing slash
 #   changed-files.txt   repo-relative .cs paths to mutate, one per line
-#   since-sha           Stryker `since` target: only lines changed since it are mutated
+#   since-sha           Stryker `since` target: only files changed since it are mutated
+#   spans               optional, for one file only: the parts of it to mutate, as Stryker character
+#                       spans `{start..end}{start..end}` (from scripts/ci/mutation-scope.py)
 #
 # Writes <RUNNER_TEMP>/stryker-out-<label>/ (HTML + JSON reports) and, on success,
 # <RUNNER_TEMP>/stryker-out-<label>/report.path pointing at the JSON report.
@@ -22,7 +24,7 @@
 # lines of SecureChildReconciliationJob.cs. Stryker's own configuration docs give this exact entry as the example.
 set -euo pipefail
 
-label="$1"; project="$2"; prefix="$3"; files="$4"; since="$5"
+label="$1"; project="$2"; prefix="$3"; files="$4"; since="$5"; spans="${6:-}"
 
 tmp="${RUNNER_TEMP:-/tmp}"
 tool="${STRYKER_TOOL:-$tmp/stryker/dotnet-stryker}"
@@ -133,7 +135,11 @@ filter="(${include})&(FullyQualifiedName!~Compose|FullyQualifiedName~ComposeDocu
 if [ "${STRYKER_PRINT_FILTER_ONLY:-}" = "1" ]; then echo "$filter"; exit 0; fi
 
 # Stryker globs are matched inside the project directory.
-mutate_json="$(sed "s#^${prefix}#**/#" "$files" | jq -R . | jq -sc .)"
+if [ -n "$spans" ] && [ "$(grep -c . "$files")" != "1" ]; then
+  echo "::error::spans apply to exactly one file"
+  exit 1
+fi
+mutate_json="$(sed "s#^${prefix}#**/#; s#\$#${spans}#" "$files" | jq -R . | jq -sc .)"
 if [ "$mutate_json" = "[]" ]; then
   echo "::error::no files to mutate for ${label}"
   exit 1

@@ -189,6 +189,16 @@ internal sealed class CoreAncestorStampJudgment
         };
     }
 
+    /// <summary>The stamps <see cref="Judge"/> compares the row with, when the record <paramref name="id"/> of <paramref name="table"/> is
+    /// the one they are copied from; not loaded when it is not, or an Update does not move the filing.</summary>
+    internal FactLookup<CoreAncestorRowDerivation> AnswerFrom(InvariantRow row, string table, Guid id, IReferenceSnapshot refs) =>
+        Read(row, out _) is { } merged
+        && Classify(merged.Row) is { Kind: StampSourceKind.Source, Source: { } source }
+        && source.Id == id
+        && string.Equals(source.Intermediate, table, StringComparison.OrdinalIgnoreCase)
+            ? refs.Lookup(CoreAncestorStampCheck.IntermediateRow, CoreAncestorStampCheck.IntermediateKey(source.Intermediate, source.Id))
+            : FactLookup<CoreAncestorRowDerivation>.NotLoaded;
+
     private StampSourceDecision Classify(Entity merged) =>
         CoreAncestorTaxonomy.ClassifyStampSource(_table, merged, _parties.Select(p => p.Column));
 
@@ -239,19 +249,15 @@ internal sealed class CoreAncestorStampJudgment
             merged[column] = reference;
         }
 
-        switch (values[IdColumn])
+        if (!RegardingPair.TryIdText(values[IdColumn], out var idText))
         {
-            case null:
-                break;
-            case string text:
-                merged[IdColumn] = text;
-                break;
-            case Guid id:
-                merged[IdColumn] = id.ToString("D");
-                break;
-            default:
-                decided = Undecided(IdColumn, $"'{IdColumn}' is not text");
-                return null;
+            decided = Undecided(IdColumn, $"'{IdColumn}' is not text");
+            return null;
+        }
+
+        if (idText is not null)
+        {
+            merged[IdColumn] = idText;
         }
 
         var pair = RegardingPair.Of(values[TypeColumn], values[IdColumn]);

@@ -1,5 +1,5 @@
-using System.Text.RegularExpressions;
 using Microsoft.Xrm.Sdk;
+using Spaarke.Dataverse.FieldMapping;
 using Sprk.Bff.Api.Services.Access;
 
 namespace Sprk.Bff.Api.Services.Dataverse.FieldMapping;
@@ -40,8 +40,8 @@ internal sealed record MappingSourceResolution(MappingSource? Source, MappingSou
 /// names nothing that can be told is <see cref="MappingSourceOrigin.Undetermined"/> — it never falls through to a typed
 /// lookup that may name a different record.</item>
 /// <item>Else the row's single typed parent lookup — the filed-under parents as
-/// <see cref="RecordOwnershipContext.ParentsOf(IEnumerable{KeyValuePair{string, object}}, string?)"/> defines them (the
-/// same lookups the owner rule reads; citations excluded). Several distinct parents are
+/// <see cref="RecordOwnershipContext.FilingParentsOf"/> defines them (the
+/// lookups the owner rule reads; citations and Secure-only lookups excluded). Several distinct parents are
 /// <see cref="MappingSourceOrigin.Undetermined"/>; none is <see cref="MappingSourceOrigin.None"/>.</item>
 /// </list>
 /// <para><b>Decided from the payload and the catalog only</b> — never from the record the source names — so no answer here
@@ -50,14 +50,15 @@ internal sealed record MappingSourceResolution(MappingSource? Source, MappingSou
 /// Never throws except a cancellation of <c>ct</c>.</para>
 /// <para>ADR-010: static, no DI registration, no interface. The catalog read is the owner's (a delegate), so this stays
 /// free of I/O.</para>
+/// <para>Data-onboarding task 015 slice 4d-4: the precedence is the shared <see cref="MappingSourcePrecedence"/>, which also tells a
+/// failed catalog read (<see cref="MappingSourceAnswerKind.Undecided"/>) from a source that cannot be told
+/// (<see cref="MappingSourceAnswerKind.Unclear"/>). Both are <see cref="MappingSourceOrigin.Undetermined"/> here.</para>
 /// </remarks>
 internal static class MappingSourceResolver
 {
     /// <summary>The ONE warning for "something was named, but no single source can be told from it". Echoes nothing.</summary>
     internal const string SourceUndeterminedWarning =
         "The record to copy fields from could not be determined, so no fields were copied.";
-
-    private static readonly Regex LogicalName = new(@"^[a-z][a-z0-9_]*\z", RegexOptions.CultureInvariant);
 
     private static readonly MappingSourceResolution NoSource = new(null, MappingSourceOrigin.None, null);
 
@@ -84,111 +85,45 @@ internal static class MappingSourceResolver
         ArgumentNullException.ThrowIfNull(fields);
         ArgumentNullException.ThrowIfNull(recordTypeTable);
 
-        // 1 — explicit wins, whole or not at all.
-        var namesEntity = !string.IsNullOrWhiteSpace(explicitEntityLogicalName);
-        var namesId = explicitRecordId is { } id && id != Guid.Empty;
-        if (namesEntity || namesId)
-        {
-            return namesEntity && namesId && Normalize(explicitEntityLogicalName) is { } explicitTable
-                ? new MappingSourceResolution(new MappingSource(explicitTable, explicitRecordId!.Value), MappingSourceOrigin.Explicit, null)
-                : Undetermined;
-        }
-
         var row = fields as IReadOnlyCollection<KeyValuePair<string, object>> ?? fields.ToArray();
-        var parents = RecordOwnershipContext.ParentsOf(row, table);
+        var recordType = MappingSourcePrecedence.RecordTypeToRead(explicitEntityLogicalName, explicitRecordId, row) is { } typeId
+            ? await ReadRecordTypeAsync(typeId, recordTypeTable, ct).ConfigureAwait(false)
+            : (RecordTypeAnswer?)null;
+        var parents = RecordOwnershipContext.FilingParentsOf(row, table)
+            .Select(p => new MappingSourceRecord(p.EntityLogicalName, p.RecordId))
+            .ToArray();
 
-        // 2 — the ADR-024 regarding pair.
-        var pair = PairOf(row);
-        if (pair.Names)
+        var answer = MappingSourcePrecedence.Decide(explicitEntityLogicalName, explicitRecordId, row, parents, recordType);
+        return answer.Kind switch
         {
-            if (pair.Id is not { } pairId)
-                return Undetermined;
-
-            if (pair.TypeId is not { } typeId)
-            {
-                // No type: only a typed parent lookup with the same id says what it names.
-                var agreeing = parents.Where(p => p.RecordId == pairId).ToArray();
-                return agreeing.Length == 1
-                    ? new MappingSourceResolution(
-                        new MappingSource(agreeing[0].EntityLogicalName.ToLowerInvariant(), pairId), MappingSourceOrigin.RegardingPair, null)
-                    : Undetermined;
-            }
-
-            string? pairTable;
-            try
-            {
-                pairTable = Normalize(await recordTypeTable(typeId, ct).ConfigureAwait(false));
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception)
-            {
-                pairTable = null;
-            }
-
-            return pairTable is null
-                ? Undetermined
-                : new MappingSourceResolution(new MappingSource(pairTable, pairId), MappingSourceOrigin.RegardingPair, null);
-        }
-
-        // 3 — the single typed parent lookup.
-        return parents.Count switch
-        {
-            0 => NoSource,
-            1 => new MappingSourceResolution(
-                new MappingSource(parents[0].EntityLogicalName.ToLowerInvariant(), parents[0].RecordId), MappingSourceOrigin.TypedParent, null),
+            MappingSourceAnswerKind.None => NoSource,
+            MappingSourceAnswerKind.Explicit => Resolved(answer, MappingSourceOrigin.Explicit),
+            MappingSourceAnswerKind.RegardingPair => Resolved(answer, MappingSourceOrigin.RegardingPair),
+            MappingSourceAnswerKind.TypedParent => Resolved(answer, MappingSourceOrigin.TypedParent),
             _ => Undetermined,
         };
     }
 
-    /// <summary>What the row's pair columns say: whether it names a record, its id (null when not a record id) and its type.</summary>
-    private readonly record struct Pair(bool Names, Guid? Id, Guid? TypeId);
+    private static MappingSourceResolution Resolved(MappingSourceAnswer answer, MappingSourceOrigin origin) =>
+        answer.Source is { } source
+            ? new MappingSourceResolution(new MappingSource(source.Table, source.RecordId), origin, null)
+            : Undetermined;
 
-    private static Pair PairOf(IEnumerable<KeyValuePair<string, object>> row)
+    /// <summary>The catalog read as the shared rule takes it: a throw is a fault. A cancellation of <paramref name="ct"/> is rethrown.</summary>
+    private static async Task<RecordTypeAnswer> ReadRecordTypeAsync(
+        Guid typeId, Func<Guid, CancellationToken, Task<string?>> recordTypeTable, CancellationToken ct)
     {
-        bool names = false;
-        Guid? id = null;
-        Guid? typeId = null;
-        foreach (var (column, value) in row)
+        try
         {
-            if (string.Equals(column, SecureRootInheritance.PairIdColumn, StringComparison.OrdinalIgnoreCase))
-            {
-                switch (value)
-                {
-                    case null:
-                        break;
-                    case string text when string.IsNullOrWhiteSpace(text):
-                        break;
-                    case string text:
-                        names = true;
-                        id = Guid.TryParse(text.Trim(), out var parsed) && parsed != Guid.Empty ? parsed : null;
-                        break;
-                    case Guid guid:
-                        names = true;
-                        id = guid == Guid.Empty ? null : guid;
-                        break;
-                    default:
-                        names = true; // a value that is not a record id is read as invalid, never as absent
-                        id = null;
-                        break;
-                }
-            }
-            else if (string.Equals(column, SecureRootInheritance.PairTypeColumn, StringComparison.OrdinalIgnoreCase)
-                     && value is EntityReference type && type.Id != Guid.Empty)
-            {
-                typeId = type.Id;
-            }
+            return new RecordTypeAnswer(await recordTypeTable(typeId, ct).ConfigureAwait(false), Faulted: false);
         }
-
-        return new Pair(names, id, typeId);
-    }
-
-    /// <summary>A trimmed, lower-case logical name, or <see langword="null"/> when it is not one.</summary>
-    private static string? Normalize(string? logicalName)
-    {
-        var name = logicalName?.Trim().ToLowerInvariant();
-        return !string.IsNullOrEmpty(name) && LogicalName.IsMatch(name) ? name : null;
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            return RecordTypeAnswer.Fault;
+        }
     }
 }

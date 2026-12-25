@@ -125,6 +125,27 @@ public sealed class ProvisioningRunSerializerContractTests
     }
 
     [Fact]
+    public void FieldsOfANewerBuild_AreWrittenBackUnchanged_ByABuildThatDoesNotKnowThem()
+    {
+        var stored = JObject.Parse(JsonConvert.SerializeObject(BuildFullyPopulatedRun(), CosmosDefaultSerializerEquivalentSettings()));
+        stored["newerField"] = new JObject { ["AKey"] = "x", ["list"] = new JArray(1, 2) };
+        stored["interStepState"]!["newerNames"] = new JArray("One__Name", "Two__Name");
+        stored["interStepState"]!["resourceGroupName"] = "rg-known";
+        (stored["_etag"], stored["_ts"]) = ("\"0100\"", 1);
+
+        var run = JsonConvert.DeserializeObject<ProvisioningRun>(stored.ToString(), CosmosDefaultSerializerEquivalentSettings())!;
+        run.AttemptCount = 7;
+        var written = JObject.Parse(JsonConvert.SerializeObject(run, CosmosDefaultSerializerEquivalentSettings()));
+
+        run.InterStepState.ResourceGroupName.Should().Be("rg-known");
+        JToken.DeepEquals(written["newerField"], stored["newerField"]).Should().BeTrue();
+        JToken.DeepEquals(written["interStepState"]!["newerNames"], stored["interStepState"]!["newerNames"]).Should().BeTrue();
+        written["attemptCount"]!.Value<int>().Should().Be(7);
+        written.Properties().Should().NotContain(p => p.Name.StartsWith('_') || p.Name == "unknownFields", "Cosmos writes its own fields itself");
+        System.Text.Json.JsonSerializer.Serialize(run).Should().NotContain("newer", "the API's own answers stay as they are");
+    }
+
+    [Fact]
     public void Serialize_ViaNewtonsoftCosmosDefaultEquivalent_StatusIsJsonStringNotNumber()
     {
         var run = BuildFullyPopulatedRun();

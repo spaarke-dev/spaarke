@@ -27,7 +27,7 @@ import {
 import { ArrowLeftRegular, ArrowClockwiseRegular } from '@fluentui/react-icons';
 import { PanelSplitter, useTwoPanelLayout } from '@spaarke/ui-components';
 import { AssignmentPanel } from './AssignmentPanel';
-import type { ProcedureLinks, ProcedureOf } from '../services/procedureLinks';
+import { hasNoDraftVersion, isProcedureSet, type ProcedureLinks, type ProcedureOf } from '../services/procedureLinks';
 import { NoticeBar, RuleSetStatusBadge, failureNotice, type Notice } from './Notices';
 import { ProposalDetailPane } from './ProposalDetailPane';
 import { ProposalsGrid } from './ProposalsGrid';
@@ -169,6 +169,8 @@ export const RuleSetDetailView: React.FC<RuleSetDetailViewProps> = ({
   const counts = detail ? countProposals(detail) : null;
   const proposal = detail?.proposals.find(p => p.policyId === selected) ?? null;
   const retired = detail?.ruleSet.status === 'Retired';
+  const noDraftVersion = hasNoDraftVersion(procedure);
+  const procedureSet = isProcedureSet(procedure);
 
   // ── Accept / Reject ────────────────────────────────────────────────────────
   const decide = async (shown: ProposalView, accept: boolean, reason = ''): Promise<void> => {
@@ -329,7 +331,7 @@ export const RuleSetDetailView: React.FC<RuleSetDetailViewProps> = ({
         </div>
         <RuleSetStatusBadge status={summary.status} />
         <Button icon={<ArrowClockwiseRegular />} appearance="subtle" disabled={loading || busy} onClick={() => void load()} aria-label="Reload the rule set" />
-        {publishButtonShown(controls, retired) && (
+        {publishButtonShown(controls, retired) && !procedureSet && (
           <Button
             appearance="primary"
             disabled={busy || (counts?.toPublish ?? 0) === 0}
@@ -345,6 +347,12 @@ export const RuleSetDetailView: React.FC<RuleSetDetailViewProps> = ({
       </div>
 
       {notice && <NoticeBar notice={notice} onDismiss={() => setNotice(null)} />}
+
+      {publishButtonShown(controls, retired) && procedureSet && !noDraftVersion && (
+        <Text size={200} className={s.muted} data-testid="publish-in-procedures">
+          These rules take effect when the Procedure&apos;s Draft version is published in the Procedures page.
+        </Text>
+      )}
 
       <AssignmentPanel
         ruleSet={summary}
@@ -383,7 +391,8 @@ export const RuleSetDetailView: React.FC<RuleSetDetailViewProps> = ({
             proposal={proposal}
             canEdit={controls.canEditRule}
             canDecide={controls.canDecideRule}
-            editable={!retired}
+            editable={!retired && !noDraftVersion}
+            noDraftVersion={noDraftVersion && !retired}
             busy={busy || loading}
             ruleSetName={summary.name}
             firmRefusals={proposal ? refusals.byRule[proposal.policyId] : undefined}

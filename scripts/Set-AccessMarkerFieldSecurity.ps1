@@ -31,10 +31,10 @@
     creates no longer name a marker → THIS SCRIPT (dry run; every precondition OK) → -BffOmitsMarkersFromCallerCreates
     -Apply → -Verify. Agents run the dry run and -Verify only.
 
-    IMPORTS. The SpaarkeMaster solution source does not carry IsSecured for these columns: run -Verify after every
-    import into an environment where they are locked, and -Apply again if it reports a column unsecured. Do not export the
-    lock into the source until provisioning runs this script: a profile's team members never travel with a solution, so
-    a new environment would receive the columns secured with nobody reading them.
+    IMPORTS. From 1.5.0.0 the SpaarkeMaster solution source carries these columns secured, with their profile rows (#4228;
+    ArchTest AccessMarkerLockSourceGuardTests). A profile's members never travel with a solution: on a new environment run
+    this script (deployment guide 7.7 step 5) before users work there, and run -Verify after every import. A release before
+    1.5.0.0 carried them unsecured, and its import cleared the lock.
 
 .PARAMETER EnvironmentUrl
     e.g. https://spaarkedev1.crm.dynamics.com

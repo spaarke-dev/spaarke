@@ -18,7 +18,9 @@ module.exports = {
     // this page's, as they do in the Vite build (`vite.ebilling.shared.ts`), so a test renders one copy of React and Fluent.
     '^react$': '<rootDir>/node_modules/react',
     '^@fluentui/react-components$': '<rootDir>/node_modules/@fluentui/react-components',
-    '^@spaarke/ui-components$': '<rootDir>/node_modules/@spaarke/ui-components',
+    // To the source, as `@spaarke/auth`: the package's `dist` is not built. A suite that renders a component of this page replaces it with
+    // stand-ins (`rateCards.test.ts`).
+    '^@spaarke/ui-components$': '<rootDir>/../../client/shared/Spaarke.UI.Components/src/index.ts',
   },
   transform: {
     '^.+\.tsx?$': [

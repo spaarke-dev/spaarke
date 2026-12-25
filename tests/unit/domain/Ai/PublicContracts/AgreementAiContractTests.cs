@@ -20,6 +20,13 @@ public sealed class AgreementAiContractTests
         { "BuildEditPlanAsync", ai => ai.BuildEditPlanAsync(new AgreementEditPlanRequest { SegmentationJson = "{}" }) },
         { "ReplanRefusedEditsAsync", ai => ai.ReplanRefusedEditsAsync(new AgreementReplanRequest { SegmentationJson = "{}", KeptPlanJson = "{}", RefusedEdits = [] }) },
         { "GetAgreementTypesAsync", ai => ai.GetAgreementTypesAsync() }, // task 021c-4
+        {
+            // specialist-legal-agents-contracts-r2 task 010
+            "BuildPositionPlanAsync", ai => ai.BuildPositionPlanAsync(new AgreementPositionPlanRequest
+            {
+                SegmentationJson = "{}", ContractType = "msa", PartySide = "customer", Positions = [], ModelTier = AiModelTier.Standard, ProfileVersion = "sha256:x",
+            })
+        },
     };
 
     // ADR-032 P3: with the compound AI gate off, every method fails fast with the facade's own error code, so the intake

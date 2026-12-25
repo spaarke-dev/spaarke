@@ -231,14 +231,13 @@ public partial class CommunicationPostSendTests
     // ── The guard ──────────────────────────────────────────────────────────────────────────────────────────────
 
     [Fact]
-    public async Task Deferred_OnAMessage_OrWithServerSendOptions_IsRefusedBeforeAnythingIsSent()
+    public async Task Deferred_WithServerSendOptions_IsRefusedBeforeAnythingIsSent()
     {
         // bff-performance-r1 task 021: a send into a thread, or with attachments, may now be deferred (see the Interactive_ tests);
-        // a server send's in-memory attachments have no document version the job could read, so it keeps its tail inline.
+        // a server send's in-memory attachments have no document version the job could read, so it keeps its tail inline. #4504: a
+        // Message may be deferred too (CommunicationServiceMessageSendCharacterizationTests, the PostSend part).
         var h = Build();
 
-        await FluentActions.Invoking(() => h.Sut.SendAsync(AssignTaskShape(defer: true) with { CommunicationType = CommunicationType.Message }, UserContext()))
-            .Should().ThrowAsync<InvalidOperationException>();
         await FluentActions.Invoking(() => h.Sut.SendAsync(AssignTaskShape(defer: true) with { ServerSend = new ServerSendOptions() }, UserContext()))
             .Should().ThrowAsync<InvalidOperationException>().WithMessage("A deferred post-send*");
 
@@ -1711,6 +1710,11 @@ public partial class CommunicationPostSendTests
         /// <summary>The communications the send path's communication-arrived producer emitted for (with <c>arrived: true</c>).</summary>
         public required List<Guid> ArrivedEmits { get; init; }
 
+        /// <summary>Task 167: the AI classifier behind rung 5, for the save and the job (null answer: no labels).</summary>
+        public Mock<Sprk.Bff.Api.Services.Ai.PublicContracts.ICommunicationClassificationAi> Classifier { get; } = new();
+
+        public ListLogger<IncomingAssociationResolver> AssociationLog { get; } = new();
+
         /// <summary>The job handler's log lines.</summary>
         public ListLogger<CommunicationPostSendJobHandler> HandlerLog { get; } = new();
 
@@ -1766,7 +1770,8 @@ public partial class CommunicationPostSendTests
 
         public CountingHandler Handler() => new(
             Sut, Entities.Object, Enrichment.Object, Cache,
-            new NotificationService(Entities.Object, NullLogger<NotificationService>.Instance), Probe, HandlerLog, Telemetry);
+            new NotificationService(Entities.Object, NullLogger<NotificationService>.Instance), Probe,
+            Associations(Entities.Object, Classifier.Object, AssociationLog), HandlerLog, Telemetry);
     }
 
     /// <summary>The access probe, answering the rights a test scripts (null: Dataverse did not answer).</summary>
@@ -1811,12 +1816,24 @@ public partial class CommunicationPostSendTests
         }
     }
 
+    /// <summary>The job's association resolver: the REAL one with the REAL rung 5 over <paramref name="classifier"/> (task 167).</summary>
+    internal static IncomingAssociationResolver Associations(
+        IGenericEntityService entities, Sprk.Bff.Api.Services.Ai.PublicContracts.ICommunicationClassificationAi? classifier = null,
+        ILogger<IncomingAssociationResolver>? log = null) => new(
+            [new Sprk.Bff.Api.Services.Communication.Engine.Rungs.AiClassificationRung(
+                RungTestSupport.ScopeFactoryFor(classifier ?? Mock.Of<Sprk.Bff.Api.Services.Ai.PublicContracts.ICommunicationClassificationAi>()),
+                Microsoft.Extensions.Options.Options.Create(new AiClassificationOptions()),
+                NullLogger<Sprk.Bff.Api.Services.Communication.Engine.Rungs.AiClassificationRung>.Instance)],
+            Mock.Of<ICommunicationDataverseService>(), entities, AssociationTestSupport.Mapper(), CoreAncestorResolverFixtures.Inert(),
+            new RecordOwnershipResolverDouble(), log ?? NullLogger<IncomingAssociationResolver>.Instance);
+
     /// <summary>The handler with its arrived emit counted.</summary>
     private sealed class CountingHandler(
         CommunicationService communication, IGenericEntityService entities, ICommunicationEnrichmentService enrichment, IIdempotencyService idempotency,
-        NotificationService notifications, CallerRecordAccessProbe probe, ILogger<CommunicationPostSendJobHandler> logger,
+        NotificationService notifications, CallerRecordAccessProbe probe, IncomingAssociationResolver associations,
+        ILogger<CommunicationPostSendJobHandler> logger,
         Sprk.Bff.Api.Telemetry.CommunicationTelemetry? telemetry = null)
-        : CommunicationPostSendJobHandler(communication, entities, enrichment, idempotency, notifications, probe, logger, telemetry: telemetry)
+        : CommunicationPostSendJobHandler(communication, entities, enrichment, idempotency, notifications, probe, associations, logger, telemetry: telemetry)
     {
         public int Arrived { get; private set; }
 

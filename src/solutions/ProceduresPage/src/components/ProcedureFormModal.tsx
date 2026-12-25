@@ -10,7 +10,7 @@ import { Dropdown, Field, Input, Option, Text, Textarea, makeStyles, tokens } fr
 import { DataverseLookupField, FormModal, type ILookupItem } from '@spaarke/ui-components';
 import { NoticeBar } from './Notices';
 import { APPLIES_TO, APPLIES_TO_LABEL, PROCEDURE_TYPES, TYPE_LABEL, type FieldError } from '../services/procedureApi';
-import { fieldMessage, type Notice } from '../services/procedureActions';
+import { dialogRetryAction, fieldMessage, fieldsAnsweredBy, standingErrors, type Notice } from '../services/procedureActions';
 import { CONTACT_TABLE, FIRM_TABLE, type Lookups } from '../services/lookups';
 import type { ProcedureFormValues } from '../services/procedureForm';
 
@@ -58,14 +58,31 @@ export const ProcedureFormModal: React.FC<ProcedureFormModalProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  const set = <K extends keyof ProcedureFormValues>(key: K, value: ProcedureFormValues[K]) => setValues(prev => ({ ...prev, [key]: value }));
-  const err = (field: string) => fieldMessage(fieldErrors, field);
+  // The fields changed since `fieldErrors` arrived (each answer is a new array): their messages are about a value that is gone (#4532).
+  const [edits, setEdits] = React.useState<{ answer: FieldError[]; fields: string[] }>({ answer: fieldErrors, fields: [] });
+  const edited = edits.answer === fieldErrors ? edits.fields : [];
+  const touch = (...fields: string[]) =>
+    setEdits(prev => ({ answer: fieldErrors, fields: [...(prev.answer === fieldErrors ? prev.fields : []), ...fields] }));
+
+  const set = <K extends keyof ProcedureFormValues>(key: K, value: ProcedureFormValues[K]) => {
+    setValues(prev => ({ ...prev, [key]: value }));
+    touch(...fieldsAnsweredBy(key));
+  };
+  const pick = (field: string, setItem: (value: ILookupItem | null) => void) => (value: ILookupItem | null) => {
+    setItem(value);
+    touch(field);
+  };
+  // With the host's navigation service the box is a button that opens the lookup pane, so it does not promise typing.
+  const hint = (what: 'firm' | 'contact') => (lookups.navigationService ? `Choose a ${what}` : `Search ${what}s (two letters or more)`);
+  const err = (field: string) => fieldMessage(standingErrors(fieldErrors, edited), field);
   const lookupError = (field: string) => {
     const m = err(field);
     return m ? <Text className={s.error} role="alert">{m}</Text> : null;
   };
 
-  const submit = () =>
+  const nameMissing = values.name.trim().length === 0;
+  const submit = () => {
+    if (nameMissing) return;
     onSubmit({
       ...values,
       firmId: firm?.id.toLowerCase() ?? null,
@@ -73,6 +90,7 @@ export const ProcedureFormModal: React.FC<ProcedureFormModalProps> = ({
       externalContactId: external?.id.toLowerCase() ?? null,
       internalContactId: internal?.id.toLowerCase() ?? null,
     });
+  };
 
   return (
     <FormModal
@@ -81,7 +99,7 @@ export const ProcedureFormModal: React.FC<ProcedureFormModalProps> = ({
       onSubmit={submit}
       title={mode === 'create' ? 'New Procedure' : 'Edit Procedure'}
       submitLabel={mode === 'create' ? 'Create' : 'Save'}
-      submitDisabled={values.name.trim().length === 0}
+      submitDisabled={nameMissing}
       busy={busy}
     >
       <Field label="Name" required validationState={err('name') ? 'error' : 'none'} validationMessage={err('name')}>
@@ -120,9 +138,9 @@ export const ProcedureFormModal: React.FC<ProcedureFormModalProps> = ({
         <DataverseLookupField
           label="Firm"
           entityType={FIRM_TABLE}
-          placeholder="Search firms (two letters or more)"
+          placeholder={hint('firm')}
           value={firm}
-          onChange={setFirm}
+          onChange={pick('firmId', setFirm)}
           navigationService={lookups.navigationService}
           onSearch={q => lookups.searchFirms(q)}
           minSearchLength={2}
@@ -133,9 +151,9 @@ export const ProcedureFormModal: React.FC<ProcedureFormModalProps> = ({
         <DataverseLookupField
           label="Issued by"
           entityType={FIRM_TABLE}
-          placeholder="Search firms (two letters or more)"
+          placeholder={hint('firm')}
           value={issuedBy}
-          onChange={setIssuedBy}
+          onChange={pick('issuedById', setIssuedBy)}
           navigationService={lookups.navigationService}
           onSearch={q => lookups.searchFirms(q)}
           minSearchLength={2}
@@ -146,9 +164,9 @@ export const ProcedureFormModal: React.FC<ProcedureFormModalProps> = ({
         <DataverseLookupField
           label="External contact"
           entityType={CONTACT_TABLE}
-          placeholder="Search contacts (two letters or more)"
+          placeholder={hint('contact')}
           value={external}
-          onChange={setExternal}
+          onChange={pick('externalContactId', setExternal)}
           navigationService={lookups.navigationService}
           onSearch={q => lookups.searchContacts(q)}
           minSearchLength={2}
@@ -159,9 +177,9 @@ export const ProcedureFormModal: React.FC<ProcedureFormModalProps> = ({
         <DataverseLookupField
           label="Internal contact"
           entityType={CONTACT_TABLE}
-          placeholder="Search contacts (two letters or more)"
+          placeholder={hint('contact')}
           value={internal}
-          onChange={setInternal}
+          onChange={pick('internalContactId', setInternal)}
           navigationService={lookups.navigationService}
           onSearch={q => lookups.searchContacts(q)}
           minSearchLength={2}
@@ -171,7 +189,7 @@ export const ProcedureFormModal: React.FC<ProcedureFormModalProps> = ({
       <Field label="Notes" validationState={err('notes') ? 'error' : 'none'} validationMessage={err('notes')}>
         <Textarea value={values.notes} onChange={(_, d) => set('notes', d.value)} resize="vertical" />
       </Field>
-      {notice && <NoticeBar notice={notice} onRetry={onRetry} hideFieldErrors />}
+      {notice && <NoticeBar notice={notice} onRetry={dialogRetryAction(notice, busy ? undefined : onRetry, submit)} hideFieldErrors />}
     </FormModal>
   );
 };

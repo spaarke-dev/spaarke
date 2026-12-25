@@ -34,11 +34,21 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// to choose them. Null (every payload queued before this member existed, and a send with none) archives no attachment.</param>
 /// <param name="CapturedIncoming">spaarkeai-word-add-in-r1 task 165: the communication is an email a user saved from Outlook
 /// (<see cref="EmailUploadCaptureService"/>), not one we sent. The save already filed and threaded it, so the job runs its enrichment
-/// alone, as Incoming. False (a send, and every payload queued before this member existed) runs the whole post-send work.</param>
+/// alone, as Incoming, after adding the AI labels the save left out (task 167). False (a send, and every payload queued before this member existed) runs the whole post-send work.</param>
+/// <param name="Message">#4504: the communication is a sent Message; the job runs its enrichment, its Direct grant after it and
+/// communication-arrived, and nothing else. Null (an email, and every payload queued before this member existed).</param>
 public sealed record CommunicationPostSendPayload(
     Guid CommunicationId, Guid? RequestedByObjectId, bool Archive, bool Enrich, bool CreateThreadPrivate, Guid? SenderSystemUserId = null,
     bool ArchiveAttachments = false, Guid? ThreadId = null, IReadOnlyList<CommunicationPostSendAttachment>? SentAttachments = null,
-    bool CapturedIncoming = false);
+    bool CapturedIncoming = false, CommunicationPostSendMessage? Message = null);
+
+/// <summary>What the request decided about a sent Message and its row does not say (#4504). Ids and flags only (ADR-004).</summary>
+/// <param name="Announce">False for a message only its sender can read: it notifies nobody.</param>
+/// <param name="DirectThreadId">The Direct thread it joined, whose readers are granted what enrichment writes; null: no grant.</param>
+/// <param name="Readers">The people the join's grant decided to give Read (a message that names no pair); null: none decided.</param>
+/// <param name="Pair">The message names a pair: its readers are its sender and recipient.</param>
+public sealed record CommunicationPostSendMessage(
+    bool Announce, Guid? DirectThreadId = null, IReadOnlyList<Guid>? Readers = null, bool Pair = false);
 
 /// <summary>
 /// One attachment a send transmitted (task 020 review fix, owner decision #archive-pin): the <c>sprk_document</c> it was read from and
@@ -92,6 +102,8 @@ public static class CommunicationPostSendEvents
 /// <para>spaarkeai-word-add-in-r1 task 165: it also runs the enrichment of an email a user saved from Outlook
 /// (<see cref="CommunicationPostSendPayload.CapturedIncoming"/>), and nothing else for it: the save threads the email itself, and has
 /// never archived it, indexed its participants or announced its arrival here.</para>
+/// <para>#4504: for a sent Message (<see cref="CommunicationPostSendPayload.Message"/>) it runs the enrichment, the Direct grant of the
+/// rows enrichment wrote and communication-arrived. Whether the message could be stored and read was settled before the answer.</para>
 /// </summary>
 /// <remarks>
 /// <para><b>Once per communication.</b> A completion entry under <c>comm-postsend:{id:N}</c> (set after a successful run) and a processing
@@ -144,7 +156,7 @@ public class CommunicationPostSendJobHandler : IJobHandler
     private static readonly JsonSerializerOptions PayloadOptions = new() { PropertyNameCaseInsensitive = true };
 
     private static readonly string[] RowColumns =
-        ["sprk_communicationthread", "sprk_subject", "sprk_inreplyto", "sprk_from", "sprk_to", "sprk_cc", "sprk_bcc", "sprk_sentby"];
+        ["sprk_communicationthread", "sprk_subject", "sprk_inreplyto", "sprk_from", "sprk_to", "sprk_cc", "sprk_bcc", "sprk_sentby", "statecode"];
 
     private readonly CommunicationService _communication;
     private readonly IGenericEntityService _entities;
@@ -152,6 +164,7 @@ public class CommunicationPostSendJobHandler : IJobHandler
     private readonly IIdempotencyService _idempotency;
     private readonly NotificationService _notifications;
     private readonly CallerRecordAccessProbe _probe;
+    private readonly IncomingAssociationResolver _associations;
     private readonly CommunicationArrivedProducer? _arrived;
     private readonly Sprk.Bff.Api.Telemetry.CommunicationTelemetry? _telemetry;
 
@@ -166,6 +179,7 @@ public class CommunicationPostSendJobHandler : IJobHandler
         IIdempotencyService idempotency,
         NotificationService notifications,
         CallerRecordAccessProbe probe,
+        IncomingAssociationResolver associations,
         ILogger<CommunicationPostSendJobHandler> logger,
         CommunicationArrivedProducer? arrived = null,
         Sprk.Bff.Api.Telemetry.CommunicationTelemetry? telemetry = null)
@@ -176,6 +190,7 @@ public class CommunicationPostSendJobHandler : IJobHandler
         _idempotency = idempotency ?? throw new ArgumentNullException(nameof(idempotency));
         _notifications = notifications ?? throw new ArgumentNullException(nameof(notifications));
         _probe = probe ?? throw new ArgumentNullException(nameof(probe));
+        _associations = associations ?? throw new ArgumentNullException(nameof(associations));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _arrived = arrived;
         _telemetry = telemetry;
@@ -335,6 +350,37 @@ public class CommunicationPostSendJobHandler : IJobHandler
             return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
         }
 
+        // #4504: a sent Message. Its thread, files, participants, owner and readers were settled in the request.
+        if (payload.Message is { } sentMessage)
+        {
+            // Without the host's token once a step may have written: each of the three swallows a cancellation, so a host stopping would
+            // skip what is left and the job would still be marked done (the request ran them with a token that cannot be cancelled).
+            // Before that, a stopping host leaves the job for its redelivery.
+            ct.ThrowIfCancellationRequested();
+            var enriched = "withdrawn";
+            var announced = "withdrawn";
+            if (!IsWithdrawn(row))
+            {
+                enriched = await TimeStage("enrichment", () => EnrichOnceAsync(job, payload, null, ownerLookups, CancellationToken.None))
+                    .ConfigureAwait(false);
+                await _communication.GrantSentMessageAfterEnrichmentAsync(id, sentMessage, job.CorrelationId, CancellationToken.None)
+                    .ConfigureAwait(false);
+
+                // Its sender may have deleted it while the enrichment ran: a deleted message is not announced. A read that faults
+                // retries the job, whose enrichment does not run again.
+                if (!sentMessage.Announce)
+                    announced = "not-requested";
+                else if (!await IsWithdrawnAsync(id).ConfigureAwait(false))
+                    announced = await EmitArrivedOnceAsync(id, CancellationToken.None).ConfigureAwait(false);
+            }
+
+            await _idempotency.MarkEventAsProcessedAsync(key, MarkerRetention, CancellationToken.None).ConfigureAwait(false);
+            _logger.LogInformation(CommunicationPostSendEvents.PostSendCompleted,
+                "[COMM-POSTSEND] job {JobId} done: message {CommunicationId}: enrichment {EnrichStep}, arrived {ArrivedStep}.",
+                job.JobId, id, enriched, announced);
+            return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
+        }
+
         // 1. Thread (skipped when the row already has one: a redelivery, or the inline fallback ran).
         var threadStep = "skipped";
         if (row.GetAttributeValue<EntityReference>("sprk_communicationthread") is null)
@@ -414,14 +460,7 @@ public class CommunicationPostSendJobHandler : IJobHandler
             ownerLookups)).ConfigureAwait(false);
 
         // 5. communication-arrived, once.
-        var arrivedKey = ArrivedKeyFor(id);
-        var arrivedStep = "already-emitted";
-        if (!await _idempotency.IsEventProcessedAsync(arrivedKey, ct).ConfigureAwait(false))
-        {
-            await TimeStage("arrived", () => EmitArrivedAsync(id, ct)).ConfigureAwait(false);
-            await _idempotency.MarkEventAsProcessedAsync(arrivedKey, MarkerRetention, CancellationToken.None).ConfigureAwait(false);
-            arrivedStep = "emitted";
-        }
+        var arrivedStep = await EmitArrivedOnceAsync(id, ct).ConfigureAwait(false);
 
         if (archiveFailure is not null)
         {
@@ -436,6 +475,35 @@ public class CommunicationPostSendJobHandler : IJobHandler
             "[COMM-POSTSEND] job {JobId} done: communication {CommunicationId}: thread {ThreadStep}, archive {ArchiveStep}, enrichment " +
             "{EnrichStep}, arrived {ArrivedStep}.", job.JobId, id, threadStep, archiveStep, enrichStep, arrivedStep);
         return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
+    }
+
+    /// <summary>#4504: the message was deleted after the send (<c>DELETE /api/communications/{id}</c> makes the row inactive).</summary>
+    private static bool IsWithdrawn(Entity row) => row.GetAttributeValue<OptionSetValue>("statecode")?.Value is { } state && state != 0;
+
+    /// <summary><see cref="IsWithdrawn"/> on the row as it is now; a row that no longer exists is withdrawn too.</summary>
+    private async Task<bool> IsWithdrawnAsync(Guid id)
+    {
+        try
+        {
+            return await _entities.RetrieveAsync("sprk_communication", id, ["statecode"], CancellationToken.None).ConfigureAwait(false)
+                is not { } row || IsWithdrawn(row);
+        }
+        catch (Exception ex) when (RecordContainerResolver.IsRecordNotFoundInChain(ex))
+        {
+            return true;
+        }
+    }
+
+    /// <summary>communication-arrived, once per <c>:arrived</c> marker.</summary>
+    private async Task<string> EmitArrivedOnceAsync(Guid id, CancellationToken ct)
+    {
+        var arrivedKey = ArrivedKeyFor(id);
+        if (await _idempotency.IsEventProcessedAsync(arrivedKey, ct).ConfigureAwait(false))
+            return "already-emitted";
+
+        await TimeStage("arrived", () => EmitArrivedAsync(id, ct)).ConfigureAwait(false);
+        await _idempotency.MarkEventAsProcessedAsync(arrivedKey, MarkerRetention, CancellationToken.None).ConfigureAwait(false);
+        return "emitted";
     }
 
     /// <summary>Times one stage of the job (bff-performance-r1 task 004, FR-08): runs <paramref name="work"/> unchanged and records its
@@ -469,8 +537,9 @@ public class CommunicationPostSendJobHandler : IJobHandler
     /// <summary>Enrichment, at most once: skipped after its marker, and when a <c>sprk_emailreviewlog</c> row already names the
     /// communication (durable; field-mapping-r1 Q6). The marker is written after <see cref="ICommunicationEnrichmentService.EnrichAsync"/>
     /// returns; a fault there is logged and not marked.</summary>
-    /// <remarks>Task 165, a saved email (<see cref="CommunicationPostSendPayload.CapturedIncoming"/>): enrichment is all the job does, so a
-    /// fault BEFORE it starts (the review-row read, the rebuild of the message) propagates and the job is retried, nothing having run.
+    /// <remarks>Task 165, a saved email (<see cref="CommunicationPostSendPayload.CapturedIncoming"/>): enrichment (with the AI labels the
+    /// save left out, task 167) is all the job does, so a fault BEFORE it starts (the review-row read, the rebuild of the message, a
+    /// host stopping while the labels are made) propagates and the job is retried, no step having run.
     /// It runs without the host's token: the steps swallow a cancellation, so a host stopping would skip them and the job would still be
     /// marked done. A host that dies leaves the job unsettled; its redelivery finds <c>:enrich-started</c> or a review row and does not run
     /// enrichment a second time.</remarks>
@@ -507,6 +576,10 @@ public class CommunicationPostSendJobHandler : IJobHandler
             if (payload.CapturedIncoming)
             {
                 message = AsCaptured(message);
+
+                // Task 167: the save left the AI labels to this job. Before the start marker (a host that stops here is redelivered, and
+                // stored labels are not asked for again) and before the steps, which read them from the row.
+                await _associations.AddDeferredClassificationAsync(id, message, ct).ConfigureAwait(false);
                 await _idempotency.MarkEventAsProcessedAsync(EnrichStartedKeyFor(id), EnrichStartedRetention, CancellationToken.None).ConfigureAwait(false);
                 bestEffort = true; // from here steps may have written, so a fault is never answered by a re-run
                 await _enrichment.EnrichAsync(
@@ -514,6 +587,8 @@ public class CommunicationPostSendJobHandler : IJobHandler
             }
             else
             {
+                if (payload.Message is not null)
+                    message = AsSentMessage(message);
                 await _enrichment.EnrichAsync(id, CommunicationDirection.Outgoing, message, archivedDocumentId, ownerLookups, ct).ConfigureAwait(false);
             }
         }
@@ -537,6 +612,14 @@ public class CommunicationPostSendJobHandler : IJobHandler
         Subject = message.Subject == EmailUploadCaptureService.MissingSubject ? null : message.Subject,
         From = message.From == EmailUploadCaptureService.MissingSender ? null : message.From,
         BodyText = message.BodyHtml is null ? message.BodyText : GraphMessageNormalizer.HtmlToPlainText(message.BodyHtml),
+    };
+
+    /// <summary>#4504: the rebuilt Message as the send's own envelope had it: the row holds a placeholder where it had no subject, and the
+    /// envelope never named the message it answers.</summary>
+    private static NormalizedMessage AsSentMessage(NormalizedMessage message) => message with
+    {
+        Subject = message.Subject == EmailUploadCaptureService.MissingSubject ? null : message.Subject,
+        InReplyTo = null,
     };
 
     /// <summary>True when enrichment already wrote a review row for the communication (its propose and create-task steps do).</summary>

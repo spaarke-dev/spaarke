@@ -1,0 +1,273 @@
+{
+  "paragraphs": 22,
+  "has_tracked_changes": false,
+  "revised_parts": [],
+  "has_comments": false,
+  "has_hidden_text": false,
+  "sections": [
+    {
+      "index": 0,
+      "number": null,
+      "heading": null,
+      "para_key": "DATA PROCESSING",
+      "auto_numbered": false,
+      "text": "DATA PROCESSING AGREEMENT",
+      "anchor_text": {
+        "visible": "DATA PROCESSING AGREEMENT",
+        "editable": "DATA PROCESSING AGREEMENT"
+      }
+    },
+    {
+      "index": 1,
+      "number": null,
+      "heading": null,
+      "para_key": "This Data Processing",
+      "auto_numbered": false,
+      "text": "This Data Processing Agreement (the “DPA”) forms part of the Cloud Services Agreement dated October 1, 2026 (the “Agreement”) between Ostrander Logistics Corp., a Delaware corporation with offices in Memphis, Tennessee (“Controller”), and Lumenpath Cloud Ltd, a company registered in England and Wales (“Processor”).",
+      "anchor_text": {
+        "visible": "This Data Processing Agreement (the “DPA”) forms part of the Cloud Services Agreement dated October 1, 2026 (the “Agreement”) between Ostrander Logistics Corp., a Delaware corporation with offices in Memphis, Tennessee (“Controller”), and Lumenpath Cloud Ltd, a company registered in England and Wales (“Processor”).",
+        "editable": "This Data Processing Agreement (the “DPA”) forms part of the Cloud Services Agreement dated October 1, 2026 (the “Agreement”) between Ostrander Logistics Corp., a Delaware corporation with offices in Memphis, Tennessee (“Controller”), and Lumenpath Cloud Ltd, a company registered in England and Wales (“Processor”)."
+      }
+    },
+    {
+      "index": 2,
+      "number": "1",
+      "heading": "Scope",
+      "para_key": "1. Scope. Processor",
+      "auto_numbered": false,
+      "text": "1.\tScope. Processor processes Customer Personal Data on behalf of Controller to provide the services under the Agreement. Annex 1 describes the processing.",
+      "anchor_text": {
+        "visible": "1.\tScope. Processor processes Customer Personal Data on behalf of Controller to provide the services under the Agreement. Annex 1 describes the processing.",
+        "editable": "1.\tScope. Processor processes Customer Personal Data on behalf of Controller to provide the services under the Agreement. Annex 1 describes the processing."
+      }
+    },
+    {
+      "index": 3,
+      "number": "2",
+      "heading": "Instructions",
+      "para_key": "2. Instructions.",
+      "auto_numbered": false,
+      "text": "2.\tInstructions. Processor shall process Customer Personal Data only on Controller’s documented instructions and as needed to provide, maintain and improve Processor’s services.",
+      "anchor_text": {
+        "visible": "2.\tInstructions. Processor shall process Customer Personal Data only on Controller’s documented instructions and as needed to provide, maintain and improve Processor’s services.",
+        "editable": "2.\tInstructions. Processor shall process Customer Personal Data only on Controller’s documented instructions and as needed to provide, maintain and improve Processor’s services."
+      }
+    },
+    {
+      "index": 4,
+      "number": "3",
+      "heading": "Aggregated Data",
+      "para_key": "3. Aggregated",
+      "auto_numbered": false,
+      "text": "3.\tAggregated Data. Processor may create aggregated and de-identified data from Customer Personal Data and use it for any purpose, including training machine learning models.",
+      "anchor_text": {
+        "visible": "3.\tAggregated Data. Processor may create aggregated and de-identified data from Customer Personal Data and use it for any purpose, including training machine learning models.",
+        "editable": "3.\tAggregated Data. Processor may create aggregated and de-identified data from Customer Personal Data and use it for any purpose, including training machine learning models."
+      }
+    },
+    {
+      "index": 5,
+      "number": "4",
+      "heading": "Personnel",
+      "para_key": "4. Personnel.",
+      "auto_numbered": false,
+      "text": "4.\tPersonnel. Processor shall ensure that the persons it authorises to process Customer Personal Data are bound by confidentiality, are trained in data protection and have access only as needed to provide the services.",
+      "anchor_text": {
+        "visible": "4.\tPersonnel. Processor shall ensure that the persons it authorises to process Customer Personal Data are bound by confidentiality, are trained in data protection and have access only as needed to provide the services.",
+        "editable": "4.\tPersonnel. Processor shall ensure that the persons it authorises to process Customer Personal Data are bound by confidentiality, are trained in data protection and have access only as needed to provide the services."
+      }
+    },
+    {
+      "index": 6,
+      "number": "5",
+      "heading": "Security",
+      "para_key": "5. Security.",
+      "auto_numbered": false,
+      "text": "5.\tSecurity. Processor shall implement the technical and organisational measures described in Annex 2, which Processor may update from time to time.",
+      "anchor_text": {
+        "visible": "5.\tSecurity. Processor shall implement the technical and organisational measures described in Annex 2, which Processor may update from time to time.",
+        "editable": "5.\tSecurity. Processor shall implement the technical and organisational measures described in Annex 2, which Processor may update from time to time."
+      }
+    },
+    {
+      "index": 7,
+      "number": "6",
+      "heading": "Sub-processors",
+      "para_key": "6. Sub-processors.",
+      "auto_numbered": false,
+      "text": "6.\tSub-processors. Controller gives Processor general authorisation to engage sub-processors. Processor will publish its current list of sub-processors on its website.",
+      "anchor_text": {
+        "visible": "6.\tSub-processors. Controller gives Processor general authorisation to engage sub-processors. Processor will publish its current list of sub-processors on its website.",
+        "editable": "6.\tSub-processors. Controller gives Processor general authorisation to engage sub-processors. Processor will publish its current list of sub-processors on its website."
+      }
+    },
+    {
+      "index": 8,
+      "number": "7",
+      "heading": "International Transfers",
+      "para_key": "7. International",
+      "auto_numbered": false,
+      "text": "7.\tInternational Transfers. Processor may transfer Customer Personal Data to any country where Processor or its sub-processors operate.",
+      "anchor_text": {
+        "visible": "7.\tInternational Transfers. Processor may transfer Customer Personal Data to any country where Processor or its sub-processors operate.",
+        "editable": "7.\tInternational Transfers. Processor may transfer Customer Personal Data to any country where Processor or its sub-processors operate."
+      }
+    },
+    {
+      "index": 9,
+      "number": "8",
+      "heading": "Data Subject Requests",
+      "para_key": "8. Data Subject",
+      "auto_numbered": false,
+      "text": "8.\tData Subject Requests. Processor shall assist Controller in responding to data subject requests at Processor’s then-current professional services rates.",
+      "anchor_text": {
+        "visible": "8.\tData Subject Requests. Processor shall assist Controller in responding to data subject requests at Processor’s then-current professional services rates.",
+        "editable": "8.\tData Subject Requests. Processor shall assist Controller in responding to data subject requests at Processor’s then-current professional services rates."
+      }
+    },
+    {
+      "index": 10,
+      "number": "9",
+      "heading": "Personal Data Breach",
+      "para_key": "9. Personal Data",
+      "auto_numbered": false,
+      "text": "9.\tPersonal Data Breach. Processor shall notify Controller of a confirmed Personal Data Breach within five (5) business days of confirming it.",
+      "anchor_text": {
+        "visible": "9.\tPersonal Data Breach. Processor shall notify Controller of a confirmed Personal Data Breach within five (5) business days of confirming it.",
+        "editable": "9.\tPersonal Data Breach. Processor shall notify Controller of a confirmed Personal Data Breach within five (5) business days of confirming it."
+      }
+    },
+    {
+      "index": 11,
+      "number": "10",
+      "heading": "Impact Assessments",
+      "para_key": "10. Impact Assessments.",
+      "auto_numbered": false,
+      "text": "10.\tImpact Assessments. Processor shall provide reasonable assistance with data protection impact assessments and prior consultation with supervisory authorities, at Controller’s cost.",
+      "anchor_text": {
+        "visible": "10.\tImpact Assessments. Processor shall provide reasonable assistance with data protection impact assessments and prior consultation with supervisory authorities, at Controller’s cost.",
+        "editable": "10.\tImpact Assessments. Processor shall provide reasonable assistance with data protection impact assessments and prior consultation with supervisory authorities, at Controller’s cost."
+      }
+    },
+    {
+      "index": 12,
+      "number": "11",
+      "heading": "Deletion",
+      "para_key": "11. Deletion.",
+      "auto_numbered": false,
+      "text": "11.\tDeletion. On termination of the Agreement, Processor shall delete Customer Personal Data within one hundred eighty (180) days, except where retention is required by law or serves Processor’s legitimate business purposes.",
+      "anchor_text": {
+        "visible": "11.\tDeletion. On termination of the Agreement, Processor shall delete Customer Personal Data within one hundred eighty (180) days, except where retention is required by law or serves Processor’s legitimate business purposes.",
+        "editable": "11.\tDeletion. On termination of the Agreement, Processor shall delete Customer Personal Data within one hundred eighty (180) days, except where retention is required by law or serves Processor’s legitimate business purposes."
+      }
+    },
+    {
+      "index": 13,
+      "number": "12",
+      "heading": "Audits",
+      "para_key": "12. Audits. Processor",
+      "auto_numbered": false,
+      "text": "12.\tAudits. Processor shall make its current ISO 27001 certificate available to Controller. Controller may not conduct on-site audits.",
+      "anchor_text": {
+        "visible": "12.\tAudits. Processor shall make its current ISO 27001 certificate available to Controller. Controller may not conduct on-site audits.",
+        "editable": "12.\tAudits. Processor shall make its current ISO 27001 certificate available to Controller. Controller may not conduct on-site audits."
+      }
+    },
+    {
+      "index": 14,
+      "number": "13",
+      "heading": "Government Requests",
+      "para_key": "13. Government",
+      "auto_numbered": false,
+      "text": "13.\tGovernment Requests. Processor shall notify Controller of any legally binding request for disclosure by a public authority, unless legally prohibited, and shall disclose only the minimum required.",
+      "anchor_text": {
+        "visible": "13.\tGovernment Requests. Processor shall notify Controller of any legally binding request for disclosure by a public authority, unless legally prohibited, and shall disclose only the minimum required.",
+        "editable": "13.\tGovernment Requests. Processor shall notify Controller of any legally binding request for disclosure by a public authority, unless legally prohibited, and shall disclose only the minimum required."
+      }
+    },
+    {
+      "index": 15,
+      "number": "14",
+      "heading": "Liability",
+      "para_key": "14. Liability.",
+      "auto_numbered": false,
+      "text": "14.\tLiability. Each party’s liability under this DPA is subject to the limitations and exclusions of liability in the Agreement, which caps each party’s aggregate liability at the fees paid in the six (6) months preceding the claim.",
+      "anchor_text": {
+        "visible": "14.\tLiability. Each party’s liability under this DPA is subject to the limitations and exclusions of liability in the Agreement, which caps each party’s aggregate liability at the fees paid in the six (6) months preceding the claim.",
+        "editable": "14.\tLiability. Each party’s liability under this DPA is subject to the limitations and exclusions of liability in the Agreement, which caps each party’s aggregate liability at the fees paid in the six (6) months preceding the claim."
+      }
+    },
+    {
+      "index": 16,
+      "number": "15",
+      "heading": "Precedence",
+      "para_key": "15. Precedence.",
+      "auto_numbered": false,
+      "text": "15.\tPrecedence. This DPA is incorporated into the Agreement. In the event of a conflict, the Agreement prevails over this DPA.",
+      "anchor_text": {
+        "visible": "15.\tPrecedence. This DPA is incorporated into the Agreement. In the event of a conflict, the Agreement prevails over this DPA.",
+        "editable": "15.\tPrecedence. This DPA is incorporated into the Agreement. In the event of a conflict, the Agreement prevails over this DPA."
+      }
+    },
+    {
+      "index": 17,
+      "number": null,
+      "heading": "Annex 1",
+      "para_key": "Annex 1. Description",
+      "auto_numbered": false,
+      "text": "Annex 1.\tDescription of Processing. Any personal data that Controller uploads to the services.",
+      "anchor_text": {
+        "visible": "Annex 1.\tDescription of Processing. Any personal data that Controller uploads to the services.",
+        "editable": "Annex 1.\tDescription of Processing. Any personal data that Controller uploads to the services."
+      }
+    },
+    {
+      "index": 18,
+      "number": null,
+      "heading": "Annex 2",
+      "para_key": "Annex 2. Security",
+      "auto_numbered": false,
+      "text": "Annex 2.\tSecurity Measures. To be agreed.",
+      "anchor_text": {
+        "visible": "Annex 2.\tSecurity Measures. To be agreed.",
+        "editable": "Annex 2.\tSecurity Measures. To be agreed."
+      }
+    },
+    {
+      "index": 19,
+      "number": null,
+      "heading": null,
+      "para_key": "IN WITNESS WHEREOF,",
+      "auto_numbered": false,
+      "text": "IN WITNESS WHEREOF, the parties have executed this DPA as of the date of the Agreement.",
+      "anchor_text": {
+        "visible": "IN WITNESS WHEREOF, the parties have executed this DPA as of the date of the Agreement.",
+        "editable": "IN WITNESS WHEREOF, the parties have executed this DPA as of the date of the Agreement."
+      }
+    },
+    {
+      "index": 20,
+      "number": null,
+      "heading": "Ostrander Logistics Corp",
+      "para_key": "Ostrander Logistics Corp. By:",
+      "auto_numbered": false,
+      "text": "Ostrander Logistics Corp.\tBy: ____________________\tName:\tTitle:",
+      "anchor_text": {
+        "visible": "Ostrander Logistics Corp.\tBy: ____________________\tName:\tTitle:",
+        "editable": "Ostrander Logistics Corp.\tBy: ____________________\tName:\tTitle:"
+      }
+    },
+    {
+      "index": 21,
+      "number": null,
+      "heading": "Lumenpath Cloud Ltd\tBy",
+      "para_key": "Lumenpath Cloud Ltd By:",
+      "auto_numbered": false,
+      "text": "Lumenpath Cloud Ltd\tBy: ____________________\tName:\tTitle:",
+      "anchor_text": {
+        "visible": "Lumenpath Cloud Ltd\tBy: ____________________\tName:\tTitle:",
+        "editable": "Lumenpath Cloud Ltd\tBy: ____________________\tName:\tTitle:"
+      }
+    }
+  ]
+}

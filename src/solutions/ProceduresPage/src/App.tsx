@@ -93,7 +93,10 @@ export const App: React.FC<AppProps> = ({ api, lookups, listData, fileDeps, open
   React.useEffect(() => {
     if (openId || canCreateAsked.current) return;
     canCreateAsked.current = true;
-    void readCanCreate(api).then(setCanCreate);
+    void readCanCreate(api).then(answer => {
+      canCreateAsked.current = answer !== null; // no answer: ask again the next time the list is shown
+      setCanCreate(answer === true);
+    });
   }, [openId, api]);
 
   const readOnly = React.useCallback(() => setAccess('readOnly'), []);

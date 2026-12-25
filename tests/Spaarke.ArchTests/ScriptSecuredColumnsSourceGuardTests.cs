@@ -15,7 +15,9 @@ namespace Spaarke.ArchTests;
 /// <item>the stage column of <c>scripts/Add-ServiceRequestIntakeColumns.ps1</c> (<c>$Table</c>, <c>$StageColumn</c>);</item>
 /// <item><c>sprk_processingjob.sprk_createdbyperson</c> (<c>scripts/Set-ChildRecordCreatorPersonSchema.ps1</c>);</item>
 /// <item>the five person lookups on <c>sprk_importbatch</c> (<see cref="ImportBatchPersonColumns"/>; spaarke-data-onboarding-r1
-/// <c>scripts/dataverse/Setup-OnboardingBatchSchema.ps1</c>, whose default profiles are this pair; #4389).</item>
+/// <c>scripts/dataverse/Setup-OnboardingBatchSchema.ps1</c>, whose default profiles are this pair; #4389);</item>
+/// <item>the columns <c>scripts/rules/Deploy-RulesSimulationTable.ps1</c> marks <c>Secured = $true</c> on its table
+/// (<c>sprk_rulesimulation.sprk_createdbyperson</c>; spaarke-rules-engine-r1).</item>
 /// </list>
 /// The platform System Administrator profile also holds a row on each column on dev; it is not in the source (the platform grants
 /// it), as for every other secured column in <c>Other/FieldSecurityProfiles.xml</c>.
@@ -37,10 +39,12 @@ public class ScriptSecuredColumnsSourceGuardTests
     internal static readonly string[] ImportBatchPersonColumns =
         ["sprk_createdbyperson", "sprk_releasedby", "sprk_rolledbackby", "sprk_stagedby", "sprk_triggerpolicyrequestedby"];
 
+    private const string RulesSimulationScript = "rules/Deploy-RulesSimulationTable.ps1";
+
     private static string Script(string name) => File.ReadAllText(Path.Combine(SourceScan.RepoRoot, "scripts", name));
 
-    /// <summary>The (table.column) pairs the scripts lock for the BFF: the first two read from the scripts where they list them, the rest listed here.</summary>
-    internal static IReadOnlySet<string> ScriptPairs(string documentPointerScript, string serviceRequestScript)
+    /// <summary>The (table.column) pairs the scripts lock for the BFF: read from the scripts that list them (document pointers, intake stage, rules simulation), the rest listed here.</summary>
+    internal static IReadOnlySet<string> ScriptPairs(string documentPointerScript, string serviceRequestScript, string rulesSimulationScript)
     {
         var pairs = new HashSet<string>(StringComparer.Ordinal);
 
@@ -56,6 +60,14 @@ public class ScriptSecuredColumnsSourceGuardTests
         var stage = Regex.Match(serviceRequestScript, @"^\$StageColumn\s*=\s*'([^']+)'", RegexOptions.Multiline);
         if (table.Success && stage.Success)
             pairs.Add($"{table.Groups[1].Value}.{stage.Groups[1].Value}");
+
+        var simulation = Regex.Match(rulesSimulationScript, @"^\$Table\s*=\s*'([^']+)'", RegexOptions.Multiline);
+        if (simulation.Success)
+        {
+            foreach (Match column in Regex.Matches(rulesSimulationScript,
+                @"^\s*@\{[^\r\n]*\bColumn\s*=\s*'([^']+)'[^\r\n]*\bSecured\s*=\s*\$true\b", RegexOptions.Multiline))
+                pairs.Add($"{simulation.Groups[1].Value}.{column.Groups[1].Value}");
+        }
 
         pairs.Add("sprk_processingjob.sprk_createdbyperson");
         foreach (var column in ImportBatchPersonColumns)
@@ -108,16 +120,16 @@ public class ScriptSecuredColumnsSourceGuardTests
 
     private static (IReadOnlySet<string> Pairs, InvoiceFamilyFieldLockSourceGuardTests.SourceInput Source) Real()
     {
-        var pairs = ScriptPairs(Script("Set-DocumentPointerFieldSecurity.ps1"), Script("Add-ServiceRequestIntakeColumns.ps1"));
+        var pairs = ScriptPairs(Script("Set-DocumentPointerFieldSecurity.ps1"), Script("Add-ServiceRequestIntakeColumns.ps1"), Script(RulesSimulationScript));
         return (pairs, InvoiceFamilyFieldLockSourceGuardTests.LoadSource(pairs.Select(p => p.Split('.', 2)[0])));
     }
 
-    [Fact(DisplayName = "ISS-069: the script-applied BFF column locks (document narrowing links, intake stage, processing job creator) ship in SpaarkeMaster")]
+    [Fact(DisplayName = "ISS-069: the script-applied BFF column locks (document narrowing links, intake stage, processing job creator, rules simulation person) ship in SpaarkeMaster")]
     public void TheSolutionSource_ShipsTheScriptAppliedLocks()
     {
         var (pairs, source) = Real();
         Assert.True(pairs.SetEquals(["sprk_document.sprk_parentdocument", "sprk_document.sprk_relatedcommunication",
-                "sprk_servicerequest.sprk_intakestage", "sprk_processingjob.sprk_createdbyperson",
+                "sprk_servicerequest.sprk_intakestage", "sprk_processingjob.sprk_createdbyperson", "sprk_rulesimulation.sprk_createdbyperson",
                 .. ImportBatchPersonColumns.Select(c => $"sprk_importbatch.{c}")]),
             "the scripts' lists parsed to " + string.Join(", ", pairs.Order(StringComparer.Ordinal)) + " — a list changed or its format did");
 
@@ -157,12 +169,33 @@ public class ScriptSecuredColumnsSourceGuardTests
             SourceProblems(pairs, source with { Profiles = withoutBatchReader }));
     }
 
+    [Fact(DisplayName = "Rules simulation control: the real source with sprk_createdbyperson unsecured, or without either profile row, fails (must fire)")]
+    public void TheRulesSimulationPerson_UnsecuredOrWithoutARow_Fails()
+    {
+        const string pair = "sprk_rulesimulation.sprk_createdbyperson";
+        var (pairs, source) = Real();
+        Assert.Contains(pair, pairs);
+        Assert.Empty(SourceProblems(pairs, source));
+
+        var simulation = new XDocument(source.Entities["sprk_rulesimulation"]);
+        simulation.Descendants("attribute").Single(a => (string?)a.Element("LogicalName") == "sprk_createdbyperson").Element("IsSecured")!.Value = "0";
+        var entities = new Dictionary<string, XDocument>(source.Entities, StringComparer.Ordinal) { ["sprk_rulesimulation"] = simulation };
+        Assert.Equal([$"{pair} is IsSecured=0 in Entity.xml, expected 1"], SourceProblems(pairs, source with { Entities = entities }));
+
+        foreach (var profile in new[] { InvoiceFamilyFieldLockSourceGuardTests.ReaderProfileName, InvoiceFamilyFieldLockSourceGuardTests.WriterProfileName })
+        {
+            var withoutRow = new XDocument(source.Profiles);
+            RowsOn(withoutRow, profile, "sprk_rulesimulation", "sprk_createdbyperson").Single().Remove();
+            Assert.Equal([$"{pair}: '{profile}' has 0 permissions, expected 1"], SourceProblems(pairs, source with { Profiles = withoutRow }));
+        }
+    }
+
     [Fact(DisplayName = "ISS-069 control: a column added to the script's DocumentNarrowingLinks list and not to the source fails (must fire)")]
     public void AScriptColumnTheSourceLacks_Fails()
     {
         var script = Regex.Replace(Script("Set-DocumentPointerFieldSecurity.ps1"),
             @"(DocumentNarrowingLinks\s*=\s*@\{[^\r\n]*?Columns\s*=\s*@\()", "$1'sprk_notlocked', ", RegexOptions.Multiline);
-        var pairs = ScriptPairs(script, Script("Add-ServiceRequestIntakeColumns.ps1"));
+        var pairs = ScriptPairs(script, Script("Add-ServiceRequestIntakeColumns.ps1"), Script(RulesSimulationScript));
         Assert.Contains("sprk_document.sprk_notlocked", pairs);
 
         var problems = SourceProblems(pairs, InvoiceFamilyFieldLockSourceGuardTests.LoadSource(pairs.Select(p => p.Split('.', 2)[0])));

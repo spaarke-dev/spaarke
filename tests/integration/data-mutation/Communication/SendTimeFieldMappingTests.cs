@@ -16,10 +16,10 @@ using Spaarke.Dataverse;
 using Spaarke.Dataverse.FieldMapping;
 using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Configuration;
-using Sprk.Bff.Api.Infrastructure.Exceptions;
-using Sprk.Bff.Api.Infrastructure.Graph;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Infrastructure.Exceptions;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
+using Sprk.Bff.Api.Infrastructure.Graph;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Communication.Channels;
@@ -467,6 +467,47 @@ public class SendTimeFieldMappingTests
         _callerRead.Paths.Should().ContainSingle("the access-model column is judged by the caller's read");
         _log.Entries.Should().Contain(e => e.Level == LogLevel.Warning
                                            && e.Message.Contains(AccessModelSourceColumns.ReadAsTheCallerWarning("sprk_subject")));
+        _log.Messages.Should().NotContain(m => m.Contains("not-to-be-copied"));
+    }
+
+    /// <summary>
+    /// A later rule for the same target reads the access-model column: the caller cannot read it, so it copies nothing and the body
+    /// keeps the business rule's value, and a field-secured business column of the filing parent still fills the subject.
+    /// </summary>
+    [Theory]
+    [InlineData("sprk_isinternalonly")]
+    [InlineData("sprk_accesspermission")]
+    public async Task ARuleReadingAnAccessModelColumn_TheCallerCannotRead_CopiesNothing_AndTheBusinessColumnsStillFill(string accessColumn)
+    {
+        _profiles
+            .Setup(p => p.GetFieldMappingProfileWithRulesAsync("sprk_analysis", "sprk_communication", true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new FieldMappingProfileEntity
+            {
+                Name = "Analysis to Communication",
+                SourceEntity = "sprk_analysis",
+                TargetEntity = "sprk_communication",
+                IsActive = true,
+                Rules =
+                [
+                    CopyRule("sprk_name", "sprk_subject", 0),
+                    CopyRule("sprk_description", "sprk_body", 1),
+                    CopyRule(accessColumn, "sprk_body", 2),
+                ],
+            });
+        _analysis = Analysis(AnalysisId);
+        _analysis[accessColumn] = "not-to-be-copied";
+        _callerRead = MappingSourceCallerReadDouble.MirroringAppReads(_entities);
+        _callerRead.Secured.Add(accessColumn);
+        _callerRead.Secured.Add("sprk_name");
+        _log = new Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership.CapturingLog<CommunicationService>();
+
+        await Sut().SendAsync(Email(subject: "", body: "", Analysed()), Http());
+
+        var message = _graph.SendMailBody().Prop("message");
+        message.Prop("subject").GetString().Should().Be(AnalysisTitle, "a business column of the filing parent is copied");
+        message.Prop("body").Prop("content").GetString().Should().Be(AnalysisSummary, "nothing was copied from the access-model column");
+        _log.Entries.Should().Contain(e => e.Level == LogLevel.Warning
+                                           && e.Message.Contains(AccessModelSourceColumns.ReadAsTheCallerWarning("sprk_body")));
         _log.Messages.Should().NotContain(m => m.Contains("not-to-be-copied"));
     }
 

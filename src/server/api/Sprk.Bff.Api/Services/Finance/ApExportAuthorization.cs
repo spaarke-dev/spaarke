@@ -19,7 +19,7 @@ namespace Sprk.Bff.Api.Services.Finance;
 /// replaces the privilege constants and the body of <see cref="AuthorizeExportAsync"/> here and changes nothing else: not the endpoints, not the
 /// service, not the export flow.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> Existing: <see cref="CallerReadCheck"/> (the per-record rights probe the approval and review
-/// services use) and <see cref="CallerRecordAccessProbe.CallerHoldsPrivilegeAsync"/> (the table-privilege question). Extension: both are reused unchanged;
+/// services use) and <see cref="CallerRecordAccessProbe.CallerPrivilegeAnswerAsync"/> (the table-privilege question). Extension: both are reused unchanged;
 /// the class only composes them under one name so the decision has one home. Cost of doing nothing: the route filter and the service would each
 /// spell the rule, and moving to a dedicated right later would mean editing the export flow (the owner asked that it not).</para>
 /// </remarks>
@@ -98,10 +98,16 @@ public sealed class ApExportAuthorization
 
         try
         {
-            if (!await _probe.CallerHoldsPrivilegeAsync(caller.AccessToken, CreateBatchPrivilege, ct).ConfigureAwait(false))
+            switch (await _probe.CallerPrivilegeAnswerAsync(caller.AccessToken, CreateBatchPrivilege, ct).ConfigureAwait(false))
             {
-                _logger.LogWarning("AP export refused: the caller does not hold {Privilege}", CreateBatchPrivilege);
-                return ApExportAuthorizationOutcome.NotPermitted;
+                case CallerPrivilegeAnswer.Held:
+                    break;
+                case CallerPrivilegeAnswer.NotHeld:
+                    _logger.LogWarning("AP export refused: the caller does not hold {Privilege}", CreateBatchPrivilege);
+                    return ApExportAuthorizationOutcome.NotPermitted;
+                default:
+                    // Dataverse did not answer: not a missing right (#4351), and never an allow.
+                    return ApExportAuthorizationOutcome.Undetermined;
             }
 
             // Each right is asked of Dataverse as the caller, on every invoice: Write (the decide right), then Read (the batch carries the invoice's
@@ -153,9 +159,14 @@ public sealed class ApExportAuthorization
 
         try
         {
-            if (!await _probe.CallerHoldsPrivilegeAsync(caller.AccessToken, CreateBatchPrivilege, ct).ConfigureAwait(false))
+            switch (await _probe.CallerPrivilegeAnswerAsync(caller.AccessToken, CreateBatchPrivilege, ct).ConfigureAwait(false))
             {
-                return [];
+                case CallerPrivilegeAnswer.Held:
+                    break;
+                case CallerPrivilegeAnswer.NotHeld:
+                    return [];
+                default:
+                    return null; // not determined (#4351): never the empty list of a caller who may export nothing
             }
 
             // The same two rights as the batch request, narrowing the list in turn: what is left is what the batch request would accept.

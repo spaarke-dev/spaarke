@@ -17,7 +17,7 @@ last-reviewed: 2026-11-05
 
 **Does**: closes out the Project Issue cleanly — sets Status, captures Closed Date, captures final task counts, closes the Issue, writes a local `.archived` marker file.
 
-**Does NOT**: delete the worktree. Spaarke operators **keep worktrees long after project archive** as long-lived dev environments. Worktree cleanup is a separate workflow (manual `git worktree remove`, or a dedicated cleanup skill if/when one exists).
+**Does NOT**: delete the worktree. Spaarke operators **keep worktrees long after project archive** as long-lived dev environments. Worktree cleanup is a separate workflow (`pwsh scripts/worktree/Remove-WorktreeSafe.ps1 -Path <path>`, never a bare `git worktree remove`, which deletes through junctions).
 
 **Spec deviation note**: This overrides the original D-18 / NFR-09 in `spec.md` which called for worktree deletion. The override is operator-driven (decision: 2026-06-25 walkthrough feedback).
 

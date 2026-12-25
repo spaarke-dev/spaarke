@@ -59,6 +59,7 @@ using System.Collections.Concurrent;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Invariants;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Communication.Access;
@@ -225,6 +226,19 @@ public enum UnfiledOwnership
     /// <see cref="KeepCreator"/>.
     /// </summary>
     UnfiledCommunication = 2,
+
+    /// <summary>
+    /// The create of a Message filed under no record (<c>CommunicationService.ResolveOutboundOwnerAsync</c>): it is owned by the
+    /// Direct message owner team from its create, and its readers are the people it is shared with. Refused when that team is not
+    /// set up, is only partly configured or fails a check (<see cref="RecordOwnerRefusal.DirectTeamUnusable"/>), or cannot be read
+    /// (<see cref="RecordOwnerRefusal.DirectTeamUnavailable"/>): the creating identity is never the fallback. A row that names a
+    /// parent never takes this branch, and a Secure-only parent decides first. An email keeps <see cref="KeepCreator"/>.
+    /// </summary>
+    /// <remarks>Component Justification (CLAUDE.md §11): (1) Existing — <see cref="KeepCreator"/> and
+    /// <see cref="UnfiledCommunication"/>, whose answers for a row with no parent leave the owner unset. (2) Extension — one more
+    /// value in this set, answered by the lookup this resolver already holds; no new service, setting or lookup. (3) Cost of doing
+    /// nothing — the send would have to choose a team itself, outside the one place that answers owners.</remarks>
+    DirectMessageTeam = 3,
 }
 
 /// <summary>
@@ -669,6 +683,18 @@ public sealed record RecordOwnershipContext
     {
         ArgumentNullException.ThrowIfNull(row);
         return ParentsOf(row.Attributes, row.LogicalName);
+    }
+
+    /// <summary>
+    /// The records a row is filed under, for field mapping: <see cref="ParentsOf(IEnumerable{KeyValuePair{string, object}}, string?)"/>
+    /// without the lookups that count for the Secure decision only (<see cref="RecordOwnershipResolver.IsSecureOnlyParent"/>). The
+    /// field-mapping push leaves the same lookups out. Never used for the Secure decision, which reads every parent; the
+    /// owner's primary order leaves the same lookups out itself (<see cref="OrderedParentsOf"/>).
+    /// </summary>
+    public static IReadOnlyList<RecordOwnershipParent> FilingParentsOf(IEnumerable<KeyValuePair<string, object>> fields, string? table)
+    {
+        ArgumentNullException.ThrowIfNull(fields);
+        return ParentsOf(fields.Where(f => !RecordOwnershipResolver.IsSecureOnlyParent(table, f.Key)), table);
     }
 
     /// <summary>
@@ -2658,80 +2684,15 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
     /// organization-owned reference tables (<c>sprk_recordtype_ref</c>), which have no owning business unit at all.
     /// Pinned by test; a table added here must be UserOwned (a parent with no owning business unit refuses).
     /// </remarks>
-    public static readonly IReadOnlyList<string> OwnershipParentEntities =
-    [
-        "sprk_project",
-        "sprk_matter",
-        "sprk_workassignment",
-        "sprk_servicerequest",
-        "sprk_agreement",
-        "sprk_analysis",
-        "sprk_billingevent",
-        "sprk_budget",
-        "sprk_communication",
-        "sprk_document",
-        "sprk_event",
-        "sprk_invoice",
-        "sprk_kpiassessment",
-        "sprk_memo",
-        // unified-access-control-r2 #2084 (owner round 102 item 4): a rule scoped to a matter is that matter's child, and the
-        // parent of its versions. sprk_policyversion is NOT listed: it is a lineage child only (SecureChildLineage), like
-        // sprk_signal, because Signals and Decision Records name the version they cite, which files nothing.
-        "sprk_policy",
-        // ebilling-r1 task 089a (procedure model 5.2): a Procedure assignment is its record's child, and a record-scoped rule
-        // set is its record's child and the parent of its rules. Both UserOwned (live spaarkedev1 2026-11-03).
-        "sprk_procedureassignment",
-        "sprk_reportcard",
-        "sprk_ruleset",
-        "sprk_spendsignal",
-        "sprk_spendsnapshot",
-        "sprk_todo",
-    ];
-
-    private static readonly HashSet<string> ParentSet = new(OwnershipParentEntities, StringComparer.OrdinalIgnoreCase);
-
-    /// <summary>
-    /// #2084: lookups to an ownership-parent table that CITE rather than file — (table, column). A Signal names the rule that
-    /// raised it (<c>sprk_signal.sprk_policy</c>); it is filed under its subject and core record, never under the rule
-    /// (SecureChildLineage leaves the lookup out). Read as a parent, an all-matters rule owned in its author's business unit
-    /// would decide an ordinary Signal's team on an Unsecure, and a rule held by a Secure matter would pull a Signal about
-    /// another matter into isolation. The one predicate every parent derivation applies: <see cref="RecordOwnershipContext.ParentsOf(IEnumerable{KeyValuePair{string, object}}, string?)"/>
-    /// (and through it <see cref="RecordOwnershipContext.ParentsOf(Entity)"/> and <see cref="RecordOwnershipContext.ForChild"/>) and
-    /// <c>OwnedChildWrite.ParentsOf</c>.
-    /// </summary>
-    private static readonly HashSet<(string Table, string Column)> CitationLookups = new(
-        [("sprk_signal", "sprk_policy"),
-         // ebilling-r1 task 095a: a from-email submission's link to the .eml it was read from. The .eml is an ownership-parent table
-         // (sprk_document); read as a parent it would file the submission under the email (and under a Restricted email's isolation).
-         // The submission is filed under its core record only; the link is a plain reference (SubmissionSourceEmailLinkNotFilingGuardTests).
-         ("sprk_invoicesubmission", "sprk_sourceemaildocument"),
-         // ebilling-r1 task 089a (procedure model 5.2): a Procedure assignment names what it assigns, pins or excludes; it is
-         // filed under its record only. sprk_excludedpolicy targets an ownership-parent table (sprk_policy): read as a parent it
-         // would file the override under the rule (and under a record-scoped rule's isolation). The other two target tables that
-         // are no ownership parent; they are listed so the assignment's whole citation set is one declaration.
-         ("sprk_procedureassignment", "sprk_excludedpolicy"),
-         ("sprk_procedureassignment", "sprk_procedure"),
-         ("sprk_procedureassignment", "sprk_pinnedversion"),
-         // 089a review K7: a legacy uploaded rule set carries the document it was read from (RuleSetService stamps it). The document
-         // is an ownership-parent table; read as a parent it would file the set under that document (and under its record's
-         // isolation). A rule set is filed under its Procedure or core record only; the document link is provenance, not parentage.
-         // ebilling-r1 task 116: the column stays until Remove-EbillingSourceDocumentColumns.ps1 runs with -Delete (after this BFF is
-         // deployed); rows can still hold it until then. Remove this entry in the same change as that -Delete run, not before.
-         ("sprk_ruleset", "sprk_sourcedocument"),
-         // task 056 (field-mapping-server-write-path-r1). A private message's context reference decides where its two participants
-         // see it, never filing, ownership or secure-if-any. It is deliberately NOT a Secure-only lookup, because both participants
-         // are checked at send.
-         ("sprk_communication", PrivateContextColumns.Matter),
-         ("sprk_communication", PrivateContextColumns.Project),
-         ("sprk_communication", PrivateContextColumns.WorkAssignment)], CitationComparer.Instance);
+    public static readonly IReadOnlyList<string> OwnershipParentEntities = OwnershipParents.Tables;
 
     /// <summary>True when <paramref name="column"/> of <paramref name="table"/> cites a record rather than files the row under it.</summary>
     public static bool IsCitation(string? table, string? column) =>
-        table is not null && column is not null && CitationLookups.Contains((table, column));
+        OwnershipParents.IsCitation(table, column);
 
     /// <summary>
     /// UAC task 194b V-fix 3 (coordinator ruling, 2026-10-28): lookups to an ownership-parent table that count for
-    /// SECURE-IF-ANY only — (table, column). The opposite rule to <see cref="CitationLookups"/>: a citation is left out of
+    /// SECURE-IF-ANY only — (table, column). The opposite rule to a citation (<see cref="IsCitation"/>): a citation is left out of
     /// secure-if-any; one of these is IN secure-if-any and OUT of the primary order. An editable copy's link to the
     /// byte-identical canonical it was saved as (<c>sprk_document.sprk_canonicaldocument</c>, Compose and Office): a copy of
     /// Secure content is Secure, but an ordinary canonical never decides the copy's business unit — following it would hand
@@ -2827,7 +2788,7 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
 
     /// <summary>True when a lookup to <paramref name="entityLogicalName"/> files a child under a parent for ownership.</summary>
     public static bool IsOwnershipParent(string? entityLogicalName) =>
-        !string.IsNullOrWhiteSpace(entityLogicalName) && ParentSet.Contains(entityLogicalName);
+        OwnershipParents.Contains(entityLogicalName);
 
     /// <summary>
     /// True for a CHILD table whose owner a generic re-filing must re-derive: an ownership parent that is not itself a
@@ -3137,6 +3098,9 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
             return RecordOwnerResolution.Unchanged(
                 "no parent is named; this writer's unfiled rows keep their creating identity (task 146 E1)");
         }
+
+        if (context.WhenUnfiled == UnfiledOwnership.DirectMessageTeam)
+            return await UnfiledMessageOwnerAsync(ct).ConfigureAwait(false);
 
         // fm task 054 piece 3b: a re-file asks the Direct rule first (ReparentAsync, DirectUnfileAnswerAsync). uac-r2 task 197a
         // (#2722): a communication that is not an eligible Direct message is decided in NonDirectUnfileAnswerAsync, from the facts
@@ -5690,6 +5654,39 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
         static RecordOwnerResolution UnfileUnavailable() => RecordOwnerResolution.Refused(
             RecordOwnerRefusal.DirectTeamUnavailable,
             "the Direct message owner team could not be read, so a Direct message cannot be unfiled now; nothing was written, try again");
+    }
+
+    /// <summary>
+    /// The owner of a Message created under no record (<see cref="UnfiledOwnership.DirectMessageTeam"/>): the Direct message owner
+    /// team when the one lookup (<see cref="DirectMessageOwnerTeam.ResolveDirectMessageOwnerTeamAsync"/>) resolves with no fault;
+    /// otherwise a refusal, never another owner.
+    /// </summary>
+    private async Task<RecordOwnerResolution> UnfiledMessageOwnerAsync(CancellationToken ct)
+    {
+        if (_directMessageOwnerTeam is null)
+        {
+            return RecordOwnerResolution.Refused(
+                RecordOwnerRefusal.DirectTeamUnusable, "the Direct message owner team lookup is not available");
+        }
+
+        var direct = await _directMessageOwnerTeam.ResolveDirectMessageOwnerTeamAsync(ct).ConfigureAwait(false);
+        if (direct.Fault is not null)
+        {
+            _logger.LogWarning(direct.Fault,
+                "Refusing to resolve an owner for a Message filed under no record: the Direct message owner team could not be read ({Refusal}).",
+                direct.Refusal);
+            return RecordOwnerResolution.Refused(
+                RecordOwnerRefusal.DirectTeamUnavailable, "the Direct message owner team could not be read; try again");
+        }
+
+        if (direct.IsResolved && direct.TeamId is { } team && team != Guid.Empty)
+            return RecordOwnerResolution.Owned(team);
+
+        _logger.LogWarning(
+            "Refusing to resolve an owner for a Message filed under no record: the Direct message owner team is not usable ({Refusal}, "
+            + "missing setting {MissingSetting}).", direct.Refusal, direct.MissingSetting);
+        return RecordOwnerResolution.Refused(
+            RecordOwnerRefusal.DirectTeamUnusable, "the Direct message owner team is not set up for use");
     }
 
     /// <summary>

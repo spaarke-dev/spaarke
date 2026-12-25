@@ -285,7 +285,8 @@ public sealed class SecureRecordSetupProcedure
     /// and the retry marker from 1.3.7.0, which also creates that column. S28 requires every one: an absent column or an
     /// incomplete lock refuses. Exactly scripts/Set-ThreadFlagFieldSecurity.ps1's
     /// $Targets; BffManagedLinkColumnLockListTests pins this list to the script and the package. Whether the Direct-message
-    /// feature is on is a separate matter: the DirectMessage:* settings (deployment guide §7.4), which provisioning does not set.
+    /// feature is on is a separate matter: the DirectMessage:* settings, which H9 writes only after H7b and H7c completed in the
+    /// run (deployment guide §7.4).
     /// </summary>
     public static readonly IReadOnlyList<(string Table, string Column)> MessageAccessColumns =
     [

@@ -92,6 +92,9 @@ public sealed class FakeSecureRecordSetupDataverse : ISecureRecordSetupDataverse
     /// <summary>#2429 (H7c): what the platform stores for a written orgdborgsettings (default: the value as written).</summary>
     internal Func<string, string>? OrgWriteEffect { get; set; }
 
+    /// <summary>H7c: a name Dataverse's own match answers with another unit (a renamed or misnamed one).</summary>
+    internal Dictionary<string, Guid> UnitsFoundByName { get; } = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>#2429 (H7c): RemoveMembersTeam is accepted but does not stick (verify-phase tests).</summary>
     internal bool RemoveTeamMembersIgnored { get; set; }
 
@@ -852,7 +855,9 @@ public sealed class FakeSecureRecordSetupDataverse : ISecureRecordSetupDataverse
     {
         Read(nameof(FindAllBusinessUnitsByNameAsync));
         return Task.FromResult<IReadOnlyList<SecureSetupBusinessUnit>>(
-            Units.Where(u => string.Equals(FoldAccents(u.Name), FoldAccents(name), StringComparison.OrdinalIgnoreCase)).ToArray());
+            Units.Where(u => UnitsFoundByName.TryGetValue(name, out var other)
+                ? u.Id == other
+                : string.Equals(FoldAccents(u.Name), FoldAccents(name), StringComparison.OrdinalIgnoreCase)).ToArray());
     }
 
     public Task<IReadOnlyList<SecureSetupTeam>> ListRoleTeamsAsync(SecureRecordSetupTarget target, Guid roleId, CancellationToken cancellationToken)
@@ -922,7 +927,7 @@ public sealed class FakeSecureRecordSetupDataverse : ISecureRecordSetupDataverse
     {
         Write($"CreateBusinessUnit {name}");
         var id = Guid.NewGuid();
-        Units.Add(new SecureSetupBusinessUnit(id, name, parentId));
+        Units.Add(new SecureSetupBusinessUnit(id, name, parentId, IsDisabled: false));
         var defaultTeam = AddTeam(id, name, isDefault: true);
         if (NewUnitDefaultTeamGetsSystemAdministrator)
         {

@@ -77,6 +77,7 @@ public sealed class ArmTemplateInspector
         var unpinned = FindUnpinnedModelDeployment(document.RootElement);
         var kvRefIdentity = FindSystemAssignedKvRefIdentity(document.RootElement);
         var missingOutputs = FindMissingRequiredOutputs(document.RootElement);
+        var missingParameters = FindMissingParameters(document.RootElement, request);
 
         _logger.LogInformation(
             "ArmTemplateInspector: template={TemplateKey} blob={Blob} version={Version} unpinnedModel={Unpinned} kvRefIdentityInvalid={KvRefInvalid} missingOutputs={MissingOutputs}",
@@ -88,8 +89,21 @@ public sealed class ArmTemplateInspector
             UnpinnedModelReference: unpinned ?? string.Empty,
             HasInvalidKvRefIdentity: kvRefIdentity is not null,
             KvRefIdentityReference: kvRefIdentity ?? string.Empty,
-            MissingRequiredOutputs: missingOutputs);
+            MissingRequiredOutputs: missingOutputs,
+            MissingParameters: missingParameters);
     }
+
+    /// <summary>The secure parameter for the existing app settings, when the request sends it and the template does not declare it as secure.</summary>
+    internal static IReadOnlyList<string> FindMissingParameters(JsonElement root, BicepDeployRequest request)
+        => request.ExistingAppSettings is not { Count: > 0 }
+           || (root.ValueKind == JsonValueKind.Object
+               && root.TryGetProperty("parameters", out var parameters)
+               && parameters.ValueKind == JsonValueKind.Object
+               && parameters.TryGetProperty(ArmDeploymentRunner.ExistingAppSettingsParameter, out var declared)
+               && declared.TryGetProperty("type", out var type)
+               && string.Equals(type.GetString(), "secureObject", StringComparison.OrdinalIgnoreCase))
+            ? []
+            : [ArmDeploymentRunner.ExistingAppSettingsParameter];
 
     /// <summary>
     /// R4: the names in <see cref="ArmDeploymentRunner.RequiredOutputNames"/> that the template's top-level
@@ -264,9 +278,13 @@ public sealed class ArmTemplateInspector
 /// <param name="MissingRequiredOutputs">
 /// Task 246 (R4): required ARM outputs the template does not declare; <c>null</c> or empty when it declares all.
 /// </param>
+/// <param name="MissingParameters">
+/// Parameters the request sends and the template does not declare as it must; <c>null</c> or empty when there is none.
+/// </param>
 public sealed record BicepTemplateInspectionResult(
     bool HasUnpinnedModelDeployment,
     string UnpinnedModelReference,
     bool HasInvalidKvRefIdentity = false,
     string KvRefIdentityReference = "",
-    IReadOnlyList<string>? MissingRequiredOutputs = null);
+    IReadOnlyList<string>? MissingRequiredOutputs = null,
+    IReadOnlyList<string>? MissingParameters = null);

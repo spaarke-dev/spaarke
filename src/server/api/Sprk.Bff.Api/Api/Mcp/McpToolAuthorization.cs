@@ -77,17 +77,27 @@ public static class McpToolAuthorization
         "spaarke_create_task", // r2 task 036: one event through IEventsCapability.CreateAsync; retry key per caller
         "spaarke_complete_task", // r2 task 036: one event through IEventsCapability.CompleteAsync; a completed task is success; retry key per caller
         "spaarke_get_matter_summary", // r2 task 032c: may start the matter-summary Binding run (ADR-052 amendment row 1b); retry key per caller
+        "spaarke_create_record", // r3 task 024: stages a create draft in the draft store (no Dataverse or SPE write); retry key per caller
+        "spaarke_update_record", // r3 task 042: stages an update proposal in the draft store (no Dataverse or SPE write); retry key per caller
+        "spaarke_review_agreement", // specialist-legal-agents-contracts-r2 task 020: starts a detached general contract review run (one engine dispatch, ADR-052); retry key per caller
+        "spaarke_summarize_redline", // specialist-legal-agents-contracts-r2 task 021: starts a detached redline-summary run (one markup dispatch, ADR-052); retry key per caller
     };
 
     /// <summary>
     /// The read-only tools that must still be app-only (<c>_meta.ui.visibility</c> exactly <c>["app"]</c>): they return what only a widget
     /// may show, never the model (ADR-015). <see cref="ValidateTool"/> refuses startup when one is declared otherwise, as it does for a
     /// write that is not app-only. r2 task 037b adds <c>spaarke_get_playbook_run_results</c> (a run's output content). An allow-list a
-    /// tool task adds to, pinned by the tool's own tests.
+    /// tool task adds to, pinned by the tool's own tests. r3 task 043 also names one write, <c>spaarke_save_record_changes</c>, so its
+    /// app-only declaration is pinned by name and not only by the not-a-model-callable-write rule.
     /// </summary>
     public static readonly IReadOnlySet<string> AppOnlyTools = new HashSet<string>(StringComparer.Ordinal)
     {
         "spaarke_get_playbook_run_results", // r2 task 037b: the run's results, for the playbook run widget only
+        "spaarke_get_record_card", // r3 task 012: card values, widget only
+        "spaarke_search_record_lookup", // r3 task 025: lookup candidates (names, emails), widget only
+        "spaarke_get_record_draft", // r3 task 024: the draft's hints, file names and pre-fill values, widget only
+        "spaarke_commit_record_create", // r3 task 026: a write (the create form's Create/Cancel), widget only; pinned app-only by name as well
+        "spaarke_save_record_changes", // r3 task 043: a write (the record card's Save/Cancel), widget only; pinned app-only by name as well
     };
 
     // The full name of the ASP.NET Core anonymity metadata interface. Matched by name because the anonymity guard

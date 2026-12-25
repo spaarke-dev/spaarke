@@ -238,7 +238,7 @@ public sealed class PrefillParityTests
 
         var result = await h.Project().AnalyzeFilesAsync(Upload("project.docx"), "user-1", h.HttpContext, CancellationToken.None);
 
-        result.Should().BeEquivalentTo(ProjectPreFillResponse.Empty());
+        result.Should().BeEquivalentTo(ProjectPreFillResponse.Empty(ProjectPreFillService.NotConfiguredReasonCode));
         h.AssertNoAi();
     }
 

@@ -16,11 +16,13 @@ import {
   afterWriteFailure,
   failedReloadNotice,
   canCreateProcedure,
+  canImportRates,
   groupPublishErrors,
   readCanCreate,
   overlapLine,
   procedureControls,
   publishResultNotice,
+  rateCardControls,
   retireVersionMessage,
   versionControls,
   type WriteButton,
@@ -101,7 +103,9 @@ describe('each write button follows its own permission flag (owner option A)', (
     const p = procedureControls('byFlags', pv);
     const c = versionControls('byFlags', pv, pv.versions[0], 'none');
     return { edit: p.edit, addVersion: p.addVersion, retire: p.retire, changeDates: c.changeDates, upload: c.upload,
-      startDrafting: c.startDrafting, publish: c.publish, retireVersion: c.retire };
+      startDrafting: c.startDrafting, publish: c.publish, retireVersion: c.retire,
+      importRates: canImportRates('byFlags', pv, pv.versions[0], 'none'),
+      manageRates: rateCardControls('byFlags', pv, pv.versions[0], { id: 'card', name: 'Rates', status: 'Draft', effectiveFrom: null, effectiveTo: null }).remove };
   };
 
   it('each flag false, null or missing hides exactly its own button', () => {
@@ -115,7 +119,9 @@ describe('each write button follows its own permission flag (owner option A)', (
         const after = buttons(withFlag(base, button, value));
         expect([button, value, after[button]]).toEqual([button, value, false]);
         for (const other of Object.keys(before) as WriteButton[]) {
-          if (other !== button) expect([button, other, after[other]]).toEqual([button, other, before[other]]);
+          // Import stores the workbook as the version's document, so it also needs the version's upload flag.
+          const expected = button === 'upload' && other === 'importRates' ? false : before[other];
+          if (other !== button) expect([button, other, after[other]]).toEqual([button, other, expected]);
         }
       }
     }
@@ -160,9 +166,12 @@ describe('New Procedure follows canCreate', () => {
     expect(await readCanCreate(api(Promise.resolve(ok({ canCreate: false }))))).toBe(false);
     expect(await readCanCreate(api(Promise.resolve(ok({ canCreate: null }))))).toBe(false);
     expect(await readCanCreate(api(Promise.resolve(ok({}))))).toBe(false);
-    expect(await readCanCreate(api(Promise.resolve(failed<ProcedureCreatePermissions>(500, null))))).toBe(false);
+    expect(await readCanCreate(api(Promise.resolve(failed<ProcedureCreatePermissions>(500, null))))).toBeNull(); // no answer: hidden, and asked again
     expect(await readCanCreate(api(Promise.resolve(failed<ProcedureCreatePermissions>(403, null))))).toBe(false);
-    expect(await readCanCreate(api(Promise.reject(new Error('lost'))))).toBe(false);
+    expect(await readCanCreate(api(Promise.reject(new Error('lost'))))).toBeNull();
+    const unanswered = failed<ProcedureCreatePermissions>(403, null, { reasonCode: 'sdap.access.error.system_failure' });
+    expect(await readCanCreate(api(Promise.resolve(unanswered)))).toBeNull();
+    expect(canCreateProcedure('byFlags', null)).toBe(false);
   });
 
   it('canCreateProcedure: only an answered true, and never after the billing-admin 403', () => {
@@ -339,6 +348,12 @@ describe('publish result in counts, never ids (ontology-r1 points 2, 3)', () => 
     const n = publishResultNotice(published([]), reloaded);
     expect(n.lines[0]).toBe('Version 2 is in force from 2026-07-01 with no rules, so nothing is checked against it.');
     expect(n.openRules).toBe(false);
+  });
+
+  it('0 rules on a Rate card: its rates are in use, so it does not say nothing is checked (#4590)', () => {
+    expect(publishResultNotice(published([]), reloaded, 'RateCard').lines[0]).toBe('Version 2 is in force from 2026-07-01 with its published rates.');
+    expect(publishResultNotice(published([]), reloaded, 'Guideline').lines[0]).toContain('nothing is checked against it');
+    expect(publishResultNotice(published([{ supersededVersionId: null }]), reloaded, 'RateCard').lines[0]).toContain('1 rule in force');
   });
 
   it('rules rejected in review are neutral information, not a failure', () => {

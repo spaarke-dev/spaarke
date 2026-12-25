@@ -491,7 +491,7 @@ public class FinanceEndpointsAuthorizationContractTests
         host.Access.Calls.Should().ContainSingle().Which.Should().Be(new AccessCall(AccessPath.Record, Matters, matterId, HasToken: true));
     }
 
-    [Fact(DisplayName = "095g review 2 control (must fire): the same route given NO rights on a faulted answer is refused as before (403 insufficient_rights)")]
+    [Fact(DisplayName = "095g review 2 control (must fire): the same route given NO rights on a faulted answer is refused as a system failure (403 system_failure, #4489), not as a missing right")]
     public async Task Summary_NoRightsOnAFault_Gets403()
     {
         await using var host = await FinanceAuthHost.StartAsync();
@@ -502,7 +502,7 @@ public class FinanceEndpointsAuthorizationContractTests
         var response = await host.SendAsync(BuildRequest("summary", matterId));
 
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
-        await ShouldCarryReasonCode(response, "sdap.access.deny.insufficient_rights");
+        await ShouldCarryReasonCode(response, "sdap.access.error.system_failure");
         host.VerifyNoServiceWasInvoked();
     }
 

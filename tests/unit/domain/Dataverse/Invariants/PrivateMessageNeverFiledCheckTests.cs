@@ -279,7 +279,7 @@ public class PrivateMessageNeverFiledCheckTests
         new PrivateMessageNeverFiledCheck().Check(row, Context, ReferenceSnapshot.Empty);
 
     private static async Task<InvariantRowDecision> Decide(InvariantRow row) =>
-        (await RecordNumberFixture.Registry.EvaluateAsync(Communication, [row], Context)).Single();
+        (await RecordNumberFixture.Registry.EvaluateAsync(Communication, [OwnerFixture.AsLoaded(row)], Context)).Single();
 
     private static void ShouldBeUndecided(CheckResult result, string column)
     {

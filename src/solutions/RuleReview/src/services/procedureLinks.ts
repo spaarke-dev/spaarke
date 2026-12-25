@@ -14,7 +14,19 @@ export interface ProcedureLink {
   /** `sprk_procedure.sprk_appliesto` in words, or null when it is not readable or not known here. */
   appliesTo: string | null;
   firmId: string | null;
+  /**
+   * Whether the Procedure has a Draft version, the only one whose rules can be changed (`FindDraftProcedureVersionAsync` in RuleSetService.cs).
+   * Read for one rule set only; absent when it is not known, and then the page offers what the server's flags allow.
+   */
+  hasDraftVersion?: boolean;
 }
+
+/** True only when it is known that the server would refuse every change to these rules (`ruleset.no_draft_version`). */
+export const hasNoDraftVersion = (procedure: ProcedureOf): boolean =>
+  procedure !== null && procedure !== 'unknown' && procedure.hasDraftVersion === false;
+
+/** True when the rule set is known to belong to a Procedure: the server never publishes it here (`ruleset.procedure_publish`). */
+export const isProcedureSet = (procedure: ProcedureOf): boolean => procedure !== null && procedure !== 'unknown';
 
 /** The Procedure of one rule set: its link, null for a set with no Procedure, or `unknown` when the read failed. */
 export type ProcedureOf = ProcedureLink | null | 'unknown';
@@ -34,13 +46,30 @@ const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** `ProcedureAppliesTo` in ProcedureService.cs, in the Procedures page's words. */
 const APPLIES_TO: Record<number, string> = { 100000000: 'All records', 100000001: 'Firm', 100000002: 'Assigned records only' };
 
+/** `ProcedureEntity.VersionStatusDraft` in ProcedureService.cs. */
+const VERSION_DRAFT = 100000000;
+
 const QUERY =
   '?$select=sprk_rulesetid,_sprk_procedure_value&$expand=sprk_Procedure($select=sprk_name,sprk_appliesto,_sprk_firm_value)&$filter=';
 
 const text = (value: unknown): string | null => (typeof value === 'string' && value ? value : null);
 
 export function createProcedureLinks(data: Pick<IDataService, 'retrieveMultipleRecords'>): ProcedureLinks {
-  async function read(filter: string): Promise<ProcedureLinkMap> {
+  /** Undefined when not known: the read failed, or returned no version (none yet, or none the caller may read). */
+  async function readHasDraft(procedureId: string): Promise<boolean | undefined> {
+    if (!GUID.test(procedureId)) return undefined;
+    try {
+      const { entities } = await data.retrieveMultipleRecords(
+        'sprk_procedureversion',
+        `?$select=sprk_status&$filter=_sprk_procedure_value eq ${procedureId}`
+      );
+      return entities.length === 0 ? undefined : entities.some(v => v['sprk_status'] === VERSION_DRAFT);
+    } catch {
+      return undefined;
+    }
+  }
+
+  async function read(filter: string, withDraft = false): Promise<ProcedureLinkMap> {
     try {
       const result = await data.retrieveMultipleRecords('sprk_ruleset', `${QUERY}${filter}`);
       const out: Record<string, ProcedureLink | null> = {};
@@ -57,6 +86,8 @@ export function createProcedureLinks(data: Pick<IDataService, 'retrieveMultipleR
           appliesTo: APPLIES_TO[procedure['sprk_appliesto'] as number] ?? null,
           firmId: text(procedure['_sprk_firm_value'])?.toLowerCase() ?? null,
         };
+        const hasDraft = withDraft ? await readHasDraft(String(row['_sprk_procedure_value']).toLowerCase()) : undefined;
+        if (hasDraft !== undefined) out[id] = { ...out[id]!, hasDraftVersion: hasDraft };
       }
       return out;
     } catch {
@@ -69,7 +100,7 @@ export function createProcedureLinks(data: Pick<IDataService, 'retrieveMultipleR
     async of(ruleSetId) {
       const id = ruleSetId.toLowerCase();
       if (!GUID.test(id)) return 'unknown';
-      const links = await read(`sprk_rulesetid eq ${id}`);
+      const links = await read(`sprk_rulesetid eq ${id}`, true);
       return links === 'unknown' || !(id in links) ? 'unknown' : links[id];
     },
   };

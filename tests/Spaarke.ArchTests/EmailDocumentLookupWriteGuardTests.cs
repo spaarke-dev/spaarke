@@ -178,7 +178,7 @@ public class EmailDocumentLookupWriteGuardTests
         foreach (var (file, method) in new[]
                  {
                      ("Api/DataverseDocumentsEndpoints.cs", (string?)null),
-                     ("Services/Ai/Handlers/DataverseUpdateRecordHandler.cs", "RefileIfFiledAsync"),
+                     ("Services/Records/RecordUpdateService.cs", "RefileIfFiledAsync"),
                      ("Services/Ai/Nodes/ActionCore/UpdateRecordActionCore.cs", "UpdateAsync"),
                      ("Services/Dataverse/DataverseUpdateHandler.cs", "UpdateAsync"),
                  })
@@ -238,7 +238,7 @@ public class EmailDocumentLookupWriteGuardTests
         var compiled = CompiledSignalCallers(typeof(DocumentRefileCore).Assembly.GetTypes());
 
         Assert.Contains(compiled, c => c.Kind == "S1" && c.Class == nameof(DocumentRefileCore));
-        Assert.Contains(compiled, c => c.Kind == "S2" && c.Class == "DataverseUpdateRecordHandler");
+        Assert.Contains(compiled, c => c.Kind == "S2" && c.Class == "RecordUpdateService");
         Assert.Contains(compiled, c => c.Kind == "S3" && c.Class == nameof(EmailDocumentFilingMirror));
         Assert.Contains(compiled, c => c.Kind == "S4" && c.Class == "CommunicationEndpoints");
         Assert.Contains(compiled, c => c.Kind == "S5" && c.Class == "MarkCompleteExecutor");
@@ -369,7 +369,7 @@ public class EmailDocumentLookupWriteGuardTests
     [Fact(DisplayName = "Task 156 seeding proof: ignoring the chat tool's gate answer makes the production scan fire")]
     public void SeedingProof_IgnoringTheChatToolGateAnswer_Fires()
     {
-        const string chat = BffPrefix + "Services/Ai/Handlers/DataverseUpdateRecordHandler.cs";
+        const string chat = BffPrefix + "Services/Records/RecordUpdateService.cs";
         const string asked = "var decision = await gate.DecideAsync(";
         Assert.Contains(asked, ProductionFiles().Single(f => f.File == chat).Original, StringComparison.Ordinal);
 
@@ -412,7 +412,7 @@ public class EmailDocumentLookupWriteGuardTests
     [Fact(DisplayName = "Task 156 seeding proof: removing the chat tool's gate call makes the production scan fire")]
     public void SeedingProof_RemovingTheChatToolGateCall_Fires()
     {
-        const string chat = BffPrefix + "Services/Ai/Handlers/DataverseUpdateRecordHandler.cs";
+        const string chat = BffPrefix + "Services/Records/RecordUpdateService.cs";
         var files = ProductionFiles()
             .Select(f => f.File != chat ? f : ParseOne(f.File, f.Original.Replace(
                 "await GateDocumentWriteAsync(", "await NotTheGateAsync(", StringComparison.Ordinal)))
@@ -422,7 +422,7 @@ public class EmailDocumentLookupWriteGuardTests
         var scan = Scan(files, AllowedWriters);
         Assert.True(scan.Problems.Count == 1 && scan.Problems[0].StartsWith("UNGATED", StringComparison.Ordinal)
                                              && scan.Problems[0].Contains(chat) && scan.Problems[0].Contains("RefileIfFiledAsync"),
-            "without the gate call in ExecuteChatAsync, the chat tool's OwnedChildWrite.RefileAsync must be reported. Got: "
+            "without the gate call in ApplyAsync, the chat tool's OwnedChildWrite.RefileAsync must be reported. Got: "
             + string.Join(" | ", scan.Problems));
     }
 

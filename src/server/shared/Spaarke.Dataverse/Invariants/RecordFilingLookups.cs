@@ -13,6 +13,10 @@ public static class RecordFilingLookups
     /// (<see cref="InheritedPermission.NoParent"/>).</summary>
     public const string ThreadTable = "sprk_communicationthread";
 
+    /// <summary>A document's current version: a filing lookup of the BFF's <c>SecureChildLineage</c> only, because a version is no
+    /// record a document takes its Access Permission from, so it is not in <see cref="ByTable"/>.</summary>
+    public const string DocumentCurrentVersionColumn = "sprk_currentversionid";
+
     /// <summary>The document links left out, by the table they name: identities and the email activity (relationships, not parents),
     /// and the service request, which IS an ordinary ownership and filing parent (the BFF's
     /// <c>RecordOwnershipResolver.FilingParentOf</c>) but a root of its own that the Secure lineage does not list.</summary>

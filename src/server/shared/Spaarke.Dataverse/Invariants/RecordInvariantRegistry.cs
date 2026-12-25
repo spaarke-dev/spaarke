@@ -17,8 +17,8 @@ namespace Spaarke.Dataverse.Invariants;
 /// registry never registers such a table.</para>
 /// <para><b>Closed until the rules are complete.</b> Having an entry is not proof that every §4 row a table needs is registered,
 /// so a table in <see cref="RecordInvariants.ClosedToLoads"/> answers <see cref="RecordTableAdmission.RulesIncomplete"/>, whatever
-/// entries this registry was built from. Slice 4e takes a table out of that set in the change that registers its last required
-/// row, the owner, with a test that names the rows.</para>
+/// entries this registry was built from. A table leaves that set in the change that registers its last required row,
+/// and none before slice 4d-4; a test names the rows each still needs.</para>
 /// <para><b>Order.</b> Derivations run first, by <see cref="InvariantEntry.Order"/>; then checks, by order (contract §2.3:
 /// the <c>RecordCreationService</c> order). A check sees the row with the derived values applied. A derivation may not change a
 /// column an earlier derivation set to a different value (<see cref="DerivationConflictCode"/>).</para>
@@ -310,7 +310,7 @@ public sealed class RecordInvariantRegistry : IRecordInvariantRegistry
         var working = Copy(supplied.Row);
         var derived = new Dictionary<string, object?>(StringComparer.Ordinal);
         var proposers = new Dictionary<string, List<IRowDerivation>>(StringComparer.Ordinal);
-        var row = supplied with { Row = working, JudgedColumns = ServerOwnedColumnsCheck.JudgedColumnsOf(supplied) };
+        var row = supplied with { Row = working, JudgedColumns = ServerOwnedColumnsCheck.JudgedColumnsOf(supplied), HandedIn = supplied.Row };
 
         // 1. Every derivation, in order.
         foreach (var entry in entries.Where(e => e.Kind == InvariantKind.Derivation))
@@ -386,6 +386,12 @@ public sealed class RecordInvariantRegistry : IRecordInvariantRegistry
 
     private static InvariantRowDecision Fault(string name, Exception ex) =>
         InvariantRowDecision.Reject(FaultCode, null, $"'{name}' failed ({ex.GetType().Name}); the row is not passed.");
+
+    /// <summary>The code this registry would refuse a row of <paramref name="table"/> with if <paramref name="derivation"/> proposed
+    /// <paramref name="column"/>; null when it may. A derivation whose columns come from configuration asks it, so that one bad column
+    /// costs that column and not the row.</summary>
+    internal static string? RefusalOfProposing(IRowDerivation derivation, string table, string column) =>
+        DerivedKeyRefusal(table, new Dictionary<string, List<IRowDerivation>> { [column] = [derivation] })?.Code;
 
     /// <summary>
     /// The refusal of the first derived key, in ordinal order, that no derivation may propose: first any key that is not

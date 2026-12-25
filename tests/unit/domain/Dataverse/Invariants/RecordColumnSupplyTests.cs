@@ -158,6 +158,17 @@ public class RecordColumnSupplyTests
     [InlineData("sprk_event", Level, "SomethingElse", false)]
     [InlineData("sprk_event", "sprk_containerid", "InheritedAccessPermission", false)]
     [InlineData("sprk_event", "sprk_assignedattorney1", "FieldMapping", false)]
+    [InlineData("sprk_event", "sprk_assignedattorney1", "FieldMappingFromFilingParent", true)]
+    [InlineData("sprk_event", "sprk_assignedto2", "FieldMappingFromFilingParent", true)]
+    [InlineData("sprk_communication", "sprk_assignedtoexternal", "FieldMappingFromFilingParent", true)]
+    [InlineData("sprk_document", "sprk_assignedtointernal", "FieldMappingFromFilingParent", true)]
+    [InlineData("sprk_matter", "sprk_assignedattorney1", "FieldMappingFromFilingParent", false)]
+    [InlineData("sprk_project", "sprk_assignedattorney1", "FieldMappingFromFilingParent", false)]
+    [InlineData("sprk_event", Level, "FieldMappingFromFilingParent", false)]
+    [InlineData("sprk_event", "sprk_regardingmatter", "FieldMappingFromFilingParent", false)]
+    [InlineData("sprk_event", RecordColumnSets.RegardingPairIdColumn, "FieldMappingFromFilingParent", false)]
+    [InlineData("sprk_document", "sprk_relatedcontact", "FieldMappingFromFilingParent", false)]
+    [InlineData("sprk_document", "sprk_relatedorganization", "FieldMappingFromFilingParent", false)]
     [InlineData("sprk_event", "sprk_regardingmatter", "CoreAncestorStamp", true)]
     [InlineData("sprk_event", "sprk_regardingmatter", "SomethingElse", false)]
     [InlineData("sprk_event", "sprk_regardinginvoice", "CoreAncestorStamp", false)]
@@ -181,6 +192,24 @@ public class RecordColumnSupplyTests
         decision.IsAccepted.Should().Be(accepted);
         if (!accepted)
             (decision.Code, decision.Column).Should().Be((ColumnSupplyCheck.NotFromDerivationCode, column));
+    }
+
+    /// <summary>What the mapping from the filing parent may supply, literally: the assigned people and firms, and nothing else.</summary>
+    [Theory]
+    [InlineData("contact", "")]
+    [InlineData("sprk_matter", "")]
+    [InlineData("sprk_project", "")]
+    [InlineData("sprk_event", "sprk_assignedattorney1 sprk_assignedattorney2 sprk_assignedlawfirm1 sprk_assignedlawfirm2 "
+        + "sprk_assignedparalegal1 sprk_assignedparalegal2 sprk_assignedto sprk_assignedto1 sprk_assignedto2 sprk_assignedtoexternal "
+        + "sprk_assignedtointernal")]
+    [InlineData("sprk_communication", "sprk_assignedtoexternal sprk_assignedtointernal")]
+    [InlineData("sprk_document", "sprk_assignedtoexternal sprk_assignedtointernal")]
+    public void TheMappingDerivation_SuppliesExactlyTheAssignedColumns(string table, string columns)
+    {
+        var mapped = RecordColumnSupply.ByTable[table].Where(c => c.Value.Derivations.Contains("FieldMappingFromFilingParent")).ToList();
+
+        mapped.Select(c => c.Key).Should().BeEquivalentTo(columns.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        mapped.Where(c => !c.Value.FromSource || c.Value.Derivations.Count != 1).Should().BeEmpty("the source may supply each too");
     }
 
     /// <summary>What a source MAY supply, literally, so that a sound column is not closed unnoticed.</summary>
