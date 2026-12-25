@@ -1,6 +1,6 @@
 # Current Task State
 
-> **Last Updated**: 2026-12-24
+> **Last Updated**: 2026-12-25
 > **Protocol**: [Context Recovery](../../docs/procedures/context-recovery.md)
 > **Format**: CURRENT state only. Each checkpoint REWRITES this file. Target <= 10 KB.
 
@@ -10,9 +10,15 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | Three fixes in ONE new PR (owner, 2026-12-24: "Yes, fix them"): #4621 Chat loop, #4622 new-record lookup, #4623 same-name files. Branch `task/mcp-r3-live-check-fixes` from master. Live checks for 019/039/049 continue after it is on DEV. |
-| **Step** | Code and tests done; two adversarial reviews done and every finding fixed (one known limit: a Graph 5xx after the file was stored can leave a second stored copy). Before the merge of master 03ee285b00: server groups MCP records / documents / MCP / creation+ownership / communication 12,156 passed, client 651 + 108 passed. Still to do on the merged tree: ArchTests, publish size, CVE list. |
-| **Next Action** | (1) ArchTests (take turns), publish size against fresh master, CVE list; push. Commit hook needs prettier: put `/c/code_files/spaarke/node_modules/.bin` on PATH for the commit; never skip the hook. (2) Open the PR, bind it, send the diff to mcp-r2 and uac-r2; uac-r2 agrees on the exact head; tell the release coordinator BEFORE merging (shared client code republishes the Console; BFF first). (3) After the DEV deploy retest Chat, new-record lookup, same-name files. (4) Checks left: refusals (6 files, 12 MB, .zip), light theme, keyboard, ambiguous title, Assigned To change, Console update; large files (message the coordinator first); routing eval with the owner. (5) #4624, 080 docs, 090 wrap-up. |
+| **Task** | 080 docs, started early (owner, 2026-12-25: sign-in "Later. If you have other work that you can do then proceed"). MINIMAL rigor, main session. Branch `task/mcp-r3-docs` from master. Also waiting: the DEV retest of PR #4632 (BFF build 101 live 2026-12-25T15:16:57Z with it; Console publish pending). |
+| **Step** | 080 docs written and checked against the code (tools, codes, limits, links); on branch `task/mcp-r3-docs`, draft PR. Waiting for the retest before it is made ready. |
+| **Next Action** | (1) When the owner has signed in to the built-in browser (Copilot page open, tab "seed"): retest Chat create/update (tool calls per "Allow once", #4621), a new record by number and title with latency (#4622), same-named files (#4623); after the Console publish also a wizard and an email attachment. (2) Correct the user guide if Chat behaves differently (its Chat/Cowork table, "Allow once", new records found right away), then make the docs PR ready and merge it when all checks are green. 080 is not done before 049. (3) Then the checks left below, 049, 090. Commit hook needs prettier: put `/c/code_files/spaarke/node_modules/.bin` on PATH. |
+
+## Facts for 080, read from code 2026-12-25
+- Model-visible: `spaarke_show_record` (read-only, visibility model+app, card URI), `spaarke_create_record` (create URI) and `spaarke_update_record` (card URI) (write, not destructive, idempotent, no explicit visibility = model+app). App-only: `get_record_card`, `get_record_draft`, `search_record_lookup` (read-only); `commit_record_create`, `save_record_changes` (write, idempotent). All closed-world.
+- Limits: 5 files, 10 MB each, 30 MB total; .pdf .docx .xlsx .eml; draft 4 h; request 48 MiB; result 64 KiB; description shown up to 24,000 bytes; 5 candidates; lookup 20 rows, 5 checks, 10 s; text 2,000 characters; commit and save deadline 4 min.
+- Never editable: Number, Assigned To External, Assigned Attorney 1/2, Assigned Paralegal 1/2, Assigned Law Firm 1/2. Editable: Title, Description, Type, Practice Area, Assigned To.
+- Commit is once per draft, not per key. The form is locked during AI pre-fill (55 s poll). An AI value wins over a typed hint. Files are changed by telling Copilot, not in the window.
 
 ## How to run the live checks
 - The owner signed in (24 December) in the built-in browser. Console: `https://spaarkedev1.crm.dynamics.com/main.aspx?pagetype=webresource&webresourceName=sprk_spaarkeai` (inside the app; the bare web resource has no Xrm). Copilot: `https://copilot.cloud.microsoft/chat`, tab "tab-2"; Chat / Cowork switch is under the message box.
