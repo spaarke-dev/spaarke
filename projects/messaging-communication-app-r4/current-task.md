@@ -1,6 +1,6 @@
 # Current Task State — messaging-communication-app-r4
 
-> **Last Updated**: 2026-12-25 (owner decided #4644: notify everyone in the conversation; it is being built)
+> **Last Updated**: 2026-12-25 (#4644 merged as PR #4675; PR #4643 being brought up to date)
 > **Recovery**: self-contained; read this, then project `CLAUDE.md` and `notes/defer-issues.md`.
 
 ## Quick Recovery
@@ -8,8 +8,8 @@
 | Field | Value |
 |---|---|
 | **Active task** | **090 project wrap-up**, reopened by the owner 2026-12-24: "we need to complete all of these items" |
-| **Current step** | **#4644**: owner, 2026-12-25: "Yes everyone". Worktree `C:/wtm7`, branch `work/messaging-r4-reply-notifies-conversation`, **uncommitted**: `CommunicationFanOutTargetingService.GetConversationRecipientsAsync` (a Message only), `CommunicationArrivedProducer` (also asks Read on the message), `ConversationReplyRecipientsTests.cs`, spine doc. Emails and the assessed notice unchanged. All other server PRs merged; the dev BFF deploy (104fee2e03 or later) is queued behind the owner's NDA test |
-| **Next action** | (a) #4644: suites green, tests fail with the old producer, publish size vs a fresh master build, `/conflict-check`, one adversarial review (Opus), commit, PR, uac-r2 AGREE, merge pinned, tell the coordinator, remove `C:/wtm7`. (b) Bring master into this branch, re-check and merge #4643, send its deploy request. (c) After the BFF deploy: item 7. (d) At the end ask about ACME (#3902) |
+| **Current step** | **#4644 merged** (PR #4675, 3cb72be653, uac-r2 agreed); follow-up #4678 (D27). Dev BFF build 101 (421a7378f5) is live with all earlier server PRs, not #4675. PR #4643 (client) gets master and new checks; the owner said "Merge when ready" |
+| **Next action** | (a) Merge #4643 pinned once green. (b) Deploy request: BFF at 3cb72be653 or later, Console, `sprk_communicationconversationpage`; the owner imports five PCF zips. (c) Item 7: the test Message on dev waits for the owner's sign-in in the Browser pane. (d) At the end ask about ACME (#3902) and when to do #4678 |
 
 ## Done
 - Server PR #4640 merged (dd5559c5e9): #4318, #4319, #4421, #4504 part 1, #4505, #4548. uac-r2 has the merge SHA.
