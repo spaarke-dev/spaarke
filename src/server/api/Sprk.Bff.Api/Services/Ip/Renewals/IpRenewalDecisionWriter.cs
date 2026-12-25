@@ -89,6 +89,11 @@ internal sealed record IpRenewalStandingAnswer
 /// (<see cref="IpRenewalDecisionKey.NextDecidedOn"/>), which the closure entry requires the record to carry. No stage moves in 064g-1: the
 /// Will-lapse move and its restore land together in 064g-2 (with 064f), so neither exists without the other. The caller's Write on the RIGHT
 /// for a move away from Abandon is checked once, by rules task 410's route; W5 keeps no principal.</para>
+/// <para><b>A payment on a lapsed period</b> (rules-engine task 405d): the outcome entry, and only it, takes a Paid outcome on an open row whose pipeline is
+/// Lapsed when the right's latest reinstatement is trusted, the period is at or below its skip limit (<see cref="IpReinstatementReader"/>, W3's own reader)
+/// and the right is not closed as lapsed now. All of it is read under the lease. A reinstatement that is not trusted is Refused
+/// <c>ip_renewal.reinstatement_not_trusted</c>, one that could not be read Unavailable <c>ip_renewal.reinstatement_unavailable</c>. The right's next renewal
+/// date and its other periods stay as they are.</para>
 /// <para><b>No completion raise</b> (rules-engine R1): the closure and outcome entries raise no <c>IpRenewalCompletion</c>; the engine records
 /// the completion from its own close.</para>
 /// <para><b>Logs</b> carry ids and codes only; the reason is stored, never logged (ADR-015).</para>
@@ -160,6 +165,7 @@ internal sealed class IpRenewalDecisionWriter
     private readonly Func<CancellationToken, Task<Guid>> _recordWriterIdentity;
     private readonly Func<IpRenewalDecisionRecordRequest, CancellationToken, Task> _writeStandingRecord;
     private readonly TimeProvider _time;
+    private readonly IpReinstatementReader _reinstatements;
     private readonly ILogger<IpRenewalDecisionWriter> _logger;
     private readonly IReadOnlySet<Guid> _bffApplicationIds;
 
@@ -169,6 +175,7 @@ internal sealed class IpRenewalDecisionWriter
     /// (<c>DecisionRecordWriter.WriteIpRenewalDecisionAsync</c>; IL-pinned to the factory in <c>IpModule</c>). Its answer is not trusted: W5 reads
     /// the record back and checks it.</param>
     /// <param name="time">W5's clock: the decided-on time of a standing decision.</param>
+    /// <param name="reinstatements">Reads the right's lasting reinstatement, for the outcome entry on a row whose pipeline is Lapsed.</param>
     /// <param name="bffApplicationIds">The BFF's application ids from the server's configuration, for the record check's last change
     /// (<see cref="ApplicationDecisionRecord.CheckAsync"/>). Not given: a record another identity than the record writer changed last is not used
     /// (Unavailable).</param>
@@ -179,6 +186,7 @@ internal sealed class IpRenewalDecisionWriter
         Func<CancellationToken, Task<Guid>> recordWriterIdentity,
         Func<IpRenewalDecisionRecordRequest, CancellationToken, Task> writeStandingRecord,
         TimeProvider time,
+        IpReinstatementReader reinstatements,
         ILogger<IpRenewalDecisionWriter> logger,
         IReadOnlySet<Guid>? bffApplicationIds = null)
     {
@@ -188,6 +196,7 @@ internal sealed class IpRenewalDecisionWriter
         _recordWriterIdentity = recordWriterIdentity ?? throw new ArgumentNullException(nameof(recordWriterIdentity));
         _writeStandingRecord = writeStandingRecord ?? throw new ArgumentNullException(nameof(writeStandingRecord));
         _time = time ?? throw new ArgumentNullException(nameof(time));
+        _reinstatements = reinstatements ?? throw new ArgumentNullException(nameof(reinstatements));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _bffApplicationIds = bffApplicationIds ?? new HashSet<Guid>();
     }
@@ -469,6 +478,7 @@ internal sealed class IpRenewalDecisionWriter
                 {
                     Guid? decider = null;
                     DateTime? recordOn = null;
+                    int? skippedThrough = null;
                     if (input.Entry == IpRenewalDecisionEntry.Closure)
                     {
                         // A retried closure that already landed (uac-r2 review 2, F4): AlreadyWritten before the recomputed-id check, whose key
@@ -497,10 +507,22 @@ internal sealed class IpRenewalDecisionWriter
                         var answer = await _confirmation.VerifyAsync(input.TaskEventId!.Value, rightId, period, ct).ConfigureAwait(false);
                         if (answer != IpRenewalTaskConfirmationAnswer.Known)
                             return Refused(input, IpRenewalDecisionRules.TaskUnconfirmedCode);
+
+                        // Rules-engine task 405d: a payment on a lapsed period is judged with the right's skip limit, by W3's rules for the read.
+                        if (IpRenewalDecisionRules.AsksSkipLimit(row))
+                        {
+                            var reinstatement = (await _reinstatements.ReadAsync([rightId], _reinstatements.NewIdentities(), ct).ConfigureAwait(false))[rightId];
+                            IpReinstatementReader.LogNotUsed(_logger, rightId, reinstatement);
+                            if (reinstatement is IpLastingReinstatement.Unavailable)
+                                return Unavailable(input, IpRenewalPeriodRules.ReinstatementUnavailableCode, null);
+                            if (reinstatement is IpLastingReinstatement.NotTrusted)
+                                return Refused(input, IpRenewalPeriodRules.ReinstatementNotTrustedCode);
+                            skippedThrough = reinstatement.SkippedThroughPeriod;
+                        }
                     }
 
                     // (4)-(6) The pure rules.
-                    verdict = IpRenewalDecisionRules.Decide(input, row, decider, _time.GetUtcNow().UtcDateTime);
+                    verdict = IpRenewalDecisionRules.Decide(input, row, decider, _time.GetUtcNow().UtcDateTime, skippedThrough);
 
                     // Task 064g (uac-r2 review 2 of 064g-1, F4; the standing path's rule): the record and the row share one instant, the
                     // record's. It must be strictly after the row's stored decided-on, else the record was made from another row state (the row

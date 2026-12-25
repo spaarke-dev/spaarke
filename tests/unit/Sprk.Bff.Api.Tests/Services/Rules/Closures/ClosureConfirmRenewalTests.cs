@@ -99,7 +99,7 @@ public sealed class ClosureConfirmRenewalTests
     private static IpRenewalDecisionWriter NotAsked() => new(
         new Moq.Mock<IGenericEntityService>(Moq.MockBehavior.Strict).Object, new Moq.Mock<Spaarke.Scheduling.IScheduledJobLease>(Moq.MockBehavior.Strict).Object,
         new NoEngineRenewalTaskConfirmation(), _ => throw new InvalidOperationException("not asked"), (_, _) => throw new InvalidOperationException("not asked"),
-        TimeProvider.System, NullLogger<IpRenewalDecisionWriter>.Instance);
+        TimeProvider.System, Shared.Ip.IpReinstatementSamples.NoneReader(), NullLogger<IpRenewalDecisionWriter>.Instance);
 
     private Task<ConfirmResult> ConfirmAsync(bool switchedOn, string? version = "1", Func<Guid, CancellationToken, Task<bool>>? canRead = null, Action? before = null)
     {

@@ -619,6 +619,7 @@ internal static class IpRenewalDecisionRules
     /// Task 064g (owner D-21a; uac-r2 ruling on 064g's shape): whether the period's decision is final for every entry. The outcome is Paid or
     /// paid by another channel, or dead (Not payable, Cancelled: not open and not Abandoned); or the right has lapsed, on EITHER signal (fail
     /// closed): the row's pipeline Lapsed, or the right Closed with closed reason LAPSED (<see cref="IpRenewalDecisionRow.RightLapsed"/>).
+    /// The one exception is the outcome entry's payment on a period a reinstatement covers (<see cref="AsksSkipLimit"/>).
     /// </summary>
     internal static bool IsDecisionClosed(IpRenewalDecisionRow row)
     {
@@ -672,9 +673,11 @@ internal static class IpRenewalDecisionRules
     /// <summary>
     /// The verdict for <paramref name="input"/> on the trusted <paramref name="row"/>. For the closure entry, <paramref name="decider"/> is the
     /// verified record's confirmed-by (never a payload value); the outcome entry takes none. <paramref name="nowUtc"/> is W5's clock (the
-    /// lapse-date close, task 064g, judged office-local).
+    /// lapse-date close, task 064g, judged office-local). <paramref name="skippedThroughPeriod"/> is the skip limit of the right's reinstatements, for the
+    /// outcome entry only (<see cref="AsksSkipLimit"/>).
     /// </summary>
-    internal static IpRenewalDecisionVerdict Decide(IpRenewalDecisionInput input, IpRenewalDecisionRow row, Guid? decider, DateTime nowUtc)
+    internal static IpRenewalDecisionVerdict Decide(
+        IpRenewalDecisionInput input, IpRenewalDecisionRow row, Guid? decider, DateTime nowUtc, int? skippedThroughPeriod = null)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(row);
@@ -682,7 +685,7 @@ internal static class IpRenewalDecisionRules
         return input.Entry switch
         {
             IpRenewalDecisionEntry.Closure => DecideClosure(input, row, decider, nowUtc),
-            IpRenewalDecisionEntry.Outcome => DecideOutcome(input, row),
+            IpRenewalDecisionEntry.Outcome => DecideOutcome(input, row, skippedThroughPeriod),
             _ => IpRenewalDecisionVerdict.Refuse(PayloadInvalidCode),
         };
     }
@@ -755,13 +758,31 @@ internal static class IpRenewalDecisionRules
         };
     }
 
-    private static IpRenewalDecisionVerdict DecideOutcome(IpRenewalDecisionInput input, IpRenewalDecisionRow row)
+    /// <summary>
+    /// Whether the outcome entry needs the right's skip limit to judge <paramref name="row"/> (rules-engine task 405d): its pipeline is Lapsed, its outcome
+    /// is open and its right is not closed as lapsed now. In every other case the answer is the same with any limit, so it is not read.
+    /// </summary>
+    internal static bool AsksSkipLimit(IpRenewalDecisionRow row)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        return row.Pipeline == PipelineLapsed && IpFactCodes.IsOpenOutcome(row.Outcome) && !row.RightLapsed;
+    }
+
+    /// <summary>
+    /// The outcome entry: a payment of the period. A period of a lapsed pipeline takes one only when it is closed history of a reinstated right
+    /// (<see cref="IpRenewalHistory.IsSkipped"/>): the office can have been paid for a period the reinstatement covers. Its decision stays closed, for the
+    /// closure and the standing entry alike (<see cref="IsDecisionClosed"/>).
+    /// </summary>
+    private static IpRenewalDecisionVerdict DecideOutcome(IpRenewalDecisionInput input, IpRenewalDecisionRow row, int? skippedThroughPeriod)
     {
         if (input.PaidOn is not { } paidOn || input.TaskEventId is null)
             return IpRenewalDecisionVerdict.Refuse(PayloadInvalidCode);
         if (row.Outcome == IpFactCodes.OutcomePaid && row.PaidOn == paidOn)
             return IpRenewalDecisionVerdict.Already();
-        if (IsDecisionClosed(row) || !IpFactCodes.IsOpenOutcome(row.Outcome))
+        var takesPayment = AsksSkipLimit(row)
+            ? IpRenewalHistory.IsSkipped(row, skippedThroughPeriod)
+            : !IsDecisionClosed(row) && IpFactCodes.IsOpenOutcome(row.Outcome);
+        if (!takesPayment)
             return IpRenewalDecisionVerdict.Refuse(DecisionClosedCode);
 
         return new IpRenewalDecisionVerdict(IpRenewalDecisionVerdictKind.Write, WrittenCode, new Dictionary<string, object?>(StringComparer.Ordinal)

@@ -50,6 +50,7 @@ public sealed partial class IpRenewalDecisionWriterTests
     private HashSet<Guid> _bffApplications = [BffApplication];
     private readonly StubConfirmation _confirmation = new();
     private readonly IpCreatingActionRaiseTests.ListLogger<IpRenewalDecisionWriter> _log = new();
+    private readonly IpCreatingActionRaiseTests.ListLogger<IpReinstatementReader> _readerLog = new();
     private Action? _beforeApply;
 
     public IpRenewalDecisionWriterTests()
@@ -76,8 +77,8 @@ public sealed partial class IpRenewalDecisionWriterTests
 
     private IpRenewalDecisionWriter Writer(IIpRenewalTaskConfirmation? confirmation = null) =>
         new(_entities.Object, _lease, confirmation ?? _confirmation,
-            _ => _identityFault is { } fault ? Task.FromException<Guid>(fault) : Task.FromResult(RecordWriter), _standingRecords.WriteAsync, _time, _log,
-            _bffApplications);
+            _ => _identityFault is { } fault ? Task.FromException<Guid>(fault) : Task.FromResult(RecordWriter), _standingRecords.WriteAsync, _time,
+            Shared.Ip.IpReinstatementSamples.Reader(_entities.Object, logger: _readerLog), _log, _bffApplications);
 
     /// <summary>The engine's keyed record of <paramref name="decision"/> on <paramref name="renewal"/>, as rules task 410 writes it.</summary>
     /// <summary>The engine record's id as rules task 410 computes it: from the row's decision and decided-on as they stand now (review 2, F1).</summary>
@@ -528,6 +529,9 @@ public sealed partial class IpRenewalDecisionWriterTests
 
     private EntityCollection Query(QueryExpression q)
     {
+        if (Shared.Ip.IpReinstatementSamples.IsSearch(q))
+            return Reinstatements(q);
+
         // The re-send's record search (task 064) is the one query with several conditions.
         if (q.EntityName == IpRenewalDecisionWriter.RecordTable && q.Criteria.Conditions.Count > 1)
         {
