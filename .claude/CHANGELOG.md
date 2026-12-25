@@ -7,6 +7,12 @@ This file tracks changes to the agent-procedure surface — `.claude/skills/`, `
 Format follows [Keep a Changelog](https://keepachangelog.com/) conventions.
 
 ---
+###### 2026-12-25 - New customer environments keep deleted records
+
+Root `CLAUDE.md` unchanged (0 bytes). Owner decision, 2026-12-25.
+
+- **`provision-environment` Step 6e** runs the new `PRQ-C-15` check a second time after the run ("Keep deleted Dataverse records", 30 days). Enforced by: the prerequisite recipe in `scripts/provisioning-prereqs/prereqs.yaml`, which stops a run for a new environment without it.
+
 ###### 2026-12-24 - Sessions remove their own merged worktrees
 
 Root `CLAUDE.md` +279 bytes (one sentence in §16).

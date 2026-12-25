@@ -8,7 +8,8 @@ namespace Spaarke.ArchTests;
 
 /// <summary>
 /// spaarke-rules-engine-r1: this build reads plan content that the next build writes, and writes none of it: the diagnostic kinds
-/// <c>ScopeOff</c>, <c>Abandoned</c>, <c>SeriesComplete</c>, <c>OutsideRuleRange</c> and <c>RuleNotMatched</c>, and the members
+/// <c>ScopeOff</c>, <c>Abandoned</c>, <c>SeriesComplete</c>, <c>OutsideRuleRange</c>, <c>RuleNotMatched</c>, <c>ReinstatementNotTrusted</c> and
+/// <c>ReinstatementDesignItems</c>, and the members
 /// <see cref="CreateTaskIntent.ClosedOutcome"/>, <see cref="CreateTaskIntent.Alternative"/> and <see cref="RaiseRenewalIntent.StandingDecision"/>.
 /// A reader ships one build before its writer (<see cref="PlanJson"/>), so a rollback of the writers' build always lands on a build that reads
 /// its plans. The change that brings a writer removes its entries here, and the guard with the last of them.
@@ -25,7 +26,7 @@ public class UnwrittenPlanContentGuardTests
     private static readonly PlanDiagnosticKind[] ReadOnlyKinds =
     [
         PlanDiagnosticKind.ScopeOff, PlanDiagnosticKind.Abandoned, PlanDiagnosticKind.SeriesComplete, PlanDiagnosticKind.OutsideRuleRange,
-        PlanDiagnosticKind.RuleNotMatched,
+        PlanDiagnosticKind.RuleNotMatched, PlanDiagnosticKind.ReinstatementNotTrusted, PlanDiagnosticKind.ReinstatementDesignItems,
     ];
 
     private static readonly MethodInfo SetKind = Setter(typeof(PlanDiagnostic), nameof(PlanDiagnostic.Kind));
@@ -45,7 +46,7 @@ public class UnwrittenPlanContentGuardTests
         Assert.True(written.Count == 0,
             "This build reads the diagnostic kinds " + string.Join(", ", ReadOnlyKinds) + ", CreateTaskIntent.ClosedOutcome/Alternative and " +
             "RaiseRenewalIntent.StandingDecision, and must not write them: a reader ships one build before its writer (PlanJson remarks). The change that " +
-            "brings a writer (tasks 405c, 405k and 405f) removes its entries here; the writers of 405c also remove the execution check " +
+            "brings a writer (tasks 405c, 405k, 405f and 405d) removes its entries here; the writers of 405c also remove the execution check " +
             "PlanExecutor.NeedsNewerBuild. Written by:\n" + string.Join("\n", written));
 
         // The guard is armed: it finds the evaluator setting each kind this build does write.
@@ -60,7 +61,8 @@ public class UnwrittenPlanContentGuardTests
             nameof(PlanContentControlWrites.ScopeOff), nameof(PlanContentControlWrites.Abandoned), nameof(PlanContentControlWrites.SeriesComplete),
             nameof(PlanContentControlWrites.OutsideRuleRange), nameof(PlanContentControlWrites.RuleNotMatched), nameof(PlanContentControlWrites.Chosen),
             nameof(PlanContentControlWrites.Passed), nameof(PlanContentControlWrites.Closed), nameof(PlanContentControlWrites.Alternative),
-            nameof(PlanContentControlWrites.Standing),
+            nameof(PlanContentControlWrites.Standing), nameof(PlanContentControlWrites.ReinstatementNotTrusted),
+            nameof(PlanContentControlWrites.ReinstatementDesignItems),
         ];
         var written = Scan(IlCallScan.WithNested(typeof(PlanContentControlWrites))).Written;
 
@@ -136,6 +138,10 @@ internal static class PlanContentControlWrites
     internal static PlanDiagnostic OutsideRuleRange() => new() { Kind = PlanDiagnosticKind.OutsideRuleRange, Message = "m", MissingFacts = [] };
 
     internal static PlanDiagnostic RuleNotMatched(PlanDiagnostic other) => other with { Kind = PlanDiagnosticKind.RuleNotMatched };
+
+    internal static PlanDiagnostic ReinstatementNotTrusted() => new() { Kind = PlanDiagnosticKind.ReinstatementNotTrusted, Message = "m", MissingFacts = [] };
+
+    internal static PlanDiagnostic ReinstatementDesignItems() => new() { Kind = PlanDiagnosticKind.ReinstatementDesignItems, Message = "m", MissingFacts = [] };
 
     internal static PlanDiagnostic Chosen(bool off, PlanDiagnostic other) =>
         other with { Kind = off ? PlanDiagnosticKind.ScopeOff : PlanDiagnosticKind.NotStarted };
