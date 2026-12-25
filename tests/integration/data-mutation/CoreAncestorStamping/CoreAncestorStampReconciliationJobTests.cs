@@ -169,6 +169,7 @@ public class CoreAncestorStampReconciliationJobTests
         Counts(checkOnly).GetProperty("mode").GetString().Should().Be("report-only");
 
         world.Set("sprk_importbatch", batch, "sprk_batchstatus", new Microsoft.Xrm.Sdk.OptionSetValue((int)Spaarke.Dataverse.Onboarding.ImportBatchStatus.Released));
+        world.Set("sprk_importbatch", batch, "sprk_releasedby", new Microsoft.Xrm.Sdk.EntityReference("systemuser", TestMigrationGuard.Person));
         var released = await Job(world, migrationGuard: TestMigrationGuard.Over(world.Service)).ExecuteAsync(Context(), CancellationToken.None);
 
         released.Success.Should().BeTrue(released.ErrorMessage);

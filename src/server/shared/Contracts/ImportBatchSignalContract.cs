@@ -281,15 +281,20 @@ internal static partial class ImportBatchSignalContract
         _ => throw new ArgumentOutOfRangeException(nameof(type), "Not a batch signal type."),
     };
 
-    /// <summary>True when <paramref name="status"/> is one of <paramref name="type"/>'s <see cref="AcceptedBatchStatuses"/>; false for no status.</summary>
-    public static bool AcceptsBatchStatus(ImportBatchSignalType type, ImportBatchStatus? status) =>
-        status is { } s && AcceptedBatchStatuses(type).Contains(s);
+    /// <summary>True when the batch is in one of <paramref name="type"/>'s <see cref="AcceptedBatchStatuses"/>; false for no status. Released
+    /// and RolledBack count only with the person who made the move (<see cref="ImportBatchStatuses.EndOf"/>).</summary>
+    public static bool AcceptsBatch(ImportBatchSignalType type, ImportBatchSignalFacts facts) => type switch
+    {
+        ImportBatchSignalType.Released => facts.End == ImportBatchEnd.Released,
+        ImportBatchSignalType.RolledBack => facts.End == ImportBatchEnd.RolledBack,
+        _ => facts.Status is { } status && AcceptedBatchStatuses(type).Contains(status),
+    };
 
     // ---- building --------------------------------------------------------------------------------------------------------
 
     /// <summary>
-    /// What both senders do after they read the batch: refuse unless its stored status is one the signal accepts
-    /// (<see cref="AcceptedBatchStatuses"/>), then build the
+    /// What both senders do after they read the batch: refuse unless it is in a status the signal accepts
+    /// (<see cref="AcceptsBatch"/>), then build the
     /// envelope. Nothing is built and nothing is sent when it refuses (<see cref="Codes.StatusNotWritten"/>, <see cref="Codes.BatchNotFound"/>,
     /// <see cref="Codes.BatchFactsMissing"/>, <see cref="Codes.InvalidInput"/>).
     /// </summary>
@@ -320,7 +325,7 @@ internal static partial class ImportBatchSignalContract
         }
 
         // ADR-017: the signal follows the status. A batch not (yet) in a status the signal accepts is never signalled.
-        if (!AcceptsBatchStatus(type, facts.Status))
+        if (!AcceptsBatch(type, facts))
         {
             return Codes.StatusNotWritten;
         }

@@ -39,7 +39,7 @@ public class ImportBatchSignalPublisherTests
         public List<(JobContract Job, string Queue)> Sent { get; } = [];
         public ImportBatchSignalPublisher Publisher { get; }
 
-        public Bed(ImportBatchStatus? status, string? customerId = CustomerId, DateTime? cutover = null, string? hash = PolicyHash, bool exists = true)
+        public Bed(ImportBatchStatus? status, string? customerId = CustomerId, DateTime? cutover = null, string? hash = PolicyHash, bool exists = true, bool withPersons = true)
         {
             if (exists)
             {
@@ -51,6 +51,12 @@ public class ImportBatchSignalPublisherTests
                 if (status is { } s)
                 {
                     row["sprk_batchstatus"] = new OptionSetValue((int)s);
+                }
+
+                if (withPersons)
+                {
+                    row["sprk_releasedby"] = new EntityReference("systemuser", PersonId);
+                    row["sprk_rolledbackby"] = new EntityReference("systemuser", PersonId);
                 }
 
                 row["sprk_customerid"] = customerId;
@@ -143,7 +149,7 @@ public class ImportBatchSignalPublisherTests
     public static IEnumerable<object[]> StatusMismatches() =>
         from type in AllTypes
         from status in Enum.GetValues<ImportBatchStatus>()
-        where !ImportBatchSignalContract.AcceptsBatchStatus(type, status)
+        where !ImportBatchSignalContract.AcceptedBatchStatuses(type).Contains(status)
         select new object[] { (int)type, status };
 
     [Theory]
@@ -159,6 +165,17 @@ public class ImportBatchSignalPublisherTests
         bed.Sent.Should().BeEmpty();
         bed.Jobs.Verify(j => j.SubmitToNamedQueueAsync(It.IsAny<JobContract>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
         bed.NothingWasWritten();
+    }
+
+    [Fact]
+    public async Task AReleasedBatchThatNamesNoPerson_SendsNothing()
+    {
+        var bed = new Bed(ImportBatchStatus.Released, withPersons: false);
+
+        var result = await bed.Publisher.SendAsync(BatchId, ImportBatchSignalType.Released, "corr-063", null, CancellationToken.None);
+
+        result.Code.Should().Be(ImportBatchSignalContract.Codes.StatusNotWritten);
+        bed.Sent.Should().BeEmpty();
     }
 
     [Fact]
@@ -198,7 +215,7 @@ public class ImportBatchSignalPublisherTests
 
         await bed.Publisher.SendAsync(BatchId, ImportBatchSignalType.Loaded, null, null, CancellationToken.None);
 
-        bed.Entities.Verify(e => e.RetrieveAsync("sprk_importbatch", BatchId, It.Is<string[]>(c => c.Contains("sprk_customerid") && c.Contains("sprk_cutoverdate") && c.Contains("sprk_triggerpolicyhash") ), It.IsAny<CancellationToken>()), Times.Once);
+        bed.Entities.Verify(e => e.RetrieveAsync("sprk_importbatch", BatchId, It.Is<string[]>(c => c.Contains("sprk_customerid") && c.Contains("sprk_cutoverdate") && c.Contains("sprk_triggerpolicyhash")), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     // ---- options and DI -----------------------------------------------------------------------------------------------

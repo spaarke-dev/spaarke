@@ -35,7 +35,11 @@ public sealed class MigrationGuardTests
 
     private int BatchReads => _entities.Invocations.Count(i => i.Method.Name == nameof(IGenericEntityService.RetrieveAsync));
 
-    private void BatchIs(ImportBatchStatus status) => _entities.WithBatch(Batch, status);
+    private void BatchIs(ImportBatchStatus status, bool withPerson = true) => _entities.WithBatch(Batch, status, withPerson);
+
+    private void BatchRowIs(Entity row) => _entities
+        .Setup(e => e.RetrieveAsync(ImportBatchStore.EntityName, Batch, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+        .ReturnsAsync(row);
 
     private static MigrationGuardRow Matter(Guid? batch) => new("sprk_matter", batch);
 
@@ -86,6 +90,126 @@ public sealed class MigrationGuardTests
 
         (await guard.GetSuppressionAsync(Matter(Batch))).Should().Be(MigrationSuppression.None);
         (await guard.IsSuppressedAsync(Batch)).Should().BeFalse("the batch-level answer agrees");
+    }
+
+    // uac-r2 2026-12-25: a status ends the suppression only together with the person who made that move.
+    [Theory]
+    [InlineData(ImportBatchStatus.Released)]
+    [InlineData(ImportBatchStatus.RolledBack)]
+    public async Task ABatchWhoseStatusNamesNoPerson_IsSuppressed_AndLoggedWithItsOwnCode(ImportBatchStatus status)
+    {
+        BatchIs(status, withPerson: false);
+        var guard = Guard();
+
+        var answer = await guard.GetSuppressionAsync(Matter(Batch));
+
+        answer.Should().Be(new MigrationSuppression(true, MigrationGuard.ReasonPersonMissing));
+        (await guard.IsSuppressedAsync(Batch)).Should().BeTrue("the batch-level answer agrees");
+        _log.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning && e.Message.Contains(MigrationGuard.BatchPersonMissingCode)
+                                                 && e.Message.Contains(Batch.ToString()));
+        _log.Entries.Should().NotContain(e => e.Message.Contains(MigrationGuard.BatchUnreadableCode));
+    }
+
+    // Each status reads its own person column: the other move's person does not stand in for it.
+    [Theory]
+    [InlineData(ImportBatchStatus.Released, ImportBatchStore.RolledBackByColumn)]
+    [InlineData(ImportBatchStatus.RolledBack, ImportBatchStore.ReleasedByColumn)]
+    public async Task ThePersonOfTheOtherMove_DoesNotEndTheSuppression(ImportBatchStatus status, string otherColumn)
+    {
+        var row = TestMigrationGuard.BatchRow(Batch, status, withPerson: false);
+        row[otherColumn] = new EntityReference("systemuser", TestMigrationGuard.Person);
+        BatchRowIs(row);
+
+        (await Guard().GetSuppressionAsync(Matter(Batch))).ReasonCode.Should().Be(MigrationGuard.ReasonPersonMissing);
+    }
+
+    public static TheoryData<object?> UnreadablePersons() => new()
+    {
+        null, "someone", TestMigrationGuard.Person, new EntityReference("systemuser", Guid.Empty), new EntityReference("team", TestMigrationGuard.Person),
+    };
+
+    [Theory]
+    [MemberData(nameof(UnreadablePersons))]
+    public async Task APersonThatCannotBeRead_KeepsTheSuppression(object? held)
+    {
+        foreach (var status in new[] { ImportBatchStatus.Released, ImportBatchStatus.RolledBack })
+        {
+            var row = TestMigrationGuard.BatchRow(Batch, status, withPerson: false);
+            row[ImportBatchStore.PersonColumnFor(status)!] = held;
+            BatchRowIs(row);
+
+            (await Guard().GetSuppressionAsync(Matter(Batch))).ReasonCode.Should().Be(MigrationGuard.ReasonPersonMissing);
+        }
+    }
+
+    [Fact]
+    public async Task AMissingPerson_IsNotCachedForTheProcess()
+    {
+        BatchIs(ImportBatchStatus.Released, withPerson: false);
+        var guard = Guard();
+
+        (await guard.GetSuppressionAsync(Matter(Batch))).IsSuppressed.Should().BeTrue();
+        BatchIs(ImportBatchStatus.Released);
+
+        _time.Advance(TimeSpan.FromSeconds(59));
+        (await guard.GetSuppressionAsync(Matter(Batch))).ReasonCode.Should().Be(MigrationGuard.ReasonPersonMissing, "still within the cache window");
+        BatchReads.Should().Be(1);
+        _time.Advance(TimeSpan.FromSeconds(2));
+        (await guard.GetSuppressionAsync(Matter(Batch))).IsSuppressed.Should().BeFalse();
+        BatchReads.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task TheStatusAndBothPersons_ComeFromOneRead()
+    {
+        BatchIs(ImportBatchStatus.Released);
+
+        await Guard().GetSuppressionAsync(Matter(Batch));
+
+        BatchReads.Should().Be(1);
+        _entities.Verify(e => e.RetrieveAsync(ImportBatchStore.EntityName, Batch,
+            It.Is<string[]>(c => c.SequenceEqual(new[] { "sprk_batchstatus", "sprk_releasedby", "sprk_rolledbackby" })), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    // A rollback after the release: a process that saw the release keeps its answer, and one that reads the batch afterwards needs the
+    // person of the rollback. The person of the release, still on the row, does not stand in for it.
+    [Theory]
+    [InlineData(true, null)]
+    [InlineData(false, MigrationGuard.ReasonPersonMissing)]
+    public async Task ARollbackAfterRelease_IsReadWithItsOwnPerson(bool withPerson, string? reason)
+    {
+        BatchIs(ImportBatchStatus.Released);
+        var sawTheRelease = Guard();
+        (await sawTheRelease.GetSuppressionAsync(Matter(Batch))).IsSuppressed.Should().BeFalse();
+
+        var row = TestMigrationGuard.BatchRow(Batch, ImportBatchStatus.RolledBack, withPerson);
+        row[ImportBatchStore.ReleasedByColumn] = new EntityReference("systemuser", TestMigrationGuard.Person);
+        BatchRowIs(row);
+
+        (await sawTheRelease.GetSuppressionAsync(Matter(Batch))).IsSuppressed.Should().BeFalse("Released is cached for the process");
+        (await Guard().GetSuppressionAsync(Matter(Batch))).ReasonCode.Should().Be(reason);
+    }
+
+    // Where the batch table, its status or a person column does not exist, the batch read faults: the row stays suppressed as unreadable
+    // and nothing is cached. (Where the landing lookup does not exist, no batch is read: GetRowSuppression_WhereTask012sColumnsAreAbsent.)
+    [Theory]
+    [InlineData("sprk_batchstatus")]
+    [InlineData("sprk_releasedby")]
+    [InlineData("sprk_rolledbackby")]
+    [InlineData(null)]
+    public async Task WhereTheBatchTableOrAColumnDoesNotExist_ARowThatNamesABatchStaysSuppressed(string? absentColumn)
+    {
+        _entities
+            .Setup(e => e.RetrieveAsync(ImportBatchStore.EntityName, Batch,
+                It.Is<string[]>(c => absentColumn == null || c.Contains(absentColumn)), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("the schema is not applied"));
+        var guard = Guard();
+
+        (await guard.GetSuppressionAsync(Matter(Batch))).ReasonCode.Should().Be(MigrationGuard.ReasonBatchUnreadable);
+        (await guard.GetSuppressionAsync(Matter(Batch))).ReasonCode.Should().Be(MigrationGuard.ReasonBatchUnreadable);
+        (await guard.GetSuppressionAsync(Matter(null))).IsSuppressed.Should().BeFalse("a native row reads no batch");
+
+        BatchReads.Should().Be(2);
     }
 
     [Fact]

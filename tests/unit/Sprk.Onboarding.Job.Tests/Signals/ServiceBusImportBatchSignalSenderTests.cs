@@ -84,12 +84,20 @@ public class ServiceBusImportBatchSignalSenderTests
         public Task<EntityCollection> RetrieveMultipleAsync(FetchExpression fetch, CancellationToken ct = default) => throw new NotSupportedException();
     }
 
-    private static Entity Batch(ImportBatchStatus? status, string? hash = PolicyHash)
+    private static readonly Guid PersonId = Guid.Parse("06300000-0000-4000-8000-0000000000a1");
+
+    private static Entity Batch(ImportBatchStatus? status, string? hash = PolicyHash, bool withPersons = true)
     {
         var row = new Entity("sprk_importbatch", BatchId) { RowVersion = "7001" };
         if (status is { } s)
         {
             row["sprk_batchstatus"] = new OptionSetValue((int)s);
+        }
+
+        if (withPersons)
+        {
+            row["sprk_releasedby"] = new EntityReference("systemuser", PersonId);
+            row["sprk_rolledbackby"] = new EntityReference("systemuser", PersonId);
         }
 
         row["sprk_customerid"] = "acme";
@@ -117,7 +125,7 @@ public class ServiceBusImportBatchSignalSenderTests
     public static IEnumerable<object[]> Mismatches() =>
         from type in Enum.GetValues<ImportBatchSignalType>()
         from status in Enum.GetValues<ImportBatchStatus>()
-        where !ImportBatchSignalContract.AcceptsBatchStatus(type, status)
+        where !ImportBatchSignalContract.AcceptedBatchStatuses(type).Contains(status)
         select new object[] { (int)type, status };
 
     [Theory]
@@ -142,7 +150,7 @@ public class ServiceBusImportBatchSignalSenderTests
         json.RootElement.GetProperty("payload").GetProperty("signalType").GetString().Should().Be(ImportBatchSignalContract.SignalTypeName(type));
         json.RootElement.GetProperty("payload").GetProperty("releaseId").GetString().Should().Be("rel-1");
         body.Should().Be(ImportBatchSignalContract.TryPrepare(
-            new ImportBatchSignalFacts(BatchId, status, "acme", new DateOnly(2027, 1, 15), PolicyHash), type, "corr-063", "rel-1", Now, out var expected) is null
+            new ImportBatchSignalFacts(BatchId, status, PersonId, PersonId, "acme", new DateOnly(2027, 1, 15), PolicyHash), type, "corr-063", "rel-1", Now, out var expected) is null
             ? expected!.ToJson()
             : "refused", "the job sends the same bytes the contract builds for the BFF");
         rows.Writes.Should().Be(0);
@@ -160,6 +168,17 @@ public class ServiceBusImportBatchSignalSenderTests
         result.Code.Should().Be("ONBOARDING_SIGNAL_STATUS_NOT_WRITTEN");
         bus.Sent.Should().BeEmpty();
         rows.Writes.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task ARolledBackBatchThatNamesNoPerson_SendsNothing()
+    {
+        var (sender, bus, _) = Over(Batch(ImportBatchStatus.RolledBack, withPersons: false));
+
+        var result = await sender.SendAsync(BatchId, ImportBatchSignalType.RolledBack, "corr-063", null, CancellationToken.None);
+
+        result.Code.Should().Be(ImportBatchSignalContract.Codes.StatusNotWritten);
+        bus.Sent.Should().BeEmpty();
     }
 
     [Fact]

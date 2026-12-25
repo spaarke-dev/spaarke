@@ -65,31 +65,34 @@ public readonly record struct MigrationSuppression(bool IsSuppressed, string? Re
 /// <summary>
 /// FR-19 (design §8.4): the one answer to "is this row suppressed?" for every reactive consumer (the ArchTest
 /// <c>MigrationGuardConsumerGuardTests</c> holds the list). A row is suppressed when it belongs to an <c>sprk_importbatch</c> that is
-/// neither Released nor Rolled back, or when it is a migrated history event (<c>sprk_event.sprk_source</c> = Migration), which never fires, even after
+/// neither released nor rolled back by a named person, or when it is a migrated history event (<c>sprk_event.sprk_source</c> = Migration), which never fires, even after
 /// release: the rules engine's docket build, not the live path, creates what is open.
 /// </summary>
 /// <remarks>
-/// <para><b>Batch rule.</b> Every status but Released and Rolled back suppresses: Draft to Verified, Baselining (100000010, D-ON-23)
+/// <para><b>Batch rule.</b> <see cref="ImportBatchStatuses.EndOf"/> decides: Released ends the suppression only when
+/// <c>sprk_releasedby</c> names a person, Rolled back only when <c>sprk_rolledbackby</c> does (uac-r2, 2026-12-25). A status without its
+/// person keeps the suppression (<see cref="ReasonPersonMissing"/>). Every other status suppresses: Draft to Verified, Baselining (100000010, D-ON-23)
 /// and Failed. Released and Rolled back end batch suppression (owner decision 2026-12-14: a rolled-back batch counts like a released
-/// one, so the rows that survive its rollback are native rows and are not suppressed). Both are terminal, so the answer cannot
-/// change. Failed stays suppressed: a failed load may have landed rows, and a failed batch can resume (Failed to Loading,
+/// one, so the rows that survive its rollback are native rows and are not suppressed). Failed stays suppressed: a failed load may have landed rows, and a failed batch can resume (Failed to Loading,
 /// <see cref="ImportBatchStateMachine"/>), so Failed is not final and uses the short cache. A row with no <c>sprk_importbatch</c>
 /// lookup is never suppressed by this rule, and the guard makes no Dataverse read for it. A migrated history event stays suppressed
 /// whatever its batch's status.</para>
-/// <para><b>Reads and cache.</b> The batch status is read through <see cref="IGenericEntityService"/>, one column. A Released or
-/// Rolled back status is cached for the life of the process (a rollback does not delete the rows that survive it, and neither status
-/// moves again except Released to Rolled back, which suppresses nothing either). Any other status is cached for at most
-/// <see cref="UnreleasedCacheDuration"/>, so a release reaches every consumer within a minute. One process holds a few hundred
+/// <para><b>Reads and cache.</b> The status and the two persons are read through <see cref="IGenericEntityService"/> in one retrieve. An
+/// answer that ends the suppression is cached for the life of the process (a rollback does not delete the rows that survive it, and
+/// neither status moves again except Released to Rolled back, which the store records with its person). Every other answer, a missing
+/// person included, is cached for at most <see cref="UnreleasedCacheDuration"/>, so a release reaches every consumer within a minute. One process holds a few hundred
 /// batches in a customer's lifetime, so the cache is not bounded.</para>
 /// <para><b>Fail closed.</b> A status that cannot be read (the read throws, or the stored value names no status) counts as
-/// suppressed, is logged with <see cref="BatchUnreadableCode"/>, and is not cached, so the next row asks again.</para>
+/// suppressed, is logged with <see cref="BatchUnreadableCode"/>, and is not cached, so the next row asks again. A person column that does
+/// not exist fails that read. Dataverse leaves an empty column and one the reader may not see out of the row alike, so both are a missing
+/// person, logged with <see cref="BatchPersonMissingCode"/>.</para>
 /// <para><b>Documents.</b> <see cref="GetContentSuppressionAsync"/> adds the document rule for the profile and index pipeline: a
 /// <c>sprk_document</c> marked "content not migrated" has no file, so no job profiles, indexes or opens it, even once Released
 /// (design §9.3).</para>
 /// <para><b>Check-only bypass (task 061).</b> A reconcile job run in check-only mode for one batch passes that batch's id as
 /// <c>checkOnlyBatchId</c>: rows of that batch are then not suppressed by either rule, because the run writes nothing.
 /// Rows of every other batch are answered as usual.</para>
-/// <para><b>Logging.</b> The guard logs only an unreadable status (ids and the code). Each consumer logs its own skips with ids
+/// <para><b>Logging.</b> The guard logs only an unreadable status and a missing person (ids and the code). Each consumer logs its own skips with ids
 /// and <see cref="MigrationSuppression.ReasonCode"/>, never a column value.</para>
 /// <para><b>Deployment order (owner decision 2026-12-14: reads are tolerant).</b> A BFF carrying the guard may deploy before task
 /// 012's columns exist. <see cref="GetRowSuppressionAsync"/> and <see cref="PresentColumnsForAsync"/> ask a metadata probe
@@ -121,6 +124,9 @@ public class MigrationGuard
     /// <summary>The batch's status is neither Released nor Rolled back.</summary>
     public const string ReasonUnreleasedBatch = "onboarding.migration_guard.unreleased_batch";
 
+    /// <summary>The batch's status is Released or Rolled back and names no person who made that move; suppressed (fail closed).</summary>
+    public const string ReasonPersonMissing = "onboarding.migration_guard.batch_person_missing";
+
     /// <summary>The batch's status could not be read; suppressed (fail closed).</summary>
     public const string ReasonBatchUnreadable = "onboarding.migration_guard.batch_unreadable";
 
@@ -133,7 +139,10 @@ public class MigrationGuard
     /// <summary>The stable code logged when a batch status cannot be read (ADR-019).</summary>
     public const string BatchUnreadableCode = "MIGRATION_GUARD_BATCH_UNREADABLE";
 
-    /// <summary>How long a status other than Released or Rolled back is cached.</summary>
+    /// <summary>The stable code logged when a Released or Rolled back batch names no person for that move (ADR-019).</summary>
+    public const string BatchPersonMissingCode = "MIGRATION_GUARD_BATCH_PERSON_MISSING";
+
+    /// <summary>How long an answer that suppresses is cached.</summary>
     public static readonly TimeSpan UnreleasedCacheDuration = TimeSpan.FromSeconds(60);
 
     // The guard's columns per table (task 012, docs/data-model/onboarding-landing-contract.md): the batch lookup on every table that
@@ -160,13 +169,15 @@ public class MigrationGuard
     public static IReadOnlySet<string> LandingTables { get; } =
         new HashSet<string>(GuardColumnsByTable.Keys, StringComparer.OrdinalIgnoreCase);
 
-    private static readonly string[] BatchStatusColumns = [ImportBatchStore.StatusColumn];
+    // One read: a status and a person from two reads could belong to two states of the batch.
+    private static readonly string[] BatchStatusColumns =
+        [ImportBatchStore.StatusColumn, ImportBatchStore.ReleasedByColumn, ImportBatchStore.RolledBackByColumn];
 
     private readonly IGenericEntityService _entities;
     private readonly ILogger<MigrationGuard> _logger;
     private readonly TimeProvider _time;
     private readonly LandingColumnProbe _columns;
-    private readonly ConcurrentDictionary<Guid, CachedStatus> _cache = new();
+    private readonly ConcurrentDictionary<Guid, CachedAnswer> _cache = new();
 
     /// <summary>Creates the guard over the entity service the batch status (and the column metadata) is read through.</summary>
     public MigrationGuard(IGenericEntityService entities, ILogger<MigrationGuard> logger, TimeProvider time)
@@ -215,7 +226,7 @@ public class MigrationGuard
         return (await GetSuppressionAsync(MigrationGuardRow.From(row), null, ct).ConfigureAwait(false)).IsSuppressed;
     }
 
-    /// <summary>The batch-level answer: true when <paramref name="importBatchId"/> is not Released (or its status cannot be read).</summary>
+    /// <summary>The batch-level answer: true unless <paramref name="importBatchId"/> is Released or Rolled back by a named person.</summary>
     public async Task<bool> IsSuppressedAsync(Guid importBatchId, CancellationToken ct = default) =>
         importBatchId != Guid.Empty && await GetBatchSuppressionAsync(importBatchId, ct).ConfigureAwait(false) is { IsSuppressed: true };
 
@@ -297,22 +308,33 @@ public class MigrationGuard
         var now = _time.GetUtcNow();
         if (_cache.TryGetValue(batchId, out var cached) && (cached.ExpiresAt is null || cached.ExpiresAt > now))
         {
-            return Answer(cached.Status);
+            return cached.Answer;
         }
 
-        ImportBatchStatus status;
+        ImportBatchEnd end;
         try
         {
             var row = await _entities.RetrieveAsync(ImportBatchStore.EntityName, batchId, BatchStatusColumns, ct).ConfigureAwait(false);
             int? stored = row.Attributes.TryGetValue(ImportBatchStore.StatusColumn, out var value) && value is OptionSetValue option
                 ? option.Value
                 : null;
-            if (!ImportBatchStatuses.TryFromOptionValue(stored, out status))
+            if (!ImportBatchStatuses.TryFromOptionValue(stored, out var status))
             {
                 _logger.LogWarning(
                     "{Code}: import batch {ImportBatchId} has no known status; its rows are suppressed (fail closed)",
                     BatchUnreadableCode, batchId);
                 return MigrationSuppression.Because(ReasonBatchUnreadable);
+            }
+
+            end = ImportBatchStatuses.EndOf(
+                status,
+                ImportBatchStore.PersonIn(row, ImportBatchStore.ReleasedByColumn),
+                ImportBatchStore.PersonIn(row, ImportBatchStore.RolledBackByColumn));
+            if (end == ImportBatchEnd.PersonMissing)
+            {
+                _logger.LogWarning(
+                    "{Code}: import batch {ImportBatchId} is {Status} and names no person for it; its rows are suppressed (fail closed)",
+                    BatchPersonMissingCode, batchId, status);
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -327,17 +349,17 @@ public class MigrationGuard
             return MigrationSuppression.Because(ReasonBatchUnreadable);
         }
 
-        _cache[batchId] = new CachedStatus(status, IsTerminalForGuard(status) ? null : now + UnreleasedCacheDuration);
-        return Answer(status);
+        // Released and Rolled back by a named person both end batch suppression (owner decision 2026-12-14), and only that answer is kept
+        // for the process. Failed is not one of them: it can resume (Failed to Loading), and it stays suppressed.
+        var answer = end switch
+        {
+            ImportBatchEnd.Released or ImportBatchEnd.RolledBack => MigrationSuppression.None,
+            ImportBatchEnd.PersonMissing => MigrationSuppression.Because(ReasonPersonMissing),
+            _ => MigrationSuppression.Because(ReasonUnreleasedBatch),
+        };
+        _cache[batchId] = new CachedAnswer(answer, answer.IsSuppressed ? now + UnreleasedCacheDuration : null);
+        return answer;
     }
 
-    // Released and Rolled back both lift batch suppression (owner decision 2026-12-14) and neither can suppress again, so both are
-    // cached for the process. Failed is not here: it can resume (Failed to Loading), and it stays suppressed.
-    private static bool IsTerminalForGuard(ImportBatchStatus status) =>
-        status is ImportBatchStatus.Released or ImportBatchStatus.RolledBack;
-
-    private static MigrationSuppression Answer(ImportBatchStatus status) =>
-        IsTerminalForGuard(status) ? MigrationSuppression.None : MigrationSuppression.Because(ReasonUnreleasedBatch);
-
-    private readonly record struct CachedStatus(ImportBatchStatus Status, DateTimeOffset? ExpiresAt);
+    private readonly record struct CachedAnswer(MigrationSuppression Answer, DateTimeOffset? ExpiresAt);
 }

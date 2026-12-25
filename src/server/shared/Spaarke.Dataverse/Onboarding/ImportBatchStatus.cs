@@ -47,7 +47,23 @@ public enum ImportBatchStatus
     Baselining = 100000010,
 }
 
-/// <summary>Conversions between <see cref="ImportBatchStatus"/> and the stored option value.</summary>
+/// <summary>Whether a batch counts as released or rolled back (<see cref="ImportBatchStatuses.EndOf"/>).</summary>
+public enum ImportBatchEnd
+{
+    /// <summary>The status is neither Released nor Rolled back, or names no status.</summary>
+    None,
+
+    /// <summary>Released, by a person the batch names.</summary>
+    Released,
+
+    /// <summary>Rolled back, by a person the batch names.</summary>
+    RolledBack,
+
+    /// <summary>The status is Released or Rolled back and its person is empty or not readable: it counts as neither.</summary>
+    PersonMissing,
+}
+
+/// <summary>Conversions between <see cref="ImportBatchStatus"/> and the stored option value, and the one reading of its two end statuses.</summary>
 public static class ImportBatchStatuses
 {
     /// <summary>
@@ -65,4 +81,22 @@ public static class ImportBatchStatuses
         status = default;
         return false;
     }
+
+    /// <summary>
+    /// The one answer to "is this batch released" and "is it rolled back" (uac-r2, 2026-12-25). The migration identity can write the
+    /// status, and only the BFF can write the two person columns, so a status counts only together with its own person: Released with
+    /// <paramref name="releasedBy"/> (<c>sprk_releasedby</c>), Rolled back with <paramref name="rolledBackBy"/> (<c>sprk_rolledbackby</c>).
+    /// Read status and persons in one read. Enforced by: <c>ImportBatchEndGuardTests</c> (no other code compares the two statuses).
+    /// </summary>
+    /// <remarks>Component justification (CLAUDE.md §11): Existing: <see cref="ImportBatchStateMachine"/> decides moves, not what a stored
+    /// row counts as. Extension: this is a function beside the enum, shared by <see cref="MigrationGuard"/> and the batch signal contract.
+    /// Cost of doing nothing: each reader states the rule itself, and the readers can disagree about the same batch.</remarks>
+    public static ImportBatchEnd EndOf(ImportBatchStatus? status, Guid? releasedBy, Guid? rolledBackBy) => status switch
+    {
+        ImportBatchStatus.Released => Named(releasedBy) ? ImportBatchEnd.Released : ImportBatchEnd.PersonMissing,
+        ImportBatchStatus.RolledBack => Named(rolledBackBy) ? ImportBatchEnd.RolledBack : ImportBatchEnd.PersonMissing,
+        _ => ImportBatchEnd.None,
+    };
+
+    private static bool Named(Guid? person) => person is { } id && id != Guid.Empty;
 }

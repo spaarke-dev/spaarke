@@ -4,7 +4,7 @@ namespace Spaarke.Dataverse.Onboarding;
 
 /// <summary>
 /// What a batch signal's sender needs from the batch row, as stored (spaarke-data-onboarding-r1 task 063, FR-18, ADR-017): its status
-/// and the three values the envelope carries. Ids, a status, a date and a hash only; no row data.
+/// with the persons that make it count, and the three values the envelope carries. Ids, a status, a date and a hash only; no row data.
 /// </summary>
 /// <remarks>
 /// <para>Component justification (CLAUDE.md §11): (1) Existing - <see cref="ImportBatchStore.ReadAsync"/> reads the batch; this is only the
@@ -14,16 +14,23 @@ namespace Spaarke.Dataverse.Onboarding;
 /// </remarks>
 /// <param name="BatchId">The batch.</param>
 /// <param name="Status">The stored status; null when the column names no known status.</param>
+/// <param name="ReleasedById"><c>sprk_releasedby</c>; null when empty.</param>
+/// <param name="RolledBackById"><c>sprk_rolledbackby</c>; null when empty.</param>
 /// <param name="CustomerId"><c>sprk_customerid</c>; null when empty.</param>
 /// <param name="CutoverDate"><c>sprk_cutoverdate</c> as a date; null when empty.</param>
 /// <param name="TriggerPolicyHash"><c>sprk_triggerpolicyhash</c> (fixed at Approved); null when empty.</param>
 public sealed record ImportBatchSignalFacts(
     Guid BatchId,
     ImportBatchStatus? Status,
+    Guid? ReleasedById,
+    Guid? RolledBackById,
     string? CustomerId,
     DateOnly? CutoverDate,
     string? TriggerPolicyHash)
 {
+    /// <summary>Whether the batch counts as released or rolled back (<see cref="ImportBatchStatuses.EndOf"/>).</summary>
+    public ImportBatchEnd End => ImportBatchStatuses.EndOf(Status, ReleasedById, RolledBackById);
+
     /// <summary>The extra columns the read asks the store for.</summary>
     public static readonly IReadOnlyList<string> ExtraColumns = [ImportBatchStore.CustomerIdColumn, ImportBatchStore.CutoverDateColumn];
 
@@ -53,6 +60,8 @@ public sealed record ImportBatchSignalFacts(
         return new ImportBatchSignalFacts(
             batchId,
             snapshot.Status,
+            snapshot.ReleasedById,
+            snapshot.RolledBackById,
             string.IsNullOrWhiteSpace(customerId) ? null : customerId.Trim(),
             cutover,
             string.IsNullOrWhiteSpace(snapshot.TriggerPolicyHash) ? null : snapshot.TriggerPolicyHash.Trim().ToLower(CultureInfo.InvariantCulture));

@@ -36,7 +36,7 @@ internal static class ImportBatchSecuredColumnCases
         ImportBatchStore.StatusColumn => (int)ImportBatchStatus.Approved,
         ImportBatchStore.MappingVersionColumn or ImportBatchStore.ApprovedMappingVersionColumn => 3,
         ImportBatchStore.ReportHashColumn or ImportBatchStore.ApprovedReportHashColumn or ImportBatchStore.TriggerPolicyHashColumn => new string('a', 64),
-        ImportBatchStore.TriggerPolicyColumn => "{}",
+        ImportBatchStore.TriggerPolicyColumn or ImportBatchStore.TriggerPolicyRequestColumn => "{}",
         ImportBatchStore.StatusChangedOnColumn => "2026-12-09T08:00:00Z",
         _ => throw new ArgumentOutOfRangeException(nameof(column), column, "Give the new column a value here."),
     };

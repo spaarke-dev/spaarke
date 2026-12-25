@@ -339,8 +339,11 @@ public class ImportBatchStore
     /// <summary>The longest request <see cref="TriggerPolicyRequestColumn"/> holds.</summary>
     public const int MaxTriggerPolicyRequestLength = 100_000;
 
-    /// <summary>The columns a re-map clears (Approved to Staged): the approved fields, the approval link and the approved policy hash.</summary>
-    private static readonly string[] ApprovalColumns = [.. ImportBatchSecuredColumns.Approval];
+    /// <summary>The columns a re-map clears (Approved to Staged) and an approval writes: the approved fields, the approval link and the
+    /// approved policy hash. Named here, not taken from <see cref="ImportBatchSecuredColumns.Approval"/>: that list says who may write a
+    /// column and also holds the policy request, which outlives an approval and is never supplied to a status move.</summary>
+    private static readonly string[] ApprovalColumns =
+        [ApprovalColumn, ApprovedMappingVersionColumn, ApprovedReportHashColumn, TriggerPolicyHashColumn];
 
     /// <summary>The columns the job writes at validate: accepted only on a move into Validated (from Staged or Validated).</summary>
     private static readonly string[] ValidateColumns = [MappingVersionColumn, ReportHashColumn, TriggerPolicyColumn];
@@ -434,13 +437,19 @@ public class ImportBatchStore
         }
 
         var held = row.Contains(LoadedByColumn) ? row[LoadedByColumn] : null;
-        var loader = held is EntityReference reference
-                     && string.Equals(reference.LogicalName, PersonTable, StringComparison.OrdinalIgnoreCase)
-                     && reference.Id != Guid.Empty
-            ? reference.Id
-            : (Guid?)null;
+        var loader = PersonIn(row, LoadedByColumn);
         return new ImportBatchLoaderRead(SnapshotOf(batchId, row, []), loader, LoaderIsReadable: held is null || loader is not null);
     }
+
+    /// <summary>The <c>systemuser</c> that <paramref name="column"/> of <paramref name="row"/> names; null when the row does not hold the
+    /// column (empty, or hidden from the reader) or holds anything else.</summary>
+    internal static Guid? PersonIn(Entity row, string column) =>
+        row.Contains(column)
+        && row[column] is EntityReference reference
+        && string.Equals(reference.LogicalName, PersonTable, StringComparison.OrdinalIgnoreCase)
+        && reference.Id != Guid.Empty
+            ? reference.Id
+            : null;
 
     private async Task<Entity?> ReadRowAsync(Guid batchId, string[] columns, CancellationToken ct)
     {

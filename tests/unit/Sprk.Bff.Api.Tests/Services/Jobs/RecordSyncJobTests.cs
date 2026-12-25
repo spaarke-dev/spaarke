@@ -659,6 +659,7 @@ public class RecordSyncJobTests
     private static readonly Guid UnreleasedBatch = Guid.Parse("01600000-0000-4000-8000-0000000e5001");
     private static readonly Guid ReleasedBatch = Guid.Parse("01600000-0000-4000-8000-0000000e5002");
     private static readonly Guid UnreadableBatch = Guid.Parse("01600000-0000-4000-8000-0000000e5003");
+    private static readonly Guid PersonlessBatch = Guid.Parse("01600000-0000-4000-8000-0000000e5004");
 
     private static JsonElement MatterRow(string id, string modifiedOn, Guid? batch) => JsonDocument.Parse(
         $$"""{ "sprk_matterid": "{{id}}", "sprk_mattername": "Matter {{id}}", "modifiedon": "{{modifiedOn}}"{{(batch is { } b ? $", \"_sprk_importbatch_value\": \"{b}\"" : "")}} }""")
@@ -669,6 +670,7 @@ public class RecordSyncJobTests
         var entities = new Mock<Spaarke.Dataverse.IGenericEntityService>();
         entities.WithBatch(UnreleasedBatch, Spaarke.Dataverse.Onboarding.ImportBatchStatus.Loaded);
         entities.WithBatch(ReleasedBatch, Spaarke.Dataverse.Onboarding.ImportBatchStatus.Released);
+        entities.WithBatch(PersonlessBatch, Spaarke.Dataverse.Onboarding.ImportBatchStatus.Released, withPerson: false);
         entities
             .Setup(e => e.RetrieveAsync(Spaarke.Dataverse.Onboarding.ImportBatchStore.EntityName, UnreadableBatch, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new TimeoutException("dataverse is slow"));
@@ -736,6 +738,24 @@ public class RecordSyncJobTests
         job.UploadedIds.Should().BeEquivalentTo(new[] { "m-1", "m-3" }, "the guard fails closed");
         watermark().Should().Be(DateTimeOffset.Parse("2026-12-01T09:00:00Z"),
             "the next run reads the unreadable record again instead of passing it for good");
+    }
+
+    // A person column hidden from the reader looks like an empty one, so the record is read again, as one of an unreadable batch is.
+    [Fact]
+    public async Task SyncEntityAsync_ARecordWhoseReleasedBatchNamesNoPerson_IsNotIndexed_AndHoldsTheWatermarkBeforeIt()
+    {
+        var (job, watermark) = GuardedJob("sprk_importbatch");
+        job.DataverseRecordsToReturn =
+        [
+            MatterRow("m-1", "2026-12-01T09:00:00Z", null),
+            MatterRow("m-personless", "2026-12-02T09:00:00Z", PersonlessBatch),
+            MatterRow("m-3", "2026-12-03T09:00:00Z", null),
+        ];
+
+        await job.SyncEntityAsync(Catalogue("sprk_matter"), CancellationToken.None);
+
+        job.UploadedIds.Should().BeEquivalentTo(new[] { "m-1", "m-3" }, "the guard fails closed");
+        watermark().Should().Be(DateTimeOffset.Parse("2026-12-01T09:00:00Z"));
     }
 
     [Fact]

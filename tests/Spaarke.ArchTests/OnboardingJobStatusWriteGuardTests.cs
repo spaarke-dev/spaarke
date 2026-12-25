@@ -60,6 +60,11 @@ public class OnboardingJobStatusWriteGuardTests
                     break;
             }
 
+            if (node is AnonymousObjectMemberDeclaratorSyntax property && NamesTheStatusColumn(property) && !StatesAStatus(property.Expression))
+            {
+                Add(property, "a value of the status column that states no status");
+            }
+
             if (node is ExpressionSyntax column && NamesTheStatusColumn(column) && ValueGivenTo(column) is { } value && !StatesAStatus(value))
             {
                 Add(column, "a value of the status column that states no status");
@@ -135,7 +140,23 @@ public class OnboardingJobStatusWriteGuardTests
         _ => false,
     };
 
-    /// <summary>What a write gives the column: <c>[column] = value</c>, <c>{ column, value }</c> or <c>Method(column, value)</c>; null for a read.</summary>
+    /// <summary>A property of an anonymous object that carries the column's name, written out (<c>new { sprk_batchstatus = x }</c>) or taken from the expression.</summary>
+    private static bool NamesTheStatusColumn(AnonymousObjectMemberDeclaratorSyntax property) =>
+        string.Equals(property.NameEquals?.Name.Identifier.ValueText ?? LastName(property.Expression), ImportBatchStore.StatusColumn, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>A key and value pair of two arguments: <c>new KeyValuePair&lt;,&gt;(key, value)</c>, <c>KeyValuePair.Create(key, value)</c>, or
+    /// <c>new(key, value)</c>, whose type the scan does not see, unless the second argument is text (a list of column names).</summary>
+    private static bool IsPair(SyntaxNode? creation, ExpressionSyntax value) => creation switch
+    {
+        ObjectCreationExpressionSyntax { Type: var type } => LastName(type) == "KeyValuePair",
+        ImplicitObjectCreationExpressionSyntax => value is not LiteralExpressionSyntax { Token.Value: string },
+        InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax member } =>
+            member.Name.Identifier.ValueText == "Create" && LastName(member.Expression) == "KeyValuePair",
+        _ => false,
+    };
+
+    /// <summary>What a write gives the column: <c>[column] = value</c>, <c>{ column, value }</c>, <c>Method(column, value)</c> or a key and
+    /// value pair; null for a read.</summary>
     private static ExpressionSyntax? ValueGivenTo(ExpressionSyntax column) => column.Parent switch
     {
         InitializerExpressionSyntax { Expressions: [var key, var value] } initializer
@@ -144,6 +165,8 @@ public class OnboardingJobStatusWriteGuardTests
             when assignment.Left == access => assignment.Right,
         ArgumentSyntax { Parent: ArgumentListSyntax { Arguments: [var first, var second], Parent: InvocationExpressionSyntax call } } argument
             when argument == first && LastName(call.Expression) is "Add" or "TryAdd" or "SetAttributeValue" => second.Expression,
+        ArgumentSyntax { Parent: ArgumentListSyntax { Arguments: { Count: 2 } pair, Parent: var creation } } argument
+            when pair.First(a => a != argument).Expression is var value && IsPair(creation, value) => value,
         _ => null,
     };
 
@@ -181,6 +204,13 @@ public class OnboardingJobStatusWriteGuardTests
     [InlineData("var f = new Dictionary<string, object> { [StatusColumn] = value };")]
     [InlineData("var f = new Dictionary<string, object> { { \"sprk_batchstatus\", value } };")]
     [InlineData("fields.Add(ImportBatchStore.StatusColumn, value);")]
+    [InlineData("var body = new { sprk_batchstatus = next };")]
+    [InlineData("var body = new { sprk_name = name, Sprk_BatchStatus = (int)next };")]
+    [InlineData("var body = new { sprk_batchstatus };")]
+    [InlineData("var f = new KeyValuePair<string, object>(\"sprk_batchstatus\", next);")]
+    [InlineData("var f = new System.Collections.Generic.KeyValuePair<string, object>(value: next, key: ImportBatchStore.StatusColumn);")]
+    [InlineData("var f = KeyValuePair.Create(\"sprk_batchstatus\", next);")]
+    [InlineData("KeyValuePair<string, object> f = new(\"sprk_batchstatus\", next);")]
     [InlineData("var body = \"{\\\"sprk_batchstatus\\\":100000007}\";")]
     [InlineData("var body = $\"{{\\\"{column}\\\":100000003}}\";")]
     public void Control_AMove_IsFound(string statement) => Assert.NotEmpty(Findings($"class C {{ async Task M() {{ {statement} }} }}"));
@@ -202,6 +232,12 @@ public class OnboardingJobStatusWriteGuardTests
     [InlineData("await store.TransitionAsync(batch, passed ? ImportBatchStatus.Validated : ImportBatchStatus.Failed, ct: ct);")]
     [InlineData("await store.TransitionAsync(batchId: id, target: ImportBatchStatus.Loaded, ct: ct);")]
     [InlineData("row[ImportBatchStore.StatusColumn] = new OptionSetValue((int)ImportBatchStatus.Loading);")]
+    [InlineData("var body = new { sprk_batchstatus = (int)ImportBatchStatus.Loaded };")]
+    [InlineData("var body = new { sprk_name = next, status = batch.Status };")]
+    [InlineData("var f = new KeyValuePair<string, object>(\"sprk_batchstatus\", new OptionSetValue((int)ImportBatchStatus.Failed));")]
+    [InlineData("var f = new KeyValuePair<string, object>(\"sprk_failurecode\", code);")]
+    [InlineData("var c = new ColumnSet(\"sprk_batchstatus\", name);")]
+    [InlineData("ColumnSet c = new(\"sprk_batchstatus\", \"sprk_name\");")]
     [InlineData("var s = row[ImportBatchStore.StatusColumn];")]
     [InlineData("var s = row.GetAttributeValue<OptionSetValue>(\"sprk_batchstatus\");")]
     [InlineData("// moves to ImportBatchStatus.Approved, 100000003")]

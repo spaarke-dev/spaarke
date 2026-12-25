@@ -19,9 +19,12 @@ internal static class ImportBatchSignalTestData
 
     public static ImportBatchSignalType Type(int value) => (ImportBatchSignalType)value;
 
-    /// <summary>Facts of a batch in the status <paramref name="type"/> needs.</summary>
+    /// <summary>The person a test batch names for its release and its rollback.</summary>
+    public static readonly Guid PersonId = Guid.Parse("06300000-0000-4000-8000-0000000000a1");
+
+    /// <summary>Facts of a batch in the status <paramref name="type"/> needs, with the persons of both end statuses.</summary>
     public static ImportBatchSignalFacts FactsFor(ImportBatchSignalType type) =>
-        new(BatchId, ImportBatchSignalContract.RequiredBatchStatus(type), CustomerId, Cutover, PolicyHash);
+        new(BatchId, ImportBatchSignalContract.RequiredBatchStatus(type), PersonId, PersonId, CustomerId, Cutover, PolicyHash);
 
     public static ImportBatchSignalEnvelope EnvelopeFor(ImportBatchSignalType type, string? releaseId = null, string? correlationId = "corr-063")
     {

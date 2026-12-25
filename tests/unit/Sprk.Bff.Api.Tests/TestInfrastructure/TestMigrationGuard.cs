@@ -24,18 +24,34 @@ internal static class TestMigrationGuard
 
     /// <summary>
     /// Answers <c>sprk_importbatch</c> reads for <paramref name="batchId"/> with <paramref name="status"/> on
-    /// <paramref name="entities"/> (an existing mock, so a consumer's own rows can be set up on the same double).
+    /// <paramref name="entities"/> (an existing mock, so a consumer's own rows can be set up on the same double). A Released or Rolled
+    /// back batch names its person, as the store writes it; <paramref name="withPerson"/> false leaves the person out.
     /// </summary>
-    public static Mock<T> WithBatch<T>(this Mock<T> entities, Guid batchId, ImportBatchStatus status)
+    public static Mock<T> WithBatch<T>(this Mock<T> entities, Guid batchId, ImportBatchStatus status, bool withPerson = true)
         where T : class, IGenericEntityService
     {
         entities
             .Setup(e => e.RetrieveAsync(ImportBatchStore.EntityName, batchId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(() => new Entity(ImportBatchStore.EntityName, batchId)
-            {
-                [ImportBatchStore.StatusColumn] = new OptionSetValue((int)status),
-            });
+            .ReturnsAsync(() => BatchRow(batchId, status, withPerson));
         return entities;
+    }
+
+    /// <summary>The person a test batch names for its release or rollback.</summary>
+    public static readonly Guid Person = Guid.Parse("01600000-0000-4000-8000-0000000000aa");
+
+    /// <summary>A batch row in <paramref name="status"/>; with its person when the status records one and <paramref name="withPerson"/>.</summary>
+    public static Entity BatchRow(Guid batchId, ImportBatchStatus status, bool withPerson = true)
+    {
+        var row = new Entity(ImportBatchStore.EntityName, batchId)
+        {
+            [ImportBatchStore.StatusColumn] = new OptionSetValue((int)status),
+        };
+        if (withPerson && ImportBatchStore.PersonColumnFor(status) is { } column)
+        {
+            row[column] = new EntityReference("systemuser", Person);
+        }
+
+        return row;
     }
 
     /// <summary>

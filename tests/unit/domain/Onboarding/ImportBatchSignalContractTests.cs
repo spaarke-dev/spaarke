@@ -297,7 +297,23 @@ public class ImportBatchSignalContractTests
         ImportBatchSignalContract.AcceptedBatchStatuses(ImportBatchSignalType.Loaded).Should().Equal(ImportBatchStatus.Verified, ImportBatchStatus.Baselining);
         ImportBatchSignalContract.AcceptedBatchStatuses(ImportBatchSignalType.Released).Should().Equal(ImportBatchStatus.Released);
         ImportBatchSignalContract.AcceptedBatchStatuses(ImportBatchSignalType.RolledBack).Should().Equal(ImportBatchStatus.RolledBack);
-        ImportBatchSignalContract.AcceptsBatchStatus(ImportBatchSignalType.Loaded, null).Should().BeFalse();
+        ImportBatchSignalContract.AcceptsBatch(ImportBatchSignalType.Loaded, FactsFor(ImportBatchSignalType.Loaded) with { Status = null }).Should().BeFalse();
+    }
+
+    [Fact]
+    public void TryPrepare_RefusesReleasedAndRolledBack_WhenTheBatchNamesNoPersonForThatMove()
+    {
+        // uac-r2, 2026-12-25: the status counts only with its own person; the other move's person does not stand in for it.
+        var released = FactsFor(ImportBatchSignalType.Released) with { ReleasedById = null };
+        var rolledBack = FactsFor(ImportBatchSignalType.RolledBack) with { RolledBackById = Guid.Empty };
+
+        ImportBatchSignalContract.TryPrepare(released, ImportBatchSignalType.Released, "c", null, Now, out var first)
+            .Should().Be(ImportBatchSignalContract.Codes.StatusNotWritten);
+        ImportBatchSignalContract.TryPrepare(rolledBack, ImportBatchSignalType.RolledBack, "c", null, Now, out var second)
+            .Should().Be(ImportBatchSignalContract.Codes.StatusNotWritten);
+
+        first.Should().BeNull();
+        second.Should().BeNull();
     }
 
     [Fact]
@@ -314,7 +330,7 @@ public class ImportBatchSignalContractTests
     public static IEnumerable<object[]> WrongStatuses() =>
         from type in AllTypes
         from status in Enum.GetValues<ImportBatchStatus>()
-        where !ImportBatchSignalContract.AcceptsBatchStatus(type, status)
+        where !ImportBatchSignalContract.AcceptedBatchStatuses(type).Contains(status)
         select new object[] { (int)type, status };
 
     [Theory]

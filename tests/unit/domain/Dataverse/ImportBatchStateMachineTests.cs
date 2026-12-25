@@ -753,6 +753,9 @@ public class ImportBatchStateMachineTests
         write["sprk_approvedreporthash"].Should().Be(DBNull.Value);
         write["sprk_approval"].Should().Be(DBNull.Value);
         write["sprk_triggerpolicyhash"].Should().Be(DBNull.Value, "D-ON-23: a re-map clears the approved policy hash with the other approved fields");
+        write.Keys.Should().BeEquivalentTo(
+            ["sprk_batchstatus", "sprk_statuschangedon", "sprk_stagedby", "sprk_approval", "sprk_approvedmappingversion", "sprk_approvedreporthash", "sprk_triggerpolicyhash"],
+            "a re-map clears exactly the four approval columns: the policy request stays as its author wrote it");
 
         var load = new Rig(Row(ImportBatchStatus.Approved, approvedMapping: 4, approvedHash: "aaaa", approval: Guid.NewGuid()));
         await load.Store.TransitionAsync(BatchId, ImportBatchStatus.Loading, null, null, CancellationToken.None);

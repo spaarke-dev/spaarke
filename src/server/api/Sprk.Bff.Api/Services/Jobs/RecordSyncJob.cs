@@ -559,7 +559,7 @@ public class RecordSyncJob : IScheduledJob
 
         // Data onboarding task 016 (E-5): a record of an unreleased import batch is not indexed. The watermark still passes it, so the
         // scheduled sync does NOT revisit it after release: task 062 queues a resync of the batch's matters on Released (owner decision
-        // E-5). Only a batch whose status could not be read (the guard fails closed) holds the watermark back, to just before that
+        // E-5). Only a batch whose status, or the person of it, could not be read (the guard fails closed) holds the watermark back, to just before that
         // record, so a transient read fault cannot leave a released or native record out of the index for good.
         var guarded = await DropSuppressedAsync(_migrationGuard, _logger, nameof(RecordSyncJob), entity, records, ct);
         if (counts is not null)
@@ -636,7 +636,8 @@ public class RecordSyncJob : IScheduledJob
     /// <param name="HoldAt">The <c>modifiedon</c> of the first record whose batch status could not be read; null when none. A watermark
     /// writer holds the watermark there.</param>
     /// <param name="Unreleased">Records left out because their batch is not Released (or rolled back).</param>
-    /// <param name="Unreadable">Records left out because their batch status could not be read (the guard fails closed).</param>
+    /// <param name="Unreadable">Records left out because their batch status could not be read, or names no person who released or rolled the
+    /// batch back (a hidden person column reads as an empty one). The guard fails closed.</param>
     internal readonly record struct GuardedRecords(List<JsonElement> Kept, DateTimeOffset? HoldAt, int Unreleased, int Unreadable);
 
     private const string SkippedRecordTemplate = "{Writer}: {EntityType} {RecordId} not indexed, suppressed ({ReasonCode})";
@@ -666,7 +667,7 @@ public class RecordSyncJob : IScheduledJob
             }
 
             logger.Log(skipLevel, SkippedRecordTemplate, writer, entity.EntityLogicalName, GetString(record, entity.IdField), suppression.ReasonCode);
-            if (suppression.ReasonCode == MigrationGuard.ReasonBatchUnreadable)
+            if (suppression.ReasonCode is MigrationGuard.ReasonBatchUnreadable or MigrationGuard.ReasonPersonMissing)
             {
                 unreadable++;
                 var modified = record.GetProperty("modifiedon").GetDateTimeOffset();
