@@ -82,4 +82,22 @@ internal interface IIpRulesEngineGateway
     /// after a write whose outcome is not known it may not have been saved. Neither implementation acts on it yet.
     /// </summary>
     Task<IpRaiseOutcome> RaiseReopenedAsync(Guid rightId, long movedFromVersion, Guid actingUserId, CancellationToken ct);
+
+    /// <summary>
+    /// Close a renewal period by hand, slice S4: what the engine takes of the three raises below. A constant of each implementation. A true value is set in the
+    /// change that makes the implementation take that raise (<c>IpEngineCapabilityGuardTests</c>); <c>IpRenewalCloseAvailability</c> reads it before a person
+    /// may close a period.
+    /// </summary>
+    IpRulesEngineCapabilities Capabilities { get; }
+
+    /// <summary>Says that a person closed a period as Paid by another channel. The one caller is <see cref="IpPeriodCloseRaise"/>, after the write. An
+    /// implementation takes the raise as a claim and reads the row itself.</summary>
+    Task<IpRaiseOutcome> RaisePeriodCompletedAsync(IpPeriodClosedRaise raise, Guid actingUserId, CancellationToken ct);
+
+    /// <summary>As <see cref="RaisePeriodCompletedAsync"/>, for a period closed as Not payable.</summary>
+    Task<IpRaiseOutcome> RaisePeriodNotPayableAsync(IpPeriodClosedRaise raise, Guid actingUserId, CancellationToken ct);
+
+    /// <summary>Says that a person stated that a period was closed by mistake, or recorded its true outcome (<see cref="IpClosedByMistakeRaise.Kind"/>). The
+    /// one caller is <see cref="IpPeriodCloseRaise"/>, after the write.</summary>
+    Task<IpRaiseOutcome> RaiseClosedByMistakeAsync(IpClosedByMistakeRaise raise, Guid actingUserId, CancellationToken ct);
 }

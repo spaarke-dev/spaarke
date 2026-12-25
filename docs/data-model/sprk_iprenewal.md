@@ -88,10 +88,24 @@ Display names are the form labels. "Written by" is who sets the column in normal
 |---|---|---|---|
 | Decision | `sprk_decision` | Choice (4, local), default Undecided | Undecided, Pay, Abandon, Hold. Recorded through W5 |
 | Decision Actor | `sprk_decisionactor` | Choice (2, local) | User, **Standing instruction** (design 9.4: actor = the instruction when it decided) |
-| Decided By | `sprk_decidedbyid` | Lookup to `systemuser` | Empty when the standing instruction decided. RemoveLink |
-| Decided On | `sprk_decidedon` | Date and time | |
+| Decided By | `sprk_decidedbyid` | Lookup to `systemuser` | Who made the last recorded decision or outcome (below). Empty when the standing instruction decided. RemoveLink |
+| Decided On | `sprk_decidedon` | Date and time | When, with Decided By. Written only by W5; W3's create leaves both empty |
 | Decision Reason | `sprk_decisionreason` | Multiline text (2,000) | Required for an abandon (BFF); the Decision Record holds the entry |
 | Outcome | `sprk_outcome` | Choice (6, local) | R-07: Paid, Paid by another channel, Not payable, Abandoned, Cancelled, On hold. A period is recorded when it has a terminal outcome |
+
+**Decided By and Decided On belong to the last W5 write**, not to the column Decision. When a person closes a period on which Pay or Hold was recorded, the pair names that person and time, and the decision stays as it was. A screen or list that shows who decided Pay reads the Decision Record.
+
+**What a person's own record writes (W5, `IpRenewalDecisionWriter`).** Each entry takes the row version the person saw, writes under the right's lease with one version-conditional update, and answers `ip_renewal.changed` when the row moved.
+
+| Entry | When | Columns written |
+|---|---|---|
+| A person closes the period (Paid by another channel or Not payable) | The outcome is empty or On hold, the current decision is not Abandon, the pipeline is not Lapsed, the right is active and not closed, and no reinstatement leaves the period behind | Outcome, Decided By, Decided On; Pipeline is cleared. Decision, actor, reason and Paid On stay |
+| The true outcome of a period stated as closed by mistake (Paid, Paid by another channel, Not payable) | A trusted statement for exactly this row is in force | Outcome, Decided By, Decided On (also when the outcome stays the same); Paid On for Paid, cleared otherwise; Pipeline is Paid awaiting receipt for Paid, cleared otherwise |
+| The true outcome Abandoned | As above, and the right or design item has no later period, a block counted to its last period | All eight columns, as a person's Abandon does; Paid On is cleared |
+
+The record of a person's close and a statement "closed by mistake" name when the row was created (`createdon`, UTC, to the whole second), as a fact and in their key, because a row's id is computed and a row that is deleted and created again has the same one. A close of the new row, or a statement about it, is therefore another record. W5 refuses a close of the earlier row, and a true outcome whose statement is about the earlier row, for good (`ip_renewal.record_of_earlier_row`).
+
+A trusted statement "closed by mistake" is in force while the row it is about (the same id and the same `createdon`) holds the Outcome and the Decided On that the statement names. Until then only its true outcome writes the row: a later Decided On is what ends the statement. A row created again under the same id starts without it, whether it is created open or already closed. The reason and the reference of a close or a true outcome are in the Decision Record; only Abandoned also writes Decision Reason.
 
 ### Agent confirmation and payer
 

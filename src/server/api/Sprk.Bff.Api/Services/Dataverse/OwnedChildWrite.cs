@@ -2074,13 +2074,35 @@ internal static class OwnedChildWrite
         if (marks is null || marks.Count == 0)
             return item;
 
+        RequireServerMarks(table, marks);
+        return WithColumnsSet(table, item, marks);
+    }
+
+    /// <summary>
+    /// spaarke-ip-module-r1 DEF-60 (#4666): what a generic update path that writes a dictionary (the Update Record core, the output
+    /// mapping) sends — <paramref name="payload"/> with the marks its own columns call for
+    /// (<see cref="Sprk.Bff.Api.Services.Ip.IpFieldOwnership.LocalMarksFor"/>), set the way the item form above sets them. Called for the
+    /// write alone, after every refusal, which judges the payload without the marks. The payload itself when nothing is added. Pure.
+    /// </summary>
+    internal static Dictionary<string, object?> WithServerMarks(string table, Dictionary<string, object?> payload)
+    {
+        ArgumentNullException.ThrowIfNull(payload);
+        var marks = Sprk.Bff.Api.Services.Ip.IpFieldOwnership.LocalMarksFor(table, payload.Keys.Select(SecureRootInheritance.NormalizeColumn));
+        if (marks.Count == 0)
+            return payload;
+
+        RequireServerMarks(table, marks);
+        return WithColumnsSet(table, payload, marks);
+    }
+
+    /// <summary>Every mark is one of the closed list (<see cref="Sprk.Bff.Api.Services.Ip.IpFieldOwnership.IsServerMark"/>).</summary>
+    private static void RequireServerMarks(string table, IReadOnlyDictionary<string, object?> marks)
+    {
         foreach (var (column, value) in marks)
         {
             if (!Sprk.Bff.Api.Services.Ip.IpFieldOwnership.IsServerMark(table, column, value))
                 throw new ArgumentException($"'{column}' is not a mark the server adds to an update of '{table}'.", nameof(marks));
         }
-
-        return WithColumnsSet(table, item, marks);
     }
 
     /// <summary>
@@ -2507,7 +2529,7 @@ internal static class OwnedChildWrite
     /// <param name="serverMarks">Task 035, uac-r2 review F1: the columns the SERVER adds to the caller's update
     /// (<see cref="Sprk.Bff.Api.Services.Ip.IpFieldOwnership.LocalMarksFor"/>), kept apart from <paramref name="item"/> so the column
     /// refusals never see them: they are columns a caller may not set, and a caller who names one is still refused. They join the
-    /// write (<see cref="WithServerMarks"/>) after those refusals and are in the PATCH this core sends. When the update turns out
+    /// write (<c>WithServerMarks</c>) after those refusals and are in the PATCH this core sends. When the update turns out
     /// to be no re-file (<see cref="RefileOutcome.NotARefile"/>) the caller writes the item itself and adds the same marks the same
     /// way. Null or empty: nothing is added.</param>
     /// <param name="renewals">The renewals switch, for <see cref="Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard"/>; null asks as if it were on.</param>

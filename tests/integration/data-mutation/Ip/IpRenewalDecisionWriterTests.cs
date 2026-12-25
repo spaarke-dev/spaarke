@@ -78,7 +78,7 @@ public sealed partial class IpRenewalDecisionWriterTests
     private IpRenewalDecisionWriter Writer(IIpRenewalTaskConfirmation? confirmation = null) =>
         new(_entities.Object, _lease, confirmation ?? _confirmation,
             _ => _identityFault is { } fault ? Task.FromException<Guid>(fault) : Task.FromResult(RecordWriter), _standingRecords.WriteAsync, _time,
-            Shared.Ip.IpReinstatementSamples.Reader(_entities.Object, logger: _readerLog), _log, _bffApplications);
+            Shared.Ip.IpReinstatementSamples.Reader(_entities.Object, logger: _readerLog), Shared.Ip.IpPeriodCloseSamples.MistakeReader(_entities.Object), _log, _bffApplications);
 
     /// <summary>The engine's keyed record of <paramref name="decision"/> on <paramref name="renewal"/>, as rules task 410 writes it.</summary>
     /// <summary>The engine record's id as rules task 410 computes it: from the row's decision and decided-on as they stand now (review 2, F1).</summary>
@@ -518,8 +518,9 @@ public sealed partial class IpRenewalDecisionWriterTests
     // The scripted Dataverse
     // =====================================================================================
 
-    private static Entity RowAt(Guid id, Guid right, Guid creator) => new Entity(IpRenewalPeriodWriter.Table, id)
+    private static Entity RowAt(Guid id, Guid right, Guid creator, DateTime? created = null) => new Entity(IpRenewalPeriodWriter.Table, id)
     {
+        ["createdon"] = created ?? Shared.Ip.IpPeriodCloseSamples.RowCreatedAt,
         ["createdby"] = new EntityReference("systemuser", creator),
         ["sprk_rightid"] = new EntityReference("sprk_ipright", right),
         ["sprk_periodnumber"] = 4,
@@ -531,6 +532,10 @@ public sealed partial class IpRenewalDecisionWriterTests
     {
         if (Shared.Ip.IpReinstatementSamples.IsSearch(q))
             return Reinstatements(q);
+
+        // The right's renewal rows, or those at given ids.
+        if (q.EntityName == IpRenewalPeriodWriter.Table && q.Criteria.Filters.Count > 0)
+            return new EntityCollection(_renewals.Values.Where(r => Shared.Ip.InMemoryEntityWorld.Matches(r, q.Criteria)).Select(r => Selected(r, q)).ToList());
 
         // The re-send's record search (task 064) is the one query with several conditions.
         if (q.EntityName == IpRenewalDecisionWriter.RecordTable && q.Criteria.Conditions.Count > 1)
@@ -552,7 +557,7 @@ public sealed partial class IpRenewalDecisionWriterTests
             "sprk_ipclosedreason_ref" => _closedReasons,
             _ => throw new InvalidOperationException($"Unexpected query {q.EntityName}."),
         };
-        return new EntityCollection(table.TryGetValue(value, out var row) ? [Copy(row)] : []);
+        return new EntityCollection(table.TryGetValue(value, out var row) ? [q.EntityName == IpRenewalPeriodWriter.Table ? Selected(row, q) : Copy(row)] : []);
     }
 
     /// <summary>Dataverse keeps a date-time to the whole second (uac-r2 review 2 of 064a, F4): the double stores what Dataverse would.</summary>
@@ -584,6 +589,15 @@ public sealed partial class IpRenewalDecisionWriterTests
         var copy = new Entity(e.LogicalName, e.Id) { RowVersion = e.RowVersion };
         foreach (var (k, v) in e.Attributes)
             copy[k] = v;
+        return copy;
+    }
+
+    /// <summary>A renewal row as Dataverse answers it: only the columns the query names.</summary>
+    private static Entity Selected(Entity row, QueryExpression query)
+    {
+        var copy = Copy(row);
+        foreach (var column in row.Attributes.Keys.Where(c => !query.ColumnSet.AllColumns && !query.ColumnSet.Columns.Contains(c)))
+            copy.Attributes.Remove(column);
         return copy;
     }
 

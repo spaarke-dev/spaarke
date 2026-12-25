@@ -59,6 +59,9 @@ public static class IpModule
             sp.GetRequiredService<Sprk.Bff.Api.Services.Signals.DecisionRecordWriter>().WriterUserIdAsync,
             Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.BffApplicationIdsFrom(sp.GetRequiredService<IConfiguration>()),
             sp.GetRequiredService<ILogger<Sprk.Bff.Api.Services.Ip.IpReinstatementReader>>()));
+        // Close a renewal period by hand, slice S2: THE reader of the statements "closed by mistake" that are in force. It takes the identities of its trust
+        // check from the reader above. Justification (CLAUDE.md section 11) in its remarks.
+        services.AddScoped<Sprk.Bff.Api.Services.Ip.IpClosedByMistakeReader>();
 
         // Task 061 (FR-21): the ONE adapter that reads an IP right's facts. It implements the rules engine's port IIpFactSource and serves
         // GET /api/ip/rights/{id}/facts from the same code. A plain AddScoped, not TryAdd: AddIpModule runs before AddRulesModule, whose
@@ -104,6 +107,12 @@ public static class IpModule
         // registration replaces it). Justification (CLAUDE.md section 11) in the types' remarks.
         services.TryAddSingleton<Sprk.Bff.Api.Services.Ip.Renewals.IIpRenewalTaskConfirmation,
             Sprk.Bff.Api.Services.Ip.Renewals.NoEngineRenewalTaskConfirmation>();
+        // Close a renewal period by hand, slice S4: whether a Task of the period is being closed. It cannot be told until the engine registers its answer
+        // (TryAdd: the engine's registration replaces it, as for the confirmation above). And whether the routes that close a period may do their work here:
+        // scoped, because it reads the switch and the columns for each request. Justifications (CLAUDE.md section 11) in the types' remarks.
+        services.TryAddSingleton<Sprk.Bff.Api.Services.Ip.Renewals.IIpRenewalCloseInProgress,
+            Sprk.Bff.Api.Services.Ip.Renewals.NoEngineRenewalCloseInProgress>();
+        services.AddScoped<Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalCloseAvailability>();
         // The standing path (uac-r2 ruling on the 064a stop point, option (b)) writes its keyed record FIRST, as the Decision Record writer,
         // through WriteIpRenewalDecisionAsync; this factory is that entry's ONE caller (IL-pinned), and W5 reads the record back and checks it.
         services.AddScoped(sp =>
@@ -117,6 +126,7 @@ public static class IpModule
                 (request, ct) => records.WriteIpRenewalDecisionAsync(request, ct),
                 sp.GetService<TimeProvider>() ?? TimeProvider.System,
                 sp.GetRequiredService<Sprk.Bff.Api.Services.Ip.IpReinstatementReader>(),
+                sp.GetRequiredService<Sprk.Bff.Api.Services.Ip.IpClosedByMistakeReader>(),
                 sp.GetRequiredService<ILogger<Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalDecisionWriter>>(),
                 Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.BffApplicationIdsFrom(sp.GetRequiredService<IConfiguration>()));
         });

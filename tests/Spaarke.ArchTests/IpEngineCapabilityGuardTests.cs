@@ -1,0 +1,149 @@
+using System.Runtime.CompilerServices;
+using Mono.Cecil;
+using Mono.Cecil.Cil;
+using Sprk.Bff.Api.Services.Ip.Engine;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
+using Xunit;
+
+namespace Spaarke.ArchTests;
+
+/// <summary>
+/// spaarke-ip-module-r1, close a renewal period by hand (slice S4): what a gateway says the rules engine takes
+/// (<see cref="IpRulesEngineCapabilities"/>) is what it does take. Read from the compiled IL:
+/// <list type="bullet">
+/// <item><b>Decided when compiled.</b> The getter of <c>Capabilities</c> holds constants only: no field, no call, no branch.</item>
+/// <item><b>True only when taken.</b> <c>TakesNotPayable</c> needs <c>RaisePeriodNotPayableAsync</c>, and <c>TakesClosedByMistake</c> needs both
+/// <c>RaiseClosedByMistakeAsync</c> and <c>RaisePeriodCompletedAsync</c>, to call the engine (a method of <c>Services.Rules</c>, in the raise's own body) and to
+/// name no answer that ends in <c>_not_taken</c>. <c>EndsLaterPeriod</c> is about a true outcome, so it needs <c>TakesClosedByMistake</c>.</item>
+/// <item><b>The gateway without an engine</b> takes nothing.</item>
+/// </list>
+/// Enforced by: this guard (ArchTests, Stop hook and CI), with must-fire and must-not-fire controls. Not covered: whether the engine does the right thing with a
+/// raise, which is the engine's tests' to show.
+/// </summary>
+public sealed class IpEngineCapabilityGuardTests
+{
+    private const string EngineNamespace = "Sprk.Bff.Api.Services.Rules.";
+    private const string NotTaken = "_not_taken";
+
+    /// <summary>The value a gateway answers. No constructor runs: the getter holds constants only, which <see cref="TheAnswer_IsDecidedWhenCompiled"/> pins.</summary>
+    private static IpRulesEngineCapabilities Of(Type gateway) => ((IIpRulesEngineGateway)RuntimeHelpers.GetUninitializedObject(gateway)).Capabilities;
+
+    private static readonly OpCode[] ConstantOnly =
+    [
+        OpCodes.Nop, OpCodes.Ldc_I4_0, OpCodes.Ldc_I4_1, OpCodes.Ret, OpCodes.Stloc_0, OpCodes.Ldloc_0, OpCodes.Ldloca_S, OpCodes.Initobj, OpCodes.Br_S,
+    ];
+
+    /// <summary>The instructions of <paramref name="gateway"/>'s getter that are not a constant or the value's own constructor.</summary>
+    private static List<string> NotConstant(Type gateway)
+    {
+        using var module = ModuleDefinition.ReadModule(gateway.Assembly.Location);
+        var getter = module.GetType(gateway.FullName!.Replace('+', '/')).Methods.Single(m => m.Name == "get_" + nameof(IIpRulesEngineGateway.Capabilities));
+        return getter.Body.Instructions
+            .Where(i => !ConstantOnly.Contains(i.OpCode)
+                        && !(i.OpCode == OpCodes.Newobj && i.Operand is MethodReference c && c.DeclaringType.Name == nameof(IpRulesEngineCapabilities)))
+            .Select(i => i.ToString()).ToList();
+    }
+
+    /// <summary>Whether <paramref name="raise"/> of <paramref name="gateway"/> hands its raise to the engine.</summary>
+    private static bool Takes(Type gateway, string raise)
+    {
+        var types = IlCallScan.WithNested(gateway).ToArray();
+        bool Mine(Type caller, System.Reflection.MethodBase method) => IlCallScan.SourceMethodName(caller, method) == raise;
+
+        return IlCallScan.MethodReferences(types).Any(r => Mine(r.Caller, r.CallerMethod)
+                                                           && r.Target.DeclaringType?.FullName?.StartsWith(EngineNamespace, StringComparison.Ordinal) == true)
+               && !IlCallScan.StringLoads(types).Any(s => Mine(s.Caller, s.CallerMethod) && s.Value.EndsWith(NotTaken, StringComparison.Ordinal));
+    }
+
+    private static List<string> Problems(Type gateway, IpRulesEngineCapabilities says)
+    {
+        var problems = new List<string>();
+        void Needs(bool capability, string name, params string[] raises) => problems.AddRange(
+            raises.Where(r => capability && !Takes(gateway, r)).Select(r => $"{gateway.Name} says {name}, and {r} does not hand its raise to the engine"));
+
+        Needs(says.TakesNotPayable, nameof(says.TakesNotPayable), nameof(IIpRulesEngineGateway.RaisePeriodNotPayableAsync));
+        Needs(says.TakesClosedByMistake, nameof(says.TakesClosedByMistake),
+            nameof(IIpRulesEngineGateway.RaiseClosedByMistakeAsync), nameof(IIpRulesEngineGateway.RaisePeriodCompletedAsync));
+        if (says.EndsLaterPeriod && !says.TakesClosedByMistake)
+            problems.Add($"{gateway.Name} says {nameof(says.EndsLaterPeriod)} without {nameof(says.TakesClosedByMistake)}");
+        return problems;
+    }
+
+    [Fact(DisplayName = "IP engine capabilities: each gateway's answer is decided when it is compiled")]
+    public void TheAnswer_IsDecidedWhenCompiled()
+    {
+        foreach (var gateway in new[] { typeof(RulesEngineIpGateway), typeof(NoEngineGateway) })
+            Assert.Empty(NotConstant(gateway));
+    }
+
+    [Fact(DisplayName = "IP engine capabilities: one is true only when the gateway hands that raise to the engine; the gateway without an engine takes nothing")]
+    public void ACapabilityIsTrue_OnlyWhenTheRaiseIsTaken()
+    {
+        Assert.Equal(default, Of(typeof(NoEngineGateway)));
+        var problems = Problems(typeof(RulesEngineIpGateway), Of(typeof(RulesEngineIpGateway)));
+        Assert.True(problems.Count == 0, "A capability is set in the change that makes the gateway take the raise:\n  " + string.Join("\n  ", problems));
+    }
+
+    [Fact(DisplayName = "IP engine capabilities control (must fire): a raise that is answered as not taken, one that never reaches the engine, a later period without the statement, an answer that is not a constant")]
+    public void Fires()
+    {
+        var none = new IpRulesEngineCapabilities(false, false, false);
+
+        Assert.Single(Problems(typeof(IpCapabilityControlNotTaking), none with { TakesNotPayable = true }));
+        Assert.Equal(2, Problems(typeof(IpCapabilityControlNotTaking), none with { TakesClosedByMistake = true }).Count);
+        Assert.Single(Problems(typeof(IpCapabilityControlTaking), none with { EndsLaterPeriod = true }));
+        Assert.NotEmpty(NotConstant(typeof(IpCapabilityControlNotTaking)));
+    }
+
+    [Fact(DisplayName = "IP engine capabilities control (must not fire): raises that reach the engine, and nothing claimed")]
+    public void DoesNotFire()
+    {
+        Assert.Empty(Problems(typeof(IpCapabilityControlTaking), new IpRulesEngineCapabilities(true, true, true)));
+        Assert.Empty(Problems(typeof(IpCapabilityControlNotTaking), default));
+        Assert.Empty(NotConstant(typeof(IpCapabilityControlTaking)));
+        Assert.Equal(new IpRulesEngineCapabilities(true, true, true), Of(typeof(IpCapabilityControlTaking)));
+    }
+}
+
+/// <summary>CONTROL for <see cref="IpEngineCapabilityGuardTests"/>, never called: what the gateways have in common.</summary>
+internal abstract class IpCapabilityControlBase
+{
+    public Task<IpRaiseOutcome> RaiseCreatingActionAsync(
+        Guid actionEventId, Guid rightId, Guid? familyId, IpCreatingTrigger trigger, Guid actingUserId, CancellationToken ct) => Task.FromResult(IpRaiseOutcome.NoEngine);
+
+    public Task<IpRaiseOutcome> RaiseReinstatementAsync(Guid recordId, Guid rightId, Guid actingUserId, CancellationToken ct) => Task.FromResult(IpRaiseOutcome.NoEngine);
+
+    public Task<IpRaiseOutcome> RaiseReopenedAsync(Guid rightId, long movedFromVersion, Guid actingUserId, CancellationToken ct) => Task.FromResult(IpRaiseOutcome.NoEngine);
+}
+
+/// <summary>MUST FIRE: one raise is answered as not taken although the engine is called, one never reaches the engine, and the answer comes from a field.</summary>
+internal sealed class IpCapabilityControlNotTaking(bool configured, IpRenewalCompletionIntake intake) : IpCapabilityControlBase, IIpRulesEngineGateway
+{
+    public IpRulesEngineCapabilities Capabilities => new(configured, configured, false);
+
+    public Task<IpRaiseOutcome> RaisePeriodCompletedAsync(IpPeriodClosedRaise raise, Guid actingUserId, CancellationToken ct) => Task.FromResult(IpRaiseOutcome.NoEngine);
+
+    public Task<IpRaiseOutcome> RaisePeriodNotPayableAsync(IpPeriodClosedRaise raise, Guid actingUserId, CancellationToken ct) => Task.FromResult(IpRaiseOutcome.NoEngine);
+
+    public async Task<IpRaiseOutcome> RaiseClosedByMistakeAsync(IpClosedByMistakeRaise raise, Guid actingUserId, CancellationToken ct)
+    {
+        await intake.RaiseAsync(null!, "c", ct);
+        return new IpRaiseOutcome(IpRaiseOutcomeKind.NoEngine, "control" + "_not_taken");
+    }
+}
+
+/// <summary>MUST NOT FIRE: every raise reaches the engine.</summary>
+internal sealed class IpCapabilityControlTaking(IpRenewalCompletionIntake intake) : IpCapabilityControlBase, IIpRulesEngineGateway
+{
+    public IpRulesEngineCapabilities Capabilities => new(TakesClosedByMistake: true, TakesNotPayable: true, EndsLaterPeriod: true);
+
+    public Task<IpRaiseOutcome> RaisePeriodCompletedAsync(IpPeriodClosedRaise raise, Guid actingUserId, CancellationToken ct) => Hand(intake.RaiseAsync(null!, "c", ct));
+
+    public async Task<IpRaiseOutcome> RaisePeriodNotPayableAsync(IpPeriodClosedRaise raise, Guid actingUserId, CancellationToken ct) =>
+        await Hand(intake.RaiseAsync(null!, "c", ct));
+
+    public async Task<IpRaiseOutcome> RaiseClosedByMistakeAsync(IpClosedByMistakeRaise raise, Guid actingUserId, CancellationToken ct) =>
+        await Hand(intake.RaiseAsync(null!, "c", ct));
+
+    private static async Task<IpRaiseOutcome> Hand(Task<IpRenewalCompletionResult> raised) => new(IpRaiseOutcomeKind.Enqueued, (await raised).Code ?? "taken");
+}

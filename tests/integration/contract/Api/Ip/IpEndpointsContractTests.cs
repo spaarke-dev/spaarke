@@ -26,6 +26,7 @@ using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Identity;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Engine;
+using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.RecordCreation;
 using Sprk.Bff.Api.Services.Signals;
 using Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
@@ -131,6 +132,17 @@ public class IpEndpointsContractTests
                 services.AddScoped(sp => GatewaySlot.IsSet ? GatewaySlot.Current : defaultGateway(sp));
             });
         }
+    }
+
+    /// <summary>As the application is registered, the rules engine takes no raise for a period closed by hand, so nothing may close one or correct its outcome.</summary>
+    [Fact]
+    public async Task ClosingAPeriodByHand_IsNotAvailable_WhileTheRulesEngineTakesNoRaiseForIt()
+    {
+        using var scope = _factory.Services.CreateScope();
+        var availability = scope.ServiceProvider.GetRequiredService<IpRenewalCloseAvailability>();
+
+        foreach (var route in Enum.GetValues<IpRenewalCloseRoute>())
+            (await availability.IsAvailableAsync(route, IpRenewalDecisionKey.OutcomePaid, CancellationToken.None)).Should().BeFalse(route.ToString());
     }
 
     [Fact]

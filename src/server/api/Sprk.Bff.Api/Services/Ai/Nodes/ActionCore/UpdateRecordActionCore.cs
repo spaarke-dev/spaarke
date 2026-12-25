@@ -348,12 +348,15 @@ internal sealed class UpdateRecordActionCore
 
             // Every other table is written UPDATE-ONLY too: this node updates an existing record and never creates one. An id
             // that names no row writes nothing and is refused, as the generic update handler refuses it.
+            // spaarke-ip-module-r1 DEF-60 (#4666): an edit of an inventor link or ownership row marks it LOCAL in the same write, as every
+            // other update path does. The mark is the server's column: every refusal above judged the payload without it, it joins only what
+            // is written here (the one write of the plain update and of the re-file), and fieldsUpdated names the caller's own columns.
             try
             {
                 await _fieldMappingService.UpdateExistingRecordFieldsAsync(
                     input.EntityLogicalName,
                     input.RecordId,
-                    updatePayload,
+                    OwnedChildWrite.WithServerMarks(input.EntityLogicalName, updatePayload),
                     input.ImpersonateSystemUserId,
                     ct).ConfigureAwait(false);
             }

@@ -21,6 +21,13 @@ namespace Sprk.Bff.Api.Services.Ip.Renewals;
 /// decided-on, UTC to the second, <c>yyyyMMddTHHmmssZ</c> (<c>0</c> when the row has none). A resume reads the same unchanged row, so it
 /// finds the same record; each real transition gets a new one, so a record written for an attempt that never reached the row is never
 /// reused, with its out-of-date content, for a later decision.</para>
+/// <para><b>A person's close of a period</b> (slice S1) has three keys of its own, each with its prefix: the close
+/// (<c>ip-renewal-close-dr-sprk_iprenewal-</c>), the statement that a close was a mistake (<c>ip-renewal-mistake-dr-sprk_iprenewal-</c>) and the true
+/// outcome recorded after it (<c>ip-renewal-true-outcome-dr-sprk_decisionrecord-</c>). A close and a true outcome name the person and the hash of the
+/// reason, so one person's record that never reached the row does not stand in the way of another person's. The statement names neither: a second
+/// person's statement on the same row meets the first. The close and the statement also name when the row was created: a row created again has the same id, and
+/// a close of it or a statement about it is another record. The true outcome has that from the statement, whose id it names. No key holds the decided-on that
+/// the record states for the row: a repeat finds its record and keeps the first value.</para>
 /// <para><b>The record id.</b> The key text hashes to a <see cref="Guid"/> (its SHA-256's first 16 bytes, as <see cref="IpCloseDecisionKey"/>),
 /// and the record's primary id is <see cref="DecisionRecordWriter.DecisionRecordIdOf"/> of it, the derivation every keyed entry uses.</para>
 /// <para><b>The action code.</b> A user decision's record carries <see cref="EngineActionCodeOf"/> of its decision. OPEN POINT for rules task
@@ -51,6 +58,30 @@ internal static class IpRenewalDecisionKey
 
     private const string EnginePrefix = "rules-renewal-dr-sprk_iprenewal-";
     private const string StandingPrefix = "ip-renewal-dr-sprk_iprenewal-";
+    private const string PersonClosePrefix = "ip-renewal-close-dr-sprk_iprenewal-";
+    private const string MistakePrefix = "ip-renewal-mistake-dr-sprk_iprenewal-";
+    private const string TrueOutcomePrefix = "ip-renewal-true-outcome-dr-sprk_decisionrecord-";
+
+    /// <summary>The outcome "paid", as a record's facts and key name it.</summary>
+    internal const string OutcomePaid = "PAID";
+
+    /// <summary>The outcome "paid by another channel".</summary>
+    internal const string OutcomePaidOtherChannel = "PAID_OTHER_CHANNEL";
+
+    /// <summary>The outcome "not payable": no fee is due for the period.</summary>
+    internal const string OutcomeNotPayable = "NOT_PAYABLE";
+
+    /// <summary>The outcome "abandoned".</summary>
+    internal const string OutcomeAbandoned = "ABANDONED";
+
+    /// <summary>What a close by a person can say, and so what can be stated as a mistake.</summary>
+    internal static readonly IReadOnlyList<string> PersonCloseOutcomes = [OutcomePaidOtherChannel, OutcomeNotPayable];
+
+    /// <summary>What a person can record as the true outcome of a period that was closed by mistake.</summary>
+    internal static readonly IReadOnlyList<string> TrueOutcomes = [OutcomePaid, OutcomePaidOtherChannel, OutcomeNotPayable, OutcomeAbandoned];
+
+    /// <summary>The outcomes an open period can have before a person closes it: none, or on hold.</summary>
+    internal static readonly IReadOnlyList<string> OpenOutcomes = ["NONE", "ON_HOLD"];
 
     /// <summary>The key text of a user's <paramref name="decision"/> on <paramref name="renewalId"/>, made when the row held
     /// <paramref name="priorDecision"/> decided on <paramref name="priorDecidedOn"/> (the row's <c>sprk_decision</c> and <c>sprk_decidedon</c> as
@@ -112,8 +143,7 @@ internal static class IpRenewalDecisionKey
     private const string FactStampFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'";
 
     private static string TransitionText(long? priorDecision, DateTime? priorDecidedOn) =>
-        PriorText(priorDecision) + "-"
-        + (priorDecidedOn is { } on ? ToStoredSecond(on).ToString(KeyStampFormat, CultureInfo.InvariantCulture) : "0");
+        PriorText(priorDecision) + "-" + StampText(priorDecidedOn);
 
     // ── The record's facts (uac-r2 check of 5785d7d1fd, K): the ONE place that writes the transition into a record's facts and rebuilds the
     // key from them. The facts are <c>renewalId</c> (D), <c>priorDecision</c> (<see cref="PriorText"/>) and <c>priorDecidedOn</c>
@@ -154,6 +184,82 @@ internal static class IpRenewalDecisionKey
             ? prior + "-" + on.ToString(KeyStampFormat, CultureInfo.InvariantCulture)
             : null;
     }
+
+    // ── A person's close of a period, the statement of a mistake, and the true outcome (slice S1): keys and action codes, from the record's facts.
+
+    /// <summary>The key text of a person's close.</summary>
+    /// <exception cref="ArgumentException">The facts do not name a renewal, an earlier decision this helper writes, or an outcome a close can have.</exception>
+    internal static string PersonCloseKeyOf(IpPeriodCloseFacts facts)
+    {
+        ArgumentNullException.ThrowIfNull(facts);
+        var transition = TransitionOfFacts(facts.PriorDecision, PriorDecidedOnFact(facts.PriorDecidedOn))
+                         ?? throw new ArgumentException("The earlier decision is not one this key takes.", nameof(facts));
+        return PersonClosePrefix + RenewalText(facts.RenewalId) + "-" + StampText(facts.RowCreatedOn) + "-" + Checked(facts.PriorOutcome, OpenOutcomes) + "-"
+               + transition + "-" + DateText(facts.DueDate) + "-" + DateText(facts.LastPayableDate) + "-" + Checked(facts.Outcome, PersonCloseOutcomes) + "-"
+               + facts.ClosedBy.ToString("D", CultureInfo.InvariantCulture) + "-" + facts.ReasonHash;
+    }
+
+    /// <summary>The key text of the statement that a period was closed by mistake: the row, when it was created and what it held. Not the person: there is one
+    /// statement.</summary>
+    /// <exception cref="ArgumentException">The facts do not name a renewal, or an outcome that can be stated as a mistake.</exception>
+    internal static string MistakeKeyOf(IpMistakeStatementFacts facts)
+    {
+        ArgumentNullException.ThrowIfNull(facts);
+        return MistakePrefix + RenewalText(facts.RenewalId) + "-" + StampText(facts.RowCreatedOn) + "-" + Checked(facts.MistakenOutcome, PersonCloseOutcomes) + "-"
+               + StampText(facts.MistakenDecidedOn);
+    }
+
+    /// <summary>The key text of the true outcome that answers a statement.</summary>
+    /// <exception cref="ArgumentException">The facts do not name a statement, or an outcome that can be recorded.</exception>
+    internal static string TrueOutcomeKeyOf(IpTrueOutcomeFacts facts)
+    {
+        ArgumentNullException.ThrowIfNull(facts);
+        if (facts.StatementId == Guid.Empty)
+            throw new ArgumentException("The statement is required.", nameof(facts));
+        return TrueOutcomePrefix + facts.StatementId.ToString("D", CultureInfo.InvariantCulture) + "-" + Checked(facts.TrueOutcome, TrueOutcomes) + "-"
+               + (facts.PaidOn is { } paid ? DateText(paid) : "0") + "-" + (facts.ReferenceHash ?? "0") + "-"
+               + facts.RecordedBy.ToString("D", CultureInfo.InvariantCulture) + "-" + facts.ReasonHash;
+    }
+
+    /// <summary>The action code the record of a person's close carries.</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="outcome"/> is not one a close can have.</exception>
+    internal static string PersonCloseActionCodeOf(string outcome) => Checked(outcome, PersonCloseOutcomes) switch
+    {
+        OutcomePaidOtherChannel => Signals.Actions.DecisionActionCatalog.IpRenewalClosePaidOtherCode,
+        _ => Signals.Actions.DecisionActionCatalog.IpRenewalCloseNotPayableCode,
+    };
+
+    /// <summary>The action code of the statement that a period was closed by mistake.</summary>
+    internal static string MistakeActionCode() => Signals.Actions.DecisionActionCatalog.IpRenewalClosedByMistakeCode;
+
+    /// <summary>The action code of the true outcome.</summary>
+    internal static string TrueOutcomeActionCode() => Signals.Actions.DecisionActionCatalog.IpRenewalTrueOutcomeCode;
+
+    /// <summary>The name of a stored outcome in a record's facts; a value this helper does not name is <c>OPT{value}</c>, which no record takes.</summary>
+    internal static string OutcomeText(long? outcome) => outcome switch
+    {
+        null => "NONE",
+        IpFactCodes.OutcomeOnHold => "ON_HOLD",
+        IpFactCodes.OutcomePaid => OutcomePaid,
+        IpFactCodes.OutcomePaidOtherChannel => OutcomePaidOtherChannel,
+        IpFactCodes.OutcomeNotPayable => OutcomeNotPayable,
+        IpFactCodes.OutcomeAbandoned => OutcomeAbandoned,
+        { } other => "OPT" + other.ToString(CultureInfo.InvariantCulture),
+    };
+
+    /// <summary>Whether <paramref name="priorDecisionFact"/> is a name <see cref="PriorText"/> writes.</summary>
+    internal static bool IsPriorText(string? priorDecisionFact) => TransitionOfFacts(priorDecisionFact, null) is not null;
+
+    /// <summary>A date-time fact (<see cref="PriorDecidedOnFact"/>) read back; null when it is not one.</summary>
+    internal static DateTime? DecidedOnOfFact(string? fact) =>
+        DateTime.TryParseExact(fact, FactStampFormat, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var on)
+            ? on
+            : null;
+
+    private static string StampText(DateTime? value) =>
+        value is { } on ? ToStoredSecond(on).ToString(KeyStampFormat, CultureInfo.InvariantCulture) : "0";
+
+    private static string DateText(DateOnly date) => date.ToString("yyyyMMdd", CultureInfo.InvariantCulture);
 
     /// <summary>The action code (<c>sprk_actioncode</c>) a user decision's record carries (catalog codes, agreed with rules-engine-r1).</summary>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="decision"/> is not PAY, ABANDON or HOLD.</exception>

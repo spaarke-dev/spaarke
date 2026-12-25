@@ -58,7 +58,23 @@ public sealed class IpRenewalW5ColumnGuardTests
         {
             "sprk_outcome", "sprk_paidon", "sprk_decidedon", "sprk_decision", "sprk_decisionactor", "sprk_pipeline",
         },
+        // Close a renewal period by hand, slice S4: asks the metadata whether each of the eight is field-secured and readable, and reads and writes no row
+        // (TheAvailabilityCheck_TouchesNoRow).
+        ["src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/IpRenewalCloseAvailability.cs"] = All(),
     };
+
+    [Fact(DisplayName = "IP renewal W5 columns: the availability check names the columns and calls no Dataverse member itself")]
+    public void TheAvailabilityCheck_TouchesNoRow()
+    {
+        var called = IlCallScan.MethodReferences(IlCallScan.WithNested(typeof(IpRenewalCloseAvailability)))
+            .Where(r => r.Target.DeclaringType == typeof(IGenericEntityService) || r.Target.DeclaringType == typeof(DataverseWebApiClient))
+            .Select(r => r.Target.Name).ToList();
+
+        Assert.True(called.Count == 0, "IpRenewalCloseAvailability asks through the metadata read and the read proof only: " + string.Join(", ", called));
+        // Must fire: the W5 writer, whose calls the same scan sees.
+        Assert.Contains(IlCallScan.MethodReferences(IlCallScan.WithNested(typeof(IpRenewalDecisionWriter))),
+            r => r.Target.DeclaringType == typeof(IGenericEntityService));
+    }
 
     /// <summary>The allowed files that only read: each may name its column in a <see cref="ReadForm"/> and nowhere else (uac-r2, 2026-12-22).</summary>
     internal static readonly IReadOnlySet<string> ReadOnlyFiles = new HashSet<string>(StringComparer.Ordinal)

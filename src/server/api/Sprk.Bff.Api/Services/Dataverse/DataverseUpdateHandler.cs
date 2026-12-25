@@ -418,6 +418,11 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
         CancellationToken ct,
         Guid? impersonateSystemUserId)
     {
+        // spaarke-ip-module-r1 DEF-60 (#4666): an edit of an inventor link or ownership row marks it LOCAL in the same write, as every
+        // other update path does. The mark is the server's column: UpdateAsync judged the caller's fields without it, and it joins only
+        // what is written here (the one write of the plain update and of the re-file, with and without concurrency control).
+        fields = OwnedChildWrite.WithServerMarks(entityLogicalName, fields);
+
         if (concurrencyMode == ConcurrencyMode.Optimistic)
         {
             await UpdateWithOptimisticConcurrencyAsync(
