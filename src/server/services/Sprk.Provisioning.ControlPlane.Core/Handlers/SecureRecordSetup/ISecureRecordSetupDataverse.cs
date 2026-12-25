@@ -19,8 +19,11 @@ namespace Sprk.Provisioning.ControlPlane.Handlers.SecureRecordSetup;
 /// <param name="ClientId">The BFF app registration (InterStepState.BffAppRegId).</param>
 public sealed record SecureRecordSetupTarget(string DataverseUrl, string TenantId, string ClientId);
 
-/// <summary>A business unit.</summary>
-public sealed record SecureSetupBusinessUnit(Guid Id, string Name, Guid? ParentId);
+/// <summary>
+/// A business unit. <paramref name="IsDisabled"/> is null when the read did not ask for it or the row carries none: a check
+/// that needs an enabled unit accepts false only.
+/// </summary>
+public sealed record SecureSetupBusinessUnit(Guid Id, string Name, Guid? ParentId, bool? IsDisabled = null);
 
 /// <summary>A team.</summary>
 public sealed record SecureSetupTeam(Guid Id, string Name, Guid BusinessUnitId, bool IsDefault);

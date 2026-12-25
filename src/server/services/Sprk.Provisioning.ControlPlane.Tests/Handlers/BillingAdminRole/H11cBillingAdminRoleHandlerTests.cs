@@ -978,7 +978,7 @@ public sealed class H11cBillingAdminRoleHandlerTests
             request.SubscriptionId.Should().Be(SubscriptionId);
             request.ResourceGroupName.Should().Be(ResourceGroup);
             request.AppServiceName.Should().Be(AppService);
-            LastNames = request.Names.ToList();
+            LastNames = request.Names!.ToList();
             if (ReadFailure is { } failure)
             {
                 return Task.FromResult<AppServiceSettingsReadResult>(new AppServiceSettingsReadResult.Failure(failure));
@@ -990,7 +990,7 @@ public sealed class H11cBillingAdminRoleHandlerTests
             if (!OmitProduction)
             {
                 slots[ArmAppServiceSettingsWriter.ProductionSlotName] = Production
-                    .Where(kv => request.Names.Contains(kv.Key))
+                    .Where(kv => request.Names!.Contains(kv.Key))
                     .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
             }
             return Task.FromResult<AppServiceSettingsReadResult>(new AppServiceSettingsReadResult.Read(slots));

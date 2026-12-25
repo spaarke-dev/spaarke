@@ -72,6 +72,7 @@ ADR tensions approved for this project (root CLAUDE.md §6.5; spec "ADR Tensions
 - 2026-12-12 — there is no Null `ITenantCache`; an unavailable cache throws, so draft tools fail closed with a reason code.
 - 2026-12-12 — Cancel is an action (`discard`) on `spaarke_commit_record_create` and `spaarke_save_record_changes`, not a separate tool.
 - 2026-12-12 — files written after 08:52 on 2026-12-12 under the old memory overclock may be zero-filled; check suspicious files against git.
+- 2026-12-23 — merging to master publishes the Console to DEV at once: `.github/workflows/deploy-spaarke-ai.yml` runs on any push touching `src/solutions/SpaarkeAi`, `src/client/shared/**` packages it lists, or `src/solutions/LegalWorkspace`. The BFF deploys later, by build. A client change that needs a new BFF route must merge after that route is live, or the client must cope without it. PR 4566 broke "BFF first" this way.
 
 ## 7. Key documents
 

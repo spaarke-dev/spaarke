@@ -8,7 +8,7 @@
  * fetch closes the tab and returns the reason. The browser pieces are injected so the logic is tested without a DOM.
  */
 
-import { RATE_TEMPLATE_FILE_NAME, type ApiFailure, type ApiResult, type ProcedureApi } from './procedureApi';
+import { RATE_TEMPLATE_FILE_NAME, isNotAvailable, type ApiFailure, type ApiResult, type ProcedureApi } from './procedureApi';
 
 export interface TabLike {
   close(): void;
@@ -35,7 +35,7 @@ export function fileFailureMessage(f: ApiFailure): string {
   if (f.signInFailed) return 'Sign-in could not be verified for this session. Retry, or reload the page.';
   if (f.status === 409) return 'This file is still being scanned for malware. Try again in a few minutes.';
   if (f.errorCode === 'ebilling.disabled') return 'eBilling is not enabled in this environment.';
-  if (f.status === 403 || f.status === 404) return 'This file is not available.';
+  if (isNotAvailable(f)) return 'This file is not available.';
   if (f.status === 503) return 'The file store is unavailable. Try again later.';
   return 'The file could not be opened. Try again in a moment.';
 }

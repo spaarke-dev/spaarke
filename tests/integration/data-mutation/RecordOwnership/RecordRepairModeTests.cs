@@ -648,6 +648,37 @@ public sealed partial class RecordRepairModeTests
             .Which.ReasonCode.Should().Be(RecordRepairReason.MappingUnavailable);
     }
 
+    /// <summary>uac-r2 condition 4.8: when the shared mapping member itself stops, Repair says the row could not be mapped, never that
+    /// there was nothing to map, and asks again.</summary>
+    [Fact]
+    public async Task WhenTheSharedMappingStops_RepairSaysTheRowCouldNotBeMapped()
+    {
+        var id = _world.EventUnderTheMatter(clientName: null, practiceArea: null, priority: null, indexed: true);
+        _world.Map("sprk_matter", "sprk_event", RepairWorld.CopyLookup("sprk_person", "sprk_link", 1));
+        _world.Directory.Row("sprk_matter", RepairWorld.Matter)["sprk_person"] = new EntityReference("contact", Guid.NewGuid());
+        _world.ColumnOverrides[("sprk_event", "sprk_link")] = RepairWorld.Typed("sprk_link", "Lookup") with { Targets = new Unreadable() };
+
+        var outcome = await _world.RepairAsync("sprk_event", id);
+
+        var mapping = outcome.Fields.Should().ContainSingle(f => f.Part == RecordRepairPart.Mapping).Subject;
+        (mapping.State, mapping.ReasonCode).Should().Be((RecordRepairFieldState.Skipped, RecordRepairReason.MappingUnavailable));
+        outcome.Warnings.Should().Contain(RecordCreationService.MappingFaulted);
+        outcome.NeedsRetry.Should().BeTrue();
+        _world.Writes.SelectMany(w => w.Fields.Keys).Should().NotContain("sprk_link");
+    }
+
+    /// <summary>A list that cannot be read: it faults the shared member, outside any one rule.</summary>
+    private sealed class Unreadable : IReadOnlyList<string>
+    {
+        public int Count => throw new InvalidOperationException("Test: the member stops.");
+
+        public string this[int index] => throw new InvalidOperationException("Test: the member stops.");
+
+        public IEnumerator<string> GetEnumerator() => throw new InvalidOperationException("Test: the member stops.");
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
     [Fact]
     public async Task ALeafRowInAnotherBusinessUnit_IsReOwned_NoRowInheritsAccessThroughIt()
     {
@@ -1608,6 +1639,17 @@ internal sealed partial class RepairWorld
         return id;
     }
 
+    /// <summary>A row of <paramref name="table"/> filed under the matter, owned by the child unit's team.</summary>
+    public Guid UnderTheMatter(string table)
+    {
+        var id = Guid.NewGuid();
+        Directory.WithRecord(table, id, Directory.ChildBu, owningTeam: Directory.ChildTeam, extra: new Dictionary<string, object>
+        {
+            [table == "sprk_document" ? "sprk_matter" : "sprk_regardingmatter"] = new EntityReference("sprk_matter", Matter),
+        });
+        return id;
+    }
+
     /// <summary>A document filed under the matter, owned by the child unit's team, with the search-index values given.</summary>
     public Guid DocumentUnderTheMatter(string? indexName, Guid? index)
     {
@@ -2178,6 +2220,8 @@ internal sealed partial class RepairWorld
                     {
                         if (row.Attributes.TryGetValue(column, out var value))
                             copy[column] = value;
+                        if (row.FormattedValues.TryGetValue(column, out var label))
+                            copy.FormattedValues[column] = label; // a choice's label comes back with it
                     }
 
                     return copy;

@@ -17,7 +17,8 @@ public sealed record PlanSource
 
 /// <summary>What a <see cref="PlanDiagnostic"/> reports. Closed.</summary>
 /// <remarks>
-/// <see cref="MissingFact"/>, <see cref="HitPolicyConflict"/>, <see cref="OutsideCalendarCoverage"/> and <see cref="ContentDefect"/> mean "could
+/// <see cref="MissingFact"/>, <see cref="HitPolicyConflict"/>, <see cref="OutsideCalendarCoverage"/>, <see cref="ContentDefect"/>,
+/// <see cref="ReinstatementNotTrusted"/> and <see cref="ReinstatementDesignItems"/> mean "could
 /// not plan, review this": a host shows them for review. Every other kind means "decided, nothing is planned" and is informational: a host
 /// must not treat it as a review item or as blocking (review R4c-7, tasks 405c and 405k).
 /// </remarks>
@@ -81,6 +82,18 @@ public enum PlanDiagnosticKind
     /// while another one applies: that rule's result is the answer.
     /// </summary>
     RuleNotMatched,
+
+    /// <summary>
+    /// For review: the right's latest reinstatement is not trusted, so a CycleSchedule rule cannot say which of its periods count and plans nothing
+    /// (IP fact contract 1.9.0; task 405d). Carries the rule.
+    /// </summary>
+    ReinstatementNotTrusted,
+
+    /// <summary>
+    /// For review: the right was reinstated while it had renewal rows of a design item. A CycleSchedule rule plans one series per right, so it plans nothing
+    /// (task 405d). Carries the rule.
+    /// </summary>
+    ReinstatementDesignItems,
 }
 
 /// <summary>
@@ -208,7 +221,8 @@ public sealed record OutcomePlan
             RequireEach(diagnostic.MissingFacts, pointer + "/missingFacts");
             ValidateNotStarted(diagnostic, pointer);
             if (diagnostic.Kind is PlanDiagnosticKind.ScopeOff or PlanDiagnosticKind.Abandoned or PlanDiagnosticKind.SeriesComplete
-                or PlanDiagnosticKind.OutsideRuleRange or PlanDiagnosticKind.RuleNotMatched)
+                or PlanDiagnosticKind.OutsideRuleRange or PlanDiagnosticKind.RuleNotMatched
+                or PlanDiagnosticKind.ReinstatementNotTrusted or PlanDiagnosticKind.ReinstatementDesignItems)
             {
                 RequireText(diagnostic.RuleKey, pointer + "/ruleKey");
                 if (diagnostic.MissingFacts.Count > 0)

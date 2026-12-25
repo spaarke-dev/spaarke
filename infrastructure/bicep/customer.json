@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.49.2.45890",
-      "templateHash": "10082418285623096261"
+      "templateHash": "15766222343264254369"
     }
   },
   "parameters": {
@@ -255,6 +255,13 @@
       "defaultValue": false,
       "metadata": {
         "description": "Deploy the eBilling resources: a separate file-store storage account wired through modules/ebilling-file-store.bicep (custom least-privilege role granted to the stamp UAMI per container; Defender malware scanning on prod stamps) and an Azure Content Understanding account with its model deployments. Default false: a stamp without eBilling is unchanged. Sent by H2a from intake `ebillingEnabled` (Model 1 only; POST /api/runs refuses it for Model 2)."
+      }
+    },
+    "existingAppSettings": {
+      "type": "secureObject",
+      "defaultValue": {},
+      "metadata": {
+        "description": "Every app setting production holds now (name: value). H2a reads them before a redeploy and sends them here, because an upgrade keeps the existing app settings: the template joins them to its own names, which win. Empty = a new environment. Deploying this template by hand onto an environment in use without them leaves only the names of this template."
       }
     },
     "tags": {
@@ -4098,6 +4105,9 @@
               "WEBSITES_CONTAINER_START_TIME_LIMIT": "600"
             }
           },
+          "existingAppSettings": {
+            "value": "[parameters('existingAppSettings')]"
+          },
           "tags": {
             "value": "[parameters('tags')]"
           }
@@ -4109,7 +4119,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.49.2.45890",
-              "templateHash": "16202030933451846223"
+              "templateHash": "15639531519340069708"
             }
           },
           "parameters": {
@@ -4144,6 +4154,13 @@
               "defaultValue": {},
               "metadata": {
                 "description": "App settings as key-value object"
+              }
+            },
+            "existingAppSettings": {
+              "type": "secureObject",
+              "defaultValue": {},
+              "metadata": {
+                "description": "The app settings the site holds now. The deploy replaces the whole set, so they are joined to appSettings, whose own names win. Secure: a caller passes them on from a secure parameter, and no output refers to them. Default empty - other callers are unchanged."
               }
             },
             "userAssignedIdentityResourceId": {
@@ -4203,10 +4220,10 @@
                   "copy": [
                     {
                       "name": "appSettings",
-                      "count": "[length(items(parameters('appSettings')))]",
+                      "count": "[length(items(union(parameters('existingAppSettings'), parameters('appSettings'))))]",
                       "input": {
-                        "name": "[items(parameters('appSettings'))[copyIndex('appSettings')].key]",
-                        "value": "[items(parameters('appSettings'))[copyIndex('appSettings')].value]"
+                        "name": "[items(union(parameters('existingAppSettings'), parameters('appSettings')))[copyIndex('appSettings')].key]",
+                        "value": "[items(union(parameters('existingAppSettings'), parameters('appSettings')))[copyIndex('appSettings')].value]"
                       }
                     }
                   ],

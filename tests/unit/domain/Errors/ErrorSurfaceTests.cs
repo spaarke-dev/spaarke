@@ -209,6 +209,21 @@ public class ErrorSurfaceTests
         body.GetProperty("detail").GetString().Should().Be("Access denied", "the default when no explanation is supplied");
     }
 
+    [Theory(DisplayName = "#4489: the 'could not be checked' text belongs to the exact system_failure code; every other code keeps 'Access denied'")]
+    [InlineData("sdap.access.error.system_failure", "Your permission to do this could not be checked. Try again.")]
+    [InlineData("SDAP.ACCESS.ERROR.SYSTEM_FAILURE", "Access denied")]
+    [InlineData("sdap.access.error.system_failure.other", "Access denied")]
+    [InlineData("sdap.access.deny.insufficient_rights", "Access denied")]
+    [InlineData("sdap.access.deny.insufficient_privilege", "Access denied")]
+    public async Task Forbidden_WithoutADetail_SaysCouldNotBeChecked_OnlyForASystemFailure(string reasonCode, string expected)
+    {
+        var (_, body) = await ExecuteAsync(ProblemDetailsHelper.Forbidden(reasonCode));
+        var (_, own) = await ExecuteAsync(ProblemDetailsHelper.Forbidden(reasonCode, "The route's own text."));
+
+        body.GetProperty("detail").GetString().Should().Be(expected);
+        own.GetProperty("detail").GetString().Should().Be("The route's own text.");
+    }
+
     [Fact]
     public async Task Forbidden_WithADetail_UsesItInsteadOfTheDefault()
     {

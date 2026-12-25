@@ -155,6 +155,9 @@ public sealed class PlaybookRunRecordStore
 
     private readonly ILogger<PlaybookRunRecordStore>? _logger;
 
+    /// <summary>Measures and bounds the on-behalf-of person's step, so a test spends its budget without real seconds (#4548).</summary>
+    private readonly TimeProvider _time;
+
     /// <summary>Task 037a: the analysis this scope's runs are regarding (<see cref="LinkRunsToAnalysis"/>).</summary>
     private Guid? _linkedAnalysis;
 
@@ -168,16 +171,19 @@ public sealed class PlaybookRunRecordStore
     /// (<see cref="DecideReadAsync"/>). Optional: absent, a read is the starter's only.
     /// </param>
     /// <param name="logger">FR-15 (task 031): logs a faulted access check by outcome code, run id and error type only (ADR-015).</param>
+    /// <param name="time">#4548: the clock of the on-behalf-of person's step. Optional: absent, the system clock.</param>
     public PlaybookRunRecordStore(
         IGenericEntityService dataverse,
         Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Configuration.AnalysisOptions>? analysisOptions = null,
         IHttpContextAccessor? httpContextAccessor = null,
-        ILogger<PlaybookRunRecordStore>? logger = null)
+        ILogger<PlaybookRunRecordStore>? logger = null,
+        TimeProvider? time = null)
     {
         _dataverse = dataverse;
         _systemRunRecordsEnabled = analysisOptions?.Value.SystemRunRecordsEnabled ?? false;
         _httpContextAccessor = httpContextAccessor;
         _logger = logger;
+        _time = time ?? TimeProvider.System;
     }
 
     /// <summary>
@@ -1714,7 +1720,7 @@ public sealed class PlaybookRunRecordStore
 
             // Task 063f (uac-r2, second pass): the person's lookup and the read-time No Access step share ONE ReadAccessCheckBudget, so the
             // person's step never runs past it (the engine bounds the whole store call at 5 s).
-            var personStepStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+            var personStepStarted = _time.GetTimestamp();
             if (!await IsOnBehalfOfCallerAsync(runId, reader, callerOid, cancellationToken).ConfigureAwait(false))
             {
                 continue;
@@ -1727,7 +1733,7 @@ public sealed class PlaybookRunRecordStore
             if (OnBehalfOfScopeOf(row) == RunOnBehalfOfScope.Full
                 && (ReadTriggerSource(row) == PlaybookRunTriggerSource.Person
                     || await IsNotWalledOffSubjectAsync(
-                        runId, row, reader.Id, ReadAccessCheckBudget - System.Diagnostics.Stopwatch.GetElapsedTime(personStepStarted),
+                        runId, row, reader.Id, ReadAccessCheckBudget - _time.GetElapsedTime(personStepStarted),
                         cancellationToken).ConfigureAwait(false)))
             {
                 return (PlaybookRunReadGrant.OnBehalfOf, startedByOid);
@@ -2033,7 +2039,7 @@ public sealed class PlaybookRunRecordStore
             }
 
             return await AllNotWalledAsync(access, personId, targets, bound.Token)
-                .WaitAsync(remaining, cancellationToken).ConfigureAwait(false);
+                .WaitAsync(remaining, _time, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
@@ -2085,7 +2091,7 @@ public sealed class PlaybookRunRecordStore
             query.Criteria.AddCondition("systemuserid", ConditionOperator.Equal, person.Id);
 
             var users = await _dataverse.RetrieveMultipleAsync(query, bound.Token)
-                .WaitAsync(ReadAccessCheckBudget, cancellationToken).ConfigureAwait(false);
+                .WaitAsync(ReadAccessCheckBudget, _time, cancellationToken).ConfigureAwait(false);
             var user = users?.Entities?.FirstOrDefault();
             if (user?.GetAttributeValue<bool?>(SystemUserDisabledColumn) is not false)
             {

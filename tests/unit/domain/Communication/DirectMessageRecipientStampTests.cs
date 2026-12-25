@@ -8,7 +8,6 @@ using Microsoft.Extensions.Options;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
-using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Services.Access;
@@ -18,6 +17,7 @@ using Sprk.Bff.Api.Services.Communication.Channels;
 using Sprk.Bff.Api.Services.Communication.Engine;
 using Sprk.Bff.Api.Services.Communication.Models;
 using Sprk.Bff.Api.Services.Communication.Threads;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Communication;
@@ -79,6 +79,9 @@ public partial class DirectMessageRecipientStampTests
 
     /// <summary>The thread resolver's ownership double, so a test can see every reparent the join asked for.</summary>
     private readonly Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble _resolverOwnership = new();
+
+    /// <summary>The record ownership resolver of a service composed without the owner step.</summary>
+    private readonly Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble _outboundOwners = new();
     private readonly List<Entity> _created = new();
 
     /// <summary>Every update the message received that landed.</summary>
@@ -93,6 +96,9 @@ public partial class DirectMessageRecipientStampTests
     /// <summary>When set, a thread the run creates is stored owned by the sender and shared with Read to the other party.</summary>
     private bool _createdThreadHoldsThePair;
     private readonly HashSet<Guid> _disabled = new();
+
+    /// <summary>The readers the join's grant decides for a message with no pair; <c>null</c>: it could not read them.</summary>
+    private IReadOnlyList<Guid>? _joinReaders = [Sender];
     private Entity _messageRow = MessageRow(sentBy: Sender);
 
     // The thread as `POST /threads/direct` creates it: owned by the caller, shared with Read to the other party.
@@ -130,6 +136,12 @@ public partial class DirectMessageRecipientStampTests
                 _messageUpdates.Add(fields);
                 return Task.CompletedTask;
             });
+
+        // The join's grant decides the message's readers, as the Direct thread access service does.
+        _directAccess
+            .Setup(a => a.GrantMessageAccessAsync(It.IsAny<Guid>(), It.IsAny<ThreadAssignment>(), It.IsAny<CancellationToken>()))
+            .Callback<Guid, ThreadAssignment, CancellationToken>((_, assignment, _) => assignment.JoinReaders?.Decide(_joinReaders))
+            .Returns(Task.CompletedTask);
 
         // systemuser reads: the chat-identity map (sprk_communicationuserid) and the enabled check (isdisabled).
         _entities
@@ -397,6 +409,8 @@ public partial class DirectMessageRecipientStampTests
     /// <param name="identities">The internal-user email read the outbound Direct pair routing maps with (task 054a piece 2b);
     /// <c>null</c> routes nothing.</param>
     /// <param name="directAccess"><c>false</c> composes the service without the Direct thread access service.</param>
+    /// <param name="ownerStep">Composes the Direct owner step, and with it the REAL record ownership resolver over the same Direct
+    /// message owner team lookup, as the host does.</param>
     private CommunicationService Service(
         IThreadKeyStrategy? resolver,
         Sprk.Bff.Api.Infrastructure.ExternalAccess.IContactIdentityStore? identities = null,
@@ -431,7 +445,11 @@ public partial class DirectMessageRecipientStampTests
             _enrichment.Object,
             Options.Create(options),
             Sprk.Bff.Api.Tests.TestInfrastructure.CoreAncestorResolverFixtures.Inert(),
-            new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
+            ownerStep is not null && _stepLookup is { } stepLookup
+                ? new Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver(
+                    _entities.Object, new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build(),
+                    NullLogger<Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver>.Instance, stepLookup)
+                : _outboundOwners,
             _serviceLog,
             resolver is null ? null : Resolver(resolver),
             scopeFactory: null,
@@ -514,6 +532,14 @@ public partial class DirectMessageRecipientStampTests
 
     private EntityCollection SystemUsers(QueryExpression query)
     {
+        // The record ownership resolver names the person who asked by the caller's Entra object id.
+        if (query.Criteria.Conditions.SingleOrDefault(c => c.AttributeName == "azureactivedirectoryobjectid") is { } byObjectId)
+        {
+            return byObjectId.Values.Single() is Guid oid && oid == Guid.Parse(SenderOid)
+                ? new EntityCollection(new List<Entity> { new("systemuser", Sender) })
+                : new EntityCollection();
+        }
+
         // The application user is enabled, and carries an applicationid; people carry none.
         var ids = query.Criteria.Conditions.Single(c => c.AttributeName == "systemuserid").Values.Cast<Guid>();
         return new EntityCollection(ids

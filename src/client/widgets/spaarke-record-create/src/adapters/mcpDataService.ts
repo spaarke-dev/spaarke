@@ -11,7 +11,7 @@
  * Declined on purpose (task 025 review): `contact` (the wizards search it for attorney and paralegal, which Copilot may not set, FR-10)
  * and `sprk_organization` (outside counsel; the lookup tool has no organization target). Every other table, every single-row read and
  * every write (`createRecord`, `updateRecord`, `deleteRecord`) is refused: the widget writes only through `spaarke_commit_record_create`
- * when the user presses Create. A refusal is a rejected promise with a plain message and makes no tool call.
+ * when the user presses Finish. A refusal is a rejected promise with a plain message and makes no tool call.
  */
 import type { IDataService } from '@spaarke/ui-components/types/serviceInterfaces';
 import { cleanGuid } from '@spaarke/ui-components/utils/guid';
@@ -29,7 +29,8 @@ const LOOKUP_FIELDS: Readonly<Record<RecordType, Readonly<Record<string, string>
 /** Tables the wizards search that the widget declines (see the file header). */
 const DECLINED: ReadonlySet<string> = new Set(['contact', 'sprk_organization']);
 
-export const DECLINED_MESSAGE = 'This field cannot be searched from Copilot. Set it in Spaarke after the record is created.';
+export const DECLINED_MESSAGE =
+  'This field cannot be searched from Copilot. Set it in Spaarke after the record is created.';
 export const NOT_SUPPORTED_MESSAGE = 'The Copilot create window does not read or change this data.';
 
 /** A lookup search the widget runs (also used to resolve the draft's type and practice area hints). */
@@ -61,7 +62,11 @@ export function readLookupQuery(options: string | undefined): { idColumn?: strin
   const select = /\$select=([\w.,\s]*)/.exec(raw);
   const [idColumn, nameColumn] = (select?.[1] ?? '').split(',').map(s => s.trim());
   const match = /\$filter=contains\(\s*[\w.]+\s*,\s*'((?:[^']|'')*)'\s*\)/.exec(raw);
-  return { idColumn: idColumn || undefined, nameColumn: nameColumn || undefined, text: match ? match[1].replace(/''/g, "'") : '' };
+  return {
+    idColumn: idColumn || undefined,
+    nameColumn: nameColumn || undefined,
+    text: match ? match[1].replace(/''/g, "'") : '',
+  };
 }
 
 /** Searches one lookup field of the record type through the tool. Rejects with the tool's message when it refuses. */

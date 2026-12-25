@@ -270,7 +270,8 @@ public class AuthorizationService : IAuthorizationService
                 {
                     IsAllowed = result.Decision == AuthorizationDecision.Allow,
                     ReasonCode = result.ReasonCode,
-                    RuleName = rule.GetType().Name
+                    RuleName = rule.GetType().Name,
+                    AnswerIncomplete = accessSnapshot.Faulted
                 };
 
                 // Audit log
@@ -304,7 +305,8 @@ public class AuthorizationService : IAuthorizationService
         {
             IsAllowed = false,
             ReasonCode = "sdap.access.deny.no_rule",
-            RuleName = "DefaultDeny"
+            RuleName = "DefaultDeny",
+            AnswerIncomplete = accessSnapshot.Faulted
         };
     }
 
@@ -566,4 +568,18 @@ public class AuthorizationResult
     public required bool IsAllowed { get; init; }
     public required string ReasonCode { get; init; }
     public required string RuleName { get; init; }
+
+    /// <summary>
+    /// True for a deny decided on an answer Dataverse did not complete (<see cref="AccessSnapshot.Faulted"/>, or a document narrowing
+    /// that could not be read; #4489): the
+    /// <see cref="ReasonCode"/> is the rule's, but a missing right was not established. Default false, and false on every allow
+    /// whatever was set: it only explains a deny and never decides anything.
+    /// </summary>
+    public bool AnswerIncomplete
+    {
+        get => _answerIncomplete && !IsAllowed;
+        init => _answerIncomplete = value;
+    }
+
+    private readonly bool _answerIncomplete;
 }

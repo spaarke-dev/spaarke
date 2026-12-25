@@ -520,8 +520,9 @@ internal static partial class RecordTableRules
                 "Escalation E1: a communication filed under nothing keeps its creator (UnfiledOwnership.KeepCreator; " +
                 "OwnedChildWrite.PathFor / KeepsItsCreatorWhenUnfiled). The per-user master thread rests on it. This service never " +
                 "creates a communication filed under nothing, so it never creates a Direct message. The Direct owner rule is a " +
-                "writer rule, not a registry rule: DirectMessageOwnerStep assigns a Direct message filed under no record to the " +
-                "Direct message owner team after the ingestor or send path has created it (and on an unfile), the same way the " +
+                "writer rule, not a registry rule: a send creates a Message filed under no record owned by the Direct message owner " +
+                "team (UnfiledOwnership.DirectMessageTeam), and DirectMessageOwnerStep assigns a Direct message filed under no record " +
+                "to that team after an ingestor has created it (and on an unfile), the same way the " +
                 "gate Decision Record follows its communication through GateDecisionRecordSharing."),
         },
 

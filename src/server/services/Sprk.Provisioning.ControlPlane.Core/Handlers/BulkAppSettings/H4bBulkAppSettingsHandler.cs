@@ -395,12 +395,13 @@ public sealed class H4bBulkAppSettingsHandler : IProvisioningHandler
         {
             // Transport faults, an ARM call timing out (OperationCanceledException without caller cancellation) and
             // credential failures land here: nothing is known to be written in full — Resumable, a re-run converges.
-            _logger.LogError(ex,
-                "H4b app-settings write infrastructure fault: runId={RunId} customerId={CustomerId}",
-                envelope.RunId, envelope.CustomerId);
+            var fault = SettingsCallFault.Of(ex);
+            _logger.LogError(
+                "H4b app-settings write infrastructure fault: runId={RunId} customerId={CustomerId} fault={Fault}",
+                envelope.RunId, envelope.CustomerId, fault);
             return await FailAsync(run, etag, FailureClass.Resumable,
                 BulkAppSettingsRejectionCodes.AppSettingsWriteFailed,
-                $"App-settings write to App Service '{appServiceName}' failed: {ex.GetType().Name}: {ex.Message}",
+                $"App-settings write to App Service '{appServiceName}' failed: {fault}",
                 cancellationToken).ConfigureAwait(false);
         }
 
@@ -410,6 +411,8 @@ public sealed class H4bBulkAppSettingsHandler : IProvisioningHandler
                 BulkAppSettingsRejectionCodes.AppSettingsWriteFailed, writeFailure.Diagnostic, cancellationToken)
                 .ConfigureAwait(false);
         }
+
+        run.InterStepState.RewrittenAppSettingLists = [.. exclusiveListKeys];
 
         _logger.LogInformation(
             "H4b app settings in place: runId={RunId} customerId={CustomerId} settings={SettingCount} " +
@@ -566,8 +569,16 @@ public sealed class H4bBulkAppSettingsHandler : IProvisioningHandler
     }
 
     /// <summary>
-    /// Task 255: the indexed entries H4b writes in full this run — the writer removes every other setting under them
-    /// on both slots (<see cref="AppServiceSettingsWriteRequest.ExclusiveListKeys"/>). Internal for the parity test.
+    /// Lists the manifest writes entry by entry and the run owns whole: the credential order has exactly the manifest's entries.
+    /// An upgrade keeps the existing app settings, so an earlier entry would otherwise stay. Every other list written this way
+    /// (<c>Cors__AllowedOrigins</c>) may hold entries a person added, which stay.
+    /// </summary>
+    internal static readonly IReadOnlyList<string> WholeListsWrittenByEntry = ["Graph__Credentials__Order"];
+
+    /// <summary>
+    /// Task 255: the lists H4b writes in full this run, the indexed entries and <see cref="WholeListsWrittenByEntry"/> — the writer
+    /// removes every other setting under them on both slots (<see cref="AppServiceSettingsWriteRequest.ExclusiveListKeys"/>).
+    /// Internal for the parity test.
     /// </summary>
     internal static IReadOnlyList<string> ExclusiveListKeys(
         PerEnvSettingsManifestReadResult.Success manifest,
@@ -578,6 +589,7 @@ public sealed class H4bBulkAppSettingsHandler : IProvisioningHandler
         return manifest.Entries
             .Where(e => e.Indexed && e.ParameterKey is not null && resolvedListsBySource.ContainsKey(e.ParameterKey))
             .Select(e => e.Key)
+            .Concat(WholeListsWrittenByEntry.Where(list => manifest.Entries.Any(e => ArmAppServiceSettingsWriter.IsUnderListKey(e.Key, list))))
             .OrderBy(k => k, StringComparer.Ordinal)
             .ToList();
     }

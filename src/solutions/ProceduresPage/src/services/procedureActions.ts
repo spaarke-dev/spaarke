@@ -36,6 +36,7 @@ import {
   type RateCardView,
   type RateRowError,
   type VersionDates,
+  isRightsUnanswered,
 } from './procedureApi';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -78,15 +79,20 @@ export type PageAccess = 'byFlags' | 'readOnly';
 export const canCreateProcedure = (access: PageAccess, canCreate: boolean | null | undefined): boolean =>
   access !== 'readOnly' && canCreate === true;
 
-/** Reads `canCreate` once (on the first list load). Any failed read, a 403 included, is false; so is a missing or null flag. */
-export async function readCanCreate(api: Pick<ProcedureApi, 'createPermissions'>): Promise<boolean> {
+/**
+ * Reads `canCreate` (on the first list load). A refusal, and a missing or null flag, are false. A read that got no answer (network, 5xx, a 403
+ * whose rights check the server could not make) is null: New Procedure stays hidden, and the page asks again the next time the list is shown.
+ */
+export async function readCanCreate(api: Pick<ProcedureApi, 'createPermissions'>): Promise<boolean | null> {
   try {
     const result = await api.createPermissions();
-    return result.ok && result.value.canCreate === true;
+    if (result.ok) return result.value.canCreate === true;
+    const f = result.failure;
+    return f.status === 0 || f.status >= 500 || isRightsUnanswered(f) ? null : false;
   } catch (error: unknown) {
     // The client returns failures as values; anything thrown still means "not shown" (fail closed), and the route decides anyway.
     console.warn('[ProceduresPage] The create permission could not be read; New Procedure is hidden.', error);
-    return false;
+    return null;
   }
 }
 

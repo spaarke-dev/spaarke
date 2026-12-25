@@ -31,6 +31,7 @@ One Container Apps Job per customer stamp, `Sprk.Rules.Job`, does the heavy read
 | Start and stop | Only through BFF routes with the rules administrator check. The job accepts a message only if the BFF's staged run manifest exists and matches it. Stop is a marker the BFF writes and the job checks between chunks |
 | Result rows | §3 |
 | #4435, #4471 | Still preconditions: #4435 before the job evaluates at volume, #4471 before any docket build is applied |
+| Secured columns | The job never reads the engine seal, run id, confirmation state, confidence band, completion outcome or field provenance of `sprk_event`, and never takes an empty value in them for "there is none" (uac-r2, 2026-12-25, PR 4664). Whether a Task's seal is valid, and whether a change would be held because a person set the value, the job marks "not checked"; the BFF checks both. The job's identity gets no read on these columns. Rules: §9 |
 | Who writes the run row | Only the BFF application user, from the create to the last change, on nobody's behalf. The create sets `sprk_createdbyperson` from the signed-in caller, never from the request, except a restricted run (414f), which nobody asks for: its create leaves the column empty, and no later update fills it. The job never writes the row. A settings apply refuses a preview that breaks this (PR 4592). Accepted limit: deleting a row that a preview points to may change its `modifiedby`; the preview must then be run again |
 
 ## 3. Where results are stored
@@ -91,7 +92,7 @@ The existing task numbers stay; each is split so that one piece is one pull requ
 |---|---|---|
 | 414a | Move the rule index and bundle reader (`CompiledRuleIndex`, `ReleaseBundleContent`) from the BFF into `Spaarke.Rules`, one copy, and fix #4435 there. **Merged 2026-12-23** (PR 4535). `RulesFor` (office, IP type, Action type) is replaced by `RulesForAction` (Action type, open blocks): a rule outside the office or IP type can still add a diagnostic, and versions of one key can differ in scope or trigger, so the narrower key changes plans. The golden suites and an ArchTest hold it | Nothing. One uac-r2 pass |
 | 414b | Job host, image, CI and Bicep (own storage account), with a run that does nothing. **Merged 2026-12-24** (PR 4555), not deployed; choices in §7 | 414a. One uac-r2 pass |
-| 414c | Paged reader of rights, Actions, runs and open Tasks in a shared library, with a test that it gives the same answers as the BFF's reader, and that the old and new secure rule answer the same for one record. Measure it | 414b; a live IP fact source on master. Two passes |
+| 414c | Paged reader of rights, Actions, runs and open Tasks in a shared library, with a test that it gives the same answers as the BFF's reader, and that the old and new secure rule answer the same for one record. The secured columns of §2 are never read, with the guard and the two exceptions of §9. Measure it | 414b; a live IP fact source on master. Two passes |
 | 414d | Impact preview: evaluate old and new, compare, write files, resume after a kill | 414c |
 | 414e | BFF routes: start, stop, status, and the per-reader report. A run that sends no completion (its message was dead-lettered) must end by a time limit, as intake's does; the correlation id must be set and match the job's `SafeId` rule | 414d. Two passes |
 | 414f | Preview per restricted family (owner, 2026-12-23): its own file per family, shown only to people who can open that family, with the No Access check of §3. Its design (who starts it, who is told, and the notice's wording) goes to uac-r2 before any code: [`task-414f-restricted-preview-design.md`](task-414f-restricted-preview-design.md), agreed by uac-r2; owner's decisions 2026-12-24 | 414e. Before go-live. Two passes |
@@ -150,3 +151,19 @@ The deploy task may not start until 1 to 6 are done. It also needs the owner's y
 The request for the owner's yes goes through uac-r2, with the cost and the list of what is created.
 
 **Accepted limits:** switching the job off removes nothing. A failed settle on the fifth delivery, after the completion was sent, gives a false failure. The correlation id is logged as received. The stamp template has 59 of 64 outputs.
+
+## 9. Secured columns: who answers what (uac-r2, 2026-12-25, PR 4665)
+
+**414c, the job**
+1. "The same answers as the BFF's reader" excludes the seal only. The test names that exception: for a row with a bad seal the job answers "not checked", never "valid". Every other difference fails.
+2. A row that only holds a claim is recognised in the BFF by `ClaimOnlyRow.Is`, partly from the confirmation state, so the job cannot use that check. It tells such a row by columns it may read, with a test that shows it, or marks it "not checked". It never counts it as an ordinary Task, or as absent.
+3. A guard fails when a query of the job names a secured column anywhere: select, filter, sort, join or FetchXML, or in a shared column list the job takes over. A filter on one would drop rows without an error. The job never reads all columns.
+
+**414e and the apply, the BFF**
+1. It reads the secured columns, as the application, only for lines whose right this reader may open. The answer carries the result only ("held for a person", "cannot be compared"), never the column's value or the reason in the data.
+2. A read that fails, or a row that is gone, stays "not checked". It is never shown as "not held" or "valid".
+3. A line whose Task has a seal that does not check out is shown as "cannot be compared", without the job's old and new values, and is never applied.
+4. A held total appears only when every line this reader sees was checked, so never from one page of several. Otherwise the text says how many of the reader's own lines were checked. `sprk_heldcount` stays empty.
+5. Before anything is applied, both are checked again per Task, under the same guard as the write. A check made for the report does not count.
+
+This goes back to uac-r2 with 414c's code. If the BFF's check costs too much for the report, uac-r2 gets the numbers before the shape changes.

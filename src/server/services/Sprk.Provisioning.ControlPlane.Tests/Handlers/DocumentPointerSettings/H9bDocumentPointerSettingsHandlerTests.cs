@@ -595,7 +595,7 @@ public sealed class H9bDocumentPointerSettingsHandlerTests
         public Task<AppServiceSettingsReadResult> ReadAsync(AppServiceSettingsReadRequest request, CancellationToken cancellationToken)
             => Task.FromResult<AppServiceSettingsReadResult>(new AppServiceSettingsReadResult.Read(Slots.ToDictionary(
                 s => s.Key,
-                s => (IReadOnlyDictionary<string, string>)s.Value.Where(v => request.Names.Contains(v.Key)).ToDictionary(v => v.Key, v => v.Value))));
+                s => (IReadOnlyDictionary<string, string>)s.Value.Where(v => request.Names!.Contains(v.Key)).ToDictionary(v => v.Key, v => v.Value))));
     }
 
     private sealed class FakeProbe : IHealthProbe

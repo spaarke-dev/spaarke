@@ -193,7 +193,8 @@ public class RecordOwnerAssignmentCensusTests
             OwnerFile: "DataverseObservationMirror.cs"),
         new CensusEntry("CommunicationService.cs", "sprk_communication", 4, Disposition.Routed,
             "Outbound email, message and shared sends, and the external thread post (spaarke-SPA-external-access-platform-r3 "
-            + "task 034, PostToRecordThreadAsync): ForChild over every parent lookup on the row (secure-if-any); an unfiled "
+            + "task 034, PostToRecordThreadAsync): ForChild over every parent lookup on the row (secure-if-any); a "
+            + "Message filed under no record is the Direct message owner team's (UnfiledOwnership.DirectMessageTeam), any other unfiled "
             + "send keeps its creator (E1); a refusal throws before the create."),
         new CensusEntry("CommunicationService.cs", "sprk_document", 3, Disposition.Routed,
             "Archived .eml and attachment documents — content of the communication (ContentOf), resolved before the SPE "
@@ -889,11 +890,13 @@ public class RecordOwnerAssignmentCensusTests
             "FR-E7 category routing — a communication FILED under a record is the resolver's (r2): routing applies only to "
             + "a row filed under nothing (IsFiledOrUnreadableAsync first)."),
         new OwnerWriteEntry("DirectMessageOwnerStep.cs", "WriteDirectTeamOwnerAsync", 1, OwnerWriteKind.DirectMessageTeam,
-            "The Direct owner rule's one writer (fm 054 pieces 3a and 3b): a Direct 1:1 message filed under no record, and the content "
+            "The Direct owner rule's one writer over an existing row (fm 054 pieces 3a and 3b): a Direct message filed under no record, and the content "
             + "rows that had its owner, to the resolved Direct message owner team. Reached from the join (GrantAtJoinAsync / "
             + "OwnDirectAfterContentAsync, from CommunicationService) and from an unfile (AfterReparentAsync, behind "
-            + "UnfiledOwnershipFor on the four re-file writers). Owner only, conditional on the row version, evicted and read back; no "
-            + "other member of the server assigns a communication to the Direct team (DirectMessageOwnerStepGuardTests)."),
+            + "UnfiledOwnershipFor on the four re-file writers), and from the share job for a shared Message an application user still "
+            + "owns (MoveSharedMessageAsync). Owner only, conditional on the row version, evicted and read back; no other member of the "
+            + "server assigns an existing communication to the Direct team (DirectMessageOwnerStepGuardTests). A new Message row filed "
+            + "under no record takes that owner in its create, from the record ownership resolver's answer (ApplyTo)."),
 
         // #2300, decision D-197 (policy rows on a customer environment are owned by its Restricted Content Owners team); EB-D-168a (the
         // same team the resolver gives a row with no parent). The control plane cannot reach IRecordOwnershipResolver (no BFF reference).

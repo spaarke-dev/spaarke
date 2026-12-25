@@ -108,7 +108,7 @@ public sealed class MatterFinanceReadSharedMethodTests
     [Theory(DisplayName = "An internal caller the record check refuses gets the route's reasonCode (insufficient_rights, system_failure or no_target)")]
     [InlineData(RecordCase.RightsWithoutRead, FinanceAuthorizationFilter.InsufficientRightsReasonCode)]
     [InlineData(RecordCase.NoRights, FinanceAuthorizationFilter.InsufficientRightsReasonCode)]
-    [InlineData(RecordCase.NoRightsOnAFault, FinanceAuthorizationFilter.InsufficientRightsReasonCode)]
+    [InlineData(RecordCase.NoRightsOnAFault, FinanceAuthorizationFilter.SystemFailureReasonCode)]
     [InlineData(RecordCase.RightsQueryThrows, FinanceAuthorizationFilter.SystemFailureReasonCode)]
     [InlineData(RecordCase.EmptyMatterId, FinanceAuthorizationFilter.NoTargetReasonCode)]
     public async Task AuthorizeMatterFinanceRead_RecordCheckRefusal_CarriesTheRoutesReasonCode(RecordCase @case, string expectedReasonCode)
