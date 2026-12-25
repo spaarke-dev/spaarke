@@ -1176,6 +1176,7 @@ public class FieldMappingFromFilingParentTests
     [Theory]
     [InlineData("sprk_issecure")]
     [InlineData("sprk_accesspermission")]
+    [InlineData("sprk_familyvalues")]
     public async Task ADocumentUnderARight_GetsNothingFromAColumnNeverCopiedFromIt_AndIsAccepted(string column)
     {
         var right = World("sprk_ipright", "{sprk_clientname}, {" + column + "}");

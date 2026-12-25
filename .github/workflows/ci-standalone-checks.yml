@@ -751,6 +751,9 @@ jobs:
             src/dataverse/solutions/SpaarkeMaster/Other                 # Solution.xml
             src/client/webresources/js                                  # ribbon web resource scripts
             src/server/api/Sprk.Bff.Api/Services/RecordCreation         # RecordTableRules.cs
+            src/server/api/Sprk.Bff.Api/Services/Ip                     # IP code the IP script suites read
+            src/server/shared/Spaarke.Dataverse/Ip                      # IP column names the IP script suites read
+            docs/data-model                                             # IP table documents the IP script suites read
             projects/spaarke-mda-darkmode-theme-r3/notes/ribbon-review  # the approved command-bar review
           )
           changed=true

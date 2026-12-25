@@ -2303,7 +2303,7 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
             $"sprk_fieldmappingprofiles?" +
             $"$filter=_sprk_sourcerecordtype_value eq {sourceRefId} and _sprk_targetrecordtype_value eq {targetRefId} and statecode eq 0" +
             $" and ({FieldMappingColumns.PurposeKey} eq '{purposeKey}' or {FieldMappingColumns.PurposeKey} eq null)" +
-            $"&$select={FieldMappingColumns.ProfileSelect},{FieldMappingColumns.PurposeKey}" +
+            $"&$select={FieldMappingColumns.ProfileSelect},{FieldMappingColumns.PurposeKey}&$orderby={FieldMappingColumns.ProfileOrder}" +
             $"&$expand={ProfileRulesExpand(activeRulesOnly)}";
 
         var response = await SendGetAsync(url, ct);

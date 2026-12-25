@@ -37,6 +37,7 @@ public class IpFamilyValuesWriterGuardTests
         [Writer] = "The reader, and the writer after a create and a push.",
         [Rules] = "The rules of the record; it does no I/O.",
         [Repair] = "Repair reads the column with its row and sends the new text in its own one write.",
+        ["Spaarke.Dataverse/FieldMapping/AccessModelSourceColumns.cs"] = "The list of columns that no mapping rule copies from a right.",
         ["Services/RecordCreation/RecordTableRules.Ip.cs"] = "The registry that refuses it in a caller's body and to a mapping rule.",
     };
 

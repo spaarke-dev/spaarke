@@ -265,6 +265,7 @@ public class IpFamilyWizardEndpointsContractTests
         var mappings = Mappings(also:
         [
             new() { Name = "flag", SourceField = "sprk_issecure", TargetField = "sprk_isdivisional" },
+            new() { Name = "values", SourceField = " SPRK_FamilyValues", TargetField = "sprk_notes" },
             new() { Name = "stage", SourceField = "sprk_stageid", TargetField = "sprk_stagewas" },
         ]);
 

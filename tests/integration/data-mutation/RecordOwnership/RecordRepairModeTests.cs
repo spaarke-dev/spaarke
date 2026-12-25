@@ -1739,12 +1739,12 @@ internal sealed partial class RepairWorld
         return id;
     }
 
-    /// <summary>Task 042b: reading the invoice to derive the to-do's stamp faults (the plan cannot be made).</summary>
     /// <summary>An IP right or family an event is filed under, as the stamp read finds it: a right names its family.</summary>
     public void StampOfAnIpRecord(string table, Guid id, Guid family) =>
         _stamps.WithColumn("sprk_event", "sprk_regardingipfamily")
             .Row(table, id, table == "sprk_ipright" ? [("sprk_familyid", "sprk_ipfamily", family)] : []);
 
+    /// <summary>Task 042b: reading the invoice to derive the to-do's stamp faults (the plan cannot be made).</summary>
     public void InvoiceStampReadFaults() => _stamps.FailRead("sprk_invoice", TeamOwnedInvoice);
 
     /// <summary>Task 042b: what the service logged.</summary>

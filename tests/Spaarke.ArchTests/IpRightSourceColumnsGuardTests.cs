@@ -14,6 +14,7 @@ namespace Spaarke.ArchTests;
 public class IpRightSourceColumnsGuardTests
 {
     private const string Table = "sprk_ipright";
+    private const string FamilyValues = "sprk_familyvalues";
     private const string Reason = "copied to filed records (owner 2026-12-25)";
 
     /// <summary>The field-secured columns of a right that a record filed under it gets by the mapping rules.</summary>
@@ -68,22 +69,26 @@ public class IpRightSourceColumnsGuardTests
     [Fact(DisplayName = "IP right as a mapping source: every field-secured column is classified exactly once")]
     public void EveryFieldSecuredColumnOfARight_IsClassifiedOnce()
     {
-        var problems = Problems(Secured(MasterFile(), ExpectedList()), AccessModelSourceColumns.NeverCopied[Table], CopiedToFiledRecords);
+        var secured = Secured(MasterFile(), ExpectedList());
+        // The family's values are never copied for another reason (the server manages them), so they need not be field-secured.
+        var never = AccessModelSourceColumns.NeverCopied[Table].Where(c => c != FamilyValues || secured.Contains(c));
+        var problems = Problems(secured, never, CopiedToFiledRecords);
 
         Assert.True(problems.Count == 0,
             "Classify each field-secured column of an IP right once: never copied by field mapping (AccessModelSourceColumns.NeverCopied), or " +
             "copied to the records filed under the right (IpRightSourceColumnsGuardTests.CopiedToFiledRecords).\n" + string.Join("\n", problems));
     }
 
-    [Fact(DisplayName = "IP right as a mapping source: the columns never copied are the two the owner named, of a right only")]
-    public void TheColumnsNeverCopied_AreThePinnedTwo()
+    [Fact(DisplayName = "IP right as a mapping source: the columns never copied are the two the owner named and the family's values, of a right only")]
+    public void TheColumnsNeverCopied_ArePinned()
     {
         Assert.Equal([Table], AccessModelSourceColumns.NeverCopied.Keys);
-        Assert.Equal(["sprk_accesspermission", "sprk_issecure"], AccessModelSourceColumns.NeverCopied[Table].Order(StringComparer.Ordinal));
+        Assert.Equal(["sprk_accesspermission", FamilyValues, "sprk_issecure"], AccessModelSourceColumns.NeverCopied[Table].Order(StringComparer.Ordinal));
         Assert.True(AccessModelSourceColumns.IsNeverCopied(" SPRK_IPRight ", " SPRK_IsSecure "), "in any case and padding");
 
         Assert.False(AccessModelSourceColumns.IsNeverCopied(Table, "sprk_stageid"));
         Assert.False(AccessModelSourceColumns.IsNeverCopied("sprk_ipfamily", "sprk_issecure"));
+        Assert.DoesNotContain(CopiedToFiledRecords, AccessModelSourceColumns.NeverCopied[Table].Contains);
         Assert.False(AccessModelSourceColumns.IsNeverCopied("sprk_matter", "sprk_accesspermission"));
     }
 

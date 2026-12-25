@@ -18,8 +18,9 @@ namespace Spaarke.Dataverse.FieldMapping;
 /// is denied too. <see cref="IdentityCollisionPrefix"/> denies every column that starts with it. Nothing else is denied: a
 /// mapped business column of the filing parent (an invoice amount, a filing lookup) is copied whatever the caller can read on
 /// it (owner 2026-11-27).</para>
-/// <para><b>Never copied, from one table</b> (<see cref="NeverCopied"/>; spaarke-ip-module-r1, owner 2026-12-25). Two columns of an IP right
-/// are copied to no record, whoever asks and whatever they can read: a rule that reads one is not applied (<see cref="SplitNeverCopied"/>)
+/// <para><b>Never copied, from one table</b> (<see cref="NeverCopied"/>; spaarke-ip-module-r1, owner 2026-12-25). Two columns of an IP right,
+/// and its record of the values its family gave, are copied to no record, whoever asks and whatever they can read: a rule that reads one is
+/// not applied (<see cref="SplitNeverCopied"/>)
 /// and its target is named (<see cref="NotCopiedWarning"/>). The right's other field-secured columns are copied to the records filed under it, as
 /// a matter's are. <c>IpRightSourceColumnsGuardTests</c> keeps every one of them classified.</para>
 /// <para><b>One source of truth.</b> No field-security profile in the repo names these sets, so this constant is the
@@ -109,6 +110,7 @@ public static class AccessModelSourceColumns
             {
                 RecordColumnSets.AccessPermissionColumn,
                 RecordColumnSets.SecureFlagColumn,
+                "sprk_familyvalues", // the values the family gave: managed by the server (IpFamilyValues.Column)
             },
         };
 
