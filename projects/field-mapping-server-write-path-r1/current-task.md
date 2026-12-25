@@ -8,9 +8,9 @@
 | Field | Value |
 |---|---|
 | **Worktree / branch** | `C:\code_files\spaarke-wt-field-mapping-server-write-path-r1`, `work/field-mapping-server-write-path-r1` (docs branch; reaches master with the next project-branch merge) |
-| **Status** | Every task done (090 closed 2026-12-08). Owner 2026-12-23: "continue with next work items" (the project's open issues). In progress: #4671 (DI-072), owner "Yes, start it" 2026-12-25; worktree `C:\wt\fm-di072`, branch `work/fm-preview-matches-push` from master 54e9bd477f, PR #4689. |
-| **Last finished** | #4657 (PR #4674, d7d73a5300) and #4672 (PR #4684, a28b41fc4c), both merged 2026-12-25; the Release coordinator has both for the next BFF build. |
-| **Next action** | (1) #4671: PR #4689, head 99e6a88d0e (worktree `C:\wt\fm-di072`), uac-r2 AGREES on that head; waiting for CI only. When every check is green and no log has "Failed!": merge pinned to the head, tell the owner, uac-r2 and the IP session the merge commit (IP changes `Plan` and the push loop too; both rules must hold, a conflict goes to uac-r2), the Release coordinator (BFF), DI-072 Done, remove the worktree with the safe script. (2) #4673 (DI-074): worktree `C:\wt\fm-di074`, branch `work/fm-copy-log-last-rule` from 54e9bd477f, not committed: `ApplyFillOnly` reports `writtenBy` (rule id per column), used by create, send and Repair; the push part is in #4689. Then format check, publish delta, one review, PR (uac-r2 only if access code is touched). Then #4682. |
+| **Status** | Every task done (090 closed 2026-12-08). Owner 2026-12-23: "continue with next work items" (the project's open issues). In progress: #4673 (DI-074), worktree `C:\wt\fm-di074`, branch `work/fm-copy-log-last-rule`, PR #4692. |
+| **Last finished** | #4671 (PR #4689, 46dc6b0a68), #4657 (PR #4674, d7d73a5300) and #4672 (PR #4684, a28b41fc4c), all merged 2026-12-25; the Release coordinator has all three for the next BFF build. uac-r2 and the IP session know the #4689 merge commit. |
+| **Next action** | (1) PR #4692, head d36199aff6: uac-r2 was asked whether it wants to review; no merge before its answer. When every check is green and no log has "Failed!": merge pinned to the head, tell the owner and the Release coordinator (BFF), DI-074 Done, remove `C:\wt\fm-di074` with the safe script. (2) IP: check the mapping side of its next master merge (conflict with #4689 in `Plan` and the push loop; uac-r2 reviews the conflict). (3) Next issue: #4682 (DI-075), then #4683. |
 
 ## Unread marks on dev: checked
 
