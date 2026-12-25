@@ -45,6 +45,12 @@ This directory contains authoritative documentation for Dataverse entity schemas
 |----------|-------------|--------------|---------------|--------|
 | [sprk_processingjob.md](sprk_processingjob.md) | Processing Job run record: Office save jobs and intake pipeline runs (job type "Intake run"); request and output-document lookups, harness key, engine execution id, staging prefix, re-drive marker; one request has many runs; BFF-only writers; no content | 2026-11-26 | 2026-11-26 | Current |
 
+### Entity Documentation — Specialist Legal Agents
+
+| Document | Description | Last Updated | Last Reviewed | Status |
+|----------|-------------|--------------|---------------|--------|
+| [sprk_agentprofile.md](sprk_agentprofile.md) | Agent Profile and Agent Profile Version (layered attorney profile, written only by the BFF), the six run-record columns on `sprk_playbookrun`, the `msa` and `dpa` agreement types with the practice map, and the security-role intent. Solution source only; not yet imported to DEV (contracts-r2 task 002) | 2026-12-06 | 2026-12-06 | Draft |
+
 ### Entity Documentation — Notification Spine
 
 | Document | Description | Last Updated | Last Reviewed | Status |
@@ -62,7 +68,7 @@ This directory contains authoritative documentation for Dataverse entity schemas
 | [sprk_procedure.md](sprk_procedure.md) | Procedures: `sprk_procedure`, `sprk_procedureversion` and `sprk_procedureassignment`, which replaced the earlier SharePoint Embedded document store for procedures; their global choices, delete behaviours and field security (eBilling R1 EB-D-148, tasks 080, 116) | 2026-11-25 | 2026-11-25 | Current |
 | [sprk_storedfile.md](sprk_storedfile.md) | Stored File: the one table for Procedure source files, invoice PDFs, supporting files and export files, with the blob pointer, the Servable status and the Submit Invoice source columns (eBilling R1 EB-D-148, tasks 080, 088, 090) | 2026-11-25 | 2026-11-25 | Current |
 | [sprk_rulesimulation.md](sprk_rulesimulation.md) | Rule Simulation: the impact-preview, simulation and recalculation run table of the rules engine (status, counts, stored report), the Stored File purposes and parent lookups it adds, and the docketing settings policy rows (`DK-SETTINGS`, rule type DocketingSettings) (rules-engine-r1 task 303; live on spaarkedev1, ships in SpaarkeMaster 1.3.9.0) | 2026-12-09 | 2026-12-09 | Draft |
-| [sprk_docketreminder.md](sprk_docketreminder.md) | Docket Reminder: reminder overrides, snoozes, suppressions and the reminder delivery log of the rules engine (reminders are computed, not stored), standard table with the unique key on (Task, offset, due date) (rules-engine-r1 task 306; not live) | 2026-12-22 | 2026-12-22 | Draft |
+| [sprk_docketreminder.md](sprk_docketreminder.md) | Docket Reminder: reminder overrides, snoozes, suppressions and the reminder delivery log of the rules engine (reminders are computed, not stored), standard table with the unique key on (Task, offset, due date, recipient key) (rules-engine-r1 tasks 306 and 412; not live) | 2026-12-22 | 2026-12-22 | Draft |
 | [sprk_invoicesubmission.md](sprk_invoicesubmission.md) | Invoice Submission — one row per submission attempt (accepted, rejected, failed): tracking number `{firm invoice number}.{n}`, channel, processing status, findings, resubmission-of, ADR-024 regarding lookups, firm-scoped alternate key (eBilling R1 task 020) | 2026-10-15 | 2026-10-15 | Current |
 | [sprk_invoiceapproval.md](sprk_invoiceapproval.md) | Invoice Approval — the approval portion (invoice x core record): status Pending / Approved / Rejected / Returned, approved amount, Decision Record link, ADR-024 regarding lookups, eligible approvers as an N:N to `contact` for the "Invoices to review" view (eBilling R1 task 021) | 2026-10-15 | 2026-10-15 | Current |
 | [sprk_billingexport.md](sprk_billingexport.md) | Billing Export — one AP export batch: invoice count, total, formats (CSV / JSON / XML), status Generating / Completed / Failed, mapping snapshot, CSV and JSON Document lookups, and the single-valued `sprk_invoice.sprk_billingexport` batch lookup (eBilling R1 task 023) | 2026-10-15 | 2026-10-15 | Current |

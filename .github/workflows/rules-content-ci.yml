@@ -53,8 +53,8 @@ on:
       - 'scripts/ci/rules-content-reference/**'
       - '.github/workflows/rules-content-ci.yml'
   schedule:
-    # Nightly Stryker run. mutation-nightly is 05:00 UTC and nightly-health 06:00, so this runs first.
-    - cron: '0 3 * * *'
+    # Nightly Stryker run. 11:00 UTC, after mutation-nightly (09:30) and nightly-health (09:40) have started.
+    - cron: '0 11 * * *'
   workflow_dispatch:
     inputs:
       run_stryker:
@@ -81,7 +81,7 @@ jobs:
   content-check:
     name: Content check (validate, analyze, golden, tests, bundle)
     if: ${{ github.event_name != 'schedule' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci' || 'ubuntu-latest' }}
     # Measured locally about 6 min warm (CLI build, 2 test projects, 2 bundles); a cold hosted runner is slower.
     timeout-minutes: 30
     steps:
@@ -100,6 +100,7 @@ jobs:
 
       - name: Cache NuGet packages
         uses: actions/cache@v6
+        if: vars.CI_SELF_HOSTED != 'true'
         continue-on-error: true  # cache is an optimization, never a gate
         with:
           path: ~/.nuget/packages
@@ -161,7 +162,7 @@ jobs:
   stryker:
     name: Stryker (nightly or manual)
     if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.run_stryker) }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-latest  # stays hosted; reason: HostedJobs in WorkflowRunnerPolicyGuardTests.cs
     timeout-minutes: 40
     steps:
       - name: Checkout

@@ -171,6 +171,40 @@ public class EvaluateActionJobHandlerResumeTests
         failed.Execution.Should().NotBeNull("the execution state stays, so a re-drive fails the same way");
     }
 
+    // ── A stored plan that another build wrote (tests/fixtures/rules-plans) ──
+
+    /// <summary>A run whose execution began, with <paramref name="plan"/> as its stored plan: what a rollback leaves for this build to take up.</summary>
+    private static async Task<(EvaluationRig Rig, EvaluateActionPayload Payload, Guid RunId)> RigWithStoredPlanAsync(OutcomePlan plan)
+    {
+        var (rig, payload) = await RigWithIntentsAsync();
+        var runId = EvaluationRig.RunId(payload);
+        rig.Executor.Result = new PlanExecutionResult(PlanExecutionState.Failed, "rules.exec.partial");
+        (await rig.RunAsync(payload)).Status.Should().Be(JobStatus.Failed);
+
+        var state = rig.StoredState(runId);
+        state.Plan = System.Text.Json.JsonDocument.Parse(PlanJson.Canonical(plan)).RootElement.Clone();
+        state.PlanHash = PlanJson.Hash(plan);
+        rig.Rows.ForeignWrite(runId, new Dictionary<string, object> { [RunRecorder.ResultColumn] = state.Serialize() });
+        rig.Executor.Requests.Clear();
+        rig.Executor.Result = new PlanExecutionResult(PlanExecutionState.Executed);
+        return (rig, payload, runId);
+    }
+
+    [Theory(DisplayName = "A stored plan of every fixture is resumed and executed as it was stored")]
+    [MemberData(nameof(StoredPlanFixtures.All), MemberType = typeof(StoredPlanFixtures))]
+    public async Task A_stored_plan_of_every_fixture_is_executed_on_resume(string fixture)
+    {
+        var (rig, payload, runId) = await RigWithStoredPlanAsync(PlanJson.Parse(StoredPlanFixtures.Json(fixture)));
+
+        (await rig.RunAsync(payload, deliveryCount: 2)).Status.Should().Be(JobStatus.Completed);
+
+        PlanJson.Hash(rig.Executor.Requests.Should().ContainSingle().Subject.Plan).Should().Be(StoredPlanFixtures.Hash(fixture));
+        var state = rig.StoredState(runId);
+        state.Execution!.State.Should().Be(nameof(PlanExecutionState.Executed));
+        state.PlanHash.Should().Be(StoredPlanFixtures.Hash(fixture));
+        state.ErrorCode.Should().BeNull();
+    }
+
     // (d) must-not-fire: an earlier delivery failed before execution (a facts fault), so the redelivery evaluates on the release applied now.
     [Fact]
     public async Task Redelivery_after_a_failure_before_execution_evaluates_on_the_current_release()

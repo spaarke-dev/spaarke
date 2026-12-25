@@ -315,10 +315,43 @@ public class DirectMessageOwnerStepPrivateFilingTests
         DirectMessageOwnerStep.PrivateFilingColumns.Should().Contain(new[]
         {
             "sprk_regardingmatter", "sprk_regardingproject", "sprk_regardingworkassignment", "sprk_regardingperson",
-            "sprk_regardingaccount", "sprk_regardingrecordid", "sprk_regardingrecordtype",
+            "sprk_regardingaccount", "sprk_regardingrecordid", "sprk_regardingrecordtype", "sprk_regardingipright",
+            "sprk_regardingipfamily",
         });
         DirectMessageOwnerStep.PrivateFilingColumns.Should().NotContain(PrivateContextColumns.All);
         DirectMessageOwnerStep.PrivateFilingColumns.Should().NotContain("sprk_communicationthread");
+    }
+
+    /// <summary>
+    /// The list a Message's filing is asked over names every lookup that files a communication (the thread apart, which is no record):
+    /// a table added to the filing lookups is added here too, or this fails.
+    /// </summary>
+    [Fact]
+    public void TheFilingRegardingFields_HoldEveryFilingLookupOfACommunication_ButTheThread()
+    {
+        var filing = Spaarke.Dataverse.Invariants.RecordFilingLookups.ByTable[Communication].Select(l => l.Column).ToList();
+        filing.Should().Contain(["sprk_communicationthread", "sprk_regardingipright", "sprk_regardingipfamily"], "the control");
+
+        RegardingFieldMap.FilingRegardingFields.Should().Contain(filing.Where(c => c != "sprk_communicationthread"));
+        RegardingFieldMap.FilingRegardingFields.Should().Contain(RegardingFieldMap.AllRegardingFields).And.OnlyHaveUniqueItems()
+            .And.NotContain("sprk_communicationthread");
+    }
+
+    /// <summary>The records a sent Message is filed under, whose Read its sender is asked for, are found over every filing column.</summary>
+    [Fact]
+    public void TheRecordsAMessageIsFiledUnder_AreFoundInEveryFilingColumn()
+    {
+        foreach (var column in RegardingFieldMap.FilingRegardingFields)
+        {
+            var table = RegardingFieldMap.All.FirstOrDefault(x => x.RegardingField == column).EntityLogicalName
+                        ?? column.Replace("regarding", string.Empty, StringComparison.Ordinal);
+            var record = Guid.NewGuid();
+            var row = new Microsoft.Xrm.Sdk.Entity(Communication) { [column] = new Microsoft.Xrm.Sdk.EntityReference(table, record) };
+
+            Sprk.Bff.Api.Services.Communication.CommunicationService.RecordsFiledUnder(row).Should().Equal((table, record));
+        }
+
+        Sprk.Bff.Api.Services.Communication.CommunicationService.RecordsFiledUnder(new Microsoft.Xrm.Sdk.Entity(Communication)).Should().BeEmpty();
     }
 
     [Fact]

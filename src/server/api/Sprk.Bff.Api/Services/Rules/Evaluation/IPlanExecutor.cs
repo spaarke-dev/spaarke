@@ -82,7 +82,8 @@ public sealed record PlanExecutionRequest(
 }
 
 /// <summary>The one renewal period a check pass is for (task 405n): the period, and the rule keys of its slot.</summary>
-/// <param name="Period">The period's own member key, <c>period:3</c>.</param>
+/// <param name="Period">The period's own member key, <c>period:3</c>. Never a period at or below the skip limit of the right's reinstatements: whoever asks for a
+/// check pass leaves such a period out, and the executor refuses it (task 405d).</param>
 /// <param name="RuleKeys">The rule keys of the period's slot. The same period of a rule that is not among them is another slot's.</param>
 /// <remarks>
 /// Component justification (CLAUDE.md section 11). (1) Existing: <see cref="RenewalPeriodInput"/> names a rule, a slot and a period, with a fingerprint.

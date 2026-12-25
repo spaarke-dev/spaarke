@@ -276,15 +276,23 @@ Describe 'prereqs.yaml recipes honour the exit-code contract' {
     }
 
     Context 'PRQ-E-09 platform vault secrets' {
-        It 'exits 1 when one of the three seeded secrets is missing' {
+        It 'exits 0 on a new environment, which holds only the seeded secret (case-insensitive)' {
+            Set-Rules $script:Dir az @(, @('secret list', '0', 'sidecar-shared-secret\r\n'))
+            (Invoke-Recipe 'PRQ-E-09' $script:Common $script:Dir).Exit | Should Be 0
+        }
+        It 'exits 1 when the seeded secret is missing, even if older secrets are there' {
             Set-Rules $script:Dir az @(, @('secret list', '0', 'Dataverse-ClientSecret\nBFF-API-ClientSecret\n'))
             $r = Invoke-Recipe 'PRQ-E-09' $script:Common $script:Dir
             $r.Exit | Should Be 1
             $r.Output | Should Match 'Sidecar-Shared-Secret'
         }
-        It 'exits 0 when all three are present (case-insensitive)' {
-            Set-Rules $script:Dir az @(, @('secret list', '0', 'dataverse-clientsecret\r\nBFF-API-ClientSecret\r\nSidecar-Shared-Secret\r\n'))
+        It 'exits 0 when older secrets are kept beside the seeded one' {
+            Set-Rules $script:Dir az @(, @('secret list', '0', 'Dataverse-ClientSecret\nBFF-API-ClientSecret\nSidecar-Shared-Secret\n'))
             (Invoke-Recipe 'PRQ-E-09' $script:Common $script:Dir).Exit | Should Be 0
+        }
+        It 'exits 1 when the vault cannot be listed' {
+            Set-Rules $script:Dir az @(, @('secret list', '1', ''))
+            (Invoke-Recipe 'PRQ-E-09' $script:Common $script:Dir).Exit | Should Be 1
         }
     }
 
@@ -767,12 +775,13 @@ Describe 'prereqs.yaml mirrors the code that owns its constants' {
         $bicep = Get-Content -Raw $script:CustomerBicep
         # The intake engine (intake-engine-job.bicep: Microsoft.App, plus an `existing` Microsoft.ContainerRegistry reference) is gated on
         # `deployIntakeEngine`, default false, and no provisioning code sends that parameter, so no provisioned stamp deploys it yet
+        # The same holds for the rules engine job (rules-job.bicep, `deployRulesJob`; spaarke-rules-engine-r1 414b)
         # (controlplane-acr.bicep is not composed by customer.bicep at all: the platform ACR lives in the platform subscription).
-        # The source scan below is the control: the moment L2 starts sending deployIntakeEngine, this exclusion is stale and the test fails -
+        # The source scan below is the control: the moment L2 starts sending either switch, this exclusion is stale and the test fails -
         # then add Microsoft.App (and Microsoft.ContainerRegistry for a stamp-local registry) to PRQ-S-03 and H1's list.
         $coreSrc = Join-Path $repoRoot 'src/server/services/Sprk.Provisioning.ControlPlane.Core'
-        @(Get-ChildItem $coreSrc -Recurse -Filter *.cs | Where-Object { $_.FullName -notmatch '[\\/](obj|bin)[\\/]' } | Select-String -SimpleMatch 'deployIntakeEngine').Count | Should Be 0
-        $composed = [regex]::Matches($bicep, "(?m)^module \w+ 'modules/(?<f>[\w-]+\.bicep)'(?<rest>[^\r\n]*)") | Where-Object { $_.Groups['rest'].Value -notmatch 'if \(deployIntakeEngine\)' }
+        @(Get-ChildItem $coreSrc -Recurse -Filter *.cs | Where-Object { $_.FullName -notmatch '[\\/](obj|bin)[\\/]' } | Select-String -SimpleMatch 'deployIntakeEngine', 'deployRulesJob').Count | Should Be 0
+        $composed = [regex]::Matches($bicep, "(?m)^module \w+ 'modules/(?<f>[\w-]+\.bicep)'(?<rest>[^\r\n]*)") | Where-Object { $_.Groups['rest'].Value -notmatch 'if \((deployIntakeEngine|deployRulesJob)\)' }
         $files = @($script:CustomerBicep) + @($composed | ForEach-Object { Join-Path (Split-Path $script:CustomerBicep) "modules/$($_.Groups['f'].Value)" })
         $files.Count | Should BeGreaterThan 10
         $deployed = $files | ForEach-Object { [regex]::Matches((Get-Content -Raw $_), "'(Microsoft\.[A-Za-z]+)/") | ForEach-Object { $_.Groups[1].Value } } |

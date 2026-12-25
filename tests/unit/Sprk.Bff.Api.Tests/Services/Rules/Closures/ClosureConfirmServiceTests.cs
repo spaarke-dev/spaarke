@@ -251,7 +251,9 @@ public sealed class ClosureConfirmServiceTests
 
         _rig.Rows[ClosureTestRig.HeldItem] = ClosureTestRig.HeldRow(ClosureTestRig.HeldItem, ClosureTestRig.HeldMember);
         Held.Attributes.Remove(EngineEventColumns.SourceAction);
-        (await ConfirmAsync()).Refusal!.ErrorCode.Should().Be(ClosureCodes.NoSourceAction);
+        (await ConfirmAsync()).Refusal!.Should().Match<ClosureRefusal>(r => r.ErrorCode == ClosureCodes.NoSourceAction && r.Detail.Contains("Delete it"), "it still waits");
+        Held.Attributes.Remove(EngineEventColumns.ConfirmationState);
+        (await ConfirmAsync()).Refusal!.Should().Match<ClosureRefusal>(r => r.ErrorCode == ClosureCodes.NoSourceAction && !r.Detail.Contains("elete"), "a Task that does not wait is not one to delete");
 
         var missing = Guid.Parse("40900000-0000-4000-8000-0000000000ff");
         (await ConfirmAsync(missing)).Refusal!.UniformNotFound.Should().BeTrue();

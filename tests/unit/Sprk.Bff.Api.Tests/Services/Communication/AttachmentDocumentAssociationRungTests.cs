@@ -67,6 +67,23 @@ public class AttachmentDocumentAssociationRungTests
     }
 
     [Fact]
+    public async Task Evaluate_AsksForTheAttachmentNameInTheStoredNameAndInTheDocumentName()
+    {
+        // A file whose name was taken is stored under another name; its document keeps the user's (GitHub #4623).
+        QueryExpression? asked = null;
+        _svc.Setup(s => s.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .Callback((QueryExpression q, CancellationToken _) => asked = q)
+            .ReturnsAsync(new EntityCollection());
+
+        await Rung().EvaluateAsync(MessageWithAttachment("Engagement letter.pdf"), new AssociationContext(), CancellationToken.None);
+
+        var names = asked!.Criteria.Filters.Should().ContainSingle().Subject;
+        names.FilterOperator.Should().Be(LogicalOperator.Or);
+        names.Conditions.Where(c => c.Values.Contains("Engagement letter.pdf")).Select(c => c.AttributeName)
+            .Should().BeEquivalentTo("sprk_filename", "sprk_documentname");
+    }
+
+    [Fact]
     public async Task Evaluate_ProvenanceStoresIdsNotDisplayValues_DocumentIdLinkTargetAndTargetId()
     {
         // Provenance stores ids, not display values: the document id, link field, target entity and target id —

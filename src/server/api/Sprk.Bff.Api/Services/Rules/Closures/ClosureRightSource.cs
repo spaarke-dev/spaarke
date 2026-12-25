@@ -46,9 +46,10 @@ internal delegate Task<ClosureRightCheck> ClosureRightSource(Entity row, Guid so
 /// <para><b>Not the interactive commit's seam.</b> <c>ActionRightSource</c> takes only an Action and a right, and an Action's
 /// <c>sprk_regardingipright</c> can be written by a person. A closable row always carries the engine's own stamp, so this one takes the row. The
 /// Action's link never decides alone: it can only disagree. Reads app-only, after the caller's own checks; writes nothing and evaluates no facts.</para>
-/// <para><b>A source Action whose own source Action was deleted</b> (task 405h; uac-r2, 2026-12-23). A completion Action, of any rule, is then refused by
-/// <see cref="EvaluateActionJobHandler.ActionRightOfAsync"/>, and only then is <see cref="SourceDeletedAction.AskToCompareRightsAsync"/> asked, on each request
-/// (<see cref="SourceDeletedProblemAsync"/>). Its right is compared with the row's own and never used in its place.</para>
+/// <para><b>A source Action whose own source Action was deleted</b> (task 405h; uac-r2, 2026-12-23). A completion Action, of any rule, or an Action that
+/// records that a Task's date has passed (task 405af), is then refused by <see cref="EvaluateActionJobHandler.ActionRightOfAsync"/>, and only then is
+/// <see cref="SourceDeletedAction.AskToCompareRightsAsync"/> asked, on each request (<see cref="SourceDeletedProblemAsync"/>). Its right is compared with the row's
+/// own and never used in its place.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: the two right reads named above. (2) Extension: neither compares a row
 /// with its Action, and the interactive seam cannot be given the row; this composes them. (3) Cost of doing nothing: every close and confirm stays
 /// 503 (FR-19, FR-28).</para>
@@ -100,8 +101,8 @@ internal static class ClosureRight
     }
 
     /// <summary>
-    /// Task 405h: null when <paramref name="action"/>, which the check refused for its seal, is a completion Action whose source Action was
-    /// deleted and is about <paramref name="own"/>, the row's own right. Otherwise what the close answers. The Action is left as it is.
+    /// Task 405h: null when <paramref name="action"/>, which the check refused for its seal, is a completion Action, or an Action of a passed date, whose
+    /// source Action was deleted and is about <paramref name="own"/>, the row's own right. Otherwise what the close answers. The Action is left as it is.
     /// </summary>
     private static async Task<ClosureRightCheck?> SourceDeletedProblemAsync(IGenericEntityService dataverse, Entity action, Guid own, CancellationToken ct)
     {

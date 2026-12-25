@@ -132,10 +132,13 @@ internal static class ExecutorCodes
     /// <summary>
     /// Tasks 405n and 405h (uac-r2 2026-12-23): this application created a Task of this right for this member, and it is not verified
     /// (<see cref="EngineRowSeal.Verify"/>) or its link to the source Action is empty, so nobody can say whether it is the period's Task: no second one is
-    /// created, and its id is in the outcome. What to do: open that Task. If it is the period's,
-    /// nothing more is needed; if it is not, remove it, and the next evaluation creates the period's Task.
+    /// created, and its id is in the outcome. The row may be a Task or an item that still waits for a person, also one whose own source Action was deleted. What to do:
+    /// <see cref="PeriodTaskUnprovenText"/>.
     /// </summary>
     internal const string PeriodTaskUnproven = "rules.exec.period_task_unproven";
+
+    internal const string PeriodTaskUnprovenText =
+        "This renewal period has an item or a Task whose rules marking could not be verified, so nothing was made beside it. Open it. If it is an item that still waits to be confirmed, delete it; the next calculation of the renewal period makes a new one. If it is a Task of this period, nothing more is needed. If it is another Task, delete it; the next calculation makes the period's Task.";
 
     /// <summary>
     /// Task 405n (uac-r2 2026-12-24): the period has the engine's own Task of the same rule and member with another Task type than the plan gives now, so the
@@ -191,14 +194,56 @@ internal static class ExecutorCodes
 
     /// <summary>
     /// Task 405n: the period has a held item that was planned from other facts and that the engine does not update: it is another rule's or of another
-    /// Task type, its own plan cannot be read or believed, this run's plan is another planner's, or it is not at the version read for the write. Nothing is written and no second item is made. What to do: check the
+    /// Task type, its own plan cannot be read or believed, this run's plan is another planner's, it is not at the version read for the write, or it is another Action's
+    /// and no longer what that Action's evaluation would plan now (task 405ae). Nothing is written and no second item is made. What to do: check the
     /// item; when it is wrong, delete it, and the next evaluation plans the period's Task again. Closing it does not do that: a closed item keeps its key, and when
     /// that is the plan's own, no Task can be made for it (<see cref="PeriodBlockedByClosedItem"/>).
     /// </summary>
     internal const string HeldItemNotUpdated = "rules.exec.held_item_not_updated";
 
     internal const string HeldItemNotUpdatedText =
-        "This item may be out of date and was not updated. Check it. To replace it, delete it, or have a rules administrator plan the renewal period again once that is available.";
+        "This item may be out of date and was not updated. Check it. To replace it, delete it; the next calculation of the renewal period makes a new one if the period still needs it.";
+
+    /// <summary>
+    /// Task 405ae (uac-r2, 2026-12-24): the period's held item was made from another Action of the right, both it and this run's plan are of now, and the plan gives
+    /// another date, or its Action or Task is of another type. The item keeps its dates and no second one is made. What to do: compare the two Actions, the item's source Action
+    /// and the run's own, then confirm or delete the item. What a person is shown is <see cref="OtherActionShown"/>'s to say.
+    /// </summary>
+    internal const string HeldItemOtherAction = "rules.exec.held_item_other_action";
+
+    internal const string HeldItemOtherActionText =
+        "Another Action of this right records a different date, or is of another type, so this item was not changed. Compare the two Actions and correct the one that is wrong. Then confirm this item, or delete it to have it made again.";
+
+    /// <summary>
+    /// The code and the words of <see cref="HeldItemOtherAction"/> for one reader. <paramref name="mayReadBoth"/>: the reader may read the item's source Action and the
+    /// Action of the run that shows the item. Without that they are those of any item that was not updated: no date, and nothing about an Action. An earlier due date
+    /// of the other Action is said, with both dates.
+    /// </summary>
+    /// <param name="mayReadBoth">Whether the reader may read both Actions. Not known is false.</param>
+    /// <param name="itemDue">The item's due date, from the plan of the run it names.</param>
+    /// <param name="otherDue">The due date the other Action's plan gives.</param>
+    internal static (string Code, string Text) OtherActionShown(bool mayReadBoth, DateOnly? itemDue, DateOnly? otherDue) =>
+        !mayReadBoth ? (HeldItemNotUpdated, HeldItemNotUpdatedText)
+        : otherDue is { } other && itemDue is { } own && other < own
+            ? (HeldItemOtherAction, $"Another Action of this right gives an earlier due date: {HeldItemDates.Text(other)}. This item is due on {HeldItemDates.Text(own)}. {HeldItemOtherActionText}")
+            : (HeldItemOtherAction, HeldItemOtherActionText);
+
+    /// <summary>
+    /// Task 405ae (uac-r2, 2026-12-24): the Action a held item was made from is about another right now. The item is not updated and its confirmation is refused; the
+    /// Actions of the item's right make the period's own item. Shown in every run that reads the item. What to do: delete the item, or move the Action back when that
+    /// was a mistake. What a person is shown is <see cref="ActionMovedShown"/>'s to say.
+    /// </summary>
+    internal const string HeldItemActionMoved = "rules.exec.held_item_action_moved";
+
+    internal const string HeldItemActionMovedText =
+        "The Action this item was made from is now about another right, so this item was not updated and can't be confirmed. Delete this item. If the Action was moved by mistake, move it back instead.";
+
+    /// <summary>
+    /// The code and the words of <see cref="HeldItemActionMoved"/> for one reader. <paramref name="mayReadAction"/>: the reader may read the item's source Action; not
+    /// known is false. Without that they are those of any item that was not updated, with no word about an Action.
+    /// </summary>
+    internal static (string Code, string Text) ActionMovedShown(bool mayReadAction) =>
+        mayReadAction ? (HeldItemActionMoved, HeldItemActionMovedText) : (HeldItemNotUpdated, HeldItemNotUpdatedText);
 
     /// <summary>
     /// Task 405n (uac-r2, 2026-12-24): the period's held item is out of date, and its description has no room for the lines about the new dates. Nothing of it is cut,
@@ -212,12 +257,13 @@ internal static class ExecutorCodes
     /// <summary>
     /// Task 405n (uac-r2, 2026-12-24): the period is planned and has no Task, because the held item that has the Task's key was closed without being confirmed. The key
     /// cannot be used twice, so nothing is made, and the plan's Task never counts as applied. What to do: delete the closed item; the next evaluation makes the
-    /// period's Task again.
+    /// period's Task again. The review item beside the text names the closed item (<see cref="Evaluation.RunDiagnostic.RowIds"/>) and the period
+    /// (<see cref="Evaluation.RunDiagnostic.MemberKey"/>).
     /// </summary>
     internal const string PeriodBlockedByClosedItem = "rules.exec.period_blocked_by_closed_item";
 
     internal const string PeriodBlockedByClosedItemText =
-        "This renewal period is planned again, and its Task was closed without being confirmed, so the period has no Task. Delete the closed Task; it is created again the next time the renewal period is planned.";
+        "This renewal period is planned again, and its Task was closed without being confirmed, so the period has no Task. Delete the closed Task; it is created again the next time the renewal period is planned. If you may not delete it, ask someone who may.";
 
     /// <summary>
     /// Task 405n: the period's held item is of a later version of its rule than the one in force, so it is not updated and no second item is made. What to do: put
@@ -236,7 +282,7 @@ internal static class ExecutorCodes
         SealRefused,
         PeriodStandingAbandoned, PeriodRowUntrusted, PeriodOutcomeUnknown, PeriodTaskUnproven, PeriodTaskOtherType,
         RenewalSuperseded, RenewalInputsNotComparable, RenewalFactNotCounted, NeighbourOutcomeUnknown, PeriodTaskExists, PeriodTaskLookalike, PeriodTasksUnread, RenewalLeaseUnavailable, RenewalInputsUnavailable,
-        NotInThisPass, HeldItemUpdated, HeldItemNotUpdated, HeldItemTextFull, PeriodBlockedByClosedItem, HeldItemNewerVersion,
+        NotInThisPass, HeldItemUpdated, HeldItemNotUpdated, HeldItemOtherAction, HeldItemActionMoved, HeldItemTextFull, PeriodBlockedByClosedItem, HeldItemNewerVersion,
     ];
 }
 
@@ -312,7 +358,9 @@ internal enum IntentState
 /// own row is read once more (<see cref="NoTaskCodeOf"/> says what it means). A lease or
 /// read that is not available stops the plan as a fault; on the final delivery the period is still owed (below). A plan with no renewal part reads nothing more and takes no lease.</para>
 /// <para><b>A check pass (task 405n; <see cref="PlanExecutionRequest.CheckPeriod"/>).</b> It is for one period: every intent that is not of it is
-/// <see cref="IntentState.NotChosen"/> with <see cref="ExecutorCodes.NotInThisPass"/>, before anything is read for it. The period's claim may be another run's and
+/// <see cref="IntentState.NotChosen"/> with <see cref="ExecutorCodes.NotInThisPass"/>, before anything is read for it. A period that the right's reinstatements leave
+/// behind is refused as a whole, also when the plan holds nothing of it (task 405d; <see cref="RenewalRightGuard.Session.CheckPassRefusalAsync"/>, asked once before
+/// the intents): nothing of it is read, written or shown, and the code is on its intents or, without one, in the run's diagnostics. The period's claim may be another run's and
 /// stand without the period's row, so IP is asked again before any Task of the period (<see cref="AsksStandingAgain"/>). A held Task the
 /// period no longer needs is shown (<see cref="ShowItemsNotNeededAsync"/>).</para>
 /// <para><b>A Task of a period that is still held for a person (task 405n).</b> Every evaluation plans it again in place, when its plan is the one of now, and never
@@ -414,6 +462,30 @@ internal sealed partial class PlanExecutor : IPlanExecutor
 
         // Task 405n: one use of the renewal guard for the whole plan; it holds the right's lease from the first renewal part to the end.
         await using var renewals = _renewals.Begin(request);
+
+        // Task 405d: asked once, for the check pass's own period, whether or not the plan holds an intent of it. The period's last term is known from the plan
+        // only; without its RaiseRenewal intent the period itself is asked for.
+        string? checkRefusal = null, checkUnread = null;
+        if (request.CheckPeriod is { } asked && RenewalTaskMember.AnyPeriodOf(asked.Period) is { } checkedPeriod)
+        {
+            try
+            {
+                checkRefusal = await renewals.CheckPassRefusalAsync(
+                    checkedPeriod, intents.OfType<RaiseRenewalIntent>().FirstOrDefault(asked.Covers)?.ThroughPeriodNumber ?? checkedPeriod, ct).ConfigureAwait(false);
+            }
+            catch (RenewalGuardUnavailableException unavailable)
+            {
+                checkUnread = unavailable.Code;
+            }
+
+            if (checkRefusal is not null && !intents.Any(asked.Covers))
+            {
+                // No intent carries the code, so the run says it of the period. As for an intent, only a period that cannot be told asks for a person.
+                reviews = [new RunDiagnostic(RunDiagnostics.RenewalPeriodReviewKind,
+                    checkRefusal == ExecutorCodes.PeriodOutcomeUnknown ? RunDiagnosticSeverity.Review : RunDiagnosticSeverity.Info, MemberKey: asked.Period, Code: checkRefusal)];
+            }
+        }
+
         for (var index = 0; index < intents.Count; index++)
         {
             ct.ThrowIfCancellationRequested();
@@ -425,6 +497,19 @@ internal sealed partial class PlanExecutor : IPlanExecutor
             if (request.CheckPeriod is { } only && !only.Covers(intent))
             {
                 outcomes.Add(Outcome(intent, gate, IntentState.NotChosen, ExecutorCodes.NotInThisPass));
+                continue;
+            }
+
+            // Task 405d: and never for a period the right's reinstatements leave behind. Nothing of it is read, written or shown.
+            if (checkUnread is not null)
+            {
+                outcomes.Add(Outcome(intent, gate, IntentState.Failed, checkUnread));
+                return Stop(intents, index, outcomes, checkUnread, reviews);
+            }
+
+            if (checkRefusal is not null)
+            {
+                outcomes.Add(Outcome(intent, gate, IntentState.Refused, checkRefusal));
                 continue;
             }
 
@@ -511,7 +596,7 @@ internal sealed partial class PlanExecutor : IPlanExecutor
 
                 // Task 405n: the period's Task may still be held for a person. Asked now, under the lease that pass took.
                 if (intent is CreateTaskIntent { ClosedOutcome: null } planned)
-                    held = await HeldItemAsync(request, route, planned, gate, renewals, renewalPeriod, pass.Row,
+                    held = await HeldItemAsync(request, route, planned, gate, renewals, renewalPeriod, pass.Now,
                         choices.GetValueOrDefault((planned.Rule.RuleKey, periodKey)), reviews ??= [], ct).ConfigureAwait(false);
             }
 
@@ -528,7 +613,8 @@ internal sealed partial class PlanExecutor : IPlanExecutor
                 return Stop(intents, index, outcomes, owedCode ?? outcome.Code ?? ExecutorCodes.HandlerFault, reviews);
         }
 
-        if (request.CheckPeriod is not null && owedCode is null)
+        owedCode ??= checkUnread;
+        if (request.CheckPeriod is not null && checkRefusal is null && owedCode is null)
             owedCode = await ShowItemsNotNeededAsync(request, renewals, choices, outcomes, reviews ??= [], ct).ConfigureAwait(false);
 
         if (reviews is { Count: 0 })

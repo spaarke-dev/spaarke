@@ -95,7 +95,7 @@ describe('Production build workflows (FR-20)', () => {
     }
   });
 
-  it('deploy-external-spa.yml: prod deploys only with the prod environment secret, dev only with the dev one; the prod run has no dev fall-back', () => {
+  it('deploy-external-spa.yml: prod deploys only with the token read from Key Vault, never a GitHub secret; dev only with the dev secret; the prod run has no dev fall-back', () => {
     const text = code(workflow('deploy-external-spa.yml'));
     const steps = text.split(/\n {6}- /);
     const devStep = steps.find(s => s.startsWith('name: Deploy to Azure Static Web Apps (dev)'));
@@ -106,8 +106,17 @@ describe('Production build workflows (FR-20)', () => {
     expect(devStep).toContain('secrets.AZURE_SWA_TOKEN_EXTERNAL_SPA_DEV');
     expect(devStep).not.toContain('_PROD');
     expect(prodStep).toContain("if: ${{ inputs.environment == 'prod' }}");
-    expect(prodStep).toContain('secrets.AZURE_SWA_TOKEN_EXTERNAL_SPA_PROD');
+    // The production deploy window (ci-self-hosting-r1 task 026) governs the prod token: the deploy identity may read it
+    // from Key Vault only while the owner holds the window open. A GitHub copy would go round it.
+    expect(prodStep).toContain('azure_static_web_apps_api_token: ${{ steps.swa_token.outputs.token }}');
     expect(prodStep).not.toContain('_DEV');
+    const tokenStep = steps.find(s => s.includes('id: swa_token'));
+    expect(tokenStep, 'Key Vault token step').toBeDefined();
+    expect(tokenStep).toContain("if: ${{ inputs.environment == 'prod' }}");
+    expect(tokenStep).toContain('az keyvault secret show');
+    expect(tokenStep!.indexOf('::add-mask::')).toBeGreaterThan(-1);
+    expect(tokenStep!.indexOf('::add-mask::')).toBeLessThan(tokenStep!.indexOf('GITHUB_OUTPUT'));
+    expect(text).not.toContain('AZURE_SWA_TOKEN_EXTERNAL_SPA_PROD');
     // No expression anywhere chooses a token with a `||` fall-back to the other environment's secret.
     expect(text).not.toMatch(/secrets\.AZURE_SWA_TOKEN_EXTERNAL_SPA_\w+\s*\|\|/);
     expect(text).not.toMatch(/\|\|\s*secrets\.AZURE_SWA_TOKEN_EXTERNAL_SPA_\w+/);

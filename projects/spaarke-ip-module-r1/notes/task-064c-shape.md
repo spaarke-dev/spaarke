@@ -58,7 +58,7 @@ The job recomputes the hash from its payload and refuses final `ip_instruction.r
 
 **The OQ-7 check, in detail.** Sources:
 - `src/dataverse/solutions/SpaarkeMaster/Roles/Spaarke Ontology Service.xml` grants, on IP tables: `prvWritesprk_ipright`, `prvAppendsprk_ipright`, `prvAppendTosprk_ipright` and `prvAppendTosprk_ipfamily` (all Global). It has no `prvWritesprk_ipfamily`.
-- `scripts/provisioning/role-privilege-expectations/spaarkemaster-1.4.0.2.json` lists the role's IP grant as `prvAppendTosprk_ipfamily` and `prvAppendTosprk_ipright` (Write on `sprk_ipright` comes from `scripts/Set-OntologyWriterIpCloseGrant.ps1`).
+- `scripts/provisioning/role-privilege-expectations/spaarkemaster-1.6.0.0.json` lists the role's IP grant: those four, and AppendTo on `sprk_ipclosedreason_ref` and `sprk_ipstage_ref` (`scripts/Set-OntologyWriterIpCloseGrant.ps1` sets the close's four live).
 - `tests/Spaarke.ArchTests/IpCloseWriterRoleGuardTests.cs` pins "no Write beyond the right".
 
 The writer's Global Write on `sprk_ipright` is scoped by the close's own column allow-list (`IpCloseStrayAttributes`). Reusing it for instruction columns would widen what that grant is used for. So **one shape for both levels: record first**, with no grant change.

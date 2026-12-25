@@ -940,7 +940,7 @@ public class IpFactReadModelTests
 
     private static Spaarke.Rules.Plans.OutcomePlan PlanOf(JsonObject doc)
     {
-        var release = Sprk.Bff.Api.Services.Rules.Store.ReleaseBundleReader.Read(
+        var release = Spaarke.Rules.Bundles.ReleaseBundleReader.Read(
             Sprk.Bff.Api.Tests.Services.Rules.Store.RulesReleaseFiles.CanonicalBundle).Content!;
         var facts = Sprk.Bff.Api.Services.Rules.Facts.IpFactMapper.Map(
             IpFactReadModel.ToElement(doc), AsOf, "action-063", Sprk.Bff.Api.Services.Rules.Facts.FactSource.Ip);

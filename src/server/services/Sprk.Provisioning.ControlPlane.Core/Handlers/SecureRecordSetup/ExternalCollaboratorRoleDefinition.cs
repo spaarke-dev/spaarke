@@ -62,6 +62,8 @@ public sealed class ExternalCollaboratorRoleDefinition
         "sprk_iprenewal",
         // task 037b (b1): the family's wizard run rows.
         "sprk_ipwizardrun",
+        // specialist-legal-agents-contracts-r2 task 040 (uac-r2 2026-12-08): agent profiles are internal configuration; no external reach.
+        "sprk_agentprofile", "sprk_agentprofileversion",
     ];
 
     private static readonly HashSet<string> LineageAccess = new(StringComparer.Ordinal) { "Read", "Write", "Append", "AppendTo", "Create" };

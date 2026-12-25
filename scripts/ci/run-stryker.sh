@@ -3,12 +3,14 @@
 # Sprk.Bff.Api.Tests project. Used by .github/workflows/mutation-nightly.yml and
 # runnable locally (set STRYKER_TOOL to the dotnet-stryker executable).
 #
-# usage: run-stryker.sh <label> <project.csproj> <project-dir-prefix> <changed-files.txt> <since-sha>
+# usage: run-stryker.sh <label> <project.csproj> <project-dir-prefix> <changed-files.txt> <since-sha> [spans]
 #   label               bff | dataverse (names the output directory)
 #   project.csproj      the project to mutate, e.g. Sprk.Bff.Api.csproj
 #   project-dir-prefix  repo-relative dir of that project, with trailing slash
 #   changed-files.txt   repo-relative .cs paths to mutate, one per line
-#   since-sha           Stryker `since` target: only lines changed since it are mutated
+#   since-sha           Stryker `since` target: only files changed since it are mutated
+#   spans               optional, for one file only: the parts of it to mutate, as Stryker character
+#                       spans `{start..end}{start..end}` (from scripts/ci/mutation-scope.py)
 #
 # Writes <RUNNER_TEMP>/stryker-out-<label>/ (HTML + JSON reports) and, on success,
 # <RUNNER_TEMP>/stryker-out-<label>/report.path pointing at the JSON report.
@@ -22,7 +24,7 @@
 # lines of SecureChildReconciliationJob.cs. Stryker's own configuration docs give this exact entry as the example.
 set -euo pipefail
 
-label="$1"; project="$2"; prefix="$3"; files="$4"; since="$5"
+label="$1"; project="$2"; prefix="$3"; files="$4"; since="$5"; spans="${6:-}"
 
 tmp="${RUNNER_TEMP:-/tmp}"
 tool="${STRYKER_TOOL:-$tmp/stryker/dotnet-stryker}"
@@ -133,7 +135,11 @@ filter="(${include})&(FullyQualifiedName!~Compose|FullyQualifiedName~ComposeDocu
 if [ "${STRYKER_PRINT_FILTER_ONLY:-}" = "1" ]; then echo "$filter"; exit 0; fi
 
 # Stryker globs are matched inside the project directory.
-mutate_json="$(sed "s#^${prefix}#**/#" "$files" | jq -R . | jq -sc .)"
+if [ -n "$spans" ] && [ "$(grep -c . "$files")" != "1" ]; then
+  echo "::error::spans apply to exactly one file"
+  exit 1
+fi
+mutate_json="$(sed "s#^${prefix}#**/#; s#\$#${spans}#" "$files" | jq -R . | jq -sc .)"
 if [ "$mutate_json" = "[]" ]; then
   echo "::error::no files to mutate for ${label}"
   exit 1
@@ -167,6 +173,23 @@ jq -n \
 echo "Stryker config for ${label}:"
 cat "$cfg"
 
+# Full paths for the compiler (#1821). Most tests here are compiled from other folders through
+# `<Compile Include="..\..\integration\...">`, and Stryker 5.0.0 keeps such a file under the
+# un-normalised path (".../Sprk.Bff.Api.Tests/../../integration/..."). After the initial test run it
+# matches each test to its file by comparing that path with the one test discovery reports, which
+# has no "..": no linked file ever matches, and it falls back to walking every test file's syntax
+# tree once per test. Measured 2026-12-23 on 4,244 selected tests: about 80 of the job's 190 minutes
+# on the runner (the night was cancelled), and locally still running after 19 min against 2 min 40 s
+# with the paths made full. The targets file is read by this run only: MSBuild imports the file this
+# property names after Microsoft.Common.targets, and an environment variable is an MSBuild property.
+targets="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/stryker-compile-full-paths.targets"
+if [ ! -f "$targets" ]; then
+  echo "::error::missing $targets"
+  exit 1
+fi
+if command -v cygpath >/dev/null 2>&1; then targets="$(cygpath -w "$targets")"; fi
+export CustomAfterMicrosoftCommonTargets="$targets"
+
 cfg_rel="$(realpath --relative-to="$test_dir" "$cfg")"
 (
   cd "$test_dir"
@@ -177,6 +200,12 @@ report="$(find "$out" -name 'mutation-report.json' | sort | tail -1)"
 if [ -z "$report" ]; then
   echo "::error::Stryker finished but wrote no mutation-report.json under $out"
   exit 1
+fi
+# Must-not-regress check for the full-path import above: a test file still keyed by a ".." path
+# means Stryker is back on its per-test search of the whole test project.
+linked="$(jq -r '(.testFiles // {}) | keys[]' "$report" | grep -c '[/\\]\.\.[/\\]' || true)"
+if [ "$linked" != "0" ]; then
+  echo "::warning::Stryker recorded ${linked} test file(s) under an un-normalised '..' path: scripts/ci/stryker-compile-full-paths.targets is not taking effect, so the run pays the per-test file search again (#1821)."
 fi
 echo "$report" > "$out/report.path"
 echo "Report: $report"

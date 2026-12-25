@@ -1053,6 +1053,39 @@ public sealed class StoredFileServiceTests
         rig.Gateway.Calls.Should().NotContain(c => c.StartsWith("delete", StringComparison.Ordinal));
     }
 
+    [Fact(DisplayName = "Must-fire (#4484): a timeout of that re-read (a cancellation the caller did not ask for) is 'not known': the create's own fault is thrown and the blob is kept")]
+    public async Task CreateFails_RereadTimesOut_TheCreateFaultIsThrown_BlobKept()
+    {
+        var rig = new StoredFileRig();
+        rig.Dataverse.CreateFault = new InvalidOperationException("Dataverse refused the create");
+        rig.Dataverse.RetrieveFault = new TaskCanceledException("simulated Dataverse timeout");
+        var spec = Spec(purpose: StoredFilePurpose.InvoiceSupportingFile);
+
+        var act = () => rig.Service.CreateForAppAsync(spec, new MemoryStream(Pdf), requestedBy: null, CancellationToken.None);
+
+        await act.Should().ThrowAsync<InvalidOperationException>();
+        rig.Gateway.Get("invoice-files", StoredFileBlobName.Build(StoredFileRig.Tenant, Invoice, spec.FileId)).Should().NotBeNull();
+        rig.Gateway.Calls.Should().NotContain(c => c.StartsWith("delete", StringComparison.Ordinal));
+    }
+
+    [Fact(DisplayName = "Must-not-fire (#4484): the caller's own cancellation during that re-read is a cancellation")]
+    public async Task CreateFails_CallerCancelsDuringTheReread_IsThrown()
+    {
+        var rig = new StoredFileRig();
+        using var cts = new CancellationTokenSource();
+        rig.Dataverse.CreateFault = new InvalidOperationException("Dataverse refused the create");
+        rig.Dataverse.Mock.Setup(e => e.RetrieveAsync("sprk_storedfile", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                cts.Cancel();
+                return Task.FromException<Entity>(new OperationCanceledException(cts.Token));
+            });
+
+        var act = () => rig.Service.CreateForAppAsync(Spec(purpose: StoredFilePurpose.InvoiceSupportingFile), new MemoryStream(Pdf), requestedBy: null, cts.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+    }
+
     [Fact(DisplayName = "Must-fire (review F3): a failed create over a REUSED blob (another attempt's) never deletes it")]
     public async Task CreateFails_ReusedBlob_Kept()
     {

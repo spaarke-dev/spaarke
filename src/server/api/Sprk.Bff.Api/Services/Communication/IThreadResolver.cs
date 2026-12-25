@@ -134,6 +134,22 @@ public interface IThreadResolver
         CancellationToken ct = default);
 
     /// <summary>
+    /// Task 166: the overload above for the communication filing route, with that request's configuration cache
+    /// (<paramref name="ownerLookups"/>, <see cref="Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache"/>) for the owner questions
+    /// the step asks: R's team, the owner of a thread it creates, the email's owner on the move, and which team is the Secure
+    /// Record owner team. The email, the threads and their owners are read every time. An implementation without it reads as
+    /// before.
+    /// </summary>
+    Task ReconcileThreadForFilingAsync(
+        Guid communicationId,
+        FilingReconcileHost host,
+        Sprk.Bff.Api.Services.Access.SecureRemovalCaller? secureExitCaller,
+        Func<CancellationToken, Task>? beforeMessageGrant,
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups,
+        CancellationToken ct = default) =>
+        ReconcileThreadForFilingAsync(communicationId, host, secureExitCaller, beforeMessageGrant, ct);
+
+    /// <summary>
     /// spaarkeai-word-add-in-r1 task 129 (backfill sweep): gives an ACTIVE, Open thread that is anchored to a record (a typed
     /// regarding lookup — the one anchor rule, <see cref="ThreadResolver"/>'s <c>ThreadAnchorOf</c>) the owner S6 gives such a
     /// thread: the anchor record's team, resolved by the SAME step the filing reconcile and the thread-create paths use. Fixes
@@ -327,6 +343,39 @@ public sealed record ThreadAssignment(
     string? AnchorEntityType = null,
     Guid? AnchorRecordId = null)
 {
+    /// <summary>
+    /// Who reads a Direct message with no pair, decided by the join's grant and kept for the later grants of the same send
+    /// (<see cref="AtJoin"/>). <c>null</c> on an assignment that is not a join's: a grant on it adds nobody to such a message.
+    /// Not part of the assignment's equality: it is what one send learned, not where the message was filed.
+    /// </summary>
+    internal Access.DirectJoinReaders? JoinReaders { get; private init; }
+
+    /// <summary>This assignment for a join whose grant has not run: that grant decides <see cref="JoinReaders"/>, once.</summary>
+    internal ThreadAssignment AtJoin() => this with { JoinReaders = new Access.DirectJoinReaders() };
+
+    /// <summary>
+    /// The request decided who reads the message (<see cref="DirectJoined"/>): a grant on this assignment never reads the thread for
+    /// them, and adds no reader to a message the Direct message owner team does not own. Not part of the assignment's equality.
+    /// </summary>
+    internal bool ReadersSettled { get; private init; }
+
+    /// <summary>#4504: a Direct join carried to the post-send job, with the readers its grant decided in the request
+    /// (<see cref="ReadersSettled"/>).</summary>
+    internal static ThreadAssignment DirectJoined(Guid threadId, IReadOnlyList<Guid>? readers, bool pair)
+    {
+        var decided = new Access.DirectJoinReaders();
+        decided.Decide(readers, pair);
+        return Direct(threadId) with { JoinReaders = decided, ReadersSettled = true };
+    }
+
+    /// <inheritdoc/>
+    public bool Equals(ThreadAssignment? other) =>
+        other is not null && ThreadId == other.ThreadId && Audience == other.Audience
+        && AnchorEntityType == other.AnchorEntityType && AnchorRecordId == other.AnchorRecordId;
+
+    /// <inheritdoc/>
+    public override int GetHashCode() => HashCode.Combine(ThreadId, Audience, AnchorEntityType, AnchorRecordId);
+
     /// <summary>No grant from this thread.</summary>
     public static ThreadAssignment NoGrant(Guid threadId) => new(threadId, ThreadGrantAudience.None);
 

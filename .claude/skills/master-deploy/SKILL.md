@@ -1,3 +1,8 @@
+---
+name: master-deploy
+description: Deploy every deployable surface (code pages, web resources, BFF API) to spaarkedev1 from one unified master HEAD after several PRs have merged. Run only in the release coordinator session (docs/procedures/release-coordination.md); other sessions ask it for a deploy. Not for a single code page (use its Deploy-*.ps1), a BFF-only change (bff-deploy) or PCF controls (pcf-deploy).
+---
+
 # Master Deploy
 
 > **Category**: Operations (Tier 3) — end-to-end unified-master deploy
@@ -9,8 +14,8 @@
 ## Discipline (binding)
 
 1. **Master is the only deploy source for spaarkedev1 web resources.** No feature-branch deploys.
-2. **Other Claude sessions: open PR, tell ralph, do NOT deploy.** Tell parallel sessions this when they ask.
-3. **Whoever lands the LAST PR runs this skill** — exactly once — to bring all surfaces back to a unified state.
+2. **One session deploys: the release coordinator** (`docs/procedures/release-coordination.md`; the gates of `docs/procedures/dev-bff-deploy-coordination.md` apply to the BFF row). Every other session opens its PR and asks the orchestrator; it does not deploy.
+3. **The coordinator runs this skill once** after the last PR of a batch lands, to bring all surfaces back to a unified state.
 4. **The skill is run autonomously.** No questions. Reasonable defaults. If a step fails, the skill recovers per the embedded failure-mode handlers, not by asking.
 
 ## What this skill deploys (canonical surface manifest)
@@ -77,7 +82,7 @@ State to record at the start of the run (use TodoWrite):
 - Branch we're on (must be on master or have master fully merged in)
 - Open PRs (sanity check — are we forgetting anyone?)
 
-**Deploy from a clean, detached worktree of `origin/master`** — never from a project branch or the main checkout: `git worktree add --detach C:/wtdeploy origin/master` (or, if it exists, `git -C C:/wtdeploy fetch origin && git -C C:/wtdeploy checkout --detach origin/master` — that worktree is only ever detached). Record its SHA.
+**Deploy from a clean, detached worktree of `origin/master`** — never from a project branch or the main checkout: `git worktree add --detach C:/wtdeploy origin/master` (or, if it exists, `git -C C:/wtdeploy fetch origin && git -C C:/wtdeploy checkout --detach origin/master` — that worktree is only ever detached). Record its SHA. `C:/wtdeploy` is reused: leave it (the scheduled cleanup removes it after 3 idle days, and you then add it again). Remove any other worktree you add for the deploy when it is done (`docs/procedures/parallel-claude-sessions.md` "Remove your temporary worktrees").
 
 **Hard stops:**
 - Any tracked-file modification in the deploy worktree before building → stop and find out why. **Never `git stash`** (the stash stack is shared by every worktree). `npm install` rewriting `package-lock.json` *during* the build is expected: restore those files with `git restore -- <paths>` after the deploy.

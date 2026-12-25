@@ -287,7 +287,7 @@ az deployment sub create `
   --template-file infrastructure/bicep/platform-controlplane.bicep `
   --parameters infrastructure/bicep/parameters/platform-controlplane-{env}.bicepparam
 
-./scripts/provisioning/Deploy-ControlPlane.ps1 -Target Worker   # code only
+./scripts/provisioning/Deploy-ControlPlane.ps1 -Swap   # code only: the API to production, then the Worker
 ```
 Deploy the Bicep first and the matching Worker code straight after: a Worker validates its configuration at startup
 (e.g. `ControlPlaneIdentity__PrincipalObjectId` since T249), so an older Worker may not start against newer settings

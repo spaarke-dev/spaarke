@@ -1,5 +1,6 @@
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.FieldMapping;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.RecordCreation;
 
@@ -212,8 +213,8 @@ internal sealed class FieldMappingPushSourceGate
             // Restricted-source rule is decided on the same one read; a source that is NoColumn or NotRestricted adds nothing.
             var unowned = await MappingSourceCopyGate.DecideAsync(_sourceTable, source, null, SecureTeamOnce, ct).ConfigureAwait(false);
             var access = RecordCreationService.MappingSourceAccessOf(_sourceTable, source);
-            var restricted = access is RecordCreationService.MappingSourceAccess.Restricted
-                or RecordCreationService.MappingSourceAccess.Unreadable;
+            var restricted = access is MappingSourceAccess.Restricted
+                or MappingSourceAccess.Unreadable;
             if (unowned.Verdict == MappingSourceCopyVerdict.Allowed && !restricted)
                 return null;
             if (unowned.Verdict == MappingSourceCopyVerdict.Unknown)
@@ -274,7 +275,7 @@ internal sealed class FieldMappingPushSourceGate
             // stored value is the value the child ends with.
             if (!restricted || RecordCreationService.StoredRowIsRestricted(targetEntity, child))
                 return null;
-            if (access == RecordCreationService.MappingSourceAccess.Unreadable)
+            if (access == MappingSourceAccess.Unreadable)
             {
                 return Undetermined(targetEntity, childId,
                     "the source's Access Permission could not be read and the record is not Restricted", null);

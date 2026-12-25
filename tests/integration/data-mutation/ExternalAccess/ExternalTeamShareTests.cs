@@ -569,12 +569,17 @@ public class ExternalTeamShareTests
         _shares.MaskOf("sprk_communication", UserOwnedDirectMessage, User(Partner)).Should().BeNull();
     }
 
-    [Fact]
-    public async Task Sync_WhenTheDirectTeamCannotBeTold_FlaggedRevokesAreWithheldAndCarried()
+    /// <summary>The withheld row is a failure for the job either way; it is a fault only when the team could not be READ (task 166).</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Sync_WhenTheDirectTeamCannotBeTold_FlaggedRevokesAreWithheldAndCarried(bool readFaulted)
     {
         _shares.Seed("sprk_event", EventA, User(Partner), Read);
         _predicate.Hides("sprk_event", EventA);
-        var unreadable = new DirectMessageOwnerTeamIdentity(null, null, "direct_message_owner_team_unreadable", new InvalidOperationException("Test"));
+        var unreadable = readFaulted
+            ? new DirectMessageOwnerTeamIdentity(null, null, "direct_message_owner_team_unreadable", new InvalidOperationException("Test"))
+            : DirectMessageOwnerTeamIdentity.PartiallyConfiguredFor("Test");
 
         var result = await Engine(World(), Config(), _ => Task.FromResult(unreadable))
             .SyncRowsAsync([("sprk_event", EventA)], "test", CancellationToken.None);
@@ -582,6 +587,8 @@ public class ExternalTeamShareTests
         _shares.MaskOf("sprk_event", EventA, User(Partner)).Should().Be(Read);
         result.FlaggedRevokesWithheld.Should().Be(1);
         result.Carried.Should().Contain(("sprk_event", EventA));
+        result.Failures.Should().Be(1);
+        result.Faults.Should().Be(readFaulted ? 1 : 0);
     }
 
     [Fact]
@@ -735,6 +742,7 @@ public class ExternalTeamShareTests
         result.Status.Should().NotBe(ExternalTeamShareStatus.Failed, "the pass is not refused up front");
         world.OwnerWrites.Should().BeEmpty();
         result.Carried.Should().Contain(("sprk_event", eventUnderIt));
+        (result.Failures, result.Faults).Should().Be((1, 0), "a refusal is a failure for the job, not a fault");
     }
 
     // ── 191e: an ambiguous External Collaborators unit (defence in depth; fail closed) ─────────────────────────────
@@ -1206,6 +1214,7 @@ public class ExternalTeamShareTests
 
         world.OwnerWrites.Should().BeEmpty("moving a row into isolation is the secure reconciler's job");
         result.Carried.Should().Contain(("sprk_event", EventOwnedByPartnerUnderSecure));
+        (result.Failures, result.Faults).Should().Be((1, 0), "a refusal is a failure for the job, not a fault");
     }
 
     private static readonly Guid EventOwnedByPartnerUnderSecure = Guid.Parse("e7200000-0191-4c00-8000-000000000009");
@@ -1273,6 +1282,28 @@ public class ExternalTeamShareTests
 
         run.Success.Should().BeFalse("a share that did not read back is a fault, not an answer");
         run.ResultJson.Should().MatchRegex("\"failures\":[1-9]");
+    }
+
+    /// <summary>A family of more rows than one pass takes is brought into line in passes: their faults add up.</summary>
+    [Fact]
+    public void Combine_AddsUpTheFaultsOfThePasses()
+    {
+        static ExternalTeamShareResult Part(int failures, int faults) =>
+            new(ExternalTeamShareStatus.Incomplete, null) { Failures = failures, Faults = faults };
+
+        var result = ExternalTeamShareResult.Combine([Part(3, 1), Part(2, 2)]);
+
+        (result.Failures, result.Faults).Should().Be((5, 3));
+    }
+
+    [Fact]
+    public async Task Sync_AWriteThatDoesNotReadBack_IsAFault()
+    {
+        _shares.IgnoreWrites = true;
+
+        var result = await Engine(World(), Config()).SyncRowsAsync([("sprk_event", EventA)], "test", CancellationToken.None);
+
+        (result.Failures, result.Faults).Should().Be((1, 1));
     }
 
     [Fact]

@@ -23,7 +23,7 @@ Slice 1 has its own file, `task-405h-engine-seal.md`. This file holds what slice
 `SourceDeletedAction` gives it: one private proof (`ProveAsync`) behind two questions. `AskToCompareRightsAsync` is about any completion Action, `AskOfPeriodActionAsync` about a renewal period's alone. In this section K is a completion Action, A its source Action, and T a row whose source Action is K: a Task, or a period's claim.
 
 1. **The answer needs all of this, in this order.** K was created by this application for nobody. Its source link is empty. Its provenance gives one id. The seal of K's values with that id as the source Action is the stored seal. K has a right, a key, a type and a date, and no member and no block. For the question about a period's Action, K's key is the renewal period's, for its own right and type. Dataverse answers "not found" for that id, asked as the application.
-2. **The id.** The creator writes it in K's one create, from the value that goes into the link and the seal, as `sourceAction` on the `sprk_sourceaction` entry of `sprk_fieldprovenance`. `CompletionActionEnqueuer.ClaimAndEnqueueAsync` alone asks for it, for every completion Action: a Task close, IP's completion intake, a period paid by another channel. It is the one place that creates a completion Action. A "Task date passed" Action (`RecordMissAsync`) is a record of a date, not a completion, and keeps none. No later write adds or repairs the id. An Action that has none keeps none.
+2. **The id.** The creator writes it in K's one create, from the value that goes into the link and the seal, as `sourceAction` on the `sprk_sourceaction` entry of `sprk_fieldprovenance`. `CompletionActionEnqueuer.ClaimAndEnqueueAsync` alone asks for it, for every completion Action: a Task close, IP's completion intake, a period paid by another channel. It is the one place that creates a completion Action. A "Task date passed" Action (`RecordMissAsync`) keeps it in the same way since task 405af (`task-405af-date-passed-source-id.md`). No later write adds or repairs the id. An Action that has none keeps none.
 3. **Read strictly.** One document of version 1, one entry, one id in the form the engine writes. A name that occurs twice in any case, a text that cannot be read, and an empty id give no id.
 4. **Every other write of the provenance keeps the entry**: a rule's update, recalculation, rollback, an accepted held change, a hold, a confirm, a close, a group close, a miss, a close by Action. `FieldProvenance.With` replaces a text it cannot read, and does not carry over an id the strict read does not give.
 5. **Who gets the answer.** Three calls, each named in the guard with the question it asks; one more, or the other question, fails the build.
@@ -390,7 +390,7 @@ With the two right checks:
 
 1. Slice 5 counts the refusals: see "Slice 5, server part".
 2. No surface shows words for a review item yet. `source_link_empty` has its text (`SourceDeletedAction.SourceLinkEmptyDetail`); `miss.task_unproven` has a code only.
-3. A "Task date passed" Action keeps no source id, so a close of a Task raised by it answers `source_action_unproven` when its source Action was deleted.
+3. Done in task 405af: a "Task date passed" Action keeps its source id. One recorded before that has none, and a close of a Task it raised still answers `source_action_unproven` when its source Action was deleted.
 4. A K that is refused for another reason than a missing id still answers `right_link_mismatch`.
 
 ## Hand-off

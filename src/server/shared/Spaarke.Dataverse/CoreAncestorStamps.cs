@@ -14,7 +14,8 @@ public sealed record CoreAncestorStamp(string EntityType, string LookupAttribute
 /// <remarks>
 /// <para><b>Who calls it.</b> <c>CoreAncestorResolver.ApplyStamps</c> (both overloads) and <c>DeriveForHostAsync</c> in the BFF, which derive the stamps,
 /// probes the host's columns and logs each stamp returned here as unstampable; and, from task 015 step 4, the onboarding
-/// bulk invariants. Derivation, the column probe and every refusal stay with <c>CoreAncestorResolver</c>.</para>
+/// bulk invariants. The reads, the column probe and every refusal stay with <c>CoreAncestorResolver</c>; the pure half of the
+/// derivation is <see cref="CoreAncestorTaxonomy.DeriveStampsFromRow"/>.</para>
 /// <para><b>Unstampable is a finding, not a drop.</b> A derived ancestor the host has no column for is a hole in child
 /// inheritance (FR-26). It is returned to the caller, which must surface it; it is never silently skipped.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: the same loop, three times, inside

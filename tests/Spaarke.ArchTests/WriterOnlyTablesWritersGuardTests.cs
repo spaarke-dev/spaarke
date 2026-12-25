@@ -63,6 +63,7 @@ public class WriterOnlyTablesWritersGuardTests
     internal static readonly string[] GeneralUpdate =
     [
         "Sprk.Bff.Api.Services.Ai.Handlers.DataverseUpdateRecordHandler",
+        "Sprk.Bff.Api.Services.Records.RecordUpdateService",
         "Sprk.Bff.Api.Services.Ai.Nodes.UpdateRecordActionCore",
         "Sprk.Bff.Api.Services.Ai.Nodes.UpdateRecordNodeExecutor",
         "Sprk.Bff.Api.Services.Ai.PublicContracts.ActionSeam",
@@ -277,6 +278,19 @@ public class WriterOnlyTablesWritersGuardTests
         Assert.True(found.Count == 0,
             "sprk_rulesimulation is writer-only (RecordTableRule.CreatedOnlyByItsWriter): its typed writer writes through IGenericEntityService "
             + "and StoredFileService, which ask no generic refusal. One that reached a generic path would be refused: " + string.Join(", ", found));
+    }
+
+    [Fact(DisplayName = "412 (must not fire): the reminder store never depends on a generic create or update path, and the table it writes is writer-only")]
+    public void TheReminderStore_NeverDependsOnAGenericPath_AndWritesTheWriterOnlyTable()
+    {
+        const string table = Sprk.Bff.Api.Services.Rules.Sweeps.Reminder.ReminderStore.Table;
+        Assert.NotNull(RecordTableRules.RefuseWriterOnlyTableUpdate(table));
+        Assert.NotNull(RecordTableRules.RefuseWriterOnlyTableDelete(table));
+        Assert.True(RecordTableRules.Find(table)!.GenericCreateRefused);
+
+        var found = WritersThatDependOnAny(typeof(RecordCreationService).Assembly,
+            [typeof(Sprk.Bff.Api.Services.Rules.Sweeps.Reminder.ReminderStore).FullName!], [.. GeneralCreate, .. GeneralUpdate]);
+        Assert.True(found.Count == 0, "sprk_docketreminder is writer-only (RecordTableRule.CreatedOnlyByItsWriter): " + string.Join(", ", found));
     }
 
     /// <summary>The one writer of <c>sprk_notificationoutbox</c>, which is writer-only (see #4168): it creates and dismisses rows through

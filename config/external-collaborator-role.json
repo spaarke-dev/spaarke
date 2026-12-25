@@ -168,6 +168,14 @@
     {
       "logicalName": "sprk_ipwizardrun",
       "reason": "spaarke-ip-module-r1 task 037b: a family wizard commit run is internal (SecureChildLineage Never; the family is a non-grant root); written only by the BFF as the application."
+    },
+    {
+      "logicalName": "sprk_agentprofile",
+      "reason": "Agent profiles: an attorney's or firm's review positions (specialist-legal-agents-contracts-r2, uac-r2 2026-12-08); internal configuration, never visible to an external user."
+    },
+    {
+      "logicalName": "sprk_agentprofileversion",
+      "reason": "Agent profile versions: compiled positions of an agent profile (as sprk_agentprofile; uac-r2 2026-12-08)."
     }
   ],
   "platform": [

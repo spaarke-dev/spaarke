@@ -2,6 +2,7 @@ using System.Globalization;
 using Microsoft.Extensions.Options;
 using NodaTime;
 using Spaarke.Dataverse;
+using Spaarke.Rules.Bundles;
 using Spaarke.Rules.Canonical;
 using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Evaluation.Cycles;
@@ -32,6 +33,16 @@ internal sealed record RenewalInputsRead(
 {
     /// <summary>The period's own row, or null when there is none.</summary>
     internal IpRenewalDecisionRow? RowAt(int period) => Rows.Where(r => r.Period == period).Select(r => r.Row).FirstOrDefault();
+
+    /// <summary>The skip limit of the right's reinstatements, as <see cref="Facts"/> state it; null when they state none.</summary>
+    internal int? SkippedThroughPeriod =>
+        Facts.TryGet("asset.renewal.reinstatement.skippedThroughPeriod", out var skipped) ? (int?)skipped.Integer : null;
+
+    /// <summary>What <see cref="Facts"/> say could not be used.</summary>
+    internal IReadOnlyList<string> UnavailableFacts => Facts.TryGet("asset.unavailableFacts", out var named) ? named.Codes ?? [] : [];
+
+    /// <summary>The right's latest reinstatement is not trusted, so nobody can say which of its periods are behind it.</summary>
+    internal bool ReinstatementNotTrusted => UnavailableFacts.Contains("renewal.reinstatement", StringComparer.Ordinal);
 }
 
 /// <summary>What became of the inputs a plan was made from.</summary>
@@ -255,7 +266,7 @@ internal class RenewalInputsReader
         var now = await ReadAsync(request, ct).ConfigureAwait(false);
         if (now is not null && underRelease is not null)
             now = now with { ReleaseContentHash = underRelease };
-        var row = now?.RowAt(period) is { } own ? IpRenewalRowReader.StateOf(own) : IpRenewalPeriodRowState.NoRow;
+        var row = now is null ? IpRenewalPeriodRowState.NoRow : StateAt(now, period);
         if (row == IpRenewalPeriodRowState.UnknownOutcome)
             return new RenewalInputsNow(row, RenewalInputsAnswer.NotComputable);
 
@@ -363,7 +374,7 @@ internal class RenewalInputsReader
 
             // uac-r2 2026-12-22: a period whose own row holds an outcome this build does not know gets no entry, and so no write. The run gives the period its
             // own code for a person to look at; a retry would read the same row.
-            if (read.RowAt(period) is { } own && IpRenewalRowReader.StateOf(own) == IpRenewalPeriodRowState.UnknownOutcome)
+            if (StateAt(read, period) == IpRenewalPeriodRowState.UnknownOutcome)
                 continue;
 
             if (slotOf(intent.Rule) is not { } slot)
@@ -386,11 +397,12 @@ internal class RenewalInputsReader
 
     /// <summary>
     /// The fingerprint of one read. A row of another period whose outcome this build does not know is left out, so that the answer says whether everything
-    /// else could be read; the caller then never uses the value (<see cref="UnknownNeighbours"/>).
+    /// else could be read; the caller then never uses the value (<see cref="UnknownNeighbours"/>). An open row of another period that the right's reinstatements
+    /// leave behind is left out too (task 405d): it is not the right's open period (<see cref="IpRenewalHistory.IsSkipped"/>). What was recorded or paid there still counts.
     /// </summary>
     private static RenewalFingerprint FingerprintOf(string slot, int period, string? recordedFact, RenewalInputsRead read)
     {
-        var unavailable = read.Facts.TryGet("asset.unavailableFacts", out var named) ? named.Codes ?? [] : [];
+        var unavailable = read.UnavailableFacts;
         return RenewalInputsFingerprint.Compute(new RenewalFingerprintInput
         {
             Slot = slot,
@@ -401,11 +413,20 @@ internal class RenewalInputsReader
             PeriodOutcome = read.RowAt(period) is { } own ? IpRenewalRowReader.OutcomeOf(own) : RenewalPeriodOutcome.NoOutcome,
             History = unavailable.Contains("renewal", StringComparer.Ordinal)
                 ? RenewalHistory.Unreadable
-                : RenewalHistory.Of(read.Rows.Where(r => r.Period == period || IpRenewalRowReader.OutcomeOf(r.Row) is not null).Select(r => new RenewalHistoryEntry(
+                : RenewalHistory.Of(read.Rows.Where(r => r.Period == period || (IpRenewalRowReader.OutcomeOf(r.Row) is not null && !LeftBehindOpen(r.Row, read.SkippedThroughPeriod))).Select(r => new RenewalHistoryEntry(
                     r.Period, IpFactCodes.LastPeriodCovered(r.Period, r.Row.PeriodsCovered), IpRenewalRowReader.OutcomeOf(r.Row))).ToList()),
             ParentHistoryUnreadable = unavailable.Contains("parent.lastPaidPeriod", StringComparer.Ordinal),
         });
     }
+
+    /// <summary>What the period's own row says, with the limit of the same read (task 405d).</summary>
+    private static IpRenewalPeriodRowState StateAt(RenewalInputsRead read, int period) =>
+        read.ReinstatementNotTrusted ? IpRenewalPeriodRowState.UnknownOutcome
+        : read.RowAt(period) is { } own ? IpRenewalRowReader.StateOf(own, read.SkippedThroughPeriod)
+        : IpRenewalRowReader.StateWithoutRow(period, read.SkippedThroughPeriod);
+
+    private static bool LeftBehindOpen(IpRenewalDecisionRow row, int? skippedThroughPeriod) =>
+        IpFactCodes.IsOpenOutcome(row.Outcome) && IpRenewalHistory.IsSkipped(row, skippedThroughPeriod);
 
     /// <summary>
     /// Whether the rows give the last recorded, last paid and lowest open period the facts state: IP counts all three from the same rows, by the same judge.

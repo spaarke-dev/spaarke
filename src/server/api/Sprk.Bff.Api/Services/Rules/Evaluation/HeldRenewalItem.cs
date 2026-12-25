@@ -2,6 +2,7 @@ using NodaTime;
 using Spaarke.Dataverse.Ip;
 using Spaarke.Rules.Evaluation.Cycles;
 using Spaarke.Rules.Plans;
+using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
@@ -21,6 +22,9 @@ internal enum HeldRenewalAnswer
 
     /// <summary>It cannot be said now: the same request can be sent again.</summary>
     NotAvailable,
+
+    /// <summary>Task 405d: the right was reinstated after the item's period, so there is nothing left to confirm or accept, whatever it was planned from.</summary>
+    NotNeeded,
 }
 
 /// <summary>What a held item was planned from, as its caller read it back from where the item's own run stored it.</summary>
@@ -58,9 +62,18 @@ internal static class RenewalItemCodes
     /// </summary>
     internal const string Unavailable = "rules.renewal.unavailable";
 
-    /// <summary>The one text of an out-of-date item, whatever the cause. It names the way on.</summary>
+    /// <summary>
+    /// The one text of an out-of-date held Task, whatever the cause. It names what becomes of the item: the next calculation may plan another period, and then shows
+    /// this one (<see cref="NotPlanned"/>). It does not say to close the item: a closed item keeps its key.
+    /// </summary>
     internal const string OutOfDateText =
-        "This item is out of date: what it was planned from has changed, so nothing was written. Recalculate the renewal period again; the new plan replaces this item.";
+        "This item is out of date: what it was planned from has changed, so nothing was written. The next calculation of the right replaces this item, or shows that its renewal period is no longer planned.";
+
+    /// <summary>
+    /// The one text of an out-of-date held date. A date a person enters by hand is found by the next recalculation and never overwritten (the engine's manual-value
+    /// guard), so this text names that way too. A held Task has no such sentence: nothing finds a Task that a person made by hand beside it.
+    /// </summary>
+    internal const string OutOfDateDateText = OutOfDateText + " Until then you can enter the date by hand.";
 
     internal const string UpdatedConfirmText = "This item was updated while you were looking at it. Check the new dates, then confirm again.";
 
@@ -71,16 +84,21 @@ internal static class RenewalItemCodes
     internal const string PeriodTaskExistsText = "This renewal period already has this Task, so nothing was written.";
 
     internal const string PeriodTaskUnprovenText =
-        "This renewal period has a Task whose rules marking could not be verified, so nothing was written. Ask an administrator to check it.";
+        "This renewal period has another item or Task whose rules marking could not be verified, so nothing was written. If it still waits to be confirmed, delete it, then confirm this item again. If it is a Task, ask an administrator to check it.";
 
     /// <summary>
-    /// Task 405n (slice 2e): the item's renewal period has an outcome, so a check pass shows the item and leaves it as it is. A code of a run's review item, never of
-    /// a refusal: confirming the item answers <see cref="OutOfDate"/>. The engine never closes the item.
+    /// Task 405n (slice 2e): the item's renewal period has an outcome, so a check pass shows the item and leaves it as it is (a run's review item, with
+    /// <see cref="NotNeededText"/>). Task 405d: also the 409 of a confirmation or an acceptance when the right was reinstated after the item's period
+    /// (<see cref="ReinstatedText"/>); for any other period with an outcome those answer <see cref="OutOfDate"/>. The engine never closes the item.
     /// </summary>
     internal const string NotNeeded = "rules.renewal.held_item_not_needed";
 
     internal const string NotNeededText =
         "This item is no longer needed: the renewal period it was made for is settled. Close it.";
+
+    /// <summary>The refusal's text for <see cref="NotNeeded"/> (task 405d). It never says that the period is settled: a fee of it may still have to be paid.</summary>
+    internal const string ReinstatedText =
+        "The right was reinstated after this renewal period, so this item is no longer needed. A fee that is still to be paid has its own Task. You can close this item.";
 
     /// <summary>
     /// Task 405n (uac-r2, 2026-12-24): the plan of now does not hold the item's renewal period, and the period has no outcome, so it may be planned again. A code of
@@ -93,6 +111,24 @@ internal static class RenewalItemCodes
         "The renewal period this item was made for is not planned now. The item can be deleted: if the period is planned again, its Task is made again.";
 
     internal const string UnavailableText = "Whether this item is still up to date could not be checked now, so nothing was written. Try again.";
+
+    /// <summary>THE one place that chooses the code of an item that does not go on, for the confirmation and the acceptance alike.</summary>
+    internal static string CodeOf(HeldRenewalAnswer answer) => answer switch
+    {
+        HeldRenewalAnswer.OutOfDate => OutOfDate,
+        HeldRenewalAnswer.NotNeeded => NotNeeded,
+        _ => Unavailable,
+    };
+
+    /// <summary>THE one place that chooses the text of a refusal with <paramref name="code"/> (<see cref="CodeOf"/>).</summary>
+    /// <param name="code">The code.</param>
+    /// <param name="heldDate">True for a held date a person accepts, false for a held Task a person confirms.</param>
+    internal static string RefusalTextOf(string code, bool heldDate) => code switch
+    {
+        OutOfDate => heldDate ? OutOfDateDateText : OutOfDateText,
+        NotNeeded => ReinstatedText,
+        _ => UnavailableText,
+    };
 }
 
 /// <summary>
@@ -112,8 +148,13 @@ internal static class RenewalItemCodes
 /// own plan carries the period's two alternatives (<see cref="PlanExecutor.CarriesAlternatives"/>): then IP is asked how the period stands now
 /// (<see cref="AskIpAsync"/>), as the executor's own choice of the side rests on IP's answer. IP is asked only when everything else is as it was planned, and again as
 /// the first of the last steps before the write. Its answer is not kept anywhere.</para>
-/// <para><b>The renewal switch</b> is asked in <see cref="RenewalInputsReader.DecidesHeldItem"/> only. While it is off the comparison refuses and delays
-/// nothing, and what it says is <see cref="Note"/>. The lease and the versions hold in both positions.</para>
+/// <para><b>A right with a reinstatement</b> (task 405d; uac-r2, 2026-12-24). In both positions of the switch, in this order: the reinstatement cannot be read now:
+/// not available. It is not trusted: out of date. The item's period is at or below the skip limit: not needed, also when nothing else changed. Only then the
+/// comparison decides, and an item that is not equal does not go on. It is read first of all and once more under the renewed lease, just before the write
+/// (<see cref="ReadyAsync"/>), never taken from the stored plan; any difference between the two reads is out of date, also when only one of them found a
+/// reinstatement (<see cref="RenewalRightGuard.Session.AreSame"/>).</para>
+/// <para><b>The renewal switch</b> is asked in <see cref="RenewalInputsReader.DecidesHeldItem"/> only. While it is off, and the right has no reinstatement, the
+/// comparison refuses and delays nothing, and what it says is <see cref="Note"/>. The lease, the versions and the reinstatement hold in both positions.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <see cref="RenewalRightGuard"/>, and <c>RenewalTaskWrites</c>, the same shape for a
 /// recalculation's dates. (2) Extension: that class works from a change set and a job's caller and answers per date; the guard knows no held item and answers
 /// more than a person may be told. (3) Cost of doing nothing: a held item could be confirmed or accepted although its period was planned again since.</para>
@@ -124,20 +165,23 @@ internal sealed class HeldRenewalItem : IAsyncDisposable
     private readonly PlanExecutionRequest _request;
     private readonly string _ruleKey;
     private readonly int _period;
+    private readonly int _throughPeriod;
     private readonly bool _isRecord;
     private readonly Guid _itemId;
     private readonly IpRenewalDecisionWriter? _ip;
     private readonly ILogger _logger;
     private RenewalWriteProof? _proof;
     private bool _ipSaidOpen;
+    private IpLastingReinstatement? _reinstatement;
 
     private HeldRenewalItem(
-        RenewalRightGuard.Session guard, PlanExecutionRequest request, string ruleKey, string memberKey, int period, Guid itemId, IpRenewalDecisionWriter? ip, ILogger logger)
+        RenewalRightGuard.Session guard, PlanExecutionRequest request, string ruleKey, string memberKey, int period, int throughPeriod, Guid itemId, IpRenewalDecisionWriter? ip, ILogger logger)
     {
         _guard = guard;
         _request = request;
         _ruleKey = ruleKey;
         _period = period;
+        _throughPeriod = throughPeriod;
         _isRecord = CycleMemberKeys.IsDoNotPayRecord(memberKey);
         _itemId = itemId;
         _ip = ip;
@@ -147,7 +191,7 @@ internal sealed class HeldRenewalItem : IAsyncDisposable
     /// <summary>What the comparison says.</summary>
     public HeldRenewalAnswer Answer { get; private set; }
 
-    /// <summary>Whether the item may go on to its write: never false because of the comparison alone while the renewal switch is off.</summary>
+    /// <summary>Whether the item may go on to its write: never false because of the comparison alone while the renewal switch is off and the right has no reinstatement.</summary>
     public bool GoesOn { get; private set; }
 
     /// <summary>What to show beside the result when the item goes on although the comparison is not <see cref="HeldRenewalAnswer.Equal"/>; else null.</summary>
@@ -203,7 +247,10 @@ internal sealed class HeldRenewalItem : IAsyncDisposable
         var request = new PlanExecutionRequest(run, action, right, inputs.FamilyId, item.ReleaseId, string.Empty, string.Empty, plan,
             RenewalInputs: inputs.Recorded, Caller: FactCaller.ForBackgroundRun());
         var alternatives = inputs.Plan is { } own && PlanExecutor.PeriodOf(memberKey) is { } key && PlanExecutor.CarriesAlternatives(own, ruleKey, key);
-        var asked = new HeldRenewalItem(guard.BeginHeldItem(request), request, ruleKey, memberKey, period, item.EventId, alternatives ? ip : null, logger);
+        // The last term the period covers, where the item's own plan says it; else the period itself.
+        var through = inputs.Plan?.Intents.OfType<RaiseRenewalIntent>()
+            .FirstOrDefault(r => r.PeriodNumber == period && string.Equals(r.Rule.RuleKey, ruleKey, StringComparison.Ordinal))?.ThroughPeriodNumber ?? period;
+        var asked = new HeldRenewalItem(guard.BeginHeldItem(request, through), request, ruleKey, memberKey, period, through, item.EventId, alternatives ? ip : null, logger);
         try
         {
             await asked.CompareAsync(inputs, rows, ct).ConfigureAwait(false);
@@ -218,6 +265,19 @@ internal sealed class HeldRenewalItem : IAsyncDisposable
 
     private async Task CompareAsync(HeldItemInputs inputs, IReadOnlyCollection<Guid> rows, CancellationToken ct)
     {
+        try
+        {
+            _reinstatement = await _guard.ReadReinstatementAsync(_period, ct).ConfigureAwait(false);
+        }
+        catch (RenewalGuardUnavailableException ex)
+        {
+            Stop(HeldRenewalAnswer.NotAvailable, ex.Code);
+            return;
+        }
+
+        if (StopsFor(_reinstatement))
+            return;
+
         if (!inputs.Readable && _guard.Decides)
         {
             Stop(HeldRenewalAnswer.NotAvailable, ExecutorCodes.RenewalInputsUnavailable);
@@ -244,13 +304,22 @@ internal sealed class HeldRenewalItem : IAsyncDisposable
             _ipSaidOpen = answer == HeldRenewalAnswer.Equal;
         }
 
-        if (_proof is null || (_guard.Decides && answer != HeldRenewalAnswer.Equal))
+        if (_proof is null || ((_guard.Decides || _reinstatement is not IpLastingReinstatement.None) && answer != HeldRenewalAnswer.Equal))
         {
             Stop(answer == HeldRenewalAnswer.Equal ? HeldRenewalAnswer.OutOfDate : answer, code);
             return;
         }
 
         GoOn(answer, code);
+    }
+
+    /// <summary>Whether the right's reinstatement alone ends the item: it is not trusted, or the item's period is at or below its limit (task 405d).</summary>
+    private bool StopsFor(IpLastingReinstatement reinstatement)
+    {
+        if (RenewalRightGuard.Session.RefusalOf(reinstatement, _period, _throughPeriod) is not { } code)
+            return false;
+        Stop(code == ExecutorCodes.PeriodSettled ? HeldRenewalAnswer.NotNeeded : HeldRenewalAnswer.OutOfDate, code);
+        return true;
     }
 
     private void GoOn(HeldRenewalAnswer answer, string code)
@@ -324,8 +393,8 @@ internal sealed class HeldRenewalItem : IAsyncDisposable
 
     /// <summary>
     /// The last steps before the write: when IP said that an abandoned period is open, it is asked once more; then the lease is renewed (IP's answer takes several
-    /// reads), and while the comparison decides the period's own row is read last, so an outcome that arrived since the facts were read is seen. Afterwards
-    /// <see cref="GoesOn"/> says whether to write.
+    /// reads) and the right's reinstatement is read again (task 405d); and while the comparison decides the period's own row is read last, so an outcome that arrived
+    /// since the facts were read is seen. Afterwards <see cref="GoesOn"/> says whether to write.
     /// </summary>
     /// <remarks>
     /// When that last read says the period stands abandoned and IP was not asked in this step, because the row did not say so before, the item is out of date: the
@@ -349,6 +418,15 @@ internal sealed class HeldRenewalItem : IAsyncDisposable
             }
 
             _ = await proof.SpendAsync(_request.RightId, _request.RunId, _ruleKey, _period, ct).ConfigureAwait(false);
+            var reinstatement = await _guard.ReadReinstatementAsync(_period, ct).ConfigureAwait(false);
+            if (StopsFor(reinstatement))
+                return;
+            if (!RenewalRightGuard.Session.AreSame(_reinstatement, reinstatement) || (reinstatement is not IpLastingReinstatement.None && Answer != HeldRenewalAnswer.Equal))
+            {
+                Stop(Answer == HeldRenewalAnswer.NotAvailable ? HeldRenewalAnswer.NotAvailable : HeldRenewalAnswer.OutOfDate, ExecutorCodes.RenewalSuperseded);
+                return;
+            }
+
             if (_guard.Decides && EndedCodeOf(await proof.ReadPeriodRowAsync(ct).ConfigureAwait(false), ipDecides: asked) is { } ended)
                 Stop(HeldRenewalAnswer.OutOfDate, ended);
         }

@@ -12,6 +12,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Azure.Messaging.ServiceBus;
+using Spaarke.Rules.Bundles;
 using Spaarke.Rules.Plans;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Configuration;
@@ -97,7 +98,7 @@ internal sealed class MissWorld
         Jobs.Setup(j => j.SubmitJobAsync(It.IsAny<JobContract>(), It.IsAny<CancellationToken>()))
             .Returns<JobContract, CancellationToken>((job, _) =>
             {
-                if (FailSubmit)
+                if (FailSubmit || FailSubmitOf?.ToString("D") == job.SubjectId)
                     return System.Threading.Tasks.Task.FromException(new TimeoutException("Simulated queue fault"));
                 Submitted.Add(job);
                 return System.Threading.Tasks.Task.CompletedTask;
@@ -129,6 +130,9 @@ internal sealed class MissWorld
     public ILogger<EngineEventWriter> WriterLogger { get; set; } = NullLogger<EngineEventWriter>.Instance;
 
     public EngineEventWriter Writer() => new(Dataverse.Object, FailClosedManualValueGuard.Instance, WriterLogger);
+
+    /// <summary>The Task whose job the queue refuses (task 412).</summary>
+    public Guid? FailSubmitOf { get; set; }
 
     /// <summary>The deployment flag (task 411b). On by default here so a test states only the switch it is about.</summary>
     public bool Enabled { get; set; } = true;
@@ -170,6 +174,9 @@ internal sealed class MissWorld
     public Dictionary<Guid, NotificationRecipientDecision> AccessOf { get; } = [];
 
     public List<(Guid User, string Table, Guid Id)> AccessAsked { get; } = [];
+
+    /// <summary>Runs during a recipient's access check (task 412: something changes while a delivery is running).</summary>
+    public Action<Guid>? OnAccess { get; set; }
 
     public List<Entity> Outbox { get; } = [];
 
@@ -224,6 +231,11 @@ internal sealed class MissWorld
             task[MissQuery.SlotColumns[i]] = new EntityReference("contact", contacts[i]);
     }
 
+    /// <summary>The recording access check and ping, for a notifier other than the miss sweep's (task 412).</summary>
+    public NotificationRecipientAccess Access() => new RecordingAccess(this);
+
+    public SignalRDeliveryService Delivery() => new RecordingDelivery(this);
+
     public MissNotifier Notifier()
     {
         var access = new RecordingAccess(this);
@@ -266,6 +278,7 @@ internal sealed class MissWorld
         {
             world.Journal.Add("access");
             world.AccessAsked.Add((recipientId, recordTable!, recordId));
+            world.OnAccess?.Invoke(recipientId);
             if (world.BeforeAccess is { } before)
             {
                 world.BeforeAccess = null;
@@ -379,7 +392,7 @@ internal sealed class MissWorld
 
         public Task<EngineEventCreateResult> CreateAsync(EngineRunRoute route, EngineEventCreate create, string? correlationId, CancellationToken ct)
         {
-            EngineEventCreator.BodyOf(route, create);
+            var body = EngineEventCreator.BodyOf(route, create);
             if (Answer is { } answer)
                 return System.Threading.Tasks.Task.FromResult(new EngineEventCreateResult(answer, null, AnswerCode));
 
@@ -400,6 +413,7 @@ internal sealed class MissWorld
                 [EngineEventColumns.RunId] = route.RunId.ToString("D"),
                 [EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, create.SourceActionId),
                 [EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, create.EngineRightId),
+                [EngineEventColumns.FieldProvenance] = body.GetValueOrDefault(EngineEventColumns.FieldProvenance),
                 [EngineEventColumns.ConfirmationState] = new OptionSetValue((int)create.Confirmation),
                 ["createdby"] = new EntityReference("systemuser", world.AppIdentity),
                 ["modifiedby"] = new EntityReference("systemuser", world.AppIdentity),
@@ -586,6 +600,7 @@ internal sealed class MissWorld
             ConditionOperator.Like when condition.Values.Single() is string pattern && pattern.EndsWith('%') && pattern.IndexOf('%') == pattern.Length - 1
                 => stored is string text && text.StartsWith(pattern[..^1], StringComparison.Ordinal),
             ConditionOperator.OnOrBefore => stored is DateTime date && date.Date <= ((DateTime)condition.Values.Single()).Date,
+            ConditionOperator.OnOrAfter => stored is DateTime start && start.Date >= ((DateTime)condition.Values.Single()).Date,
             ConditionOperator.On => stored is DateTime day && day.Date == ((DateTime)condition.Values.Single()).Date,
             ConditionOperator.GreaterThan when stored is Guid id => new SqlGuid(id).CompareTo(new SqlGuid((Guid)condition.Values.Single())) > 0,
             _ => throw new InvalidOperationException($"the store does not model {condition.Operator} on {condition.AttributeName}"),

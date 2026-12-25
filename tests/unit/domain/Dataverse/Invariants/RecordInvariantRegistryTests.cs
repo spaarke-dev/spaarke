@@ -29,10 +29,20 @@ public class RecordInvariantRegistryTests
     [Fact]
     public void GetTableAdmission_RegisteredTable_IsAdmitted_AndAnyOtherIsUnregistered()
     {
-        var registry = Registry([new InvariantEntry(Table, 1, new RejectWhen("c", _ => false))]);
+        var registry = Registry([new InvariantEntry("sprk_organization", 1, new RejectWhen("c", _ => false))]);
 
-        registry.GetTableAdmission("SPRK_MATTER").Should().Be(RecordTableAdmission.Admitted);
+        registry.GetTableAdmission("SPRK_ORGANIZATION").Should().Be(RecordTableAdmission.Admitted);
         registry.GetTableAdmission("sprk_project").Should().Be(RecordTableAdmission.Unregistered);
+    }
+
+    [Theory]
+    [InlineData("sprk_matter")]
+    [InlineData("SPRK_EVENT")]
+    public void GetTableAdmission_ATableClosedToLoads_IsRulesIncomplete_WhateverEntriesTheRegistryHas(string table)
+    {
+        var registry = Registry([new InvariantEntry(table, 1, new RejectWhen("c", _ => false))]);
+
+        registry.GetTableAdmission(table).Should().Be(RecordTableAdmission.RulesIncomplete);
     }
 
     [Fact]
@@ -315,25 +325,30 @@ public class RecordInvariantRegistryTests
     // ── uac-r2 pass 2 item 2 and conditions a, c: derived keys are judged by the registry ──────────────────────
 
     [Fact]
-    public async Task Evaluate_ADerivedAccessPermission_IsAcceptedWhenItsDerivationDeclaresIt_AndRefusedWhenItDoesNot()
+    public async Task Evaluate_ADerivedServerOwnedColumn_IsAcceptedWhenItsDerivationDeclaresIt_AndRefusedWhenItDoesNot()
     {
-        // sprk_accesspermission is a server-owned column of a matter; slice 4d's row-7 derivation is its one bulk-path writer.
-        var declaring = Registry([RowOneEntry(), new InvariantEntry(Table, 1, new Sets("sprk_accesspermission", 1, declares: ["sprk_accesspermission"]))]);
-        var undeclaring = Registry([RowOneEntry(), new InvariantEntry(Table, 1, new Sets("sprk_accesspermission", 1))]);
+        // A document's access record: row 1 refuses it to a source, and row 7's derivation is its one bulk-path writer.
+        const string table = RecordColumnSets.DocumentTable;
+        const string column = RecordColumnSets.DocumentAccessRecordColumn;
+        var rowOne = new InvariantEntry(
+            table, ServerOwnedColumnsCheck.Order, new ServerOwnedColumnsCheck(table, RecordColumnSets.R1TableColumnPolicies[table]));
+        InvariantRow Row() => new(new Entity(table) { ["sprk_name"] = "n" }, InvariantOperation.Create);
+        var declaring = Registry([rowOne, new InvariantEntry(table, 1, new Sets(column, "v", declares: [column]))]);
+        var undeclaring = Registry([rowOne, new InvariantEntry(table, 1, new Sets(column, "v"))]);
 
-        var accepted = (await declaring.EvaluateAsync(Table, [CreateRow()], Context)).Single();
+        var accepted = (await declaring.EvaluateAsync(table, [Row()], Context)).Single();
         accepted.IsAccepted.Should().BeTrue("the derivation that proposed it declares it");
-        accepted.DerivedValues.Should().ContainKey("sprk_accesspermission");
+        accepted.DerivedValues.Should().ContainKey(column);
 
-        var refused = (await undeclaring.EvaluateAsync(Table, [CreateRow()], Context)).Single();
+        var refused = (await undeclaring.EvaluateAsync(table, [Row()], Context)).Single();
         refused.Code.Should().Be(ServerOwnedColumnRule.BlockedColumnCode, "an undeclared derivation may not set a server-owned column");
-        refused.Column.Should().Be("sprk_accesspermission");
+        refused.Column.Should().Be(column);
 
-        var named = CreateRow();
-        named.Row["sprk_accesspermission"] = 1;
-        var sourceNamed = (await declaring.EvaluateAsync(Table, [named], Context)).Single();
+        var named = Row();
+        named.Row[column] = "v";
+        var sourceNamed = (await declaring.EvaluateAsync(table, [named], Context)).Single();
         sourceNamed.Code.Should().Be(ServerOwnedColumnRule.BlockedColumnCode, "the source named it: a declaration covers derived values only");
-        sourceNamed.Column.Should().Be("sprk_accesspermission");
+        sourceNamed.Column.Should().Be(column);
     }
 
     [Fact]
@@ -443,8 +458,8 @@ public class RecordInvariantRegistryTests
         row.Row["sprk_description"] = "d";
         row.Row[RecordColumnSets.MatterNumberColumn] = RecordNumberFixture.LegacyNumber; // slice 4c: row 10 requires it
 
-        var registry = new RecordInvariantRegistry(RecordInvariants.Entries, []);
-        var decision = (await registry.EvaluateAsync(Table, [row], Context)).Single();
+        var registry = new RecordInvariantRegistry(RecordInvariants.Entries, OwnerFixture.Loaders()); // slice 4e: and its owner's answer
+        var decision = (await registry.EvaluateAsync(Table, [RecordNumberFixture.WithOwnerBind(row)], Context)).Single();
 
         decision.IsAccepted.Should().BeTrue("the SDK's lowercase logical names, and the seam's own ownerid bind, pass");
     }
@@ -498,16 +513,16 @@ public class RecordInvariantRegistryTests
     [Fact]
     public async Task Evaluate_AColumnDeclaredByOneDerivationButProposedByAnother_IsRefused()
     {
-        var declaresOnly = new Sets("sprk_name2", "x", declares: ["sprk_accesspermission"]);
-        var proposesOnly = new Sets("sprk_accesspermission", 1);
-        var both = new Sets("sprk_accesspermission", 1, declares: ["sprk_accesspermission"]);
+        var declaresOnly = new Sets("sprk_name2", "x", declares: [RecordColumnSets.MatterNumberColumn]);
+        var proposesOnly = new Sets(RecordColumnSets.MatterNumberColumn, 1);
+        var both = new Sets(RecordColumnSets.MatterNumberColumn, 1, declares: [RecordColumnSets.MatterNumberColumn]);
 
         var xy = Registry([new InvariantEntry(Table, 1, declaresOnly), new InvariantEntry(Table, 2, proposesOnly)]);
         var agreeing = Registry([new InvariantEntry(Table, 1, both), new InvariantEntry(Table, 2, proposesOnly)]);
 
         var refused = (await xy.EvaluateAsync(Table, [CreateRow()], Context)).Single();
         refused.Code.Should().Be(ServerOwnedColumnRule.BlockedColumnCode, "the declaration is the proposer's own, not any derivation's");
-        refused.Column.Should().Be("sprk_accesspermission");
+        refused.Column.Should().Be(RecordColumnSets.MatterNumberColumn);
 
         var alsoRefused = (await agreeing.EvaluateAsync(Table, [CreateRow()], Context)).Single();
         alsoRefused.Code.Should().Be(ServerOwnedColumnRule.BlockedColumnCode, "every proposer must declare it, even one that agrees on the value");
@@ -521,8 +536,8 @@ public class RecordInvariantRegistryTests
         const string project = "sprk_project";
         var registry = Registry(
         [
-            new InvariantEntry(project, 1, new Sets("sprk_accesspermission", 1, declares: ["sprk_accesspermission"])),
-            new InvariantEntry(Table, 1, new Sets("sprk_accesspermission", 1)),
+            new InvariantEntry(project, 1, new Sets(RecordColumnSets.MatterNumberColumn, 1, declares: [RecordColumnSets.MatterNumberColumn])),
+            new InvariantEntry(Table, 1, new Sets(RecordColumnSets.MatterNumberColumn, 1)),
         ]);
 
         var onProject = (await registry.EvaluateAsync(
@@ -531,7 +546,7 @@ public class RecordInvariantRegistryTests
 
         onProject.IsAccepted.Should().BeTrue("the project's registration declares it");
         onMatter.Code.Should().Be(ServerOwnedColumnRule.BlockedColumnCode, "the declaration registered for the project does not cover the matter");
-        onMatter.Column.Should().Be("sprk_accesspermission");
+        onMatter.Column.Should().Be(RecordColumnSets.MatterNumberColumn);
     }
 
     [Fact]
@@ -551,6 +566,185 @@ public class RecordInvariantRegistryTests
 
         decision.Code.Should().Be(RecordInvariantRegistry.FaultCode, "a declaration that cannot be read fails closed");
     }
+
+    // ── Slice 4d-1: derived keys and row 9 (whatever is declared) ─────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData("sprk_matter", "sprk_ai_search_index")]
+    [InlineData("sprk_matter", "sprk_searchindexname")]
+    [InlineData("contact", "sprk_ai_search_index")]
+    [InlineData("sprk_madeup", "sprk_ai_search_index")]
+    public async Task Evaluate_ADerivedSearchIndexColumn_IsRefused_DeclaredOrNot_OnEveryTable(string table, string column)
+    {
+        var undeclared = await DecideDerived(table, new Sets(column, "v"));
+        var declared = await DecideDerived(table, new Sets(column, "v", declares: [column]));
+
+        foreach (var decision in new[] { undeclared, declared })
+        {
+            decision.IsAccepted.Should().BeFalse();
+            decision.Code.Should().Be(SearchIndexColumnsCheck.ServerOnlyCode);
+            decision.Column.Should().Be(column);
+        }
+    }
+
+    [Fact]
+    public async Task Evaluate_ADerivedColumnNamedLikeTheSearchIndex_IsAccepted() =>
+        (await DecideDerived(Table, new Sets("sprk_searchindexed", true))).IsAccepted.Should().BeTrue("a similar name is another column");
+
+    // ── Slice 4d-1: derived keys and row 2 (exempt only when every proposer declares) ─────────────────────────────────
+
+    /// <summary>table, derived column, row 2's code: columns row 1 does not hold, one or more per arm row 2 alone answers.</summary>
+    public static TheoryData<string, string, string> RowTwoOnlyColumns() => new()
+    {
+        { "sprk_document", "sprk_accesspermission", AppOnlyColumnRule.Codes.Narrowing },
+        { "sprk_communication", "sprk_accesspermission", AppOnlyColumnRule.Codes.Narrowing },
+        { "sprk_document", "sprk_parentdocument", AppOnlyColumnRule.Codes.DocumentLink },
+        { "sprk_document", "sprk_filepath", AppOnlyColumnRule.Codes.DocumentBffColumn },
+        { "sprk_matter", "sprk_issecure", AppOnlyColumnRule.Codes.SecureRoot },
+        { "sprk_project", "sprk_accessinheritance", AppOnlyColumnRule.Codes.SecureRoot },
+        { "contact", "sprk_standinggrant", AppOnlyColumnRule.Codes.AccessColumn },
+        { "sprk_communication", "sprk_isinternalonly", AppOnlyColumnRule.Codes.AccessColumn },
+        { "sprk_event", "sprk_createdbycontact", AppOnlyColumnRule.Codes.Creator },
+    };
+
+    [Theory]
+    [MemberData(nameof(RowTwoOnlyColumns))]
+    public async Task Evaluate_ADerivedRowTwoColumn_IsRefusedUndeclared_WithRowTwosCode_AndDeclaredOnlyWhereOneIsNamed(
+        string table, string column, string code)
+    {
+        var refused = await DecideDerived(table, new Sets(column, "v"));
+        var accepted = await DecideDerived(table, new Sets(column, "v", declares: [column]));
+
+        refused.IsAccepted.Should().BeFalse("no check judges a derived key, so the registry asks row 2's rule");
+        refused.Code.Should().Be(code);
+        refused.Column.Should().Be(column);
+        if (RecordColumnSupply.For(table, column) is { Derivations.Count: 0 })
+        {
+            accepted.Code.Should().Be(ColumnSupplyCheck.NotFromDerivationCode, "no derivation is named for it, whatever it declares");
+        }
+        else
+        {
+            accepted.IsAccepted.Should().BeTrue("the derivation that proposed it declares it");
+            accepted.DerivedValues.Should().ContainKey(column);
+        }
+
+        var named = new InvariantRow(new Entity(table) { [column] = "v" }, InvariantOperation.Create);
+        new AccessColumnsCheck(table, RecordColumnSets.R1TableColumnPolicies[table]).Check(named, Context, ReferenceSnapshot.Empty)
+            .Code.Should().Be(code, "the source naming it gets the same answer from the same inputs");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Evaluate_ADerivedRowTwoColumnWithTwoProposers_OneOfWhichDoesNotDeclareIt_IsRefused_InEitherOrder(bool declaringFirst)
+    {
+        const string column = "sprk_accesspermission";
+        var declaring = new Sets(column, 1, declares: [column]);
+        var silent = new Sets(column, 1);
+
+        var mixed = await DecideDerived("sprk_document", declaringFirst ? [declaring, silent] : [silent, declaring]);
+        var agreed = await DecideDerived("sprk_document", declaring, new Sets(column, 1, declares: [column]));
+
+        mixed.Code.Should().Be(AppOnlyColumnRule.Codes.Narrowing, "every proposer must declare it");
+        mixed.Column.Should().Be(column);
+        agreed.IsAccepted.Should().BeTrue("both declare it");
+    }
+
+    [Fact]
+    public async Task Evaluate_ADerivedKeyThatIsNotAWellFormedName_IsRefusedMalformed()
+    {
+        // Canonical (equal to its own normalised form), so the first arm passes it; row 2's last arm does not.
+        var decision = await DecideDerived(Table, new Sets("sprk description", "v"));
+
+        decision.Code.Should().Be(AppOnlyColumnRule.Codes.Malformed);
+        decision.Column.Should().Be("sprk description");
+    }
+
+    [Fact]
+    public async Task Evaluate_OnATableWithNoR1Policy_EveryDerivedKeyIsRefusedUndecided_DeclaredOrNot_AfterRowOne()
+    {
+        const string madeUp = "sprk_madeup";
+
+        var ordinary = await DecideDerived(madeUp, new Sets("sprk_description", "d"));
+        var declared = await DecideDerived(madeUp, new Sets("sprk_description", "d", declares: ["sprk_description"]));
+        var rowOne = await DecideDerived(madeUp, new Sets("sprk_createdbyperson", "p"));
+
+        foreach (var decision in new[] { ordinary, declared })
+        {
+            decision.Code.Should().Be(AppOnlyColumnRule.Codes.Undecided, "row 2 has no inputs for the table: fail closed, never exempt");
+            decision.Column.Should().Be("sprk_description");
+        }
+
+        rowOne.Code.Should().Be(ServerOwnedColumnRule.BlockedColumnCode, "the row-1 arm answers first, as before");
+    }
+
+    // ── Slice 4d-1: a declaration is a canonical logical name, or the row faults ──────────────────────────────────────
+
+    [Theory]
+    [InlineData("Sprk_AccessPermission")]
+    [InlineData(" sprk_accesspermission ")]
+    [InlineData("sprk_accesspermission@odata.bind")]
+    [InlineData("_sprk_accesspermission_value")]
+    [InlineData("sprk access")]
+    [InlineData("")]
+    [InlineData(" ")]
+    public async Task Evaluate_ADeclarationThatIsNotACanonicalLogicalName_FaultsTheRow_WhateverTheProposedKey(string declaration)
+    {
+        var protectedKey = await DecideDerived("sprk_document", new Sets("sprk_accesspermission", 1, declares: [declaration]));
+        var ordinaryKey = await DecideDerived("sprk_document", new Sets("sprk_description", "d", declares: [declaration]));
+        var besideACanonicalOne = await DecideDerived(
+            "sprk_document", new Sets("sprk_filepath", "p", declares: ["sprk_filepath", declaration]));
+        var secondProposer = await DecideDerived(
+            "sprk_document", new Sets("sprk_accesspermission", 1), new Sets("sprk_accesspermission", 1, declares: [declaration]));
+
+        foreach (var decision in new[] { protectedKey, ordinaryKey, besideACanonicalOne, secondProposer })
+            decision.Code.Should().Be(RecordInvariantRegistry.FaultCode, "a declaration is never trimmed or lower-cased into a match");
+    }
+
+    [Fact]
+    public async Task Evaluate_ACanonicalDeclarationOfAColumnNotProposed_IsNoFault() =>
+        (await DecideDerived("sprk_document", new Sets("sprk_description", "d", declares: ["sprk_accesspermission"])))
+            .IsAccepted.Should().BeTrue();
+
+    // ── Slice 4d-1: every derived key is judged, not only the first, and a record number is one of them ───────────────
+
+    [Theory]
+    [InlineData("sprk_matter", RecordColumnSets.MatterNumberColumn, ServerOwnedColumnRule.BlockedColumnCode)] // row 1
+    [InlineData("sprk_matter", "sprk_issecure", AppOnlyColumnRule.Codes.SecureRoot)] // row 2
+    [InlineData("sprk_document", "sprk_filepath", AppOnlyColumnRule.Codes.DocumentBffColumn)] // row 2
+    public async Task Evaluate_AHarmlessDerivedKeySortingFirst_DoesNotCoverAProtectedUndeclaredOne(
+        string table, string protectedColumn, string code)
+    {
+        const string harmless = "sprk_description";
+        string.CompareOrdinal(harmless, protectedColumn).Should().BeNegative("the harmless key is judged first");
+
+        var decision = await DecideDerived(table, new SetsSeveral(harmless, protectedColumn));
+
+        decision.IsAccepted.Should().BeFalse();
+        decision.Code.Should().Be(code);
+        decision.Column.Should().Be(protectedColumn);
+    }
+
+    [Theory]
+    [InlineData("sprk_matter", RecordColumnSets.MatterNumberColumn)]
+    [InlineData("sprk_project", RecordColumnSets.ProjectNumberColumn)]
+    [InlineData("sprk_event", RecordColumnSets.EventNumberColumn)]
+    public async Task Evaluate_ADerivedRecordNumber_IsRefusedUndeclared_WithRowOnesCode(string table, string column)
+    {
+        // Row 1's CHECK lets a source keep a legacy number (Q-F3); a derivation gets no such allowance.
+        var undeclared = await DecideDerived(table, new Sets(column, "LEGACY-0042"));
+        var declared = await DecideDerived(table, new Sets(column, "LEGACY-0042", declares: [column]));
+
+        undeclared.Code.Should().Be(ServerOwnedColumnRule.BlockedColumnCode);
+        undeclared.Column.Should().Be(column);
+        declared.IsAccepted.Should().BeTrue("the refusal is for the undeclared derivation");
+    }
+
+    /// <summary>The decision on one plain Create of <paramref name="table"/> with only <paramref name="derivations"/> registered.</summary>
+    private static async Task<InvariantRowDecision> DecideDerived(string table, params IRowDerivation[] derivations) =>
+        (await Registry(derivations.Select((derivation, i) => new InvariantEntry(table, i + 1, derivation)))
+            .EvaluateAsync(table, [new InvariantRow(new Entity(table) { ["sprk_name"] = "row" }, InvariantOperation.Create)], Context))
+        .Single();
 
     [Fact]
     public async Task Evaluate_ACallerSetSuppliedColumns_IsUsedAsGiven_NotRecomputedFromTheRow()
@@ -781,13 +975,26 @@ public class RecordInvariantRegistryTests
 
     private sealed class Sets(string column, object value, string[]? declares = null) : IRowDerivation
     {
-        public string Name => $"sets-{column}";
+        /// <summary>A governed column keeps the name of the derivation it belongs to, so these tests reach the declaration arm
+        /// (<see cref="RecordColumnSupplyTests"/> holds the name arm).</summary>
+        public string Name => column is RecordColumnSets.AccessPermissionColumn or RecordColumnSets.DocumentAccessRecordColumn
+            ? InheritedAccessPermissionCheck.InvariantName
+            : $"sets-{column}";
 
         public IReadOnlySet<string> DerivesServerOwnedColumns { get; } =
             (declares ?? []).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
         public DerivationResult Derive(InvariantRow row, InvariantWriteContext context, IReferenceSnapshot refs) =>
             DerivationResult.Propose(new Dictionary<string, object?> { [column] = value });
+    }
+
+    /// <summary>One derivation that proposes every column of <paramref name="columns"/> and declares none.</summary>
+    private sealed class SetsSeveral(params string[] columns) : IRowDerivation
+    {
+        public string Name => "sets-several";
+
+        public DerivationResult Derive(InvariantRow row, InvariantWriteContext context, IReferenceSnapshot refs) =>
+            DerivationResult.Propose(columns.ToDictionary(column => column, _ => (object?)"v"));
     }
 
     private sealed class NullDeclaration : IRowDerivation

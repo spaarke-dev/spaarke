@@ -294,7 +294,9 @@ internal sealed partial class RecordCreationService
             Sprk.Bff.Api.Services.Ip.IpKeyChangePerson.Clear(patch);
         }
 
-        AddFamilyValues(table, row, ownerParents, mapped, patch);
+        // The mapping reads from the record the row is filed under, so a right's Secure-only parent right does not count here either.
+        var filedUnder = RecordOwnershipContext.FilingParentsOf(row.Attributes, table);
+        AddFamilyValues(table, row, ownerParents.Where(filedUnder.Contains).ToArray(), mapped, patch);
 
         var ownerWritten = patch.ContainsKey(OwnerColumn);
         var plannedOwner = ownerWritten ? patch[OwnerColumn] as EntityReference : null;
@@ -1269,7 +1271,8 @@ internal sealed partial class RecordCreationService
                 return;
             }
 
-            if (!await SourceMayBeCopiedAsync(table, row, source, read.Record, ct).ConfigureAwait(false))
+            var copyDecision = await SourceMayBeCopiedAsync(table, row, source, read.Record, ct).ConfigureAwait(false);
+            if (copyDecision.Verdict != MappingSourceCopyVerdict.Allowed)
             {
                 report.Add(RecordRepairField.Skipped(RecordRepairPart.Mapping, null, RecordRepairReason.MappingSourceSecure));
                 return;
@@ -1279,8 +1282,8 @@ internal sealed partial class RecordCreationService
             // source whose Access Permission cannot be read, are written only into a row that is Restricted. The row's answer is
             // its stored value (Repair never maps sprk_accesspermission), held by the whole-row read: nothing more is read.
             var sourceAccess = MappingSourceAccessOf(source.EntityLogicalName, read.Record);
-            if (sourceAccess is MappingSourceAccess.Restricted or MappingSourceAccess.Unreadable
-                && !StoredRowIsRestricted(table, row))
+            var rowIsRestricted = StoredRowIsRestricted(table, row);
+            if (!MappingSourceAccessRule.MayCopyInto(sourceAccess, rowIsRestricted))
             {
                 _logger.LogInformation("[RECORD-REPAIR] {Table} {Id}: the mapping source {Source} {SourceId} is {Access} and the row " +
                                        "is not Restricted; nothing was mapped", table, row.Id, source.EntityLogicalName,
@@ -1289,125 +1292,71 @@ internal sealed partial class RecordCreationService
                 return;
             }
 
-            var target = new Entity(table, row.Id);
-            foreach (var (column, value) in row.Attributes)
-                target[column] = value;
+            // The shared member decides what is filled; Repair adds what only it can say. UAC-r2 condition (b) F1-1: the columns
+            // Repair never maps on any table, with their reasons, then Create's protected set (unchanged). Review R3 (FR-38), task 041
+            // (FR-40): on a search-indexed table both index columns are server-owned, so a rule that targets either never copies the
+            // parent's index. Kept here, not in ProtectedFromMapping: create's step 3 drops a mapped index itself.
+            var neverFilled = new Dictionary<string, string>(ColumnsRepairNeverMaps(table, row), StringComparer.OrdinalIgnoreCase);
+            foreach (var column in ProtectedFromMapping(table, rule, serverSetLookupColumns: null)
+                         .Concat(rule.SearchIndexed ? RecordColumnSets.SearchIndexColumns : []))
+            {
+                neverFilled.TryAdd(column, RecordRepairReason.MappingNoValue);
+            }
 
-            // UAC-r2 condition (b) F1-1: on top of Create's protected set (unchanged), the columns Repair never maps on any table.
-            var neverMapped = ColumnsRepairNeverMaps(table, row);
-            var protectedColumns = new HashSet<string>(ProtectedFromMapping(table, rule, serverSetLookupColumns: null),
-                StringComparer.OrdinalIgnoreCase);
-            protectedColumns.UnionWith(neverMapped.Keys);
-            // Review R3 (FR-38), task 041 (FR-40): on a search-indexed table both index columns are server-owned and nothing writes
-            // them, so a rule that targets either never copies the parent's index. Kept here, not in ProtectedFromMapping:
-            // create's step 3 drops a mapped index itself (and logs it, origin=mapping), so its behaviour stays as it is.
-            // Data-onboarding task 015 slice 4c: the shared set (the same two columns), not a copy of it.
-            if (rule.SearchIndexed)
-                protectedColumns.UnionWith(RecordColumnSets.SearchIndexColumns);
-
-            // Task 052a: only the columns Repair may copy reach the engine — a gate column (the owner, the secure flag) is read to
-            // decide the gate, never copied unless a rule names it and Repair may copy it (task 067: any column of the row's
-            // filing parent, field-secured or not, except a field-secured access-model column). #2124: the row's Money columns,
-            // so a Default or an expression into one is written as a Money.
-            var copySource = CopyableSource(source.EntityLogicalName, read.Record, copyable);
-            var written = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            CreateTimeFieldMapping.ApplyFillOnly(
-                rules, target, copySource, protectedColumns, warnings, _logger,
-                moneyAttributes: MoneyColumns(targetColumns), mappedColumns: written);
-
-            var columns = rules
+            var ruleTargets = rules
                 .Select(r => r.TargetField?.Trim())
                 .Where(c => !string.IsNullOrEmpty(c))
                 .Select(c => c!)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
-                .Order(StringComparer.Ordinal);
-            // Task 080: whether the row is an email document, from the row as read (every column).
-            var isEmailDocument = EmailDocumentMappingTargets.IsEmailDocument(row);
-            foreach (var column in columns)
+                .ToArray();
+            var result = FilingParentMapping.PlanFill(
+                new FilingParentMappingInput
+                {
+                    Table = table,
+                    Row = row,
+                    Source = read.Record,
+                    Rules = rules,
+                    SourceColumns = sourceAnswer.SourceColumns,
+                    TargetColumns = targetColumns,
+                    Operation = MappedValueOperation.Update,
+                    AlsoNeverFill = neverFilled,
+                    Conferring = ConferringColumns.Added, // ColumnsRepairNeverMaps holds them
+                    AlsoRefused = ServerOwnedRefusals(table, ruleTargets),
+                    AlsoFilingColumns = ruleTargets.Where(c => IsFilingLookup(table, c)).ToHashSet(StringComparer.OrdinalIgnoreCase),
+                    IsEmailDocument = EmailDocumentMappingTargets.IsEmailDocument(row), // task 080: from the row as read (every column)
+                    CopyDecision = copyDecision,
+                    SourceAccess = sourceAccess,
+                    RowIsRestricted = rowIsRestricted,
+                },
+                warnings, _logger);
+
+            foreach (var outcome in result.Targets)
             {
-                if (DocumentServerOwnedRefusal(table, column) is { } serverOwned)
+                switch (outcome.State)
                 {
-                    // UAC-r2: a document's access record and its D7 links are Spaarke's. Fill-only does not make a write safe:
-                    // filling an empty link changes who sees the document.
-                    report.Add(RecordRepairField.Skipped(RecordRepairPart.Mapping, column, serverOwned));
-                    continue;
-                }
-
-                if (EmailDocumentMappingTargets.Refuses(table, column, isEmailDocument))
-                {
-                    // Task 080: an email document's record links follow its email (one writer); a mapping rule never fills one.
-                    report.Add(HoldsValue(row, column)
-                        ? RecordRepairField.Present(RecordRepairPart.Mapping, column)
-                        : RecordRepairField.Skipped(RecordRepairPart.Mapping, column, RecordRepairReason.MappedValueEmailDocumentLink));
-                    continue;
-                }
-
-                if (neverMapped.TryGetValue(column, out var neverReason))
-                {
-                    // F1-1: never filled, even where empty — the value would decide access or filing, not describe the row.
-                    report.Add(HoldsValue(row, column)
-                        ? RecordRepairField.Present(RecordRepairPart.Mapping, column)
-                        : RecordRepairField.Skipped(RecordRepairPart.Mapping, column, neverReason));
-                    continue;
-                }
-
-                if (written.Contains(column) && target.Attributes.TryGetValue(column, out var value) && value is not null)
-                {
-                    if (WouldFileTheRow(table, column, value))
-                    {
-                        report.Add(RecordRepairField.Skipped(RecordRepairPart.Mapping, column, RecordRepairReason.MappedValueWouldRefile));
-                        continue;
-                    }
-
-                    if (value is string text && string.IsNullOrWhiteSpace(text))
-                    {
-                        // Review F1-c (NFR-03): a blank mapped string is no value — written, it would read as unset again and be
-                        // written on every pass.
-                        report.Add(RecordRepairField.Skipped(RecordRepairPart.Mapping, column, RecordRepairReason.MappingNoValue));
-                        continue;
-                    }
-
-                    var (unfit, columnValue) = TargetColumnValue(targetColumns, column, value);
-                    if (unfit is not null || columnValue is null)
-                    {
-                        // Task 052a (task 016 K-1; review F1): a value Dataverse would refuse is left out, so it cannot fail the
-                        // whole update.
-                        report.Add(RecordRepairField.Skipped(RecordRepairPart.Mapping, column,
-                            unfit ?? RecordRepairReason.MappedValueTypeMismatch));
-                        continue;
-                    }
-
-                    patch[column] = columnValue;
-                    mappedHere.Add(column);
-                    report.Add(RecordRepairField.Repaired(RecordRepairPart.Mapping, column));
-                }
-                else if (HoldsValue(row, column))
-                {
-                    report.Add(RecordRepairField.Present(RecordRepairPart.Mapping, column));
-                }
-                else
-                {
-                    report.Add(RecordRepairField.Skipped(RecordRepairPart.Mapping, column, RecordRepairReason.MappingNoValue));
+                    case MappedTargetState.Filled:
+                        patch[outcome.Column] = result.Fill[outcome.Column];
+                        mappedHere.Add(outcome.Column);
+                        report.Add(RecordRepairField.Repaired(RecordRepairPart.Mapping, outcome.Column));
+                        break;
+                    case MappedTargetState.AlreadyPresent:
+                        report.Add(RecordRepairField.Present(RecordRepairPart.Mapping, outcome.Column));
+                        break;
+                    default:
+                        report.Add(RecordRepairField.Skipped(
+                            RecordRepairPart.Mapping, outcome.Column, outcome.Reason ?? RecordRepairReason.MappingNoValue));
+                        break;
                 }
             }
 
             // Task 067 (C7): each value Repair copied from a field-secured column of the filing parent, by rule, source and target
             // column (never the value).
-            if (sourceAnswer.CopiedSecured.Count > 0)
+            foreach (var copied in result.SecuredCopies)
             {
-                var copiedSecured = new HashSet<string>(sourceAnswer.CopiedSecured, StringComparer.OrdinalIgnoreCase);
-                var repairedTargets = new HashSet<string>(mappedHere, StringComparer.OrdinalIgnoreCase);
-                foreach (var copied in rules.Where(r => r.TargetField?.Trim() is { Length: > 0 } t && repairedTargets.Contains(t)))
-                {
-                    var secured = CreateTimeFieldMapping.CollectSourceColumns([copied]).Where(copiedSecured.Contains).ToArray();
-                    if (secured.Length > 0)
-                    {
-                        _logger.LogInformation(
-                            "[RECORD-REPAIR] {Table} {Id}: rule {RuleId} copied the field-secured column(s) {SourceTable}.{SourceColumns} " +
-                            "of the filing parent into {TargetColumn}", table, row.Id, copied.Id, source.EntityLogicalName,
-                            string.Join(",", secured), copied.TargetField?.Trim());
-                    }
-                }
+                _logger.LogInformation(
+                    "[RECORD-REPAIR] {Table} {Id}: rule {RuleId} copied the field-secured column(s) {SourceTable}.{SourceColumns} " +
+                    "of the filing parent into {TargetColumn}", table, row.Id, copied.RuleId, source.EntityLogicalName,
+                    string.Join(",", copied.SourceColumns), copied.TargetColumn);
             }
 
             // #2247: what the write asks the app-only refusal over (a fault above maps nothing, so adds nothing).
@@ -1439,6 +1388,20 @@ internal sealed partial class RecordCreationService
             ? refused.RefusalCode ?? InheritedAccessPermission.AppOnlyDocumentWriteReasonCode
             : null;
 
+    /// <summary>The <paramref name="columns"/> <see cref="DocumentServerOwnedRefusal"/> refuses, each with its code.</summary>
+    private static Dictionary<string, string> ServerOwnedRefusals(string table, IEnumerable<string> columns)
+    {
+        // A column → code map of what is NOT written (never a payload).
+        var refusals = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var column in columns)
+        {
+            if (DocumentServerOwnedRefusal(table, column) is { } code)
+                refusals[column] = code;
+        }
+
+        return refusals;
+    }
+
     /// <summary>
     /// The mapped source columns Repair may read and copy (task 052a; task 067, owner 2026-11-27: "Yes also field secured
     /// values"). The source is the row's own filing parent (FR-03, checked against the parents the owner was decided over), so a
@@ -1449,9 +1412,8 @@ internal sealed partial class RecordCreationService
     /// back empty, or does not say whether a mapped column is secured (kept: an access-model column cannot be told apart
     /// otherwise, and the answer is per profile).
     /// </summary>
-    /// <remarks>Task 032b-1: a wrapper over <see cref="MappingColumnMetadata.CopyableSourceColumns"/> (the shared gate) that keeps
-    /// Repair's log lines. <see cref="RepairSourceColumns.CopiedSecured"/> are the field-secured columns now copied (C7 logs each
-    /// value copied from one).</remarks>
+    /// <remarks>A wrapper over the shared <see cref="FilingParentMapping.PlanSource"/> that keeps Repair's log lines and
+    /// warnings.</remarks>
     private async Task<RepairSourceColumns?> SourceColumnsRepairMayCopyAsync(
         string table, Guid rowId, string sourceTable, IReadOnlyList<FieldMappingRuleEntity> rules, List<string> warnings,
         RecordRepairPassContext? pass, CancellationToken ct)
@@ -1459,37 +1421,30 @@ internal sealed partial class RecordCreationService
         if (await ColumnMetadataForRepairAsync(sourceTable, rowId, pass, ct).ConfigureAwait(false) is not { } columns)
             return null;
 
-        var answer = MappingColumnMetadata.CopyableSourceColumns(columns, CreateTimeFieldMapping.CollectSourceColumns(rules));
-        if (answer.Copyable is not { } copyable)
+        var plan = FilingParentMapping.PlanSource(rules, columns);
+        if (plan.Copyable is not { } copyable)
         {
             _logger.LogWarning("[RECORD-REPAIR] {Table} {Id}: the metadata of the mapping source column {Source}.{Column} does not " +
-                               "say whether it is field-secured; nothing was mapped", table, rowId, sourceTable, answer.UnknownColumn);
+                               "say whether it is field-secured; nothing was mapped", table, rowId, sourceTable, plan.UnknownColumn);
             return null;
         }
 
         // #4409 (UAC-r2 C3): an access-model source column is never copied by Repair, field-secured or not, as create, send and
-        // push keep it behind the caller's view (Repair has no caller). This wrapper is the shared gate's only caller.
-        var notCopied = copyable.Concat(answer.Secured).Where(AccessModelSourceColumns.Contains)
-            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        var copiedSecured = answer.Secured.Where(c => !AccessModelSourceColumns.Contains(c)).ToArray();
-        var copiedUnsecured = copyable.Where(c => !AccessModelSourceColumns.Contains(c)).ToArray();
-        if (notCopied.Length > 0)
+        // push keep it behind the caller's view (Repair has no caller).
+        if (plan.AccessModelColumns.Count > 0)
         {
             _logger.LogInformation("[RECORD-REPAIR] {Table} {Id}: the access-model source column(s) {Columns} of {Source} are not " +
-                                   "copied", table, rowId, string.Join(", ", notCopied), sourceTable);
-            var notCopiedSet = new HashSet<string>(notCopied, StringComparer.OrdinalIgnoreCase);
-            foreach (var target in AccessModelSourceColumns.TargetsOfRulesReadingOne(
-                         rules.Where(r => CreateTimeFieldMapping.CollectSourceColumns([r]).Any(notCopiedSet.Contains))))
-            {
+                                   "copied", table, rowId, string.Join(", ", plan.AccessModelColumns), sourceTable);
+            foreach (var target in plan.AccessModelTargets)
                 warnings.Add(AccessModelSourceColumns.NotCopiedByRepairWarning(target));
-            }
         }
 
-        return new RepairSourceColumns([.. copiedUnsecured, .. copiedSecured], copiedSecured);
+        return new RepairSourceColumns(copyable, columns);
     }
 
-    /// <summary>The mapped source columns Repair reads and copies, and those of them that are field-secured (task 067).</summary>
-    private sealed record RepairSourceColumns(IReadOnlyList<string> Copyable, IReadOnlyList<string> CopiedSecured);
+    /// <summary>The mapped source columns Repair reads and copies, and the source's column metadata they were decided from.</summary>
+    private sealed record RepairSourceColumns(
+        IReadOnlyList<string> Copyable, IReadOnlyDictionary<string, ColumnMetadata> SourceColumns);
 
     /// <summary>
     /// <paramref name="table"/>'s column metadata, read app-only (<see cref="IGenericEntityService.GetColumnMetadataAsync"/>,
@@ -1526,44 +1481,6 @@ internal sealed partial class RecordCreationService
         return null;
     }
 
-    /// <summary>The engine's source: the read row's <paramref name="copyable"/> columns only, with their labels.</summary>
-    private static Entity CopyableSource(string sourceTable, Entity read, IReadOnlyCollection<string> copyable)
-    {
-        var source = new Entity(sourceTable, read.Id);
-        foreach (var column in copyable)
-        {
-            if (read.Attributes.TryGetValue(column, out var value))
-                source[column] = value;
-            if (read.FormattedValues.TryGetValue(column, out var label))
-                source.FormattedValues[column] = label;
-        }
-
-        return source;
-    }
-
-    /// <summary>The Money columns of a table (#2124: a Default or an expression into one is written as a <see cref="Money"/>).</summary>
-    private static IReadOnlySet<string> MoneyColumns(IReadOnlyDictionary<string, ColumnMetadata> columns) =>
-        columns.Values
-            .Where(c => string.Equals(c.AttributeType, nameof(Microsoft.Xrm.Sdk.Metadata.AttributeTypeCode.Money), StringComparison.OrdinalIgnoreCase))
-            .Select(c => c.LogicalName)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-    /// <summary>
-    /// The mapped <paramref name="value"/> as the SDK writes it to <paramref name="column"/> of the row's table, or why it is not
-    /// written (task 052a; review F1, K4) — each a refusal the SDK would otherwise give for the WHOLE update, and with it the
-    /// row's owner repair, on every pass. Task 032b-1: the check is the shared <see cref="MappedTargetFit.Check"/>, moved there
-    /// unchanged; its refusals are listed on it.
-    /// </summary>
-    private static (string? Refusal, object? Value) TargetColumnValue(
-        IReadOnlyDictionary<string, ColumnMetadata> columns, string column, object value) =>
-        MappedTargetFit.Check(columns, column, value);
-
-    /// <summary>A secure root's security business unit (provisioning's; it decides where the record's access lives).</summary>
-    private const string SecurityBusinessUnitColumn = "sprk_securitybu";
-
-    /// <summary>A record's SharePoint Embedded container (provisioning's; it decides where its documents' access lives).</summary>
-    private const string ContainerColumn = "sprk_containerid";
-
     /// <summary>
     /// The access columns that are NEVER a mapping target, on any table and from any source (unified-access-control-r2,
     /// 2026-11-12): the secure flag, the Access Permission, the access inheritance record, the security unit and the container.
@@ -1572,11 +1489,7 @@ internal sealed partial class RecordCreationService
     /// push skips a rule that targets one, visibly, with its code (task 022c,
     /// <c>FieldMappingEndpoints.AccessColumnNotMappedReasonCode</c>). The regarding pair is not in this list. Pure.
     /// </summary>
-    internal static readonly IReadOnlySet<string> AccessColumnsNeverMapped = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-    {
-        AccessFollowsParent.SecureFlagColumn, InheritedAccessPermission.Column, AccessInheritance.Column,
-        SecurityBusinessUnitColumn, ContainerColumn,
-    };
+    internal static readonly IReadOnlySet<string> AccessColumnsNeverMapped = RecordColumnSets.SecureRootColumns;
 
     /// <summary>
     /// UAC-r2 condition (b) F1-1: the target columns Repair's mapping never fills on <paramref name="table"/>, each with its
@@ -1654,7 +1567,7 @@ internal sealed partial class RecordCreationService
             return [];
 
         var entries = IpFamilyValues.Parse(row.GetAttributeValue<string>(IpFamilyValues.Column));
-        return entries.Keys.Where(column => IpFamilyValues.WasGivenAValue(row.Id, column, entries) && !HoldsValue(row, column));
+        return entries.Keys.Where(column => IpFamilyValues.WasGivenAValue(row.Id, column, entries) && !FilingParentMapping.HoldsValue(row, column));
     }
 
     /// <summary>
@@ -1704,10 +1617,11 @@ internal sealed partial class RecordCreationService
     /// by the Secure Record owner team, unless the row is owned by that Secure team. Anything that cannot be told — an
     /// owner that did not come back, a fault deciding the team, or (review pass 3) a Secure Record owner team that is
     /// missing or ambiguous when a team owns the source — is secure (fail closed). Task 032b-1: the decision is the shared
-    /// <see cref="MappingSourceCopyGate.DecideAsync"/>; this wrapper keeps Repair's log lines and maps
-    /// <see cref="MappingSourceCopyVerdict.Allowed"/> to <c>true</c> and every other answer to <c>false</c>.
+    /// <see cref="MappingSourceCopyGate.DecideAsync"/>; this wrapper keeps Repair's log lines. Only
+    /// <see cref="MappingSourceCopyVerdict.Allowed"/> maps.
     /// </summary>
-    private async Task<bool> SourceMayBeCopiedAsync(string table, Entity row, MappingSource source, Entity read, CancellationToken ct)
+    private async Task<MappingSourceCopyDecision> SourceMayBeCopiedAsync(
+        string table, Entity row, MappingSource source, Entity read, CancellationToken ct)
     {
         MappingSourceCopyDecision decision;
         try
@@ -1729,27 +1643,29 @@ internal sealed partial class RecordCreationService
         switch (decision)
         {
             case { Verdict: MappingSourceCopyVerdict.Allowed }:
-                return true;
+                break;
             case { Verdict: MappingSourceCopyVerdict.Secure }:
                 _logger.LogInformation("[RECORD-REPAIR] {Table} {Id}: the mapping source {Source} {SourceId} is secure and the row " +
                                        "is not isolated; nothing was mapped", table, row.Id, source.EntityLogicalName, source.RecordId);
-                return false;
+                break;
             case { Reason: MappingSourceCopyGate.ReasonSourceOwnerMissing }:
                 _logger.LogWarning("[RECORD-REPAIR] {Table} {Id}: the owner of the mapping source {Source} {SourceId} did not come " +
                                    "back; nothing was mapped", table, row.Id, source.EntityLogicalName, source.RecordId);
-                return false;
+                break;
             case { Reason: MappingSourceCopyGate.ReasonSecureTeamMissing or MappingSourceCopyGate.ReasonSecureTeamAmbiguous }:
                 _logger.LogWarning("[RECORD-REPAIR] {Table} {Id}: the Secure Record owner team is {State}, so whether the mapping " +
                                    "source {Source} {SourceId} is secure cannot be told; nothing was mapped", table, row.Id,
                     decision.Reason == MappingSourceCopyGate.ReasonSecureTeamMissing ? "missing" : "ambiguous",
                     source.EntityLogicalName, source.RecordId);
-                return false;
+                break;
             default:
                 _logger.LogWarning(decision.Fault, "[RECORD-REPAIR] {Table} {Id}: whether the mapping source {Source} {SourceId} is " +
                                                    "secure could not be told; nothing was mapped", table, row.Id,
                     source.EntityLogicalName, source.RecordId);
-                return false;
+                break;
         }
+
+        return decision;
     }
 
     /// <summary>The I-1 stamp columns of a row filed under an intermediate (its copies of that record's root); else none.</summary>
@@ -1765,23 +1681,10 @@ internal sealed partial class RecordCreationService
         return CoreAncestorResolver.CoreAncestorLookups.Select(l => l.LookupAttribute).ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 
-    /// <summary>Whether writing <paramref name="value"/> to <paramref name="column"/> would file the row under a record.</summary>
+    /// <summary>Whether writing <paramref name="value"/> to <paramref name="column"/> would file the row under a record: the shared
+    /// <see cref="FilingParentMapping.WouldFileTheRow"/>, with the BFF's own filing lookups added.</summary>
     private static bool WouldFileTheRow(string table, string column, object value) =>
-        IsFilingLookup(table, column)
-        || CoreAncestorResolver.CoreAncestorLookups.Any(l => string.Equals(l.LookupAttribute, column, StringComparison.OrdinalIgnoreCase))
-        || (value is EntityReference reference
-            && RecordOwnershipResolver.IsOwnershipParent(reference.LogicalName)
-            && !RecordOwnershipResolver.IsCitation(table, column));
-
-    /// <summary>FR-02 "supplied", for the report: a value that is not blank text and not an unbound lookup.</summary>
-    private static bool HoldsValue(Entity row, string column) =>
-        row.Attributes.TryGetValue(column, out var value) && value switch
-        {
-            null => false,
-            string text => !string.IsNullOrWhiteSpace(text),
-            EntityReference reference => reference.Id != Guid.Empty,
-            _ => true,
-        };
+        FilingParentMapping.WouldFileTheRow(table, column, value, IsFilingLookup(table, column));
 
     /// <summary>The table a <c>sprk_recordtype_ref</c> names, read app-only (the pair's type, FR-03).</summary>
     private async Task<string?> RecordTypeTableAppOnlyAsync(Guid typeId, CancellationToken ct)
@@ -2065,7 +1968,7 @@ internal sealed record RecordRepairOutcome
         new() { Table = table, Id = id, Status = status, ReasonCode = reason };
 }
 
-/// <summary>The stable reason codes of a repair report.</summary>
+/// <summary>The stable reason codes of a repair report. Those of the shared mapping member are <see cref="FieldMappingReason"/>'s.</summary>
 internal static class RecordRepairReason
 {
     internal const string TableUnsupported = "record_repair.table_unsupported";
@@ -2108,38 +2011,38 @@ internal static class RecordRepairReason
     internal const string MappingUnavailable = "record_repair.mapping_unavailable";
     internal const string MappingNoRules = "record_repair.mapping_no_rules";
     internal const string MappingSourceUnreadable = "record_repair.mapping_source_unreadable";
-    internal const string MappingNoValue = "record_repair.mapping_no_value";
-    internal const string MappedValueWouldRefile = "record_repair.mapped_value_would_refile";
+    internal const string MappingNoValue = FieldMappingReason.NoValue;
+    internal const string MappedValueWouldRefile = FieldMappingReason.ValueWouldRefile;
 
     /// <summary>Task 052a (owner decision 2026-10-21, UAC-r2 condition 1): the mapping source's column metadata could not be
     /// read, or does not say whether a mapped source column is field-secured — nothing is mapped (fail closed).</summary>
-    internal const string MappingSourceMetadataUnavailable = "record_repair.mapping_source_metadata_unavailable";
+    internal const string MappingSourceMetadataUnavailable = FieldMappingReason.SourceMetadataUnavailable;
 
     /// <summary>Task 052a: the row's own column metadata could not be read, so no mapped value can be checked against its
     /// column (update validity, length, Money) — nothing is mapped (fail closed).</summary>
     internal const string MappingTargetMetadataUnavailable = "record_repair.mapping_target_metadata_unavailable";
 
     /// <summary>Task 052a: the mapped column does not exist on the row's table, or an update may not set it.</summary>
-    internal const string MappedColumnNotUpdatable = "record_repair.mapped_column_not_updatable";
+    internal const string MappedColumnNotUpdatable = FieldMappingReason.ColumnNotWritable;
 
     /// <summary>Task 052a: the mapped text is longer than its column takes.</summary>
-    internal const string MappedValueTooLong = "record_repair.mapped_value_too_long";
+    internal const string MappedValueTooLong = FieldMappingReason.ValueTooLong;
 
     /// <summary>Task 052a: the mapped value is not of a kind its column takes (the create path's <c>Fits</c>).</summary>
-    internal const string MappedValueTypeMismatch = "record_repair.mapped_value_type_mismatch";
+    internal const string MappedValueTypeMismatch = FieldMappingReason.ValueTypeMismatch;
 
     /// <summary>Task 052a review F1: the mapped number is outside its column's range (or the range is not stated).</summary>
-    internal const string MappedValueOutOfRange = "record_repair.mapped_value_out_of_range";
+    internal const string MappedValueOutOfRange = FieldMappingReason.ValueOutOfRange;
 
     /// <summary>Task 052a review F1: the mapped lookup points at a table its column does not take (or no targets are stated).</summary>
-    internal const string MappedLookupTableNotAccepted = "record_repair.mapped_lookup_table_not_accepted";
+    internal const string MappedLookupTableNotAccepted = FieldMappingReason.LookupTableNotAccepted;
 
     /// <summary>Task 052a review F1: the mapped option is not one of its column's choices (or no choices are stated).</summary>
-    internal const string MappedOptionNotAccepted = "record_repair.mapped_option_not_accepted";
+    internal const string MappedOptionNotAccepted = FieldMappingReason.OptionNotAccepted;
 
     /// <summary>UAC-r2 condition (b) F1-1: a column that decides access (the secure flag, the access record, the access
     /// inheritance, the security unit, the container) — never filled by Repair's mapping, on any table.</summary>
-    internal const string MappedValueConfersAccess = "record_repair.mapped_value_confers_access";
+    internal const string MappedValueConfersAccess = FieldMappingReason.ValueConfersAccess;
 
     /// <summary>UAC-r2 condition (b) F1-1: an Assigned / access-conferring registry column (a value there is a grant) —
     /// never filled by Repair's mapping.</summary>
@@ -2147,16 +2050,16 @@ internal static class RecordRepairReason
 
     /// <summary>UAC-r2 condition (b) F1-1: the ADR-024 regarding pair — filling it would change what the row is filed under
     /// (its stamp source), so Repair's mapping never fills it.</summary>
-    internal const string MappedValueWouldRefilePair = "record_repair.mapped_value_would_refile_pair";
+    internal const string MappedValueWouldRefilePair = FieldMappingReason.ValueWouldRefilePair;
 
     /// <summary>Task 032b-1: a display copy (<see cref="MembershipOptionsDefaults.DisplayCopyColumns"/>, e.g. an invoice's
     /// attorney columns) — set only when the row is created, never re-filled by Repair's mapping.</summary>
-    internal const string MappedValueIsDisplayCopy = "record_repair.mapped_value_display_copy";
+    internal const string MappedValueIsDisplayCopy = FieldMappingReason.ValueIsDisplayCopy;
 
     /// <summary>Task 080: a record lookup of an email document (<see cref="EmailDocumentMappingTargets"/>) — it follows the
     /// document's email and has one writer, so Repair's mapping never fills it. Also the code for a document's source type
     /// (<c>sprk_sourcetype</c>), refused on every document; the code is stable, it carries no user-visible text.</summary>
-    internal const string MappedValueEmailDocumentLink = "record_repair.mapped_value_email_document_link";
+    internal const string MappedValueEmailDocumentLink = FieldMappingReason.ValueEmailDocumentLink;
 
     internal const string OwnerUnknown = "record_repair.owner_unknown";
     internal const string OwnerTeamOwned = "record_repair.owner_team_owned";
@@ -2169,11 +2072,11 @@ internal static class RecordRepairReason
     internal const string TableAppendOnly = "record_repair.table_append_only";
 
     /// <summary>Review F1-b: the row's filing resolves to the Secure team, which does not own the row yet — nothing is mapped.</summary>
-    internal const string MappingSourceSecure = "record_repair.mapping_source_secure";
+    internal const string MappingSourceSecure = FieldMappingReason.SourceSecure;
 
     /// <summary>Task 022c: the mapping source's Access Permission is Restricted, or cannot be read, and the row is not Restricted
     /// (<c>RecordCreationService.StoredRowIsRestricted</c>) — nothing is mapped.</summary>
-    internal const string MappingSourceRestricted = "record_repair.mapping_source_restricted";
+    internal const string MappingSourceRestricted = FieldMappingReason.SourceRestricted;
 
     /// <summary>Review F1-b: the owner of what the row is filed under could not be decided — nothing is mapped (fail closed).</summary>
     internal const string MappingFilingUndecided = "record_repair.mapping_filing_undecided";

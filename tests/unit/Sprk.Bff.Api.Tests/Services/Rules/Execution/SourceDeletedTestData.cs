@@ -55,6 +55,22 @@ internal static class SourceDeletedTestData
         return row;
     }
 
+    /// <summary>
+    /// Makes <paramref name="row"/> an Action that records that a Task's date has passed (task 405af), as <c>CompletionActionEnqueuer.RecordMissAsync</c> creates it, sealed with
+    /// <see cref="Source"/>, after that Action was deleted.
+    /// </summary>
+    internal static Entity MakeDatePassed(Entity row)
+    {
+        var due = new DateOnly(2026, 12, 8);
+        row[EngineEventColumns.SourceAction] = Reference(Source);
+        row[CreateTaskHandler.TypeCodeColumn] = TaskMissedAction.TypeCode;
+        row[EngineEventColumns.BaseDate] = due.ToDateTime(TimeOnly.MinValue);
+        row[EngineEventColumns.IntentKey] = TaskMissedAction.KeyFor(AnotherSource, due);
+        row.Sealed();
+        row[EngineEventColumns.SourceAction] = null;
+        return row;
+    }
+
     /// <summary>The one of <see cref="Refused"/> that is a completion Action of no renewal period: refused to the claim, answered to the right check of a close.</summary>
     internal const string AnotherCompletionAction = "it is a completion Action of no period, sealed with its id";
 

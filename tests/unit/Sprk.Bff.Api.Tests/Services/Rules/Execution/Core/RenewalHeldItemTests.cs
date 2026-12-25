@@ -13,6 +13,8 @@ using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
@@ -282,12 +284,11 @@ public sealed class RenewalHeldItemTests
         Description(older).Should().BeNull();
     }
 
-    [Theory(DisplayName = "405n must-not-fire: a held row that is no item of the pass's Tasks is none of its business: another slot's rule, another period, the period's own raise, a row with a Task type, a row whose source Action is about another right, a row that no longer waits")]
+    [Theory(DisplayName = "405n must-not-fire: a held row that is no item of the pass's Tasks is none of its business: another slot's rule, another period, the period's own raise, a row with a Task type, a row that no longer waits")]
     [InlineData("another slot's rule")]
     [InlineData("another period")]
     [InlineData("the raise")]
     [InlineData("a Task type")]
-    [InlineData("another right's Action")]
     [InlineData("not held any more")]
     public async Task ARowThatIsNoItemOfThePass_IsNotShown(string kind)
     {
@@ -296,7 +297,7 @@ public sealed class RenewalHeldItemTests
             "another slot's rule" => Under("OTHER", _world.Make().Only(Due)),
             "another period" => _world.Make(period: 40).Only("period:40/due"),
             "the raise" => _world.Make().Only(Raise),
-            _ => _world.Make(action: kind == "another right's Action" ? RenewalWorld.OtherAction : null).Only(Due),
+            _ => _world.Make().Only(Due),
         };
         plan = plan with { Plan = plan.Plan with { Intents = plan.Plan.Intents.Select(i => i with { Gate = ContentGate.Confirm }).ToList() } };
         (await _world.RunAsync(plan, Guid.NewGuid())).Intents!.Single().State.Should().Be(nameof(IntentState.AwaitingConfirmation), "the test's premise");
@@ -307,8 +308,6 @@ public sealed class RenewalHeldItemTests
         }
         else if (kind == "not held any more")
             _world.Write(Items().Single(), EngineEventColumns.ConfirmationState, new OptionSetValue((int)EngineConfirmationState.Confirmed));
-        else if (kind == "another right's Action")
-            _world.Events[RenewalWorld.OtherAction][EngineEventRegardingLock.RightColumn] = new EntityReference("sprk_ipright", RenewalWorld.OtherRight);
 
         var (result, _) = await PassAsync(_world.Make().Only());
 
@@ -625,7 +624,7 @@ public sealed class RenewalHeldItemTests
             plan = _world.Make(action: RenewalWorld.OtherAction).Only(Due);
         }
 
-        (await PassAsync(Held(plan), "B", ordinary: true)).Result.Intents!.Single().Code.Should().Be(ExecutorCodes.HeldItemUpdated, "the test's premise");
+        await LastPlannedAsync(item, Held(plan), "B");
         Close(item);
         (await _world.RunAsync(plan, Guid.NewGuid())).Intents!.Single().State.Should().Be(nameof(IntentState.Applied), "the test's premise: the plan's own key is free");
         var task = _world.TaskRow(Due);
@@ -838,27 +837,24 @@ public sealed class RenewalHeldItemTests
         Items().Should().ContainSingle();
     }
 
-    [Theory(DisplayName = "405n must-fire (uac-r2 2026-12-24): an item that Action 1's run made is updated by the evaluation of Action 2 of the same right and then confirmed by a person: its key and source Action stay, the comparison is the one of Action 2's values, and there is one Task with the new dates, also after both Actions were evaluated again")]
+    [Theory(DisplayName = "405n must-fire (uac-r2 2026-12-24): an item of Action 1 that was last planned by Action 2 of the same right is confirmed by a person: its key and source Action stay, the comparison is the one of Action 2's values, and there is one Task with the new dates, also after both Actions were evaluated again")]
     [InlineData(3, true, true)]
     [InlineData(4, true, true)]
     [InlineData(3, false, true)]
     [InlineData(3, true, false)]
-    public async Task AnItemOfAnotherAction_IsUpdated_AndConfirmed(int version, bool switchedOn, bool ordinary)
+    public async Task AnItemLastPlannedByAnotherAction_IsConfirmed(int version, bool switchedOn, bool ordinary)
     {
         _world.SwitchedOn = switchedOn;
         _world.ActionTypes[RenewalWorld.OtherAction] = "ASSET.RENEWAL.COMPLETED";
         var item = await HoldAsync();
         var (key, before) = (Text(item, EngineEventColumns.IntentKey)!, Copy(item));
         _world.Grant = RenewalWorld.NewGrant;
-        var plan = Held(_world.Make(version: version, action: RenewalWorld.OtherAction).Only(Due));
 
-        var (result, run) = await PassAsync(plan, "B", ordinary: ordinary);
+        var run = await LastPlannedAsync(item, Held(_world.Make(version: version, action: RenewalWorld.OtherAction).Only(Due)), "B");
 
-        result.Intents!.Single().Should().Match<IntentOutcome>(i => i.State == nameof(IntentState.AwaitingConfirmation) && i.Code == ExecutorCodes.HeldItemUpdated && i.EventId == item.Id);
         (Text(item, EngineEventColumns.RunId), Description(item)).Should().Be((run.ToString("D"), Lines));
         Changed(before, item).Should().NotContain([EngineEventColumns.IntentKey, EngineEventColumns.SourceAction, EngineEventColumns.EngineRight, EngineEventColumns.MemberKey]);
         EngineRowSeal.Verify(item, RenewalWorld.App).Verified!.SourceActionId.Should().Be(RenewalWorld.ActionId);
-        Items().Should().ContainSingle();
 
         var confirmed = await ConfirmAsync(item);
 
@@ -873,14 +869,14 @@ public sealed class RenewalHeldItemTests
         Items().Should().BeEmpty();
     }
 
-    [Theory(DisplayName = "405n (uac-r2 2026-12-24): an item goes from one Action's plan to the other's and back: each update believes the last run through that run's own Action, and names the dates that changed")]
+    [Theory(DisplayName = "405ae: the Action an item was made from plans it again in place, also when another Action of the right planned it last; the last plan is believed through its own Action, and the dates that changed are named")]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task AnItemGoesBetweenTwoActions(bool ordinary)
+    public async Task ItsOwnAction_PlansAnItemAgain_WhoeverPlannedItLast(bool ordinary)
     {
         var item = await HoldAsync();
         _world.Grant = RenewalWorld.NewGrant;
-        await PassAsync(Held(_world.Make(action: RenewalWorld.OtherAction).Only(Due)), "B", ordinary: ordinary);
+        await LastPlannedAsync(item, Held(_world.Make(action: RenewalWorld.OtherAction).Only(Due)), "B");
         _world.Grant = new LocalDate(2022, 10, 5);
 
         var (result, _) = await PassAsync(Held(_world.Make().Only(Due)), "C", ordinary: ordinary);
@@ -891,41 +887,446 @@ public sealed class RenewalHeldItemTests
         item.GetAttributeValue<DateTime>(EventStateColumns.DueDate).Should().Be(new DateTime(2026, 10, 5));
     }
 
-    [Theory(DisplayName = "405n (slice 2h, a known limit): two Actions of one right whose plans both hold now but give one period different dates update its item in turn, and each update adds a block of text until the description is full; then the item is left and shown. Two Actions that differ in their type only update it in turn too, and add no text")]
+    public static TheoryData<string, bool, bool> Differences()
+    {
+        var data = new TheoryData<string, bool, bool>();
+        foreach (var kind in new[] { "an earlier due date", "a later due date", "another final due date", "another type of Action", "another Task type" })
+            foreach (var otherMadeIt in new[] { false, true })
+                foreach (var ordinary in new[] { false, true })
+                    data.Add(kind, otherMadeIt, ordinary);
+        return data;
+    }
+
+    [Theory(DisplayName = "405ae must-fire (uac-r2 2026-12-24): two Actions of one right are in force and the plan of the one that did not make the item gives it another date, or only another type: the item is not written and no second one is made, it is shown with its own code, and a repeat of the delivery says the same; the Action that made it plans it again in place and the person confirms it. In either order of the two Actions, for an ordinary run and a check pass")]
+    [MemberData(nameof(Differences))]
+    public async Task APlanOfAnotherActionInForce_NeverRewritesTheItem(string kind, bool otherMadeIt, bool ordinary)
+    {
+        var (maker, another) = otherMadeIt ? (RenewalWorld.OtherAction, RenewalWorld.ActionId) : (RenewalWorld.ActionId, RenewalWorld.OtherAction);
+        if (kind == "another type of Action")
+            _world.ActionTypes[another] = "ASSET.RENEWAL.COMPLETED";
+        else
+            _world.BaseDates[another] = new LocalDate(2022, 6, 2); // equal inputs give an equal plan
+        var item = await HoldAsync(action: maker);
+        var before = Copy(item);
+        var others = Differing(kind, Held(_world.Make(action: another).Only(Due)));
+
+        foreach (var delivery in new[] { "first", "repeated" })
+        {
+            var (result, _) = await PassAsync(others, "another", ordinary: ordinary);
+
+            result.State.Should().Be(PlanExecutionState.Executed, delivery);
+            result.Intents!.Single().Should().Match<IntentOutcome>(i =>
+                i.State == nameof(IntentState.NotChosen) && i.Code == "rules.exec.held_item_other_action" && i.EventId == item.Id, delivery);
+            Shown(result).Should().Equal(("rules.exec.held_item_other_action", item.Id));
+            Untouched(before, item);
+        }
+
+        var same = await PassAsync(Held(_world.Make(action: maker).Only(Due)), "again", ordinary: ordinary);
+        same.Result.Intents!.Single().Should().Match<IntentOutcome>(i => i.State == nameof(IntentState.AlreadyApplied) && i.EventId == item.Id);
+        same.Result.Reviews.Should().BeNull();
+        _world.Grant = RenewalWorld.NewGrant;
+        (await PassAsync(Held(_world.Make(action: maker).Only(Due)), "changed", ordinary: ordinary)).Result.Intents!.Single().Code.Should().Be(ExecutorCodes.HeldItemUpdated);
+        Description(item).Should().Be(Lines);
+        Items().Should().ContainSingle();
+        (await ConfirmAsync(item)).Refusal.Should().BeNull();
+        item.GetAttributeValue<DateTime>(EventStateColumns.DueDate).Should().Be(new DateTime(2026, 9, 1));
+        _world.Members.Should().Equal(Due);
+    }
+
+    [Theory(DisplayName = "405ae must-not-fire (uac-r2 2026-12-24): the plans of two Actions in force give the item the same dates and types: one item, nothing written and nothing shown, in either order, however often they are evaluated in turn, also when the two Actions have different base dates or the other plan is of a later version of the rule; the item is confirmed into the period's one Task, which keeps the Action it was made from")]
+    [InlineData(false, false, 3)]
+    [InlineData(false, true, 3)]
+    [InlineData(true, false, 3)]
+    [InlineData(true, true, 3)]
+    [InlineData(false, true, 4)]
+    public async Task TwoActionsWithEqualDates_HaveOneItem(bool otherMadeIt, bool ordinary, int version)
+    {
+        var (maker, another) = otherMadeIt ? (RenewalWorld.OtherAction, RenewalWorld.ActionId) : (RenewalWorld.ActionId, RenewalWorld.OtherAction);
+        var item = await HoldAsync(action: maker);
+        var before = Copy(item);
+        _world.BaseDates[another] = new LocalDate(2022, 6, 2);
+        var others = Held(_world.Make(version: version, action: another).Only(Due));
+
+        foreach (var turn in Enumerable.Range(1, 4))
+        {
+            var (result, _) = await PassAsync(turn % 2 == 1 ? others : Held(_world.Make(action: maker).Only(Due)), "turn-" + turn, ordinary: ordinary);
+
+            result.Intents!.Single().Should().Match<IntentOutcome>(i => i.State == nameof(IntentState.AlreadyApplied) && i.Code == null && i.EventId == item.Id);
+            result.Reviews.Should().BeNull();
+            Untouched(before, item);
+        }
+
+        Items().Should().ContainSingle();
+        _world.Members.Should().BeEmpty();
+
+        (await ConfirmAsync(item)).Should().Match<ConfirmResult>(r => r.Refusal == null && r.Value!.Note == null);
+        _world.Members.Should().Equal(Due);
+        EngineRowSeal.Verify(item, RenewalWorld.App).Verified!.SourceActionId.Should().Be(maker);
+    }
+
+    public static TheoryData<string, bool, bool> NoLongerOfNow()
+    {
+        var data = new TheoryData<string, bool, bool>();
+        foreach (var kind in new[] { "a changed fact", "another base date of its Action", "another content of the release", "another planner", "no inputs recorded" })
+            foreach (var otherMadeIt in new[] { false, true })
+                foreach (var ordinary in new[] { false, true })
+                    data.Add(kind, otherMadeIt, ordinary);
+        return data;
+    }
+
+    [Theory(DisplayName = "405ae must-fire (uac-r2 2026-12-24): the item is no longer what its own Action's evaluation would plan now, and another Action's plan of now meets it, with the same dates or others: nothing is written, no second item is made, it is shown as not updated and its confirmation is refused, in both positions of the renewal switch for the plan; its own Action's next evaluation plans it again, after which it answers for both Actions")]
+    [MemberData(nameof(NoLongerOfNow))]
+    public async Task AnItemOfAnotherAction_NoLongerOfNow_IsShown(string kind, bool otherMadeIt, bool ordinary)
+    {
+        var (maker, another) = otherMadeIt ? (RenewalWorld.OtherAction, RenewalWorld.ActionId) : (RenewalWorld.ActionId, RenewalWorld.OtherAction);
+        var made = Held(_world.Make(action: maker).Only(Due));
+        var item = await HoldAsync(action: maker);
+        switch (kind)
+        {
+            case "a changed fact": _world.Grant = RenewalWorld.NewGrant; break;
+            case "another base date of its Action": _world.BaseDates[maker] = new LocalDate(2022, 6, 2); break;
+            case "another content of the release": _world.ReleaseHash = "sha256:" + new string('8', 64); break;
+            case "another planner": _world.Store(made with { Inputs = made.Inputs! with { PlannerNumber = made.Inputs.PlannerNumber - 1 } }, "first"); break;
+            default: _world.Store(made with { Inputs = null }, "first"); break;
+        }
+
+        var before = Copy(item);
+        var others = Held(_world.Make(action: another).Only(Due));
+        foreach (var switchedOn in new[] { true, false })
+        {
+            _world.SwitchedOn = switchedOn;
+            foreach (var pass in new[] { "another", "another", "later" })
+            {
+                var (result, _) = await PassAsync(others, pass + switchedOn, ordinary: ordinary);
+
+                result.State.Should().Be(PlanExecutionState.Executed);
+                result.Intents!.Single().Should().Match<IntentOutcome>(i => i.State == nameof(IntentState.NotChosen) && i.Code == ExecutorCodes.HeldItemNotUpdated && i.EventId == item.Id);
+                Shown(result).Should().Equal((ExecutorCodes.HeldItemNotUpdated, item.Id));
+                Untouched(before, item);
+                Items().Should().ContainSingle();
+            }
+        }
+
+        _world.SwitchedOn = true;
+        (await ConfirmAsync(item)).Refusal!.ErrorCode.Should().Be(RenewalItemCodes.OutOfDate);
+        Untouched(before, item);
+
+        (await PassAsync(Held(_world.Make(action: maker).Only(Due)), "own", ordinary: ordinary)).Result.Intents!.Single().Code.Should().Be(ExecutorCodes.HeldItemUpdated);
+        var (after, _) = await PassAsync(others, "after", ordinary: ordinary);
+        after.Intents!.Single().Should().Match<IntentOutcome>(i => i.State == nameof(IntentState.AlreadyApplied) && i.EventId == item.Id);
+        after.Reviews.Should().BeNull();
+        (await ConfirmAsync(item)).Refusal.Should().BeNull();
+        _world.Members.Should().Equal(Due);
+        EngineRowSeal.Verify(item, RenewalWorld.App).Verified!.SourceActionId.Should().Be(maker);
+    }
+
+    public static TheoryData<string, bool, bool, bool> OldPlans()
+    {
+        var data = new TheoryData<string, bool, bool, bool>();
+        foreach (var kind in new[] { "a changed fact", "another content of the release", "another planner" })
+            foreach (var renewed in new[] { false, true })
+                foreach (var switchedOn in new[] { false, true })
+                    foreach (var ordinary in new[] { false, true })
+                        data.Add(kind, renewed, switchedOn, ordinary);
+        return data;
+    }
+
+    [Theory(DisplayName = "405ae must-fire (uac-r2 2026-12-24): a plan of another Action that is not of now is delivered, before and after the item's own Action planned it again: it gets the code an update of its own item would have, whatever the dates are, and nothing is written or made; the code is the same in both positions of the renewal switch, and with it on a plan that is out of date does not get as far as the item")]
+    [MemberData(nameof(OldPlans))]
+    public async Task AnOldPlanOfAnotherAction_SaysThatItIsOld(string kind, bool renewed, bool switchedOn, bool ordinary)
+    {
+        var item = await HoldAsync();
+        var old = Held(_world.Make(action: RenewalWorld.OtherAction).Only(Due));
+        switch (kind)
+        {
+            case "a changed fact": _world.Grant = RenewalWorld.NewGrant; break;
+            case "another content of the release": _world.ReleaseHash = "sha256:" + new string('8', 64); break;
+            default: old = old with { Inputs = old.Inputs! with { PlannerNumber = old.Inputs.PlannerNumber - 1 } }; break;
+        }
+
+        if (renewed && kind != "another planner")
+            (await PassAsync(Held(_world.Make().Only(Due)), "own", ordinary: ordinary)).Result.Intents!.Single().Code.Should().Be(ExecutorCodes.HeldItemUpdated, "the test's premise");
+        _world.SwitchedOn = switchedOn;
+        var before = Copy(item);
+        var code = kind == "another planner" ? ExecutorCodes.HeldItemNotUpdated : ExecutorCodes.RenewalSuperseded;
+
+        foreach (var delivery in new[] { "first", "repeated" })
+        {
+            var (result, _) = await PassAsync(old, "old", ordinary: ordinary);
+
+            result.State.Should().Be(PlanExecutionState.Executed, delivery);
+            result.Intents!.Single().Should().Match<IntentOutcome>(i => i.State == nameof(IntentState.NotChosen) && i.Code == code, delivery);
+            Shown(result).Should().Equal(switchedOn && kind != "another planner" ? [] : [(code, item.Id)]);
+            Untouched(before, item);
+            Items().Should().ContainSingle();
+        }
+    }
+
+    [Theory(DisplayName = "405ae (uac-r2 2026-12-24): a plan of another Action that is not of now gets its own code also when the period has its Task beside the item, as an update of its own item would; the plan of now gets the Task's")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnOldPlanOfAnotherAction_BesideThePeriodsTask(bool ordinary)
+    {
+        var item = await HoldAsync();
+        _world.Events.Remove(item.Id); // Out of sight while the period's Task is made, so that both are there.
+        await _world.RunAsync(_world.Make(version: 2).Only(Due), Guid.NewGuid());
+        _world.Events.Add(item.Id, item);
+        var old = Held(_world.Make(action: RenewalWorld.OtherAction).Only(Due));
+        _world.Grant = RenewalWorld.NewGrant;
+        _world.SwitchedOn = false;
+        var before = Copy(item);
+
+        var (result, _) = await PassAsync(old, "old", ordinary: ordinary);
+        var (now, _) = await PassAsync(Held(_world.Make(action: RenewalWorld.OtherAction).Only(Due)), "now", ordinary: ordinary);
+
+        result.Intents!.Single().Code.Should().Be(ExecutorCodes.RenewalSuperseded);
+        Shown(result).Should().Equal((ExecutorCodes.RenewalSuperseded, item.Id));
+        now.Intents!.Single().Should().Match<IntentOutcome>(i => i.Code == ExecutorCodes.PeriodTaskExists && i.EventId == _world.TaskRow(Due).Id);
+        Shown(now).Should().Equal((RenewalItemCodes.PeriodTaskExists, item.Id));
+        Untouched(before, item);
+    }
+
+    [Theory(DisplayName = "405ae must-fire (uac-r2 2026-12-24): a plan that is not of now meets its own item and one of another Action, which is not of now either: both are shown with the code of the plan, and neither is written")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnOldPlan_MeetsAnItemOfEachAction(bool ordinary)
+    {
+        var others = await HoldAsync(action: RenewalWorld.OtherAction);
+        var own = await HoldAsync(beside: true);
+        var old = Held(_world.Make(version: 4).Only(Due));
+        _world.Grant = RenewalWorld.NewGrant;
+        _world.SwitchedOn = false;
+        var before = (Own: Copy(own), Others: Copy(others));
+
+        var (result, _) = await PassAsync(old, "old", ordinary: ordinary);
+
+        result.Intents!.Single().Should().Match<IntentOutcome>(i => i.State == nameof(IntentState.NotChosen) && i.Code == ExecutorCodes.RenewalSuperseded);
+        Shown(result).Should().BeEquivalentTo([(ExecutorCodes.RenewalSuperseded, own.Id), (ExecutorCodes.RenewalSuperseded, others.Id)]);
+        Untouched(before.Own, own);
+        Untouched(before.Others, others);
+    }
+
+    [Theory(DisplayName = "405ae must-fire (uac-r2 2026-12-24): whether the item of another Action is still of now cannot be read: with the renewal switch on it is retried; off, nothing is delayed and the item is shown with that code. It is never taken for of now")]
     [InlineData(true, false)]
     [InlineData(true, true)]
     [InlineData(false, false)]
     [InlineData(false, true)]
-    public async Task TwoActionsInTurn_UpdateOneItem(bool datesDiffer, bool ordinary)
+    public async Task WhenAnotherActionsItemCannotBeCompared_NothingIsSaidOfIt(bool switchedOn, bool ordinary)
     {
-        _world.ActionTypes[RenewalWorld.OtherAction] = "ASSET.RENEWAL.COMPLETED";
-        var item = await HoldAsync();
-        var one = Held(_world.Make().Only(Due));
-        var two = Held(_world.Make(action: RenewalWorld.OtherAction).Only(Due));
-        if (datesDiffer) // As for two milestone Actions that record the same asset date with different base dates: each plan is made from its own Action's date.
-            two = two with { Plan = two.Plan with { Intents = [(CreateTaskIntent)two.Plan.Intents.Single() with { DueDate = new LocalDate(2026, 8, 1) }] } };
-        var (turns, last) = (0, (string?)ExecutorCodes.HeldItemUpdated);
+        _world.SwitchedOn = switchedOn;
+        var item = await HoldAsync(action: RenewalWorld.OtherAction);
+        var plan = Held(_world.Make().Only(Due));
+        var before = Copy(item);
+        var reads = 0;
+        _world.AfterInputs = () => ++reads == 2 ? throw new TimeoutException("facts") : Task.CompletedTask; // The read after the run's own.
 
-        while (last == ExecutorCodes.HeldItemUpdated && turns < 200)
-        {
-            turns++;
-            var (result, _) = await PassAsync(turns % 2 == 1 ? two : one, "turn-" + turns, ordinary: ordinary);
-            result.State.Should().Be(PlanExecutionState.Executed);
-            last = result.Intents!.Single().Code;
-        }
+        var (result, _) = await PassAsync(plan, ordinary: ordinary);
 
+        (result.State, result.Code).Should().Be(switchedOn ? (PlanExecutionState.Failed, ExecutorCodes.RenewalInputsUnavailable) : (PlanExecutionState.Executed, null));
+        result.Intents!.Single().Should().Match<IntentOutcome>(i => i.Code == ExecutorCodes.RenewalInputsUnavailable && i.State == (switchedOn ? nameof(IntentState.Failed) : nameof(IntentState.NotChosen)));
+        Shown(result).Should().Equal(switchedOn ? [] : [(ExecutorCodes.RenewalInputsUnavailable, item.Id)]);
+        Untouched(before, item);
         Items().Should().ContainSingle();
-        if (datesDiffer)
+
+        (await PassAsync(plan, ordinary: ordinary)).Result.Intents!.Single().State.Should().Be(nameof(IntentState.AlreadyApplied));
+    }
+
+    [Theory(DisplayName = "405ae must-fire (uac-r2 2026-12-24): the Action an item was made from is about another right now: the other Action's evaluation makes the period's own item, and the old one is shown in every run that reads it, once a run, and never written; its confirmation is refused in both positions of the renewal switch and it is no change to accept; the new item is confirmed into the one Task")]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task AnItemWhoseActionMoved_IsShownInEveryRun(bool switchedOn, bool ordinary)
+    {
+        var old = await HoldAsync(action: RenewalWorld.OtherAction);
+        Move(RenewalWorld.OtherAction);
+        _world.SwitchedOn = switchedOn;
+        var before = Copy(old);
+        var plan = Held(_world.Make().Only(Due));
+
+        foreach (var (pass, state) in new[] { ("B", IntentState.AwaitingConfirmation), ("B", IntentState.AwaitingConfirmation), ("C", IntentState.AlreadyApplied), ("D", IntentState.AlreadyApplied) })
         {
-            last.Should().Be(ExecutorCodes.HeldItemTextFull);
-            turns.Should().BeInRange(20, 30, "about 85 characters each time, 2000 in all");
-            Description(item)!.Split(Environment.NewLine).Should().HaveCount(turns - 1).And.OnlyContain(l => l.StartsWith("The dates were updated on", StringComparison.Ordinal));
+            var (result, _) = await PassAsync(plan, pass, ordinary: ordinary);
+
+            result.Intents!.Single().Should().Match<IntentOutcome>(i => i.State == state.ToString() && i.Code == null && i.EventId != old.Id && i.EventId != null, pass);
+            Shown(result).Should().Equal(("rules.exec.held_item_action_moved", old.Id));
+            Untouched(before, old);
+            Items().Should().HaveCount(2);
         }
+
+        (await ConfirmAsync(old)).Refusal!.ErrorCode.Should().Be(ClosureCodes.RightLinkMismatch);
+        (await AcceptAsync(old)).Should().Match<FieldWriteResult>(r => r.Outcome == FieldWriteOutcome.Refused && r.Code == AcceptHeldChangeService.NotAHeldChangeCode);
+        Untouched(before, old);
+
+        var own = Items().Single(i => i.Id != old.Id);
+        (await ConfirmAsync(own)).Refusal.Should().BeNull();
+        _world.Members.Should().Equal(Due);
+        var (after, _) = await PassAsync(plan, "after", ordinary: ordinary);
+        after.Intents!.Single().EventId.Should().Be(own.Id);
+        Shown(after).Should().Equal((ExecutorCodes.HeldItemActionMoved, old.Id));
+        Untouched(before, old);
+    }
+
+    [Theory(DisplayName = "405ae must-fire: a check pass shows the item of a moved Action also when the period has an outcome, and when its plan holds nothing of the period, once and with the same code")]
+    [InlineData("settled")]
+    [InlineData("not planned")]
+    public async Task AnItemWhoseActionMoved_IsShownWhateverBecameOfThePeriod(string kind)
+    {
+        var old = await HoldAsync(action: RenewalWorld.OtherAction, raised: true);
+        Move(RenewalWorld.OtherAction);
+        if (kind == "settled")
+            SetOutcome(paid: true);
+        var before = Copy(old);
+
+        var (result, _) = await PassAsync(kind == "settled" ? Held(_world.Make().Only(Due)) : _world.Make().Only());
+
+        if (kind == "settled")
+            result.Intents!.Single().Code.Should().Be(ExecutorCodes.PeriodSettled);
+        Shown(result).Should().Equal((ExecutorCodes.HeldItemActionMoved, old.Id));
+        Untouched(before, old);
+        Items().Should().ContainSingle();
+    }
+
+    [Theory(DisplayName = "405ae must-not-fire: a moved Action's item that a person closed is not shown, and one whose seal does not verify is not judged by its Action: it stands in the way as any unverified row")]
+    [InlineData("closed", false)]
+    [InlineData("closed", true)]
+    [InlineData("not verified", false)]
+    [InlineData("not verified", true)]
+    public async Task AMovedActionsRow_ThatIsNoOpenVerifiedItem_IsNotShownAsMoved(string kind, bool ordinary)
+    {
+        var old = await HoldAsync(action: RenewalWorld.OtherAction);
+        Move(RenewalWorld.OtherAction);
+        if (kind == "closed")
+            Close(old);
         else
+            _world.Write(old, EngineEventColumns.ContentHash, "sha256:" + new string('f', 64));
+        var before = Copy(old);
+
+        var (result, _) = await PassAsync(Held(_world.Make().Only(Due)), ordinary: ordinary);
+
+        result.Reviews.Should().BeNull();
+        result.Intents!.Single().Should().Match<IntentOutcome>(i => kind == "closed"
+            ? i.State == nameof(IntentState.AwaitingConfirmation) && i.EventId != old.Id
+            : i.State == nameof(IntentState.NotChosen) && i.Code == ExecutorCodes.PeriodTaskUnproven && i.LookalikeEventId == old.Id);
+        Untouched(before, old);
+        Items().Should().HaveCount(kind == "closed" ? 2 : 1);
+    }
+
+    [Theory(DisplayName = "405ae: what a person is shown for an item of a moved Action: a reader of the Action gets the code and both ways out; any other reader gets those of an item that was not updated, with no word of an Action")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void WhatAReaderOfAMovedItemIsShown(bool mayReadAction)
+    {
+        var (code, text) = ExecutorCodes.ActionMovedShown(mayReadAction);
+
+        code.Should().Be(mayReadAction ? "rules.exec.held_item_action_moved" : ExecutorCodes.HeldItemNotUpdated);
+        text.Should().ContainEquivalentOf("delete");
+        text.Contains("move it back", StringComparison.Ordinal).Should().Be(mayReadAction);
+        text.Contains("Action", StringComparison.OrdinalIgnoreCase).Should().Be(mayReadAction);
+    }
+
+    [Theory(DisplayName = "405ae must-fire (uac-r2 2026-12-24): the item's own Action was deleted, which empties the item's link: a plan of another Action writes nothing on the item and makes nothing beside it, the period says that a row of it is not verified, and a confirmation is refused; once the item is deleted, the next plan of the other Action makes the period's item, which is confirmed into the one Task")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnItemWhoseOwnActionWasDeleted_IsLeft_UntilItIsDeleted(bool ordinary)
+    {
+        var item = await HoldAsync();
+        _world.Events.Remove(RenewalWorld.ActionId);
+        item[EngineEventColumns.SourceAction] = null;
+        _world.Grant = RenewalWorld.NewGrant;
+        var before = Copy(item);
+        var others = Held(_world.Make(action: RenewalWorld.OtherAction).Only(Due));
+
+        foreach (var pass in new[] { "B", "B", "C" })
         {
-            (turns, last).Should().Be((200, ExecutorCodes.HeldItemUpdated));
-            Description(item).Should().BeNull();
+            var (result, _) = await PassAsync(others, pass, ordinary: ordinary);
+
+            result.Intents!.Single().Should().Match<IntentOutcome>(i => i.State == nameof(IntentState.NotChosen) && i.Code == ExecutorCodes.PeriodTaskUnproven);
+            Untouched(before, item);
+            Items().Should().ContainSingle();
         }
+
+        (await ConfirmAsync(item)).Refusal!.Should().Match<ClosureRefusal>(r => r.ErrorCode == ClosureCodes.NoSourceAction && r.Detail == ClosureService.NoSourceActionText);
+        Untouched(before, item);
+        _world.Events.Remove(item.Id);
+
+        var (made, _) = await PassAsync(others, "D", ordinary: ordinary);
+
+        made.Intents!.Single().State.Should().Be(nameof(IntentState.AwaitingConfirmation));
+        var taken = Items().Should().ContainSingle().Subject;
+        EngineRowSeal.Verify(taken, RenewalWorld.App).Verified!.SourceActionId.Should().Be(RenewalWorld.OtherAction);
+        (await ConfirmAsync(taken)).Refusal.Should().BeNull();
+        taken.GetAttributeValue<DateTime>(EventStateColumns.DueDate).Should().Be(new DateTime(2026, 9, 1));
+        _world.Members.Should().Equal(Due);
+    }
+
+    [Theory(DisplayName = "405ae: the period has an item of each of two Actions: the Action that is evaluated updates its own, and the other's is not written; it is shown as not updated when it is no longer of now, and with the code of another Action when it is of now and has another date")]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task AnItemOfEachAction_TheOwnIsUpdated(bool otherIsOfNow, bool ordinary)
+    {
+        var own = await HoldAsync();
+        if (otherIsOfNow)
+            _world.Grant = RenewalWorld.NewGrant;
+        _world.Events.Remove(own.Id); // Out of sight while the other Action's item is made, so that both are there.
+        var plan = Held(_world.Make(action: RenewalWorld.OtherAction).Only(Due));
+        await PassAsync(otherIsOfNow ? Differing("a later due date", plan) : plan, "other", ordinary: true);
+        var others = Items().Single();
+        _world.Events.Add(own.Id, own);
+        _world.Grant = RenewalWorld.NewGrant;
+        var before = Copy(others);
+
+        var (result, _) = await PassAsync(Held(_world.Make().Only(Due)), "again", ordinary: ordinary);
+
+        result.Intents!.Single().Should().Match<IntentOutcome>(i => i.Code == ExecutorCodes.HeldItemUpdated && i.EventId == own.Id);
+        Shown(result).Should().Equal((otherIsOfNow ? ExecutorCodes.HeldItemOtherAction : ExecutorCodes.HeldItemNotUpdated, others.Id));
+        Untouched(before, others);
+    }
+
+    [Theory(DisplayName = "405ae: the period has its Task beside the item of another Action whose dates differ: the Task answers and the item is shown for that, and when the period's Tasks cannot be read it is retried; the item is not written")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnItemOfAnotherActionBesideThePeriodsTask_IsShownForThat(bool ordinary)
+    {
+        var item = await HoldAsync(action: RenewalWorld.OtherAction);
+        _world.Events.Remove(item.Id); // Out of sight while the period's Task is made, so that both are there.
+        (await _world.RunAsync(_world.Make(version: 2).Only(Due), Guid.NewGuid())).Intents!.Single().State.Should().Be(nameof(IntentState.Applied), "the test's premise");
+        _world.Events.Add(item.Id, item);
+        _world.Grant = RenewalWorld.NewGrant;
+        var before = Copy(item);
+        var reads = 0;
+        _world.BeforeRead = q => RenewalWorld.NameOf(q) == "tasks" && ++reads == 2 ? throw new TimeoutException("dataverse") : Task.CompletedTask;
+
+        (await PassAsync(Held(_world.Make().Only(Due)), ordinary: ordinary)).Result.Code.Should().Be(ExecutorCodes.PeriodTasksUnread);
+        _world.BeforeRead = null;
+        var (result, _) = await PassAsync(Held(_world.Make().Only(Due)), ordinary: ordinary);
+
+        result.Intents!.Single().Should().Match<IntentOutcome>(i => i.Code == ExecutorCodes.PeriodTaskExists && i.EventId == _world.TaskRow(Due).Id);
+        Shown(result).Should().Equal((RenewalItemCodes.PeriodTaskExists, item.Id));
+        Untouched(before, item);
+    }
+
+    [Theory(DisplayName = "405ae must-fire (uac-r2 2026-12-24): what a person is shown for an item of another Action: only a reader of both Actions gets the code and the words that name another Action, and only for an earlier due date the two dates; any other reader gets those of an item that was not updated, with no date and no word of an Action")]
+    [InlineData(true, "2026-08-01", true)]
+    [InlineData(true, "2026-10-01", false)]
+    [InlineData(true, "2026-09-01", false)]
+    [InlineData(true, null, false)]
+    [InlineData(false, "2026-08-01", false)]
+    [InlineData(false, "2026-10-01", false)]
+    public void WhatAReaderIsShown(bool mayReadBoth, string? other, bool names)
+    {
+        var otherDue = other is null ? (DateOnly?)null : DateOnly.ParseExact(other, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+        var (code, text) = ExecutorCodes.OtherActionShown(mayReadBoth, new DateOnly(2026, 9, 1), otherDue);
+
+        code.Should().Be(mayReadBoth ? ExecutorCodes.HeldItemOtherAction : ExecutorCodes.HeldItemNotUpdated);
+        text.Contains("Action", StringComparison.OrdinalIgnoreCase).Should().Be(mayReadBoth);
+        text.Contains("earlier due date: 1 August 2026. This item is due on 1 September 2026.", StringComparison.Ordinal).Should().Be(names);
+        text.Any(char.IsDigit).Should().Be(names);
+        if (!mayReadBoth)
+            text.Should().Be(ExecutorCodes.HeldItemNotUpdatedText);
     }
 
     [Theory(DisplayName = "405n must-fire (uac-r2 2026-12-24): the plan of an item is believed only when its own source Action and its run's Action are both read as Actions of its right and the run row is that run: otherwise the item is left and shown, no second one is made, and a confirmation is refused")]
@@ -940,7 +1341,7 @@ public sealed class RenewalHeldItemTests
         var item = await HoldAsync(action: kind.StartsWith("the item's", StringComparison.Ordinal) ? RenewalWorld.OtherAction : null);
         _world.Grant = RenewalWorld.NewGrant;
         if (kind.StartsWith("the run's", StringComparison.Ordinal))
-            (await PassAsync(Held(_world.Make(action: RenewalWorld.OtherAction).Only(Due)), "B", ordinary: true)).Result.Intents!.Single().Code.Should().Be(ExecutorCodes.HeldItemUpdated, "the test's premise");
+            await LastPlannedAsync(item, Held(_world.Make(action: RenewalWorld.OtherAction).Only(Due)), "B");
         if (kind.EndsWith("is gone", StringComparison.Ordinal))
             _world.Events.Remove(RenewalWorld.OtherAction);
         else if (kind.EndsWith("names no right", StringComparison.Ordinal))
@@ -969,21 +1370,26 @@ public sealed class RenewalHeldItemTests
         Untouched(before, item);
     }
 
-    [Theory(DisplayName = "405n (uac-r2 2026-12-24): whether the run's Action is of the item's right cannot be read: nothing is written, and it is retried")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task AnActionThatCannotBeRead_IsRetried(bool finalDelivery)
+    [Theory(DisplayName = "405n (uac-r2 2026-12-24): whether the item's own Action is in force cannot be read, when the items are looked up or when the item is judged: that is never taken for not in force, nothing is written or made, and it is retried; for an ordinary run and a check pass")]
+    [InlineData(false, 1, true)]
+    [InlineData(true, 1, true)]
+    [InlineData(false, 2, true)]
+    [InlineData(true, 2, true)]
+    [InlineData(false, 1, false)]
+    [InlineData(false, 2, false)]
+    [InlineData(false, 3, false)]
+    public async Task AnOwnActionThatCannotBeRead_IsRetried(bool finalDelivery, int read, bool ordinary)
     {
         var item = await HoldAsync(action: RenewalWorld.OtherAction);
         _world.Grant = RenewalWorld.NewGrant;
         var plan = Held(_world.Make().Only(Due));
         var before = Copy(item);
         var asked = 0;
-        _world.BeforeRow = (table, id) => id == RenewalWorld.OtherAction && ++asked > 0 ? throw new TimeoutException("dataverse") : Task.CompletedTask;
+        _world.BeforeRow = (table, id) => id == RenewalWorld.OtherAction && ++asked == read ? throw new TimeoutException("dataverse") : Task.CompletedTask;
 
-        var (result, _) = await PassAsync(plan, finalDelivery: finalDelivery, ordinary: true);
+        var (result, _) = await PassAsync(plan, finalDelivery: finalDelivery, ordinary: ordinary);
 
-        asked.Should().BePositive("the test's premise");
+        asked.Should().BeGreaterThanOrEqualTo(read, "the test's premise");
         (result.State, result.Code).Should().Be((PlanExecutionState.Failed, ExecutorCodes.PeriodTasksUnread));
         Untouched(before, item);
         Items().Should().ContainSingle();
@@ -1072,10 +1478,10 @@ public sealed class RenewalHeldItemTests
         _world.Members.Should().BeEquivalentTo("period:4/grace", Instruction);
     }
 
-    [Theory(DisplayName = "405n must-fire (uac-r2 2026-12-24): undoing the completion Action whose evaluation updated the item lists what that Action made and not the item, which is the first Action's; so after an ordinary run and after a check pass")]
+    [Theory(DisplayName = "405n must-fire (uac-r2 2026-12-24): undoing the completion Action whose run the item names lists what that Action made and not the item, which is the first Action's; so after an ordinary run and after a check pass")]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task UndoingTheRunThatUpdatedTheItem_LeavesTheItem(bool ordinary)
+    public async Task UndoingTheRunTheItemNames_LeavesTheItem(bool ordinary)
     {
         var item = await HoldAsync();
         _world.Grant = RenewalWorld.NewGrant;
@@ -1088,8 +1494,9 @@ public sealed class RenewalHeldItemTests
         _world.Events[RenewalWorld.OtherAction] = completion.Sealed();
         var plan = _world.Make(action: RenewalWorld.OtherAction).Only(Instruction, Due);
         _world.Store(plan, EvaluateActionJobHandler.DefaultPassKey);
+        await LastPlannedAsync(item, plan, EvaluateActionJobHandler.DefaultPassKey);
         var (result, _) = await PassAsync(plan, ordinary ? EvaluateActionJobHandler.DefaultPassKey : "check-1", ordinary: ordinary);
-        result.Intents!.Select(i => i.Code).Should().Equal([null, ExecutorCodes.HeldItemUpdated], "the test's premise");
+        result.Intents!.Select(i => i.EventId).Should().Equal([_world.TaskRow(Instruction).Id, item.Id], "the test's premise");
         var made = _world.TaskRow(Instruction);
         made[EngineEventCreator.RegardingEventColumn] = new EntityReference(EngineEventColumns.Table, RenewalWorld.OtherAction);
 
@@ -1170,6 +1577,69 @@ public sealed class RenewalHeldItemTests
         }
     }
 
+    [Theory(DisplayName = "405d: a held Task closed by hand while its period was at the limit; the reinstatement is then no longer there: nothing is created and the closed item is shown in every evaluation, until it is deleted; the next evaluation then plans the period. A plan of another rule version is not blocked")]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task ClosedAtTheLimit_ThenAboveIt_IsShown_UntilTheItemIsDeleted(bool switchedOn, bool ordinary)
+    {
+        var item = await HoldAsync(raised: true);
+        _world.SwitchedOn = switchedOn;
+        _world.Reinstate(4);
+        Close(item);
+        _world.Reinstatements.Clear();
+
+        foreach (var pass in new[] { "check-2", "check-3" })
+        {
+            var (blocked, _) = await PassAsync(Held(_world.Make().Only(Due)), pass, ordinary: ordinary);
+
+            blocked.Intents!.Single().Should().Match<IntentOutcome>(i => i.State == nameof(IntentState.NotChosen) && i.EventId == item.Id);
+            blocked.Reviews.Should().ContainSingle().Which.Should().Match<RunDiagnostic>(r =>
+                r.Code == ExecutorCodes.PeriodBlockedByClosedItem && r.MemberKey == Due && r.RowIds!.Single() == item.Id, "it names the item and the period");
+            (Items().Count, _world.Members.Count).Should().Be((1, 0));
+        }
+
+        ExecutorCodes.PeriodBlockedByClosedItemText.Should().Contain("Delete the closed Task").And.Contain("ask someone who may");
+        var copy = Copy(item);
+        await PassAsync(Held(_world.Make(version: 4).Only(Due)), "check-4", ordinary: ordinary);
+        Items().Should().HaveCount(2, "another rule version has its own key");
+        foreach (var other in Items().Where(i => i.Id != item.Id))
+            _world.Events.Remove(other.Id);
+        Untouched(copy, item);
+
+        _world.Events.Remove(item.Id);
+        (await PassAsync(Held(_world.Make().Only(Due)), "check-5", ordinary: ordinary)).Result.Reviews.Should().BeNull();
+        Items().Should().ContainSingle().Which.Id.Should().NotBe(item.Id);
+    }
+
+    [Theory(DisplayName = "405d: closing, cancelling or deleting a held Task by hand says nothing about its period: the period's row keeps no outcome, no Decision Record is written and no Task is made, also after the next evaluation")]
+    [InlineData("closed", true)]
+    [InlineData("closed", false)]
+    [InlineData("cancelled", true)]
+    [InlineData("cancelled", false)]
+    [InlineData("deleted", true)]
+    [InlineData("deleted", false)]
+    public async Task AHeldTaskEndedByHand_RecordsNothing(string how, bool switchedOn)
+    {
+        var item = await HoldAsync(raised: true);
+        _world.SwitchedOn = switchedOn;
+        _world.Reinstate(4);
+        var before = Copy(_world.Renewal);
+
+        if (how == "deleted")
+            _world.Events.Remove(item.Id);
+        else
+            _world.Write(item, EventStateColumns.StatusCode, new OptionSetValue(how == "closed" ? EventStatusCode.Closed : EventStatusCode.Cancelled), RenewalWorld.Person);
+        await PassAsync(_world.Make().Only(), ordinary: true);
+
+        Untouched(before, _world.Renewal);
+        _world.Renewal.GetAttributeValue<OptionSetValue>(IpRenewalDecisionRules.OutcomeColumn).Should().BeNull();
+        _world.Records.Should().BeEmpty();
+        _world.Members.Should().BeEmpty();
+        Items().Should().HaveCount(how == "deleted" ? 0 : 1);
+    }
+
     [Theory(DisplayName = "405n must-fire (uac-r2 2026-12-24): an item this very run made and a person closed before the redelivery blocks the period too")]
     [InlineData(false)]
     [InlineData(true)]
@@ -1224,6 +1694,422 @@ public sealed class RenewalHeldItemTests
         result.Intents![^2].Code.Should().Be(kind == "the switch is off" ? ExecutorCodes.PeriodHeldBySwitch : ExecutorCodes.PeriodNotConfirmed);
         result.Intents![^1].Should().Match<IntentOutcome>(i => i.State == nameof(IntentState.NotChosen) && i.Code == ExecutorCodes.PeriodBlockedByClosedItem);
         Shown(result).Should().Equal((ExecutorCodes.PeriodBlockedByClosedItem, item.Id));
+    }
+
+    // ── Another Action's item, and a right with a reinstatement (405ae with 405d) ──
+
+    [Theory(DisplayName = "405d with 405ae must-fire: an item was planned before the right's reinstatement, its period is above the limit, and another Action's plan of now meets it: nothing is written, no second item and no Task is made, it is shown as not updated and its confirmation is refused, in both positions of the renewal switch; its own Action's next evaluation plans it again, after which it answers for both Actions and is confirmed")]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task AfterAReinstatement_AnItemOfAnotherAction_WaitsForItsOwn(bool switchedOn, bool ordinary)
+    {
+        var item = await HoldAsync(action: RenewalWorld.OtherAction, raised: true);
+        _world.SwitchedOn = switchedOn;
+        _world.Reinstate(3);
+        var before = Copy(item);
+        var others = Held(_world.Make().Only(Due));
+
+        foreach (var pass in new[] { "another", "another", "later" })
+        {
+            var (result, _) = await PassAsync(others, pass, ordinary: ordinary);
+
+            result.State.Should().Be(PlanExecutionState.Executed, pass);
+            result.Intents!.Single().Should().Match<IntentOutcome>(i => i.State == nameof(IntentState.NotChosen) && i.Code == ExecutorCodes.HeldItemNotUpdated && i.EventId == item.Id, pass);
+            Shown(result).Should().Equal((ExecutorCodes.HeldItemNotUpdated, item.Id));
+            Untouched(before, item);
+            Items().Should().ContainSingle();
+            _world.Members.Should().BeEmpty();
+        }
+
+        var refused = await ConfirmAsync(item);
+        refused.Refusal!.ErrorCode.Should().Be(RenewalItemCodes.OutOfDate);
+        RefusedWith(refused, before, item, 409, RenewalItemCodes.OutOfDateText);
+
+        (await PassAsync(Held(_world.Make(action: RenewalWorld.OtherAction).Only(Due)), "own", ordinary: ordinary)).Result.Intents!.Single()
+            .Should().Match<IntentOutcome>(i => i.Code == ExecutorCodes.HeldItemUpdated && i.EventId == item.Id);
+        var (after, _) = await PassAsync(others, "after", ordinary: ordinary);
+        after.Intents!.Single().Should().Match<IntentOutcome>(i => i.State == nameof(IntentState.AlreadyApplied) && i.Code == null && i.EventId == item.Id);
+        after.Reviews.Should().BeNull();
+        Items().Should().ContainSingle();
+        ConfirmedWith(await ConfirmAsync(item), item, null);
+        _world.Members.Should().Equal(Due);
+        EngineRowSeal.Verify(item, RenewalWorld.App).Verified!.SourceActionId.Should().Be(RenewalWorld.OtherAction);
+    }
+
+    public static TheoryData<int, bool, bool, int> AtTheLimit()
+    {
+        var data = new TheoryData<int, bool, bool, int>();
+        foreach (var limit in new[] { 4, 5 })
+            foreach (var switchedOn in new[] { true, false })
+                foreach (var ordinary in new[] { false, true })
+                    foreach (var planned in new[] { 4, 6 })
+                        data.Add(limit, switchedOn, ordinary, planned);
+        return data;
+    }
+
+    [Theory(DisplayName = "405d with 405ae must-fire: the item of another Action is of a period at or below the limit of the right's reinstatement: a plan of now, for that period or for a later one, makes nothing for the item's period and writes nothing to the item; an ordinary run and a check pass end before they read it, so neither shows it, and never as another Action's; its confirmation says that it is not needed. In both positions of the renewal switch")]
+    [MemberData(nameof(AtTheLimit))]
+    public async Task AfterAReinstatement_AnItemOfAnotherActionAtTheLimit_IsNotNeeded(int limit, bool switchedOn, bool ordinary, int planned)
+    {
+        var item = await HoldAsync(action: RenewalWorld.OtherAction, raised: true);
+        _world.SwitchedOn = switchedOn;
+        _world.Reinstate(limit);
+        var before = Copy(item);
+
+        var (result, _) = await PassAsync(Held(_world.Make(period: planned).Only($"period:{planned}/due")), ordinary: ordinary);
+
+        result.State.Should().Be(PlanExecutionState.Executed);
+        var (state, code) = (planned, ordinary) switch
+        {
+            (4, true) => (IntentState.NotChosen, ExecutorCodes.PeriodSettled),
+            (4, false) => (IntentState.Refused, ExecutorCodes.PeriodSettled),
+            (_, true) => (IntentState.AwaitingConfirmation, null),
+            _ => (IntentState.NotChosen, ExecutorCodes.NotInThisPass),
+        };
+        result.Intents!.Single().Should().Match<IntentOutcome>(i => i.State == state.ToString() && i.Code == code && i.EventId != item.Id);
+        Shown(result).Should().BeEmpty();
+        Untouched(before, item);
+        Items().Where(i => Text(i, EngineEventColumns.MemberKey) == Due).Should().ContainSingle();
+        _world.Members.Should().BeEmpty();
+
+        var refused = await ConfirmAsync(item);
+        refused.Refusal!.ErrorCode.Should().Be(RenewalItemCodes.NotNeeded);
+        RefusedWith(refused, before, item, 409, RenewalItemCodes.ReinstatedText);
+    }
+
+    [Theory(DisplayName = "405d with 405ae must-fire: the reinstatement that leaves the period behind is recorded when another Action's run has begun, before its pass reads the inputs: nothing is made or written; a check pass shows the item as not needed, never as another Action's, and an ordinary run reads no item. In both positions of the renewal switch")]
+    [InlineData(4, true, false)]
+    [InlineData(4, true, true)]
+    [InlineData(4, false, false)]
+    [InlineData(4, false, true)]
+    [InlineData(5, true, false)]
+    [InlineData(5, false, false)]
+    public async Task AReinstatementDuringTheRun_AnItemOfAnotherAction_IsNotNeeded(int limit, bool switchedOn, bool ordinary)
+    {
+        var item = await HoldAsync(action: RenewalWorld.OtherAction, raised: true);
+        _world.SwitchedOn = switchedOn;
+        var plan = Held(_world.Make().Only(Due));
+        var before = Copy(item);
+        ReinstateBeforeTheInputs(limit);
+
+        var (result, _) = await PassAsync(plan, ordinary: ordinary);
+
+        result.State.Should().Be(PlanExecutionState.Executed);
+        result.Intents!.Single().Should().Match<IntentOutcome>(i => i.State == nameof(IntentState.NotChosen) && i.Code == ExecutorCodes.PeriodSettled && i.EventId == null);
+        Shown(result).Should().Equal(ordinary ? [] : [(RenewalItemCodes.NotNeeded, item.Id)]);
+        Untouched(before, item);
+        Items().Should().ContainSingle();
+        _world.Members.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "405d with 405ae must-fire: the item's own Action is about another right now, and the right has a reinstatement whose limit is below the period: the other Action's run makes the period's own item, and the old one is shown as moved in every run and never written, in both positions of the renewal switch; the new item is confirmed into the one Task")]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task AfterAReinstatement_AMovedActionsItemAboveTheLimit_IsShown(bool switchedOn, bool ordinary)
+    {
+        var old = await HoldAsync(action: RenewalWorld.OtherAction, raised: true);
+        Move(RenewalWorld.OtherAction);
+        _world.SwitchedOn = switchedOn;
+        _world.Reinstate(3);
+        var before = Copy(old);
+        var plan = Held(_world.Make().Only(Due));
+
+        foreach (var (pass, state) in new[] { ("B", IntentState.AwaitingConfirmation), ("B", IntentState.AwaitingConfirmation), ("C", IntentState.AlreadyApplied) })
+        {
+            var (result, _) = await PassAsync(plan, pass, ordinary: ordinary);
+
+            result.State.Should().Be(PlanExecutionState.Executed, pass);
+            result.Intents!.Single().Should().Match<IntentOutcome>(i => i.State == state.ToString() && i.Code == null && i.EventId != old.Id && i.EventId != null, pass);
+            Shown(result).Should().Equal((ExecutorCodes.HeldItemActionMoved, old.Id));
+            Untouched(before, old);
+            Items().Should().HaveCount(2);
+        }
+
+        var own = Items().Single(i => i.Id != old.Id);
+        ConfirmedWith(await ConfirmAsync(own), own, null);
+        _world.Members.Should().Equal(Due);
+        Untouched(before, old);
+    }
+
+    [Theory(DisplayName = "405d with 405ae must-fire: the item's own Action is about another right now, and the period is at or below the limit of the right's reinstatement: nothing is made and nothing is written, in both positions of the renewal switch; a run that ends before it reads the items shows none, and a check pass that reads them shows the item as moved, once, and not as one that is not needed")]
+    [InlineData(4, true, "ordinary")]
+    [InlineData(4, true, "check")]
+    [InlineData(4, true, "recorded during the check")]
+    [InlineData(4, false, "ordinary")]
+    [InlineData(4, false, "check")]
+    [InlineData(4, false, "recorded during the check")]
+    [InlineData(5, true, "recorded during the check")]
+    [InlineData(5, false, "recorded during the check")]
+    public async Task AfterAReinstatement_AMovedActionsItemAtTheLimit_MakesNothing(int limit, bool switchedOn, string kind)
+    {
+        var old = await HoldAsync(action: RenewalWorld.OtherAction, raised: true);
+        Move(RenewalWorld.OtherAction);
+        _world.SwitchedOn = switchedOn;
+        var before = Copy(old);
+        if (kind != "recorded during the check")
+            _world.Reinstate(limit);
+        var plan = Held(_world.Make().Only(Due));
+        if (kind == "recorded during the check")
+            ReinstateBeforeTheInputs(limit);
+
+        var (result, _) = await PassAsync(plan, ordinary: kind == "ordinary");
+
+        result.State.Should().Be(PlanExecutionState.Executed);
+        result.Intents!.Single().Should().Match<IntentOutcome>(i =>
+            i.State == (kind == "check" ? nameof(IntentState.Refused) : nameof(IntentState.NotChosen)) && i.Code == ExecutorCodes.PeriodSettled && i.EventId == null);
+        Shown(result).Should().Equal(kind == "recorded during the check" ? [(ExecutorCodes.HeldItemActionMoved, old.Id)] : []);
+        Untouched(before, old);
+        Items().Should().ContainSingle();
+        _world.Members.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "405d with 405ae must-fire: the right's reinstatement cannot be read when another Action's run comes to the item: nothing is written or shown and the run is retried; the next one shows the item. In both positions of the renewal switch")]
+    [InlineData("from the start", true, false)]
+    [InlineData("from the start", false, false)]
+    [InlineData("from the start", true, true)]
+    [InlineData("from the start", false, true)]
+    [InlineData("at the item", true, false)]
+    [InlineData("at the item", true, true)]
+    [InlineData("at the item", false, false)]
+    [InlineData("at the item", false, true)]
+    public async Task AnUnreadReinstatement_BesideAnItemOfAnotherAction_IsRetried(string from, bool switchedOn, bool ordinary)
+    {
+        var item = await HoldAsync(action: RenewalWorld.OtherAction, raised: true);
+        _world.SwitchedOn = switchedOn;
+        _world.Reinstate(3);
+        var before = Copy(item);
+        var plan = Held(_world.Make().Only(Due));
+        UnreadReinstatement(from);
+
+        var (failed, _) = await PassAsync(plan, ordinary: ordinary);
+
+        (failed.State, failed.Code).Should().Be((PlanExecutionState.Failed, ExecutorCodes.RenewalInputsUnavailable));
+        failed.Intents!.Single().Should().Match<IntentOutcome>(i => i.State == nameof(IntentState.Failed) && i.Code == ExecutorCodes.RenewalInputsUnavailable);
+        Shown(failed).Should().BeEmpty();
+        Untouched(before, item);
+        Items().Should().ContainSingle();
+        _world.Members.Should().BeEmpty();
+
+        (_world.ReinstatementsFault, _world.InputsFault, _world.AfterInputs) = (null, null, null);
+        Shown((await PassAsync(plan, ordinary: ordinary)).Result).Should().Equal((ExecutorCodes.HeldItemNotUpdated, item.Id));
+        Untouched(before, item);
+    }
+
+    [Theory(DisplayName = "405d with 405ae must-fire: the right's reinstatement is not trusted when another Action's run is for the item's period: nothing is written or made, the Task has the code of a period that cannot be told, and the item is not judged; its confirmation is refused as out of date. In both positions of the renewal switch, also for the item's own Action's run")]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, false)]
+    [InlineData(false, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, true, true)]
+    [InlineData(false, true, true)]
+    public async Task ANotTrustedReinstatement_BesideAnItemOfAnotherAction_SaysNothingOfIt(bool switchedOn, bool ordinary, bool own)
+    {
+        var item = await HoldAsync(action: RenewalWorld.OtherAction, raised: true);
+        _world.SwitchedOn = switchedOn;
+        var record = _world.Reinstate(3);
+        var before = Copy(item);
+        var plan = Held(_world.Make(action: own ? RenewalWorld.OtherAction : null).Only(Due));
+        Shared.Ip.IpReinstatementSamples.ChangedForAPerson(record);
+
+        var (result, _) = await PassAsync(plan, ordinary: ordinary);
+
+        result.State.Should().Be(PlanExecutionState.Executed);
+        result.Intents!.Single().Should().Match<IntentOutcome>(i =>
+            i.State == (ordinary ? nameof(IntentState.NotChosen) : nameof(IntentState.Refused)) && i.Code == ExecutorCodes.PeriodOutcomeUnknown && i.EventId == null);
+        Shown(result).Should().BeEmpty();
+        Untouched(before, item);
+        Items().Should().ContainSingle();
+        _world.Members.Should().BeEmpty();
+        var refused = await ConfirmAsync(item);
+        refused.Refusal!.ErrorCode.Should().Be(RenewalItemCodes.OutOfDate);
+        RefusedWith(refused, before, item, 409, RenewalItemCodes.OutOfDateText);
+    }
+
+    /// <summary>The right's reinstatement is recorded when the run's pass reads the right's rows, just before it reads the facts.</summary>
+    private void ReinstateBeforeTheInputs(int limit) => _world.BeforeRead = q =>
+    {
+        if (RenewalWorld.NameOf(q) == "rows" && _world.Reinstatements.Count == 0)
+            _world.Reinstate(limit);
+        return Task.CompletedTask;
+    };
+
+    /// <summary>The right's reinstatement cannot be read, by the guard or for the facts: from the start, or from the read of the facts that follows the run's own.</summary>
+    private void UnreadReinstatement(string from)
+    {
+        var fault = new TimeoutException("records");
+        if (from == "from the start")
+        {
+            (_world.ReinstatementsFault, _world.InputsFault) = (fault, Unread());
+            return;
+        }
+
+        FactsFaultFrom(2, () =>
+        {
+            _world.ReinstatementsFault = fault;
+            return Unread();
+        });
+    }
+
+    /// <summary>What the read of a right's facts throws when the right's reinstatements cannot be read: a fault with that cause, or that fault itself.</summary>
+    private static Exception Unread(bool bare = false) =>
+        bare ? new IpReinstatementUnreadException() : new InvalidOperationException("facts", new IpReinstatementUnreadException());
+
+    /// <summary>The facts cannot be read from the given read of a run on.</summary>
+    private void FactsFaultFrom(int read, Func<Exception> fault)
+    {
+        var reads = 0;
+        _world.AfterInputs = () => ++reads < read ? Task.CompletedTask : throw fault();
+    }
+
+    public static TheoryData<string, bool, bool, bool> EndedDuringTheRun()
+    {
+        var data = new TheoryData<string, bool, bool, bool>();
+        foreach (var kind in new[] { "limit 4", "limit 5", "not trusted", "paid", "abandoned" })
+            foreach (var switchedOn in new[] { true, false })
+                foreach (var ordinary in new[] { false, true })
+                    foreach (var own in new[] { false, true })
+                        data.Add(kind, switchedOn, ordinary, own);
+        return data;
+    }
+
+    [Theory(DisplayName = "405d with 405ae must-fire: the period ends, or can be told no more, after the run's pass and before the read that compares the item: the Task has the period's own code, nothing is written, no second item and no Task is made; a check pass shows the item of an ended period as not needed, and nothing else is shown. The same for another Action's item and for the own Action's that would be updated, in both positions of the renewal switch")]
+    [MemberData(nameof(EndedDuringTheRun))]
+    public async Task ThePeriodEndsBeforeTheItemIsCompared_ItsOwnCodeAnswers(string kind, bool switchedOn, bool ordinary, bool own)
+    {
+        var record = kind == "not trusted" ? _world.Reinstate(3) : null;
+        var item = await HoldAsync(action: own ? null : RenewalWorld.OtherAction, raised: true);
+        _world.SwitchedOn = switchedOn;
+        if (own)
+            _world.Grant = RenewalWorld.NewGrant; // the item is out of date, so its own Action's run reads again to update it
+        var plan = Held(_world.Make().Only(Due));
+        var before = Copy(item);
+        var ended = false;
+        _world.BeforeRead = q =>
+        {
+            if (ended || RenewalWorld.NameOf(q) != "tasks")
+                return Task.CompletedTask;
+            ended = true;
+            if (record is not null)
+                Shared.Ip.IpReinstatementSamples.ChangedForAPerson(record);
+            else if (kind.StartsWith("limit", StringComparison.Ordinal))
+                _world.Reinstate(kind[^1] - '0');
+            else
+                SetOutcome(paid: kind == "paid");
+            return Task.CompletedTask;
+        };
+
+        var (result, _) = await PassAsync(plan, ordinary: ordinary);
+
+        ended.Should().BeTrue("the test's premise");
+        result.State.Should().Be(PlanExecutionState.Executed);
+        var code = kind switch
+        {
+            "not trusted" => ExecutorCodes.PeriodOutcomeUnknown,
+            "abandoned" => ExecutorCodes.PeriodStandingAbandoned,
+            _ => ExecutorCodes.PeriodSettled,
+        };
+        result.Intents!.Single().Should().Match<IntentOutcome>(i => i.State == nameof(IntentState.NotChosen) && i.Code == code && i.EventId == null);
+        Shown(result).Should().Equal(ordinary || kind == "not trusted" ? [] : [(RenewalItemCodes.NotNeeded, item.Id)]);
+        Untouched(before, item);
+        Items().Should().ContainSingle();
+        _world.Members.Should().BeEmpty();
+    }
+
+    public static TheoryData<int, bool, bool, bool> UnreadForTheOwnRun()
+    {
+        var data = new TheoryData<int, bool, bool, bool>();
+        foreach (var read in new[] { 1, 2 })
+            foreach (var bare in new[] { true, false })
+                foreach (var switchedOn in new[] { true, false })
+                    foreach (var ordinary in new[] { false, true })
+                        data.Add(read, bare, switchedOn, ordinary);
+        return data;
+    }
+
+    [Theory(DisplayName = "405d with 405ae must-fire: the item's own Action's run cannot read the right's reinstatement among the facts, at its pass or at the one before the update: nothing is written or shown and the run is retried, in both positions of the renewal switch; the next one updates the item, once")]
+    [MemberData(nameof(UnreadForTheOwnRun))]
+    public async Task AnUnreadReinstatement_InTheOwnActionsRun_IsRetried(int read, bool bare, bool switchedOn, bool ordinary)
+    {
+        var item = await HoldAsync(raised: true);
+        _world.SwitchedOn = switchedOn;
+        _world.Grant = RenewalWorld.NewGrant;
+        var before = Copy(item);
+        var plan = Held(_world.Make().Only(Due));
+        FactsFaultFrom(read, () => Unread(bare));
+
+        var (failed, _) = await PassAsync(plan, ordinary: ordinary);
+
+        (failed.State, failed.Code).Should().Be((PlanExecutionState.Failed, ExecutorCodes.RenewalInputsUnavailable));
+        failed.Intents!.Single().Should().Match<IntentOutcome>(i => i.State == nameof(IntentState.Failed) && i.Code == ExecutorCodes.RenewalInputsUnavailable);
+        Shown(failed).Should().BeEmpty();
+        Untouched(before, item);
+        Items().Should().ContainSingle();
+        _world.Members.Should().BeEmpty();
+
+        _world.AfterInputs = null;
+        (await PassAsync(plan, ordinary: ordinary)).Result.Intents!.Single().Should().Match<IntentOutcome>(i => i.Code == ExecutorCodes.HeldItemUpdated && i.EventId == item.Id);
+        Writes().Should().ContainSingle();
+        Items().Should().ContainSingle();
+    }
+
+    [Theory(DisplayName = "405d with 405ae must-fire: the reinstatement still cannot be read at the last delivery: the run ends as failed with that code, never as executed, and the item is neither written nor shown. For another Action's item and the own Action's, in both positions of the renewal switch")]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, true)]
+    [InlineData(false, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(false, false, true)]
+    [InlineData(false, true, true)]
+    public async Task AnUnreadReinstatement_AtTheLastDelivery_FailsTheRun(bool switchedOn, bool ordinary, bool own)
+    {
+        var item = await HoldAsync(action: own ? null : RenewalWorld.OtherAction, raised: true);
+        _world.SwitchedOn = switchedOn;
+        if (own)
+            _world.Grant = RenewalWorld.NewGrant;
+        var before = Copy(item);
+        var plan = Held(_world.Make().Only(Due));
+        FactsFaultFrom(2, () => Unread());
+
+        var (failed, _) = await PassAsync(plan, finalDelivery: true, ordinary: ordinary);
+
+        (failed.State, failed.Code).Should().Be((PlanExecutionState.Failed, ExecutorCodes.RenewalInputsUnavailable));
+        failed.Intents!.Single().Should().Match<IntentOutcome>(i => i.State == nameof(IntentState.Failed) && i.Code == ExecutorCodes.RenewalInputsUnavailable);
+        Shown(failed).Should().BeEmpty();
+        Untouched(before, item);
+        Items().Should().ContainSingle();
+        _world.Members.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "405d with 405ae must-not-fire: with the renewal switch off any other fault of the read that compares another Action's item, of the facts or of the period's row, delays nothing and says nothing about the period: the run is executed and the item is shown as one that could not be compared")]
+    [InlineData("facts", false)]
+    [InlineData("facts", true)]
+    [InlineData("rows", false)]
+    [InlineData("rows", true)]
+    public async Task WhileTheSwitchIsOff_AnotherFault_DelaysNothing(string what, bool ordinary)
+    {
+        var item = await HoldAsync(action: RenewalWorld.OtherAction, raised: true);
+        _world.SwitchedOn = false;
+        var before = Copy(item);
+        var plan = Held(_world.Make().Only(Due));
+        var rows = 0;
+        if (what == "facts")
+            FactsFaultFrom(2, () => new InvalidOperationException("facts", new TimeoutException("records")));
+        else
+            _world.BeforeRead = q => RenewalWorld.NameOf(q) == "rows" && ++rows == 2 ? throw new TimeoutException("rows") : Task.CompletedTask;
+
+        var (result, _) = await PassAsync(plan, ordinary: ordinary);
+
+        if (what == "rows")
+            rows.Should().BeGreaterThanOrEqualTo(2, "the test's premise");
+        result.State.Should().Be(PlanExecutionState.Executed);
+        result.Intents!.Single().Should().Match<IntentOutcome>(i => i.State == nameof(IntentState.NotChosen) && i.Code == ExecutorCodes.RenewalInputsUnavailable && i.EventId == item.Id);
+        Shown(result).Should().Equal((ExecutorCodes.RenewalInputsUnavailable, item.Id));
+        Untouched(before, item);
+        Items().Should().ContainSingle();
+        _world.Members.Should().BeEmpty();
     }
 
     // ── No longer needed ──
@@ -1381,6 +2267,135 @@ public sealed class RenewalHeldItemTests
         Shown(result).Should().Equal(switchedOn ? [] : [(RenewalItemCodes.NotPlanned, item.Id)]);
     }
 
+    [Theory(DisplayName = "405d: the right's reinstatements cannot be read after the plan: nothing is said about the item, in both positions of the switch, and the pass is retried, or still owed")]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task UnreadReinstatements_SayNothingAboutAnItem(bool switchedOn, bool finalDelivery)
+    {
+        await HoldAsync();
+        _world.SwitchedOn = switchedOn;
+        _world.BeforeRead = q =>
+        {
+            if (RenewalWorld.NameOf(q) == "tasks")
+                _world.ReinstatementsFault = new TimeoutException("records");
+            return Task.CompletedTask;
+        };
+
+        var (result, _) = await PassAsync(_world.Make().Only(), finalDelivery: finalDelivery);
+
+        (result.State, result.Code).Should().Be((PlanExecutionState.Failed, ExecutorCodes.RenewalInputsUnavailable));
+        Shown(result).Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "405d must-fire: a reinstatement recorded after the plan leaves the item's period behind and the period's row cannot be read: the item is shown as not needed, in both positions of the switch; above the limit the row's fault is what it was")]
+    [InlineData(4, true)]
+    [InlineData(4, false)]
+    [InlineData(3, true)]
+    [InlineData(3, false)]
+    public async Task AnUnreadRow_OfASkippedPeriod_IsNotNeeded(int limit, bool switchedOn)
+    {
+        var item = await HoldAsync();
+        _world.SwitchedOn = switchedOn;
+        _world.BeforeRead = q =>
+        {
+            if (RenewalWorld.NameOf(q) == "tasks" && _world.Reinstatements.Count == 0)
+                _world.Reinstate(limit);
+            return RenewalWorld.NameOf(q) == "row" ? throw new TimeoutException("row") : Task.CompletedTask;
+        };
+
+        var (result, _) = await PassAsync(_world.Make().Only());
+
+        if (limit == 3 && switchedOn)
+        {
+            (result.State, result.Code).Should().Be((PlanExecutionState.Failed, ExecutorCodes.RenewalInputsUnavailable));
+            Shown(result).Should().BeEmpty();
+            return;
+        }
+
+        result.State.Should().Be(PlanExecutionState.Executed);
+        Shown(result).Should().Equal((limit == 4 ? RenewalItemCodes.NotNeeded : RenewalItemCodes.NotPlanned, item.Id));
+    }
+
+    public static TheoryData<string, bool, bool> ReinstatedPasses()
+    {
+        var data = new TheoryData<string, bool, bool>();
+        foreach (var reinstatement in new[] { "limit 4", "limit 5", "not trusted" })
+            foreach (var switchedOn in new[] { true, false })
+                foreach (var otherPeriod in new[] { true, false })
+                    data.Add(reinstatement, switchedOn, otherPeriod);
+        return data;
+    }
+
+    [Theory(DisplayName = "405d CheckPeriod must-fire: a pass for a period the right's reinstatements leave behind is refused as well when the plan holds nothing of the period: nothing of it is read, written or shown, and the run says so with the code of the refusal and the period, in both positions of the switch")]
+    [MemberData(nameof(ReinstatedPasses))]
+    public async Task ACheckPassWithoutAnIntent_IsRefusedToo(string reinstatement, bool switchedOn, bool otherPeriod)
+    {
+        var item = await HoldAsync(raised: true);
+        var before = Copy(item);
+        _world.SwitchedOn = switchedOn;
+        var record = _world.Reinstate(reinstatement == "limit 5" ? 5 : 4);
+        if (reinstatement == "not trusted")
+            Shared.Ip.IpReinstatementSamples.ChangedForAPerson(record);
+        var plan = otherPeriod ? _world.Make(period: 6) : _world.Make().Only();
+        var run = _world.Store(plan, "check-1");
+        List<string> read = [];
+        _world.BeforeRead = q =>
+        {
+            read.Add(RenewalWorld.NameOf(q));
+            return Task.CompletedTask;
+        };
+        _world.Lease.Calls.Clear();
+
+        var result = await _world.Executor().ExecuteAsync(_world.RequestOf(plan, run) with { CheckPeriod = Four }, CancellationToken.None);
+
+        var (code, severity) = reinstatement == "not trusted"
+            ? (ExecutorCodes.PeriodOutcomeUnknown, RunDiagnosticSeverity.Review) : (ExecutorCodes.PeriodSettled, RunDiagnosticSeverity.Info);
+        result.State.Should().Be(PlanExecutionState.Executed);
+        result.Intents!.All(i => i.Code == ExecutorCodes.NotInThisPass).Should().BeTrue();
+        result.Reviews.Should().ContainSingle().Which.Should().Be(
+            new RunDiagnostic(RunDiagnostics.RenewalPeriodReviewKind, severity, MemberKey: "period:4", Code: code));
+        read.Should().BeEmpty();
+        _world.Lease.Calls.Should().BeEmpty();
+        Untouched(before, item);
+    }
+
+    [Theory(DisplayName = "405d CheckPeriod: a pass for a period above the limit that the plan does not hold goes on as before: its held item is shown")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ACheckPassWithoutAnIntent_GoesOnAboveTheLimit(bool switchedOn)
+    {
+        var item = await HoldAsync();
+        _world.SwitchedOn = switchedOn;
+        _world.Reinstate(3);
+
+        Shown((await PassAsync(_world.Make().Only())).Result).Should().Equal(("rules.renewal.held_item_not_planned", item.Id));
+    }
+
+    [Theory(DisplayName = "405d CheckPeriod: the reinstatements cannot be read and the plan holds nothing of the period: the pass fails with the code and reads nothing, in both positions of the switch, and the next one goes on")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ACheckPassWithoutAnIntent_IsRetried(bool switchedOn)
+    {
+        var item = await HoldAsync();
+        _world.SwitchedOn = switchedOn;
+        _world.ReinstatementsFault = new TimeoutException("records");
+        var tasks = 0;
+        _world.BeforeRead = q =>
+        {
+            tasks += RenewalWorld.NameOf(q) == "tasks" ? 1 : 0;
+            return Task.CompletedTask;
+        };
+
+        var (failed, _) = await PassAsync(_world.Make().Only());
+
+        (failed.State, failed.Code, tasks).Should().Be((PlanExecutionState.Failed, ExecutorCodes.RenewalInputsUnavailable, 0));
+        failed.Reviews.Should().BeNull();
+        _world.ReinstatementsFault = null;
+        Shown((await PassAsync(_world.Make().Only())).Result).Should().Equal(("rules.renewal.held_item_not_planned", item.Id));
+    }
+
     [Theory(DisplayName = "405n: the period's items cannot be read after the plan: the pass is retried, or still owed")]
     [InlineData(false)]
     [InlineData(true)]
@@ -1505,9 +2520,12 @@ public sealed class RenewalHeldItemTests
     public void TheTexts_SayWhatHelps()
     {
         RenewalItemCodes.NotNeededText.Should().Contain("Close it");
-        string[] others = [ExecutorCodes.HeldItemNotUpdatedText, ExecutorCodes.HeldItemNewerVersionText, ExecutorCodes.PeriodBlockedByClosedItemText, RenewalItemCodes.NotPlannedText];
+        string[] others = [ExecutorCodes.HeldItemNotUpdatedText, ExecutorCodes.HeldItemOtherActionText, ExecutorCodes.HeldItemActionMovedText, ExecutorCodes.PeriodTaskUnprovenText,
+            RenewalItemCodes.PeriodTaskUnprovenText, ClosureService.NoSourceActionText, ExecutorCodes.HeldItemNewerVersionText, ExecutorCodes.PeriodBlockedByClosedItemText, RenewalItemCodes.NotPlannedText];
         others.Should().OnlyContain(t => t.Contains("delete", StringComparison.OrdinalIgnoreCase));
         ExecutorCodes.HeldItemTextFullText.Should().Contain("Shorten the description");
+        string[] nextCalculation = [ExecutorCodes.HeldItemNotUpdatedText, ExecutorCodes.PeriodTaskUnprovenText, ClosureService.NoSourceActionText];
+        nextCalculation.Should().OnlyContain(t => t.Contains("the next calculation", StringComparison.Ordinal) && !t.Contains("administrator", StringComparison.Ordinal));
         others.Append(ExecutorCodes.HeldItemTextFullText).Should().OnlyContain(t => !t.Contains("close it", StringComparison.OrdinalIgnoreCase) && !t.Contains("or close", StringComparison.OrdinalIgnoreCase));
     }
 
@@ -1552,6 +2570,36 @@ public sealed class RenewalHeldItemTests
         return (await _world.Executor().ExecuteAsync(_world.RequestOf(plan, run, finalDelivery) with { CheckPeriod = ordinary ? null : only ?? Four }, CancellationToken.None), run);
     }
 
+    /// <summary>
+    /// Leaves <paramref name="item"/>, whose own Action stays <see cref="RenewalWorld.ActionId"/>, as last planned by the run of <paramref name="plan"/>: the one write of an
+    /// update, whichever Action's run it is.
+    /// </summary>
+    private async Task<Guid> LastPlannedAsync(Entity item, RenewalWorld.MadePlan plan, string pass)
+    {
+        var run = _world.Store(plan, pass);
+        var rule = plan.Only(Due).Plan.Intents.Single().Rule;
+        var written = await RenewalGuards.Events(_world.Entities.Object).PlanHeldItemAgainAsync(new EngineRunRoute(EngineRunKind.Evaluation, run),
+            new EngineEventHeldPlan(item.Id, new EngineEventStamp(rule.RuleKey, rule.Version.ToString(CultureInfo.InvariantCulture), plan.Plan.Release!, rule.ContentHash),
+                RenewalWorld.ActionId, RenewalWorld.RightId, Due, item.RowVersion, Text(item, EngineEventColumns.RunId), [Lines]), CancellationToken.None);
+        written.Outcome.Should().Be(EngineEventWriteOutcome.Written, "the test's premise");
+        return run;
+    }
+
+    /// <summary><paramref name="plan"/>, whose due Task differs from the one the world's facts give in <paramref name="kind"/> alone.</summary>
+    private static RenewalWorld.MadePlan Differing(string kind, RenewalWorld.MadePlan plan)
+    {
+        var task = (CreateTaskIntent)plan.Plan.Intents.Single();
+        task = kind switch
+        {
+            "an earlier due date" => task with { DueDate = new LocalDate(2026, 5, 1) },
+            "a later due date" => task with { DueDate = new LocalDate(2026, 8, 1) },
+            "another final due date" => task with { FinalDueDate = new LocalDate(2026, 12, 1) },
+            "another Task type" => task with { TypeCode = "PAT.ANOTHER" },
+            _ => task,
+        };
+        return plan with { Plan = plan.Plan with { Intents = [task] } };
+    }
+
     /// <summary>The due Task of rule OTHER, held for a person by an ordinary run that stored its plan.</summary>
     private async Task<Entity> HoldOtherRuleAsync()
     {
@@ -1569,6 +2617,17 @@ public sealed class RenewalHeldItemTests
     private Task<ConfirmResult> ConfirmAsync(Entity item) => _world.Closures().ConfirmAsync(
         item.Id, new TaskConfirmRequest(RenewalWorld.RightId, item.RowVersion),
         new ClosureCaller(RenewalWorld.Person, new DateOnly(2026, 1, 1), (_, _) => Task.FromResult(true)), CancellationToken.None);
+
+    /// <summary>An attempt to accept <paramref name="item"/> as a held change; what follows the check of the row itself is never asked.</summary>
+    private Task<FieldWriteResult> AcceptAsync(Entity item)
+    {
+        var other = new Recalculation.RecalculationWorld();
+        return new AcceptHeldChangeService(_world.Entities.Object, other.Fields(), _world.Guard(), other.ChangeSets.Store,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<AcceptHeldChangeService>.Instance).AcceptAsync(item.Id, item.Id, RenewalWorld.Person, item.RowVersion, CancellationToken.None);
+    }
+
+    /// <summary>A person makes <paramref name="action"/> about another right.</summary>
+    private void Move(Guid action) => _world.Events[action][EngineEventRegardingLock.RightColumn] = new EntityReference("sprk_ipright", RenewalWorld.OtherRight);
 
     /// <summary>A person closes an item without confirming it.</summary>
     private void Close(Entity item) => _world.Write(item, EventStateColumns.StatusCode, new OptionSetValue(EventStatusCode.Closed), RenewalWorld.Person);

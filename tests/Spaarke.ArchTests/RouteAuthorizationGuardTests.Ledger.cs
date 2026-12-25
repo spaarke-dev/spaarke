@@ -212,6 +212,12 @@ public partial class RouteAuthorizationGuardTests
             + "(no Read, an absent row or a probe fault: the uniform 404; Read without Write on the target: 403). An unknown held change and one naming another row "
             + "are the same uniform 404. AcceptHeldChangeService.AcceptAsync's only caller (AcceptHeldChangeCallerGuardTests) (spaarke-rules-engine-r1 task 422). "
             + "401/403/404 proven by tests/integration/auth/Rules/HeldChangeAcceptAuthTests.cs."),
+        new GovernedFile("Api/Rules/RulesReminderSweepEndpoints.cs", Scope.GroupGated,
+            "/api/rules/tasks/{taskId}/reminders/{offset}/snooze, /suppress and /override — internal users only (the closure routes' RequireInternalCallerAsync; a contact, a "
+            + "flagged or unresolvable caller or a lookup fault is 403), then RecordRouteAccessAuthorizationFilter on the Task's sprk_event row, as the caller: \"read\" for a snooze "
+            + "(owner ruling 2026-12-23: it moves the caller's own reminder only), \"write\" for suppress and override (no Read, an absent row or a probe fault: the uniform 404; "
+            + "Read without Write: 403). The person a snooze belongs to is the systemuserid the first filter resolved, never the request's (spaarke-rules-engine-r1 #4473). "
+            + "401/403/404 proven by tests/integration/auth/Rules/ReminderRequestAuthTests.cs."),
         new GovernedFile("Api/Rules/RulesClosuresEndpoints.cs", Scope.GroupGated,
             "/api/rules/tasks/{taskId}/close, /api/rules/tasks/{taskId}/confirm and /api/rules/tasks/close-bulk — internal users only (CallerExternality.ClassifyCallerAsync; a contact, a flagged or "
             + "unresolvable caller or a lookup fault is 403), then the caller's own Write on each Task: the close and the confirm carry RecordRouteAccessAuthorizationFilter(\"write\", "
@@ -248,6 +254,12 @@ public partial class RouteAuthorizationGuardTests
             "/api/memory/pins/* — the caller's pins; create/update take a caller-chosen matter, checked AppendTo as the caller "
             + "before the write, and update/delete answer another user's pin exactly as an unknown one (task 166; sweep S-43, "
             + "S-68; owner round 12 item 4)."),
+        new GovernedFile("Api/AgentProfiles/AgentProfileEndpoints.cs", Scope.RouteLevelGate,
+            "/api/agent-profile/* — the profile page (specialist-legal-agents-contracts-r2 task 030). The /matter/{matterId} routes carry "
+            + "the credited AddRecordRouteAccessAuthorizationFilter on sprk_matters (Read to view, Write to change; no Read is the uniform "
+            + "404). The /person routes act on the token's own user only (no id names another user) and are waived below. Every route is "
+            + "internal users only: the resolver and writer classify the caller with CallerExternality.ClassifyCallerAsync (a flagged "
+            + "sprk_isexternal caller is the 403 CALLER_EXTERNAL, a lookup fault the 503 PROFILE_UNAVAILABLE; uac-r2 F1)."),
         new GovernedFile("Api/Notifications/NotificationsEndpoints.cs", Scope.RouteLevelGate,
             "the caller's own notification negotiate, pending list and dismiss."),
 
@@ -425,9 +437,11 @@ public partial class RouteAuthorizationGuardTests
         new GovernedFile("Api/Finance/FinanceRollupEndpoints.cs", Scope.RouteLevelGate,
             "matter/project rollup recalculation, Read on the parent as the caller (task 130)."),
         new GovernedFile("Api/Finance/RateCardImportEndpoints.cs", Scope.RouteLevelGate,
-            "/api/finance/ratecards/* (ebilling-r1 task 078, FR-29) -- rate card and timekeeper workbook template, import and publish. "
+            "/api/finance/ratecards/* (ebilling-r1 task 078, FR-29) -- rate card and timekeeper workbook template, import, publish and the delete of a Draft card. "
             + "Each route declares the Dataverse table privileges the caller must hold (AddFinanceAuthorizationFilter, D-76, fail closed), "
-            + "plus a Read check on any matter, project or work assignment the card is scoped to; the eBilling kill switch runs after it."),
+            + "then the eBilling kill switch, then the caller's rights on the card's place: import asks Read on the Procedure Version and Write on "
+            + "the Procedure it belongs to (read from the stored row; a missing or unreadable version is one 404); publish and delete ask Write on the "
+            + "Procedure of the card's version, which the write then re-checks. Nobody is asked for Write on the version (ISS-082, ISS-084)."),
         new GovernedFile("Api/Finance/RuleSetEndpoints.cs", Scope.RouteLevelGate,
             "/api/finance/rulesets/* (ebilling-r1 task 076, FR-28) -- list / read a rule set with its rules, "
             + "edit / accept / reject a rule, publish, assign, visibility. Task 116 RETIRED POST / (create from a source document) and POST "
@@ -449,14 +463,14 @@ public partial class RouteAuthorizationGuardTests
             + "sprk_policy; POST .../retire -- the same plus Write on sprk_policy. Task 116 adds two routes in this file (the count of endpoint "
             + "files is unchanged): POST .../versions/{versionId}/draft -- BillingAdminAuthorization.DraftProcedureVersion: Write on the Procedure "
             + "(Record path) plus DraftRules() (Write on sprk_ruleset, Create on sprk_policy and sprk_policyversion) plus DecideRule()'s privileges "
-            + "(what a reject of the drafts needs), no Delete check (EB-D-216); then, in the handler, the version's own Read and Write (K1), and "
+            + "(what a reject of the drafts needs), no Delete check (EB-D-216); then, in the handler, Read on the version and Write on its Procedure (K1; ISS-082), and "
             + "BEFORE any read of draft state the reject route's two caller checks on the version's rule set, by the same bodies its filters run: "
             + "RuleSetEndpoints.CallerAccessToTheRuleSetRefusalAsync (Read on the set, answered as the missing-version 404, its record when "
             + "record-scoped) and BillingAdminAuthorization.CallerRightsOnTheRuleSetsProcedureRefusalAsync (Write on its Procedure, 403) "
             + "(EB-D-216a: row-level rights on draft rows are not the gate). A superseded draft outside the checked set or version is 409 "
             + "ruleset.redraft_scope_mismatch, nothing written; the route holds the drafting job's per-version lock around plan, deactivate and "
             + "queue (409 ruleset.drafting_in_progress when a run holds it), and the application deactivates the drafts all or none; PUT .../versions/{versionId}/file "
-            + "-- WriteProcedure, then the file store's own step 0 and the caller's Write on the version (UploadForCallerAsync). On both, a version of "
+            + "-- WriteProcedure, then the file store's own step 0 and the caller's right to change the version (UploadForCallerAsync; ISS-082). On both, a version of "
             + "another Procedure is the unknown-id 404. The eBilling kill switch runs after it."),
         new GovernedFile("Api/Finance/ProcedureAssignmentEndpoints.cs", Scope.RouteLevelGate,
             "POST /api/finance/{matters|projects|workassignments}/{recordId}/procedure-assignments and .../rule-overrides/exclude (ebilling-r1 "
@@ -665,7 +679,12 @@ public partial class RouteAuthorizationGuardTests
             + "app-only, version-conditioned pair write). Field-mapping task 020 (FR-15): the create also takes sprk_matter and "
             + "sprk_project (roots: the same caller checks, record-first owner, a project under a secure record created into "
             + "isolation by the secure-create plan) and the optional mappingSourceEntity/mappingSourceId query, which authorizes "
-            + "nothing: the source is Read-probed AS THE CALLER in the service (FR-04), unreadable = no mapping + a warning."),
+            + "nothing: the source is Read-probed AS THE CALLER in the service (FR-04), unreadable = no mapping + a warning. "
+            + "spaarkeai-mcp-bff-api-r3 task 028 (FR-16; owner 2026-12-13, ADR-002 path C): PUT .../sprk_project/{projectId}/matters/{matterId} "
+            + "links an existing project and matter (the N:N sprk_Project_Matter_nn); credited by AddRecordRouteAccessAuthorizationFilter "
+            + "TWICE (ChildRecordEndpoints.cs MapChildRecordEndpoints): project.link_matter (Read+Append) on sprk_projects({projectId}), "
+            + "matter.link_project (Read+Append; a symmetric N:N needs Append on both tables) on sprk_matters({matterId}); no Read is the uniform 404. The handler "
+            + "(LinkProjectToMatterAsync) then writes the $ref as the caller through IDataverseUserClient only; no app-only client."),
 
         // ---- IP module: added by spaarke-ip-module-r1 task 021 (owner 2026-12-08, E1) ----
         new GovernedFile("Api/Ip/IpEndpoints.cs", Scope.RouteLevelGate,
@@ -1520,7 +1539,15 @@ public partial class RouteAuthorizationGuardTests
     // 168 / 168 -> 173 (2026-12-17, merge of origin/master into work/spaarke-ip-module-r1). The IP branch's 168 was 162 + master's
     // RulesStoreEndpoints.cs + the five IP files (IpEndpoints, IpAdminEndpoints, IpLookupEndpoints, IpFamilyWizardEndpoints, IpFactEndpoints);
     // master's 168 is 162 + the seven Rules*Endpoints.cs files above - the ACS removal. Union: 162 + 7 - 1 + 5 = 173. Both sides' rows are kept.
-    private const int ExpectedEndpointFileCount = 173;
+    // 168 -> 169 (2026-12-10, specialist-legal-agents-contracts-r2 task 030; renumbered at the 2026-12-11, 2026-12-12 and 2026-12-13 master merges). Net +1: Api/AgentProfiles/AgentProfileEndpoints.cs ADDED --
+    // /api/agent-profile/* (RouteLevelGate: the credited AddRecordRouteAccessAuthorizationFilter on the matter routes; the person routes
+    // are caller-scoped and waived). Classified by GovernedFiles.
+    // 169 -> 170 (2026-12-23, spaarke-rules-engine-r1 #4473, FR-22). Net +1: Api/Rules/RulesReminderSweepEndpoints.cs ADDED --
+    // PUT /api/rules/tasks/{taskId}/reminders/{offset}/snooze, /suppress and /override under the /api/rules group (the internal-caller filter, then the credited
+    // AddRecordRouteAccessAuthorizationFilter(sprk_events, taskId): "read" for snooze, "write" for the other two). Classified by GovernedFiles.
+    // 173 / 170 -> 175 (merge of origin/master 104fee2e03 into work/spaarke-ip-module-r1). Both sides stood on 168: the IP branch's five IP files
+    // (above) and master's two (AgentProfileEndpoints.cs, RulesReminderSweepEndpoints.cs). Union: 168 + 5 + 2 = 175. Both sides' rows are kept.
+    private const int ExpectedEndpointFileCount = 175;
 
     // =============================================================================================
     // THE CREDITED ALLOW-LIST — the only attachment forms Rule A credits as a per-resource decision
@@ -1617,7 +1644,7 @@ public partial class RouteAuthorizationGuardTests
             "OWNER-COMPARISON: loads the job and 403s unless its recorded creator is the caller (JobOwnershipFilter.cs:178, :220); "
             + "a blank creator is denied (task 067/120)."),
         new CreditedForm("AddTodoSourceAccessFilter", "Api/Filters/TodoSourceAccessFilter.cs",
-            "Read on EVERY caller-supplied source id via CallerRecordAccessProbe.GetCallerRightsAsync "
+            "Read on EVERY caller-supplied source id via the shared MappingSourceReadProbe.CheckCallerReadOnSetAsync "
             + "(TodoSourceAccessFilter.cs:182), one constant deny body (word-add-in-r1 task 064)."),
         new CreditedForm("AddQuickCreateSourceAccessFilter", "Api/Filters/QuickCreateSourceAccessFilter.cs",
             "Read on the caller-named SOURCE record via CallerRecordAccessProbe.GetCallerRightsAsync "
@@ -3162,11 +3189,11 @@ public partial class RouteAuthorizationGuardTests
             + "(FieldMappingEndpoints.cs:474, :776), then the source and the children are read and written impersonated as "
             + "the caller (:530, :710); an unauthorized source is the uniform 404."),
         new HandlerDecision("GET /api/v1/records/{table}/{id:guid}/family", "GetFamilyAsync", "CallerRecordAccessProbe", Array.Empty<string>(),
-            "Task 072 (FR-31): the caller's systemuserid (WhoAmI on their own token, RecordFamilyEndpoints.cs:212) and Read on the "
-            + "ANCHOR through CallerRecordAccessProbe.GetCallerRightsForAuthorizationGateAsync on the reader's own entity set for the "
-            + "route table (:139, :152, :164) before anything is read; no Read, an unknown id, a non-family table and a probe fault "
+            "Task 072 (FR-31): the caller's systemuserid (WhoAmI on their own token, RecordFamilyEndpoints.cs:203) and Read on the "
+            + "ANCHOR through the shared MappingSourceReadProbe.CheckCallerReadOnSetAsync on the reader's own entity set for the "
+            + "route table (:137, :148, :155) before anything is read; no Read, an unknown id, a non-family table and a probe fault "
             + "are the uniform 404. The walk then reads every member AS THE CALLER (RecordFamilyReader over "
-            + "IImpersonatedCommunicationQuery, :173): a record the caller cannot read is never listed."),
+            + "IImpersonatedCommunicationQuery, :164): a record the caller cannot read is never listed."),
         new HandlerDecision("POST /api/compose/active-document", "RegisterActiveDocument", "IDataverseUserClient", Array.Empty<string>(),
             "Task 166 r1 (was UNOWNED-NEW): the body session must be the caller's (ResolveOwnedSessionAsync, "
             + "ComposeActiveDocumentEndpoints.cs:402), and a STORED document is recorded only when the caller can read its row "
@@ -4140,6 +4167,23 @@ public partial class RouteAuthorizationGuardTests
             + "MemoryGovernanceEndpoints.cs:270, :279); an item of another subject is not addressable."),
         Permanent("DELETE /api/memory/user", PermanentBasis.CallerScopedOnly, "167",
             "Erases the caller's own memory subject (MemoryGovernanceEndpoints.cs:304, :316). Takes no id."),
+        Permanent("GET /api/agent-profile", PermanentBasis.CallerScopedOnly, "030",
+            "The caller's own profile: the layers are read for the systemuserid the token resolves to (AgentProfileEndpoints.cs:84 -> "
+            + "AgentProfileResolver/AgentProfileStore; internal users only: a flagged sprk_isexternal caller is the 403 CALLER_EXTERNAL "
+            + "and a lookup fault the 503 PROFILE_UNAVAILABLE, AgentProfileResolver.ResolveCallerAsync, uac-r2 F1); the route takes no id."),
+        Permanent("PUT /api/agent-profile/person", PermanentBasis.CallerScopedOnly, "030",
+            "Writes only the person row of the token's own user (AgentProfileEndpoints.cs:136 -> AgentProfileWriter, which finds the row by "
+            + "sprk_owneruser = the resolved systemuserid and re-checks it; internal users only: a flagged sprk_isexternal caller is the "
+            + "403 CALLER_EXTERNAL and a lookup fault the 503 PROFILE_UNAVAILABLE, uac-r2 F1); the route and body name no user."),
+        Permanent("POST /api/agent-profile/person/import", PermanentBasis.CallerScopedOnly, "030",
+            "Imports into the token's own person layer only (AgentProfileEndpoints.cs:196 -> AgentProfileWriter.ImportAsync; internal "
+            + "users only: a flagged sprk_isexternal caller is the 403 CALLER_EXTERNAL and a lookup fault the 503 PROFILE_UNAVAILABLE, "
+            + "uac-r2 F1); the route and body name no user."),
+        Permanent("POST /api/agent-profile/person/rollback", PermanentBasis.OwnerComparison, "030",
+            "Copies a version only when it belongs to the token's own person row (AgentProfileEndpoints.cs:171 -> "
+            + "AgentProfileWriter.RollbackAsync compares the version's profile to the caller's row; internal users only: a flagged "
+            + "sprk_isexternal caller is the 403 CALLER_EXTERNAL and a lookup fault the 503 PROFILE_UNAVAILABLE, uac-r2 F1); "
+            + "another user's version and an unknown one are the same VERSION_NOT_FOUND 404."),
         Permanent("GET /api/memory/pins", PermanentBasis.CallerScopedOnly, "167",
             "The caller's own pins: GetByUserAsync(tenantId, userId) from the token "
             + "(PinnedMemoryEndpoints.cs:210, :217)."),

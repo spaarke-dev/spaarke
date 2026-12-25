@@ -126,6 +126,39 @@ describe('sendCommunication — Message attachments', () => {
     });
   });
 
+  it('returns recipientsNotReached from the response (camelCase or PascalCase), skipping malformed entries (#4502)', async () => {
+    const camel = clientFor({
+      communicationId: 'c1',
+      recipientsNotReached: [
+        { address: 'a@b.co', reason: 'NOT_A_SPAARKE_USER', detail: 'Not an active Spaarke user.' },
+        { reason: 'no address' },
+        null,
+        { address: 'c@d.co' },
+      ],
+    });
+    const pascal = clientFor({
+      CommunicationId: 'c2',
+      RecipientsNotReached: [{ Address: 'e@f.co', Reason: 'DELIVERY_FAILED', Detail: 'Try again.' }],
+    });
+    const empty = clientFor({ communicationId: 'c3', recipientsNotReached: [] });
+    const opts = { communicationType: 'message' as const, to: ['a@b.co'], body: 'x' };
+
+    await expect(sendCommunication(opts, { authenticatedFetch: camel.authenticatedFetch })).resolves.toEqual({
+      communicationId: 'c1',
+      recipientsNotReached: [
+        { address: 'a@b.co', reason: 'NOT_A_SPAARKE_USER', detail: 'Not an active Spaarke user.' },
+        { address: 'c@d.co', reason: '', detail: '' },
+      ],
+    });
+    await expect(sendCommunication(opts, { authenticatedFetch: pascal.authenticatedFetch })).resolves.toEqual({
+      communicationId: 'c2',
+      recipientsNotReached: [{ address: 'e@f.co', reason: 'DELIVERY_FAILED', detail: 'Try again.' }],
+    });
+    await expect(sendCommunication(opts, { authenticatedFetch: empty.authenticatedFetch })).resolves.toEqual({
+      communicationId: 'c3',
+    });
+  });
+
   it('leaves the field out when the response has none, so an email or attachment-free result is unchanged', async () => {
     const none = clientFor({ communicationId: 'c1', attachmentCount: 2 });
     const empty = clientFor({ communicationId: 'c1', attachmentsNotAttached: [] });

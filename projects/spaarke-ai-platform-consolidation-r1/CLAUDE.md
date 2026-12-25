@@ -33,7 +33,8 @@ ADR tensions approved for this project (root CLAUDE.md §6.5; spec "ADR Tensions
 ## 3. Owner directives and standing decisions
 
 - 2026-12-04 — Engine model (b): a playbook is a coded workflow whose steps are Actions — see `notes/decisions.md#engine`.
-- 2026-12-04 — Coordination role folded in; a PR that changes only the register and coordination notes may merge when CI is green; anything else needs the owner's go per PR — `notes/decisions.md#coordination`.
+- 2026-12-04 — Coordination role folded in; a PR that changes only the register and coordination notes may merge when CI is green (the per-PR go for other PRs was replaced on 2026-12-23, next line) — `notes/decisions.md#coordination`.
+- 2026-12-23 — Merge this project's own PRs without asking when checks are green and the test logs show no "Failed!"; never defer a failing test that still matters. Deploys, dev changes, roles and settings still need the owner's go — `notes/decisions.md#merge-rule`.
 - 2026-12-04 — D7: this project builds checks 1–4; content stays with its owners — `notes/decisions.md#d7`.
 - 2026-12-06 — Durable host: two hosts, one contract; routing by shape; waits of any length on the BFF runner; runner extraction in r1, scheduled runs first — `notes/decisions.md#durable-host`.
 - 2026-12-06 — #3650 via chat dispatch; run rows readable by admins + document access; spec defaults accepted — `notes/decisions.md#spec-interview`.
@@ -41,6 +42,7 @@ ADR tensions approved for this project (root CLAUDE.md §6.5; spec "ADR Tensions
 - 2026-12-07 — Run arguments on the run-start API and `sprk_inputcontextjson`; "on behalf of" a server-set column; index retry via `RagIndexingJobHandler` + `IScheduledJob` sweep — `notes/decisions.md#reuse`.
 - 2026-12-12 — Task 051 closed without a change: the Assistant's `dataverse.search_data` (Dataverse Search) and Copilot's records index are different engines, not a duplicate — `notes/decisions.md#task-051`.
 - 2026-12-12 — Task 052 closed without a change: the Assistant's briefing (portfolio metrics) and Copilot's (activity digest) answer different questions — `notes/decisions.md#task-052`.
+- 2026-12-23 — Architecture text approved: one Spaarke agent, specialists as server workflow steps, the server writes the first full draft, patents second — `notes/decisions.md#agent-architecture`. Building the Durable Task host is not approved — `notes/decisions.md#durable-host`.
 - Never enable auto-merge. Never `git stash`. Remove worktrees only with `scripts/worktree/Remove-WorktreeSafe.ps1`.
 
 ## 4. Coordination

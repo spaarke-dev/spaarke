@@ -340,6 +340,12 @@ internal sealed class ClosureTestRig
     /// <summary>When set, the stored plan hash is this (the plan no longer matches it).</summary>
     public string? PlanHashOverride { get; set; }
 
+    /// <summary>When set, the run row stores this plan text (with <see cref="PlanHashOverride"/>) instead of the plan of <see cref="PlanMembers"/>.</summary>
+    public string? StoredPlanJson { get; set; }
+
+    /// <summary>The catalog of the small release.</summary>
+    public CatalogSet Catalog { get; set; } = EventOutcomeTestData.Catalog();
+
     /// <summary>How many run reads ran.</summary>
     public int RunReads { get; private set; }
 
@@ -397,7 +403,7 @@ internal sealed class ClosureTestRig
     private int _heldReadsWithDates;
 
     public ClosureRelease Release() =>
-        new(CatalogOverride ?? EventOutcomeTestData.Catalog(), (key, version, member) => Members.TryGetValue((key, version, member), out var rule) ? rule : null,
+        new(CatalogOverride ?? Catalog, (key, version, member) => Members.TryGetValue((key, version, member), out var rule) ? rule : null,
             MembershipOverride ?? Membership, (key, version, member) => LoneRules.TryGetValue((key, version, member), out var lone) ? lone : null);
 
     /// <summary>The release's definition as <see cref="ClosureRelease.From"/> applies it: a member of any held version, else the rule at that version.</summary>
@@ -537,7 +543,7 @@ internal sealed class ClosureTestRig
         };
         if (PlanStored)
         {
-            using var document = System.Text.Json.JsonDocument.Parse(PlanJson.Canonical(plan));
+            using var document = System.Text.Json.JsonDocument.Parse(StoredPlanJson ?? System.Text.Encoding.UTF8.GetString(PlanJson.Canonical(plan)));
             state.Plan = document.RootElement.Clone();
         }
 
@@ -549,6 +555,9 @@ internal sealed class ClosureTestRig
             ["modifiedby"] = new EntityReference("systemuser", RunModifier),
         };
     }
+
+    /// <summary>The last term the plan's renewal period covers; null: the period itself.</summary>
+    public int? RenewalThrough { get; set; }
 
     private IEnumerable<PlanIntent> RenewalIntents(PlanRuleReference rule, string? standingDecision) => !PlanRaisesRenewal ? [] :
     [
@@ -566,6 +575,7 @@ internal sealed class ClosureTestRig
                 Authorities = [],
             },
             PeriodNumber = 3,
+            ThroughPeriodNumber = RenewalThrough,
             BasisDate = new LocalDate(2017, 3, 1),
             DueDate = LocalDate.FromDateOnly(HeldDue),
             StandingDecision = standingDecision,

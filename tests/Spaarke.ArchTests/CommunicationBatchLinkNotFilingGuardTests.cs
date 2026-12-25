@@ -263,6 +263,17 @@ public class CommunicationBatchLinkNotFilingGuardTests
         "Api/FieldMappings",
     ];
 
+    /// <summary>
+    /// Shared files holding code that moved out of the guarded folders (data-onboarding task 015 slice 4d-2: the core-ancestor
+    /// lists and the private-message columns; slice 4d-4: the ownership parents and citations), relative to the repository. A missing one fails the read.
+    /// </summary>
+    private static readonly string[] GuardedSharedFiles =
+    [
+        "src/server/shared/Spaarke.Dataverse/CoreAncestorTaxonomy.cs",
+        "src/server/shared/Spaarke.Dataverse/PrivateContextReference.cs",
+        "src/server/shared/Spaarke.Dataverse/Invariants/OwnershipParents.cs",
+    ];
+
     /// <summary>The identifiers and literals that mean "the batch link": the table, and the constants that name the column and its table.</summary>
     private static readonly string[] Tokens =
         ["\"sprk_billingexport\"", "BillingExportColumn", "BillingExportEntity", "BillingExportId", "ApExportService.BatchEntity"];
@@ -299,6 +310,9 @@ public class CommunicationBatchLinkNotFilingGuardTests
                 yield return (Path.GetRelativePath(root, file).Replace('\\', '/'), File.ReadAllText(file));
             }
         }
+
+        foreach (var file in GuardedSharedFiles)
+            yield return (file, File.ReadAllText(Path.Combine(SourceScan.RepoRoot, file.Replace('/', Path.DirectorySeparatorChar))));
     }
 
     [Fact(DisplayName = "151c-2 guard: no registry, resolver or filing code names the batch link (only ServerSendOptions and CommunicationService do)")]
@@ -309,6 +323,8 @@ public class CommunicationBatchLinkNotFilingGuardTests
         Assert.True(files.Count >= 100, $"Only {files.Count} source files scanned; the folder list or the repository root is probably wrong.");
         Assert.Contains(files, f => f.RelativePath == "Services/Dataverse/RecordOwnershipResolver.cs");
         Assert.Contains(files, f => f.RelativePath == "Services/Communication/CommunicationService.cs");
+        // The moved core-ancestor lists are read, and the file still holds them.
+        Assert.Contains(files, f => f.RelativePath == GuardedSharedFiles[0] && f.Text.Contains("> StampSourceColumns =", StringComparison.Ordinal));
 
         var offenders = FilesNamingTheBatchLink(files);
 

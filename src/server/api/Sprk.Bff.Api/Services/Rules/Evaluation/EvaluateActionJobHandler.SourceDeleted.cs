@@ -55,7 +55,7 @@ public sealed partial class EvaluateActionJobHandler
         if (retried && !job.IsFinalDelivery)
         {
             _logger.LogWarning(RulesEvaluationEvents.RunRetry,
-                "[RULES-EVAL] run {RunId}: whether the source Action of completion Action {ActionEventId} exists could not be read ({Code}, {ExceptionType}); nothing evaluated; retried.",
+                "[RULES-EVAL] run {RunId}: whether the source Action of completion or passed-date Action {ActionEventId} exists could not be read ({Code}, {ExceptionType}); nothing evaluated; retried.",
                 seed.RunId, seed.ActionEventId, code, answer.FaultType);
             return JobOutcome.Failure(job.JobId, JobType, code, job.Attempt, stopwatch.Elapsed);
         }
@@ -98,7 +98,7 @@ public sealed partial class EvaluateActionJobHandler
         }
 
         _logger.LogError(RulesEvaluationEvents.ActionRightRefused,
-            "[RULES-EVAL] job {JobId}: completion Action {ActionEventId}: refused ({Code}, {Reason}); nothing was evaluated; run {RunId} holds the review item.",
+            "[RULES-EVAL] job {JobId}: completion or passed-date Action {ActionEventId}: refused ({Code}, {Reason}); nothing was evaluated; run {RunId} holds the review item.",
             job.JobId, seed.ActionEventId, code, answer.Reason, seed.RunId);
         return retried
             ? JobOutcome.Failure(job.JobId, JobType, code, job.Attempt, stopwatch.Elapsed)

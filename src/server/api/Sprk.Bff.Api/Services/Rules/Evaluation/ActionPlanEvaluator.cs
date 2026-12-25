@@ -3,6 +3,7 @@ using Microsoft.Xrm.Sdk;
 using NodaTime;
 using NodaTime.Text;
 using Spaarke.Dataverse;
+using Spaarke.Rules.Bundles;
 using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
@@ -336,7 +337,7 @@ internal sealed class ActionPlanEvaluator
                 : ActionEvaluationCodes.OpenBlocksUnavailable);
         }
 
-        // 3. Evaluate: every rule of the release goes in (the evaluator selects versions and applies scope itself), as the job does. A throw
+        // 3. Evaluate with the rules this Action and these open blocks can reach (the same plan as with every rule), as the job does. A throw
         //    here is the engine or the content on these inputs: final.
         var content = release.Content;
         OutcomePlan plan;
@@ -346,7 +347,7 @@ internal sealed class ActionPlanEvaluator
             {
                 Action = new EvaluationAction { ActionId = actionId.ToString("D", CultureInfo.InvariantCulture), TypeCode = typeCode!, BaseDate = base0 },
                 Facts = snapshot.Facts,
-                Rules = content.Rules,
+                Rules = release.RulesForAction(typeCode!, openBlocks.Blocks),
                 Calendars = content.Calendars,
                 Parameters = content.Parameters,
                 Catalog = content.Catalog,

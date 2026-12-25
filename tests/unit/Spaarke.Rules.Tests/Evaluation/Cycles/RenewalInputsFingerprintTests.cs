@@ -228,6 +228,59 @@ public sealed class RenewalInputsFingerprintTests
         Assert.Equal("asset.dates.expiry", Compute(Patent("2023-08-15"), recorded: new RenewalMilestoneDate("asset.dates.expiry", Date("2040-01-01"))).NotReadable);
     }
 
+    // ── a reinstated right (task 405d) ───────────────────────────────────────────────────────────────────────────────
+
+    private const string Record = "asset.renewal.reinstatement";
+
+    private static readonly Dictionary<string, FactValue> Reinstated1 = Right1
+        .With(Record + ".skippedThroughPeriod", Whole(1)).With(Record + ".reinstatedOn", Day("2026-10-01")).With(Record + ".hasDesignItemRows", FactValue.OfBoolean(false));
+
+    [Fact(DisplayName = "405d: what decides the plan of a reinstated right counts when it is there: the limit, none included, the day and the design items; a right without a reinstatement keeps its fixed value")]
+    public void AReinstatement_Counts()
+    {
+        var values = new[]
+        {
+            Right1,
+            Reinstated1,
+            Reinstated1.With(Record + ".skippedThroughPeriod", Whole(2)),
+            Reinstated1.With(Record + ".skippedThroughPeriod", FactValue.Null),
+            Reinstated1.With(Record + ".reinstatedOn", Day("2026-10-02")),
+            Reinstated1.With(Record + ".hasDesignItemRows", FactValue.OfBoolean(true)),
+        }.Select(facts => Value(Compute(facts, ReissueSlot))).ToList();
+        Assert.Equal(values.Count, values.Distinct(StringComparer.Ordinal).Count());
+        Assert.Equal("a9d73da319b988cb15e4a96c678dd26e", values[0]); // the value it had before the planner knew reinstatements
+        Assert.Equal("a0a0fa21e6f84645cf21ade293da052c", values[1]);
+
+        // The rest of the record does not count, and neither does another fact the source could not give.
+        foreach (var facts in new[]
+        {
+            Reinstated1.With(Record + ".recordId", "5b1c2d3e-0000-4000-8000-000000000001"),
+            Reinstated1.With(Record + ".lapsedPeriod", Whole(1)),
+            Reinstated1.With(Record + ".lapsedPeriodOpen", FactValue.OfBoolean(true)),
+            Reinstated1.With("asset.unavailableFacts", FactValue.OfCodes(["parent.lifecycle"])),
+        })
+        {
+            Assert.Equal(values[1], Value(Compute(facts, ReissueSlot)));
+        }
+    }
+
+    [Fact(DisplayName = "405d: a reinstatement that is not trusted gives no value, never the one of a right without a reinstatement; so does one with a fact left out or of another kind, by name")]
+    public void AReinstatementThatCannotBeUsed_NotComputed()
+    {
+        var untrusted = Compute(Right1.With("asset.unavailableFacts", FactValue.OfCodes(["renewal.reinstatement"])), ReissueSlot);
+        Assert.Equal((null, Record), (untrusted.Value, untrusted.NotReadable));
+
+        Assert.Equal([".hasDesignItemRows", ".reinstatedOn", ".skippedThroughPeriod"], RenewalInputsFingerprint.WhenPresent.Keys.Select(name => name[Record.Length..]));
+        foreach (var fact in RenewalInputsFingerprint.WhenPresent.Keys)
+        {
+            Assert.Equal(fact, Compute(Reinstated1.Without(fact), ReissueSlot).NotReadable);
+            Assert.Equal(fact, Compute(Reinstated1.With(fact, "OTHER"), ReissueSlot).NotReadable);
+
+            // The planner reads it and no rule may.
+            Assert.True(RenewalInputsFingerprint.Facts[fact] is { IsInput: false, PlannerMayRead: true });
+        }
+    }
+
     // ── not computed ────────────────────────────────────────────────────────────────────────────────────────────────
 
     [Theory(DisplayName = "A counted fact that is missing or holds a value of another kind gives no value and is named")]
@@ -464,6 +517,7 @@ public sealed class RenewalInputsFingerprintTests
     {
         var contract = GoldenFactFiles().SelectMany(file => GoldenFacts(file).Names).ToHashSet(StringComparer.Ordinal);
         Assert.True(contract.Count > 60, "the scan sees the contract's facts: " + contract.Count);
+        Assert.Superset(RenewalInputsFingerprint.WhenPresent.Keys.ToHashSet(StringComparer.Ordinal), contract); // one sample holds a reinstatement
         Assert.Superset(contract, RenewalInputsFingerprint.Facts.Keys.ToHashSet(StringComparer.Ordinal));
         Assert.All(RenewalInputsFingerprint.Facts.Values, decision => Assert.NotEqual(decision.IsInput, !string.IsNullOrWhiteSpace(decision.NotAnInputBecause)));
 

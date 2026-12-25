@@ -1,15 +1,17 @@
 <#
 .SYNOPSIS
     Rules Engine R1 task 303 (FR-15, FR-24) - creates the sprk_rulesimulation table (impact-preview, simulation and recalculation
-    runs) and, behind -IncludeStoredFile, the Rules stored-file purposes and parent lookups on sprk_storedfile. -PlanOnly lists the
-    plan with no connection, -WhatIf is a read-only dry run against the environment, -Apply writes, -Verify checks.
+    runs) with its field-secured person column and, behind -IncludeStoredFile, the Rules stored-file purposes and parent lookups on
+    sprk_storedfile. -PlanOnly lists the plan with no connection, -WhatIf is a read-only dry run against the environment, -Apply writes,
+    -Verify checks.
 
 .DESCRIPTION
     WRITTEN ONLY IN TASK 303; NEVER RUN BY IT. The live apply is task 700, with the owner's go. Nothing here has been run against any
     environment: it is proved by the in-memory Pester suite tests/scripts/Deploy-RulesSimulationTable.Tests.ps1.
 
     Idempotent, additive Dataverse Web API metadata script. Every item is check-then-create; a second -Apply run reports every item
-    as skipped and creates nothing. Nothing is ever deleted, renamed, retyped or relabelled, and no row is written.
+    as skipped and creates nothing. Nothing is ever deleted, renamed, retyped or relabelled, and no row is written. The one change to an
+    existing item is column security: a listed column that is not secured is secured, with its two profile rows.
 
     Section A - table sprk_rulesimulation (user-owned, primary name sprk_name text 200; docs/data-model/sprk_rulesimulation.md):
       sprk_domain            global choice sprk_policydomain   Docketing in R1 (keeps the table open to a second engine domain).
@@ -25,10 +27,17 @@
       sprk_reportfile        lookup -> sprk_storedfile      The per-line JSON diff (a file, not rows). Its audience must be no wider than
                                                             the simulation's (uac-r2 condition b).
       sprk_completedon       date and time
-      sprk_createdbyperson   lookup -> systemuser           Stamped by the BFF (createdby is the BFF application user).
-    Every lookup is RemoveLink and shows no entry in the target's Related menu. No column is field-secured: nobody but the BFF
-    application user holds Create or Write on this table (the security role change, listed in the data-model doc, is applied by task 700),
-    and the BFF code refuses every other writer (RecordTableRules writer-only; owner from IRecordOwnershipResolver, no parents).
+      sprk_createdbyperson   lookup -> systemuser           Stamped by the BFF (createdby is the BFF application user). FIELD-SECURED:
+                                                            the writer profile reads, creates and updates, the reader profile reads.
+    Every lookup is RemoveLink and shows no entry in the target's Related menu. sprk_createdbyperson is the only field-secured column.
+    The other columns rest on the table's rights (nobody but the BFF application user holds Create or Write on this table; the security
+    role change, listed in the data-model doc, is applied by task 700), on the BFF code, which refuses every other writer
+    (RecordTableRules writer-only; owner from IRecordOwnershipResolver, no parents), and on the settings apply's preview check
+    (DocketingSettingsService.CheckPreviewAsync: the row was created and last changed by the BFF's own identity, on nobody's behalf).
+
+    Column security needs the two profiles (parameters below). They are checked before anything is written, in -WhatIf, -Apply and
+    -Verify, with or without -IncludeStoredFile. A failed grant sets a column this run secured back and exits 1; a column that stays
+    secured without its rows is named, exits 1, and a re-run adds the rows.
 
     Section C - sprk_storedfile (ONLY with -IncludeStoredFile; the table belongs to ebilling-r1, which reviewed this on 2026-12-08):
       purposes 100000005 "Rules release bundle" and 100000006 "Rules simulation report" on the global choice sprk_storedfilepurpose,
@@ -55,7 +64,8 @@
     Unmanaged solution the created components are added to. Default SpaarkeMaster (the solution that holds the ebilling and intake tables).
 
 .PARAMETER Apply
-    Write: create the table, the columns and (with -IncludeStoredFile) the stored-file items, then publish.
+    Write: create the table and the columns, secure sprk_createdbyperson with its profile rows and (with -IncludeStoredFile) add the
+    stored-file items, then publish.
 
 .PARAMETER Verify
     Read-only check with a pass / fail exit code; names every gap. Cannot be combined with another mode.
@@ -68,7 +78,8 @@
     code change (StoredFileContracts parent kinds, purposes, reconcile job) in the same release.
 
 .PARAMETER ReaderProfileName
-    Field security profile that reads the secured stored-file parents (section C). Default: uac-r2's "Spaarke BFF-Managed Field Readers".
+    Field security profile that reads the secured columns (sprk_createdbyperson; with section C, the stored-file parents). Default:
+    uac-r2's "Spaarke BFF-Managed Field Readers".
 
 .PARAMETER WriterProfileName
     Field security profile that creates / updates them. Default: uac-r2's "Spaarke BFF-Managed Field Writers".
@@ -128,7 +139,7 @@ $KnownPurposeValues = @($KnownPurposes.Keys | Sort-Object)
 $NewPurposeValues = @($NewPurposes.Keys | Sort-Object)
 
 # The closed list of table columns. One source for -PlanOnly, -WhatIf / -Apply and -Verify.
-# Kind: GlobalChoice (OptionSet), Choice (Labels, values 100000000 upward in this order), Lookup (Target, Rel), Whole, DateTime.
+# Kind: GlobalChoice (OptionSet), Choice (Labels, values 100000000 upward in this order), Lookup (Target, Rel; Secured), Whole, DateTime.
 $Specs = @(
     @{ Group = 'identity'; Kind = 'GlobalChoice'; Column = 'sprk_domain'; Schema = 'sprk_Domain'; Display = 'Domain'; OptionSet = $DomainChoice
         Desc = 'Rule domain of the run. Docketing in R1; the global choice sprk_policydomain keeps the table open to a second engine domain. Written only by the BFF.' }
@@ -167,10 +178,15 @@ $Specs = @(
         Desc = 'The per-line JSON diff, a stored file (purpose Rules simulation report), not rows. Its audience is no wider than this run''s. REMOVELINK. Written only by the BFF.' }
     @{ Group = 'report'; Kind = 'DateTime'; Column = 'sprk_completedon'; Schema = 'sprk_CompletedOn'; Display = 'Completed On'
         Desc = 'When the run finished (explicit DateTimeBehavior UserLocal); empty until it has. Written only by the BFF job.' }
-    @{ Group = 'report'; Kind = 'Lookup'; Column = 'sprk_createdbyperson'; Schema = 'sprk_CreatedByPerson'; Display = 'Created By (Person)'; Target = 'systemuser'
+    # Secured: the one field-secured column (writer profile read/create/update, reader profile read). The other columns rest on the table's
+    # rights plus the settings apply's preview check (DocketingSettingsService.CheckPreviewAsync).
+    # Task 414 (the preview writer): stamp this column on the server from the caller, in the create, never from a request value.
+    @{ Group = 'report'; Kind = 'Lookup'; Column = 'sprk_createdbyperson'; Schema = 'sprk_CreatedByPerson'; Display = 'Created By (Person)'; Target = 'systemuser'; Secured = $true
         Rel = 'sprk_systemuser_sprk_rulesimulation_createdbyperson'
         Desc = 'The person who asked for the run, resolved server-side (createdby is the BFF application user). REMOVELINK. Written only by the BFF.' }
 )
+
+$SecuredSpecs = @($Specs | Where-Object { $_.Secured })
 
 # Section C: the two parent lookups on sprk_storedfile (same shape as sprk_procedureversion / sprk_invoice / sprk_billingexport).
 $StoredFileParents = @(
@@ -198,7 +214,7 @@ function Get-SpecText($Spec) {
             $pairs = for ($i = 0; $i -lt $Spec.Labels.Count; $i++) { '{0}={1}' -f (100000000 + $i), $Spec.Labels[$i] }
             return 'choice: ' + ($pairs -join ', ')
         }
-        'Lookup' { return "lookup -> $($Spec.Target), relationship $($Spec.Rel), delete = RemoveLink" }
+        'Lookup' { return "lookup -> $($Spec.Target), relationship $($Spec.Rel), delete = RemoveLink$(if ($Spec.Secured) { ', field-secured (writer read/create/update, reader read)' })" }
         'Whole' { return 'whole number 0 to 2147483647' }
         'DateTime' { return 'date and time (UserLocal)' }
         default { throw "Unknown column kind '$($Spec.Kind)' for $($Spec.Column)." }
@@ -338,6 +354,7 @@ function Assert-NoConflicts {
             throw [EscalationException]::new("Relationship $($s.Rel) already exists but $Table.$($s.Column) does not: the name is taken with another meaning. Nothing was changed.")
         }
     }
+    foreach ($s in $SecuredSpecs) { $null = Get-LookupSecurityState $Table $s.Column }
     Write-Host '  no existing table item conflicts' -ForegroundColor Green
 }
 
@@ -430,7 +447,8 @@ function Set-TableEntitySetCheck {
     }
 }
 
-# ---- field security of the stored-file parent lookups (section C; copied from Setup-OnboardingBatchSchema.ps1 / Deploy-EbillingStoredFileSchema.ps1) ----
+# ---- field security of the secured lookups: sprk_createdbyperson, and the stored-file parents of section C ----
+# (copied from Setup-OnboardingBatchSchema.ps1 / Deploy-EbillingStoredFileSchema.ps1)
 
 $script:ReaderId = $null
 $script:WriterId = $null
@@ -441,7 +459,7 @@ function Get-ProfileByName([string]$Name) {
 }
 
 # The profile pair must exist exactly once each; the writer must hold an application user and no human or team (membership IS the lock).
-# This script never creates a profile and never changes a member.
+# This script never creates a profile and never changes a member. A member is named by its id only.
 function Test-ProfilePreconditions {
     $problems = [System.Collections.Generic.List[string]]::new()
     $readers = Get-ProfileByName $ReaderProfileName
@@ -450,10 +468,10 @@ function Test-ProfilePreconditions {
     if ($writers.Count -ne 1) { $problems.Add("$($writers.Count) profiles are named '$WriterProfileName' - exactly one is required (uac-r2 creates it)") }
     else {
         $script:WriterId = $writers[0].fieldsecurityprofileid
-        $members = @((Invoke-Dv "fieldsecurityprofiles($($script:WriterId))/systemuserprofiles_association?`$select=systemuserid,fullname,applicationid").value)
+        $members = @((Invoke-Dv "fieldsecurityprofiles($($script:WriterId))/systemuserprofiles_association?`$select=systemuserid,applicationid").value)
         if (@($members | Where-Object { $_.applicationid }).Count -eq 0) { $problems.Add("'$WriterProfileName' holds no BFF application user: the BFF could not write the secured lookups") }
-        foreach ($h in @($members | Where-Object { -not $_.applicationid })) { $problems.Add("'$WriterProfileName' has a HUMAN member '$($h.fullname)' - only the BFF may write these columns") }
-        foreach ($t in @((Invoke-Dv "fieldsecurityprofiles($($script:WriterId))/teamprofiles_association?`$select=teamid,name").value)) { $problems.Add("'$WriterProfileName' has TEAM '$($t.name)' as a member") }
+        foreach ($h in @($members | Where-Object { -not $_.applicationid })) { $problems.Add("'$WriterProfileName' has a HUMAN member '$($h.systemuserid)' - only the BFF may write these columns") }
+        foreach ($t in @((Invoke-Dv "fieldsecurityprofiles($($script:WriterId))/teamprofiles_association?`$select=teamid").value)) { $problems.Add("'$WriterProfileName' has TEAM '$($t.teamid)' as a member") }
     }
     if ($problems.Count -gt 0) { throw [EscalationException]::new("Field security profile preconditions failed (nothing was written):`n    - " + ($problems -join "`n    - ")) }
     Write-Host "  field security profiles: reader '$ReaderProfileName', writer '$WriterProfileName' (reused; members are never changed)"
@@ -490,42 +508,57 @@ function Set-LookupSecured([string]$OnTable, [string]$Column, [bool]$Value) {
     Invoke-WhilePropagating { Invoke-Dv -Path $path -Method PUT -Body $a -ExtraHeaders @{ 'MSCRM.MergeLabels' = 'true' } | Out-Null }
 }
 
-# Secures $OnTable.$Column and grants the writer (read/create/update) and reader (read) rows. A failed grant reverts the column to
-# unsecured so no reader is left masked (the same safety rule as the ebilling script).
-function Invoke-LookupSecurity([string]$OnTable, [string]$Column) {
+# The two rows every secured column has: the writer profile reads, creates and updates, the reader profile reads.
+function Get-ProfileGrants {
+    return @(@{ Id = $script:WriterId; Name = $WriterProfileName; Write = 4 }, @{ Id = $script:ReaderId; Name = $ReaderProfileName; Write = 0 })
+}
+
+# Read only. $null when the column does not exist; else whether it still has to be secured and which grants it has or lacks. A column that
+# cannot be secured, or a row with other rights, is an escalation. Test-ProfilePreconditions must have run (it reads the profile ids).
+function Get-LookupSecurityState([string]$OnTable, [string]$Column) {
     $tag = "$OnTable.$Column"
     $attr = Get-Attr $OnTable $Column 'LogicalName,AttributeType,IsSecured,CanBeSecuredForRead,CanBeSecuredForCreate,CanBeSecuredForUpdate'
-    $grants = @(@{ Id = $script:WriterId; Name = $WriterProfileName; Write = 4 }, @{ Id = $script:ReaderId; Name = $ReaderProfileName; Write = 0 })
-    if (-not $attr) {
+    if (-not $attr) { return $null }
+    if (-not ($attr.CanBeSecuredForRead -and $attr.CanBeSecuredForCreate -and $attr.CanBeSecuredForUpdate)) {
+        throw [EscalationException]::new("$tag cannot be secured for read, create and update. Owner decision needed.")
+    }
+    $present = @(); $missing = @()
+    foreach ($g in (Get-ProfileGrants)) {
+        $perm = Get-FieldPermission $g.Id $OnTable $Column
+        if (-not $perm) { $missing += $g; continue }
+        if ($perm.canread -ne 4 -or $perm.cancreate -ne $g.Write -or $perm.canupdate -ne $g.Write) {
+            throw [EscalationException]::new("$($g.Name) on $tag is read=$($perm.canread) create=$($perm.cancreate) update=$($perm.canupdate); expected read=4 create=$($g.Write) update=$($g.Write). Not changed by script.")
+        }
+        $present += $g
+    }
+    return @{ NeedSecure = -not $attr.IsSecured; Present = $present; Missing = $missing }
+}
+
+# Secures $OnTable.$Column and grants the writer (read/create/update) and reader (read) rows. A failure while securing or granting reverts a
+# column this run secured to unsecured so no reader is left masked (the same safety rule as the ebilling script); a column that was already
+# secured stays so, is named, and a re-run adds its rows.
+function Invoke-LookupSecurity([string]$OnTable, [string]$Column) {
+    $tag = "$OnTable.$Column"
+    $state = Get-LookupSecurityState $OnTable $Column
+    $grants = Get-ProfileGrants
+    if (-not $state) {
         if (-not $DryRun) { throw "$tag is missing after its create; cannot secure it." }
         $script:Changed.Add("secure $tag")
         Write-Host "  WOULD SECURE $tag after it is created, then grant: $(($grants | ForEach-Object { "$($_.Name) (read=4 create=$($_.Write) update=$($_.Write))" }) -join '; ')" -ForegroundColor Cyan
         foreach ($g in $grants) { $script:Created.Add("field permission $($g.Name) on $tag") }
         return
     }
-    if (-not ($attr.CanBeSecuredForRead -and $attr.CanBeSecuredForCreate -and $attr.CanBeSecuredForUpdate)) {
-        throw [EscalationException]::new("$tag cannot be secured for read, create and update. Owner decision needed.")
-    }
-    $needSecure = -not $attr.IsSecured
-    $missing = @()
-    foreach ($g in $grants) {
-        $perm = Get-FieldPermission $g.Id $OnTable $Column
-        if ($perm) {
-            if ($perm.canread -ne 4 -or $perm.cancreate -ne $g.Write -or $perm.canupdate -ne $g.Write) {
-                throw [EscalationException]::new("$($g.Name) on $tag is read=$($perm.canread) create=$($perm.cancreate) update=$($perm.canupdate); expected read=4 create=$($g.Write) update=$($g.Write). Not changed by script.")
-            }
-            Write-Host "  OK       $($g.Name) on $tag (read=4 create=$($g.Write) update=$($g.Write))" -ForegroundColor Green
-        }
-        else { $missing += $g }
-    }
+    $needSecure = $state.NeedSecure
+    $missing = $state.Missing
+    foreach ($g in $state.Present) { Write-Host "  OK       $($g.Name) on $tag (read=4 create=$($g.Write) update=$($g.Write))" -ForegroundColor Green }
     if (-not $needSecure -and $missing.Count -eq 0) { $script:Skipped.Add("secure $tag"); Write-Host "  skipped  $tag (IsSecured, profiles granted)" -ForegroundColor Yellow; return }
     if ($DryRun) {
         if ($needSecure) { $script:Changed.Add("secure $tag"); Write-Host "  WOULD SECURE $tag" -ForegroundColor Cyan }
         foreach ($g in $missing) { $script:Created.Add("field permission $($g.Name) on $tag"); Write-Host "  WOULD GRANT $($g.Name) on $tag (read=4 create=$($g.Write) update=$($g.Write))" -ForegroundColor Cyan }
         return
     }
-    if ($needSecure) { Set-LookupSecured $OnTable $Column $true; $script:Changed.Add("secure $tag"); Write-Host "  DONE     secured $tag" -ForegroundColor Green }
     try {
+        if ($needSecure) { Set-LookupSecured $OnTable $Column $true; $script:Changed.Add("secure $tag"); Write-Host "  DONE     secured $tag" -ForegroundColor Green }
         foreach ($g in $missing) {
             Grant-FieldPermission $g.Id $OnTable $Column $g.Write
             $script:Created.Add("field permission $($g.Name) on $tag"); Write-Host "  DONE     granted $($g.Name) on $tag" -ForegroundColor Green
@@ -533,7 +566,7 @@ function Invoke-LookupSecurity([string]$OnTable, [string]$Column) {
     }
     catch {
         $grantError = $_
-        Write-Host "  FAIL     granting the profiles on $tag failed: $($grantError.Exception.Message)" -ForegroundColor Red
+        Write-Host "  FAIL     securing $tag or granting the profiles on it failed: $($grantError.Exception.Message)" -ForegroundColor Red
         if ($needSecure) {
             try {
                 Set-LookupSecured $OnTable $Column $false
@@ -541,11 +574,36 @@ function Invoke-LookupSecurity([string]$OnTable, [string]$Column) {
             }
             catch { Write-Host "  !!! RECOVERY REQUIRED NOW - $tag may be secured WITHOUT its grants: make.powerapps.com > Tables > $OnTable > Columns > $Column > Advanced options > clear 'Enable column security', publish $OnTable. ($($_.Exception.Message))" -ForegroundColor Red }
         }
+        else { Write-Host "  !!! $tag is field-secured WITHOUT all its profile rows (missing when this run started: $(($missing | ForEach-Object { $_.Name }) -join '; ')). Fix the cause, then re-run: a re-run adds them." -ForegroundColor Red }
         throw $grantError
     }
 }
 
+# Waits for a lookup just created to be readable, then secures it (Invoke-LookupSecurity).
+function Invoke-NewLookupSecurity([string]$OnTable, [string]$Column) {
+    if (-not $DryRun) {
+        $a = $null
+        for ($i = 0; $i -lt 6 -and -not $a; $i++) {
+            $a = Get-Attr $OnTable $Column 'LogicalName,CanBeSecuredForRead,CanBeSecuredForCreate,CanBeSecuredForUpdate'
+            if (-not $a) { Start-Sleep -Seconds 5 }
+        }
+        if (-not $a) { throw "$OnTable.$Column is missing after its create." }
+    }
+    Invoke-LookupSecurity $OnTable $Column
+}
+
 # ---- gaps (-Verify) ----------------------------------------------------------------------------------------------------------------
+
+# Every way the column security of $OnTable.$Column differs from the plan (IsSecured and the two profile rows). Read only.
+function Get-LookupSecurityGaps([string]$OnTable, [string]$Column, [bool]$IsSecured) {
+    $tag = "$OnTable.$Column"
+    if (-not $IsSecured) { "$tag is not IsSecured" }
+    foreach ($g in (Get-ProfileGrants)) {
+        $perm = Get-FieldPermission $g.Id $OnTable $Column
+        if (-not $perm) { "$($g.Name) has no permission row on $tag" }
+        elseif ($perm.canread -ne 4 -or $perm.cancreate -ne $g.Write -or $perm.canupdate -ne $g.Write) { "$($g.Name) on $tag is read=$($perm.canread) create=$($perm.cancreate) update=$($perm.canupdate), expected read=4 create=$($g.Write) update=$($g.Write)" }
+    }
+}
 
 # Every way the environment differs from the plan; empty when it matches. Read only.
 function Get-SchemaGaps {
@@ -559,7 +617,7 @@ function Get-SchemaGaps {
     if (-not $nameAttr) { $gaps.Add("$Table.$PrimaryColumn does not exist") } elseif ([int]$nameAttr.MaxLength -ne $PrimaryLength) { $gaps.Add("$Table.$PrimaryColumn has MaxLength $($nameAttr.MaxLength), expected $PrimaryLength") }
     foreach ($s in $Specs) {
         $c = $s.Column
-        $attr = Get-Attr $Table $c
+        $attr = Get-Attr $Table $c 'LogicalName,AttributeType,IsSecured'
         if (-not $attr) { $gaps.Add("$Table.$c does not exist"); continue }
         $want = Get-SpecAttributeType $s
         if ($attr.AttributeType -ne $want) { $gaps.Add("$Table.$c is '$($attr.AttributeType)', expected $want"); continue }
@@ -575,6 +633,7 @@ function Get-SchemaGaps {
                 if (-not $lk -or @($lk.Targets) -notcontains $s.Target) { $gaps.Add("$Table.$c does not target $($s.Target)") }
                 $rel = Get-LookupRelationship $Table $c
                 if (-not $rel -or [string]$rel.CascadeConfiguration.Delete -ne 'RemoveLink') { $gaps.Add("$Table.$c delete behaviour is '$($rel.CascadeConfiguration.Delete)', expected RemoveLink") }
+                if ($s.Secured) { foreach ($g in @(Get-LookupSecurityGaps $Table $c ([bool]$attr.IsSecured))) { $gaps.Add($g) } }
             }
         }
     }
@@ -595,12 +654,7 @@ function Get-SchemaGaps {
             $rel = Get-LookupRelationship $StoredFile $p.Column
             if (-not $rel -or $rel.ReferencedEntity -ne $p.Target) { $gaps.Add("$StoredFile.$($p.Column) does not target $($p.Target)") }
             if (-not $rel -or [string]$rel.CascadeConfiguration.Delete -ne 'RemoveLink') { $gaps.Add("$StoredFile.$($p.Column) delete behaviour is '$($rel.CascadeConfiguration.Delete)', expected RemoveLink") }
-            if (-not $a.IsSecured) { $gaps.Add("$StoredFile.$($p.Column) is not IsSecured") }
-            foreach ($g in @(@{ Id = $script:WriterId; Name = $WriterProfileName; Write = 4 }, @{ Id = $script:ReaderId; Name = $ReaderProfileName; Write = 0 })) {
-                $perm = Get-FieldPermission $g.Id $StoredFile $p.Column
-                if (-not $perm) { $gaps.Add("$($g.Name) has no permission row on $StoredFile.$($p.Column)") }
-                elseif ($perm.canread -ne 4 -or $perm.cancreate -ne $g.Write -or $perm.canupdate -ne $g.Write) { $gaps.Add("$($g.Name) on $StoredFile.$($p.Column) is read=$($perm.canread) create=$($perm.cancreate) update=$($perm.canupdate), expected read=4 create=$($g.Write) update=$($g.Write)") }
-            }
+            foreach ($g in @(Get-LookupSecurityGaps $StoredFile $p.Column ([bool]$a.IsSecured))) { $gaps.Add($g) }
         }
     }
     return , $gaps
@@ -629,14 +683,14 @@ if ($Verify) {
     try {
         if ($EnvironmentUrl -notmatch '^https://[A-Za-z0-9][A-Za-z0-9.-]*$') { throw "-EnvironmentUrl '$EnvironmentUrl' is not an https environment URL." }
         $null = Initialize-EbillingSchema -EnvironmentUrl $EnvironmentUrl -SolutionUniqueName 'none' -DryRun -Entity $Table
-        if ($IncludeStoredFile) { Test-ProfilePreconditions }
+        Test-ProfilePreconditions
         $gaps = Get-SchemaGaps
     } catch {
         Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
         exit 1
     }
     if ($gaps.Count -eq 0) {
-        Write-Host "PASS: table $Table, its $($Specs.Count) columns$(if ($IncludeStoredFile) { ', the stored-file purposes and the two parent lookups' }) are as specified." -ForegroundColor Green
+        Write-Host "PASS: table $Table, its $($Specs.Count) columns, the field security of $(($SecuredSpecs | ForEach-Object { $_.Column }) -join ', ')$(if ($IncludeStoredFile) { ', the stored-file purposes and the two parent lookups' }) are as specified." -ForegroundColor Green
         exit 0
     }
     Write-Host "GAPS:" -ForegroundColor Red
@@ -658,11 +712,9 @@ try {
     $script:Planned = $State.Planned
 
     Write-Host "0. Pre-flight (read only)" -ForegroundColor Cyan
+    Test-ProfilePreconditions
     Assert-NoConflicts
-    if ($IncludeStoredFile) {
-        Assert-StoredFileNoConflicts
-        Test-ProfilePreconditions
-    }
+    if ($IncludeStoredFile) { Assert-StoredFileNoConflicts }
 
     Write-Host "A. Table $Table (user-owned, primary $PrimaryColumn $PrimaryLength)" -ForegroundColor Cyan
     Add-Table -Table $Table -SchemaName $TableSchema -Display 'Rule Simulation' -Plural 'Rule Simulations' `
@@ -683,6 +735,7 @@ try {
         foreach ($s in @($Specs | Where-Object { $_.Group -eq $group })) {
             Write-Host ("   {0}: {1}" -f $s.Column, (Get-SpecText $s)) -ForegroundColor DarkGray
             Add-SpecColumn $s
+            if ($s.Secured) { Invoke-NewLookupSecurity $Table $s.Column }
         }
     }
 
@@ -702,15 +755,7 @@ try {
         foreach ($p in $StoredFileParents) {
             Add-Lookup -Column $p.Column -SchemaName $p.Schema -RelSchema $p.Rel -Target $p.Target -Display $p.Display -Description $p.Desc `
                 -DeleteBehavior 'RemoveLink' -MenuBehavior 'DoNotDisplay'
-            if (-not $DryRun) {
-                $a = $null
-                for ($i = 0; $i -lt 6 -and -not $a; $i++) {
-                    $a = Get-Attr $StoredFile $p.Column 'LogicalName,CanBeSecuredForRead,CanBeSecuredForCreate,CanBeSecuredForUpdate'
-                    if (-not $a) { Start-Sleep -Seconds 5 }
-                }
-                if (-not $a) { throw "$StoredFile.$($p.Column) is missing after its create." }
-            }
-            Invoke-LookupSecurity $StoredFile $p.Column
+            Invoke-NewLookupSecurity $StoredFile $p.Column
         }
     }
 

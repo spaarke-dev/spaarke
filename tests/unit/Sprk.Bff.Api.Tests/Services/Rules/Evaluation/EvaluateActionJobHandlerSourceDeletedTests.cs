@@ -13,6 +13,7 @@ using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
 using Sprk.Bff.Api.Services.Rules.Facts;
+using Sprk.Bff.Api.Tests.Services.Rules.Execution;
 using Sprk.Bff.Api.Tests.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Tests.Shared.RulesFacts;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
@@ -352,6 +353,23 @@ public sealed class EvaluateActionJobHandlerSourceDeletedTests
         HasOneItem(rig, "source_link_empty", ExecutorCodes.SealRefused);
         rig.Rows.Versions[RunId].Should().Be(version, "the item is there: nothing is written again");
         ReadsOf(rig, Source).Should().Be(0);
+    }
+
+    [Fact(DisplayName = "405af: an Action that records that a Task's date has passed and whose source link is empty stays refused by its evaluation, plans nothing, and has that same item; without the id it is refused as before, with no run row")]
+    public async Task AnActionOfAPassedDate_PlansNothing_AndHasThatItem()
+    {
+        var rig = await EvaluationRig.CreateAsync();
+        SourceDeletedTestData.MakeDatePassed(CompletionAction(rig))[EngineEventColumns.FieldProvenance] = SourceDeletedTestData.Provenance(SourceDeletedTestData.Source);
+
+        (await DeliverAsync(rig)).ErrorMessage.Should().Be(ExecutorCodes.SealRefused);
+
+        HasOneItem(rig, "source_link_empty", ExecutorCodes.SealRefused);
+        ReadsOf(rig, SourceDeletedTestData.Source).Should().Be(0);
+
+        var without = await EvaluationRig.CreateAsync();
+        SourceDeletedTestData.MakeDatePassed(CompletionAction(without))[EngineEventColumns.FieldProvenance] = null;
+        (await DeliverAsync(without)).ErrorMessage.Should().Be(ExecutorCodes.SealRefused);
+        without.Rows.Runs.Should().BeEmpty();
     }
 
     [Fact(DisplayName = "405h (uac-r2 2026-12-24) must-fire: that item is there once also after a delivery that could not write it was retried")]

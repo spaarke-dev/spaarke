@@ -72,7 +72,7 @@ The supporting-file route (`POST /api/finance/invoices/{id}/files`) and the Proc
 ```
 caller
   -> step 0: refuse an external caller (a fault reading the flag refuses)
-  -> the caller's own Write on the parent (gate variant)
+  -> the caller's own Write on the parent (gate variant); for a Procedure version: Read on the version and Write on its Procedure
   -> stage the blob under the new file id
   -> create the row, Not yet servable
   -> flip to Servable (SHA-256 verified)

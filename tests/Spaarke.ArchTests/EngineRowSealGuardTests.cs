@@ -109,7 +109,6 @@ public sealed class EngineRowSealGuardTests
         [Rules + "Execution.Outcomes.Ip.IpRenewalRowReader..cctor"] = "another table: IP's renewal row",
         [Rules + "Execution.Core.RenewalPeriodTaskGuard.MayConcern"] = "refuses only: a row the check refused keeps a second Task from being created, and is never the period's Task",
         [Rules + "Execution.Core.RenewalPeriodTaskGuard.Names"] = "display only: the id of a row the check refused is shown as a look-alike; the Task is created",
-        [Bff + "Services.Dataverse.RecordOwnershipResolver..cctor"] = "schema: which lookups file nothing (EngineRightStampGuardTests pins it)",
         [Rules + "Execution.EngineRowSeal.ForCreate"] = "the check itself: seals a row that does not exist yet",
         [Rules + "Execution.EngineRowSeal.HasSeal"] = "the check itself",
         [Rules + "Execution.EngineRowSeal.IsSealOf"] = "the check itself: compares the stored seal, as text",
@@ -156,6 +155,7 @@ public sealed class EngineRowSealGuardTests
         [Rules + "Recalculation.ChangeSetItem.IsGuardedPeriodTask"] = "compares the name of the column an item of a change set is about; reads no row",
         [Rules + "Recalculation.RecalculationService.PlannedDates"] = "names the columns of the dates a plan gives; reads no row",
         [Rules + "Sweeps.Miss.MissQuery.Page"] = "a query's filter; MissDecision.Decide verifies every row it answers",
+        [Rules + "Sweeps.Reminder.ReminderQuery.Open"] = "a query's filter; ReminderPlanner.BasisOfAsync verifies every row it answers",
         [Rules + "Sweeps.Miss.MissNotifier.NotifyAsync"] = "the sweep's row, which MissDecision.Decide verified; the key is a notice's text",
         [Rules + "Evaluation.ActionPlanEvaluator.EvaluateAsync"] = "after TrustedRightOfAsync, which checks the same row",
         [Rules + "Evaluation.EvaluateActionJobHandler.ReadActionAsync"] = "the job's read; ActionRightOfAsync checks the same row before anything is used",
@@ -194,7 +194,7 @@ public sealed class EngineRowSealGuardTests
         ],
 
         // The answer "verified, source deleted": given by one proof, behind two questions. The one about a renewal period's completion Action is asked for the
-        // evaluation of that very Action and by the right check of IP's completion intake; the one about any completion Action by the right check of a close
+        // evaluation of that very Action and by the right check of IP's completion intake; the one about any completion Action, or an Action of a passed date, by the right check of a close
         // or confirm alone. Both right checks have a call of their own, only to compare its right with the row's own.
         [Rules + "Execution.SourceDeletedAction..ctor"] = [Rules + "Execution.SourceDeletedAction.ProveAsync"],
         [Question] = [PeriodQuestion, WiderQuestion],
@@ -218,8 +218,11 @@ public sealed class EngineRowSealGuardTests
         [Rules + "Evaluation.EvaluateActionJobHandler.ActionRightInRunAsync"] =
             [Rules + "Evaluation.EvaluateActionJobHandler.RunAsync", Rules + "Evaluation.RenewalInputsReader.ReadAsAsync"],
 
-        // Its candidate id: asked for by the completion enqueuer's create, written by the creator from the value it seals, kept by later writes.
-        [Rules + "Execution.EngineEventCreate.set_KeepsSourceActionId"] = [Rules + "Execution.Outcomes.Events.CompletionActionEnqueuer.ClaimAndEnqueueAsync"],
+        // Its candidate id: asked for by the completion enqueuer's two creates (a completion Action, and task 405af's Action of a passed date), written by the creator from the value it seals, kept by later writes.
+        [Rules + "Execution.EngineEventCreate.set_KeepsSourceActionId"] =
+        [
+            Rules + "Execution.Outcomes.Events.CompletionActionEnqueuer.ClaimAndEnqueueAsync", Rules + "Execution.Outcomes.Events.CompletionActionEnqueuer.RecordMissAsync",
+        ],
         [Rules + "Execution.Outcomes.Fields.FieldProvenanceEntry.set_SourceAction"] =
             [Rules + "Execution.EngineEventCreator.BodyOf", Rules + "Execution.Outcomes.Fields.FieldProvenance.With"],
         [Rules + "Execution.Outcomes.Fields.FieldProvenanceEntry.SourceAction"] =
@@ -315,6 +318,7 @@ public sealed class EngineRowSealGuardTests
             Rules + "Recalculation.RecalculationService.ReadTasksAsync",
             Rules + "Recalculation.RollbackService.HeldChangesOfRunAsync",
             Rules + "Sweeps.Miss.MissQuery..cctor",
+            Rules + "Sweeps.Reminder.ReminderQuery..cctor", // task 412: read as the miss sweep's rows
         ],
         [ReadLists[2]] =
         [

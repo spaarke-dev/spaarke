@@ -38,16 +38,14 @@
 # stated single-tool scope. A separate file keeps each workflow's header
 # honest about what it covers.
 #
-# WHY 08:00 UTC (not 06:00 or 07:00)
-# -------------------------------------
-# nightly-health.yml runs at 06:00 UTC and client-tests.yml at 07:00 UTC
-# (one hour after nightly-health, by client-tests.yml's own design, so the
-# two do not contend for runners). This workflow runs at 08:00 UTC — one
-# hour after client-tests.yml — for the same reason: 19 PCF legs each doing
-# their own `npm install` is exactly the kind of runner contention
-# client-tests.yml's header already flags, and stacking it on top of either
-# existing nightly job would reintroduce that contention instead of avoiding
-# it.
+# WHY 10:20 UTC
+# -------------
+# The nightlies start in the quiet window after 09:30 UTC, outside the busy
+# hours (ci-self-hosting-r1 FR-05). nightly-health.yml starts at 09:40 UTC and
+# client-tests.yml at 10:00 UTC. This workflow starts last of the three, at
+# 10:20 UTC: 19 PCF legs each doing their own `npm install` is the kind of
+# runner contention client-tests.yml's header already flags, so the start times
+# are staggered. The runs can still overlap.
 #
 # THE SHARED-LIBRARY PREBUILD CHAIN (why "Prepare shared libraries" exists)
 # ---------------------------------------------------------------------------
@@ -93,12 +91,10 @@
 name: PCF Production Build (Nightly)
 
 on:
-  # Nightly baseline. 08:00 UTC — deliberately one hour after
-  # client-tests.yml (07:00 UTC), which itself sits one hour after
-  # nightly-health.yml (06:00 UTC), so none of the three contend for
-  # runners.
+  # Nightly baseline. 10:20 UTC — 20 minutes after client-tests.yml
+  # (10:00 UTC) and 40 after nightly-health.yml (09:40 UTC).
   schedule:
-    - cron: '0 8 * * *'
+    - cron: '20 10 * * *'
   workflow_dispatch:
     inputs:
       pcf_filter:
@@ -125,7 +121,7 @@ jobs:
   # --------------------------------------------------------------------------
   discover:
     name: Discover PCF controls
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci-light' || 'ubuntu-latest' }}
     outputs:
       matrix: ${{ steps.find.outputs.matrix }}
       count: ${{ steps.find.outputs.count }}
@@ -136,9 +132,11 @@ jobs:
       - name: Find PCFs with a build:prod script
         id: find
         shell: bash
+        env:
+          PCF_FILTER: ${{ inputs.pcf_filter }}
         run: |
           set -euo pipefail
-          filter='${{ inputs.pcf_filter }}'
+          filter="$PCF_FILTER"
           rows=()
           bad=0
           err_file="$(mktemp)"
@@ -258,7 +256,7 @@ jobs:
   build:
     name: ${{ matrix.pcf }}
     needs: discover
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci' || 'ubuntu-latest' }}
     continue-on-error: true
     strategy:
       fail-fast: false
@@ -418,7 +416,7 @@ jobs:
     name: Baseline summary
     needs: [discover, build]
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci-light' || 'ubuntu-latest' }}
     steps:
       - name: Download all results
         uses: actions/download-artifact@v4

@@ -256,7 +256,9 @@ internal static class IntentText
             PlanDiagnosticKind.SeriesComplete => "Renewal series complete (information only, not for review)",
             PlanDiagnosticKind.OutsideRuleRange => "Outside the dates of the rule (information only, not for review)",
             PlanDiagnosticKind.RuleNotMatched => "Rule does not apply (information only, not for review)",
-            _ => throw new ExplanationException("The plan diagnostic kind is not one of MissingFact, HitPolicyConflict, OutsideCalendarCoverage, ContentDefect, NotStarted, ScopeOff, Abandoned, SeriesComplete, OutsideRuleRange or RuleNotMatched."),
+            PlanDiagnosticKind.ReinstatementNotTrusted => "Reinstatement cannot be relied on",
+            PlanDiagnosticKind.ReinstatementDesignItems => "Reinstated right with renewal periods of design items",
+            _ => throw new ExplanationException("The plan diagnostic kind is not one of MissingFact, HitPolicyConflict, OutsideCalendarCoverage, ContentDefect, NotStarted, ScopeOff, Abandoned, SeriesComplete, OutsideRuleRange, RuleNotMatched, ReinstatementNotTrusted or ReinstatementDesignItems."),
         };
         var text = head
             + (diagnostic.RuleKey is null ? string.Empty : " (rule " + diagnostic.RuleKey + (diagnostic.MemberKey is null ? string.Empty : ", member " + diagnostic.MemberKey) + ")")

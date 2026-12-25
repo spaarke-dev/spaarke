@@ -820,6 +820,51 @@ public class SecureChildLineageTests
         SecureChildLineage.NeverExternalTables.Should().NotIntersectWith(RecordOwnershipResolver.RestrictedContentTables);
     }
 
+    /// <summary>
+    /// #1821, task 194b: a document filed under several records is owned through its parent document, then its core records, then
+    /// its <c>sprk_related*</c> links, whatever order Dataverse returns its columns in. The first one's business unit decides an
+    /// ordinary document's owner, so a reversed order would give the document to another unit's team.
+    /// </summary>
+    [Fact]
+    public void ADocumentsPrimary_IsItsParentDocument_ThenItsCoreRecord_ThenARelatedLink()
+    {
+        var parentDocument = new Microsoft.Xrm.Sdk.EntityReference("sprk_document", Guid.NewGuid());
+        var matter = new Microsoft.Xrm.Sdk.EntityReference("sprk_matter", Guid.NewGuid());
+        var communication = new Microsoft.Xrm.Sdk.EntityReference("sprk_communication", Guid.NewGuid());
+        var row = new Microsoft.Xrm.Sdk.Entity("sprk_document", Guid.NewGuid())
+        {
+            ["sprk_relatedcommunication"] = communication,
+            ["sprk_matter"] = matter,
+            ["sprk_parentdocument"] = parentDocument,
+        };
+
+        Parents().Should().Equal(parentDocument.Id, matter.Id, communication.Id);
+        row.Attributes.Remove("sprk_parentdocument");
+        Parents().Should().Equal(matter.Id, communication.Id);
+
+        IEnumerable<Guid> Parents() => RecordOwnershipContext.OrderedParentsOf(row).Select(p => p.RecordId);
+    }
+
+    /// <summary>
+    /// #1821, task 194b: within each of those groups a document's lookups keep their declaration order, and the version link, added
+    /// to the shared filing definition here, comes last.
+    /// </summary>
+    [Fact]
+    public void ADocumentsLookupOrder_KeepsTheDeclarationOrderInEachGroup_AndTheVersionLinkLast()
+    {
+        string[] core = ["sprk_matter", "sprk_project", "sprk_workassignment"];
+        var declared = Spaarke.Dataverse.Invariants.RecordFilingLookups.ByTable["sprk_document"].Select(l => l.Column).ToList();
+        declared.Should().Contain(core).And.Contain("sprk_parentdocument");
+
+        SecureChildLineage.Children["sprk_document"].LookupOrder.Should().Equal(
+        [
+            "sprk_parentdocument",
+            .. declared.Where(core.Contains),
+            .. declared.Where(c => c != "sprk_parentdocument" && !core.Contains(c)),
+            "sprk_currentversionid",
+        ]);
+    }
+
     /// <summary>Task 191b: the predicate's two document edges are registry lookups of the document (a renamed column would
     /// silently stop the chain bound).</summary>
     [Fact]

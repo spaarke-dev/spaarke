@@ -620,8 +620,9 @@ public static class OBOEndpoints
     /// followed by a confusing error. With <c>fail</c>, Graph returns 409 and the existing file is
     /// untouched.</para>
     ///
-    /// <para>Clients that have ASKED the user what to do pass <c>?conflictBehavior=rename</c> (keep both —
-    /// Graph stores under a non-colliding name). Anything else — absent or unrecognised — is <c>fail</c>.</para>
+    /// <para>A client passes <c>?conflictBehavior=rename</c> to keep both files (Graph stores the new one under a
+    /// non-colliding name): the Documents upload after asking the user, and the create wizards always, because records of a
+    /// business unit share one flat container and the name may belong to another record's file (GitHub #4623). Anything else — absent or unrecognised — is <c>fail</c>.</para>
     ///
     /// <para>🔴 <b><c>replace</c> is REFUSED (409 <c>upload_replace_not_supported</c>) — unified-access-control-r2
     /// task 171, adversarial finding 1.</b> These uploads now write APP-ONLY, and the decision behind them is
@@ -711,7 +712,8 @@ public static class OBOEndpoints
                 + "existing document (Word, the Office add-in or Compose) and save your changes there as a new version.",
         statusCode: StatusCodes.Status409Conflict);
 
-    private static (bool ok, string? error) ValidatePathForOBO(string path)
+    /// <summary>The OBO upload routes' path rule; also asked, per name, by <c>StagedDocumentPersistService</c> (mcp-r3 task 022).</summary>
+    internal static (bool ok, string? error) ValidatePathForOBO(string path)
     {
         if (string.IsNullOrWhiteSpace(path)) return (false, "path is required");
         if (path.Length > 1024) return (false, "path too long");

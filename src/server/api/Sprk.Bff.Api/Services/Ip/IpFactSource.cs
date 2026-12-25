@@ -9,6 +9,7 @@ using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Infrastructure.Authentication;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Ip.Renewals;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Signals;
 
@@ -390,12 +391,13 @@ internal sealed class IpFactSource : IIpFactSource
             })
             .ToList();
         var creators = await IpRenewalHistorySource.CreatorKindsAsync(_entities, renewals, applicationIdentity, _logger, ct).ConfigureAwait(false);
-        // The lasting reinstatement decides which rows no longer count as open. Not read now fails the read, as above.
+        // The lasting reinstatement decides which rows no longer count as open. Not read now fails the read, as above; the cause says that it is this
+        // read that failed, because the engine then tries again whichever way its renewal switch stands.
         var reinstatements = await _reinstatements.ReadAsync(renewalOwners, identities, ct).ConfigureAwait(false);
         foreach (var (owner, reinstatement) in reinstatements)
             IpReinstatementReader.LogNotUsed(_logger, owner, reinstatement);
         if (reinstatements.Values.Any(r => r is IpLastingReinstatement.Unavailable))
-            throw new InvalidOperationException("A right's reinstatement could not be read; the renewal history cannot be judged.");
+            throw new InvalidOperationException("A right's reinstatement could not be read; the renewal history cannot be judged.", new IpReinstatementUnreadException());
         var histories = renewalOwners.ToDictionary(
             r => r, r => IpRenewalHistory.Judge(renewals, r, applicationIdentity, creators, reinstatements[r].SkippedThroughPeriod));
         foreach (var (owner, history) in histories)

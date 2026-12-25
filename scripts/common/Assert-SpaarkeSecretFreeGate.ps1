@@ -134,7 +134,7 @@ function Assert-SpaarkeSecretFreeGateNotTripped {
     Gate ONLY the auth-v4-retired credentials (`ServiceBus-ConnectionString`, `AiSearch--AdminKey`).
     Do NOT call this for `Dataverse-ClientSecret` or `BFF-API-ClientSecret` rotation/seed paths —
     `BFF-API-ClientSecret` is already a retired no-op / removed seed (auth-v4 task 033);
-    `Dataverse-ClientSecret` remains protected under narrow Path A through 2026-11-23 (§6.5).
+    `Dataverse-ClientSecret` remains protected under narrow Path A through 2027-03-23 (§6.5).
 
     .PARAMETER SecretName
     The retired credential's canonical KV secret name (e.g. "ServiceBus-ConnectionString",

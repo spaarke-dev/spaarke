@@ -11,8 +11,8 @@ namespace Sprk.Bff.Api.Tests.Domain.Ip;
 /// <summary>
 /// spaarke-ip-module-r1: a lookup a row supplies must carry an id for an IP rule to decide on it. A supplied lookup with no id (bound by
 /// alternate key, an empty reference, or an empty GUID) is undecided: the row is refused, never accepted. A lookup that is absent, and a
-/// lookup with an id, keep their meaning. Every case runs through the REAL registry (<see cref="RecordInvariantRegistry"/>) over the SHARED
-/// entries and loaders (<see cref="IpInvariantRegistration"/>).
+/// lookup with an id, keep their meaning. Every case runs the SHARED entries and loaders (<see cref="IpInvariantRegistration"/>) in the
+/// registry's order (<see cref="IpEntriesRun"/>).
 /// </summary>
 public class IpLookupWithoutIdTests
 {
@@ -97,13 +97,12 @@ public class IpLookupWithoutIdTests
             Task.FromResult<IReadOnlyDictionary<Guid, IpImportBatchState>>(keys.ToDictionary(k => k, _ => new IpImportBatchState(true)));
     }
 
-    private static RecordInvariantRegistry Registry(Func<InvariantEntry, bool>? only = null) => new(
-        IpInvariantRegistration.Entries.Where(only ?? (_ => true)),
-        [.. IpInvariantRegistration.Loaders(IpInvariantReads.FromQuery(Query, DateTimeOffset.UnixEpoch)), new ReleasedBatch()]);
+    private static IReferenceFactLoader[] Loaders() =>
+        [.. IpInvariantRegistration.Loaders(IpInvariantReads.FromQuery(Query, DateTimeOffset.UnixEpoch)), new ReleasedBatch()];
 
-    private static async Task<InvariantRowDecision> DecideAsync(
+    private static Task<InvariantRowDecision> DecideAsync(
         InvariantRow row, InvariantWriteContext? context = null, Func<InvariantEntry, bool>? only = null) =>
-        (await Registry(only).EvaluateAsync(row.Row.LogicalName, [row], context ?? AsSystem, CancellationToken.None)).Single();
+        IpEntriesRun.DecideAsync(IpInvariantRegistration.Entries.Where(only ?? (_ => true)), Loaders(), row, context ?? AsSystem);
 
     private static string Outcome(InvariantRowDecision decision) => decision.IsAccepted ? "accept" : decision.Code!;
 
@@ -370,7 +369,7 @@ public class IpLookupWithoutIdTests
 
     [Theory]
     [MemberData(nameof(StageShapes))]
-    public async Task AStageWithNoId_IsRefusedUndecided_ByTheRegistry(NoIdShape shape, bool withDate, bool update)
+    public async Task AStageWithNoId_IsRefusedUndecided_WithEveryEntry(NoIdShape shape, bool withDate, bool update)
     {
         var decision = await DecideAsync(StageRow(NoId(shape, IpStatus.StageTable), withDate, update));
 
@@ -428,5 +427,20 @@ public class IpLookupWithoutIdTests
         Outcome(await DecideAsync(row)).Should().Be(Accept);
         Outcome(await DecideAsync(row, only: BaseDateCheckOnly)).Should().Be(Accept);
         Outcome(await DecideAsync(row, only: StatusOnly)).Should().Be(Accept);
+    }
+
+    /// <summary>The registry judges every column a derivation adds by the table's column rule. The IP tables have none, because no load takes
+    /// them, so a right the IP rules accept is still refused by the registry.</summary>
+    [Fact]
+    public async Task TheRegistry_RefusesARightItWouldDeriveAColumnFor()
+    {
+        var row = StageRow(Ref(IpStatus.StageTable, StageFiled), withDate: true, update: false);
+        var registry = new RecordInvariantRegistry(IpInvariantRegistration.Entries, Loaders());
+
+        (await DecideAsync(row)).IsAccepted.Should().BeTrue();
+        var refused = (await registry.EvaluateAsync(row.Row.LogicalName, [row], AsSystem, CancellationToken.None)).Single();
+
+        refused.Code.Should().Be(AppOnlyColumnRule.Codes.Undecided);
+        RecordColumnSets.R1TableColumnPolicies.Should().NotContainKey(row.Row.LogicalName);
     }
 }

@@ -127,15 +127,22 @@ internal sealed class CallerMetadataReadMemo : IDataverseUserClient
     /// (ADR-009: this memo caches no authorization answer; inside a decision commit the client it wraps may be the <see cref="Sprk.Bff.Api.Services.Signals.DecisionAccessWindow"/>
     /// view, which may answer them within its own rules: one request, record access per step). The store lives and dies with the request: nothing is
     /// shared across requests, and there is no process-wide cache.</para>
-    /// <para><b>Who gets it.</b> Exactly two callers open this store, both listed in <c>RequestMetadataScopeCallerGuardTests</c>.
+    /// <para><b>Who gets it.</b> Exactly three callers open this store, all listed in <c>RequestMetadataScopeCallerGuardTests</c>.
     /// (1) A create whose request names it (<c>RecordCreationRequest.MetadataReads</c>), which
     /// <c>ChildRecordEndpoints.CreateAsync</c> sets from its own request: the shared store applies to every create that goes
     /// through it, including the decision commit from the MCP complete-decision tool (via <c>DecisionRouteCores.CreateChildAsync</c>).
     /// Any create that does not go through <c>ChildRecordEndpoints.CreateAsync</c> (a job, any other off-route create) names none
-    /// and keeps the per-create memo. (2) bff-performance-r1 task 011 (FR-07): the <c>dataverse.*</c> chat tool handlers'
+    /// and keeps the per-create memo. The same file's <c>UpdateAsync</c> opens it for the filing route
+    /// <c>PATCH /api/communications/{id}/filing</c> (spaarkeai-word-add-in-r1 task 166): one request, one caller's client, whose
+    /// steps ask the same tables' entity sets. (2) bff-performance-r1 task 011 (FR-07): the <c>dataverse.*</c> chat tool handlers'
     /// table-metadata reads, through their one shared call (<c>ChatToolMetadataReads</c>, itself callable only from
     /// <c>Services/Ai/Handlers/</c>); they run inside the chat request, and their <see cref="DataverseUserClient"/> takes its
-    /// bearer token from that same request. Every other chat or job client keeps a memo of its own.</para>
+    /// bearer token from that same request. (3) spaarkeai-mcp-bff-api-r3 task 041 (FR-13): <c>RecordUpdateService</c> (the update
+    /// the chat tool and the Copilot record tools share) opens the scope itself, as <c>ChatToolMetadataReads</c> does, because the
+    /// CRUD service may not reference <c>Services.Ai.Handlers.Dataverse</c> (ADR-013). Still one request, one caller: both its
+    /// callers run inside the caller's own request (the chat request or confirm; the MCP request) over the scoped
+    /// <see cref="DataverseUserClient"/> that takes its bearer token from that request. Every other chat or job client keeps a memo
+    /// of its own.</para>
     /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: this memo (one step of one create) and
     /// <see cref="CallerWhoAmIMemo"/> (the caller's <c>WhoAmI</c> per request, static over <c>HttpContext.Items</c>). Extension:
     /// this IS the extension of the memo, scoped to a request instead of a step; the WhoAmI memo holds one keyed answer per

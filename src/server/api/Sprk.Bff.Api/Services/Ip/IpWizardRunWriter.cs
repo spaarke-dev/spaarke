@@ -160,7 +160,7 @@ internal sealed class IpWizardRunWriter
         if (start.BasisRightId is { } basis)
         {
             // uac-r2 b1 review F4-1: the basis right must belong to the run's family. The resolver's citation entry for sprk_basisrightid
-            // (RecordOwnershipResolver.CitationLookups) leaves it out of filing on that assumption. Read as the application; a right of
+            // (OwnershipParents.IsCitation) leaves it out of filing on that assumption. Read as the application; a right of
             // another family, or none, is the one NotBindable outcome, with nothing written.
             if (!await BasisBelongsToFamilyAsync(basis, start.FamilyId, ct).ConfigureAwait(false))
             {

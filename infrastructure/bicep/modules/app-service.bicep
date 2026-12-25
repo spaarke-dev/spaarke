@@ -72,6 +72,10 @@ param runtimeStack string = 'DOTNETCORE|10.0'
 @description('App settings as key-value object')
 param appSettings object = {}
 
+@description('The app settings the site holds now. The deploy replaces the whole set, so they are joined to appSettings, whose own names win. Secure: a caller passes them on from a secure parameter, and no output refers to them. Default empty - other callers are unchanged.')
+@secure()
+param existingAppSettings object = {}
+
 @description('Resource ID of the User-Assigned Managed Identity to bind to BOTH production and staging slots. REQUIRED (T5 structural fix - no BFF App Service may be deployed without an explicit UAMI). Sourced from `modules/uami.bicep` (task 028); consumed at the caller as `uami.outputs.id`. The same value MUST be passed to the corresponding `app-service-slot.bicep` / `deployment-slot.bicep` invocation so the slot binds the SAME identity.')
 param userAssignedIdentityResourceId string
 
@@ -128,7 +132,7 @@ resource appService 'Microsoft.Web/sites@2023-01-01' = {
       minTlsVersion: '1.2'
       ftpsState: 'Disabled'
       healthCheckPath: healthCheckPath
-      appSettings: [for setting in items(appSettings): {
+      appSettings: [for setting in items(union(existingAppSettings, appSettings)): {
         name: setting.key
         value: setting.value
       }]

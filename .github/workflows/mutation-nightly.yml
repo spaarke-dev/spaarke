@@ -11,30 +11,48 @@
 # that could be wrong without any test failing.
 #
 # Whole-repo mutation is far too slow (the 2026-06-01 pilot measured 75,619 mutants
-# in the BFF alone) and mostly noise. So this workflow mutates only:
-#   - the security / contract-critical paths in the allowlist below, and
-#   - only the files that changed on the branch in the last 24 hours (Stryker
-#     `since` mode), so each night's cost is proportional to the day's change.
-#     Stryker's since mode is coarser than "changed lines": it also re-tests every
-#     mutant covered by a test file that changed. The alert counts only mutants on
-#     lines changed in the window (summarize-mutation-report.py --since, #1821); the
-#     rest are reported as a count and kept in the artifact.
-# A night on which nothing in the allowlist changed finishes in about a minute.
+# in the BFF alone) and mostly noise. So this workflow mutates only the security /
+# contract-critical files of the allowlist (`ALLOWLIST` in scripts/ci/mutation-scope.py;
+# edit it there), and in them only the members that changed.
+#
+# SHAPE (#1821: one job for the whole night was cancelled at its time limit again and again)
+#   scope    decides once: files changed since the last covered commit, plus the files owed
+#            from earlier nights (mutation-scope.py plan)
+#   mutate   one job per file, each with its own time limit; one failing does not stop the rest
+#   alert    combines the results into the one quality alert and saves what is still owed
+#            (mutation-scope.py combine)
+#
+# LIMITS, from measured runs on this runner (tests selected / mutants run / setup before the
+# first mutant / time per mutant):
+#   47753774940     718 /   153 /  38 min / 1.5 s
+#   47481983974     325 /   187 /  39 min / 4.2 s
+#   47271261212   5,176 /   435 / 128 min / 7.0 s   (before the full-path fix in run-stryker.sh)
+#   47142672987   3,728 /   293 /  74 min / 22 s    (mostly static mutants, which run every test)
+#   51314765693   4,244 / 1,314 /  35 min / over 7 s (cancelled at 190 min)
+#   51508916245   4,319 /    70 /  35 min / 5 s
+#   51508916245   4,087 /   217 /  45 min / over 15 s (cancelled at 100 min; a static table)
+#   - 250 code lines per file: 0.4 to 1.4 mutants per code line gives 100 to 350 mutants, so
+#     about 40 min at 7 s. With 35 to 45 min of setup that fits 100 min. A slower file fails
+#     once, then runs with half the lines and 200 min, and half the lines again. One member is
+#     never cut: the two methods of about 417 code lines may not fit even then, and the alert
+#     then stays open and says so.
+#   - 100 min per job, 3 at a time, 6 files a night: two waves from 09:30 UTC end before
+#     13:00 UTC, the end of the quiet window (ci-self-hosting-r1 FR-05), and leave runners free
+#     for pull requests. 20 of the 28 days with a change from 2026-11-10 to 2026-12-23
+#     touched 5 files or fewer; the rest carries over. Retries run last, so only a slow one can
+#     end after 13:00: at 14:30 at the latest with up to three retries, later with more.
+#
+# CARRY-OVER: files over the limit, the untested part of a capped file, files whose job failed,
+# was cancelled or timed out, and files with survivors (tested again) are kept in this run's
+# `mutation-state` artifact and retried by the next run on the same branch. A night that never ran loses nothing: the next
+# one starts from the older state. An artifact needs no write permission, branch or service,
+# and unlike a cache it is not evicted.
 #
 # ADVISORY: nothing gates on this. The outcome is ONE quality alert (check name
-# `mutation-nightly`), assigned to the owner: open while changed lines have surviving
-# or uncovered mutants (or the run itself errors / times out), closed by the first
-# clean run. See .github/actions/quality-alert and docs/procedures/ci-cd-workflow.md
+# `mutation-nightly`), assigned to the owner. It closes only when every job succeeded, no
+# file is deferred, partly tested or without a result, and no mutant on a changed line
+# survived. See .github/actions/quality-alert and docs/procedures/ci-cd-workflow.md
 # "Quality alerts". Do not add this workflow to ci-router / tier1 / tier2.
-#
-# SCOPE ALLOWLIST (edit here to widen; paths verified to exist 2026-10-13)
-#   src/server/api/Sprk.Bff.Api/Api/Filters/**                     endpoint authorization filters
-#   src/server/api/Sprk.Bff.Api/Infrastructure/Errors/**           ProblemDetails contract
-#   src/server/api/Sprk.Bff.Api/Infrastructure/Authentication/**   auth handlers / policies
-#   src/server/api/Sprk.Bff.Api/Services/Access/**                 record-share / secure-child access
-#   src/server/shared/Spaarke.Dataverse/**AccessRights*            Dataverse access-rights mapping
-# The last one lives in a different project, so it needs its own Stryker run
-# (`project=Spaarke.Dataverse.csproj`).
 #
 # STRYKER 5.0.0 FINDINGS APPLIED (from the 2026-06-01 pilot,
 # projects/sdap.bff.api-test-suite-repair-r2/baseline/phase4-track-b-stryker-pilot-2026-06-01.md):
@@ -47,23 +65,25 @@
 name: mutation-nightly
 
 on:
-  # Re-enabled for #1870: proof run 38601727169 completed end to end (2 files, 124 min), and the
-  # scope step now caps a night at `max_files` files. 05:00 UTC is an hour before nightly-health
-  # (06:00) so the two do not contend for runners, and early enough that the 24h window ends just
-  # before it.
+  # 09:30 UTC opens the quiet window (ci-self-hosting-r1 FR-05). nightly-health (09:40) overlaps it.
   schedule:
-    - cron: '0 5 * * *'
+    - cron: '30 9 * * *'
   workflow_dispatch:
     inputs:
       since:
-        description: 'Optional git ref: mutate allowlisted files changed since this ref (default: commits from the last 24h)'
+        description: 'Optional git ref: also cover allowlisted files changed since this ref. It only widens the window; files already owed always stay in it.'
         required: false
         type: string
       max_files:
-        description: 'Most allowlisted files to mutate in one run (smallest first; the rest are reported as deferred). Default 2, which the 190-min cap fits.'
+        description: 'Most files to mutate in this run, one job each. The rest are carried over.'
         required: false
         type: string
-        default: '2'
+        default: '6'
+      max_code_lines:
+        description: 'Most changed-member code lines to mutate per file. The rest of the file is carried over.'
+        required: false
+        type: string
+        default: '250'
       dry_run_alert:
         description: 'Print the quality-alert decision instead of opening/updating/closing the issue'
         required: false
@@ -72,7 +92,6 @@ on:
 
 permissions:
   contents: read
-  issues: write   # quality alert
 
 concurrency:
   # A mutation run is expensive; never cancel one mid-flight for a newer trigger. Keyed by
@@ -85,294 +104,269 @@ env:
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
   STRYKER_VERSION: '5.0.0'
+  # Where the window starts when this branch has no saved state yet: just before the 2026-12-17
+  # change whose night (50229382691) was cancelled, as was 2026-12-23 (51314765693).
+  INITIAL_SINCE: 352e4e860dc467529565be32010de0cc2a874ff3
 
 jobs:
-  mutate:
-    name: Mutate changed security code
-    runs-on: ubuntu-latest
-    # ~1.5x the one complete proof run (run 38601727169, issue #1870): 2 changed files,
-    # 1,390 mutants, 1,259 tests, 124 min (21 min build + instrumentation, ~79 min of
-    # mutation testing at ~3.4 s per mutant). A window with many more mutants (14 files:
-    # 3,448; 52 files: far more) does not finish in 240 min; the alert then says cancelled.
-    timeout-minutes: 190
+  scope:
+    name: Decide what runs tonight
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci-light' || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read   # read the state artifact of an earlier run, and whether a newer run exists
     outputs:
-      verdict: ${{ steps.summarize.outputs.verdict }}
-      alert_summary: ${{ steps.summarize.outputs.alert_summary }}
-      deferred: ${{ steps.scope.outputs.deferred }}
+      count: ${{ steps.plan.outputs.count }}
+      matrix: ${{ steps.plan.outputs.matrix }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          fetch-depth: 0  # `since` needs history, and so does the changed-file diff
+          fetch-depth: 0  # the changed-file diff needs history
 
-      - name: Resolve scope (allowlisted files changed in the window)
-        id: scope
+      # A re-run of a night that a newer run has followed would judge and save an older state.
+      # Runs on one branch never overlap (`concurrency`), so only a re-run can be behind.
+      - name: Refuse to re-run a night that a newer run has followed
+        if: github.run_attempt > 1
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          newest="$(gh api -X GET "repos/${REPO}/actions/workflows/mutation-nightly.yml/runs" \
+            -f branch="$BRANCH" -f per_page=1 --jq '.workflow_runs[0].id')"
+          if [ "$newest" != "$GITHUB_RUN_ID" ]; then
+            echo "::error::Run ${newest} is newer; start a new run instead of re-running this one."
+            exit 1
+          fi
+
+      # A failed lookup fails the job: treating it as "no state" would silently drop owed files.
+      - name: Get the state of the last run on this branch
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/${REPO}/actions/artifacts?name=mutation-state&per_page=100" \
+            --jq '.artifacts[]' > "$RUNNER_TEMP/artifacts.ndjson"
+          id="$(jq -rs --arg branch "$BRANCH" '
+            [ .[] | select((.expired | not) and .workflow_run.head_branch == $branch
+                           and .workflow_run.head_repository_id == .workflow_run.repository_id) ]
+            | sort_by(.created_at) | last | .id // empty' "$RUNNER_TEMP/artifacts.ndjson")"
+          if [ -z "$id" ]; then
+            echo "No saved state on ${BRANCH}."
+            exit 0
+          fi
+          echo "State: artifact ${id}"
+          gh api "repos/${REPO}/actions/artifacts/${id}/zip" > "$RUNNER_TEMP/state.zip"
+          mkdir -p "$RUNNER_TEMP/state-in"
+          unzip -o "$RUNNER_TEMP/state.zip" -d "$RUNNER_TEMP/state-in"
+          test -f "$RUNNER_TEMP/state-in/state.json"
+
+      - name: Plan
+        id: plan
         shell: bash
         env:
           SINCE_INPUT: ${{ inputs.since }}
-          MAX_FILES_INPUT: ${{ inputs.max_files }}
+          MAX_FILES: ${{ inputs.max_files || '6' }}
+          MAX_CODE_LINES: ${{ inputs.max_code_lines || '250' }}
         run: |
           set -euo pipefail
+          state=""
+          if [ -f "$RUNNER_TEMP/state-in/state.json" ]; then state="$RUNNER_TEMP/state-in/state.json"; fi
+          python3 scripts/ci/mutation-scope.py plan \
+            --state="$state" --initial-since="$INITIAL_SINCE" --since="$SINCE_INPUT" \
+            --max-files="$MAX_FILES" --max-code-lines="$MAX_CODE_LINES" --today="$(date -u +%F)" \
+            --out="$RUNNER_TEMP/plan.json" --github-output="$GITHUB_OUTPUT" --summary="$GITHUB_STEP_SUMMARY"
 
-          since="${SINCE_INPUT:-}"
-          if [ -z "$since" ]; then
-            since="$(git rev-list -1 --first-parent --before='24 hours ago' HEAD)"
-            echo "No 'since' input: using the last commit older than 24h."
-          fi
-          case "$since" in
-            -*) echo "::error::'since' must be a git ref, not an option"; exit 1 ;;
-          esac
-          if ! since_sha="$(git rev-parse --verify --quiet "${since}^{commit}")"; then
-            echo "::error::'since' is not a commit reachable in this checkout: ${since}"
-            exit 1
-          fi
-          echo "since=${since_sha}" >> "$GITHUB_OUTPUT"
-          echo "Window: ${since_sha}..HEAD ($(git rev-parse HEAD))"
+      - name: Upload the plan
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: mutation-plan
+          path: ${{ runner.temp }}/plan.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
 
-          bff_prefix='src/server/api/Sprk.Bff.Api/'
-          dv_prefix='src/server/shared/Spaarke.Dataverse/'
-
-          # Pathspecs: in git's default (non-glob) pathspec syntax `*` also crosses `/`.
-          git diff --name-only --diff-filter=AMR "$since_sha" HEAD -- \
-            "${bff_prefix}Api/Filters/*.cs" \
-            "${bff_prefix}Infrastructure/Errors/*.cs" \
-            "${bff_prefix}Infrastructure/Authentication/*.cs" \
-            "${bff_prefix}Services/Access/*.cs" \
-            "${dv_prefix}*AccessRights*.cs" > "$RUNNER_TEMP/changed.txt"
-
-          # Per-night file cap (#1870). The one complete proof run mutated 2 files in 124 min;
-          # 14 files did not finish in 240. Allowlisted files changed on 35 of the 60 days to
-          # 2026-11-10, often more than 2 in a day, so without a cap a busy night is cancelled
-          # and measures nothing. Keep the smallest files (fewest mutants, so the most files
-          # finish) and report the rest as deferred: they are listed in the run summary
-          # every time, and in the alert body when the night is failing (a clean night closes
-          # the alert, and the action posts no body then). Known bias: a large file changed on
-          # a busy day is the one deferred. Cover it with a dispatch run (`since` + `max_files`).
-          max_files="${MAX_FILES_INPUT:-2}"
-          case "$max_files" in ''|*[!0-9]*|0) echo "::error::max_files must be a positive integer"; exit 1 ;; esac
-          : > "$RUNNER_TEMP/deferred.txt"
-          if [ "$(wc -l < "$RUNNER_TEMP/changed.txt" | tr -d ' ')" -gt "$max_files" ]; then
-            while IFS= read -r f; do
-              printf '%s\t%s\n' "$(wc -l < "$f" | tr -d ' ')" "$f"
-            done < "$RUNNER_TEMP/changed.txt" | sort -t$'\t' -k1,1n -k2,2 | cut -f2 > "$RUNNER_TEMP/ranked.txt"
-            head -n "$max_files" "$RUNNER_TEMP/ranked.txt" > "$RUNNER_TEMP/changed.txt"
-            tail -n +"$((max_files + 1))" "$RUNNER_TEMP/ranked.txt" > "$RUNNER_TEMP/deferred.txt"
-          fi
-          deferred_count="$(wc -l < "$RUNNER_TEMP/deferred.txt" | tr -d ' ')"
-          deferred_md=""
-          if [ "$deferred_count" != "0" ]; then
-            echo "Deferred by the ${max_files}-file cap:"
-            cat "$RUNNER_TEMP/deferred.txt"
-            deferred_md="**Not mutated tonight** (${deferred_count} changed allowlisted file(s) over the ${max_files}-file cap; run \`workflow_dispatch\` with \`since\` and a larger \`max_files\` to cover them):"$'\n'"$(sed 's/^/- `/; s/$/`/' "$RUNNER_TEMP/deferred.txt")"
-            printf '\n%s\n' "$deferred_md" >> "$GITHUB_STEP_SUMMARY"
-          fi
-          delimiter="DEFERRED_EOF_$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
-          {
-            echo "deferred<<${delimiter}"
-            printf '%s\n' "$deferred_md"
-            echo "${delimiter}"
-          } >> "$GITHUB_OUTPUT"
-
-          { grep "^${bff_prefix}" "$RUNNER_TEMP/changed.txt" || true; } | sort -u > "$RUNNER_TEMP/changed-bff.txt"
-          { grep "^${dv_prefix}"  "$RUNNER_TEMP/changed.txt" || true; } | sort -u > "$RUNNER_TEMP/changed-dataverse.txt"
-
-          bff_count="$(wc -l < "$RUNNER_TEMP/changed-bff.txt" | tr -d ' ')"
-          dv_count="$(wc -l < "$RUNNER_TEMP/changed-dataverse.txt" | tr -d ' ')"
-          echo "bff_count=${bff_count}" >> "$GITHUB_OUTPUT"
-          echo "dataverse_count=${dv_count}" >> "$GITHUB_OUTPUT"
-
-          echo "Allowlisted files changed since ${since_sha}: BFF=${bff_count}, Spaarke.Dataverse=${dv_count}"
-          cat "$RUNNER_TEMP/changed.txt"
-
-          if [ "$bff_count" = "0" ] && [ "$dv_count" = "0" ]; then
-            {
-              echo "# Nightly mutation testing"
-              echo
-              echo "Nothing to mutate: no allowlisted security/contract file changed since \`${since_sha}\`."
-            } >> "$GITHUB_STEP_SUMMARY"
-          else
-            {
-              echo "# Nightly mutation testing: scope"
-              echo
-              echo "Changed since \`${since_sha}\`:"
-              echo
-              sed 's/^/- `/; s/$/`/' "$RUNNER_TEMP/changed.txt"
-            } >> "$GITHUB_STEP_SUMMARY"
-          fi
+  mutate:
+    name: Mutate ${{ matrix.name }}
+    needs: scope
+    if: needs.scope.outputs.count != '0'
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci' || 'ubuntu-latest' }}
+    timeout-minutes: ${{ matrix.minutes }}  # 100, or 200 for a retry; see LIMITS above
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix: ${{ fromJSON(needs.scope.outputs.matrix) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0  # Stryker's `since` needs history
 
       - name: Setup .NET
-        if: steps.scope.outputs.bff_count != '0' || steps.scope.outputs.dataverse_count != '0'
-        uses: actions/setup-dotnet@v6
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           dotnet-version: 10.0.x
 
       - name: Install Stryker.NET
-        if: steps.scope.outputs.bff_count != '0' || steps.scope.outputs.dataverse_count != '0'
         shell: bash
         run: |
           set -euo pipefail
           dotnet tool install dotnet-stryker --version "$STRYKER_VERSION" --tool-path "$RUNNER_TEMP/stryker"
-          "$RUNNER_TEMP/stryker/dotnet-stryker" --version || true
 
-      # Which tests may kill a mutant. Stryker's initial run executes exactly this set and
-      # must be green, so the set is derived per run by scripts/ci/run-stryker.sh from the
-      # files being mutated: the dedicated suites of the allowlisted folders (Filters,
-      # Services.Access, Infrastructure.Authentication / Errors) plus every test class in
-      # tests/** that names a type declared in a mutated file. Compose tests are left out
-      # (they parse Git-LFS .docx fixtures, which this job does not fetch; an LFS pointer
-      # would fail the initial run). The earlier design (the broad ADR-038 KEEP set) did
-      # not finish: proof run 38509398853 spent 71 min in the initial run of 9,667 tests,
-      # and it also missed the direct suites, so mutants were reported NoCoverage falsely.
-      - name: Mutate (Sprk.Bff.Api)
-        id: bff
-        if: steps.scope.outputs.bff_count != '0'
-        continue-on-error: true
+      # Which tests may kill a mutant: derived from the mutated file by scripts/ci/run-stryker.sh,
+      # which explains the selection. Stryker's initial run executes exactly that set and must be green.
+      - name: Mutate
         shell: bash
         env:
-          SINCE_SHA: ${{ steps.scope.outputs.since }}
+          FILE: ${{ matrix.path }}
+          LABEL: ${{ matrix.label }}
+          PROJECT: ${{ matrix.project }}
+          PREFIX: ${{ matrix.prefix }}
+          SINCE_SHA: ${{ matrix.since }}
+          SPANS: ${{ matrix.spans }}
         run: |
           set -euo pipefail
-          bash scripts/ci/run-stryker.sh bff \
-            "Sprk.Bff.Api.csproj" "src/server/api/Sprk.Bff.Api/" \
-            "$RUNNER_TEMP/changed-bff.txt" "$SINCE_SHA"
+          printf '%s\n' "$FILE" > "$RUNNER_TEMP/changed.txt"
+          bash scripts/ci/run-stryker.sh "$LABEL" "$PROJECT" "$PREFIX" "$RUNNER_TEMP/changed.txt" "$SINCE_SHA" "$SPANS"
 
-      - name: Mutate (Spaarke.Dataverse)
-        id: dataverse
-        if: steps.scope.outputs.dataverse_count != '0'
-        continue-on-error: true
-        shell: bash
-        env:
-          SINCE_SHA: ${{ steps.scope.outputs.since }}
-        run: |
-          set -euo pipefail
-          bash scripts/ci/run-stryker.sh dataverse \
-            "Spaarke.Dataverse.csproj" "src/server/shared/Spaarke.Dataverse/" \
-            "$RUNNER_TEMP/changed-dataverse.txt" "$SINCE_SHA"
-
+      # --since: count only mutants on lines changed in the window (#1821; see the script docstring).
       - name: Summarize
-        id: summarize
-        if: always()
         shell: bash
         env:
-          BFF_COUNT: ${{ steps.scope.outputs.bff_count }}
-          DATAVERSE_COUNT: ${{ steps.scope.outputs.dataverse_count }}
-          SINCE_SHA: ${{ steps.scope.outputs.since }}
+          FILE: ${{ matrix.path }}
+          LABEL: ${{ matrix.label }}
+          PREFIX: ${{ matrix.prefix }}
+          SINCE_SHA: ${{ matrix.since }}
+          SPANS: ${{ matrix.spans }}
+          INDEX: ${{ matrix.index }}
         run: |
           set -euo pipefail
-          verdict=ok
-          alert_summary=""
+          report="$(cat "$RUNNER_TEMP/stryker-out-$LABEL/report.path")"
+          python3 scripts/ci/summarize-mutation-report.py --report "$LABEL=$report=${PREFIX%/}" \
+            --expect-path "$FILE" --since "$SINCE_SHA" --spans "$SPANS" \
+            --out-md "$RUNNER_TEMP/mutation-summary.md" --out-json "$RUNNER_TEMP/result-$INDEX.json"
+          cat "$RUNNER_TEMP/mutation-summary.md" >> "$GITHUB_STEP_SUMMARY"
 
-          if [ "$BFF_COUNT" = "0" ] && [ "$DATAVERSE_COUNT" = "0" ]; then
-            echo "Nothing to mutate."
-          else
-            args=()
-            [ -f "$RUNNER_TEMP/stryker-out-bff/report.path" ] \
-              && args+=(--report "bff=$(cat "$RUNNER_TEMP/stryker-out-bff/report.path")=src/server/api/Sprk.Bff.Api")
-            [ -f "$RUNNER_TEMP/stryker-out-dataverse/report.path" ] \
-              && args+=(--report "dataverse=$(cat "$RUNNER_TEMP/stryker-out-dataverse/report.path")=src/server/shared/Spaarke.Dataverse")
-
-            if [ ${#args[@]} -gt 0 ]; then
-              # --since: count only mutants on lines changed in the window. Stryker's since mode also re-tests the
-              # mutants a changed TEST covers, which are not this check's signal (#1821; see the script docstring).
-              python3 scripts/ci/summarize-mutation-report.py "${args[@]}" --since "$SINCE_SHA" \
-                --out-md "$RUNNER_TEMP/mutation-summary.md" \
-                --out-alert "$RUNNER_TEMP/mutation-alert.md" \
-                --out-verdict "$RUNNER_TEMP/mutation-verdict.txt"
-              cat "$RUNNER_TEMP/mutation-summary.md" >> "$GITHUB_STEP_SUMMARY"
-              verdict="$(cat "$RUNNER_TEMP/mutation-verdict.txt")"
-              alert_summary="$(head -c 20000 "$RUNNER_TEMP/mutation-alert.md")"
-            else
-              echo "No Stryker report was produced for a stage that had files to mutate." | tee -a "$GITHUB_STEP_SUMMARY"
-            fi
-          fi
-
-          echo "verdict=${verdict}" >> "$GITHUB_OUTPUT"
-          delimiter="MUTATION_ALERT_EOF_$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
-          {
-            echo "alert_summary<<${delimiter}"
-            printf '%s\n' "$alert_summary"
-            echo "${delimiter}"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Upload mutation reports
-        if: always()
-        uses: actions/upload-artifact@v4
+      # Only a job that got this far has a result; the alert job counts a missing one as a failure.
+      - name: Upload the result
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: mutation-report
-          path: |
-            ${{ runner.temp }}/stryker-out-bff
-            ${{ runner.temp }}/stryker-out-dataverse
-            ${{ runner.temp }}/mutation-summary.md
-          if-no-files-found: ignore
+          name: mutation-result-${{ matrix.index }}
+          path: ${{ runner.temp }}/result-${{ matrix.index }}.json
+          if-no-files-found: error
+          overwrite: true
           retention-days: 30
 
-      # A stage that errored (build break, Stryker crash, initial test run unusable) is
-      # a broken measurement, not a clean one: fail the job so the alert says so.
-      - name: Fail if a Stryker stage errored
-        if: always() && (steps.bff.outcome == 'failure' || steps.dataverse.outcome == 'failure')
-        env:
-          BFF_OUTCOME: ${{ steps.bff.outcome }}
-          DATAVERSE_OUTCOME: ${{ steps.dataverse.outcome }}
-        run: |
-          echo "::error::A Stryker stage failed (bff=${BFF_OUTCOME}, dataverse=${DATAVERSE_OUTCOME}). See the step logs."
-          exit 1
+      - name: Upload the mutation report
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: mutation-report-${{ matrix.index }}-${{ matrix.name }}
+          path: |
+            ${{ runner.temp }}/stryker-out-${{ matrix.label }}
+            ${{ runner.temp }}/mutation-summary.md
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 30
 
   alert:
     name: Quality alert (mutation-nightly)
-    needs: mutate
+    needs: [scope, mutate]
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-latest  # stays hosted; reason: HostedJobs in WorkflowRunnerPolicyGuardTests.cs
     timeout-minutes: 5
     permissions:
+      actions: read   # whether a newer run exists
       contents: read
-      issues: write
+      issues: write   # quality alert
     steps:
-      - name: Checkout (local action only)
+      - name: Checkout (scripts and local action)
         uses: actions/checkout@v6
         with:
-          sparse-checkout: .github/actions
+          sparse-checkout: |
+            .github/actions
+            scripts/ci
 
-      - name: Decide status
-        id: decide
+      # Same check as in `scope`, which "re-run failed jobs" does not run again. A superseded re-run
+      # leaves the state and the alert to the newer run.
+      - name: Is this still the newest run
+        id: newest
         shell: bash
         env:
-          MUTATE_RESULT: ${{ needs.mutate.result }}
-          VERDICT: ${{ needs.mutate.outputs.verdict }}
-          ALERT_SUMMARY: ${{ needs.mutate.outputs.alert_summary }}
-          DEFERRED: ${{ needs.mutate.outputs.deferred }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          status=ok
-          summary="The last mutation run completed with no surviving or uncovered mutants on changed lines."
-
-          if [ "$MUTATE_RESULT" != "success" ]; then
-            status=failing
-            case "$MUTATE_RESULT" in
-              cancelled) why="was **cancelled**, which is what a job that reaches its \`timeout-minutes\` cap reports" ;;
-              *)         why="finished **${MUTATE_RESULT}** (a Stryker stage errored: build break, crash, or an unusable initial test run)" ;;
-            esac
-            summary="The mutation job ${why}. A mutation run that did not complete is a failing check, not a pass."
-            if [ -n "$ALERT_SUMMARY" ]; then summary+=$'\n\n'"$ALERT_SUMMARY"; fi
-          elif [ "$VERDICT" = "failing" ]; then
-            status=failing
-            summary="$ALERT_SUMMARY"
+          if [ "$GITHUB_RUN_ATTEMPT" = "1" ]; then exit 0; fi
+          newest="$(gh api -X GET "repos/${REPO}/actions/workflows/mutation-nightly.yml/runs" \
+            -f branch="$BRANCH" -f per_page=1 --jq '.workflow_runs[0].id')"
+          if [ "$newest" != "$GITHUB_RUN_ID" ]; then
+            echo "superseded=true" >> "$GITHUB_OUTPUT"
+            echo "::warning::Run ${newest} is newer; this re-run changes neither the saved state nor the alert."
           fi
-          # Files the per-night cap left out are appended to the alert body. The action uses the
-          # body only when failing; on a clean night they are in the run summary only.
-          if [ -n "${DEFERRED//[[:space:]]/}" ]; then summary+=$'\n\n'"$DEFERRED"; fi
 
-          echo "status=${status}" >> "$GITHUB_OUTPUT"
-          delimiter="ALERT_SUMMARY_EOF_$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
+      # A failed download leaves files missing, and `combine` counts those as failures. `merge-multiple`:
+      # without it v7 drops the per-artifact folder when only one artifact matches (a quiet night).
+      - name: Download the plan and the results
+        if: steps.newest.outputs.superseded != 'true'
+        continue-on-error: true
+        uses: actions/download-artifact@v7
+        with:
+          pattern: mutation-{plan,result-*}
+          path: ${{ runner.temp }}/night
+          merge-multiple: true
+
+      - name: Combine
+        id: combine
+        if: steps.newest.outputs.superseded != 'true'
+        shell: bash
+        env:
+          SCOPE_RESULT: ${{ needs.scope.result }}
+          MUTATE_RESULT: ${{ needs.mutate.result }}
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/mutation-scope.py combine \
+            --plan="$RUNNER_TEMP/night/plan.json" --results="$RUNNER_TEMP/night" \
+            --scope-result="$SCOPE_RESULT" --mutate-result="$MUTATE_RESULT" \
+            --out-status="$RUNNER_TEMP/status.txt" --out-alert="$RUNNER_TEMP/alert.md" \
+            --out-state="$RUNNER_TEMP/state.json" --summary="$GITHUB_STEP_SUMMARY"
+          delimiter="ALERT_EOF_$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
           {
             echo "summary<<${delimiter}"
-            printf '%s\n' "$summary"
+            head -c 40000 "$RUNNER_TEMP/alert.md"
+            echo
             echo "${delimiter}"
+            echo "status=$(cat "$RUNNER_TEMP/status.txt")"
           } >> "$GITHUB_OUTPUT"
 
+      # No file when the scope job failed: the next run then starts from the last good state.
+      # A dry run on the default branch must not change what the next real night covers.
+      - name: Save the state for the next run
+        if: >-
+          steps.newest.outputs.superseded != 'true' &&
+          !(inputs.dry_run_alert && github.ref_name == github.event.repository.default_branch)
+        uses: actions/upload-artifact@v6
+        with:
+          name: mutation-state
+          path: ${{ runner.temp }}/state.json
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 90
+
+      # `ok` only when every step above worked, the state upload included.
       - name: Raise or clear the alert
+        if: always() && steps.newest.outputs.superseded != 'true'
         uses: ./.github/actions/quality-alert
         with:
           check: mutation-nightly
-          status: ${{ steps.decide.outputs.status }}
-          summary: ${{ steps.decide.outputs.summary }}
+          status: ${{ job.status == 'success' && steps.combine.outputs.status || 'failing' }}
+          summary: ${{ steps.combine.outputs.summary || 'The final job could not combine the results of the mutation run. See the run log.' }}
           dry-run: ${{ inputs.dry_run_alert == true || github.ref_name != github.event.repository.default_branch }}

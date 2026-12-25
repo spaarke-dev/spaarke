@@ -96,8 +96,8 @@ internal sealed record EngineEventCreate(
 
     /// <summary>
     /// Task 405h (uac-r2, 2026-12-23): whether the row also keeps its source Action's id in its provenance (<c>FieldProvenanceEntry.SourceAction</c>), from the
-    /// same value as the link and the seal. Set only for a completion Action, by <c>CompletionActionEnqueuer</c> (ArchTest
-    /// <c>EngineRowSealGuardTests</c>).
+    /// same value as the link and the seal. Set only for a completion Action and for an Action that records that a Task's date has passed (task 405af), by
+    /// <c>CompletionActionEnqueuer</c> (ArchTest <c>EngineRowSealGuardTests</c>).
     /// </summary>
     public bool KeepsSourceActionId { get; init; }
 }
@@ -355,7 +355,7 @@ internal sealed class EngineEventCreator : IEngineEventCreator
 
         // Task 411c R3: the right, set once here and never by an update (an identity stamp). Not a filing: the row stays filed under its source
         // Action, and the one server create never treats this lookup as a parent (it is in no filing registry, ownership parent map or family edge;
-        // it is a CITATION lookup in the ownership resolver, RecordOwnershipResolver.CitationLookups, which leaves it out of the row's parents).
+        // it is a CITATION lookup in the ownership resolver, OwnershipParents.IsCitation, which leaves it out of the row's parents).
         body[EngineRightBind] = $"/{EngineRightEntitySet}({create.EngineRightId:D})";
         return body;
     }

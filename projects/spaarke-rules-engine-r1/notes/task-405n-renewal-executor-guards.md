@@ -145,7 +145,7 @@ A Task a person deleted says nothing about the period: the next evaluation creat
 | `period_outcome_unknown` | Open the renewal period and check its outcome; report the value when it is a right one |
 | `renewal_fact_not_counted` | Tell the developers the rule and the fact the review item names; until this version counts the fact, look after the period by hand |
 | `neighbour_outcome_unknown` | Open the renewal periods the review item names and check their outcomes; report a value that is a right one |
-| `period_task_unproven` | Open the Task named in the outcome. If it is the period's, nothing more; if it is not, remove it |
+| `period_task_unproven` | Open the row named in the outcome. An item that still waits to be confirmed: delete it, and the next calculation makes a new one. A Task: if it is the period's, nothing more; if it is not, remove it |
 | `period_task_other_type` | Open the Task named in the outcome and decide which Task type is right. If the Task may stay, nothing more; if the period needs the new type, delete it, and the next evaluation creates the period's Task |
 
 **What stays after the last read.** A create has no condition on IP's row, so an outcome stored after the last read and before the Task is stored is not seen. That is the time of one engine create: the event type read, the assignee reads, the record creation checks and the create request itself. Not measured here. The Task then stays open and the daily check shows it. Accepted by the brief.
@@ -537,11 +537,12 @@ Part 2 is built in slices, each with its own commits, tests and seeds. This sect
 
 | Code | Status | Text |
 |---|---|---|
-| `rules.renewal.item_out_of_date` | 409 | This item is out of date: what it was planned from has changed, so nothing was written. Recalculate the renewal period again; the new plan replaces this item. |
+| `rules.renewal.item_out_of_date` | 409 | This item is out of date: what it was planned from has changed, so nothing was written. The next calculation of the right replaces this item. (accept, also: "Until then you can close it and enter the date by hand.") Text of task 405d |
+| `rules.renewal.held_item_not_needed` | 409 | Task 405d, when the right was reinstated after the item's period: The right was reinstated after this renewal period, so this item is no longer needed. A fee that is still to be paid has its own Task. You can close this item. |
 | `rules.renewal.item_updated` | 409 | This item was updated while you were looking at it. Check the new dates, then confirm again. (accept: "then accept again.") |
 | `rules.renewal.version_required` | 400 | The request needs the version of the item you were looking at. |
 | `rules.renewal.period_task_exists` | 409 | This renewal period already has this Task, so nothing was written. |
-| `rules.renewal.period_task_unproven` | 409 | This renewal period has a Task whose rules marking could not be verified, so nothing was written. Ask an administrator to check it. |
+| `rules.renewal.period_task_unproven` | 409 | This renewal period has another item or Task whose rules marking could not be verified, so nothing was written. If it still waits to be confirmed, delete it, then confirm this item again. If it is a Task, ask an administrator to check it. (task 405ae) |
 | `rules.renewal.unavailable` (accept), `rules.closure.unavailable` (confirm) | 503 | Whether this item is still up to date could not be checked now, so nothing was written. Try again. |
 
 **A new recalculation replaces the held date.** When an apply holds a date of a renewal Task (`FieldWriteRequest.ReplacesHeldChanges`), the older open held changes of the same field of the same Task are closed as not applicable, by the application, in one all-or-nothing conditional write (`EngineEventWriter.ReplaceHeldChangesAsync`, called by `UpdateFieldHandler` only). The same date again makes no second item, because the proposed date is part of the item's key: the item there is takes the new run's id, stamps and text. An item that such a replacement closed is opened again when its date is proposed again. A held change a person changed or closed, or one that is not verified, is never written. A replacement that cannot be written faults the run, and its next try does it.
@@ -581,7 +582,7 @@ With the switch off, a date that stands although the plan was made from other fa
 | `rules.field.held_closed_unclear` | the row does not say who closed it, or a person wrote a replaced one | The item of this date change is closed and does not show who closed it, so it was not proposed again. |
 | `rules.exec.claim_holder_unverified` | it is not verified | The item of this date change could not be verified, so it is not used and the date was not proposed again. |
 
-Each text goes on: "Compare the Task's date now with the date the plan gives. The Task's date can still be changed by hand." The words stand beside the codes (`HeldChangeSettled`) and come out in `RecalculationItemOutcome.Text`, as the text of a rollback does; the dates are fields beside it. The change set report is written at the compute, before any of this is known, so the apply's result is the place. Logs carry ids and codes only.
+Each text goes on: "Compare the Task's date now with the date the plan gives. The Task's date can still be changed by hand; once it is the date the plan gives, this is no longer shown. If you may not change the Task, ask someone who may." The words stand beside the codes (`HeldChangeSettled`) and come out in `RecalculationItemOutcome.Text`, as the text of a rollback does; the dates are fields beside it. The change set report is written at the compute, before any of this is known, so the apply's result is the place. Logs carry ids and codes only.
 
 **A closing person** is the outcome's recorded closer or, without one, the row's last writer. The complete route writes as the application and records no person, so an item completed there without an acceptance is `rules.field.held_closed_unclear`.
 
@@ -797,7 +798,7 @@ A renewal Task that is still held for a person when an evaluation plans its peri
 | Planned by the same version from the same things | nothing | `AlreadyApplied`; when the period has its Task beside the item, the same (slice 2i) |
 | Out of date, verified, its old plan stored and believed, whoever wrote it last | updated in place, stays held | `AwaitingConfirmation` or `ReviewItem`, `rules.exec.held_item_updated` |
 | The same, and its description has no room for the new dates | nothing | `NotChosen`, `rules.exec.held_item_text_full`, one review item; updated by the next pass once the description is shorter |
-| Out of date, and it is another rule's or Task type's, or its old plan cannot be read or believed (an item of another Action of the right is updated: slice 2g) | nothing | `NotChosen`, `rules.exec.held_item_not_updated`, one review item |
+| Out of date, and it is another rule's or Task type's, or its old plan cannot be read or believed (an item of another Action of the right is never updated: task 405ae) | nothing | `NotChosen`, `rules.exec.held_item_not_updated`, one review item |
 | Its seal does not verify | nothing | as before this slice: `rules.exec.claim_holder_unverified` under the plan's own key, else `rules.exec.period_task_unproven` |
 | Its version or its run moved after the read | nothing | `Failed`, `rules.exec.held_item_not_updated`: retried and judged again; still owed on the final delivery |
 | Of a later version of the rule than the plan | nothing | `NotChosen`, `rules.exec.held_item_newer_version`, one lasting review item |
@@ -820,12 +821,12 @@ With the renewal switch off the comparison refuses and delays nothing, as in sli
 
 | Code | Text, or what to do |
 |---|---|
-| `rules.renewal.held_item_not_needed` | "This item is no longer needed: the renewal period it was made for is settled. Close it." (also in the client's map) |
+| `rules.renewal.held_item_not_needed` | "This item is no longer needed: the renewal period it was made for is settled. Close it." (the text of a run's review item; the client's map has the text of the refusal, task 405d) |
 | `rules.renewal.held_item_not_planned` | "The renewal period this item was made for is not planned now. The item can be deleted: if the period is planned again, its Task is made again." (also in the client's map) |
 | `rules.exec.held_item_updated` | Confirm the item |
-| `rules.exec.held_item_not_updated` | "This item may be out of date and was not updated. Check it. To replace it, delete it, or have a rules administrator plan the renewal period again once that is available." |
+| `rules.exec.held_item_not_updated` | "This item may be out of date and was not updated. Check it. To replace it, delete it; the next calculation of the renewal period makes a new one if the period still needs it." (task 405ae) |
 | `rules.exec.held_item_text_full` | "This item is out of date and was not updated, because its description has no room for the new dates. Shorten the description; the item is updated the next time the renewal period is planned." |
-| `rules.exec.period_blocked_by_closed_item` | "This renewal period is planned again, and its Task was closed without being confirmed, so the period has no Task. Delete the closed Task; it is created again the next time the renewal period is planned." |
+| `rules.exec.period_blocked_by_closed_item` | "This renewal period is planned again, and its Task was closed without being confirmed, so the period has no Task. Delete the closed Task; it is created again the next time the renewal period is planned. If you may not delete it, ask someone who may." |
 | `rules.exec.held_item_newer_version` | "This item was planned by a later version of its rule than the one in use, so it was not updated. To replace it, delete it, or have a rules administrator plan the renewal period again once that is available." |
 | `engine_write.held_plan_route`, `engine_write.description_full` | The write's own refusals, for the log |
 
@@ -1244,10 +1245,10 @@ What reads the item later:
 
 - An item whose run's Action was deleted cannot be updated or confirmed. It is shown; deleting it lets the next evaluation make the period's Task again.
 - An item of a rule that no longer plans the period is not in an ordinary run's record, so it is not touched and the Task is made beside it. A check pass, which names the slot's rules, shows it.
-- Two Actions of one right with different types or dates plan "from other things", so evaluations of the two in turn each write the run id and stamps. The text gets a line only when a date changed. Measured in slice 2h.
+- Two Actions of one right with different types or dates plan "from other things", so evaluations of the two in turn each write the run id and stamps. The text gets a line only when a date changed. Measured in slice 2h. Changed since by task 405ae.
 - Each renewal Task of an ordinary run has one more read of the right's engine rows.
 
-**Texts.** Two texts said "the next check"; both hold for every evaluation now: `rules.exec.held_item_text_full` ends "the item is updated the next time the renewal period is planned", and `rules.exec.period_blocked_by_closed_item` ends "it is created again the next time the renewal period is planned". The client's map holds neither.
+**Texts.** Two texts said "the next check"; both hold for every evaluation now: `rules.exec.held_item_text_full` ends "the item is updated the next time the renewal period is planned", and `rules.exec.period_blocked_by_closed_item` says "it is created again the next time the renewal period is planned". The client's map holds neither.
 
 | Criterion | Test (`RenewalHeldItemTests` unless named) |
 |---|---|
@@ -1352,7 +1353,7 @@ Rulings of uac-r2, 2026-12-24, after the review of slices 2e to 2g.
 - **IP's answer holds for the moment it was read** and is not stored. The instruction on the right, its parent and its family, and the right's stage are not covered by a lease. A later change is put right by the daily check.
 - **`ip_renewal.history_unreadable` does not go away by trying again.** The item stays open and visible. The daily check (405o) must list it with words that say what a person can do.
 - **A rule that has no intent in the plan any more** has no version to compare a Task with: its Task is superseded, as before.
-- **Two Actions of one right in turn on one item** (`TwoActionsInTurn_UpdateOneItem`). When the two plans give different dates, each evaluation of the other Action updates the item and adds one line of text (about 85 characters), until the description of 2000 characters is full, after 20 to 30 turns; then the item stays and is shown with `rules.exec.held_item_text_full`. When only the types differ, the item is written every turn and gets no text. It happens when two Actions record the same date of the right with different base dates. Not changed here; it needs a ruling on which Action plans the item.
+- **Two Actions of one right in turn on one item** (`TwoActionsInTurn_UpdateOneItem`). When the two plans give different dates, each evaluation of the other Action updates the item and adds one line of text (about 85 characters), until the description of 2000 characters is full, after 20 to 30 turns; then the item stays and is shown with `rules.exec.held_item_text_full`. When only the types differ, the item is written every turn and gets no text. It happens when two Actions record the same date of the right with different base dates. Not changed here. Ruled and changed since: `task-405ae-held-item-two-actions.md` (the item's own Action plans it again; a plan of another one never writes it).
 
 **Where the owner resolver is registered.** The run recorder needs `IRecordOwnershipResolver`, and the two notice seam fixtures (`NotifyOutcomeSeamTests`, `NoticeGroupSeamTests`) now register it. In production `AddDataverseMetadataServices` does (`MetadataServiceExtensions.AddRecordOwnershipResolver`), called in `Program.cs` without a condition, before `AddRulesModule`. The BFF is the only host that calls `AddRulesModule`; its background jobs run in the same process, so there is no separate jobs host. The resolver stays a required dependency.
 

@@ -116,6 +116,7 @@
     <!-- Entry condition from uac-r2's condition (c) on the IP storage decision (owner 2026-12-09, option 1a; task 032c,
          notes/task-032c-notes.md). -->
     <criterion testable="true">Entry condition (uac-r2 condition (c) on IP storage, 2026-12-09; DEF-14): an ethical wall on a family counts as a FILE-LEVEL confidentiality control only once option 2b exists (a secure family's own SPE container, designed with uac-r2), or once the owner explicitly accepts in writing that "a wall holds in Dataverse and the BFF but not in SPE". Under option 1a an ordinary family's files sit in its business unit's container, which every member of that container can read at SPE level whatever the wall says; until one of the two holds, this task's notes and release notes describe family walls as Dataverse/BFF-only, and a family is still never made secure (the resolver refuses a secure family with container_ip_secure_family_not_supported).</criterion>
+    <criterion testable="true">Entry condition (uac-r2, 2026-12-25): before a right can have an access setting of its own, this task decides and documents which record a Message about a Task under a right follows. Such a Message carries the Task and the family.</criterion>
   </acceptance-criteria>
 
   <execution>

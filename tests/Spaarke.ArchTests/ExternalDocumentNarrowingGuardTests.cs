@@ -1421,6 +1421,13 @@ public class ExternalDocumentNarrowingGuardTests
         ["Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore`1::MarkContinuationAsync"] = "Writes sprk_processingjob only (RunEntity): the run state's markers.",
         ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::WriteRequestStageAsync"] =
             "Writes sprk_servicerequest only (RequestEntity): sprk_intakestage and the sprk_currentrun lookup (to a run), built here.",
+        // specialist-legal-agents-contracts-r2 task 014-B: the playbook run store's one conditional writer (engine dispatch rows and the run's
+        // failure end). Its callers pass only payloads the store builds from its own column constants; it never writes a document.
+        ["Sprk.Bff.Api.Services.Ai.PlaybookRuns.PlaybookRunRecordStore::UpdateIfUnchangedAsync"] =
+            "Writes sprk_playbookrun (RunEntity: status, completed-on, error code) or sprk_playbooknoderun (NodeRunEntity: status, completed-on, " +
+            "duration, error code) only, literal keys built in the store, under the row version read. Task 020 adds callers on the same columns " +
+            "and no new one: a review's touch on each dispatch and completion (status Running only, so the staleness rule counts from the step), " +
+            "its end (status Completed and completed-on) and, unchanged, its failure end; each only while the run still reads Running.",
         // spaarke-intake-pipeline-r1 task 020: the status email's failure entry, in the run's state column on the run only.
         ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::RecordStatusEmailFailureAsync"] =
             "Writes sprk_processingjob only (RunEntity): the state column (a status-email-failed entry, codes only), under the row version read.",
@@ -1484,6 +1491,10 @@ public class ExternalDocumentNarrowingGuardTests
         ["Sprk.Bff.Api.Services.Rules.Execution.EngineEventWriter::PlanHeldItemAgainAsync"] =
             "Writes only sprk_event's run and rule stamps, its seal (EngineEventColumns constants) and its description on a held renewal Task that verifies, " +
             "under the version the caller read (UpdateIfRowVersionMatchesAsync); never a document.",
+        // spaarke-rules-engine-r1 #4473: the reminder table's one conditional write. sprk_docketreminder is writer-only, and this is its writer.
+        ["Sprk.Bff.Api.Services.Rules.Sweeps.Reminder.ReminderStore::UpdateIfUnchangedAsync"] =
+            "Writes only sprk_docketreminder (Table, a constant), columns that ReminderStore's own three callers build from its constants, under the " +
+            "version just read (UpdateIfRowVersionMatchesAsync); never a document.",
         // ebilling-r1 task 090 (found at the merge of master's #2253 guard): the Stored File store's verified flip. It cannot ask the
         // refusal: sprk_storedfile is itself refused whole (AccessTables, uac-r2 F4), and this is its typed writer.
         ["Sprk.Bff.Api.Services.Finance.Files.StoredFileService::FlipToServableAsync"] =
@@ -1553,6 +1564,8 @@ public class ExternalDocumentNarrowingGuardTests
         ["Sprk.Bff.Api.Services.RecordCreation.RecordCreationService::CreateAsync"] =
             "Creates only (step 11, a fresh Guid upserted; an isolated root too): a link set in a create can only HIDE the new " +
             "row (D7 narrows, never widens), and no existing document is re-pointed or un-linked.",
+        ["Sprk.Bff.Api.Services.Communication.IncomingAssociationResolver::AddDeferredClassificationAsync"] =
+            "Writes sprk_communication only: one literal key, sprk_associationprovenance (spaarkeai-word-add-in-r1 task 167); no document column.",
         ["Sprk.Bff.Api.Services.Communication.EmailArchiveCommunicationLinkSweepJob::LinkAsync"] =
             "the BFF's own typed link writer: sets a NULL sprk_relatedcommunication to the exactly-one communication whose " +
             "internet message id ordinal-equals the document's recorded key; never clears or re-points; conditional on row " +
@@ -1927,21 +1940,6 @@ public class ExternalDocumentNarrowingGuardTests
             ["Sprk.Bff.Api.Services.Communication.CommunicationService::RegardingLookupMap"] = new(
                 ["sprk_ipright"],
                 "Task 032: the regarding table -> typed lookup and entity set names the IP right; a regarding write map, not an external-visibility map. The external post refuses Never tables itself (IsNeverAnExternalThreadPostTarget, uac-r2 review F4)."),
-            ["Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver::ChildRecordEntities"] = new(
-                ["sprk_ipdesignitem", "sprk_ipinventorlink", "sprk_ipownership", "sprk_ipright", "sprk_iprightlink", "sprk_iptrademarkclass"],
-                "Task 030: the stamp topology (child tables, intermediates, stamp sources) names the IP tables; stamps, not an external-visibility map."),
-            ["Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver::CoreCopyColumns"] = new(
-                ["sprk_ipinventorlink", "sprk_ipownership", "sprk_ipright"],
-                "Task 030: the stamp topology (child tables, intermediates, stamp sources) names the IP tables; stamps, not an external-visibility map."),
-            ["Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver::IntermediateRootColumns"] = new(
-                ["sprk_ipdesignitem", "sprk_ipinventorlink", "sprk_ipownership", "sprk_ipright", "sprk_iprightlink", "sprk_iptrademarkclass"],
-                "Task 030: the stamp topology (child tables, intermediates, stamp sources) names the IP tables; stamps, not an external-visibility map."),
-            ["Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver::RootRequiredIntermediates"] = new(
-                ["sprk_ipright"],
-                "Task 030: the stamp topology (child tables, intermediates, stamp sources) names the IP tables; stamps, not an external-visibility map."),
-            ["Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver::StampSourceColumns"] = new(
-                ["sprk_ipdesignitem", "sprk_ipinventorlink", "sprk_ipownership", "sprk_ipright", "sprk_iprightlink", "sprk_iptrademarkclass"],
-                "Task 030: the stamp topology (child tables, intermediates, stamp sources) names the IP tables; stamps, not an external-visibility map."),
             ["Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission::AccessColumns"] = new(
                 ["sprk_emailreviewlog"],
                 "#2253: the access-deciding columns per table that an app-only generic write refuses; a write guard, not an external-visibility map."),
@@ -1960,12 +1958,6 @@ public class ExternalDocumentNarrowingGuardTests
             ["Sprk.Bff.Api.Services.RecordCreation.RecordCreationService::NotCreatedHereTables"] = new(
                 ["sprk_iprenewal"],
                 "IP task 063b: the registered tables the generic create path never creates, which Repair therefore never re-owns, maps or stamps; the renewal period is created only by its app-only writers (W3, the import). A repair exclusion, not an external-visibility map."),
-            ["Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver::CitationLookups"] = new(
-                ["sprk_ipdesignitem", "sprk_iprenewal", "sprk_ipright", "sprk_ipwizardrun"],
-                "Task 030: the ownership parents, citation lookups and secure-only lookups name the IP right; ownership, not an external-visibility map."),
-            ["Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver::OwnershipParentEntities"] = new(
-                ["sprk_ipright"],
-                "Task 030: the ownership parents, citation lookups and secure-only lookups name the IP right; ownership, not an external-visibility map."),
             ["Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver::SecureOnlyLookups"] = new(
                 ["sprk_ipright", "sprk_iprightlink"],
                 "Task 030: the ownership parents, citation lookups and secure-only lookups name the IP right; ownership, not an external-visibility map."),

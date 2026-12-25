@@ -579,7 +579,7 @@ internal sealed class InteractiveRulesService
                 }));
         }
 
-        // 4. Evaluate: every rule of the release goes in (the evaluator selects versions and applies scope itself), as the job does.
+        // 4. Evaluate with the rules this Action can reach (the same plan as with every rule), as the job does.
         var content = index.Content;
         OutcomePlan plan;
         try
@@ -588,7 +588,7 @@ internal sealed class InteractiveRulesService
             {
                 Action = new EvaluationAction { ActionId = actionId.ToString("D", CultureInfo.InvariantCulture), TypeCode = typeCode!, BaseDate = base0 },
                 Facts = snapshot.Facts,
-                Rules = content.Rules,
+                Rules = index.RulesForAction(typeCode!, []),
                 Calendars = content.Calendars,
                 Parameters = content.Parameters,
                 Catalog = content.Catalog,

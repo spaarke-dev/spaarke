@@ -4,7 +4,7 @@
     <title>Project wrap-up: quality gates, test diet, cleanup, lessons, archive</title>
     <phase>4 Deploy and UAT (wrap-up)</phase>
     <gate>after every other task is done</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>FULL</rigor>
     <rigor-reason>Project-close task: runs code-review, adr-check and the /test-diet gate over all project code and tests (root CLAUDE.md §7); depends on every task.</rigor-reason>
     <model-tier>opus</model-tier>

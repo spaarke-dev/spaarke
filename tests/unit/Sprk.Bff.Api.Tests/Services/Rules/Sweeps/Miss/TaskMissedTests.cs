@@ -3,14 +3,18 @@ using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
+using Moq;
 using Spaarke.Dataverse;
+using Spaarke.Rules.Bundles;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
 using Sprk.Bff.Api.Services.Rules.Store;
 using Sprk.Bff.Api.Services.Rules.Sweeps.Miss;
 using Sprk.Bff.Api.Tests.Services.Rules.Admin;
+using Sprk.Bff.Api.Tests.Services.Rules.Execution;
 using Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Tests.Services.Rules.Store;
 using Xunit;
@@ -60,7 +64,8 @@ public sealed class TaskMissedTests
         action.GetAttributeValue<DateTime?>(EngineEventColumns.BaseDate).Should().Be(new DateTime(2027, 3, 9), "the date that passed");
         action.GetAttributeValue<string>(EngineEventColumns.RuleKey).Should().Be(MissWorld.DeadlineRule, "the missed Task's rule stamps");
         _world.Creator.Creates.Should().ContainSingle().Which.IsTask.Should().BeFalse("an Action, never assigned");
-        _world.Creator.Creates.Single().KeepsSourceActionId.Should().BeFalse("task 405h: only a completion Action does");
+        _world.Creator.Creates.Single().KeepsSourceActionId.Should().BeTrue("task 405af: as a completion Action");
+        FieldProvenance.SourceActionIdOf(action.GetAttributeValue<string>(EngineEventColumns.FieldProvenance)).Should().Be(MissWorld.SourceAction, "the same value as the link");
 
         var job = _world.Submitted.Should().ContainSingle().Subject;
         job.JobType.Should().Be(EvaluateActionJobHandler.JobTypeName);
@@ -286,6 +291,51 @@ public sealed class TaskMissedTests
 
     private Task<CompletionRecordResult> RecordAsync(Guid taskId) =>
         _world.Actions().RecordMissAsync(new MissedTask(taskId, Yesterday, MissRunId.For(taskId, Yesterday)), "corr-411c2", null, CancellationToken.None);
+
+    // ── The id of its source Action (task 405af) ──
+
+    [Theory(DisplayName = "405af must-fire: an Action that records that a Task's date has passed, under its own key or beside a held one, is recognised by the wider question through the id of its create once its source Action was deleted; the period's question does not take it, and with a different or no id it is refused with the existing reason")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ItsDeletedSource_IsRecognisedThroughTheIdOfTheCreate(bool besideAHeldKey)
+    {
+        var task = DeadlineTask();
+        if (besideAHeldKey)
+            Squat(task, "person");
+        var action = _world.Rows[(await RecordAsync(task.Id)).ActionEventId!.Value];
+        action[EngineEventColumns.SourceAction] = null;
+        _world.Dataverse.Setup(d => d.RetrieveAsync(EngineEventColumns.Table, MissWorld.SourceAction, It.IsAny<string[]>(), It.IsAny<CancellationToken>())).Returns(SourceDeletedTestData.NotFound);
+        var kept = action[EngineEventColumns.FieldProvenance];
+
+        var answer = await SourceDeletedAction.AskToCompareRightsAsync(_world.Dataverse.Object, action, CancellationToken.None);
+
+        answer.Action!.RightId.Should().Be(MissWorld.Right);
+        answer.Action.EventId.Should().Be(action.Id);
+        (await SourceDeletedAction.AskOfPeriodActionAsync(_world.Dataverse.Object, action, CancellationToken.None)).Reason.Should().Be("source_link_empty");
+        action[EngineEventColumns.FieldProvenance] = SourceDeletedTestData.Provenance(SourceDeletedTestData.AnotherSource);
+        (await SourceDeletedAction.AskToCompareRightsAsync(_world.Dataverse.Object, action, CancellationToken.None)).Should().Be(new SourceDeletedAnswer(null, "source_id_no_match"));
+        action[EngineEventColumns.FieldProvenance] = null;
+        (await SourceDeletedAction.AskToCompareRightsAsync(_world.Dataverse.Object, action, CancellationToken.None)).Should().Be(new SourceDeletedAnswer(null, "source_id_missing"));
+        kept.Should().NotBeNull();
+    }
+
+    [Fact(DisplayName = "405af must-not-fire: an Action recorded without the id stays without it: a re-run of the same date resumes it and writes nothing on it")]
+    public async Task AnActionWithoutTheId_IsNeverGivenOne()
+    {
+        var task = DeadlineTask();
+        var first = await RecordAsync(task.Id);
+        var action = _world.Rows[first.ActionEventId!.Value];
+        action[EngineEventColumns.FieldProvenance] = null;
+        var before = action.Attributes.ToDictionary(a => a.Key, a => a.Value);
+        _world.Dataverse.Invocations.Clear();
+
+        var again = await RecordAsync(task.Id);
+
+        (again.State, again.ActionEventId).Should().Be((CompletionRecordState.Enqueued, first.ActionEventId));
+        _world.Rows[action.Id].Attributes.ToDictionary(a => a.Key, a => a.Value).Should().BeEquivalentTo(before);
+        _world.Dataverse.Invocations.Select(i => i.Method.Name).Should().NotBeEmpty().And.NotContain(n => n.Contains("Update") || n.Contains("Create"), "it is read, never written");
+        _world.Creator.Creates.Should().ContainSingle();
+    }
 
     // ── Redelivery gives one ──
 

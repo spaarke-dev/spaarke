@@ -6,6 +6,7 @@ using Microsoft.Xrm.Sdk.Query;
 // (the SaveRequest target-entity DTO). Alias the Dataverse one so both stay readable at their use sites.
 using XrmEntityReference = Microsoft.Xrm.Sdk.EntityReference;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Infrastructure.Graph;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Documents;
@@ -405,8 +406,8 @@ public class OfficeDocumentPersistence
             if (dedup.IsDuplicate && dedup.CanonicalDocumentId is { } canonicalId)
             {
                 _logger.LogInformation(
-                    "Skipping duplicate document create for {FileName} (DriveId={DriveId}, ItemId={ItemId}); content matches canonical sprk_document {CanonicalId}. Caller skips finalization and deletes the upload only if no document points at it (task 046).",
-                    fileName, driveId, itemId, canonicalId);
+                    "Skipping duplicate document create (Extension={Extension}, DriveId={DriveId}, ItemId={ItemId}); content matches canonical sprk_document {CanonicalId}. Caller skips finalization and deletes the upload only if no document points at it (task 046).",
+                    UploadSessionManager.ExtensionOf(fileName), driveId, itemId, canonicalId);
                 // Task 130: nothing is created here and nothing is written to the existing canonical — its own link (or
                 // its absence) stands.
                 return (canonicalId, true, canonicalCommunicationId);
@@ -806,9 +807,9 @@ public class OfficeDocumentPersistence
         if (_genericEntityService is null || string.IsNullOrWhiteSpace(driveId) || string.IsNullOrWhiteSpace(fileName))
         {
             _logger.LogInformation(
-                "Collision-target lookup skipped for {FileName} in drive {DriveId}: no document-reference lookup " +
+                "Collision-target lookup skipped for a file (extension {Extension}) in drive {DriveId}: no document-reference lookup " +
                 "is available. \"Save as new version\" will not be offered for this collision.",
-                fileName, driveId);
+                UploadSessionManager.ExtensionOf(fileName), driveId);
             return null;
         }
 
@@ -856,9 +857,9 @@ public class OfficeDocumentPersistence
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogWarning(ex,
-                "Collision-target lookup failed (non-fatal) for {FileName} in drive {DriveId}; \"Save as new " +
+                "Collision-target lookup failed (non-fatal) for a file (extension {Extension}) in drive {DriveId}; \"Save as new " +
                 "version\" will not be offered for this collision.",
-                fileName, driveId);
+                UploadSessionManager.ExtensionOf(fileName), driveId);
             return null;
         }
     }
@@ -1075,10 +1076,10 @@ public class OfficeDocumentPersistence
         if (_genericEntityService is null)
         {
             _logger.LogWarning(
-                "Editable save of {FileName} is byte-identical to canonical sprk_document {CanonicalId}, but the " +
+                "Editable save of document {DocumentId} (extension {Extension}) is byte-identical to canonical sprk_document {CanonicalId}, but the " +
                 "generic entity seam is unavailable — the document was created WITHOUT its sprk_canonicaldocument " +
                 "link. The record itself is intact (NFR-08 holds: nothing was suppressed); only the link is missing.",
-                fileName, canonicalId);
+                documentId, UploadSessionManager.ExtensionOf(fileName), canonicalId);
             return;
         }
 

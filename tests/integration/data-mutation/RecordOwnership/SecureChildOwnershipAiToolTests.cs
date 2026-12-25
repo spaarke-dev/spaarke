@@ -750,6 +750,9 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
     {
         private static readonly Dictionary<string, string> EntitySets = new()
         {
+            ["sprk_ratecard"] = "sprk_ratecards", // ebilling-r1 ISS-084
+            ["sprk_ratecardrate"] = "sprk_ratecardrates",
+            ["sprk_timekeeper"] = "sprk_timekeepers",
             ["sprk_todo"] = "sprk_todos",
             ["sprk_matter"] = "sprk_matters",
             ["sprk_project"] = "sprk_projects",
@@ -947,6 +950,7 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
             },
             ["sprk_communication"] = new[]
             {
+                ("sprk_assignedtoexternal", "contact", "sprk_AssignedToExternal"), // data onboarding task 015 (slice 4d-4)
                 ("sprk_regardingmatter", "sprk_matter", "sprk_RegardingMatter"),
                 ("sprk_sentby", "systemuser", "sprk_SentBy"),
                 // fm task 054b: the Direct recipient (a BFF-owned column), so a forged bind reaches the refusal, not the mapper.
@@ -969,6 +973,7 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
             },
             ["sprk_document"] = new[]
             {
+                ("sprk_assignedtoexternal", "contact", "sprk_AssignedToExternal"), // data onboarding task 015 (slice 4d-4)
                 // Task 039 (FR-38): the server-owned search-index lookup, declared on the six search-indexed tables (live navigation-property casing).
                 ("sprk_ai_search_index", "sprk_aisearchindex", "sprk_AI_Search_Index"),
                 ("sprk_matter", "sprk_matter", "sprk_Matter"),
@@ -1112,6 +1117,9 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
                 // schema names sprk_AssignedTo1 and sprk_AssignedTo2, contact lookups).
                 ("sprk_assignedto1", "contact", "sprk_AssignedTo1"),
                 ("sprk_assignedto2", "contact", "sprk_AssignedTo2"),
+                // Data onboarding task 015 (slice 4d-4): an assigned person and firm (docs/data-model/sprk_event-related-tables.md).
+                ("sprk_assignedattorney1", "contact", "sprk_AssignedAttorney1"),
+                ("sprk_assignedlawfirm1", "sprk_organization", "sprk_AssignedLawFirm1"),
                 // Field mapping task 017 (Phase 2d-1): an event filed under another event, an intermediate, so its I-1 stamp
                 // is derived (live navigation property: Spaarke.Dataverse.Models GetEventNavigationProperty).
                 ("sprk_regardingevent", "sprk_event", "sprk_RegardingEvent"),
@@ -1285,6 +1293,9 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
         public List<(string Path, string Body)> Posts { get; } = new();
         public List<(string Path, string Body)> Patches { get; } = new();
 
+        /// <summary>Told every read, before it is answered.</summary>
+        public Action<string>? OnGet { get; set; }
+
         /// <summary>#2143: called with every PATCH Dataverse accepted — the harness lands it on its rows, because the resolver
         /// reads the row after the change.</summary>
         public Action<string, string>? OnPatch { get; set; }
@@ -1399,7 +1410,13 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
             "sprk_matter", "sprk_project", "sprk_workassignment", "sprk_invoice",
         };
 
-        public Task<DataverseUserResponse> GetAsync(string relativePath, CancellationToken cancellationToken) =>
+        public Task<DataverseUserResponse> GetAsync(string relativePath, CancellationToken cancellationToken)
+        {
+            OnGet?.Invoke(relativePath);
+            return AnswerAsync(relativePath);
+        }
+
+        private Task<DataverseUserResponse> AnswerAsync(string relativePath) =>
             Task.FromResult(Get(Uri.UnescapeDataString(relativePath)));
 
         private DataverseUserResponse Get(string path)

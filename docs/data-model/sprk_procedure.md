@@ -169,7 +169,7 @@ Optionally `sprk_firm` limits an override to one firm's invoices. The shapes and
 
 ### Access classification
 
-A **secure child** of the one core record it names: lineage entries on `sprk_matter`, `sprk_project` and `sprk_workassignment` (`Services/Access/SecureChildLineage.cs`, entry `sprk_procedureassignment`), so it follows that record's isolation, including a Secure record's. Its `sprk_procedure`, `sprk_pinnedversion` and `sprk_excludedpolicy` lookups cite and file nothing (`RecordOwnershipResolver.CitationLookups`). It is never visible to external callers (hard-deny marker in the registry), and the BFF routes refuse flagged-external callers before any read.
+A **secure child** of the one core record it names: lineage entries on `sprk_matter`, `sprk_project` and `sprk_workassignment` (`Services/Access/SecureChildLineage.cs`, entry `sprk_procedureassignment`), so it follows that record's isolation, including a Secure record's. Its `sprk_procedure`, `sprk_pinnedversion` and `sprk_excludedpolicy` lookups cite and file nothing (`OwnershipParents.IsCitation`). It is never visible to external callers (hard-deny marker in the registry), and the BFF routes refuse flagged-external callers before any read.
 
 ## Global choices
 

@@ -19,6 +19,7 @@ using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Tests.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Tests.Services.Rules.Recalculation;
+using Sprk.Bff.Api.Tests.Shared.Ip;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 using Rig = Sprk.Bff.Api.Tests.Services.Rules.Closures.ClosureTestRig;
@@ -40,6 +41,8 @@ public sealed class ClosureConfirmRenewalTests
     private readonly List<string> _tables = [];
     private RenewalInputsDouble _inputs = null!;
     private int? _outcome;
+    private readonly List<Entity> _reinstatements = [];
+    private Exception? _reinstatementsFault;
 
     public ClosureConfirmRenewalTests()
     {
@@ -66,6 +69,7 @@ public sealed class ClosureConfirmRenewalTests
         RowVersion = "1",
         [IpRenewalPeriodWriter.RightColumn] = new EntityReference(IpRenewalPeriodWriter.RightTable, Rig.Right),
         [IpRenewalPeriodWriter.PeriodColumn] = 3,
+        [IpRenewalPeriodWriter.PeriodsCoveredColumn] = _rig.RenewalThrough is { } through ? through - 2 : null,
         [IpRenewalPeriodWriter.CreatedByColumn] = new EntityReference("systemuser", Rig.Engine),
         [IpRenewalDecisionRules.OutcomeColumn] = _outcome is { } value ? new OptionSetValue(value) : null,
     };
@@ -82,14 +86,15 @@ public sealed class ClosureConfirmRenewalTests
     {
         var with = _inputs?.With;
         var before = _inputs?.BeforeRead;
-        _inputs = new RenewalInputsDouble(_rig.Dataverse.Object, switchedOn);
+        _inputs = new RenewalInputsDouble(_rig.Dataverse.Object, switchedOn) { With = n => AsOf(n, _reinstatements) };
         if (with is not null)
             _inputs.With = with;
         _inputs.BeforeRead = before;
         _rig.Register = s =>
         {
             s.AddSingleton(NotAsked());
-            s.AddSingleton(RenewalGuards.Guard(_rig.Dataverse.Object, _inputs, _lease));
+            s.AddSingleton(RenewalGuards.Guard(_rig.Dataverse.Object, _inputs, _lease,
+                RenewalGuards.Reinstatements(() => _reinstatementsFault is { } fault ? throw fault : _reinstatements)));
             s.AddSingleton(new RenewalPeriodTaskGuard(_rig.Dataverse.Object, NullLogger<RenewalPeriodTaskGuard>.Instance));
         };
         return _rig.Service();
@@ -336,6 +341,193 @@ public sealed class ClosureConfirmRenewalTests
         _rig.Writes.Should().BeEmpty();
         _rig.ConfirmRuns.Should().BeEmpty();
         _inputs.Reads.Should().Be(0);
+    }
+
+    // ── A right with a reinstatement (task 405d): the item is of period 3 ──
+
+    private static RenewalInputsRead AsOf(RenewalInputsRead read, IReadOnlyList<Entity> reinstatements) =>
+        read with { Facts = RenewalGuards.WithReinstatement(read.Facts, Rig.Right, reinstatements) };
+
+    private void Reinstate(int limit, bool trusted = true)
+    {
+        var record = IpReinstatementSamples.Record(IpReinstatementSamples.Facts(Rig.Right, limit));
+        _reinstatements.Add(trusted ? record : IpReinstatementSamples.ChangedForAPerson(record));
+    }
+
+    /// <summary>The record <see cref="Reinstate"/> makes, with another day, or with design items; the limit is the same.</summary>
+    private static Entity OtherThan(int limit, bool designItems)
+    {
+        var facts = IpReinstatementSamples.Facts(Rig.Right, limit);
+        return IpReinstatementSamples.Record(designItems ? facts with { HasDesignItemRows = !facts.HasDesignItemRows } : IpReinstatementSamples.Facts(Rig.Right, limit, "2026-12-02"));
+    }
+
+    /// <summary>The item was planned with the reinstatements there are now.</summary>
+    private void PlannedNow()
+    {
+        var known = _reinstatements.ToList();
+        _rig.RecordsOfRenewals = plan => RenewalInputsDouble.InputsOf(plan, Rig.Right, n => AsOf(NowWithRows(n), known));
+    }
+
+    private void AnotherFact() => _inputs.With = n => AsOf(
+        n with { Facts = RenewalInputsDouble.Facts(("asset.dates.grant", FactValue.OfDate(new LocalDate(2022, 9, 1)))) }, _reinstatements);
+
+    private void Refused(ConfirmResult result, string answer)
+    {
+        var (status, code, text) = answer switch
+        {
+            "not needed" => (StatusCodes.Status409Conflict, "rules.renewal.held_item_not_needed", RenewalItemCodes.ReinstatedText),
+            "out of date" => (StatusCodes.Status409Conflict, "rules.renewal.item_out_of_date", RenewalItemCodes.OutOfDateText),
+            _ => (StatusCodes.Status503ServiceUnavailable, ClosureCodes.Unavailable, RenewalItemCodes.UnavailableText),
+        };
+        NothingWritten(result, status, code, text);
+        result.Refusal!.Extensions.Should().BeNull();
+    }
+
+    public static TheoryData<string, string, string, bool> Reinstated()
+    {
+        var data = new TheoryData<string, string, string, bool>();
+        foreach (var switchedOn in new[] { true, false })
+        {
+            // Each answer comes before what the next column says, whatever that is.
+            foreach (var inputs in new[] { "equal", "another fact", "planned before the reinstatement", "not readable", "none recorded", "another planner" })
+            {
+                data.Add("not readable", inputs, "not available", switchedOn);
+                data.Add("not trusted, limit 3", inputs, "out of date", switchedOn);
+                data.Add("not trusted, limit 2", inputs, "out of date", switchedOn);
+                data.Add("limit 3", inputs, "not needed", switchedOn);
+                data.Add("limit 4", inputs, "not needed", switchedOn);
+                data.Add("limit 2", inputs, inputs switch { "equal" => "confirmed", "not readable" => "not available", _ => "out of date" }, switchedOn);
+            }
+        }
+
+        return data;
+    }
+
+    [Theory(DisplayName = "405d must-fire: a held Task of a right with a reinstatement, in both positions of the switch, in this order: not readable now is a 503; not trusted is out of date; a period at or below the limit is not needed, whatever the inputs say; above it only equal inputs are confirmed")]
+    [MemberData(nameof(Reinstated))]
+    public async Task OfAReinstatedRight(string reinstatement, string inputs, string answer, bool switchedOn)
+    {
+        var result = await ConfirmAsync(switchedOn, before: () =>
+        {
+            Reinstate(reinstatement[^1] switch { '2' => 2, '4' => 4, _ => 3 }, trusted: !reinstatement.StartsWith("not trusted", StringComparison.Ordinal));
+            if (inputs != "planned before the reinstatement")
+                PlannedNow();
+            if (reinstatement == "not readable")
+                _reinstatementsFault = new TimeoutException("records");
+            if (inputs == "another fact")
+                AnotherFact();
+            else if (inputs == "not readable")
+                _inputs.BeforeRead = () => throw new TimeoutException("throttled");
+            else if (inputs == "none recorded")
+                _rig.RecordsOfRenewals = _ => null;
+            else if (inputs == "another planner")
+            {
+                var recorded = _rig.RecordsOfRenewals;
+                _rig.RecordsOfRenewals = plan => recorded(plan)! with { PlannerNumber = RenewalInputsFingerprint.PlannerNumber - 1 };
+            }
+        });
+
+        if (answer == "confirmed")
+            Confirmed(result, note: null);
+        else
+            Refused(result, answer);
+    }
+
+    [Theory(DisplayName = "405d must-fire: the right's reinstatement is read first as none and then cannot be read among the facts: a held Task is a 503 to try again, never confirmed with a note, in both positions of the switch; the next try confirms it")]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task AReinstatementTheFactsCannotRead_IsNotAvailable(bool switchedOn, bool bare)
+    {
+        Exception unread = bare ? new IpReinstatementUnreadException() : new InvalidOperationException("facts", new IpReinstatementUnreadException());
+
+        Refused(await ConfirmAsync(switchedOn, before: () => _inputs.BeforeRead = () => throw unread), "not available");
+
+        Confirmed(await ConfirmAsync(switchedOn, before: () => _inputs.BeforeRead = null), note: null);
+    }
+
+    [Theory(DisplayName = "405d must-fire: a reinstatement recorded, changed, gone or not readable any more between the comparison and the write is seen by the last read, in both positions of the switch")]
+    [InlineData("recorded, limit 3", "not needed", true)]
+    [InlineData("recorded, limit 3", "not needed", false)]
+    [InlineData("recorded, limit 2", "out of date", true)]
+    [InlineData("recorded, limit 2", "out of date", false)]
+    [InlineData("recorded, not trusted", "out of date", true)]
+    [InlineData("recorded, not trusted", "out of date", false)]
+    [InlineData("another one, limit 2", "out of date", true)]
+    [InlineData("another one, limit 2", "out of date", false)]
+    [InlineData("another one, another day", "out of date", true)]
+    [InlineData("another one, another day", "out of date", false)]
+    [InlineData("another one, design items", "out of date", true)]
+    [InlineData("another one, design items", "out of date", false)]
+    [InlineData("another one, none any more", "out of date", true)]
+    [InlineData("another one, none any more", "out of date", false)]
+    [InlineData("not readable", "not available", true)]
+    [InlineData("not readable", "not available", false)]
+    public async Task AReinstatementBeforeTheWrite_IsSeen(string kind, string answer, bool switchedOn)
+    {
+        var result = await ConfirmAsync(switchedOn, before: () =>
+        {
+            if (kind.StartsWith("another", StringComparison.Ordinal))
+            {
+                Reinstate(1);
+                PlannedNow();
+            }
+
+            _lease.Renewed = _ =>
+            {
+                if (kind == "not readable")
+                    _reinstatementsFault = new TimeoutException("records");
+                else
+                {
+                    _reinstatements.Clear();
+                    if (kind.EndsWith("none any more", StringComparison.Ordinal))
+                        return;
+                    if (kind.EndsWith("another day", StringComparison.Ordinal) || kind.EndsWith("design items", StringComparison.Ordinal))
+                    {
+                        _reinstatements.Add(OtherThan(1, designItems: kind.EndsWith("design items", StringComparison.Ordinal)));
+                        return;
+                    }
+
+                    Reinstate(kind.EndsWith('3') ? 3 : 2, trusted: !kind.EndsWith("not trusted", StringComparison.Ordinal));
+                }
+            };
+        });
+
+        Refused(result, answer);
+    }
+
+    [Theory(DisplayName = "405d: a held Task of a payment that starts at the limit and ends above it: confirmed while its period's row can be read; when the last read of the row fails it is a 503, never settled")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ABlockAcrossTheLimit_IsAsItsRowSays(bool rowFaults)
+    {
+        (_rig.PlanRaisesRenewal, _rig.RenewalThrough) = (true, 4);
+        var others = _rig.OtherTables;
+        var result = await ConfirmAsync(switchedOn: true, before: () =>
+        {
+            Reinstate(3);
+            PlannedNow();
+            _lease.Renewed = _ => _rig.OtherTables = q =>
+                rowFaults && q.EntityName == IpRenewalPeriodWriter.Table ? throw new TimeoutException("row") : others!(q);
+        });
+
+        if (rowFaults)
+            Refused(result, "not available");
+        else
+            Confirmed(result, note: null);
+    }
+
+    [Fact(DisplayName = "405d: the two refusals say what a person can do: at or below the limit never that the period is settled; an out-of-date held Task promises no date by hand, which only a held date has")]
+    public void TheTexts()
+    {
+        RenewalItemCodes.RefusalTextOf(RenewalItemCodes.NotNeeded, heldDate: false).Should().Contain("reinstated").And.Contain("its own Task").And.Contain("close")
+            .And.NotContain("settled").And.Be(RenewalItemCodes.RefusalTextOf(RenewalItemCodes.NotNeeded, heldDate: true));
+        RenewalItemCodes.RefusalTextOf(RenewalItemCodes.OutOfDate, heldDate: false).Should().Contain("next calculation of the right replaces").And.NotContain("by hand");
+        RenewalItemCodes.RefusalTextOf(RenewalItemCodes.OutOfDate, heldDate: true).Should().Contain("next calculation of the right replaces").And.EndWith("Until then you can enter the date by hand.");
+        foreach (var text in new[] { RenewalItemCodes.OutOfDateText, RenewalItemCodes.OutOfDateDateText })
+            text.Should().Contain("or shows that its renewal period is no longer planned").And.NotContain("close");
+        RenewalItemCodes.NotNeededText.Should().Contain("settled", "a run's review item keeps its text");
     }
 
     // ── The version the person looked at ──

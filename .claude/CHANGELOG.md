@@ -7,6 +7,91 @@ This file tracks changes to the agent-procedure surface — `.claude/skills/`, `
 Format follows [Keep a Changelog](https://keepachangelog.com/) conventions.
 
 ---
+###### 2026-12-24 - Sessions remove their own merged worktrees
+
+Root `CLAUDE.md` +279 bytes (one sentence in §16).
+
+- **Each session removes the temporary worktrees it created** once their PR has merged (owner, 2026-12-24: C: keeps filling up). Steps: `docs/procedures/parallel-claude-sessions.md` "Remove your temporary worktrees"; pointers in `task-execute` Step 11 and `merge-to-master` Step 6. Enforced by: prose for the removal, because no hook can judge that a worktree is no longer needed.
+- **New hook `scripts/quality/session-worktrees.py`** records which session ran `git worktree add` and lists its merged worktrees still on disk. Advisory; it never deletes. Controls: `scripts/quality/tests/test_session_worktrees.py`.
+- **`Clean-DevMachine.ps1`**: temporary worktrees now wait 3 days (was 14), project worktrees still 14; the home folder of a Claude desktop session that is not archived is kept; one folder walk per removed worktree instead of two, and far fewer `git` calls.
+- Four documents that still recommended plain `git worktree remove`, or named no removal step, now name `Remove-WorktreeSafe.ps1`.
+
+###### 2026-12-24 - Test data on dev needs no approval
+
+Root `CLAUDE.md` +505 bytes (one paragraph in §6).
+
+- **Standing permission for test data on dev** (owner, 2026-12-24): sessions create, publish, retire and delete their own marked test records, submit made-up documents and message test users without asking. Other people's records, real recipients, roles, schema, settings, secrets and other environments still need the owner. Enforced by: prose, because no hook can tell whose record a call touches.
+
+###### 2026-12-23 - PCF: one build and deploy procedure
+
+Root `CLAUDE.md` unchanged (0 bytes). Owner, 2026-12-23: "we need THE canonical approach".
+
+- **`pcf-deploy` is the only PCF procedure.** Three documents each held a full procedure and disagreed in nine places (bundle size, version locations, import command, `pac pcf push`, schema names, copy paths).
+- **`dataverse-deploy`** holds no PCF steps any more (795 to 294 lines; removed from the skill-length baseline). **`docs/guides/PCF-DEPLOYMENT-GUIDE.md`** is reference material only; its rules and nine-step workflow are gone, and the platform-library section moved there.
+- **Corrected against the 19 controls:** expected bundle size is the control's committed bundle (13 KB to 1.2 MB in the repo, not "400-600 KB"); the Solution copy of `ControlManifest.xml` is never hand-edited; a table gives each control's manifest location and solution name; Custom Page differences, orphaned-control and empty-solution fixes are in the skill.
+- Guides that told readers to run `pac pcf push` or carried their own steps now point to the skill. Enforced by: the `pac pcf push` permission rule (PR 4537); prose for the rest. Not verified by a real deploy.
+###### 2026-12-23 - Release coordinator; master check at push, PR and merge
+
+Root `CLAUDE.md` +385 bytes (§6: the last sentence now names the release coordinator).
+
+- **One session deploys** (owner, 2026-12-23): the release coordinator, a standing role with its own folder `projects/release-coordinator/` (rules, state, deploy log, lessons) and charter `docs/procedures/release-coordination.md`. It deploys dev on its own decision when the gates pass and the owning projects agree, rolls dev back when a read-back fails, coordinates merge flow and oversees CI. Production still needs the owner's go. Replaces uac-r2 as orchestrator in `dev-bff-deploy-coordination.md` (gate 1 is no longer a per-commit owner go), `master-deploy`, `bff-extensions.md` and FAILURE-MODES.
+- **`master-currency.py` fires on events**: before `gh pr create` it fetches master and denies the call from a branch 40 merges or 2 days behind; after `git push`, `gh pr create` and `gh pr merge` it says when the branch is behind. Enforced by: hook, 16 controls in `scripts/quality/tests/test_master_currency.py`.
+
+###### 2026-12-23 - BFF size check in CI; production confirmation rules; Key Vault hold extended
+
+Root `CLAUDE.md` +440 bytes (one sentence in §16 for the new hook).
+
+- **BFF package size is now enforced.** `ci-standalone-checks.yml` zips the publish folder after `dotnet publish`: 55 MB or more warns, 60 MB or more fails. Until now the limit was prose only. Enforced by: CI step. The per-task delta against a fresh master build stays a `task-execute` duty.
+- **Production commands ask the owner** (`.claude/settings.json` `permissions.ask`): `az` against `rg-spaarke-*-prod` or `spaarke-bff-prod`, `pac` against `spaarke-prod`, and `gh workflow run` for `deploy-bff-api`, `deploy-promote` and any workflow with `production` in its name. Enforced by: permission rule. The dead `Glob(**)` allow rule is removed.
+- **Every session is told when its branch is behind master.** New hook `scripts/quality/master-currency.py` (SessionStart and, at most every 4 hours, UserPromptSubmit) counts the master merges the branch lacks and tells the agent to merge master; 40 merges or 2 days behind reads as "before any new work". Enforced by: hook, with 10 must-fire / must-not-fire controls. On 2026-12-23, 25 of 49 project worktrees were more than 120 merges behind.
+- **`pac pcf push` asks the owner** (`permissions.ask`): it is not a deploy path.
+- **Key Vault rollback hold extended to 2027-03-23** (owner, 2026-12-23; was 2026-11-23). `provisioning.md` gains an "In short" paragraph: a new environment gets managed identity only and neither client secret.
+
+###### 2026-12-23 - Prompt-audit fixes (prune group 4)
+
+From `/doctor prompt-audit` (`projects/claude-code-autonomy-r1/notes/prompt-audit-2026-12.md`). Root `CLAUDE.md` -2 bytes ("Sonnet 5" is now "Sonnet"), no new lines.
+
+- **`task-execute`**: Steps 4, 4a, 8.5 and 9.5 no longer say MANDATORY / NOT optional; the Step 0.5 rigor table decides their depth, as it always claimed to.
+- **12 files deleted from `.claude/commands/`**: each had a skill of the same name, and the skill wins (Claude Code docs), so they were never loaded. `/project-status` stays and gets a description.
+- **`pac pcf push`** has one rule: not a deploy path; dev diagnosis of an empty solution import only, then redeploy through `/pcf-deploy` (`dataverse-deploy`).
+- **`master-deploy`** gets frontmatter and names the deploy orchestrator (`docs/procedures/dev-bff-deploy-coordination.md`) instead of "whoever lands the last PR".
+- **`disable-model-invocation: true`** on `deploy-new-release`, `provision-environment`, `devops-portfolio-setup`: the owner starts them with `/name`; a session cannot start them itself. `_template` no longer lists as a skill.
+- Stale references and emphasis markers removed (`researcher` ADR path, `pcf-deploy`, `dataverse-deploy`, one name for the Sonnet tier).
+- Not changed, owner decision pending: the Key Vault rollback hold that passed its 2026-11-23 sunset.
+- Enforced by: Claude Code itself for the invocation flags and command precedence; prose for the rest.
+
+###### 2026-12-23 — A blocked task no longer ends the wave (prune group 3)
+
+- **`task-create`** (Step 3.5.5c, POML template, checklist): an `<escalation><trigger>` names an approval boundary from root `CLAUDE.md` §6 and is worded "ask for approval before X, because Y", not "STOP and escalate". A choice §6 leaves to the executor gets no trigger.
+- **`task-create/references/goal-condition.md`**, **`task-execute/references/goal-wave-loop.md`**, **`project-pipeline`** Step 5: a fired trigger blocks its task and the tasks that depend on it; the wave runs on until every other task is complete. The owner gets the question when it arises. `BLOCKED.md` has one section per blocked task.
+- Existing POMLs keep their old trigger wording; root §6 governs how they are read. Root `CLAUDE.md` unchanged.
+- Enforced by: prose — a judgment about when to ask cannot be checked mechanically.
+
+###### 2026-12-23 — Prune group 2; §6 states what is checked before auto-merge
+
+`uac-r2` pointed out that "the required checks decide" was wrong: the unit-test job shows green when tests fail. Root `CLAUDE.md` +649 bytes, no new lines.
+
+- **Root `CLAUDE.md` §6** and **`merge-to-master` Path A step A.4**: auto-merge only when every check is green, the unit-test verdict reads pass, and a review another project owns for the touched paths is done at the head commit.
+- **`task-execute`** (Step 9.7, Step 11 overlap, `references/ui-testing.md`, worked example), **`project-continue`**, **`push-to-github`**, **`context-handoff`**: UI tests, conflict resolution, pre-commit quality checks, the checkpoint commit and an ambiguous resume point no longer ask.
+- **Test rule (owner, 2026-12-23)** in §6: a failing test is fixed in the same PR, or deleted there when what it covers is gone; never skipped, weakened or deferred.
+- Enforced by: the `Router` check fails on a unit-test verdict of `fail` once PR #4518 merges (`ci-router.yml` "Unit-test verdict" step; controls in `tests/scripts/Select-BlockingFailures.Tests.ps1`). Until then, and for the review condition: prose.
+
+###### 2026-12-23 — `deploy-bff-api.yml` dev runs deployed to production
+
+- **`constraints/bff-extensions.md`** dev-deploy rule 2 told sessions to prefer `gh workflow run deploy-bff-api.yml -f environment=dev`. Every job in that workflow targets `spaarke-bff-prod`. The rule now names `scripts/Deploy-BffApi.ps1`; the workflow's `dev` option is removed.
+
+###### 2026-12-23 — Decision authority replaces stop-and-ask (prune group 1)
+
+Research for `projects/claude-code-autonomy-r1` found that accumulated stop-and-ask instructions are the main cause of sessions ending a turn with a question (baseline: 15% and 27% of turns in two projects, most about merge, PR or continuing). Root `CLAUDE.md` +1,314 bytes, +4 lines.
+
+- **Root `CLAUDE.md` §6** is now "Decision authority and escalation": the routine steps that need no approval, a closed list of what needs the owner, and "carry on with tasks that do not depend on the answer". "Security-sensitive code" narrows to loosening a security control; "scope beyond the task" narrows to work the spec does not cover.
+- **`task-execute`**: no "Ready to begin? [Y/N]" between tasks, no "Merge now? [y/n]" after the last task (it runs `merge-to-master` Path A), no prompt to mark the project complete or to switch task; a cheap-to-reverse product choice is decided and recorded; a fix outside the task's files is filed, not asked about.
+- **`project-continue`**: fixes failing CI, checks a blocker from evidence, starts the next task without asking.
+- **`push-to-github`**: no commit, commit-message or create-PR confirmation.
+- **`worktree-sync`**, **`merge-to-master`**: no untracked-files or merge-vs-rebase question; conflicts are resolved in the branch.
+- Unchanged: production, provisioning, destructive and dev-deploy confirmations; design and spec stages; ADR conflict paths (§6.5).
+- Enforced by: prose. A decision rule cannot be mechanised; the hard limits it names stay in `permissions.ask`, hooks and the master ruleset.
+
 ###### 2026-12-11 — Dev machine cleanup; publish-size copies go in one folder and are deleted
 
 C: reached 22 GB free on 2026-12-10 (finished worktrees and publish-size scratch copies).

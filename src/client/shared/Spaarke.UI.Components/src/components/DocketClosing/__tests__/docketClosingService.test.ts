@@ -381,6 +381,17 @@ describe('documented codes', () => {
     expect([...defined].sort()).toEqual([...renewalCodes].sort());
   });
 
+  it.each([
+    ['item_out_of_date', 'OutOfDateText'],
+    ['held_item_not_needed', 'ReinstatedText'],
+  ])("the refusal %s reads as the server's %s", (code, constant) => {
+    if (!hasServerSource) return;
+    const source = fs.readFileSync(path.join(closuresDir, '../Evaluation/HeldRenewalItem.cs'), 'utf8');
+    const text = new RegExp(`internal const string ${constant} =\\s*"([^"]+)"`).exec(source)?.[1];
+    expect(text).toBeTruthy();
+    expect(messageForFailure(409, `rules.renewal.${code}`, null)).toBe(text);
+  });
+
   it("a confirmation's note says it was confirmed and to check the dates, never that nothing was written", () => {
     expect(messageForConfirmNote('rules.renewal.item_out_of_date')).toBe(
       'This item was confirmed, but what it was planned from has changed. Check its dates.'
@@ -427,6 +438,13 @@ describe('documented codes', () => {
     expect(messageForFailure(422, 'rules.closure.stamp_mismatch', 'rules.exec.seal_refused')).toBe(
       "This item couldn't be verified against the record it came from, so it can't be changed here. Ask an administrator to check it."
     );
+  });
+
+  it.each([
+    [422, 'rules.closure.no_source_action'],
+    [409, 'rules.renewal.period_task_unproven'],
+  ])('%s %s says that an item still waiting to be confirmed can be deleted', (status, code) => {
+    expect(messageForFailure(status, code, null)).toMatch(/If it still waits to be confirmed, delete it[;,]/);
   });
 
   it('a period that ended without a payment, and a missing date, each say what the person can do', () => {

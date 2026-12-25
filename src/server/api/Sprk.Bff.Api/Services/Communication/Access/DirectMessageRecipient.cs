@@ -114,12 +114,12 @@ internal static class DirectMessageRecipient
 
     /// <summary>
     /// <c>true</c> when <paramref name="row"/> is filed under a record: it carries a typed regarding lookup
-    /// (<see cref="RegardingFieldMap.AllRegardingFields"/>) with a non-empty id. A Message row that does not is the only kind
+    /// (<see cref="RegardingFieldMap.FilingRegardingFields"/>) with a non-empty id. A Message row that does not is the only kind
     /// that can be a Direct message — the filing stamp's test below, and the outbound send's pair routing
     /// (<c>CommunicationService.IsOutboundDirectSend</c>, task 054a piece 2b) on the row it prepared.
     /// </summary>
     internal static bool CarriesATypedRegarding(Entity row) =>
-        RegardingFieldMap.AllRegardingFields.Any(f => row.GetAttributeValue<EntityReference>(f) is { } er && er.Id != Guid.Empty);
+        RegardingFieldMap.FilingRegardingFields.Any(f => row.GetAttributeValue<EntityReference>(f) is { } er && er.Id != Guid.Empty);
 
     /// <summary>
     /// The columns the write that files <paramref name="communicationId"/> into the thread of <paramref name="assignment"/>
@@ -146,7 +146,7 @@ internal static class DirectMessageRecipient
         try
         {
             var columns = new List<string> { CommunicationTypeColumn, SenderColumn };
-            columns.AddRange(RegardingFieldMap.AllRegardingFields);
+            columns.AddRange(RegardingFieldMap.FilingRegardingFields);
             var row = await entities.RetrieveAsync(CommunicationTable, communicationId, columns.ToArray(), ct);
             if (row is null
                 || row.GetAttributeValue<OptionSetValue>(CommunicationTypeColumn)?.Value != (int)CommunicationType.Message
@@ -502,9 +502,8 @@ internal sealed record DirectPairShape(bool IsStrictPair, Guid? OwnerId, Guid? O
 
     /// <summary>
     /// fm task 054 piece 3a: a strict pair whose thread is the per-user master thread (<c>sprk_isdefaultthread</c>). Read in the same
-    /// thread read; it does not change <see cref="IsStrictPair"/>. The 1:1 pre-send check
-    /// (<see cref="DirectMessageOwnerStep.CheckBeforeSendAsync(Guid?, CancellationToken)"/>) treats such a thread as not 1:1, as the
-    /// Direct owner step and task 198 do.
+    /// thread read; it does not change <see cref="IsStrictPair"/>. The pair's thread reuse and the Messages list treat such a thread
+    /// as not 1:1, as the Direct owner step and task 198 do.
     /// </summary>
     public bool IsDefaultThread { get; init; }
 }

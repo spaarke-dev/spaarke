@@ -43,7 +43,7 @@ import { noticeKindOf, noticeToSend } from '../../services/noticeModel';
 import { NoteField } from '../NoteField';
 import { approveBlocker, firmNeededBlocker, INVOICE_OUTCOME_LABEL, outcomeOfApproval, type InvoiceOutcome } from '../../services/decisionModel';
 import { isAdjustment, isDecided, money, shortDate, signedMoney } from '../../services/reviewModel';
-import type { ReviewLine } from '../../services/invoiceReviewApi';
+import { isRightsUnanswered, type ReviewLine } from '../../services/invoiceReviewApi';
 import { adjustmentFormDirty, useWiz } from './wizardContext';
 
 export const REASON_MAX = 2000;
@@ -275,7 +275,9 @@ export function AdjustStep() {
         await reload();
         if (!alive.current) return;
       }
-      if (!(r.failure.status === 503 || r.failure.status === 0)) {
+      // A 403 whose rights check got no answer (#4351) is not a refusal: an earlier send of this same request may be saved in part, so the lock
+      // and the id stay for the Repeat.
+      if (!(r.failure.status === 503 || r.failure.status === 0 || isRightsUnanswered(r.failure))) {
         set({ adjLocked: false });
         locks.clear('adjust');
       }

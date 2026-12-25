@@ -42,5 +42,6 @@ internal static class HeldItemDates
         return text.Length > maxLength ? null : text;
     }
 
-    private static string Text(DateOnly? date) => date?.ToString("d MMMM yyyy", CultureInfo.InvariantCulture) ?? NoDate;
+    /// <summary>A date as a person reads it in these texts.</summary>
+    internal static string Text(DateOnly? date) => date?.ToString("d MMMM yyyy", CultureInfo.InvariantCulture) ?? NoDate;
 }

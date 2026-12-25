@@ -1415,6 +1415,11 @@ public class PlaybookRouteAuthorizationContractTests
                 ? Task.FromException<bool>(ThrowOnPrivilegeCheck)
                 : Task.FromResult(!string.IsNullOrEmpty(callerBearerToken) && HeldPrivileges.Contains(privilegeName));
         }
+
+        /// <summary>The three-state question the finance filter asks: the same held set, asked and recorded once.</summary>
+        public override async Task<CallerPrivilegeAnswer> CallerPrivilegeAnswerAsync(
+            string? callerBearerToken, string privilegeName, CancellationToken ct = default) =>
+            await CallerHoldsPrivilegeAsync(callerBearerToken, privilegeName, ct) ? CallerPrivilegeAnswer.Held : CallerPrivilegeAnswer.NotHeld;
     }
 
     /// <summary>A minimal host over the three REAL endpoint mappers.</summary>

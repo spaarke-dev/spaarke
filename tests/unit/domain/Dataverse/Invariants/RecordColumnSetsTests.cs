@@ -1,5 +1,7 @@
 using System.Collections.Frozen;
+using System.Xml.Linq;
 using FluentAssertions;
+using Spaarke.Dataverse;
 using Spaarke.Dataverse.Invariants;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
@@ -87,6 +89,59 @@ public class RecordColumnSetsTests
     {
         RecordColumnSets.RegardingPairIdColumn.Should().Be("sprk_regardingrecordid");
         RecordColumnSets.RegardingPairTypeColumn.Should().Be("sprk_regardingrecordtype");
+    }
+
+    [Fact(DisplayName = "Task 015 4d-2: the core ancestor columns of the event and the communication are those the solution deploys")]
+    public void CoreAncestorColumns_AreTheSolutionsCoreLookups()
+    {
+        var core = CoreAncestorTaxonomy.CoreAncestorLookups.Select(l => l.LookupAttribute).ToList();
+        foreach (var (table, folder, set) in new[]
+                 {
+                     ("sprk_event", "sprk_Event", RecordColumnSets.EventCoreAncestorColumns),
+                     ("sprk_communication", "sprk_Communication", RecordColumnSets.CommunicationCoreAncestorColumns),
+                 })
+        {
+            var entity = File.ReadAllText(Path.Combine(
+                RecordNumberFixture.RepoRoot(), "src", "dataverse", "solutions", "SpaarkeMaster", "Entities", folder, "Entity.xml"));
+            var deployed = core.Where(c => entity.Contains($"<attribute PhysicalName=\"{c}\"", StringComparison.OrdinalIgnoreCase));
+
+            // The IP family column is deployed, and a load does not take it yet (R1UnsupportedRegardingLookups).
+            AssertFrozenAndExactly(set, [.. deployed.Except(RecordColumnSets.R1UnsupportedRegardingLookups[table])]);
+            AssertFrozenAndExactly(set, "sprk_regardingproject", "sprk_regardingmatter", "sprk_regardingworkassignment",
+                "sprk_regardingservicerequest");
+            RecordColumnSets.R1CoreAncestorColumns[table].Should().BeSameAs(set);
+        }
+
+        RecordColumnSets.R1CoreAncestorColumns.Keys.Should().BeEquivalentTo("sprk_event", "sprk_communication");
+    }
+
+    [Theory(DisplayName = "Task 015 4d-2 (uac-r2): every regarding lookup a stamped table deploys is in exactly one of the rule's lists")]
+    [InlineData("sprk_event", "sprk_Event")]
+    [InlineData("sprk_communication", "sprk_Communication")]
+    public void EveryRegardingLookupOfAStampedTable_IsKnownToTheStampRule_Once(string table, string folder)
+    {
+        var deployed = XDocument.Load(Path.Combine(
+                RecordNumberFixture.RepoRoot(), "src", "dataverse", "solutions", "SpaarkeMaster", "Entities", folder, "Entity.xml"))
+            .Descendants("attribute")
+            .Where(a => string.Equals((string?)a.Element("Type"), "lookup", StringComparison.OrdinalIgnoreCase))
+            .Select(a => ((string)a.Attribute("PhysicalName")!).ToLowerInvariant())
+            .Where(name => name.StartsWith("sprk_regarding", StringComparison.Ordinal))
+            .ToList();
+        List<string> listed =
+        [
+            .. CoreAncestorTaxonomy.StampSourceColumns[table].Select(s => s.Column)
+                .Except(RecordColumnSets.R1UnsupportedRegardingLookups[table]),
+            .. RecordColumnSets.R1CoreAncestorColumns[table],
+            .. CoreAncestorTaxonomy.PartyRegardingColumnNames(table),
+            RecordColumnSets.RegardingPairTypeColumn,
+            .. RecordColumnSets.R1UnsupportedRegardingLookups[table],
+        ];
+
+        deployed.Should().Contain("sprk_regardingmatter", "the solution file was read");
+        listed.Should().OnlyHaveUniqueItems().And.BeEquivalentTo(deployed);
+        RecordColumnSets.R1UnsupportedRegardingLookups.Keys.Should().BeEquivalentTo(RecordColumnSets.R1CoreAncestorColumns.Keys);
+        AssertFrozenAndExactly(
+            RecordColumnSets.R1UnsupportedRegardingLookups[table], "sprk_regardingipright", "sprk_regardingipfamily");
     }
 
     [Fact(DisplayName = "Task 015 3b (uac-r2 owns): OwnerColumns holds exactly the pre-move list")]

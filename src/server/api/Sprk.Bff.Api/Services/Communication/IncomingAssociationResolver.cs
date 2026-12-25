@@ -69,6 +69,16 @@ public sealed class IncomingAssociationResolver
     /// <summary>AI rungs (Kind 4–5), evaluated only when the deterministic pass did not auto-file.</summary>
     private readonly IReadOnlyList<IAssociationRung> _aiRungs;
 
+    /// <summary>Rung 5 of <see cref="_aiRungs"/> and the rest of them (<see cref="AssociationContext.DeferClassification"/>).</summary>
+    private readonly IReadOnlyList<IAssociationRung> _classificationRungs;
+    private readonly IReadOnlyList<IAssociationRung> _aiRungsWithoutClassification;
+
+    /// <summary>How many times <see cref="AddDeferredClassificationAsync"/> reads and writes a row that keeps changing.</summary>
+    private const int DeferredClassificationAttempts = 3;
+
+    private const string ProvenanceColumn = "sprk_associationprovenance";
+    private const string VersionNumberColumn = "versionnumber";
+
     /// <summary>Max length of the <c>sprk_associationprovenance</c> column (data-model doc).</summary>
     private const int ProvenanceMaxLength = 10000;
 
@@ -111,6 +121,8 @@ public sealed class IncomingAssociationResolver
         var ordered = rungs.OrderBy(r => r.Order).ToArray();
         _deterministicRungs = ordered.Where(r => IsDeterministic(r.Kind)).ToArray();
         _aiRungs = ordered.Where(r => !IsDeterministic(r.Kind)).ToArray();
+        _classificationRungs = _aiRungs.Where(r => r.Kind == RungKind.AiClassification).ToArray();
+        _aiRungsWithoutClassification = _aiRungs.Where(r => r.Kind != RungKind.AiClassification).ToArray();
     }
 
     /// <summary>
@@ -187,8 +199,153 @@ public sealed class IncomingAssociationResolver
         if (NarrowToRecord(decision, onlyRecordId) is not { } narrowed)
             return false;
 
-        await ApplyDecisionAsync(communicationId, narrowed, ownerAlreadyResolved: false, secureExitCaller, ct).ConfigureAwait(false);
+        await ApplyDecisionAsync(communicationId, narrowed, ownerAlreadyResolved: false, secureExitCaller, ct, keepStoredLabels: true)
+            .ConfigureAwait(false);
         return true;
+    }
+
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 167: runs rung 5 (AI classification) for a communication whose evaluation left it out
+    /// (<see cref="AssociationContext.DeferClassification"/>) and adds its labels to the row's stored trail, where triage, the
+    /// proposals and the review panel read them. Does nothing when the trail already holds labels.
+    /// </summary>
+    /// <remarks>
+    /// <para>Writes one column, <c>sprk_associationprovenance</c>, and in it only <c>signals</c> and <c>rungsFired</c>: never the
+    /// status, a regarding lookup, the pair or the owner, so it is no filing (no reparent, no email-document mirror). The write is
+    /// conditional on the version read with the trail; a row that changed meanwhile is read again, without a second AI call.</para>
+    /// <para>Best-effort, as the rung is inside an evaluation: a fault is one Warning and the row keeps no labels. Only the
+    /// cancellation of <paramref name="ct"/> propagates, so a job whose host stops is redelivered.</para>
+    /// </remarks>
+    public async Task AddDeferredClassificationAsync(Guid communicationId, NormalizedMessage message, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        try
+        {
+            IReadOnlyList<System.Text.Json.Nodes.JsonNode>? labels = null;
+            for (var attempt = 1; attempt <= DeferredClassificationAttempts; attempt++)
+            {
+                var row = await _genericEntityService
+                    .RetrieveAsync(CommunicationEntity, communicationId, [ProvenanceColumn, VersionNumberColumn], ct)
+                    .ConfigureAwait(false);
+                if (row?.GetAttributeValue<string>(ProvenanceColumn) is not { } stored || string.IsNullOrWhiteSpace(stored))
+                {
+                    _logger.LogInformation(
+                        "Deferred classification of communication {CommunicationId}: it holds no association trail to add labels to.",
+                        communicationId);
+                    return;
+                }
+
+                if (AssociationProvenanceJson.TryParse(stored) is not { } trail)
+                {
+                    _logger.LogWarning(
+                        "Deferred classification of communication {CommunicationId}: its association trail is not readable JSON; left as it is.",
+                        communicationId);
+                    return;
+                }
+
+                if (AssociationProvenanceJson.HasClassification(trail))
+                    return;
+
+                var version = row.GetAttributeValue<long?>(VersionNumberColumn)?.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                    ?? row.RowVersion;
+                if (string.IsNullOrWhiteSpace(version))
+                {
+                    _logger.LogWarning(
+                        "Deferred classification of communication {CommunicationId}: its row version could not be read; no labels were stored.",
+                        communicationId);
+                    return;
+                }
+
+                labels ??= await ClassifyAsync(communicationId, message, ct).ConfigureAwait(false);
+                if (labels.Count == 0)
+                    return; // the rung is off, found nothing, or failed (EvaluateRungsAsync logged it)
+
+                var added = AssociationProvenanceJson.AddClassification(trail, labels, ProvenanceJsonOptions, ProvenanceMaxLength);
+                if (added < labels.Count)
+                {
+                    _logger.LogWarning(
+                        "Deferred classification of communication {CommunicationId}: {Added} of {Labels} label signals fit its association trail.",
+                        communicationId, added, labels.Count);
+                }
+
+                if (added == 0)
+                    return;
+
+                try
+                {
+                    await _genericEntityService.UpdateIfRowVersionMatchesAsync(
+                        CommunicationEntity, communicationId, version,
+                        new Dictionary<string, object> { [ProvenanceColumn] = trail.ToJsonString(ProvenanceJsonOptions) }, ct)
+                        .ConfigureAwait(false);
+                    return;
+                }
+                catch (System.Data.DBConcurrencyException)
+                {
+                    // The row changed since the read above: read it again.
+                }
+            }
+
+            _logger.LogWarning(
+                "Deferred classification of communication {CommunicationId}: the row changed during each of {Attempts} attempts; no labels were stored.",
+                communicationId, DeferredClassificationAttempts);
+        }
+        catch (Exception ex) when (Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.IsRecordNotFoundInChain(ex))
+        {
+            _logger.LogInformation(
+                "Deferred classification of communication {CommunicationId}: the row no longer exists.", communicationId);
+        }
+        catch (Exception ex)
+        {
+            // By the token, not the exception type: the Dataverse client wraps a cancelled write in another exception.
+            ct.ThrowIfCancellationRequested();
+            _logger.LogWarning(
+                ex, "Deferred classification of communication {CommunicationId} failed (non-fatal); no labels were stored.", communicationId);
+        }
+    }
+
+    /// <summary>Rung 5's signals for <paramref name="message"/>, as the trail stores them; empty when it is off, finds nothing or
+    /// fails. A stopping host throws: <see cref="EvaluateRungsAsync"/> takes any fault of a rung as "no match", a cancellation
+    /// included, which here would mark an email that was never classified as done.</summary>
+    private async Task<IReadOnlyList<System.Text.Json.Nodes.JsonNode>> ClassifyAsync(
+        Guid communicationId, NormalizedMessage message, CancellationToken ct)
+    {
+        var matches = new List<RungMatch>();
+        await EvaluateRungsAsync(_classificationRungs, message, new AssociationContext(), communicationId, matches, ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        return AssociationStatusMapper.SignalsOf(matches)
+            .Select(signal => JsonSerializer.SerializeToNode(signal, ProvenanceJsonOptions)!)
+            .ToList();
+    }
+
+    /// <summary>
+    /// Task 167: filing an existing communication overwrites its trail with the new decision's, which holds no labels when the save
+    /// deferred them. The row's stored labels (and a reviewer's override reason) are kept. A trail that cannot be read never stops
+    /// the filing: the new one is written alone.
+    /// </summary>
+    private async Task<string> WithStoredLabelsAsync(Guid communicationId, string newTrail, CancellationToken ct)
+    {
+        try
+        {
+            var row = await _genericEntityService
+                .RetrieveAsync(CommunicationEntity, communicationId, [ProvenanceColumn], ct).ConfigureAwait(false);
+            var stored = row?.GetAttributeValue<string>(ProvenanceColumn);
+            if (string.IsNullOrWhiteSpace(stored))
+                return newTrail;
+
+            if (AssociationProvenanceJson.TryParse(stored) is { } trail)
+                return AssociationProvenanceJson.CarryOver(newTrail, trail, ProvenanceJsonOptions, ProvenanceMaxLength);
+
+            _logger.LogWarning(
+                "Filing communication {CommunicationId}: its stored association trail is not readable JSON and is replaced.", communicationId);
+        }
+        catch (Exception ex)
+        {
+            ct.ThrowIfCancellationRequested();
+            _logger.LogWarning(
+                ex, "Filing communication {CommunicationId}: its stored association trail could not be read and is replaced.", communicationId);
+        }
+
+        return newTrail;
     }
 
     /// <summary>
@@ -365,9 +522,11 @@ public sealed class IncomingAssociationResolver
         // short-circuit finding the matter the email is actually about. AI matches join the aggregation and
         // can raise Pending Review → Suggested / surface create-suggestions, but never auto-file
         // (mapper-enforced). Cost is bounded by the per-rung kill-switches + ADR-016 budget + ADR-014 cache.
-        if (_aiRungs.Count > 0)
+        // Task 167: an Outlook save leaves rung 5 to its background job (it names no record, so the decision is the same).
+        var aiRungs = context.DeferClassification ? _aiRungsWithoutClassification : _aiRungs;
+        if (aiRungs.Count > 0)
         {
-            await EvaluateRungsAsync(_aiRungs, message, context, communicationId, matches, ct);
+            await EvaluateRungsAsync(aiRungs, message, context, communicationId, matches, ct);
             decision = _statusMapper.Decide(matches, message.Direction, context.TenantKey);
         }
 
@@ -536,9 +695,12 @@ public sealed class IncomingAssociationResolver
         AssociationDecision decision,
         bool ownerAlreadyResolved,
         Sprk.Bff.Api.Services.Access.SecureRemovalCaller? secureExitCaller,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool keepStoredLabels = false)
     {
         var fields = await BuildDecisionFieldsAsync(communicationId, decision, ct);
+        if (keepStoredLabels)
+            fields[ProvenanceColumn] = await WithStoredLabelsAsync(communicationId, (string)fields[ProvenanceColumn], ct).ConfigureAwait(false);
 
         var refiled = false;
         var parentChanges = Sprk.Bff.Api.Services.Dataverse.RecordReparent.ParentChangesIn(fields);
@@ -732,7 +894,7 @@ public sealed class IncomingAssociationResolver
                     .ToList(),
             }
             : decision.Provenance;
-        fields["sprk_associationprovenance"] = SerializeProvenance(provenance);
+        fields[ProvenanceColumn] = SerializeProvenance(provenance);
 
         // FR-26 core-ancestor stamps (task 052) - LAST, so nothing above can overwrite them, and only for
         // CHILD-class targets: a rung that wrote a core lookup directly has already written its own stamp.

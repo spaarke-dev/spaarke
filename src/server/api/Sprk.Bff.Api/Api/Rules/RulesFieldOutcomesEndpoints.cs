@@ -95,7 +95,7 @@ public static partial class RulesEndpoints
             .AddRecordRouteAccessAuthorizationFilter(HeldChangeTargetWriteOperation, HeldChangeEventSet, "targetId")
             .WithName("AcceptRulesHeldFieldChange")
             .WithSummary("Accept a held field change: write its proposed value to the target row")
-            .WithDescription("Internal users only. The caller needs Read on the held-change Task and Write on the target row, both asked as the caller. A held change that does not exist or that the caller cannot read is the uniform 404. A row the caller can read that is not an acceptable held change (not a held change, not written by the engine, or naming another row) is a 409 held_change_not_acceptable; a closed held change, or one whose target value changed since it was raised, is a 409 too. Accepting again writes no new value. A held date of a renewal period's Task needs the version the caller was looking at (400 rules.renewal.version_required) and is a 409 rules.renewal.item_updated at another version, a 409 rules.renewal.item_out_of_date when what it was planned from has changed, and a 503 rules.renewal.unavailable when that cannot be checked now.")
+            .WithDescription("Internal users only. The caller needs Read on the held-change Task and Write on the target row, both asked as the caller. A held change that does not exist or that the caller cannot read is the uniform 404. A row the caller can read that is not an acceptable held change (not a held change, not written by the engine, or naming another row) is a 409 held_change_not_acceptable; a closed held change, or one whose target value changed since it was raised, is a 409 too. Accepting again writes no new value. A held date of a renewal period's Task needs the version the caller was looking at (400 rules.renewal.version_required) and is a 409 rules.renewal.item_updated at another version, a 409 rules.renewal.item_out_of_date when what it was planned from has changed, a 409 rules.renewal.held_item_not_needed when the right was reinstated after the period, and a 503 rules.renewal.unavailable when that cannot be checked now.")
             .Produces<HeldChangeAcceptResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -271,14 +271,14 @@ public static partial class RulesEndpoints
                     ["field"] = result.Field,
                     ["proposedDate"] = result.Now?.ProposedDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                 }),
-            FieldWriteOutcome.Refused when result.Code is RenewalItemCodes.OutOfDate =>
-                HeldChangeProblem(StatusCodes.Status409Conflict, result.Code, RenewalItemCodes.OutOfDateText, http, new Dictionary<string, object?>
+            FieldWriteOutcome.Refused when result.Code is RenewalItemCodes.OutOfDate or RenewalItemCodes.NotNeeded =>
+                HeldChangeProblem(StatusCodes.Status409Conflict, result.Code, RenewalItemCodes.RefusalTextOf(result.Code, heldDate: true), http, new Dictionary<string, object?>
                 {
                     ["heldChangeId"] = result.Now?.Id,
                     ["heldChangeName"] = result.Now?.Name,
                 }),
             FieldWriteOutcome.Refused when result.Code is RenewalItemCodes.Unavailable =>
-                HeldChangeProblem(StatusCodes.Status503ServiceUnavailable, result.Code, RenewalItemCodes.UnavailableText, http),
+                HeldChangeProblem(StatusCodes.Status503ServiceUnavailable, result.Code, RenewalItemCodes.RefusalTextOf(result.Code, heldDate: true), http),
             FieldWriteOutcome.Refused when result.Code is ExecutorCodes.SealRefused =>
                 HeldChangeProblem(StatusCodes.Status422UnprocessableEntity, result.Code, HeldChangeNotVerifiedText, http),
             FieldWriteOutcome.Conflict =>
