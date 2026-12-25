@@ -20,9 +20,8 @@
 3. IP #4661 (local mark in `RecordUpdateService`): diff to read, before the IP branch goes to master. IP DEF-40 PR (column security) after it; no SpaarkeMaster release in between.
 4. IP Part 1 + E (hand close of a renewal period): head after S4 (pass 1), then S1-S8 (pass 2).
 5. Rules: one changed design for 405d slices 3-9 + 405ah (draft 3, after the owner's answers; key list of a recreated period row); 405ag build (shape agreed, one pass). Slice 3 and the daily check list open held items at or below the limit.
-6. Messaging: #4655 AGREE e5e7a9ecaf, they merge. After the next dev build that contains #4646 (8d62006b57): one marked test Message to Test User 1; I check owner and shares read-only.
+6. Messaging: #4655 MERGED dd914fa083. After the next dev build that contains #4646 (8d62006b57): one marked test Message to Test User 1; I check owner and shares read-only.
 7. Release coordinator: SHA of the next dev build (AGREE or OBJECT). Provisioning: #4559 final head; ACME run order and BFF SHA.
-8. Mcp-r3 #4566: diff of the new head after 2ae95ce0c3, if not merged yet (check first).
 
 **Done lately:** onboarding PR 3 AGREE final 19ac6a2d5e; rows 68+53 LANDED 68d8fc8786; IP's 405d part LANDED 4ad32d7b33; 405h slice 5 server LANDED 3f357200ca; #4646, #4648, #4649, #4653 MERGED.
 
