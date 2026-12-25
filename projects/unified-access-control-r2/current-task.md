@@ -16,7 +16,7 @@
 
 ## Awaited, in this order
 1. **Rules 405d slices 1+2** LANDED bb53c7bdcb on IP's branch, first pass closed. Next there: slices 3-9 (item 5), second pass on the whole of 405d.
-2. **IP's merge of master: LANDED 3be5bbe089** on IP's branch (local_81160a7a). #4663 and #4666 LANDED 160ab16ea4. DEF-40 goes on the branch, diff to me. **Hand close S1-S4: AGREE at b5ad07a85765f0c45f38042fb96ea0cde96ad427** if the complete run is clean; pass 2 on S1-S8. Bindings for later slices in decisions.md.
+2. **IP's merge of master: LANDED 3be5bbe089** on IP's branch (local_81160a7a). #4663 and #4666 LANDED 160ab16ea4. **DEF-40: AGREE 6fcc8265d4; hand close S1-S4: AGREE 174d8d03a7**, both if the complete run on the joined head is clean (landed SHA to come); pass 2 on S1-S8. Bindings for later slices in decisions.md.
 3. IP #4661: done with that merge (f7bc2a53ee).
 4. IP Part 1 + E (hand close of a renewal period): head after S4 (pass 1), then S1-S8 (pass 2).
 5. Rules: one changed design for 405d slices 3-9 + 405ah (draft 3, after the owner's answers; key list of a recreated period row); 405ag build (shape agreed, one pass). Slice 3 and the daily check list open held items at or below the limit.
@@ -27,7 +27,7 @@
 
 9. Rules 405h slice 6 #4664: MERGED 69b9923a8a. Next the solution source (I read it), then the live step on DEV (owner's go here, with the `-WhatIf` list).
 
-10. Onboarding 049 (local_88c89de6): first pass answered at 03713b3e8e, four points; next comes their fix diff with the independent review and complete run: read only the fixes. Live step on DEV: owner's go here.
+10. Onboarding 049 (local_88c89de6): AGREE ba08adff0c, closed; 021 role check AGREE 5744308db8. Live step on DEV only after 042 and 031 are live there: owner's go here, with the dry run's list and exact members.
 
 11. Rules 405ag: nine points answered (decisions.md, last line); one pass on slices 1-4 when built. 405aj (daily check) and 405ad's open points answered too. 
 
@@ -41,7 +41,7 @@ Rules script id lines 309a554240; IP closing role 56d708c310 (live after DEF-40)
 ## Designs agreed, builds coming
 - **Rules:** 405s (two on s1 and s2, one on s3); 405k later slices; 405m, 405o, 405q, 405r; 405u (short shape, two); 405v (shape of the second half first); 405w (one, six conditions); deleted-Task findings task before the switch; 414 to 416 re-plan as a separate job (short shape first; storage of result rows goes to the owner through me).
 - **IP:** `sprk_localfields` shape; 064c-2 to -4; 064g-2; 064f; history slice 4 (two); one-row read in `IpRenewalHistorySource`; date slices 1 (two) and 2 (one); DEF-46 to 48 short shapes.
-- **Onboarding:** 4d-4 (two); 4e; 4f; task 049 script (two).
+- **Onboarding:** 4d-4 (two); 4e; 4f.
 - **Others:** word-add-in 165 guard line, 169 design ANSWERED (two passes if built); intake #4439 shape, #4478; ebilling ISS-083 #4465 (one; delete of a Draft card and overlapping publishes); provisioning #4203 item 2 (one; design agreed).
 - **Mine:** #4530 (log Dataverse's error on a refused share write); (a) DELETE design, draft in `notes/delete-offered-to-holders-design.md`, request form proven on dev, next the check as an ordinary user, then the helper: the grid shows Delete only to holders; plus "delete an Action with its Tasks" (Restrict on `sprk_event_sourceaction`, one BFF delete as the person in one transaction, refused while a later Action hangs on it, no count of unseen rows; grid, Assistant tool, external route). Two passes, live step on the owner go. (b) one design for #4449 and #4471 before rules 415. (c) private note `uac-r2-envvar-role-followup.md`.
 
