@@ -6,10 +6,10 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | 170 (HTML email body text, #4448; owner 2026-12-24 "Yes, fix it"). 169 waits for an Acme update |
-| **Step** | 170: PR #4680 open at 1cbb116f41 (worktree `C:\wt170`). Local: 73,074 server tests pass, one unrelated timeout (its class passed 3 reruns); ArchTests 3,966 pass; add-in 2,658 pass; publish size +0.001 MB |
-| **Status** | in progress; owner 2026-12-25 "Yes all three" |
-| **Next Action** | 170: wait for PR #4680's checks (the app wakes the session; don't poll), read the test logs, merge with --merge under the merge rule. Then tell the Release coordinator the release order (the add-in build goes to dev with or before the server build), close out POML/TASK-INDEX/ISS-052, remove `C:\wt170` with the safe script. 169: when the Release coordinator reports an Acme update containing #4462, #4488, #4515, #4569, time one save and one Change there (approved; made-up email through the API), then ask about option A |
+| **Task** | None active. 170 done (PR #4680, merge 86ba777edd). 169 waits for an Acme update |
+| **Step** | 170 closed out; not yet on dev |
+| **Status** | waiting (Acme update; owner answers) |
+| **Next Action** | 169: when the Release coordinator reports an Acme update containing #4462, #4488, #4515, #4569, time one save and one Change there (approved; made-up email through the API), then ask about option A. Open question to the owner (2026-12-25): count, read only, the stored demo welcome emails on dev (details in the private 170 review note) |
 
 PR #4605 (shared UI library in the add-in build paths) is merged, 36e1782103. The dev add-ins are LIVE at master 95ed14b0dc since 2026-12-24 13:45Z (run 51597106896; Release coordinator: all 65 files match the build; rollback 6cca022eba). Not checked in Outlook or Word; the owner can check the Email tab after reopening the pane (.md attachment; remove a file during upload, then Send).
 

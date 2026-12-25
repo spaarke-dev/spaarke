@@ -1486,7 +1486,7 @@ A secure-placed Word copy is filed to the pick P (direct lookup) and linked to t
 
 | Field | Value |
 |---|---|
-| **Status** | Open (owner to decide where it is fixed) |
+| **Status** | Fixed 2026-12-25 by task 170 (PR #4680) |
 | **Urgency** | next |
 | **Filed** | 2026-12-22 |
 | **Source** | Task 165 build; confirmed by reading the code, not reproduced live |

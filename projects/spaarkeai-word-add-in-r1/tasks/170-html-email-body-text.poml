@@ -3,7 +3,7 @@
   <metadata>
     <title>HTML emails: give the rebuilt and the sent message their body text (#4448)</title>
     <phase>Phase 7: email filing alignment (owner UAT follow-ups, 2026-12-22)</phase>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <model-tier>opus</model-tier>
     <effort>high</effort>
@@ -38,5 +38,14 @@
     <criterion testable="true">A plain-text email is rebuilt and sent exactly as before.</criterion>
   </acceptance-criteria>
   <escalation><trigger>The body text would let a stored or sent email be filed, owned or shared differently without a person deciding.</trigger></escalation>
-  <notes></notes>
+  <notes>
+    Done 2026-12-25: PR #4680, merge 86ba777edd, closes #4448. HTML bodies are converted to text on rebuild and on send. Three owner-approved
+    safeguards (2026-12-25 "Yes all three"): Quick Save files only to an auto-file target; tasks found in sent messages wait for approval,
+    including an email saved from Outlook by its sender (MayBeSentBySaver); the demo welcome email is system mail.
+    Checks: CI clean; ArchTests 3,966; add-in 2,658; publish size +0.001 MB. Not checked live in Outlook or on dev.
+    Release order: the add-in build goes to dev with or before the server build.
+    Known limits: a sent email that also reaches a monitored mailbox counts as received there; Quick Save saves unfiled when the strongest
+    record is a type the add-in cannot file to. Filed: #4626 (suggestions quoted from an attachment cannot be approved).
+    rework: fix-round-2 task 170
+  </notes>
 </task>
