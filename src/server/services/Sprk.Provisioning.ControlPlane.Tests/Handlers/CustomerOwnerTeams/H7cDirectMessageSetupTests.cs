@@ -9,6 +9,7 @@
 // Part of H7cCustomerOwnerTeamsHandlerTests: the same in-memory Dataverse, run and helpers.
 // -----------------------------------------------------------------------------
 
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -18,6 +19,7 @@ using Sprk.Provisioning.ControlPlane.Handlers.CustomerOwnerTeams;
 using Sprk.Provisioning.ControlPlane.Handlers.E2EAcceptance;
 using Sprk.Provisioning.ControlPlane.Handlers.SecureRecordSetup;
 using Sprk.Provisioning.ControlPlane.Models;
+using Sprk.Provisioning.ControlPlane.Repositories;
 using Sprk.Provisioning.ControlPlane.Tests.Handlers.SecureRecordSetup;
 using Xunit;
 
@@ -55,6 +57,7 @@ public sealed partial class H7cCustomerOwnerTeamsHandlerTests
 
         var evidence = repo.LastWrittenRun!.GateStates[H7cCustomerOwnerTeamsHandler.SetupGateId].Evidence!.Value.GetProperty("directMessage");
         evidence.GetRawText().Should().Contain(unit.Id.ToString()).And.Contain(team.Id.ToString());
+        CreatedIds(repo.LastWrittenRun!).Should().OnlyContain(id => id == null, "a verified setup leaves nothing of this run's own to finish");
     }
 
     [Fact]
@@ -97,6 +100,7 @@ public sealed partial class H7cCustomerOwnerTeamsHandlerTests
         { "unit-disabled", CustomerOwnerTeamsRejectionCodes.DirectBusinessUnitDisabled, FailureClass.QuarantineRequired },
         { "unit-enabled-unknown", CustomerOwnerTeamsRejectionCodes.DirectBusinessUnitDisabled, FailureClass.QuarantineRequired },
         { "unit-has-user", CustomerOwnerTeamsRejectionCodes.DirectBusinessUnitHasUsers, FailureClass.QuarantineRequired },
+        { "unit-team-has-role", CustomerOwnerTeamsRejectionCodes.DirectBusinessUnitTeamHoldsRole, FailureClass.QuarantineRequired },
         { "secure-team-missing", CustomerOwnerTeamsRejectionCodes.SecureOwnerTeamUnresolved, FailureClass.Resumable },
         { "two-secure-teams", CustomerOwnerTeamsRejectionCodes.SecureOwnerTeamUnresolved, FailureClass.Resumable },
         { "two-teams", CustomerOwnerTeamsRejectionCodes.TeamAmbiguous, FailureClass.QuarantineRequired },
@@ -164,30 +168,150 @@ public sealed partial class H7cCustomerOwnerTeamsHandlerTests
         repo.LastWrittenRun!.CompletedPhases.Should().NotContain(p => p.Phase == "H7c");
     }
 
+    /// <summary>The write a fault follows, and the write that faults.</summary>
+    public static TheoryData<string, string> InterruptedCreates() => new()
+    {
+        { "CreateBusinessUnit " + DirectUnitName, "DisassociateTeamRole" },   // the new unit's default team still holds a role
+        { "CreateBusinessUnit " + DirectUnitName, "CreateOwnerTeam" },
+        { "CreateOwnerTeam " + DirectDef.TeamName, "RemoveTeamMembers" },     // the new team still has its creator
+        { "CreateOwnerTeam " + DirectDef.TeamName, "CreateRole" },
+        { "CreateRole", "RemovePrivilege" },                                  // the new role still holds what it arrived with
+        { "CreateRole", "AddPrivileges" },                                    // the new role holds none of its declared privileges
+        { "CreateRole", "AssociateTeamRole" },
+    };
+
     [Theory]
-    [InlineData("AssociateTeamRole")]
-    [InlineData("CreateRole")]
-    public async Task Direct_AnInterruptedCreate_IsResumable_NamesWhatItLeft_AndTheResumeCompletesIt(string faulted)
+    [MemberData(nameof(InterruptedCreates))]
+    public async Task Direct_AnInterruptedCreate_IsResumable_AndTheSameRunFinishesWhatItCreated(string after, string faulted)
     {
         var (dv, _) = NewEnvironment();
         dv.CreateOwnerTeamAddsMember = dv.BffAppUser;
-        var armed = false;
-        dv.OnWrite = w => armed |= w == $"CreateOwnerTeam {DirectDef.TeamName}";
-        dv.Fault = m => armed && m == faulted
-            ? new SecureRecordSetupDataverseException(SecureRecordSetupFaultKind.Other, $"{m} returned 503.") : null;
+        var fired = FaultDirect(dv, after, faulted, () => new SecureRecordSetupDataverseException(SecureRecordSetupFaultKind.Other, "503."));
+        var repo = new RunStore(BuildRun(dv));
 
-        var failed = await BuildHandler(new FakeRepository(BuildRun(dv)), dv).HandleAsync(Envelope(), CancellationToken.None);
+        var failure = (await BuildHandler(repo, dv).HandleAsync(Envelope(), CancellationToken.None)).Should().BeOfType<HandlerResult.Failure>().Subject;
 
-        var failure = failed.Should().BeOfType<HandlerResult.Failure>().Subject;
+        fired().Should().BeTrue($"{faulted} is written after {after}");
         failure.Class.Should().Be(FailureClass.Resumable);
-        failure.Diagnostic.Should().Contain(DirectDef.TeamName).And.Contain("503");
-        dv.TeamMembers[dv.Teams.Single(t => t.Name == DirectDef.TeamName).Id].Should().BeEmpty("the creator is taken off at once");
+        failure.Diagnostic.Should().Contain("503").And.Contain("Resume the run")
+            .And.Contain("scripts/Set-CustomerOwnerTeams.ps1 -DirectMessageBusinessUnitName");
+        CreatedIds(repo.Load()).Should().Contain(id => id != null);
 
         dv.Fault = null;
-        dv.OnWrite = null;
-        (await BuildHandler(new FakeRepository(BuildRun(dv)), dv).HandleAsync(Envelope(), CancellationToken.None))
-            .Should().BeOfType<HandlerResult.Success>();
-        dv.Units.Should().ContainSingle(u => u.Name == DirectUnitName);
+        (await BuildHandler(repo, dv).HandleAsync(Envelope(), CancellationToken.None)).Should().BeOfType<HandlerResult.Success>();
+        await AssertDirectCompleteAsync(dv, repo.Load());
+    }
+
+    [Theory]
+    [MemberData(nameof(InterruptedCreates))]
+    public async Task Direct_AWorkerThatStopsAfterACreate_LeavesTheIdOnTheRun_AndTheNextDeliveryFinishesIt(string after, string faulted)
+    {
+        var (dv, _) = NewEnvironment();
+        dv.CreateOwnerTeamAddsMember = dv.BffAppUser;
+        using var stop = new CancellationTokenSource();
+        var fired = FaultDirect(dv, after, faulted, () => { stop.Cancel(); return new OperationCanceledException(stop.Token); });
+        var repo = new RunStore(BuildRun(dv));
+
+        var act = () => BuildHandler(repo, dv).HandleAsync(Envelope(), stop.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>("a stopping Worker records no failure");
+        fired().Should().BeTrue();
+        var stored = repo.Load();
+        stored.ErrorDetail.Should().BeNull();
+        CreatedIds(stored).Should().Contain(id => id != null, "each id is saved the moment its create returns");
+
+        dv.Fault = null;
+        (await BuildHandler(repo, dv).HandleAsync(Envelope(), CancellationToken.None)).Should().BeOfType<HandlerResult.Success>();
+        await AssertDirectCompleteAsync(dv, repo.Load());
+    }
+
+    [Theory]
+    [InlineData("role-too-much", CustomerOwnerTeamsRejectionCodes.DirectRolePrivilegesDiffer)]
+    [InlineData("role-too-little", CustomerOwnerTeamsRejectionCodes.DirectRolePrivilegesDiffer)]
+    [InlineData("team-has-member", CustomerOwnerTeamsRejectionCodes.TeamHasMembers)]
+    [InlineData("unit-team-has-role", CustomerOwnerTeamsRejectionCodes.DirectBusinessUnitTeamHoldsRole)]
+    public async Task Direct_ARunThatCreatedOtherParts_StillRefusesOnesItDidNotCreate(string scenario, string code)
+    {
+        var dv = await ConfiguredAsync();
+        BreakDirect(dv, scenario);
+        var run = BuildRun(dv);
+        run.InterStepState.DirectMessageCreatedUnitId = Guid.NewGuid().ToString("D");
+        run.InterStepState.DirectMessageCreatedTeamId = Guid.NewGuid().ToString("D");
+        run.InterStepState.DirectMessageCreatedRoleId = Guid.NewGuid().ToString("D");
+
+        var failure = (await BuildHandler(new FakeRepository(run), dv).HandleAsync(Envelope(), CancellationToken.None))
+            .Should().BeOfType<HandlerResult.Failure>().Subject;
+
+        (failure.RejectionCode, failure.Class).Should().Be((code, FailureClass.QuarantineRequired));
+        dv.Writes.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("team")]
+    [InlineData("role")]
+    [InlineData("everything")]
+    public async Task Direct_ASetupAnotherRunFinishesInTheMeantime_IsUsed_AndNoDirectPartIsCreated(string finished)
+    {
+        var dv = await ConfiguredAsync();
+        // This run's first read finds the parts missing; the other run's writes land just before this run's own first write.
+        var customerTeam = dv.Teams.Single(t => t.Name == Set.CustomerConfiguration.TeamName);
+        dv.Teams.Remove(customerTeam);
+        dv.TeamRoles[customerTeam.Id].Clear();
+        var (units, teams, roles) = (dv.Units.ToArray(), dv.Teams.ToArray(), dv.Roles.ToArray());
+        var team = teams.Single(t => t.Name == DirectDef.TeamName);
+        var held = dv.TeamRoles[team.Id].ToArray();
+        RemoveDirect(dv, finished == "everything" ? "unit" : finished);
+        if (finished == "everything")
+        {
+            dv.Roles.RemoveAll(r => r.Name == DirectDef.RoleName);
+        }
+        dv.OnWrite = _ =>
+        {
+            dv.OnWrite = null;
+            dv.Units.AddRange(units.Except(dv.Units));
+            dv.Teams.AddRange(teams.Except(dv.Teams));
+            dv.Roles.AddRange(roles.Except(dv.Roles));
+            dv.TeamRoles[team.Id].Clear();
+            foreach (var role in held)
+            {
+                dv.TeamRoles[team.Id].Add(role);
+            }
+        };
+
+        var result = await BuildHandler(new FakeRepository(BuildRun(dv)), dv).HandleAsync(Envelope(), CancellationToken.None);
+        result.Should().BeOfType<HandlerResult.Success>((result as HandlerResult.Failure)?.Diagnostic);
+
+        dv.Writes.Should().NotBeEmpty("the customer's own missing team is created");
+        dv.Writes.Should().NotContain(w => w.StartsWith("CreateBusinessUnit", StringComparison.Ordinal)
+            || w.Contains(DirectDef.TeamName!, StringComparison.Ordinal) || w.Contains(DirectDef.RoleName, StringComparison.Ordinal)
+            || w.Contains(team.Id.ToString(), StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Direct_ARunAnotherWriterAdvanced_KeepsTheIdOfWhatWasCreated_AndH7cStops()
+    {
+        var (dv, _) = NewEnvironment();
+        var repo = new RunStore(BuildRun(dv));
+        // An operator write lands on the run between H7c's read of it and the save of the new unit's id.
+        dv.OnWrite = w =>
+        {
+            if (w == $"CreateBusinessUnit {DirectUnitName}")
+            {
+                dv.OnWrite = null;
+                repo.Change(run => run.ErrorDetail = "written by an operator");
+            }
+        };
+
+        var failure = (await BuildHandler(repo, dv).HandleAsync(Envelope(), CancellationToken.None)).Should().BeOfType<HandlerResult.Failure>().Subject;
+
+        failure.RejectionCode.Should().Be(CustomerOwnerTeamsRejectionCodes.ConcurrentWriteConflict);
+        dv.Writes[^1].Should().Be($"CreateBusinessUnit {DirectUnitName}", "H7c writes nothing more from a run it has not read");
+        var stored = repo.Load();
+        stored.InterStepState.DirectMessageCreatedUnitId.Should().Be(DirectUnitId(dv).ToString("D"));
+        stored.ErrorDetail.Should().Be("written by an operator");
+
+        (await BuildHandler(repo, dv).HandleAsync(Envelope(), CancellationToken.None)).Should().BeOfType<HandlerResult.Success>();
+        await AssertDirectCompleteAsync(dv, repo.Load());
     }
 
     [Fact]
@@ -383,6 +507,76 @@ public sealed partial class H7cCustomerOwnerTeamsHandlerTests
 
     // ------------------------------------------------------------ helpers
 
+    private static string?[] CreatedIds(ProvisioningRun run) =>
+        [run.InterStepState.DirectMessageCreatedUnitId, run.InterStepState.DirectMessageCreatedTeamId, run.InterStepState.DirectMessageCreatedRoleId];
+
+    /// <summary>Faults the first <paramref name="faulted"/> write after the Direct part <paramref name="after"/> was written. Returns whether it did.</summary>
+    private static Func<bool> FaultDirect(FakeSecureRecordSetupDataverse dv, string after, string faulted, Func<Exception> fault)
+    {
+        var (direct, armed, fired) = (false, false, false);
+        dv.OnWrite = w =>
+        {
+            direct |= w == $"CreateBusinessUnit {DirectUnitName}";
+            armed |= direct && w.StartsWith(after, StringComparison.Ordinal);
+        };
+        dv.Fault = member =>
+        {
+            if (!armed || fired || !member.StartsWith(faulted, StringComparison.Ordinal))
+            {
+                return null;
+            }
+            fired = true;
+            return fault();
+        };
+        return () => fired;
+    }
+
+    private static async Task AssertDirectCompleteAsync(FakeSecureRecordSetupDataverse dv, ProvisioningRun run)
+    {
+        (await VerifyAsync(dv, FakeAppServiceSettings.Configured())).Should().BeOfType<CustomerOwnerTeamsVerificationOutcome.Passed>();
+        dv.Units.Should().ContainSingle(u => u.Name == DirectUnitName);
+        dv.Teams.Should().ContainSingle(t => t.Name == DirectDef.TeamName);
+        dv.Roles.Should().ContainSingle(r => r.Name == DirectDef.RoleName && r.BusinessUnitId == dv.RootUnitId);
+        run.CompletedPhases.Should().ContainSingle(p => p.Phase == "H7c");
+        CreatedIds(run).Should().OnlyContain(id => id == null);
+    }
+
+    /// <summary>Keeps the run as Cosmos does: a serialised document with an ETag, so only what was saved survives a stop.</summary>
+    private sealed class RunStore : IProvisioningRunRepository
+    {
+        private string _document;
+        private int _version = 1;
+
+        public RunStore(ProvisioningRun run) => _document = JsonSerializer.Serialize(run);
+
+        public ProvisioningRun Load() => JsonSerializer.Deserialize<ProvisioningRun>(_document)!;
+
+        public void Change(Action<ProvisioningRun> change)
+        {
+            var run = Load();
+            change(run);
+            (_document, _version) = (JsonSerializer.Serialize(run), _version + 1);
+        }
+
+        public Task<ProvisioningRunReadResult?> ReadRunAsync(string customerId, string runId, CancellationToken ct)
+            => Task.FromResult<ProvisioningRunReadResult?>(Current());
+
+        public Task<ProvisioningRunReadResult> CreateRunAsync(ProvisioningRun run, CancellationToken ct) => throw new NotImplementedException();
+
+        public Task<ReplaceRunResult> ReplaceRunAsync(ProvisioningRun run, string ifMatchEtag, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (ifMatchEtag != $"v{_version}")
+            {
+                return Task.FromResult<ReplaceRunResult>(new ReplaceRunResult.Conflict(Current()));
+            }
+            (_document, _version) = (JsonSerializer.Serialize(run), _version + 1);
+            return Task.FromResult<ReplaceRunResult>(new ReplaceRunResult.Success(run, $"v{_version}"));
+        }
+
+        private ProvisioningRunReadResult Current() => new(Load(), $"v{_version}");
+    }
+
     // The type's name is built from its parts: the architecture guard on the BFF's lookup allows no other code to name it.
     private const string BffLookupFile = "DirectMessage" + "OwnerTeam.cs";
 
@@ -453,6 +647,7 @@ public sealed partial class H7cCustomerOwnerTeamsHandlerTests
             case "unit-disabled": Unit(u => u with { IsDisabled = true }); break;
             case "unit-enabled-unknown": Unit(u => u with { IsDisabled = null }); break;
             case "unit-has-user": dv.AddUser(unit, isApplicationUser: false); break;
+            case "unit-team-has-role": dv.TeamRoles[dv.DefaultTeamOf(unit).Id].Add(dv.AddRole(unit, "Basic User")); break;
             case "unit-renamed": Rename(dv, unit, "Messages (renamed)"); break;
             case "secure-team-missing":
                 dv.Teams.RemoveAll(t => t.Name == SecureRecordSetupProcedure.OwnerTeamName);

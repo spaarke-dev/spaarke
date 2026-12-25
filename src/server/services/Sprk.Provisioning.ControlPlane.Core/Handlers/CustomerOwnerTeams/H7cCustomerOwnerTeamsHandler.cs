@@ -77,6 +77,9 @@ public sealed class H7cCustomerOwnerTeamsHandler : IProvisioningHandler
     /// </remarks>
     internal const string ProcedureVersion = "customer-owner-teams-procedure=3";
 
+    /// <summary>Concurrent run writes the record of a created part is merged over before H7c gives up (operator writes only).</summary>
+    private const int CreatedRecordAttempts = 5;
+
     private readonly IProvisioningRunRepository _repository;
     private readonly ISecureRecordSetupDataverse _dataverse;
     private readonly EnvVarValuesOptions _options;
@@ -213,12 +216,27 @@ public sealed class H7cCustomerOwnerTeamsHandler : IProvisioningHandler
         // (4) The procedure. The ontology writer's unit H10 recorded (task 267; H7b S24 reads the same value): Guid.Empty =
         //     not recorded, and the procedure then finds it by name only (scripts/common/OntologyWriterUnit.ps1).
         var writerUnitId = Guid.TryParse(state.OntologyWriterBusinessUnitId, out var parsedWriterUnit) ? parsedWriterUnit : Guid.Empty;
+        var created = new DirectMessageRunRecord
+        {
+            CreatedUnitId = ParseCreatedId(state.DirectMessageCreatedUnitId),
+            CreatedTeamId = ParseCreatedId(state.DirectMessageCreatedTeamId),
+            CreatedRoleId = ParseCreatedId(state.DirectMessageCreatedRoleId),
+            SaveAsync = async record =>
+            {
+                (etag, var notSaved) = await SaveCreatedAsync(run, etag, record).ConfigureAwait(false);
+                return notSaved;
+            },
+        };
         var request = new CustomerOwnerTeamsRequest(
             new SecureRecordSetupTarget(state.DataverseEnvUrl!, tenantId, state.BffAppRegId!),
             roleSet,
             secureUnitName,
             customerUnitId,
-            writerUnitId);
+            writerUnitId)
+        {
+            // A resume finishes the Direct message parts THIS run created (kept across resumes); every other one is only read.
+            DirectMessageCreated = created,
+        };
         CustomerOwnerTeamsOutcome outcome;
         try
         {
@@ -318,6 +336,38 @@ public sealed class H7cCustomerOwnerTeamsHandler : IProvisioningHandler
         return Convert.ToHexString(bytes).ToLowerInvariant();
     }
 
+    private static Guid? ParseCreatedId(string? value) => Guid.TryParse(value, out var id) && id != Guid.Empty ? id : null;
+
+    private static void SetCreatedIds(InterStepState state, DirectMessageRunRecord created)
+    {
+        state.DirectMessageCreatedUnitId = created.CreatedUnitId?.ToString("D");
+        state.DirectMessageCreatedTeamId = created.CreatedTeamId?.ToString("D");
+        state.DirectMessageCreatedRoleId = created.CreatedRoleId?.ToString("D");
+    }
+
+    /// <summary>
+    /// Saves what this run created, with <see cref="CancellationToken.None"/>: the part exists, so it is recorded even when the
+    /// Worker is stopping. When another writer advanced the run, the ids are merged over its document (they are H7c's own
+    /// fields) and H7c stops: it never goes on from a run it has not read. Returns the ETag to go on with, or why it stops.
+    /// </summary>
+    private async Task<(string ETag, string? NotSaved)> SaveCreatedAsync(ProvisioningRun run, string etag, DirectMessageRunRecord created)
+    {
+        SetCreatedIds(run.InterStepState, created);
+        var result = await _repository.ReplaceRunAsync(run, etag, CancellationToken.None).ConfigureAwait(false);
+        if (result is ReplaceRunResult.Success saved)
+        {
+            return (saved.ETag, null);
+        }
+        for (var attempt = 1; attempt < CreatedRecordAttempts && result is ReplaceRunResult.Conflict conflict; attempt++)
+        {
+            SetCreatedIds(conflict.Current.Run.InterStepState, created);
+            result = await _repository.ReplaceRunAsync(conflict.Current.Run, conflict.Current.ETag, CancellationToken.None).ConfigureAwait(false);
+        }
+        return (etag, result is ReplaceRunResult.Success
+            ? $"Another write advanced run '{run.RunId}' while H7c was creating the Direct message setup. What it created is recorded on the run."
+            : $"H7c could not record on run '{run.RunId}' what it created of the Direct message setup.");
+    }
+
     private Task<HandlerResult> FailMissingAsync(ProvisioningRun run, string etag, string missing, string detail, CancellationToken ct)
         => FailAsync(run, etag, FailureClass.Resumable, CustomerOwnerTeamsRejectionCodes.MissingUpstreamState,
             $"Missing required upstream value '{missing}'. {detail}", null, ct);
@@ -387,6 +437,8 @@ public sealed class H7cCustomerOwnerTeamsHandler : IProvisioningHandler
         // #2429 (H7c): recorded only on a verified success — H12b binds configuration-row owners to the second (FR-39).
         run.InterStepState.RestrictedContentOwnerTeamId = restricted.TeamId.ToString("D");
         run.InterStepState.CustomerConfigurationOwnerTeamId = configuration.TeamId.ToString("D");
+        // Verified: nothing of this run's own is left to finish, so a later H7c in this run treats every part as found.
+        SetCreatedIds(run.InterStepState, new DirectMessageRunRecord());
         run.GateStates[SetupGateId] = new GateEntry
         {
             Status = GateState.Verified,

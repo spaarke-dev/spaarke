@@ -27,6 +27,23 @@ public static class DirectMessageSettings
     };
 
     /// <summary>
+    /// The settings that are set to another value than <see cref="Values"/>, on either slot. A blank or absent setting is not
+    /// one of them. Names settings and slots, never a value.
+    /// </summary>
+    public static IReadOnlyList<string> SetToAnotherValue(AppServiceSettingsReadResult.Read read)
+    {
+        ArgumentNullException.ThrowIfNull(read);
+        return
+        [
+            .. from slot in read.Slots
+               from expected in Values()
+               let value = slot.Value.GetValueOrDefault(expected.Key)
+               where !string.IsNullOrWhiteSpace(value) && !string.Equals(value, expected.Value, StringComparison.Ordinal)
+               select $"{expected.Key} on the {slot.Key} slot",
+        ];
+    }
+
+    /// <summary>
     /// Every difference from <see cref="Values"/> on the production and staging slots (empty = both slots hold both values). A
     /// slot the read did not return is a difference. Names settings and slots, never a value.
     /// </summary>

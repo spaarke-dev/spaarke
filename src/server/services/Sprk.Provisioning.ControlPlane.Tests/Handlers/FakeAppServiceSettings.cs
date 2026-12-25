@@ -32,6 +32,9 @@ internal sealed class FakeAppServiceSettings : IAppServiceSettingsWriter, IAppSe
     public string? ReadFailure { get; set; }
     public Exception? Throws { get; set; }
 
+    /// <summary>Refuse every read once a merge has been asked for (a write's read-back).</summary>
+    public string? ReadFailureAfterMerge { get; set; }
+
     /// <summary>Optional log shared with other fakes so a test can assert call ORDER across seams.</summary>
     public List<string>? CallLog { get; set; }
 
@@ -77,8 +80,9 @@ internal sealed class FakeAppServiceSettings : IAppServiceSettingsWriter, IAppSe
     public Task<AppServiceSettingsReadResult> ReadAsync(AppServiceSettingsReadRequest request, CancellationToken cancellationToken)
     {
         ReadRequests.Add(request);
-        return Task.FromResult<AppServiceSettingsReadResult>(ReadFailure is not null
-            ? new AppServiceSettingsReadResult.Failure(ReadFailure)
+        var refused = ReadFailure ?? (Merges.Count > 0 ? ReadFailureAfterMerge : null);
+        return Task.FromResult<AppServiceSettingsReadResult>(refused is not null
+            ? new AppServiceSettingsReadResult.Failure(refused)
             : new AppServiceSettingsReadResult.Read(Slots.ToDictionary(
                 s => s.Key, s => ArmAppServiceSettingsWriter.SelectNamed(s.Value, request.Names), StringComparer.Ordinal)));
     }

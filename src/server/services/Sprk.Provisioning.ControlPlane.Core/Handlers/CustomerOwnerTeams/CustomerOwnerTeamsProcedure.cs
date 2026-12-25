@@ -71,7 +71,11 @@ public sealed record CustomerOwnerTeamsRequest(
     string SecureBusinessUnitName,
     Guid CustomerBusinessUnitId,
     Guid OntologyWriterBusinessUnitId = default,
-    string DirectMessageBusinessUnitName = CustomerOwnerTeamsProcedure.DefaultDirectMessageBusinessUnitName);
+    string DirectMessageBusinessUnitName = CustomerOwnerTeamsProcedure.DefaultDirectMessageBusinessUnitName)
+{
+    /// <summary>The parts of the Direct message setup this run created earlier, and where a new one is recorded (default: none).</summary>
+    public DirectMessageRunRecord DirectMessageCreated { get; init; } = new();
+}
 
 /// <summary>One declared team as verified: the team, the root role, the customer unit's copy, and the privilege count.</summary>
 public sealed record CustomerOwnerTeamState(
@@ -324,7 +328,6 @@ public sealed partial class CustomerOwnerTeamsProcedure
         var roleStates = new List<(Declared Declared, RoleState State, IReadOnlyList<Finding> Drift)>();
         IReadOnlyList<Finding> orgDrift;
         Declared directDeclared;
-        DirectState direct;
         try
         {
             topology = await ReadTopologyAsync(request, ct).ConfigureAwait(false);
@@ -341,7 +344,7 @@ public sealed partial class CustomerOwnerTeamsProcedure
                 roleStates.Add((d, state, RoleDrift(d, state, topology)));
             }
             directDeclared = await ReadDeclaredAsync(request.Target, request.RoleSet.DirectMessage, ct).ConfigureAwait(false);
-            direct = await ReadDirectAsync(request, topology, directDeclared, ct).ConfigureAwait(false);
+            _ = await ReadDirectAsync(request, topology, directDeclared, ct).ConfigureAwait(false);
         }
         catch (RefusalException refusal)
         {
@@ -488,7 +491,7 @@ public sealed partial class CustomerOwnerTeamsProcedure
         // ============================ PHASE 4 — the Direct message setup (created only when missing, then read back) ============================
         try
         {
-            var directState = await ApplyDirectAsync(request, topology, directDeclared, direct, Do, ct).ConfigureAwait(false);
+            var directState = await ApplyDirectAsync(request, topology, directDeclared, Do, ct).ConfigureAwait(false);
             return new CustomerOwnerTeamsOutcome.Applied(actions.ToArray(), readBack.Teams, readBack.Roles, readBack.Notes, directState);
         }
         catch (RefusalException refusal)

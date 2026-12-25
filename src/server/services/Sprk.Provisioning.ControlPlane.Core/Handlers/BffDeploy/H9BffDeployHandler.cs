@@ -14,7 +14,8 @@
 //   the artifact manifest (pure C# metadata check — the r3-era gates already
 //   ran in CI; this handler only READS their recorded results, hard-blocking
 //   if missing/red) → (2) download the artifact blob (Azure.Storage.Blobs,
-//   UAMI RBAC, no stored key) → (3) set the scheduled-jobs slot guard on the
+//   UAMI RBAC, no stored key) → (2b) refuse a Direct message setting that names another unit or team than H7c verified
+//   (step 7.5; read only) → (3) set the scheduled-jobs slot guard on the
 //   staging slot (Scheduling__RunScheduledJobs=false, slot-sticky — ADR-036
 //   A1 rule 2, GitHub #987; merge, never replace; FAIL CLOSED: no guard, no
 //   deploy), then write the two Direct message settings on both slots (step 8b) → (4) Kudu zip-deploy to the staging slot →
@@ -97,7 +98,11 @@
 //   │ Scheduled-jobs slot guard infra fault         │ RetryableWithCleanup      │
 //   │ (ARM SDK call threw / timed out)              │                           │
 //   │ H7b or H7c not completed in this run          │ Resumable                 │
-//   │ (Direct message setup incomplete)             │ (nothing written)         │
+//   │ (Direct message setup incomplete)             │ (nothing written; a resume│
+//   │                                               │ repeats that step)        │
+//   │ A Direct message setting is set to another    │ QuarantineRequired        │
+//   │ value (step 7.5)                              │ (nothing written)         │
+//   │ Direct message settings cannot be read (7.5)  │ RetryableWithCleanup      │
 //   │ Direct message settings write / read-back     │ RetryableWithCleanup      │
 //   │ failed or threw (step 8b)                     │ (as the slot guard)       │
 //   │ Kudu zip-deploy failed (non-2xx)              │ Resumable                 │
@@ -475,12 +480,19 @@ public sealed class H9BffDeployHandler : IProvisioningHandler
         }
         if (setupIncomplete.Count > 0)
         {
+            // THIS run repeats them, never a new one: a resume re-dispatches every handler in FailedHandlers (RunControlService),
+            // and each runs again because its own completion here is absent or from another version.
+            foreach (var step in setupIncomplete.Where(s => !run.FailedHandlers.Contains(s, StringComparer.Ordinal)))
+            {
+                run.FailedHandlers.Add(step);
+            }
+            var steps = string.Join(" and ", setupIncomplete);
             return await FailAsync(run, etag, FailureClass.Resumable,
                 BffDeployRejectionCodes.DirectMessageSetupIncomplete,
-                $"H9 needs {string.Join(" and ", setupIncomplete)} to complete first, in this run and at this version: the Direct message " +
-                "setup is a required part of every environment. Neither Direct message setting was written and nothing was deployed. " +
-                "Resuming re-dispatches H9 alone, so it is refused again: cancel this run and start a new (upgrade) run, whose DAG " +
-                "runs H7b and H7c before H9.",
+                $"H9 needs {steps} to complete first, in this run and at this version: the Direct message setup is a required part of " +
+                "every environment. Neither Direct message setting was written and nothing was deployed. Do not cancel this run or " +
+                $"start a new one. Resume it: that repeats {steps} (H9 runs beside it and is refused once more). When {steps} has " +
+                "completed, resume again: H9 then runs.",
                 cancellationToken).ConfigureAwait(false);
         }
 
@@ -513,6 +525,46 @@ public sealed class H9BffDeployHandler : IProvisioningHandler
         }
 
         var localZipPath = ((ArtifactDownloadResult.Success)downloadResult).LocalZipPath;
+
+        // (7.5) The Direct message settings found on either slot must name the unit and team H7c verified. Another value is never
+        //       overwritten and never accepted. Before the slot guard, whose copy of production's settings to the staging slot is
+        //       the first write. Absent or blank is fine, on one slot or both, one setting or both: step 8b writes the pair (that
+        //       is how a retry completes a write that landed on one slot only).
+        try
+        {
+            var current = await _settingsReader.ReadAsync(
+                new AppServiceSettingsReadRequest(subscriptionId, resourceGroupName, appServiceName, DirectMessageSettings.Values().Keys.ToArray()),
+                cancellationToken).ConfigureAwait(false);
+            if (current is not AppServiceSettingsReadResult.Read found)
+            {
+                return await FailAsync(run, etag, FailureClass.RetryableWithCleanup,
+                    BffDeployRejectionCodes.DirectMessageSettingsInfraFault,
+                    $"The Direct message settings on '{appServiceName}' could not be read: " +
+                    $"{(current as AppServiceSettingsReadResult.Failure)?.Diagnostic ?? "no result."} Nothing was written or deployed.",
+                    cancellationToken).ConfigureAwait(false);
+            }
+            var different = DirectMessageSettings.SetToAnotherValue(found);
+            if (different.Count > 0)
+            {
+                return await FailAsync(run, etag, FailureClass.QuarantineRequired,
+                    BffDeployRejectionCodes.DirectMessageSettingsDiffer,
+                    $"On '{appServiceName}', these settings do not name the unit and team H7c verified: {string.Join("; ", different)}. " +
+                    "H9 neither overwrites nor accepts another value; nothing was written or deployed. An administrator settles it " +
+                    "(owner OK): correct or remove the setting on that slot, then clear the quarantine and resume this run.",
+                    cancellationToken).ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogError(ex,
+                "H9 Direct message settings read fault: runId={RunId} customerId={CustomerId}",
+                envelope.RunId, envelope.CustomerId);
+            return await FailAsync(run, etag, FailureClass.RetryableWithCleanup,
+                BffDeployRejectionCodes.DirectMessageSettingsInfraFault,
+                $"The Direct message settings on '{appServiceName}' could not be read: {ex.GetType().Name}: {ex.Message}. Nothing was " +
+                "written or deployed.",
+                cancellationToken).ConfigureAwait(false);
+        }
 
         // (8) Scheduled-jobs slot guard (ADR-036 A1 rule 2, GitHub #987) —
         //     BEFORE the zip-deploy, so the new build never boots on the
@@ -681,7 +733,7 @@ public sealed class H9BffDeployHandler : IProvisioningHandler
         {
             return await FailAsync(run, etag, FailureClass.Resumable,
                 BffDeployRejectionCodes.StagingHealthCheckFailed,
-                $"Staging /health check failed after deploy — swap BLOCKED (production untouched). " +
+                $"Staging /health check failed after deploy — swap BLOCKED (production still runs its build). " +
                 $"Diagnostic: {stagingProbeFailure.Diagnostic}. Staging is dedicated + re-deployable — safe to retry.",
                 cancellationToken).ConfigureAwait(false);
         }

@@ -171,15 +171,18 @@ public static class CustomerOwnerTeamsRejectionCodes
     /// <summary>OWNER DECISION: a user is homed in the Direct-message unit; it must have none (QuarantineRequired).</summary>
     public const string DirectBusinessUnitHasUsers = "owner_teams.direct_bu_has_users";
 
+    /// <summary>The default team of the Direct-message unit holds a role, in a unit this run did not create; it must hold none (QuarantineRequired).</summary>
+    public const string DirectBusinessUnitTeamHoldsRole = "owner_teams.direct_bu_team_holds_role";
+
     /// <summary>
-    /// The Direct-message owner role holds more, or less, than config/direct-message-owner-role.json declares, or a declared
-    /// privilege at another depth. It is never adjusted (QuarantineRequired).
+    /// A Direct-message owner role this run did not create holds more, or less, than config/direct-message-owner-role.json
+    /// declares, or a declared privilege at another depth. It is never adjusted (QuarantineRequired).
     /// </summary>
     public const string DirectRolePrivilegesDiffer = "owner_teams.direct_role_privileges_differ";
 
     /// <summary>
-    /// The Secure Record unit does not hold exactly one owner team of the Secure Record owner team's name, so the BFF cannot
-    /// tell the Direct-message unit from it. H7b creates that team (Resumable).
+    /// The Secure Record unit does not hold exactly one owner team of the Secure Record owner team's name; exactly one is
+    /// required. H7b creates that team (Resumable).
     /// </summary>
     public const string SecureOwnerTeamUnresolved = "owner_teams.secure_owner_team_unresolved";
 

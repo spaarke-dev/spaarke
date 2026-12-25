@@ -978,7 +978,8 @@ public sealed class H9BffDeployHandlerTests : IDisposable
         var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
         failure.RejectionCode.Should().Be(BffDeployRejectionCodes.DirectMessageSetupIncomplete);
         failure.Class.Should().Be(FailureClass.Resumable);
-        failure.Diagnostic.Should().Contain(missing[..3]).And.Contain("start a new (upgrade) run");
+        failure.Diagnostic.Should().Contain(missing[..3]).And.Contain("Do not cancel this run or start a new one").And.Contain("Resume it");
+        run.FailedHandlers.Should().Contain(missing[..3], "a resume of this run dispatches every failed handler, so it repeats the step");
         settings.Merges.Should().BeEmpty();
         settings.Slots.Values.Should().OnlyContain(slot => slot.Count == 1);
         (guard.CallCount, seams.Downloader.CallCount, seams.Kudu.CallCount, seams.Swapper.CallCount).Should().Be((0, 0, 0, 0));
@@ -988,6 +989,7 @@ public sealed class H9BffDeployHandlerTests : IDisposable
     [InlineData("refuse-production")]
     [InlineData("refuse-staging")]
     [InlineData("not-kept-on-staging")]
+    [InlineData("read-fails")]
     [InlineData("read-back-fails")]
     [InlineData("throws")]
     public async Task DirectSettings_NotInPlaceOnBothSlots_BlocksTheDeploy_AndARetryConverges(string fault)
@@ -998,7 +1000,8 @@ public sealed class H9BffDeployHandlerTests : IDisposable
             case "refuse-production": settings.RefuseWriteOf = "production"; break;
             case "refuse-staging": settings.RefuseWriteOf = "staging"; break;
             case "not-kept-on-staging": settings.IgnoreWriteOf = "staging"; break;
-            case "read-back-fails": settings.ReadFailure = "HTTP 503"; break;
+            case "read-fails": settings.ReadFailure = "HTTP 503"; break;
+            case "read-back-fails": settings.ReadFailureAfterMerge = "HTTP 503"; break;
             case "throws": settings.Throws = new TimeoutException("ARM timed out"); break;
         }
         var seams = FreshGreenSeams();
@@ -1008,7 +1011,7 @@ public sealed class H9BffDeployHandlerTests : IDisposable
         var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
 
         var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
-        failure.RejectionCode.Should().Be(fault == "throws"
+        failure.RejectionCode.Should().Be(fault is "throws" or "read-fails"
             ? BffDeployRejectionCodes.DirectMessageSettingsInfraFault
             : BffDeployRejectionCodes.DirectMessageSettingsWriteFailed);
         failure.Class.Should().Be(FailureClass.RetryableWithCleanup);
@@ -1017,8 +1020,61 @@ public sealed class H9BffDeployHandlerTests : IDisposable
         settings.Slots.Values.Should().OnlyContain(slot => slot.Count == 1 || slot.Count == 3);
 
         (settings.RefuseWriteOf, settings.IgnoreWriteOf, settings.ReadFailure, settings.Throws) = (null, null, null, null);
+        settings.ReadFailureAfterMerge = null;
         (await handler.HandleAsync(BuildEnvelope(), CancellationToken.None)).Should().BeOfType<HandlerResult.Success>();
         settings.Slots.Values.Should().OnlyContain(slot => slot.Count == 3 && slot["Existing__Setting"] == "kept");
+    }
+
+    [Theory]
+    [InlineData("DirectMessage__BusinessUnitName", "production")]
+    [InlineData("DirectMessage__BusinessUnitName", "staging")]
+    [InlineData("DirectMessage__OwnerTeamName", "production")]
+    [InlineData("DirectMessage__OwnerTeamName", "staging")]
+    public async Task DirectSettings_SetToAnotherValueThanTheSetupH7cVerified_StopH9_AndNothingIsOverwritten(string name, string slot)
+    {
+        const string another = "Another name entirely";
+        var settings = FakeAppServiceSettings.Configured();
+        settings.Slots[slot][name] = another;
+        var guard = FakeSlotGuard.Success();
+        var seams = FreshGreenSeams();
+        var repo = new FakeRepository(BuildRun(), etag: "etag-dm4");
+        var handler = BuildHandler(repo, seams.Verifier, seams.Downloader, seams.Kudu,
+            seams.Swapper, seams.Probe, seams.Sizer, slotGuard: guard, settings: settings);
+
+        var failure = (await handler.HandleAsync(BuildEnvelope(), CancellationToken.None)).Should().BeOfType<HandlerResult.Failure>().Subject;
+
+        failure.RejectionCode.Should().Be(BffDeployRejectionCodes.DirectMessageSettingsDiffer);
+        failure.Class.Should().Be(FailureClass.QuarantineRequired);
+        failure.Diagnostic.Should().Contain($"{name} on the {slot} slot").And.NotContain(another, "a setting's value is never shown");
+        System.Text.Json.JsonSerializer.Serialize(repo.LastWrittenRun).Should().NotContain(another);
+        settings.Merges.Should().BeEmpty();
+        settings.Slots[slot][name].Should().Be(another);
+        (guard.CallCount, seams.Kudu.CallCount, seams.Swapper.CallCount).Should().Be((0, 0, 0));
+    }
+
+    [Theory]
+    [InlineData("DirectMessage__BusinessUnitName", null)]
+    [InlineData("DirectMessage__OwnerTeamName", " ")]
+    public async Task DirectSettings_OnlyOneOfTheTwoSet_WithTheRightValue_IsCompletedOnBothSlots(string lacking, string? value)
+    {
+        var settings = FakeAppServiceSettings.Configured();
+        foreach (var slot in settings.Slots.Values)
+        {
+            slot.Remove(lacking);
+            if (value is not null)
+            {
+                slot[lacking] = value;
+            }
+        }
+        var seams = FreshGreenSeams();
+        var handler = BuildHandler(new FakeRepository(BuildRun(), etag: "etag-dm5"), seams.Verifier, seams.Downloader, seams.Kudu,
+            seams.Swapper, seams.Probe, seams.Sizer, settings: settings);
+
+        (await handler.HandleAsync(BuildEnvelope(), CancellationToken.None)).Should().BeOfType<HandlerResult.Success>();
+
+        settings.Merges.Should().ContainSingle();
+        settings.Slots.Values.Should().OnlyContain(slot => slot["DirectMessage__BusinessUnitName"] == "Spaarke Direct Messages"
+            && slot["DirectMessage__OwnerTeamName"] == "Spaarke Direct Message Owners");
     }
 
     // ---------- helpers ----------

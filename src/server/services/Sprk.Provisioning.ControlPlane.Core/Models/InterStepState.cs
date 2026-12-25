@@ -570,6 +570,31 @@ public sealed class InterStepState
     public string? ExternalCollaboratorsCreatedRoleId { get; set; }
 
     /// <summary>
+    /// H7c: the id (GUID "D") of the Direct-message business unit H7c CREATED in this run and has not verified yet, saved the
+    /// moment the create returned. A resume finishes that unit instead of refusing it; a unit H7c did not create keeps the
+    /// refusal. Null when there is none, and again once H7c completes.
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (same discipline as <see cref="ExternalCollaboratorsCreatedUnitId"/>).</remarks>
+    [JsonPropertyName("directMessageCreatedUnitId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H7c)]
+    public string? DirectMessageCreatedUnitId { get; set; }
+
+    /// <summary>H7c: as <see cref="DirectMessageCreatedUnitId"/>, for the Direct-message owner team.</summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (same discipline as <see cref="ExternalCollaboratorsCreatedUnitId"/>).</remarks>
+    [JsonPropertyName("directMessageCreatedTeamId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H7c)]
+    public string? DirectMessageCreatedTeamId { get; set; }
+
+    /// <summary>H7c: as <see cref="DirectMessageCreatedUnitId"/>, for the Direct-message owner role (the root role).</summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (same discipline as <see cref="ExternalCollaboratorsCreatedUnitId"/>).</remarks>
+    [JsonPropertyName("directMessageCreatedRoleId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H7c)]
+    public string? DirectMessageCreatedRoleId { get; set; }
+
+    /// <summary>
     /// The stamp's own BFF base URL — the production slot H9 deployed to and health-probed
     /// (<c>https://{appServiceName}.azurewebsites.net</c>, no <c>/api</c> suffix). Task 245b: H7 writes it
     /// as <c>sprk_BffApiBaseUrl</c>, H13 probes it.
