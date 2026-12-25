@@ -24,7 +24,6 @@
 import type { ResponseFetchFn } from '../../utils/fetchTypes';
 import { isAuthFailure } from '../../utils/thrownFetchError';
 import { parseDueDate } from '../../utils/dateLocal';
-import { EARLIEST_DATAVERSE_DATE } from '../CreateIpRightWizard/ipRightService';
 import { isDateOnly } from '../CreateIpRightWizard/ipRightRules';
 import {
   IpRightActionError,
@@ -91,7 +90,10 @@ interface IText extends IIpRenewalText {
   detail?: true;
 }
 
-const NOTHING = 'Nothing was changed.';
+/** True before the server's record of the change and after it: the period itself is written last. */
+const NOTHING = 'The period was not changed.';
+/** After "busy" the record of the change exists already, and the same request finishes it. */
+const FINISH = 'Wait a moment. Send the same request again to finish it.';
 const ASK_ADMIN = 'Ask an administrator to look at it.';
 const SOON = 'Try again in a few minutes.';
 
@@ -197,11 +199,11 @@ const TEXTS: Readonly<Record<string, IText>> = {
   },
   'ip_renewal.busy': {
     title: 'Another change to the renewals of this right is running',
-    body: `${NOTHING} Try again in a moment.`,
+    body: `${NOTHING} ${FINISH}`,
   },
   'ip_renewal.lease_lost': {
     title: 'Another change to the renewals of this right is running',
-    body: `${NOTHING} Try again in a moment.`,
+    body: `${NOTHING} ${FINISH}`,
   },
   'ip_renewal.reinstatement_unavailable': {
     title: 'The state of the right could not be checked',
@@ -425,7 +427,7 @@ export async function readRenewalView(
   return view;
 }
 
-/** Whether the person is an IP administrator. Rejects when that could not be told. */
+/** Whether the person is an IP administrator; `false` only when the server says so. Rejects when that could not be told. */
 export async function readIsIpAdministrator(authenticatedFetch: ResponseFetchFn, bffBaseUrl: string): Promise<boolean> {
   try {
     await sendIpRequest(authenticatedFetch, bffBaseUrl, 'GET', '/api/ip/admin/numbering');
@@ -442,6 +444,8 @@ export async function readIsIpAdministrator(authenticatedFetch: ResponseFetchFn,
 
 export const IP_RENEWAL_REASON_MAX = 2000;
 export const IP_RENEWAL_REFERENCE_MAX = 100;
+/** The first date the server takes for a payment. */
+export const IP_RENEWAL_EARLIEST_PAID_ON = '1900-01-01';
 
 export interface IIpRenewalForm {
   outcome: IpRenewalOutcome | '';
@@ -457,7 +461,7 @@ export const EMPTY_RENEWAL_FORM: IIpRenewalForm = { outcome: '', reason: '', pai
 export function paidOnProblem(form: IIpRenewalForm, today: string): string | null {
   if (form.outcome !== 'PAID' || form.paidOn === '') return null;
   if (!isDateOnly(form.paidOn)) return 'Enter the date in full.';
-  if (form.paidOn < EARLIEST_DATAVERSE_DATE) return 'The date must be on or after 1 January 1753.';
+  if (form.paidOn < IP_RENEWAL_EARLIEST_PAID_ON) return 'The date must be on or after 1 January 1900.';
   return form.paidOn > today ? "The date can't be in the future." : null;
 }
 

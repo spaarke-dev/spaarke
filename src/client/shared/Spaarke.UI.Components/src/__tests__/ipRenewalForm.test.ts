@@ -5,7 +5,8 @@
  * Runs the REAL script the way the form does; only `Xrm`, the two BFF libraries and the form context are replaced.
  *   1. Each command is offered exactly when its route says that it is available, and never on a failed read or a new record.
  *   2. "Reported as closed by mistake" while a report is in force; "The state could not be read" for every answer that can't be read;
- *      never silence in place of either. The payment confirmation is not editable then, and only what the script disabled is enabled.
+ *      never silence in place of either. While the feature is not available, a notice only on a period that a person closed; none when
+ *      the route says for good that the period takes no report. The payment confirmation is not editable then, and only what the script disabled is enabled.
  *   3. The launcher names the renewal and the command, and shows the form again when the page closes.
  *   4. The script writes nothing and sends nothing but the two GETs.
  *   5. The ribbon's rules and commands are functions of the script, with the two libraries before it.
@@ -26,6 +27,7 @@ const MISTAKE = `${BASE}/api/ip/renewals/${ID}/closed-by-mistake`;
 const NOTICE = 'sprk_ip_renewal_mistake';
 const CONFIRM = ['sprk_agentconfirmation', 'sprk_agentconfirmedby', 'sprk_agentconfirmedon'];
 const OTHER_CHANNEL = 100000001;
+const NOT_PAYABLE = 100000002;
 
 const win = window as any;
 
@@ -79,7 +81,7 @@ function load(answers: { close?: Answer | Answer[]; mistake?: Answer | Answer[] 
     expect(options.method).toBe('GET');
     expect(base).toBe(BASE);
     const given = url === CLOSE ? answers.close : url === MISTAKE ? answers.mistake : undefined;
-    const list = Array.isArray(given) ? given : [given ?? NOT_AVAILABLE];
+    const list = Array.isArray(given) ? given : [given === undefined ? NOT_AVAILABLE : given];
     const answer = list[Math.min(calls.filter(c => c === url).length, list.length - 1)];
     calls.push(url);
     if (answer === 'never') return new Promise(() => undefined);
@@ -111,6 +113,9 @@ function renewalForm({
   id = `{${ID.toUpperCase()}}`,
   outcome = OTHER_CHANNEL as number | null,
   canRead = true,
+  decidedBy = [{ id: ID, entityType: 'systemuser' }] as unknown[] | null,
+  canReadDecidedBy = true,
+  withoutDecidedBy = false,
   disabled = [] as string[],
 } = {}) {
   const shown: Record<string, { text: string; level: string }> = {};
@@ -131,10 +136,16 @@ function renewalForm({
   const formContext = {
     getAttribute: (name: string) =>
       name === 'sprk_outcome'
-        ? { controls: [], getValue: () => outcome, getUserPrivilege: () => ({ canRead }) }
-        : controls[name]
-          ? { controls: [controls[name]] }
-          : null,
+        ? { controls: [], getValue: () => (canRead ? outcome : null), getUserPrivilege: () => ({ canRead }) }
+        : name === 'sprk_decidedbyid' && !withoutDecidedBy
+          ? {
+              controls: [],
+              getValue: () => (canReadDecidedBy ? decidedBy : null),
+              getUserPrivilege: () => ({ canRead: canReadDecidedBy }),
+            }
+          : controls[name]
+            ? { controls: [controls[name]] }
+            : null,
     data: {
       entity: { getId: () => record.id },
       addOnLoad: (fn: (ctx: unknown) => void) => void loads.push(fn),
@@ -176,6 +187,7 @@ afterEach(() => {
 const FAILURES: Array<[string, Answer]> = [
   ['a refused read', { status: 503, body: { errorCode: 'ip_renewal_mistake_unreadable' } }],
   ['a server error', { status: 500 }],
+  ['a renewal that changed in between', { status: 409, body: { errorCode: 'ip_change_conflict' } }],
   ['a missing record', { status: 404, body: { errorCode: 'ip_record_not_found' } }],
   ['no access to the feature', { status: 403, body: { reasonCode: 'sdap.access.deny.internal_callers_only' } }],
   ['no sign-in', null],
@@ -307,14 +319,40 @@ describe('the notice on the form', () => {
   });
 
   it.each<[string, Parameters<typeof renewalForm>[0], boolean]>([
-    ['a period closed by hand', {}, true],
-    ['a result that the person may not read', { outcome: null, canRead: false }, true],
+    ['a period that a person closed as paid by another channel', {}, true],
+    ['a period that a person closed as not payable', { outcome: NOT_PAYABLE }, true],
+    ['a period with such a result that no person decided', { decidedBy: null }, false],
+    ['a period with an empty "Decided By"', { decidedBy: [] }, false],
+    ['a result that the person may not read', { canRead: false }, false],
+    ['a "Decided By" that the person may not read', { canReadDecidedBy: false }, false],
+    ['a form without "Decided By"', { withoutDecidedBy: true }, false],
     ['an open period', { outcome: null }, false],
     ['a paid period', { outcome: 100000000 }, false],
-  ])('when the route is not available, %s is reported as unknown: %#', async (_, options, unknown) => {
-    const { notice, locked } = await opened({ mistake: NOT_AVAILABLE }, options);
-    expect(notice()?.text ?? null).toEqual(unknown ? expect.stringMatching(/^The state could not be read\./) : null);
-    expect(locked()).toEqual(unknown ? CONFIRM : []);
+  ])(
+    'when the feature is not available, %s has a notice and a lock only when a person closed it',
+    async (_, options, said) => {
+      for (const answer of [NOT_AVAILABLE, { status: 404 }]) {
+        const { notice, locked } = await opened({ mistake: answer }, options);
+        expect(notice()?.text ?? null).toEqual(
+          said
+            ? "Whether this period is reported as closed by mistake can't be shown here now, so its payment can't be confirmed here."
+            : null
+        );
+        expect(locked()).toEqual(said ? CONFIRM : []);
+      }
+    }
+  );
+
+  it.each([
+    ['the right is not active', 'ip_renewal_period_not_open'],
+    ['the row is no history', 'ip_renewal.history_unreadable'],
+  ])('when %s, that is an answer and no failed read: no notice, no lock, no command', async (_, code) => {
+    const { ns, notice, locked, formContext } = await opened({ mistake: { status: 409, body: { errorCode: code } } });
+    expect(notice()).toBeUndefined();
+    expect(locked()).toEqual([]);
+    expect(console.warn).not.toHaveBeenCalled();
+    await expect(ns.canReportMistake(formContext)).resolves.toBe(false);
+    await expect(ns.canRecordTrueOutcome(formContext)).resolves.toBe(false);
   });
 
   it('is read again when the data of the form is loaded again', async () => {

@@ -27,7 +27,8 @@
  *      writes straight to Dataverse on save, so only the BFF-owned columns being locked stops a form edit from
  *      bypassing the IP write path (spike item d; FR-07).
  *   4. RENEWAL PERIOD CHANGED BY HAND (IP Renewal form). The notice "Reported as closed by mistake", or "The state could not be read"
- *      when the server does not say, and while either is shown the agent's payment confirmation is not editable. The rules and the
+ *      when the read fails, or, on a period that a person closed, that it can't be shown while the feature is not available. While one
+ *      of them is shown the agent's payment confirmation is not editable. The rules and the
  *      launchers of "Close period", "Closed by mistake" and "Record true outcome": a command is offered only when the server says that
  *      it is available; the page sprk_iprightactions does the change through the BFF.
  *
@@ -39,7 +40,7 @@
  * Numbers, Dates, Parties) and logs one console.warn; it never throws into the form.
  *
  * @namespace Spaarke.IpRight
- * @version 1.1.0
+ * @version 1.1.1
  */
 var Spaarke = window.Spaarke || {};
 Spaarke.IpRight = Spaarke.IpRight || {};
@@ -47,7 +48,7 @@ Spaarke.IpRight = Spaarke.IpRight || {};
 (function (ns) {
   "use strict";
 
-  ns.VERSION = "1.1.0";
+  ns.VERSION = "1.1.1";
 
   var FILING_TYPE_COLUMN = "sprk_filingtypeid";
   var FILING_TYPE_TABLE = "sprk_ipfilingtype_ref";
@@ -216,7 +217,10 @@ Spaarke.IpRight = Spaarke.IpRight || {};
   var NOT_AVAILABLE = "ip_renewal_close_not_available";
   var TASK_CLOSE_IN_PROGRESS = "ip_renewal_task_close_in_progress";
   var PERIOD_NOT_OPEN = "ip_renewal_period_not_open";
+  /** What the routes answer for good (409): the right is not active, or the row is none of its renewal history. Such a period has no report. */
+  var TAKES_NO_REPORT = [PERIOD_NOT_OPEN, "ip_renewal.history_unreadable"];
   var OUTCOME_COLUMN = "sprk_outcome";
+  var DECIDED_BY_COLUMN = "sprk_decidedbyid";
   /** sprk_iprenewal.sprk_outcome: Paid by another channel, Not payable. Only a period closed with one of them can be reported. */
   var CLOSED_BY_HAND = [100000001, 100000002];
   /** The ribbon asks its rules one after the other: one read answers them all. */
@@ -242,7 +246,7 @@ Spaarke.IpRight = Spaarke.IpRight || {};
 
   /**
    * One GET of the renewal routes, as the person. Never rejects: { kind: "answer", body }, { kind: "notAvailable" } (the server says
-   * so, or it does not have the route yet) or { kind: "failed" }.
+   * so, or it does not have the route yet), { kind: "noReport" } (TAKES_NO_REPORT) or { kind: "failed" }.
    */
   function askRoute(id, route) {
     return new Promise(function (resolve) {
@@ -277,6 +281,7 @@ Spaarke.IpRight = Spaarke.IpRight || {};
           if (code === NOT_AVAILABLE || (!code && (response.status === 404 || response.status === 405))) {
             return settle({ kind: "notAvailable" });
           }
+          if (response.status === 409 && TAKES_NO_REPORT.indexOf(code) >= 0) { return settle({ kind: "noReport" }); }
           return settle({ kind: "failed" }, "status " + response.status);
         });
       }).catch(function (error) {
@@ -326,13 +331,18 @@ Spaarke.IpRight = Spaarke.IpRight || {};
     });
   }
 
-  /** Whether the period can carry a report at all, as far as the form knows: a result that can't be read here may be one. */
-  function mayBeClosedByHand(formContext) {
-    var outcome = formContext.getAttribute(OUTCOME_COLUMN);
-    if (!outcome) { return true; }
-    var privilege = typeof outcome.getUserPrivilege === "function" ? outcome.getUserPrivilege() : null;
-    if (privilege && privilege.canRead === false) { return true; }
-    return CLOSED_BY_HAND.indexOf(outcome.getValue()) >= 0;
+  /** The value of a column that is on the form and that the person may read; else null. */
+  function readable(formContext, column) {
+    var attribute = formContext.getAttribute(column);
+    if (!attribute) { return null; }
+    var privilege = typeof attribute.getUserPrivilege === "function" ? attribute.getUserPrivilege() : null;
+    return privilege && privilege.canRead === false ? null : attribute.getValue();
+  }
+
+  /** Whether a PERSON closed the period, as far as the form shows it: the engine records the same results without a "Decided By". */
+  function closedByAPerson(formContext) {
+    var by = readable(formContext, DECIDED_BY_COLUMN);
+    return CLOSED_BY_HAND.indexOf(readable(formContext, OUTCOME_COLUMN)) >= 0 && Array.isArray(by) && by.length > 0;
   }
 
   function longDate(value) {
@@ -341,9 +351,17 @@ Spaarke.IpRight = Spaarke.IpRight || {};
     return date.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
   }
 
-  /** The notice of an answer, or null when the period is certainly not reported. An answer that can't be read is never "not reported". */
+  /**
+   * The notice of an answer, or null when there is nothing to say. An answer that can't be read is never "not reported". While the
+   * feature is not available only a period that a person closed can be reported, and reading it again changes nothing.
+   */
   function noticeOf(formContext, answer) {
-    if (answer.kind === "notAvailable" && !mayBeClosedByHand(formContext)) { return null; }
+    if (answer.kind === "noReport") { return null; }
+    if (answer.kind === "notAvailable") {
+      return closedByAPerson(formContext)
+        ? "Whether this period is reported as closed by mistake can't be shown here now, so its payment can't be confirmed here."
+        : null;
+    }
     var stated = answer.kind === "answer" ? answer.body.stated : undefined;
     if (stated === null) { return null; }
     if (!stated || typeof stated.trusted !== "boolean") {
@@ -385,7 +403,7 @@ Spaarke.IpRight = Spaarke.IpRight || {};
     ns.refreshRenewal(executionContext.getFormContext());
   }
 
-  /** What an enable rule answers: false for a new record, a failed read and "not available". */
+  /** What an enable rule answers: false for a new record and for every answer that is no preview. */
   function whenAnswered(primaryControl, route, rule) {
     var id = savedRecordId(primaryControl);
     if (!id) { return Promise.resolve(false); }

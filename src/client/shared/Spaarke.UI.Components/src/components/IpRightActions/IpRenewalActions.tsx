@@ -31,9 +31,9 @@ import {
 
 import { thinScrollbarStyle } from '../../theme/scrollbar';
 import type { ResponseFetchFn } from '../../utils/fetchTypes';
-import { EARLIEST_DATAVERSE_DATE } from '../CreateIpRightWizard/ipRightService';
 import {
   IP_RENEWAL_CODES,
+  IP_RENEWAL_EARLIEST_PAID_ON,
   IP_RENEWAL_OUTCOME_LABELS,
   IP_RENEWAL_REASON_MAX,
   IP_RENEWAL_REFERENCE_MAX,
@@ -183,7 +183,8 @@ const PeriodArea: React.FC<{ renewal: IIpRenewalActionState }> = ({ renewal }) =
   const { state, view, refusal, administrator, askAgain, busy } = renewal;
   const refusalText = refusal && renewalRefusalText(refusal);
   // To an administrator the report that can't be used is no end: the choice below says what they can do.
-  const showRefusal = refusalText && !(refusal?.code === IP_RENEWAL_CODES.notTrusted && administrator !== 'no');
+  const notTrusted = refusal?.code === IP_RENEWAL_CODES.notTrusted;
+  const showRefusal = refusalText && !(notTrusted && administrator !== 'no');
   const failed = state.kind === 'failed' ? renewalProblemText(state.problem) : null;
   // The live region is always there, so that a screen reader hears each change of its content.
   return (
@@ -219,16 +220,26 @@ const PeriodArea: React.FC<{ renewal: IIpRenewalActionState }> = ({ renewal }) =
             <MessageBarTitle>{refusalText.title}</MessageBarTitle>
             {refusalText.body}
           </MessageBarBody>
+          {notTrusted && (
+            <MessageBarActions>
+              <Button onClick={askAgain} disabled={busy}>
+                Check again
+              </Button>
+            </MessageBarActions>
+          )}
         </MessageBar>
       )}
     </div>
   );
 };
 
-/** The administrator's way: a choice of its own, offered only when the report can't be used and the person is an IP administrator. */
+/**
+ * The administrator's way: a choice of its own, offered only when the report can't be used, to everybody of whom the server did not say that
+ * they are no IP administrator. The server checks it again when the outcome is sent.
+ */
 const AdministratorChoice: React.FC<{ renewal: IIpRenewalActionState }> = ({ renewal }) => {
   const styles = useStyles();
-  const { administrator, asAdministrator, chooseAdministratorWay, askAgain, busy } = renewal;
+  const { administrator, asAdministrator, chooseAdministratorWay, busy } = renewal;
   if (administrator === 'asking') {
     return (
       <div className={styles.loading} role="status">
@@ -237,27 +248,15 @@ const AdministratorChoice: React.FC<{ renewal: IIpRenewalActionState }> = ({ ren
       </div>
     );
   }
-  if (administrator === 'failed') {
-    return (
-      <MessageBar intent="warning" className={styles.fixed} role="alert">
-        <MessageBarBody>
-          <MessageBarTitle>The report of this mistake can&apos;t be used</MessageBarTitle>
-          Only an IP administrator can record the true outcome, and whether you are one could not be checked.
-        </MessageBarBody>
-        <MessageBarActions>
-          <Button onClick={askAgain} disabled={busy}>
-            Check again
-          </Button>
-        </MessageBarActions>
-      </MessageBar>
-    );
-  }
-  if (administrator !== 'yes') return null;
+  if (administrator !== 'yes' && administrator !== 'failed') return null;
   return (
     <MessageBar intent="warning" className={styles.fixed}>
       <MessageBarBody>
         <MessageBarTitle>The report of this mistake can&apos;t be used</MessageBarTitle>
-        As an IP administrator you can record the true outcome without it. Nothing that the report says is taken over.
+        {administrator === 'yes'
+          ? 'As an IP administrator you can record the true outcome without it.'
+          : 'An IP administrator can record the true outcome without it: whether you are one could not be checked, so the server decides when you send it.'}{' '}
+        Nothing that the report says is taken over.
       </MessageBarBody>
       {!asAdministrator && (
         <MessageBarActions>
@@ -315,7 +314,7 @@ const AnswersForm: React.FC<{ action: IpRenewalAction; renewal: IIpRenewalAction
           <Field label="Paid on" required validationMessage={renewal.paidOnProblem ?? undefined}>
             <Input
               type="date"
-              min={EARLIEST_DATAVERSE_DATE}
+              min={IP_RENEWAL_EARLIEST_PAID_ON}
               max={today}
               value={form.paidOn}
               disabled={disabled}

@@ -9,7 +9,8 @@
  *   2. "Not available", another refusal and a failed read: plain words, and no way to send.
  *   3. After "changed" the period is read again, nothing typed is lost, and nothing is sent until the person confirms again.
  *   4. A second press sends nothing; a lost answer is repeated with the identical request.
- *   5. The administrator's way: only for a report that can't be used, only to an IP administrator, and only when chosen.
+ *   5. The administrator's way: only for a report that can't be used, only when chosen, and not to a person whom the server refuses as no
+ *      IP administrator. When that can't be checked it is offered, and the server decides.
  *   6. Focus and announcements.
  *
  * ADR-038 class: MAINTAIN - the only way a person closes a renewal period and corrects it.
@@ -82,7 +83,8 @@ interface ISetup {
   previews: Array<Response | Error>;
   /** Answers per POST; the last one stays. */
   changes?: Array<Response | Error | Promise<Response>>;
-  administrator?: Response;
+  /** Answers to who the person is; the last one stays. */
+  administrator?: Response | Error | Array<Response | Error>;
 }
 
 function renderPage({ action, previews, changes = [response(200)], administrator }: ISetup) {
@@ -99,7 +101,10 @@ function renderPage({ action, previews, changes = [response(200)], administrator
       return answer(next(changes, posts.length - 1));
     }
     gets.push(url);
-    if (url.endsWith('/api/ip/admin/numbering')) return administrator ?? response(500);
+    if (url.endsWith('/api/ip/admin/numbering')) {
+      const asked = gets.filter(g => g.endsWith('/numbering')).length - 1;
+      return answer(next([administrator ?? response(500)].flat(), asked));
+    }
     return answer(next(previews, gets.filter(g => !g.endsWith('/numbering')).length - 1));
   });
   const onClose = jest.fn();
@@ -327,7 +332,7 @@ describe('after an answer of the server', () => {
     expect(button('Close period')).toHaveProperty('disabled', true);
     expect(button('Back')).toHaveProperty('disabled', true);
     await press('Try again');
-    // "Nothing was changed" is about the repeat only: the first one is still open.
+    // "The period was not changed" is about the repeat only: the first one is still open.
     expect(screen.getByRole('alert').textContent).toMatch(/It is not known whether this was recorded/);
     await press('Try again');
     expect(posts).toHaveLength(3);
@@ -457,19 +462,48 @@ describe("a report that can't be used", () => {
     ]);
   });
 
-  it('anybody else is told whom to ask, and has nothing to send', async () => {
-    renderPage({ action: 'outcome', previews: [response(200, untrustedBody())], administrator: NO });
+  it('a person whom the server refuses is told whom to ask, has nothing to send, and can check again', async () => {
+    const administrator = [NO, YES];
+    const { gets } = renderPage({ action: 'outcome', previews: [response(200, untrustedBody())], administrator });
     await within(period()).findByText(/Ask an IP administrator to record its true outcome/);
     expect(button('Record as IP administrator')).toBeNull();
     expect(button('Continue')).toBeNull();
+
+    await press('Check again');
+    await screen.findByRole('button', { name: 'Record as IP administrator' });
+    expect(gets.filter(g => g.endsWith('/numbering'))).toHaveLength(2);
+    expect(button('Check again')).toBeNull();
   });
 
-  it('when it could not be told who the person is, the choice is not offered', async () => {
-    renderPage({ action: 'outcome', previews: [response(200, untrustedBody())], administrator: response(500) });
-    expect((await screen.findByRole('alert')).textContent).toMatch(/whether you are one could not be checked/);
-    expect(button('Record as IP administrator')).toBeNull();
-    expect(button('Continue')).toBeNull();
-  });
+  it.each<[string, Response | Error]>([
+    ['a time-out', new TypeError('timed out')],
+    ['a server error', response(500)],
+    ['a server that is not available', response(503)],
+    ['a 403 that does not say why', response(403)],
+  ])(
+    'when %s leaves open who the person is, the choice is offered, and the server decides',
+    async (_, administrator) => {
+      const { posts } = renderPage({
+        action: 'outcome',
+        previews: [response(200, untrustedBody())],
+        changes: [refused(403, 'ip_administrator_required')],
+        administrator,
+      });
+      await screen.findByRole('button', { name: 'Record as IP administrator' });
+      expect(screen.getByText(/could not be checked, so the server decides when you send it\./)).toBeTruthy();
+      expect(posts).toHaveLength(0);
+
+      await press('Record as IP administrator');
+      choose('Abandoned');
+      type(/^Reason/, 'Checked with the office');
+      await press('Continue');
+      await press('Record true outcome');
+      expect(posts.map(p => p.url)).toEqual([`https://bff.example.test/api/ip/admin/renewals/${ID}/true-outcome`]);
+      expect((await screen.findByRole('alert')).textContent).toMatch(/Only an IP administrator can do this/);
+      // What was typed stays while the period and the person are read again.
+      expect(screen.getByLabelText(/^Reason/)).toHaveProperty('value', 'Checked with the office');
+    }
+  );
 
   it('a report that turns out to be in order takes the ordinary way again', async () => {
     const { posts } = renderPage({

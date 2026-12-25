@@ -15,12 +15,14 @@ import * as path from 'path';
 
 import {
   EMPTY_RENEWAL_FORM,
+  IP_RENEWAL_EARLIEST_PAID_ON,
   IP_RENEWAL_REASON_MAX,
   IP_RENEWAL_REFERENCE_MAX,
   IP_RENEWAL_TEXT_CODES,
   buildRenewalRequest,
   commandRefusal,
   offeredAnswers,
+  paidOnProblem,
   parseRenewalView,
   readIpRenewalActionsLaunch,
   readIsIpAdministrator,
@@ -150,10 +152,38 @@ describe('a text for every code', () => {
   });
 
   it('shows the sentence of the server only where it says more', () => {
-    const detail = 'The true outcome of this period is already recorded: paid on 2027-01-04. Nothing was changed.';
+    const detail =
+      'The true outcome of this period is already recorded: paid on 2027-01-04. The period was not changed.';
     expect(renewalProblemText({ status: 409, code: 'ip_renewal_true_outcome_recorded', detail }).body).toBe(detail);
     expect(renewalProblemText({ status: 400, code: 'ip_renewal_correction_invalid', detail }).body).not.toBe(detail);
   });
+});
+
+describe('what a refusal says of the change', () => {
+  /** The server keeps its record of the change before it writes the period, so a refusal can come when that record is there. */
+  it('no text says that nothing was changed, here or in the routes', () => {
+    const texts = IP_RENEWAL_TEXT_CODES.map(code => renewalProblemText({ status: 409, code }).body);
+    const bare = [400, 401, 403, 404, 418, 429].map(status => renewalProblemText({ status }).body);
+    expect([...texts, ...bare].filter(t => /nothing (was|has been|is) changed/i.test(t))).toEqual([]);
+    expect(texts.filter(t => /The period was not changed\./.test(t)).length).toBeGreaterThan(25);
+    expect(byHand).not.toMatch(/nothing was changed/i);
+    expect(byHand).toContain('"so the period was not changed."');
+  });
+
+  it.each(['ip_renewal.busy', 'ip_renewal.lease_lost'])('%s: the same request finishes it', code => {
+    expect(renewalProblemText({ status: 503, code }).body).toBe(
+      'The period was not changed. Wait a moment. Send the same request again to finish it.'
+    );
+    expect(byHand).toContain('Wait a moment. Send the same request again to finish it.');
+  });
+});
+
+it("the first date of a payment is the server's", () => {
+  const [, y, m, d] = /EarliestPaidOn = new\((\d+), (\d+), (\d+)\)/.exec(byHand)!;
+  expect(IP_RENEWAL_EARLIEST_PAID_ON).toBe([y, m.padStart(2, '0'), d.padStart(2, '0')].join('-'));
+  const paid = (paidOn: string) => paidOnProblem({ ...EMPTY_RENEWAL_FORM, outcome: 'PAID', paidOn }, TODAY);
+  expect(paid('1899-12-31')).toBe('The date must be on or after 1 January 1900.');
+  expect(paid('1900-01-01')).toBeNull();
 });
 
 it('the lengths are those of the server', () => {

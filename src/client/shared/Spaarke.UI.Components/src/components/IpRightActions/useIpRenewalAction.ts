@@ -8,7 +8,8 @@
  *   - One request at a time: a second press sends nothing.
  *   - After a lost answer the only thing to send is that same request ({@link IIpRenewalActionState.retry}); the form is locked until an
  *     answer settles it.
- *   - Whether the person is an IP administrator is asked only when the server says that the report can't be used.
+ *   - Whether the person is an IP administrator is asked only when the server says that the report can't be used. When that can't be told,
+ *     the administrator's way is open and the server decides.
  *
  * The rules, the texts and the calls are in `ipRenewalActionsService.ts`.
  */
@@ -42,14 +43,17 @@ export type IpRenewalViewState =
   | { kind: 'shown'; view: IIpRenewalPeriodView }
   | { kind: 'failed'; problem: IIpActionProblem };
 
-/** Whether the person may use the administrator's way. `not-asked`: the server does not say that it is needed. */
+/**
+ * Whether the person may use the administrator's way. `not-asked`: the server does not say that it is needed. `no`: the server refused it.
+ * `failed`: it could not be told, which refuses nobody.
+ */
 export type IpAdministratorState = 'not-asked' | 'asking' | 'yes' | 'no' | 'failed';
 
 export interface IIpRenewalActionState {
   state: IpRenewalViewState;
   /** The period on the screen: the one just read, or the one before while it is read again. */
   view: IIpRenewalPeriodView | null;
-  /** Reads the period again, and who the person is when that could not be told. */
+  /** Reads the period again, and who the person is. */
   askAgain: () => void;
   form: IIpRenewalForm;
   setForm: (form: IIpRenewalForm) => void;
@@ -133,7 +137,8 @@ export function useIpRenewalAction({
     if (!cannotBeUsed) return undefined;
     let live = true;
     const { authenticatedFetch: fetchFn, bffBaseUrl: base } = callRef.current;
-    setAdministrator(last => (last === 'yes' || last === 'no' ? last : 'asking'));
+    // What was known stays on the screen while it is asked again, and with it the form of the administrator's way.
+    setAdministrator(last => (last === 'not-asked' ? 'asking' : last));
     readIsIpAdministrator(fetchFn, base).then(
       yes => {
         if (live) setAdministrator(yes ? 'yes' : 'no');
@@ -150,7 +155,7 @@ export function useIpRenewalAction({
   const askAgain = React.useCallback(() => setQuestion(n => n + 1), []);
 
   // A choice made for one answer of the server does not outlive it: a report that is in order takes the ordinary way.
-  const asAdministrator = adminChosen && cannotBeUsed && administrator === 'yes';
+  const asAdministrator = adminChosen && cannotBeUsed && (administrator === 'yes' || administrator === 'failed');
   const today = formatDateOnly(new Date());
   const request = buildRenewalRequest(action, current, form, today, asAdministrator);
   const canContinue = request !== null && lost === null && done === null;
