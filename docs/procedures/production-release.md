@@ -271,7 +271,7 @@ git log origin/master..HEAD  # Should be empty if on master
 ### 0.4 CI Pipeline
 
 ```powershell
-# The Router on the commit you release must be green
+# PowerShell 7. The Router on the commit you release must be green
 gh run list --workflow ci-router.yml --commit <full sha>
 
 # And its full unit tests: must print "success" for exactly this commit

@@ -93,7 +93,8 @@ jobs:
         run: ./scripts/ci/master-full-tests.ps1 -Mode Pending
 
   tests:
-    name: Unit tests
+    # The checks appear on the commit this workflow started from, so their name says which commit they tested.
+    name: Unit tests of ${{ needs.decide.outputs.sha }}
     needs: [decide, pending]
     # A failed `pending` does not stop the tests: `result` writes the status that counts.
     if: ${{ !cancelled() && needs.decide.outputs.run == 'true' }}

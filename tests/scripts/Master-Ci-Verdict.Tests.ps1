@@ -178,7 +178,7 @@ Describe 'tier2-master/full-unit-tests: hourly and manual full runs' {
 
     It 'MUST FIRE: a failed full run lists every merge since the last green one, and nothing else' {
         Set-History @((New-Commit 'e' $null), (New-Commit 'd' 'FAILURE'), (New-Commit 'c' $null), (New-Commit 'b' 'FAILURE'), (New-Commit 'a' 'SUCCESS'))
-        $global:FakeGh.Jobs['500'] = @((New-Job 'Unit tests / Full Unit Tests (Debug) / rest'), (New-Job 'Unit tests / Full Unit Tests (Debug) / other'))
+        $global:FakeGh.Jobs['500'] = @((New-Job 'Unit tests of cccc / Full Unit Tests (Debug) / rest'), (New-Job 'Unit tests of cccc / Full Unit Tests (Debug) / other'))
         $global:FakeGh.Verdicts = @{ '500' = @(@{ Shard = 'rest'; Value = 'fail' }, @{ Shard = 'other'; Value = 'pass' }) }
         $r = Invoke-Verdict
         $r.tier2_status | Should -Be 'failing'
@@ -192,7 +192,7 @@ Describe 'tier2-master/full-unit-tests: hourly and manual full runs' {
 
     It 'MUST FIRE: a timed-out shard (no verdict file) is named' {
         Set-History @((New-Commit 'b' 'FAILURE'), (New-Commit 'a' 'SUCCESS'))
-        $global:FakeGh.Jobs['500'] = @((New-Job 'Unit tests / Full Unit Tests (Debug) / rest' 'cancelled'))
+        $global:FakeGh.Jobs['500'] = @((New-Job 'Unit tests of cccc / Full Unit Tests (Debug) / rest' 'cancelled'))
         $r = Invoke-Verdict
         $r.tier2_status | Should -Be 'failing'
         $r.tier2_summary | Should -Match 'Shard `rest` has no verdict file'
@@ -223,6 +223,13 @@ Describe 'tier2-master/full-unit-tests: hourly and manual full runs' {
     It 'a running full run is not a result: the last finished one decides' {
         Set-History @((New-Commit 'c' 'PENDING'), (New-Commit 'b' 'FAILURE'), (New-Commit 'a' 'SUCCESS'))
         (Invoke-Verdict).tier2_status | Should -Be 'failing'
+    }
+
+    It 'does not close the alert when a re-test of the failed commit ended without a result' {
+        Set-History @((New-Commit 'c' 'PENDING'), (New-Commit 'b' 'SUCCESS'))
+        $r = Invoke-Verdict
+        $r.tier2_status | Should -Be 'skip'
+        $r.note | Should -Match 'has no result yet'
     }
 
     It 'holds ok back, but not failing, while a full run is <_>' -ForEach 'queued', 'pending', 'in_progress' {
@@ -286,11 +293,11 @@ Describe 'tier2-master/full-unit-tests: push runs with shards (before 2026-12-25
 Describe 'tier2-master/hourly-run' {
     BeforeEach { Use-Fixture @((New-Job 'Router')) }
 
-    It 'MUST FIRE: a server change without a finished full run for more than 4 hours (status: <state>)' -ForEach @(@{ state = $null }, @{ state = 'PENDING' }) {
+    It 'MUST FIRE: a server change without a finished full run for more than 4 hours (status: <state>)' -ForEach @(@{ state = $null; tier2 = 'ok' }, @{ state = 'PENDING'; tier2 = 'skip' }) {
         Set-History @((New-Commit 'd' $null 1), (New-Commit 'c' $state 5), (New-Commit 'b' 'SUCCESS' 9))
         $global:FakeGh.Files = @('docs/a.md', 'src/server/api/x.cs')
         $r = Invoke-Verdict
-        $r.hourly_status, $r.tier2_status | Should -Be 'failing', 'ok'
+        $r.hourly_status, $r.tier2_status | Should -Be 'failing', $tier2
         $r.hourly_summary | Should -Match 'ccccccccc'
         $global:FakeCompare | Should -Be "$('b' * 40)...$('c' * 40)"
     }

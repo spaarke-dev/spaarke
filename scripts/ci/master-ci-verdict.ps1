@@ -249,7 +249,7 @@ foreach ($c in $history) {
 }
 
 $passing = @('success', 'neutral')
-# The prefix is the calling job: `Tier 2 (Advisory)` in ci-router.yml, `Unit tests` in ci-master-full-tests.yml.
+# The prefix is the calling job: `Tier 2 (Advisory)` in ci-router.yml, `Unit tests of <sha>` in ci-master-full-tests.yml.
 $shardPattern = '^[^/]+ / Full Unit Tests \((?<config>[^)]+)\) / (?<shard>.+)$'
 $jobState = [ordered]@{}     # job name   -> latest execution (outside Tier 2)
 $shardState = [ordered]@{}   # shard name -> latest execution in a run where master compiled
@@ -431,6 +431,13 @@ if ($newerPending.Count -gt 0 -and $out.router_status -eq 'ok') {
 if ($tier2Pending.Count -gt 0 -and $out.tier2_status -eq 'ok') {
     $out.tier2_status = 'skip'
     $out.note += " Not closing tier2-master/full-unit-tests: run $($tier2Pending[0].id) ($($tier2Pending[0].status)) runs the unit tests and will re-evaluate when it completes."
+}
+# A re-test replaces the commit's `failure` with `pending`. If that run then ends without a result, the red state must
+# not close as recovered; the next hourly run tests again.
+$unfinished = @($untested | Where-Object { $_.State })
+if ($unfinished.Count -gt 0 -and $out.tier2_status -eq 'ok') {
+    $out.tier2_status = 'skip'
+    $out.note += " Not closing tier2-master/full-unit-tests: the full run on $($unfinished[0].Sha) has no result yet."
 }
 
 Write-VerdictOutput

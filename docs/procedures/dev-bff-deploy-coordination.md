@@ -12,7 +12,7 @@ Every active project lands code on the dev BFF, and a deploy ships all of master
 
 1. **The coordinator's decision, for one exact SHA.** Since 2026-12-23 the coordinator deploys dev on its own authority once gates 2–6 pass for that SHA; it does not wait for the owner. It asks the owner first when a gate fails, a peer objects, or the deploy needs a change this procedure does not name. A decision for one SHA does not cover another.
 2. **Peer OKs for that SHA.** Ask each active BFF project. In 2026-11: ontology, word-add-in, field-mapping and ebilling; provisioning gave a standing OK. Use `projects/INDEX.md` (BFF = Y) for the current list. A project can attach conditions, such as a re-seed it runs after the deploy.
-3. **Router green** on the commit (`gh run list --commit <sha>`). A cancelled Arch Tests job fails Router with every step green (#2527); re-run the failed jobs (`gh run rerun <id> --failed`) before treating it as a code defect.
+3. **Router green** on the commit (`gh run list --workflow ci-router.yml --commit <sha>`; without `--workflow` it also lists test runs of other commits). A cancelled Arch Tests job fails Router with every step green (#2527); re-run the failed jobs (`gh run rerun <id> --failed`) before treating it as a code defect.
    **And a full unit-test run on exactly this commit.** Since 2026-12-25 the Router on master does not run the unit tests: they run hourly on the newest commit, so most merges have no result of their own. Read the commit status (Git Bash or PowerShell 7):
    `gh api repos/spaarke-dev/spaarke/commits/<full sha>/status --jq '.statuses[] | select(.context=="master-full-unit-tests") | [.state,.description,.target_url] | @tsv'`
    - `success`: every shard ran and passed on this commit.
