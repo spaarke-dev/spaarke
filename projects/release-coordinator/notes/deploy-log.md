@@ -7,6 +7,7 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Why now:** they needed BFF build 101 first. Console: #4632 (mcp-r3). Pages: #4642 (ebilling).
 - **Pages:** built clean from `421a7378f5`; page tests 197 and 768 passed, 0 failed. `sprk_procedurespage` 16:12:22Z, 1,335,537 bytes, sha256 `1a5f8b62…cea9d0b`; `sprk_invoicereviewpage` 16:12:34Z, 2,122,383 bytes, sha256 `5df855e5…e9cf76`. Both read back identical and served. Both also get the `@spaarke/auth` of #4118 (code-reuse told before); Invoice Review was last published 2026-12-11, so it also carries #4413 and #4598. Its live name is `sprk_invoicereviewpage`, not `sprk_invoicereview` as my notes said.
 - **Console:** workflow run 51812790669 at master `6c616a3f30` (client inputs equal to `421a7378f5`), 16:16:29Z, 6,697,421 bytes, sha256 `9d72446a…2fde7d`.
+- **Sign-in (code-reuse's report, 2026-12-25): PASS** on both pages and the Console: silent, no prompt, data loads. Both pages run MSAL 5 (I had told code-reuse 3.x).
 - **Not seen in the app by me:** ebilling checks both pages, mcp-r3 the Console.
 - **Rollback:** `sprk_procedurespage-20261224T141433Z.html`, `sprk_invoicereviewpage-20261211T055711Z.html`, `sprk_spaarkeai-20261224T182345Z.html`.
 
