@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using Spaarke.Core.Auth;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.FieldMapping;
 using Sprk.Bff.Api.Api.FieldMappings.Dtos;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Models.FieldMapping;
@@ -68,11 +69,53 @@ internal static class FieldMappingPushFamily
         Func<string, string, bool> IsAssignedToColumn,
         FieldMappingPushSourceGate SourceGate,
         IReadOnlyList<Guid>? RefusedChildIds = null,
-        IReadOnlySet<string>? HiddenSourceFields = null);
+        IReadOnlySet<string>? HiddenSourceFields = null,
+        IReadOnlySet<string>? UnseenSourceFields = null);
+
+    /// <summary>
+    /// Follows an earlier rule's value in a preview when a later rule on the column reads a source field the person may not be able to
+    /// see (#4671). The same whatever that field holds.
+    /// </summary>
+    internal const string UnseenSuffix = ", or a value you can't see";
+
+    /// <summary>
+    /// #4671: the source fields the person may not be able to see: their own read returned nothing for the field, and its column counts
+    /// as field-secured. Decided on their own read alone. An access-model column is not one: the push writes the person's own value of it.
+    /// </summary>
+    internal static IReadOnlySet<string> UnseenSourceFields(
+        IReadOnlyDictionary<string, object?> callerValues, IReadOnlySet<string> securedColumns) =>
+        callerValues
+            .Where(v => v.Value is null && securedColumns.Contains(v.Key) && !AccessModelSourceColumns.Contains(v.Key))
+            .Select(v => v.Key)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The caller's values with a stand-in for each of <paramref name="unseenFields"/>, for planning a preview's lookup writes: a lookup
+    /// gets an empty id of the one table its metadata names. The plan then says whether such a rule could be bound at all. It is never
+    /// listed and never written.
+    /// </summary>
+    internal static Dictionary<string, object?> WithStandIns(
+        Dictionary<string, object?> callerValues,
+        IReadOnlySet<string> unseenFields,
+        IReadOnlyDictionary<string, string> attributes,
+        IReadOnlyDictionary<string, string> referents)
+    {
+        var values = new Dictionary<string, object?>(callerValues, callerValues.Comparer);
+        foreach (var field in unseenFields)
+        {
+            values[field] = attributes.TryGetValue(field, out var type) && FieldMappingPushLookups.IsLookupType(type)
+                ? new SourceLookupValue(Guid.Empty, referents.TryGetValue(field, out var table) ? table : null, null)
+                : string.Empty;
+        }
+
+        return values;
+    }
 
     /// <summary>One value a rule would write: the same for every child, so computed once.</summary>
+    /// <param name="Hidden">On a right: the caller can't see the source field.</param>
+    /// <param name="Unseen">On every other table: a later rule on the column reads a field the person may not see.</param>
     private sealed record PlannedChange(
-        FieldMappingRuleDto Rule, string Key, object? Wire, string To, Guid? LookupId, bool IsAssignedTo, bool Hidden);
+        FieldMappingRuleDto Rule, string Key, object? Wire, string To, Guid? LookupId, bool IsAssignedTo, bool Hidden = false, bool Unseen = false);
 
     /// <summary>
     /// The preview: per child the caller may write, the columns that would change. Writes nothing. A fault propagates (the
@@ -95,17 +138,25 @@ internal static class FieldMappingPushFamily
         var planned = Plan(input, logger);
 
         // What the apply would write to a child (the same rules, in the same order: a later rule's key wins), so the source
-        // rule is asked of the preview with the payload the apply asks it with.
-        var pushPayload = new Dictionary<string, object?>(StringComparer.Ordinal);
+        // rule is asked of the preview with the payload the apply asks it with. On a table that is not a right, a column whose value depends
+        // on a field the person may not see is left out (#4671), so the answer does not depend on that field.
         var hiddenKeys = new HashSet<string>(StringComparer.Ordinal);
         var tracksFamily = IpFamilyValues.Tracks(input.TargetEntity);
-        foreach (var change in planned)
+        Dictionary<string, object?> PayloadOf(IEnumerable<PlannedChange> entries)
         {
-            if (tracksFamily)
-                FieldMappingPushFamilyValues.Put(pushPayload, hiddenKeys, change.Key, change.Wire, change.Hidden);
-            else
-                pushPayload[change.Key] = change.Wire;
+            var payload = new Dictionary<string, object?>(StringComparer.Ordinal);
+            foreach (var change in entries.Where(c => !c.Unseen))
+            {
+                if (tracksFamily)
+                    FieldMappingPushFamilyValues.Put(payload, hiddenKeys, change.Key, change.Wire, change.Hidden);
+                else
+                    payload[change.Key] = change.Wire;
+            }
+
+            return payload;
         }
+
+        var pushPayload = PayloadOf(planned);
 
         var changes = new List<PushPreviewChange>();
         var confirmItems = new List<PushConfirmItem>();
@@ -191,13 +242,7 @@ internal static class FieldMappingPushFamily
                     }
 
                     // The payload the apply would send THIS child (the same rules, less the ones refused for it).
-                    var childPayload = pushPayload;
-                    if (childPlanned.Count != planned.Count)
-                    {
-                        childPayload = new Dictionary<string, object?>(StringComparer.Ordinal);
-                        foreach (var change in childPlanned)
-                            childPayload[change.Key] = change.Wire;
-                    }
+                    var childPayload = childPlanned.Count == planned.Count ? pushPayload : PayloadOf(childPlanned);
 
                     var childConfirm = new List<PushConfirmItem>();
                     if (right is not null && row is not null)
@@ -237,7 +282,8 @@ internal static class FieldMappingPushFamily
                             var (from, same) = isLookup
                                 ? CurrentLookup(row, column, change.LookupId)
                                 : Current(row, column, change.Wire);
-                            if (!same)
+                            // Never compared when the new value depends on a field the person may not see (#4671).
+                            if (!same || change.Unseen)
                                 childChanges.Add(Change(child, change, from));
                         }
                     }
@@ -344,6 +390,23 @@ internal static class FieldMappingPushFamily
             if (!FieldMappingEndpoints.PushMayWrite(input.TargetEntity, rule.TargetField))
                 continue;
 
+            // #4671: this rule may write a value the person can't see over an earlier rule's, so that one is not shown as certain. A
+            // column that no earlier rule fills stays unlisted, and a rule refused as it is defined changes nothing.
+            if (input.UnseenSourceFields?.Contains(rule.SourceField) == true)
+            {
+                var earlier = result.FindIndex(p => SameColumn(p.Rule, rule));
+                if (earlier >= 0
+                    && !result[earlier].Unseen
+                    && FieldMappingPushValues.IsCopy(rule)
+                    && !(lookupBinds.TryGetValue(rule, out var bind) && bind.BindKey is null)
+                    && TypeCompatibilityValidator.Validate(rule.SourceFieldType, rule.TargetFieldType).IsValid)
+                {
+                    result[earlier] = result[earlier] with { To = result[earlier].To + UnseenSuffix, Unseen = true };
+                }
+
+                continue;
+            }
+
             var (_, key, wire, hidden) = FieldMappingPushFamilyValues.ApplyRule(rule, input.SourceValues, input.HiddenSourceFields, lookupBinds, logger);
             if (key is null)
                 continue;
@@ -355,15 +418,12 @@ internal static class FieldMappingPushFamily
                 continue;
             }
 
-            // DI-071 (#4657): of the values the caller can read, the last rule's is listed, as the apply writes the last rule's. A rule
-            // that reads a column the caller cannot read gives no value here, so an earlier rule's stays listed (#4671).
+            // DI-071 (#4657), #4671: one entry per column, the last rule's, as the apply writes it, also when the two rules bind a lookup
+            // to two tables (two keys).
             // Not for a right: PreviewAsync takes the last rule's entry of each column there, and the order of the list stays that of the
             // rules.
             if (!IpFamilyValues.Tracks(input.TargetEntity))
-            {
-                result.RemoveAll(p => p.Key == key
-                    && string.Equals(p.Rule.TargetField, rule.TargetField, StringComparison.OrdinalIgnoreCase));
-            }
+                TakeEarlier(result, p => p.Rule, rule);
 
             if (key.EndsWith("@odata.bind", StringComparison.Ordinal))
             {
@@ -379,6 +439,21 @@ internal static class FieldMappingPushFamily
 
         return result;
     }
+
+    /// <summary>
+    /// #4671: a column has one entry, the last rule's. Takes the entries of <paramref name="rule"/>'s target column out of
+    /// <paramref name="entries"/> and returns them, whatever payload key they are under. The preview and the apply both call it, for a
+    /// rule that gives a value.
+    /// </summary>
+    internal static IReadOnlyList<T> TakeEarlier<T>(List<T> entries, Func<T, FieldMappingRuleDto> ruleOf, FieldMappingRuleDto rule)
+    {
+        var earlier = entries.Where(e => SameColumn(ruleOf(e), rule)).ToList();
+        entries.RemoveAll(e => SameColumn(ruleOf(e), rule));
+        return earlier;
+    }
+
+    private static bool SameColumn(FieldMappingRuleDto a, FieldMappingRuleDto b) =>
+        string.Equals(a.TargetField.Trim(), b.TargetField.Trim(), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The id in a bind value <c>/{entitySet}({id})</c>.</summary>
     internal static Guid? LookupIdOf(string? bindValue)

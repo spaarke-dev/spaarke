@@ -1040,6 +1040,9 @@ public partial class FieldMappingPushFamilyContractTests
 
         public HashSet<string> AttributeNames { get; } = [Column];
 
+        /// <summary>The lookups the target's catalogue lists, besides <see cref="AttributeNames"/>.</summary>
+        public HashSet<string> LookupNames { get; } = [];
+
         /// <summary>Every query that reached the event table (the walk's, the ordinary discovery's, the preview's).</summary>
         public List<string?> Queries { get; } = [];
 
@@ -1048,11 +1051,11 @@ public partial class FieldMappingPushFamilyContractTests
         {
             if (entitySetName == $"EntityDefinitions(LogicalName='{Table}')/Attributes")
             {
-                return Task.FromResult<IReadOnlyList<Dictionary<string, JsonElement>>>(AttributeNames
+                return Task.FromResult<IReadOnlyList<Dictionary<string, JsonElement>>>(AttributeNames.Concat(LookupNames)
                     .Select(name => new Dictionary<string, JsonElement>
                     {
                         ["LogicalName"] = JsonSerializer.SerializeToElement(name),
-                        ["AttributeType"] = JsonSerializer.SerializeToElement("String"),
+                        ["AttributeType"] = JsonSerializer.SerializeToElement(LookupNames.Contains(name) ? "Lookup" : "String"),
                         ["IsValidODataAttribute"] = JsonSerializer.SerializeToElement(true),
                     }).ToList());
             }

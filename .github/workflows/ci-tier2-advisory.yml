@@ -8,8 +8,8 @@ name: CI Tier 2 (Advisory)
 #     fails `CI / Router` on `fail`. NEVER referenced by branch protection directly.
 #   - Aggregates 7 advisory jobs + a single deduplicated PR comment.
 #   - Total p95 budget: <= 8 min (spec NFR-02).
-#   - Invoked by ci-router.yml (FR-A01) via workflow_call OR runs standalone
-#     on pull_request (during shadow period alongside legacy sdap-ci.yml).
+#   - Called by ci-router.yml (FR-A01), and by ci-master-full-tests.yml for the unit tests
+#     on master (hourly and by hand; they do not run on a push).
 #
 # DEDUP PATTERN: copied verbatim from sdap-ci.yml lines 591-619 (adr-pr-comment
 # job) with marker text changed to "Tier 2 Advisory Report" so this workflow's
@@ -22,7 +22,7 @@ name: CI Tier 2 (Advisory)
 # rather than failing — the workflow remains advisory regardless.
 
 on:
-  # No `secrets:` block: this workflow reads none and ci-router.yml passes none. A `secrets.X` added below without a
+  # No `secrets:` block: this workflow reads none and its callers pass none. A `secrets.X` added below without a
   # declaration here (`required: true`) is an empty string, not an error. Deploy secrets never belong here.
   workflow_call:
     # The one Tier 2 result the Router adjudicates (ci-router.yml `router-result`):
@@ -39,6 +39,11 @@ on:
     # against 'false' (string) instead of `false` (boolean). Callers may pass literal `true`
     # (YAML boolean) and it will coerce to "true" string at call site -- both work.
     inputs:
+      checkout-sha:
+        description: 'Commit that the unit-test shards check out (ci-master-full-tests.yml). Empty: the commit of the run.'
+        required: false
+        type: string
+        default: ''
       run-format:
         description: 'Run dotnet format check'
         required: false
@@ -101,7 +106,10 @@ concurrency:
   # `workflow_call` — both computed this identical group. That trigger is now removed (see `on:` above), and
   # ci-router.yml no longer lets a cancelled tier2 redden the gate at all. Two independent fixes, because a
   # cancelled advisory tier must be survivable even if a future cancellation source appears.
-  group: ci-tier2-advisory-${{ github.ref }}-${{ github.sha }}
+  #
+  # With `checkout-sha` (hourly and manual runs on master) the group is per run: their github.sha is the newest master
+  # commit, not the tested one, so two of them, or one and a push, would cancel each other.
+  group: ci-tier2-advisory-${{ github.ref }}-${{ inputs.checkout-sha && github.run_id || github.sha }}
   cancel-in-progress: true
 
 env:
@@ -302,14 +310,30 @@ jobs:
           - shard: rest
             filter: 'FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Seam.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Integration.'
     steps:
+      # `checkout-sha` is empty except on master's hourly and manual runs; empty is the default.
+      # Two attempts: on 2026-12-25 `git fetch` hung here twice without any output until the job's time limit (runs
+      # 51808432879 and 51823085252), and that fails the Router. In 2,000 checkouts the slowest good one took 105 s.
       - name: Checkout
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 5
         uses: actions/checkout@v6
         with:
+          ref: ${{ inputs.checkout-sha }}
           fetch-depth: 0
           # LFS smudge required: tests/fixtures/compose-corpus/*.docx are git-LFS pointers
           # (.gitattributes: *.docx filter=lfs). Without this the ComposeNumbering/Projection
           # seam tests parse pointer files → ~30 Compose tests fail. Mirrors the sdap-ci.yml
           # build-test fix (email-communication-intelligence-r2, 2026-08-13).
+          lfs: true
+
+      - name: Checkout (second attempt)
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 5
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.checkout-sha }}
+          fetch-depth: 0
           lfs: true
 
       - name: Setup .NET 10
@@ -431,8 +455,8 @@ jobs:
   # the PR comment and the Router read: pass | fail | no-verdict | cancelled.
   # `fail` fails the required `CI / Router` check: a shard reported fail, or a verdict
   # file is missing although no shard was cancelled. A verdict missing because a shard
-  # was cancelled or hit its timeout is `no-verdict`: it does not fail the Router and
-  # is not a pass. Every file is read first, so one timed-out shard cannot hide a
+  # was cancelled or hit its timeout is `no-verdict`: it fails the Router too (owner,
+  # 2026-12-25) until the failed jobs are re-run. Every file is read first, so one timed-out shard cannot hide a
   # `fail` from another.
   # ============================================================================
   full-unit-tests:
@@ -842,7 +866,8 @@ jobs:
             function fmt(name, result, outputResult) {
               if (name.startsWith('Full Unit Tests')) {
                 if (outputResult === 'fail') return `- ❌ **${name}**: fail — **blocking** (fails \`CI / Router\`)`;
-                if (outputResult === 'no-verdict') return `- ⚪ **${name}**: no verdict (a shard was cancelled or timed out) — re-run the failed jobs before merge`;
+                if (outputResult === 'no-verdict') return `- ⚪ **${name}**: no verdict (a shard was cancelled or timed out) — **blocking** (fails \`CI / Router\`); re-run the failed jobs`;
+                if (outputResult === 'cancelled') return `- ❌ **${name}**: cancelled or timed out — **blocking** (fails \`CI / Router\`); re-run the failed jobs`;
                 if (!outputResult && result !== 'skipped' && result !== 'cancelled') return `- ❌ **${name}**: no result reported — **blocking** (fails \`CI / Router\`)`;
               }
               if (outputResult === 'skip') return `- ⏭️ **${name}**: pending (CICD-044 follow-up)`;
@@ -860,7 +885,7 @@ jobs:
             }
 
             let comment = '## 🛈 Tier 2 Advisory Report\n\n';
-            comment += '_Advisory checks — they do not block merge, except a **Full Unit Tests** result of `fail`, which fails `CI / Router`. See ';
+            comment += '_Advisory checks — they do not block merge, except **Full Unit Tests**: a failure, or a cancelled or timed-out shard, fails `CI / Router`. See ';
             comment += '[spec FR-A03](../blob/master/projects/ci-cd-unit-test-remediation-r1/spec.md) ';
             comment += 'for the binding contract._\n\n';
 

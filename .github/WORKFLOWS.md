@@ -18,7 +18,8 @@ This document is the operator-facing index of every workflow in `.github/workflo
 | `deploy-office-addins.yml` | Build Office Add-ins; upload to Azure Static Web App on a manual start | `push` on master (`src/client/office-addins/**`): build only; `workflow_dispatch` (`commit_sha`): upload | Apps | Same-day deploy |
 | `deploy-promote.yml` | Multi-stage promotion dev→staging→prod with smoke tests + manual gate | `workflow_dispatch` only (downloads `deployment-packages` from a `ci-standalone-checks.yml` run) | Platform | Manual + ~10 min |
 | `ci-standalone-checks.yml` ("CI Standalone Checks", added 2026-10-14; NOT a required check) | Checks the legacy `sdap-ci.yml` ran that have no Router equivalent: dependency audit, Release build + BFF publish (`deployment-packages` artifact, master pushes only), Compose client gate, shared-lib/AI.Widgets `tsc`, PCF ESLint, the master-verdict Pester tests, per-change Trivy scan (findings in the job summary and a run artifact; nothing is sent to the Security tab) | `pull_request` (docs-only paths ignored), `push` on master, `workflow_dispatch` | Platform | Per-PR; failures on master raise quality alerts |
-| `master-ci-alert.yml` (added 2026-10-14) | Raises/clears the `router-master` and `tier2-master/full-unit-tests` quality alerts when the `CI` workflow (Router) finishes on master | `workflow_run` on `CI` (master) | Platform | Per master push |
+| `ci-master-full-tests.yml` ("Master Full Tests", added 2026-12-25) | Every unit-test shard on the newest master commit, or on a given one; the result is the commit status `master-full-unit-tests`, which a deploy needs. A push to master does not run the shards | `schedule` (hourly), `workflow_dispatch` (`sha`, required) | Platform | Hourly |
+| `master-ci-alert.yml` (added 2026-10-14) | Raises/clears the `router-master`, `tier2-master/full-unit-tests` and `tier2-master/hourly-run` quality alerts when `CI` (Router) or `Master Full Tests` finishes on master | `workflow_run` on `CI` and `Master Full Tests` (master) | Platform | Per master push and hourly |
 | ~~`sdap-ci.yml`~~ / ~~`sdap-ci-docs-only.yml`~~ | **Retired 2026-10-14** (task CICD-077). Archived at `docs/archive/workflows/`; they no longer run. Jobs moved to `ci-tier1-blocking.yml`, `ci-tier2-advisory.yml`, `ci-standalone-checks.yml`, `nightly-health.yml` (map: `projects/ci-cd-unit-test-remediation-r1/notes/sdap-ci-retirement.md`) | none | Platform | n/a |
 | `workflows-validate.yml` | `actionlint` pre-merge validation (FR-07) | `pull_request` on `.github/workflows/**` | DevOps | Per-PR <5 sec |
 | `report-workflow-health.yml` | Weekly per-workflow success-rate snapshot to "CI Health Report" issue (FR-11) | `schedule` (Monday 09:00 UTC), `workflow_dispatch` | DevOps | Weekly |
@@ -104,10 +105,16 @@ It also enforces `non_fast_forward`, `deletion` (no force-push/delete), and a `p
 - **Common failures**: a new HIGH CVE outside the accepted-risk list (`dependency-audit`), compile error under Release (`release-build`), TypeScript error in a shared library (`client-typecheck`). On master each failing job raises a `ci-standalone/<job>` quality alert and clears it on the next green run.
 - **Escalation**: see [`workflow-incident-response.md`](../docs/procedures/workflow-incident-response.md).
 
+### ci-master-full-tests.yml
+
+- **Purpose**: Tests what was merged, since the Router on master no longer runs the unit tests. Calls the shard job of `ci-tier2-advisory.yml`; writes `success`, `failure` or `pending` as the commit status `master-full-unit-tests`. A run with nothing to test writes none, and its green mark is not evidence. Logic: `scripts/ci/master-full-tests.ps1`. Undo: repository variable `CI_MASTER_TESTS_EVERY_PUSH=true`. Details: [`ci-cd-workflow.md`](../docs/procedures/ci-cd-workflow.md#ci-master-full-testsyml--master-full-tests).
+- **Triggers**: hourly; `workflow_dispatch` with a master commit SHA.
+- **Escalation**: see [`workflow-incident-response.md`](../docs/procedures/workflow-incident-response.md).
+
 ### master-ci-alert.yml
 
-- **Purpose**: When the `CI` workflow (Router) completes on a master push, raises or clears the `router-master` alert (Router or a Tier 1 job red/cancelled) and the `tier2-master/full-unit-tests` alert (a Tier 2 shard did not pass), each judged from its most recent execution in the newest 100 master runs (a job the open alert lists as failing that is absent from the window stays failing, not recovered; a newer queued/running master run holds `ok` back); raises `master-ci-alert/evaluation` if the evaluation itself fails. Logic: `scripts/ci/master-ci-verdict.ps1`.
-- **Triggers**: `workflow_run` on `CI` (master); `workflow_dispatch` (dry-run unless on the default branch).
+- **Purpose**: When `CI` (Router) completes on a master push, or `Master Full Tests` on master, raises or clears the `router-master` alert (Router or a Tier 1 job red/cancelled, each judged from its most recent execution in the newest 100 master runs; a job the open alert lists as failing that is absent from the window stays failing, not recovered), the `tier2-master/full-unit-tests` alert (the newest tested master commit is not green; lists the merges since the last green run) and the `tier2-master/hourly-run` alert (a server change waited more than 4 hours for a full run). A newer queued/running run holds `ok` back. Raises `master-ci-alert/evaluation` if the evaluation itself fails. Logic: `scripts/ci/master-ci-verdict.ps1`.
+- **Triggers**: `workflow_run` on `CI` and `Master Full Tests` (master); `workflow_dispatch` (dry-run unless on the default branch).
 - **Escalation**: see [`workflow-incident-response.md`](../docs/procedures/workflow-incident-response.md).
 
 ### workflows-validate.yml
