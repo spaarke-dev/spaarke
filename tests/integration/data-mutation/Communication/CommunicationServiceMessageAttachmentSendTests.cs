@@ -366,10 +366,9 @@ public class CommunicationServiceMessageAttachmentSendTests
             "file:thread",                          // the Direct join ...
             "grant",                                // ... and its grant
             "ownDirect",                            // OwnDirectAfterContentAsync (#4211: before enrichment)
-            "grant:files",                          // #4501: the files of a message the Direct team does not own, its owner settled;
-                                                    // #4504: before enrichment, which may run after the answer
             "enrich",
             "grant",                                // #4211: the join's grant again, after enrichment
+            "grant:files",                          // #4501: the files of a message the Direct team does not own, its owner settled
             "arrived");
     }
 
@@ -594,8 +593,21 @@ public class CommunicationServiceMessageAttachmentSendTests
         _created.Should().ContainSingle(e => e.LogicalName == "sprk_communicationattachment");
         _uploaded.Should().ContainSingle();
         _events.SkipWhile(e => e != "file:thread").Should().Equal(
-            "file:thread", "grant", "create:sprk_communicationparticipant", "create:sprk_communicationparticipant", "ownDirect",
-            "grant:files", "enrich", "grant", "arrived");
+            "file:thread", "grant", "create:sprk_communicationparticipant", "create:sprk_communicationparticipant", "ownDirect", "enrich",
+            "grant", "grant:files", "arrived");
+    }
+
+    /// <summary>#4504: the readers get the files before the answer, after the message's own grant ran once more (they go to the people who
+    /// hold the message). The queue is not reached here, so the rest runs in the request.</summary>
+    [Fact]
+    public async Task SendMessage_DeferringItsPostSendWork_GrantsItsFilesBeforeTheEnrichment()
+    {
+        var contract = await SeedAsync("Contract.pdf");
+
+        await Service().SendAsync(WithAttachments(contract) with { DeferPostSend = true }, Caller(), CancellationToken.None);
+
+        _events.SkipWhile(e => e != "ownDirect").Should().Equal(
+            "ownDirect", "grant", "grant:files", "enrich", "grant", "grant:files", "arrived");
     }
 
     /// <summary>

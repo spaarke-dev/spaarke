@@ -1226,12 +1226,6 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     emptyThreadId: sent.PairRouted ? sent.ThreadId : null);
             }
 
-            // #4501: a Direct-joined message the Direct team does not own (one filed under a contact, account or organization) has had
-            // only its own row shared; its readers need its files too. Its owner is settled by now. Before the answer (#4504), so a
-            // reader who opens the message can open its files.
-            if (storedAttachments.Count > 0)
-                await GrantMessageAttachmentsAsync(directJoin, correlationId, afterSendCt);
-
             // #4504: everything that decides whether the message was sent is done. What is left (the enrichment, its rows' grant and
             // communication-arrived) runs in the CommunicationPostSend job when the send asked for that, and here when it did not or
             // when the job cannot be queued.
@@ -1239,6 +1233,14 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             string? inlinePostSendOwner = null;
             if (request.DeferPostSend)
             {
+                // The files before the answer, so a reader who opens the message can open them. The message's own grant once more before
+                // that: the files go to the people who hold the message, and this repairs a share that failed at the join.
+                if (storedAttachments.Count > 0)
+                {
+                    await GrantDirectContentAfterEnrichmentAsync(directJoin?.CommunicationId, directJoin?.Assignment, correlationId, afterSendCt);
+                    await GrantMessageAttachmentsAsync(directJoin, correlationId, afterSendCt);
+                }
+
                 var readers = directJoin?.Assignment.JoinReaders;
                 deferred = await TryEnqueuePostSendAsync(
                     new CommunicationPostSendPayload(
@@ -1276,6 +1278,11 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 }
 
                 await GrantDirectContentAfterEnrichmentAsync(directJoin?.CommunicationId, directJoin?.Assignment, correlationId, afterSendCt);
+
+                // #4501: a Direct-joined message the Direct team does not own (one filed under a contact, account or organization) has had
+                // only its own row shared; its readers need its files too. Its owner is settled by now.
+                if (storedAttachments.Count > 0)
+                    await GrantMessageAttachmentsAsync(directJoin, correlationId, afterSendCt);
             }
 
             // communication-arrived (spaarke-notification-spine-r1 task 024 / FR-09) — non-fatal, emitted

@@ -354,7 +354,9 @@ public sealed record ThreadAssignment(
     internal ThreadAssignment AtJoin() => this with { JoinReaders = new Access.DirectJoinReaders() };
 
     /// <summary>#4504: a Direct join carried to the post-send job, with the readers its grant decided in the request. That decision
-    /// stands: a later grant on this assignment never reads the thread for them again.</summary>
+    /// stands for a message the Direct message owner team owns: a later grant never reads the thread for them again. A message with
+    /// another owner (one filed under a contact, account or organization) carries none; each grant reads its thread's people, as in
+    /// the request.</summary>
     internal static ThreadAssignment DirectJoined(Guid threadId, IReadOnlyList<Guid>? readers, bool pair)
     {
         var decided = new Access.DirectJoinReaders();

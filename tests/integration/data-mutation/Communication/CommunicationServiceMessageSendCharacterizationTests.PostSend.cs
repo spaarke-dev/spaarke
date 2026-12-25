@@ -67,14 +67,14 @@ public partial class CommunicationServiceMessageSendCharacterizationTests
             jobs: CommunicationPostSendTests.BuildJobQueue(_jobs, submit));
     }
 
-    private Task<JobOutcome> RunJobAsync(CommunicationService service, JobContract job)
+    private Task<JobOutcome> RunJobAsync(CommunicationService service, JobContract job, CancellationToken host = default)
     {
         static T Unused<T>() => (T)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(T));
         // The payload crosses the queue as JSON, so what the job reads is what survives that.
         return new CommunicationPostSendJobHandler(
             service, _entities.Object, _enrichment.Object, _cache, Unused<NotificationService>(), Unused<CallerRecordAccessProbe>(),
             Unused<IncomingAssociationResolver>(), NullLogger<CommunicationPostSendJobHandler>.Instance, ArrivedProducer())
-            .ProcessAsync(job, CancellationToken.None);
+            .ProcessAsync(job, host);
     }
 
     /// <summary>The stored row, as the job reads it back.</summary>
@@ -123,6 +123,76 @@ public partial class CommunicationServiceMessageSendCharacterizationTests
         (await RunJobAsync(service, job)).Status.Should().Be(JobStatus.Completed);
         _events.Should().BeEmpty("a redelivered job does nothing again");
     }
+
+    [Fact]
+    public async Task DeferredMessage_WhoseHostStopsDuringTheEnrichment_IsStillGrantedAndAnnounced()
+    {
+        var service = DeferringService();
+        await service.SendAsync(MessageTo(OtherAddress) with { ThreadId = DirectThread, DeferPostSend = true }, Caller(), CancellationToken.None);
+        TheRowIsAsCreated();
+        _events.Clear();
+        using var host = new CancellationTokenSource();
+        var tokens = new List<CancellationToken>();
+        WhenEnriched(token =>
+        {
+            host.Cancel();
+            tokens.Add(token);
+        });
+
+        await RunJobAsync(service, _jobs.Single(), host.Token);
+
+        _events.Should().Equal("enrich", "grant", "arrived");
+        tokens.Should().ContainSingle().Which.CanBeCanceled.Should().BeFalse("the steps swallow a cancellation, so they would be skipped and marked done");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DeferredMessage_DeletedByItsSenderAfterTheSend_IsNotAnnounced(bool beforeTheJob)
+    {
+        var service = DeferringService();
+        await service.SendAsync(MessageTo(OtherAddress) with { ThreadId = DirectThread, DeferPostSend = true }, Caller(), CancellationToken.None);
+        TheRowIsAsCreated();
+        _events.Clear();
+        void Delete() => _messageRow["statecode"] = new OptionSetValue(1);
+        if (beforeTheJob) Delete();
+        else WhenEnriched(_ => Delete());
+
+        (await RunJobAsync(service, _jobs.Single())).Status.Should().Be(JobStatus.Completed);
+
+        _events.Should().Equal(beforeTheJob ? [] : new[] { "enrich", "grant" });
+        _arrivedReads.Should().BeEmpty();
+    }
+
+    /// <summary>A reply whose readers could not be read is undone (503): nothing is queued for a message that is gone.</summary>
+    [Fact]
+    public async Task DeferredMessage_ThatIsUndone_QueuesNothing()
+    {
+        _threadShares = new() { UserShare(Other), UserShare(AppUser) };
+        _joinReaders = null;
+        var service = DeferringService();
+
+        var act = () => service.SendAsync(
+            MessageTo(OtherAddress) with { ThreadId = DirectThread, DeferPostSend = true }, Caller(), CancellationToken.None);
+
+        (await act.Should().ThrowAsync<Sprk.Bff.Api.Infrastructure.Exceptions.SdapProblemException>())
+            .Which.Code.Should().Be(CommunicationService.MessageNotSavedCode);
+        _jobs.Should().BeEmpty();
+        _events.Should().NotContain("enrich").And.NotContain("arrived");
+    }
+
+    private void WhenEnriched(Action<CancellationToken> then) =>
+        _enrichment
+            .Setup(e => e.EnrichAsync(
+                It.IsAny<Guid>(), It.IsAny<CommunicationDirection>(), It.IsAny<NormalizedMessage>(), It.IsAny<Guid?>(),
+                It.IsAny<Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache?>(), It.IsAny<CancellationToken>()))
+            .Callback((Guid _, CommunicationDirection _, NormalizedMessage _, Guid? _,
+                Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? _, CancellationToken token) =>
+            {
+                _events.Add("enrich");
+                then(token);
+            })
+            .Returns(Task.CompletedTask);
 
     [Fact]
     public async Task DeferredMessage_ToItsPair_CarriesThePair_NotAReaderList()

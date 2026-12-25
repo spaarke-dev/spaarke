@@ -156,7 +156,7 @@ public class CommunicationPostSendJobHandler : IJobHandler
     private static readonly JsonSerializerOptions PayloadOptions = new() { PropertyNameCaseInsensitive = true };
 
     private static readonly string[] RowColumns =
-        ["sprk_communicationthread", "sprk_subject", "sprk_inreplyto", "sprk_from", "sprk_to", "sprk_cc", "sprk_bcc", "sprk_sentby"];
+        ["sprk_communicationthread", "sprk_subject", "sprk_inreplyto", "sprk_from", "sprk_to", "sprk_cc", "sprk_bcc", "sprk_sentby", "statecode"];
 
     private readonly CommunicationService _communication;
     private readonly IGenericEntityService _entities;
@@ -353,9 +353,27 @@ public class CommunicationPostSendJobHandler : IJobHandler
         // #4504: a sent Message. Its thread, files, participants, owner and readers were settled in the request.
         if (payload.Message is { } sentMessage)
         {
-            var enriched = await TimeStage("enrichment", () => EnrichOnceAsync(job, payload, null, ownerLookups, ct)).ConfigureAwait(false);
-            await _communication.GrantSentMessageAfterEnrichmentAsync(id, sentMessage, job.CorrelationId, ct).ConfigureAwait(false);
-            var announced = sentMessage.Announce ? await EmitArrivedOnceAsync(id, ct).ConfigureAwait(false) : "not-requested";
+            // Without the host's token once a step may have written: each of the three swallows a cancellation, so a host stopping would
+            // skip what is left and the job would still be marked done (the request ran them with a token that cannot be cancelled).
+            // Before that, a stopping host leaves the job for its redelivery.
+            ct.ThrowIfCancellationRequested();
+            var enriched = "withdrawn";
+            var announced = "withdrawn";
+            if (!IsWithdrawn(row))
+            {
+                enriched = await TimeStage("enrichment", () => EnrichOnceAsync(job, payload, null, ownerLookups, CancellationToken.None))
+                    .ConfigureAwait(false);
+                await _communication.GrantSentMessageAfterEnrichmentAsync(id, sentMessage, job.CorrelationId, CancellationToken.None)
+                    .ConfigureAwait(false);
+
+                // Its sender may have deleted it while the enrichment ran: a deleted message is not announced. A read that faults
+                // retries the job, whose enrichment does not run again.
+                if (!sentMessage.Announce)
+                    announced = "not-requested";
+                else if (!await IsWithdrawnAsync(id).ConfigureAwait(false))
+                    announced = await EmitArrivedOnceAsync(id, CancellationToken.None).ConfigureAwait(false);
+            }
+
             await _idempotency.MarkEventAsProcessedAsync(key, MarkerRetention, CancellationToken.None).ConfigureAwait(false);
             _logger.LogInformation(CommunicationPostSendEvents.PostSendCompleted,
                 "[COMM-POSTSEND] job {JobId} done: message {CommunicationId}: enrichment {EnrichStep}, arrived {ArrivedStep}.",
@@ -457,6 +475,23 @@ public class CommunicationPostSendJobHandler : IJobHandler
             "[COMM-POSTSEND] job {JobId} done: communication {CommunicationId}: thread {ThreadStep}, archive {ArchiveStep}, enrichment " +
             "{EnrichStep}, arrived {ArrivedStep}.", job.JobId, id, threadStep, archiveStep, enrichStep, arrivedStep);
         return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
+    }
+
+    /// <summary>#4504: the message was deleted after the send (<c>DELETE /api/communications/{id}</c> makes the row inactive).</summary>
+    private static bool IsWithdrawn(Entity row) => row.GetAttributeValue<OptionSetValue>("statecode")?.Value is { } state && state != 0;
+
+    /// <summary><see cref="IsWithdrawn"/> on the row as it is now; a row that no longer exists is withdrawn too.</summary>
+    private async Task<bool> IsWithdrawnAsync(Guid id)
+    {
+        try
+        {
+            return await _entities.RetrieveAsync("sprk_communication", id, ["statecode"], CancellationToken.None).ConfigureAwait(false)
+                is not { } row || IsWithdrawn(row);
+        }
+        catch (Exception ex) when (RecordContainerResolver.IsRecordNotFoundInChain(ex))
+        {
+            return true;
+        }
     }
 
     /// <summary>communication-arrived, once per <c>:arrived</c> marker.</summary>
