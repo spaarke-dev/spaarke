@@ -1,6 +1,6 @@
 {
-  "release": "SpaarkeMaster 1.5.0.1",
-  "source": "spaarke-ip-module-r1 (task 063; uac-r2 063a AGREE, K2; DEF-42): the NEXT release's file after the published 1.5.0.0; the release owner confirms the version when the release is cut. Cumulative from 1.5.0.0, which is not edited (published). It differs from 1.5.0.0 only in the IP roles: both hold prvAppendTosprk_ipclosedreason_ref at Global (owner 2026-12-23: IP users and IP administrators may close a right), and Spaarke IP User and Spaarke IP Administrator must hold no prvCreatesprk_iprenewal and no prvDeletesprk_iprenewal (uac-r2 ruling 2026-12-17 (2): renewal rows come only from the BFF's app-only writers, W3 and onboarding's import; a person never creates or deletes one; IpRoleSecureRecordDepthGuardTests pins the role files and Set-IpPartySchema.ps1). When the role files gain Read, Write, Append and AppendTo on sprk_iprenewal at Deep (task-063-notes.md, K2), this file's IP present lists gain them too. 1.5.0.0's own source text follows. customer-provisioning-orchestration-r1, 2026-12-24: cumulative from 1.4.0.1 (role XML diff of the published 1.4.0.1, master 353d811eb2, to the 1.5.0.0 source, master 3d6231a1c1). Spaarke Core User and Spaarke Basic User gain prvReadsprk_agentprofile and prvReadsprk_agentprofileversion at Basic (#4397, gap CR2-AGENTPROFILE). Spaarke Billing Administrator gains prvCreatesprk_ratecard, prvCreatesprk_ratecardrate and prvCreatesprk_Timekeeper at Basic (#4470, gap ISS-084). No role loses a privilege. Cumulative: every 1.4.0.1 expectation is carried unchanged.",
+  "release": "SpaarkeMaster 1.6.0.0",
+  "source": "spaarke-ip-module-r1, 2026-12-25 (task 063; uac-r2 063a AGREE, K2; DEF-42; provisioning-r1 named the release 1.6.0.0): cumulative from 1.5.0.0, which is not edited (published). It differs from 1.5.0.0 in three roles. Spaarke IP User and Spaarke IP Administrator hold prvAppendTosprk_ipclosedreason_ref at Global (owner 2026-12-23: IP users and IP administrators may close a right), and must hold no prvCreatesprk_iprenewal and no prvDeletesprk_iprenewal (uac-r2 ruling 2026-12-17 (2): renewal rows come only from the BFF's app-only writers, W3 and onboarding's import; a person never creates or deletes one; IpRoleSecureRecordDepthGuardTests pins the role files and Set-IpPartySchema.ps1). Spaarke Ontology Service gains prvWritesprk_ipright, prvAppendsprk_ipright, prvAppendTosprk_ipclosedreason_ref and prvAppendTosprk_ipstage_ref at Global: the writer that records the Decision Record of a close also writes the closed right (IpCloseWriterRoleGuardTests pins the grant; scripts/Set-OntologyWriterIpCloseGrant.ps1 is its live twin). No role loses a privilege. When the role files gain Read, Write, Append and AppendTo on sprk_iprenewal at Deep (task-063-notes.md, K2), this file's IP present lists gain them too. 1.5.0.0's own source text follows. customer-provisioning-orchestration-r1, 2026-12-24: cumulative from 1.4.0.1 (role XML diff of the published 1.4.0.1, master 353d811eb2, to the 1.5.0.0 source, master 3d6231a1c1). Spaarke Core User and Spaarke Basic User gain prvReadsprk_agentprofile and prvReadsprk_agentprofileversion at Basic (#4397, gap CR2-AGENTPROFILE). Spaarke Billing Administrator gains prvCreatesprk_ratecard, prvCreatesprk_ratecardrate and prvCreatesprk_Timekeeper at Basic (#4470, gap ISS-084). No role loses a privilege. Cumulative: every 1.4.0.1 expectation is carried unchanged.",
   "note": "absent = must not be held at any depth. present = must be held at exactly this depth. Checked on the ROOT copy of each role (inherited copies report the root's set). Only a managed stage-and-upgrade removes privileges from a managed role; a leftover after a plain update import is an import-method error, and a privilege added by hand after the last import is drift.",
   "roles": {
     "Spaarke Console User": {
@@ -262,7 +262,11 @@
         "prvCreatesprk_DecisionRecord": "Global",
         "prvReadsprk_DecisionRecord": "Global",
         "prvAppendTosprk_ipfamily": "Global",
-        "prvAppendTosprk_ipright": "Global"
+        "prvAppendTosprk_ipright": "Global",
+        "prvWritesprk_ipright": "Global",
+        "prvAppendsprk_ipright": "Global",
+        "prvAppendTosprk_ipclosedreason_ref": "Global",
+        "prvAppendTosprk_ipstage_ref": "Global"
       }
     },
     "Spaarke Billing Administrator": {
