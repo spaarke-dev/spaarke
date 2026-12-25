@@ -97,17 +97,17 @@ public sealed class TypeOnlyRegardingPairCheck : IRowCheck
             RegardingPairShape.None or RegardingPairShape.Whole => CheckResult.Accept,
             RegardingPairShape.TypeOnly => CheckResult.Reject(TypeOnlyPairCode, typeColumn,
                 $"A {_table} names what kind of record it is regarding ('{typeColumn}') but not which one ('{idColumn}'); "
-                + CompleteThePair),
+                + CompleteThePair, isLasting: true),
             RegardingPairShape.IdOnly => CheckResult.Reject(IdOnlyPairCode, idColumn,
                 $"A {_table} names which record it is regarding ('{idColumn}') but not what kind ('{typeColumn}'); "
-                + CompleteThePair),
+                + CompleteThePair, isLasting: true),
             RegardingPairShape.Undecided => CheckResult.Reject(UndecidedCode, typeColumn,
                 $"A {_table} does not name its record type ('{typeColumn}') by its id alone, so which record type it is cannot be told; "
                 + "send the record type's id and no alternate key."),
             _ => CheckResult.Reject(UnusablePairCode, pair.FaultColumn,
                 pair.FaultColumn == idColumn
                     ? $"The regarding id ('{idColumn}') of a {_table} is not a record id."
-                    : $"The regarding type ('{typeColumn}') of a {_table} is not a reference to a record type."),
+                    : $"The regarding type ('{typeColumn}') of a {_table} is not a reference to a record type.", isLasting: true),
         };
     }
 }

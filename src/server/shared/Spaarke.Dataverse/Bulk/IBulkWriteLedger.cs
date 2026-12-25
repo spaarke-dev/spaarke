@@ -3,8 +3,9 @@ using System.Collections.Concurrent;
 namespace Spaarke.Dataverse.Bulk;
 
 /// <summary>
-/// A row of a completed chunk that was not written: refused by the registry, or a row fault Dataverse named. Kept in the ledger
-/// so a resumed run still reports it by name (FR-14) after the run that sent it was stopped before returning its result.
+/// A row of a completed chunk that was not written: a lasting refusal (<see cref="BulkWriteRowResult.IsLasting"/>), or a row fault
+/// Dataverse named. Kept in the ledger so a resumed run still reports it by name (FR-14) after the run that sent it was stopped before
+/// returning its result.
 /// </summary>
 /// <param name="SourceId">The row's source id.</param>
 /// <param name="Status"><see cref="BulkWriteRowStatus.Rejected"/> or <see cref="BulkWriteRowStatus.Failed"/>.</param>

@@ -572,6 +572,42 @@ public class BulkRecordWriterTests
         fake.WriteCounts.Should().NotContainKey("SRC-00001").And.NotContainKey("SRC-00002");
     }
 
+    /// <summary>The owner is handed to the writer and the stored row belongs to another load: neither is a value of the source row.</summary>
+    [Fact]
+    public async Task WriteAsync_RefusalOfTheWritersOwnThatTheSourceRowDoesNotCause_IsNotRecordedAndTheRowIsLoadedOncePutRight()
+    {
+        var fake = new FakeDataverse();
+        fake.Existing("SRC-00001", batch: OtherBatchId);
+        var ledger = new InMemoryBulkWriteLedger();
+        var rows = Rows(3);
+
+        var first = await NewWriter(fake, ledger: ledger).WriteAsync(Request([rows[0] with { Owner = null }, rows[1], rows[2]]));
+
+        first.Rows.Select(r => (r.Code, r.IsLasting)).Should().Equal(
+            (BulkWriteCodes.OwnerUnbound, false), (BulkWriteCodes.RowOwnedByOtherBatch, false), (null, false));
+        (await ledger.ReadAsync(BatchId, Table)).Should().BeEmpty();
+
+        fake.DeleteByUser("SRC-00001");
+        var second = await NewWriter(fake, ledger: ledger).WriteAsync(Request(rows));
+
+        second.Rows.Select(r => r.Status).Should().Equal(BulkWriteRowStatus.Created, BulkWriteRowStatus.Created, BulkWriteRowStatus.Updated);
+        (await ledger.ReadAsync(BatchId, Table)).Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task WriteAsync_RowRefusedForItsOwnKeyOrColumnsBeforeItIsInAChunk_IsRefusedForGood()
+    {
+        var result = await NewWriter(new FakeDataverse()).WriteAsync(Request(
+        [
+            Owned(" ", Values("n")),
+            Owned("SRC-A", new Dictionary<string, object?> { ["owningteam"] = OwnerTeam }),
+            Owned("SRC-B", new Dictionary<string, object?> { ["sprk_name"] = new object() }),
+        ]));
+
+        result.Rows.Select(r => (r.Code, r.IsLasting)).Should().Equal(
+            (BulkWriteCodes.SourceIdInvalid, true), (BulkWriteCodes.OwnershipColumnRefused, true), (BulkWriteCodes.ValueUnsupported, true));
+    }
+
     [Fact]
     public async Task WriteAsync_StoredRowChangesAfterTheKeyedRead_RejectedConcurrentEditNothingWrittenAndRereadNextRun()
     {
@@ -781,7 +817,8 @@ public class BulkRecordWriterTests
         rerun.Rows[50].Should().BeEquivalentTo(new BulkWriteRowResult(
             50, "SRC-00050", BulkWriteRowStatus.Failed, Code: BulkFaultCodes.RowFaulted, ErrorCode: FakeDataverse.PoisonErrorCode));
         rerun.Rows[60].Should().BeEquivalentTo(new BulkWriteRowResult(
-            60, "SRC-00060", BulkWriteRowStatus.Rejected, Code: FakeRegistry.RejectCode, Column: "sprk_name"));
+            60, "SRC-00060", BulkWriteRowStatus.Rejected, Code: FakeRegistry.RejectCode, Column: "sprk_name")
+        { IsLasting = true });
         rerun.Rows.Where(r => r.InputIndex is not 50 and not 60)
             .Should().OnlyContain(r => r.Status == BulkWriteRowStatus.Skipped && r.Code == BulkWriteCodes.LedgerCompleted);
         rerun.FailedCount.Should().Be(1);
@@ -2105,7 +2142,7 @@ public class BulkRecordWriterTests
 
             IReadOnlyList<InvariantRowDecision> decisions = rows
                 .Select(row => RejectSourceIds.Contains((string)row.Row[LandingColumns.SourceId])
-                    ? InvariantRowDecision.Reject(RejectCode, "sprk_name", $"Name '{row.Row["sprk_name"]}' is not allowed")
+                    ? InvariantRowDecision.Reject(RejectCode, "sprk_name", $"Name '{row.Row["sprk_name"]}' is not allowed", isLasting: true)
                     : InvariantRowDecision.Accept(DeriveFor?.Invoke(row) ?? Derive))
                 .ToList();
             return Task.FromResult(decisions);

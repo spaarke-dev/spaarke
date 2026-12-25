@@ -340,13 +340,14 @@ public sealed record InvariantWriteContext
 public sealed record InvariantRowDecision
 {
     private InvariantRowDecision(
-        bool accepted, string? code, string? column, string? reason, IReadOnlyDictionary<string, object?> derivedValues)
+        bool accepted, string? code, string? column, string? reason, IReadOnlyDictionary<string, object?> derivedValues, bool isLasting = false)
     {
         IsAccepted = accepted;
         Code = code;
         Column = column;
         Reason = reason;
         DerivedValues = derivedValues;
+        IsLasting = isLasting;
     }
 
     /// <summary>True when every check accepted the row.</summary>
@@ -361,6 +362,11 @@ public sealed record InvariantRowDecision
     /// <summary>For a rejection, the explanation. It may quote row values: the writer returns it and never logs it (NFR-07).</summary>
     public string? Reason { get; }
 
+    /// <summary>For a rejection, whether it is lasting: the source row alone causes it, so the same row is refused again whatever else
+    /// changes. False unless the rejection says so (<see cref="CheckResult.IsLasting"/>). The writer records a chunk as complete only when
+    /// every rejection in it is lasting.</summary>
+    public bool IsLasting { get; }
+
     /// <summary>
     /// For an accepted row, the derived values to fill (contract §2.3). Each names a column the row did NOT supply
     /// (<see cref="RowSupply.IsSupplied"/>); the writer refuses the row (its <c>DerivationConflict</c> code) rather than
@@ -374,10 +380,14 @@ public sealed record InvariantRowDecision
         new(true, null, null, null, derivedValues ?? EmptyValues);
 
     /// <summary>The row fails a check and is never sent.</summary>
-    public static InvariantRowDecision Reject(string code, string? column, string reason)
+    /// <param name="code">The stable code.</param>
+    /// <param name="column">The column at fault, when there is one.</param>
+    /// <param name="reason">The explanation.</param>
+    /// <param name="isLasting">True only when the source row alone causes the rejection (<see cref="IsLasting"/>).</param>
+    public static InvariantRowDecision Reject(string code, string? column, string reason, bool isLasting = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(code);
-        return new(false, code, column, reason, EmptyValues);
+        return new(false, code, column, reason, EmptyValues, isLasting);
     }
 
     private static readonly IReadOnlyDictionary<string, object?> EmptyValues = new Dictionary<string, object?>();

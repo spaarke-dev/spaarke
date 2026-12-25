@@ -60,6 +60,9 @@ public sealed class MappingWorld
 
     public HashSet<string> NoMetadata { get; } = [];
 
+    /// <summary>The rules' table gives none of its rows.</summary>
+    public bool HidesRules { get; set; }
+
     /// <summary>Who may read field-secured columns: "own", "team", "administrator", or nobody.</summary>
     public string? Grant { get; set; }
 
@@ -91,6 +94,7 @@ public sealed class MappingWorld
             rule.Id = Guid.NewGuid();
         foreach (var troubled in new[] { Faults, FurtherPage, MetadataFaults, NoMetadata })
             troubled.Clear();
+        HidesRules = false;
     }
 
     public int ReadsOf(string table) => Reads.Count(q => q.EntityName == table);
@@ -185,7 +189,7 @@ public sealed class MappingWorld
                 ? query.Criteria.Conditions.Single(c => c.AttributeName == "attributelogicalname").Values
                     .Select(c => new Entity("fieldpermission", Guid.NewGuid()) { ["attributelogicalname"] = c, ["entityname"] = Matter })
                 : [],
-            RuleRows => Facts.Rules.Select(RuleRow).Concat(MoreRules).Where(r => Meets(r, query)),
+            RuleRows => HidesRules ? [] : Facts.Rules.Select(RuleRow).Concat(MoreRules).Where(r => Meets(r, query)),
             _ => Rows.GetValueOrDefault(query.EntityName, []).Where(r => Meets(r, query)),
         };
         return new EntityCollection([.. rows.Select(r => Projected(r, query))]) { MoreRecords = FurtherPage.Contains(query.EntityName) };

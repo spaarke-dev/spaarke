@@ -56,6 +56,7 @@
     <constraint source="bff-extensions">Scope: the PR. States the Placement Justification (planners are BFF domain code; the handler calls them) and the publish-size delta against a fresh master build (≤ 60 MB). No new package.</constraint>
     <constraint source="ADR-015">Scope: logs. Ids, counts, codes, durations; never row values or search terms.</constraint>
     <constraint source="ADR-038">Scope: tests. Fake entity service and staging; route tests at the module boundary; no live Dataverse (live verify is 065).</constraint>
+    <constraint source="uac-r2, 2026-12-24, slice 4d-4 PR 3">Rows of a Secure family are not asked of `PlanFor`: ask Repair's plan-only answer. It writes nothing; a difference is reported and never repaired; "could not be told" is counted and reported as its own result, never as fine. Every other row is asked of `PlanFor` with the operation the load used.</constraint>
   </constraints>
 
   <knowledge>

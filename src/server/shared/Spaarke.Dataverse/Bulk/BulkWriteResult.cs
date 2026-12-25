@@ -41,7 +41,13 @@ public sealed record BulkWriteRowResult(
     string? Code = null,
     string? Column = null,
     string? Reason = null,
-    int? ErrorCode = null);
+    int? ErrorCode = null)
+{
+    /// <summary>For a <see cref="BulkWriteRowStatus.Rejected"/> row, whether the refusal is lasting: the source row alone causes it, so the
+    /// same row is refused again whatever else changes. False for every other refusal and status: the row can be loaded once the cause is
+    /// put right. A chunk with a refusal that is not lasting is not recorded, so the next run judges it again.</summary>
+    public bool IsLasting { get; init; }
+}
 
 /// <summary>
 /// Pacing and failure facts for one call (NFR-09): ids, counts, codes and durations only.
@@ -163,7 +169,8 @@ public static class BulkWriteCodes
     public const string ConcurrentEdit = "onboarding.concurrent_edit";
 
     /// <summary>The stored row holding the landing key was written by a different import batch (or by none): a batch writes only its
-    /// own source keys, so the row is rejected, never overwritten (contract §2.7 landing-key ownership).</summary>
+    /// own source keys, so the row is rejected, never overwritten (contract §2.7 landing-key ownership). Its chunk is not recorded, because
+    /// the stored row is the cause.</summary>
     public const string RowOwnedByOtherBatch = "onboarding.row_owned_by_other_batch";
 
     /// <summary>The row is filed under a row of the same call. Every row is judged before the first is sent, so its parent is judged as
@@ -172,7 +179,7 @@ public static class BulkWriteCodes
     public const string ParentInSameCall = "onboarding.parent_in_same_call";
 
     /// <summary>A Create row with no <see cref="BulkWriteRow.Owner"/>, or one that is not a team or user with an id: the Create seam refuses it and never sends it (contract §2.8; until task
-    /// 015's batch owner route exists, every Create row is refused this way).</summary>
+    /// 015's batch owner route exists, every Create row is refused this way). Its chunk is not recorded, because the owner is not a value of the source.</summary>
     public const string OwnerUnbound = "onboarding.owner_unbound";
 
     /// <summary>The row's caller columns, or the invariant registry's derived values, name an ownership column a load never writes

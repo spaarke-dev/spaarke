@@ -15,9 +15,18 @@ namespace Spaarke.Dataverse.Invariants;
 /// not received, while the rest of its plan is kept.</para>
 /// <para><b>A read is an answer only when it is whole.</b> A further page, a rule that came back without its id or its active flag, a table
 /// without metadata, and a fault are not. Cancellation propagates.</para>
+/// <para><b>Nothing where something is always held is no answer either.</b> With a Read narrower than Global, Dataverse leaves rows out and
+/// says nothing. So these are not whole:</para>
+/// <list type="bullet">
+/// <item>a record-type catalog without any row (<see cref="RecordTypeTableLoader"/> then fails its call);</item>
+/// <item>a catalog without the table that is loaded, which every environment holds;</item>
+/// <item>a profile without any rule. The rules are read whatever their flag, so a profile whose rules are all inactive is told from it: that
+/// one maps nothing, which is an answer.</item>
+/// </list>
+/// <para>A source table without a record type stays an answer, because not every table has one: no profile can name it.</para>
 /// <para><b>The identity needs Read at Global</b> on <c>sprk_recordtype_ref</c>, <c>sprk_fieldmappingprofile</c> and
-/// <c>sprk_fieldmappingrule</c>. Without any Read the query fails, which is told; with a narrower depth Dataverse leaves rows out of the
-/// answer and says nothing, so no code here can tell.</para>
+/// <c>sprk_fieldmappingrule</c>. Without any Read the query fails, which is told. A profile, a source's record type or some of a profile's
+/// rules left out of an answer cannot be told here: the check of the identity's role proves the depth.</para>
 /// <para><b>"Active" is Repair's:</b> a profile by its <c>statecode</c>, a rule by <c>sprk_isactive</c>. No state of a record type is looked at.</para>
 /// <para>One ask at a time: chunks that ask together wait for the first one's answer instead of reading again.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: <c>DataverseWebApiService.GetFieldMappingProfileWithRulesAsync</c>.
@@ -139,15 +148,15 @@ public sealed class MappingPlanSource
     private async Task<MappingPlan?> ReadPlanAsync((string Target, string Source) pair, RecordTypes types, CancellationToken ct)
     {
         var (targets, sources) = (types.Of(pair.Target), types.Of(pair.Source));
-        if (targets.Count == 0 || sources.Count == 0)
+        if (targets.Count != 1 || sources.Count > 1)
+        {
+            return MappingPlan.Undetermined; // the table that is loaded has one record type everywhere
+        }
+
+        if (sources.Count == 0)
         {
             // A profile names both tables by their record types. A type without a table could be the missing one.
             return types.EveryTypeNamesATable ? MappingPlan.NoProfile : MappingPlan.Undetermined;
-        }
-
-        if (targets.Count > 1 || sources.Count > 1)
-        {
-            return MappingPlan.Undetermined;
         }
 
         var profiles = await WholeAsync(ProfileTable, [ProfileTable + "id"], ct,
@@ -157,8 +166,14 @@ public sealed class MappingPlanSource
             return profiles.Count == 0 ? MappingPlan.NoProfile : MappingPlan.SeveralProfiles;
         }
 
-        var rules = (await WholeAsync(RuleTable, FieldMappingColumns.RuleColumns, ct,
-            (ProfileTable, profiles[0].Id), ("sprk_isactive", true)).ConfigureAwait(false)).Select(RuleOf).ToList();
+        // Whatever their flag: a profile without any rule was not read whole, one with inactive rules only maps nothing.
+        var held = await WholeAsync(RuleTable, FieldMappingColumns.RuleColumns, ct, (ProfileTable, profiles[0].Id)).ConfigureAwait(false);
+        if (held.Count == 0)
+        {
+            return MappingPlan.Undetermined;
+        }
+
+        var rules = held.Select(RuleOf).Where(rule => rule.IsActive).ToList();
         return rules.Count == 0
             ? MappingPlan.Found(pair.Source, rules, NoColumns, NoColumns, null)
             : MappingPlan.Found(
@@ -166,8 +181,19 @@ public sealed class MappingPlanSource
                 null);
     }
 
-    private async Task<RecordTypes> TypesAsync(CancellationToken ct) =>
-        _types ??= new RecordTypes(await WholeAsync(RecordTypeTable, [RecordTypeTableColumn], ct).ConfigureAwait(false));
+    /// <summary>The catalog. Throws when it was not read whole; every environment holds record types, so one without a row was not.</summary>
+    private async Task<RecordTypes> TypesAsync(CancellationToken ct)
+    {
+        if (_types is null)
+        {
+            var rows = await WholeAsync(RecordTypeTable, [RecordTypeTableColumn], ct).ConfigureAwait(false);
+            _types = rows.Count > 0
+                ? new RecordTypes(rows)
+                : throw new InvalidOperationException($"The rows of {RecordTypeTable} were not read whole.");
+        }
+
+        return _types;
+    }
 
     private async Task<IReadOnlyDictionary<string, ColumnMetadata>> ColumnsAsync(string table, CancellationToken ct)
     {
@@ -217,12 +243,12 @@ public sealed class MappingPlanSource
     }
 
     /// <summary>One rule row as the profile reader maps it (<see cref="DataverseWebApiService.MapToFieldMappingRuleEntity"/>).</summary>
-    /// <exception cref="InvalidOperationException">The row does not state that it is active, although only active rules were asked for: it was
-    /// not read whole, and a rule is never dropped for that.</exception>
+    /// <exception cref="InvalidOperationException">The row does not state whether it is active: it was not read whole, and a rule is never
+    /// dropped for that.</exception>
     internal static FieldMappingRuleEntity RuleOf(Entity row)
     {
         int Choice(string column) => row.GetAttributeValue<OptionSetValue>(column)?.Value ?? 0;
-        if (row.GetAttributeValue<bool?>("sprk_isactive") != true)
+        if (row.GetAttributeValue<bool?>("sprk_isactive") is not { } isActive)
         {
             throw new InvalidOperationException("A field-mapping rule came back without its active flag.");
         }
@@ -243,7 +269,7 @@ public sealed class MappingPlanSource
             Expression = row.GetAttributeValue<string>("sprk_expression"),
             IsCascadingSource = row.GetAttributeValue<bool?>("sprk_iscascadingsource") ?? false,
             ExecutionOrder = row.GetAttributeValue<int?>("sprk_executionorder") ?? 0,
-            IsActive = true,
+            IsActive = isActive,
             SyncMode = Choice("sprk_syncmode"),
         };
     }

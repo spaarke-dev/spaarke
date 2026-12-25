@@ -190,29 +190,143 @@ public class BulkRecordWriterRegistryInputTests
         }
     }
 
-    public static TheoryData<string> Corrections() => new() { "the creator is mapped", "the source's owner column is taken out" };
-
     /// <summary>A refusal is recorded for the input it judged. The corrected row is changed input: the call is refused, and the old
     /// refusal is not reported again for it. The same input is still answered from the ledger.</summary>
-    [Theory]
-    [MemberData(nameof(Corrections))]
-    public async Task ARecordedRefusal_IsNotReplayedForACorrectedRow(string correction)
+    [Fact]
+    public async Task ARecordedRefusal_IsNotReplayedForACorrectedRow()
     {
         var fake = Dataverse();
         var ledger = new InMemoryBulkWriteLedger();
         var corrected = Bare(Row, ("sprk_eventnumber", "LEGACY-1"));
-        var (judged, code) = correction == "the creator is mapped"
-            ? (corrected with { MappedCreatorId = null }, OwnerCheck.NoSourceCode)
-            : (Bare(Row, ("sprk_eventnumber", "LEGACY-1"), ("ownerid", null)), ServerOwnedColumnRule.BlockedColumnCode);
+        var judged = Bare(Row, ("sprk_eventnumber", "LEGACY-1"), ("ownerid", null));
         Task<BulkWriteResult> Load(BulkWriteRow row) => WriteAsync(fake, Admitting.Over(WithAnAttorney()), r => r, ledger, ChunkSize, row);
 
-        (await Load(judged)).Rows[0].Code.Should().Be(code);
-        (await Load(judged)).Rows[0].Code.Should().Be(code);
+        (await Load(judged)).Rows[0].Code.Should().Be(ServerOwnedColumnRule.BlockedColumnCode);
+        (await Load(judged)).Rows[0].Code.Should().Be(ServerOwnedColumnRule.BlockedColumnCode);
         var act = () => Load(corrected);
 
         (await act.Should().ThrowAsync<BulkWriteRefusedException>()).Which.Code.Should().Be(BulkWriteCodes.LedgerInputMismatch);
         fake.Calls.Should().BeEmpty();
         (await WriteAsync(fake, Admitting.Over(WithAnAttorney()), corrected)).Rows[0].Status.Should().Be(BulkWriteRowStatus.Created);
+    }
+
+    // ── Which refusals are recorded ───────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>Why the row under the matter is refused, by which code, and what puts it right. The second row names no record.</summary>
+    public static TheoryData<string, string> CausesThatPass() => new()
+    {
+        { "the field-mapping rules could not be read", FieldMappingFromFilingParentCheck.UndecidedCode },
+        { "the matter is Secure", FieldMappingFromFilingParentCheck.SourceSecureCode },
+        { "who owns the row was not answered", OwnerCheck.UndecidedCode },
+        { "no owner was given", OwnerCheck.RefusedCode },
+        { "a rule failed", RecordInvariantRegistry.FaultCode },
+    };
+
+    /// <summary>One ledger, every registered rule. The chunk is not recorded; once the cause is gone the refused row is created, and the row
+    /// that was written the first time is found by its key and updated: the same record, no second one.</summary>
+    [Theory]
+    [MemberData(nameof(CausesThatPass))]
+    public async Task ARefusalThatPasses_IsNotRecorded_AndTheRowIsCreatedOnceItsCauseIsGone(string cause, string code)
+    {
+        const string free = "SRC-FREE";
+        var (fake, ledger, world, healed) = (Dataverse(), new InMemoryBulkWriteLedger(), new MappingWorld(), false);
+        world.Facts.Answer = question => healed || !question.Parents.Any() ? OwnerFixture.Answer(question) : cause switch
+        {
+            "who owns the row was not answered" => OwnerAnswer.Undecided,
+            "no owner was given" => OwnerAnswer.Refused("test.no_owner", OwnerFixture.ParentsAtTheEnd(question, null, null)),
+            _ => OwnerFixture.Answer(question),
+        };
+        if (cause == "the field-mapping rules could not be read")
+            world.Faults.Add(MappingWorld.RuleRows);
+        if (cause == "the matter is Secure")
+            world.Facts.Parent["sprk_issecure"] = true;
+        var failing = new InvariantEntry(Event, 1, new FailingUnderAMatter(() => cause == "a rule failed" && !healed));
+        var registry = Admitting.Over(world.Facts, failing);
+        BulkWriteRow[] rows = [Under(Row), Bare(free, ("sprk_eventnumber", "LEGACY-FREE"))];
+        Task<BulkWriteResult> Load() => WriteAsync(fake, registry, r => r, ledger, ChunkSize, rows);
+
+        var first = await Load();
+
+        first.Rows.Select(r => (r.Status, r.Code, r.IsLasting)).Should().Equal(
+            (BulkWriteRowStatus.Rejected, code, false), (BulkWriteRowStatus.Created, null, false));
+        first.Metrics.ChunksIncomplete.Should().Be(1);
+        (await ledger.ReadAsync(FieldMappingFixture.Batch, Event)).Should().BeEmpty(cause);
+        var record = fake.IdOf(free);
+
+        healed = true;
+        world.Heal();
+        world.Facts.Parent["sprk_issecure"] = false;
+        var second = await Load();
+
+        second.Rows.Select(r => (r.Status, r.Code)).Should().Equal((BulkWriteRowStatus.Created, null), (BulkWriteRowStatus.Updated, null));
+        fake.StoredValue(Row, ClientName).Should().Be("Acme");
+        fake.IdOf(free).Should().Be(record);
+        fake.Calls.SelectMany(c => c.Requests).Should().ContainSingle().Which.Should().BeOfType<UpdateRequest>();
+        fake.WriteCounts.Should().BeEquivalentTo(new Dictionary<string, int> { [Row] = 1, [free] = 2 });
+        (await ledger.ReadAsync(FieldMappingFixture.Batch, Event)).Should().ContainSingle().Which.Unwritten.Should().BeEmpty();
+
+        (await Load()).Rows.Should().OnlyContain(r => r.Status == BulkWriteRowStatus.Skipped && r.Code == BulkWriteCodes.LedgerCompleted);
+        registry.Contexts.Should().HaveCount(2, "the third load is answered from the ledger");
+    }
+
+    /// <summary>Who a row was created for, and who loads, are not columns of the source: a corrected call is judged, not refused as changed
+    /// input.</summary>
+    [Theory]
+    [InlineData("the creator is mapped", OwnerCheck.NoSourceCode)]
+    [InlineData("the loading identity is stated", UnchangedSinceLoadCheck.UndecidedCode)]
+    public async Task ARefusalForWhatTheCallDidNotState_IsNotRecorded_AndTheCorrectedCallLoadsTheRow(string correction, string code)
+    {
+        var (fake, ledger, isCreator) = (Dataverse(), new InMemoryBulkWriteLedger(), correction == "the creator is mapped");
+        var row = Bare(Row, ("sprk_eventnumber", "LEGACY-1"));
+        if (!isCreator)
+            await WriteAsync(fake, Admitting.Over(WithAnAttorney()), row);
+        Task<BulkWriteResult> Load(bool corrected) => WriteAsync(fake, Admitting.Over(WithAnAttorney()),
+            r => corrected || isCreator ? r : r with { LoadingIdentityId = null }, ledger, ChunkSize,
+            corrected || !isCreator ? row : row with { MappedCreatorId = null });
+
+        (await Load(corrected: false)).Rows[0].Code.Should().Be(code);
+        (await ledger.ReadAsync(FieldMappingFixture.Batch, Event)).Should().BeEmpty();
+
+        (await Load(corrected: true)).Rows[0].Status.Should().Be(isCreator ? BulkWriteRowStatus.Created : BulkWriteRowStatus.Updated);
+    }
+
+    /// <summary>The source row alone causes it, so it is recorded with its chunk and reported again without a rule being asked.</summary>
+    [Fact]
+    public async Task ALastingRefusal_IsRecorded_AndReplayedWithoutARegistryCall()
+    {
+        var (fake, ledger) = (Dataverse(), new InMemoryBulkWriteLedger());
+        BulkWriteRow[] rows = [Bare(Row, ("sprk_eventnumber", " ")), Under("SRC-GOOD")];
+
+        var first = await WriteAsync(fake, Admitting.Over(WithAnAttorney()), r => r, ledger, ChunkSize, rows);
+        var asked = Admitting.Over(WithAnAttorney());
+        var again = await WriteAsync(fake, asked, r => r, ledger, ChunkSize, rows);
+
+        first.Rows[1].Status.Should().Be(BulkWriteRowStatus.Created);
+        foreach (var refused in new[] { first.Rows[0], again.Rows[0] })
+            (refused.Status, refused.Code, refused.IsLasting).Should().Be((BulkWriteRowStatus.Rejected, RecordNumberCheck.NumberRequiredCode, true));
+        (await ledger.ReadAsync(FieldMappingFixture.Batch, Event)).Should().ContainSingle().Which.Unwritten.Should().ContainSingle();
+        again.Rows[1].Code.Should().Be(BulkWriteCodes.LedgerCompleted);
+        asked.Contexts.Should().BeEmpty();
+        fake.Calls.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task AChunkWithALastingRefusalAndOneThatPasses_IsNotRecorded()
+    {
+        var (fake, ledger, world) = (Dataverse(), new InMemoryBulkWriteLedger(), new MappingWorld());
+        world.Faults.Add(MappingWorld.RuleRows);
+        BulkWriteRow[] rows = [Bare("SRC-NO-NUMBER", ("sprk_eventnumber", " ")), Under(Row)];
+
+        var first = await WriteAsync(fake, Admitting.Over(world.Facts), r => r, ledger, ChunkSize, rows);
+        first.Rows.Select(r => r.IsLasting).Should().Equal(true, false);
+        (await ledger.ReadAsync(FieldMappingFixture.Batch, Event)).Should().BeEmpty();
+        world.Heal();
+
+        var second = await WriteAsync(fake, Admitting.Over(world.Facts), r => r, ledger, ChunkSize, rows);
+
+        second.Rows.Select(r => r.Code).Should().Equal(RecordNumberCheck.NumberRequiredCode, null);
+        second.Rows[1].Status.Should().Be(BulkWriteRowStatus.Created);
+        (await ledger.ReadAsync(FieldMappingFixture.Batch, Event)).Should().ContainSingle();
     }
 
     // ── The batch that created the row loads it again before its release ──────────────────────────────────────────────
@@ -436,6 +550,8 @@ public class BulkRecordWriterRegistryInputTests
     {
         public static Admitting Over(FieldMappingFixture world, Guid? createdBy = null) => new(world.Registry(Event), createdBy);
 
+        public static Admitting Over(FieldMappingFixture world, InvariantEntry extra) => new(world.Registry(Event, extra), null);
+
         public static Admitting Everything() => new(null, null);
 
         public List<InvariantRow> Rows { get; } = [];
@@ -456,5 +572,14 @@ public class BulkRecordWriterRegistryInputTests
                 : inner.EvaluateAsync(tableLogicalName,
                     [.. rows.Select(r => createdBy is null || r.Operation.StoredRow is null ? r : r with { CreatedByBatchId = createdBy })], context, ct);
         }
+    }
+
+    /// <summary>A rule that fails on a row filed under a matter while it is told to.</summary>
+    private sealed class FailingUnderAMatter(Func<bool> fails) : IRowCheck
+    {
+        public string Name => "fails";
+
+        public CheckResult Check(InvariantRow row, InvariantWriteContext context, IReferenceSnapshot refs) =>
+            fails() && row.GetMergedValue(MatterLookup(Event)) is not null ? throw new InvalidOperationException("Test.") : CheckResult.Accept;
     }
 }

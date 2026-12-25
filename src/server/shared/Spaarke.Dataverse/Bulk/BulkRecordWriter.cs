@@ -52,9 +52,10 @@ namespace Spaarke.Dataverse.Bulk;
 /// concurrency setting and <c>UpdateMultiple</c>'s is request-wide (one conflict would roll back the whole request without
 /// naming the row), so the check is carried per row only by <c>UpdateRequest</c>. A conflict is rejected
 /// <see cref="BulkWriteCodes.ConcurrentEdit"/>, never retried blindly.</item>
-/// <item>Record a chunk in the ledger only when Dataverse confirmed every row of it with a lasting outcome (see
-/// <see cref="IsConfirmed"/>): an undecided or conflicting row, a transient row fault or an unknown outcome leaves the chunk
-/// unrecorded, so the next run reads it again instead of replaying a failure.</item>
+/// <item>Record a chunk in the ledger only when every row of it has a lasting outcome (see <see cref="IsConfirmed"/>): a refusal that
+/// is not lasting (<see cref="BulkWriteRowResult.IsLasting"/>), a transient row fault or an unknown outcome leaves the chunk unrecorded.
+/// The next run reads it again instead of replaying a failure: the rows this run wrote are found by their landing key and updated, never
+/// created twice, and the others are judged again.</item>
 /// </list>
 /// <para><b>Unknown outcomes are read, never assumed (K4, review F2).</b> A create whose outcome is unknown (a lost reply, or a
 /// duplicate-key fault: an earlier attempt may have created the row) is resolved by a keyed read: a stored row carrying this
@@ -280,7 +281,7 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
             var sourceId = rows[i].SourceId;
             if (SourceKey.ValidateSourceId(sourceId) is { } code)
             {
-                run.Outcomes[i] = new BulkWriteRowResult(i, sourceId, BulkWriteRowStatus.Rejected, Code: code, Column: LandingColumns.SourceId);
+                run.Outcomes[i] = new BulkWriteRowResult(i, sourceId, BulkWriteRowStatus.Rejected, Code: code, Column: LandingColumns.SourceId) { IsLasting = true };
                 continue;
             }
 
@@ -304,7 +305,10 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
             {
                 // Named at all (even with a null value) is a mapping error: rejected, never dropped (uac-r2 review round 1).
                 run.Outcomes[index] = new BulkWriteRowResult(
-                    index, row.SourceId, BulkWriteRowStatus.Rejected, Code: BulkWriteCodes.OwnershipColumnRefused, Column: ownershipColumn);
+                    index, row.SourceId, BulkWriteRowStatus.Rejected, Code: BulkWriteCodes.OwnershipColumnRefused, Column: ownershipColumn)
+                {
+                    IsLasting = true,
+                };
                 continue;
             }
 
@@ -325,7 +329,10 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
             if (!TryComputeEtag(attributes, row.Owner, out var etag, out var badColumn))
             {
                 run.Outcomes[index] = new BulkWriteRowResult(
-                    index, row.SourceId, BulkWriteRowStatus.Rejected, Code: BulkWriteCodes.ValueUnsupported, Column: badColumn);
+                    index, row.SourceId, BulkWriteRowStatus.Rejected, Code: BulkWriteCodes.ValueUnsupported, Column: badColumn)
+                {
+                    IsLasting = true,
+                };
                 continue;
             }
 
@@ -503,6 +510,9 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
                 run.Outcomes[row.Index] = unwritten.TryGetValue(row.SourceId, out var earlier)
                     ? new BulkWriteRowResult(
                         row.Index, row.SourceId, earlier.Status, Code: earlier.Code, Column: earlier.Column, ErrorCode: earlier.ErrorCode)
+                    {
+                        IsLasting = earlier.Status == BulkWriteRowStatus.Rejected, // no other rejection is recorded
+                    }
                     : new BulkWriteRowResult(row.Index, row.SourceId, BulkWriteRowStatus.Skipped, Code: BulkWriteCodes.LedgerCompleted);
             }
         }
@@ -986,7 +996,10 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
         if (!decision.IsAccepted)
         {
             run.Outcomes[row.Index] = new BulkWriteRowResult(
-                row.Index, row.SourceId, BulkWriteRowStatus.Rejected, Code: decision.Code, Column: decision.Column, Reason: decision.Reason);
+                row.Index, row.SourceId, BulkWriteRowStatus.Rejected, Code: decision.Code, Column: decision.Column, Reason: decision.Reason)
+            {
+                IsLasting = decision.IsLasting,
+            };
             return;
         }
 
@@ -1044,6 +1057,7 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
         }
     }
 
+    /// <summary>A refusal of the writer's own that is not lasting: what was read, the owner it was handed or the call is why.</summary>
     private static BulkWriteRowResult Rejected(PreparedRow row, string code, string? column) =>
         new(row.Index, row.SourceId, BulkWriteRowStatus.Rejected, Code: code, Column: column);
 
@@ -1144,16 +1158,16 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
     }
 
     /// <summary>
-    /// A row is settled when Dataverse confirmed a LASTING outcome for it (or it was refused for good before any send). Only then
-    /// can its chunk be recorded as complete; anything else is read and resent on the next run, never replayed from the ledger:
-    /// an undecided or conflicting row, a row whose parent was in the same call, an unknown outcome, a throttle, and a row fault whose
-    /// code a later run may not meet (<see cref="UnrecordableRowErrorCodes"/>).
+    /// A row is settled when its outcome is LASTING: Dataverse confirmed that it wrote the row, or named a fault a later run would meet
+    /// again, or the row was refused for a reason that lies in the source row alone (<see cref="BulkWriteRowResult.IsLasting"/>, which
+    /// the refusal itself states; no code is looked at). Only when every row of a chunk is settled is the chunk recorded as complete and
+    /// its refusals replayed from the ledger. Anything else is read and judged again on the next run: a refusal that is not lasting, an
+    /// unknown outcome, a throttle, and a row fault whose code a later run may not meet (<see cref="UnrecordableRowErrorCodes"/>).
     /// </summary>
     internal static bool IsConfirmed(BulkWriteRowResult outcome) => outcome.Status switch
     {
         BulkWriteRowStatus.Created or BulkWriteRowStatus.Updated => true,
-        BulkWriteRowStatus.Rejected =>
-            outcome.Code is not (BulkWriteCodes.OperationUndecided or BulkWriteCodes.ConcurrentEdit or BulkWriteCodes.ParentInSameCall),
+        BulkWriteRowStatus.Rejected => outcome.IsLasting,
         BulkWriteRowStatus.Failed => outcome.Code == BulkFaultCodes.RowFaulted
                                      && !(outcome.ErrorCode is { } errorCode && UnrecordableRowErrorCodes.Contains(errorCode)),
         _ => false,

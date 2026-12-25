@@ -73,7 +73,7 @@ public sealed class ServerOwnedColumnsCheck : IRowCheck
         return ServerOwnedColumnRule.FirstServerOwnedColumn(_table, _policy, SourceColumns(row), numberAllowed: true)
             is { } hit
             ? CheckResult.Reject(hit.Code, hit.Column,
-                $"Column '{hit.Column}' of a {_table} is set by Spaarke ({hit.Reason}); {RefusedColumnAdvice.For(_table, hit.Column, row)}.")
+                $"Column '{hit.Column}' of a {_table} is set by Spaarke ({hit.Reason}); {RefusedColumnAdvice.For(_table, hit.Column, row)}.", isLasting: true)
             : CheckResult.Accept;
     }
 

@@ -27,7 +27,8 @@ public enum MappingPlanState
 /// <remarks>
 /// <para><b>What a loader must prove.</b></para>
 /// <list type="number">
-/// <item>Every key gets an entry. A read that failed is <see cref="Undetermined"/>, never <see cref="NoProfile"/>.</item>
+/// <item>Every key gets an entry. A read that failed is <see cref="Undetermined"/>, never <see cref="NoProfile"/>; so is one without any
+/// record type, without the target table's, or without any rule of the profile, active or not.</item>
 /// <item>Every active profile of the pair was read: none is <see cref="NoProfile"/>, two or more is <see cref="SeveralProfiles"/>.</item>
 /// <item>Every active rule of the profile was read.</item>
 /// <item><c>sourceColumns</c> and <c>targetColumns</c> are the WHOLE metadata of the two tables, by logical name: a column missing

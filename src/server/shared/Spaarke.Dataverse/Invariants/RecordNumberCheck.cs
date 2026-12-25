@@ -274,7 +274,7 @@ public sealed class RecordNumberCheck : IRowCheck
         {
             return string.IsNullOrWhiteSpace(payload.Value)
                 ? new(CheckResult.Reject(NumberRequiredCode, _numberColumn,
-                    $"A new {_table} needs its record number ('{_numberColumn}'); map the legacy number."), null, null)
+                    $"A new {_table} needs its record number ('{_numberColumn}'); map the legacy number.", isLasting: true), null, null)
                 : Shape(payload.Value.Trim(), ownId: null);
         }
 
@@ -324,7 +324,8 @@ public sealed class RecordNumberCheck : IRowCheck
             ? new(Undecided("its number is not valid text"), null, null)
             : IsPlatformShape(FoldForCollation(number), _prefix)
             ? new(CheckResult.Reject(PlatformNumberShapeCode, _numberColumn,
-                $"The {_table}'s record number ('{_numberColumn}') has the platform's {_prefix} plus {RecordColumnSets.PlatformNumberDigits} digits shape, which the autonumber may issue later; keep legacy numbers out of it."),
+                $"The {_table}'s record number ('{_numberColumn}') has the platform's {_prefix} plus {RecordColumnSets.PlatformNumberDigits} digits shape, which the autonumber may issue later; keep legacy numbers out of it.",
+                isLasting: ownId is null), // a stored row can come to hold a number, and is then not given another
                 null, null)
             : _checksTaken
                 ? new(null, NumberKey(_table, number), ownId)

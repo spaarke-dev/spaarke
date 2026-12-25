@@ -49,7 +49,11 @@ public class MappingFactLoaderTests
 
         Case("no profile", MappingPlanState.NoProfile, w => w.Rows[MappingWorld.Profiles].Clear());
         Case("an inactive profile only", MappingPlanState.NoProfile, w => w.Rows[MappingWorld.Profiles] = [MappingWorld.Profile(MappingWorld.ProfileId, 1)]);
-        Case("a table without a record type", MappingPlanState.NoProfile, w => w.Rows[MappingWorld.Types].RemoveAt(0));
+        Case("a source's table without a record type", MappingPlanState.NoProfile, w => w.Rows[MappingWorld.Types].RemoveAt(0));
+        Case("no record type for the table that is loaded", MappingPlanState.Undetermined, w => w.Rows[MappingWorld.Types].RemoveAt(2));
+        Case("no record type for either table", MappingPlanState.Undetermined, w => w.Rows[MappingWorld.Types].RemoveAll(t => t.Id != InvoiceType));
+        Case("no record type at all", MappingPlanState.Undetermined, w => w.Rows[MappingWorld.Types].Clear());
+        Case("a profile without any rule", MappingPlanState.Undetermined, w => w.HidesRules = true);
         Case("two active profiles", MappingPlanState.SeveralProfiles, w => w.Rows[MappingWorld.Profiles].Add(MappingWorld.Profile(Guid.NewGuid())));
         Case("a further page of profiles", MappingPlanState.Undetermined, w => w.FurtherPage.Add(MappingWorld.Profiles));
         Case("a further page, although no profile came", MappingPlanState.Undetermined, w =>
@@ -102,6 +106,37 @@ public class MappingFactLoaderTests
         world.ReadsOf(Matter).Should().Be(0, "no rule needs the parent");
     }
 
+    /// <summary>The rules are read whatever their flag, so a profile whose rules are all inactive is told from one whose rules did not come
+    /// back: it maps nothing, which is an answer and is kept.</summary>
+    [Fact]
+    public async Task AProfileWithInactiveRulesOnly_MapsNothing_AndTheRowIsWritten()
+    {
+        var world = new MappingWorld();
+        world.Facts.Rules.ForEach(rule => rule.IsActive = false);
+
+        var plan = await world.Plan();
+        var decision = await world.Facts.Decide(NewUnderTheMatter(Event));
+
+        (plan.State, plan.Rules.Length).Should().Be((MappingPlanState.Found, 0));
+        decision.Code.Should().BeNull(decision.Reason);
+        world.Facts.Outcome!.Reason.Should().Be(LoadedMappingReason.NoRules);
+        (world.ReadsOf(MappingWorld.RuleRows), world.ReadsOf(Matter), world.MetadataReads.Count).Should().Be((1, 0, 0));
+        world.Reads.Single(q => q.EntityName == MappingWorld.RuleRows).Criteria.Conditions.Select(c => c.AttributeName).Should().Equal(MappingWorld.Profiles);
+    }
+
+    /// <summary>An inactive rule that does not say so is one that was not read whole, as an active one is.</summary>
+    [Fact]
+    public async Task ARuleWithoutItsActiveFlag_LeavesThePlanUndetermined()
+    {
+        var world = new MappingWorld();
+        var row = MappingWorld.RuleRow(Copy(ClientName, "sprk_x"));
+        row.Id = Guid.NewGuid();
+        row.Attributes.Remove("sprk_isactive");
+        world.MoreRules.Add(row);
+
+        (await world.Plan()).State.Should().Be(MappingPlanState.Undetermined);
+    }
+
     [Fact]
     public async Task ARecordTypeTheCatalogDoesNotHold_NamesNoPlan()
     {
@@ -151,6 +186,8 @@ public class MappingFactLoaderTests
     {
         var row = MappingWorld.RuleRow(Copy("sprk_a", "sprk_b"));
         MappingPlanSource.RuleOf(row).IsActive.Should().BeTrue("premise");
+        row["sprk_isactive"] = false;
+        MappingPlanSource.RuleOf(row).IsActive.Should().BeFalse("it says so");
         row.Attributes.Remove("sprk_isactive");
 
         var act = () => MappingPlanSource.RuleOf(row);
@@ -246,11 +283,16 @@ public class MappingFactLoaderTests
         world.ReadsOf(MappingWorld.Types).Should().Be(1);
     }
 
-    [Fact]
-    public async Task ACatalogThatWasNotRead_NeverReadsAsATypeThatNamesNothing()
+    [Theory]
+    [InlineData("a further page")]
+    [InlineData("no record type at all")]
+    public async Task ACatalogThatWasNotRead_NeverReadsAsATypeThatNamesNothing(string because)
     {
         var world = new MappingWorld();
-        world.FurtherPage.Add(MappingWorld.Types);
+        if (because == "a further page")
+            world.FurtherPage.Add(MappingWorld.Types);
+        else
+            world.Rows[MappingWorld.Types].Clear();
 
         var act = () => world.Load(RegardingRecordUrlCheck.RecordTypeTable, [MatterType]);
 
@@ -442,7 +484,8 @@ public class MappingFactLoaderTests
         { "the row has no version", w => w.Facts.Parent.RowVersion = null },
         { "the plan was not read", w => w.Faults.Add(MappingWorld.RuleRows) },
         { "no profile", w => w.Rows[MappingWorld.Profiles].Clear() },
-        { "no rules", w => w.Facts.Rules.Clear() },
+        { "a profile without any rule", w => w.HidesRules = true },
+        { "only inactive rules", w => w.Facts.Rules.ForEach(rule => rule.IsActive = false) },
     };
 
     /// <summary>Such an entry says "could not be told", never that the record does not exist. Without rules the row is settled before it is
@@ -458,8 +501,8 @@ public class MappingFactLoaderTests
 
         parent.State.Should().Be(FactState.Present, because);
         parent.Value!.State.Should().Be(MappingParentState.Undetermined, because);
-        var hasRules = because is not ("no profile" or "no rules");
-        if (because is "the plan was not read" || !hasRules)
+        var hasRules = because is not ("no profile" or "only inactive rules");
+        if (because is "the plan was not read" or "a profile without any rule" || !hasRules)
             world.ReadsOf(Matter).Should().Be(0, because);
         var decision = await world.Facts.Decide(NewUnderTheMatter(Event));
         decision.Code.Should().Be(hasRules ? Check.UndecidedCode : null, because);
