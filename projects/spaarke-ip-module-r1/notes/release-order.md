@@ -54,3 +54,9 @@ Notes:
 
 ## Before the IP branch goes to master
 - #4663 and #4666 are on the branch, with uac-r2's review. field-mapping-r1 gets the head of the PR and its difference from 3be5bbe089.
+
+## Added 2026-12-25
+
+- **Field mapping from an IP right.** Before an environment gets the first BFF build with this branch: a read-only look that no active field-mapping profile runs from `sprk_ipright` there. Profiles from a right are added only once the build with `AccessModelSourceColumns.NeverCopied` for `sprk_ipright` is live in that environment. (DEV, 2026-12-25: none.)
+- **Closing a renewal period by hand.** `Set-IpFieldSecurity.ps1 -Verify` passes in an environment before the routes for it open there.
+- **Contract 1.10.0** is a condition for `Rules:IpRenewals:Enabled`.
