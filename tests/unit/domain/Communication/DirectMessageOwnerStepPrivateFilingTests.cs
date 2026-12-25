@@ -315,10 +315,26 @@ public class DirectMessageOwnerStepPrivateFilingTests
         DirectMessageOwnerStep.PrivateFilingColumns.Should().Contain(new[]
         {
             "sprk_regardingmatter", "sprk_regardingproject", "sprk_regardingworkassignment", "sprk_regardingperson",
-            "sprk_regardingaccount", "sprk_regardingrecordid", "sprk_regardingrecordtype",
+            "sprk_regardingaccount", "sprk_regardingrecordid", "sprk_regardingrecordtype", "sprk_regardingipright",
+            "sprk_regardingipfamily",
         });
         DirectMessageOwnerStep.PrivateFilingColumns.Should().NotContain(PrivateContextColumns.All);
         DirectMessageOwnerStep.PrivateFilingColumns.Should().NotContain("sprk_communicationthread");
+    }
+
+    /// <summary>
+    /// The list a Message's filing is asked over names every lookup that files a communication (the thread apart, which is no record):
+    /// a table added to the filing lookups is added here too, or this fails.
+    /// </summary>
+    [Fact]
+    public void TheFilingRegardingFields_HoldEveryFilingLookupOfACommunication_ButTheThread()
+    {
+        var filing = Spaarke.Dataverse.Invariants.RecordFilingLookups.ByTable[Communication].Select(l => l.Column).ToList();
+        filing.Should().Contain(["sprk_communicationthread", "sprk_regardingipright", "sprk_regardingipfamily"], "the control");
+
+        RegardingFieldMap.FilingRegardingFields.Should().Contain(filing.Where(c => c != "sprk_communicationthread"));
+        RegardingFieldMap.FilingRegardingFields.Should().Contain(RegardingFieldMap.AllRegardingFields).And.OnlyHaveUniqueItems()
+            .And.NotContain("sprk_communicationthread");
     }
 
     [Fact]
