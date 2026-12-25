@@ -68,6 +68,7 @@ Keep one row per surface; add the order it needs (usually BFF first; when a serv
 | Office add-ins | `95ed14b0dc` (2026-12-24 13:45Z) | Nothing |
 | BFF, then Console | `437893234b` | #4632 `26d98fd6f8` (mcp-r3: Copilot create/update loop #4621, new-record lookup #4622, same-named files #4623): uac-r2 and mcp-r2 agree at `e8d233f26f`; +0.003 MB (44.122); no setting or schema. BFF first, then the Console; tell mcp-r3 when each is live, it retests |
 | BFF, then `sprk_invoicereview` and `sprk_procedurespage` | `437893234b`; pages before it | #4642 `0a1a13b4f7` (ebilling: an unanswered permission check says so; still refused): uac-r2 and ontology agree; no schema, role or setting; pages also work with the older BFF. Tell ebilling the build; it checks both pages |
+| BFF | `437893234b` | #4646 `8d62006b57` (uac-r2: one owner rule for unfiled Messages). **Only where the Direct message setup is complete** (business unit, owner team, role, settings `DirectMessage__BusinessUnitName` and `DirectMessage__OwnerTeamName`): dev has both settings (read 2026-12-25 ~00:10Z; dev has no staging slot). **Never to ACME until it has the setup.** Send uac-r2 the SHA before deploying. After: one unfiled Message on dev, from the owner's account to a test user only, must succeed; a 503 means the setup was not found |
 | BFF | `437893234b` | #4619 `be28ba564b` (filing parents in create and Repair; uac-r2 agreed; +430 bytes; nothing to run after) |
 | BFF | `437893234b` | #4608 `5663dfd408` (no file names in Office save logs); word-add-in agrees |
 | BFF | `437893234b` | #4607 `1a08045aec` (two access columns never copied between records); uac-r2 and field-mapping agreed to it, notices for the build still to be asked |
@@ -111,7 +112,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 9. ai-consolidation: when a clause already meets the NDA standard's fallback position, should the server accept it (recommends yes) or keep editing?
 10. Here: the add-ins' Email tab (`.md` file; remove a file during upload); Regenerate ribbon metadata ("later"). Optional: the two redirect URIs on the BFF's app registration.
 
-When the owner approves an Acme server update: the commit must contain #4462, #4488, #4515, #4569; tell word-add-in the commit and time.
+When the owner approves an Acme server update: the Direct message setup must exist there first (#4646, uac-r2); the commit must contain #4462, #4488, #4515, #4569; tell word-add-in the commit and time.
 
 #4608 and #4610 are merged.
 Working or nothing to do: uac-r2, ip-module, data-onboarding, provisioning (release PR being built), rules-engine, rre-414 (waits for IP's data source and tables), ebilling, ontology, contracts-r2, ai-consolidation. rre-408b: the owner said leave it; do not raise 408b-2 again.
