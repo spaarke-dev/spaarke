@@ -29,6 +29,12 @@
 3. **Six corpus codes are not in the catalog.** Two are renames (US.TM.OA.NONFINAL.ISSUED is US.TM.OA.ISSUED; US.TM.PUBLICATION.NOTICE is US.TM.PUBLISHED); four have no counterpart (maintenance fee reminder, post-registration action, registration certificate, suspension notice).
 4. Action codes contain dots, and an App Service on Linux does not keep dots in setting names. `Rules:Interpreter:HighThresholds` should be filled from the content file, not from app settings.
 
+## Review outcome (uac-r2, 2026-12-25)
+
+- **Repeated quotes (finding 1).** Accept a repeat for the asset number only, and keep the first place: it states the same value. Keep the check for the Action type passage and the base date, where a repeat can come from an older quoted message or an attachment about another event. This is its own PR, with a test for each of the three; measure the 88 notices again with it. If many stay red, an option is to accept a repeat only when both places are in the same message.
+- **Known limit, to settle before 710.** A number of five or more digits still counts as printed when it is only a piece of a longer number. Compare whole numbers instead of a substring.
+- **Errors at high.** A confident answer that the interpreter refuses because its code was not offered counts as an error in the gate (Codex review).
+
 ## What is missing before the task can close
 
 - A live run of the 184 items on the shipped Action (owner's go). It measures the Action; it cannot calibrate it, because the corpus is too small.
