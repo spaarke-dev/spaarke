@@ -202,7 +202,9 @@ public static class CreateTimeFieldMapping
         ISet<string>? written,
         ISet<string>? faulted = null)
     {
-        foreach (var rule in rules.OrderBy(r => r.ExecutionOrder))
+        // DI-071 (#4657): rules with one Execution Order apply by rule id, so which one counts does not follow the order they were
+        // read in. The push and its preview (FieldMappingEndpoints, FieldMappingPushFamily) and a bulk load sort the same way.
+        foreach (var rule in rules.OrderBy(r => r.ExecutionOrder).ThenBy(r => r.Id))
         {
             try
             {

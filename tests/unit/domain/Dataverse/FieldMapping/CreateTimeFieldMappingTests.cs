@@ -753,6 +753,24 @@ public class CreateTimeFieldMappingTests
         target[TargetColumn].Should().Be("default wins");
     }
 
+    /// <summary>DI-071 (#4657): with one Execution Order the higher rule id writes last, in whichever order the rules were read.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Apply_TwoRulesOnTheSameTargetWithOneExecutionOrder_TheHigherRuleIdWins_WhateverTheReadOrder(bool higherIdFirst)
+    {
+        var lower = DefaultRule(Text, "lower id");
+        lower.Id = Guid.Parse("00000000-0000-0000-0000-000000000001");
+        lower.ExecutionOrder = 5;
+        var higher = DefaultRule(Text, "higher id");
+        higher.Id = Guid.Parse("00000000-0000-0000-0000-000000000002");
+        higher.ExecutionOrder = 5;
+
+        var (target, _) = Run(higherIdFirst ? new[] { higher, lower } : new[] { lower, higher }, source: null);
+
+        target[TargetColumn].Should().Be("higher id");
+    }
+
     // ─────────────────────────────── never throws; one bad rule never aborts the rest ───────────────────────────────
 
     [Fact]
