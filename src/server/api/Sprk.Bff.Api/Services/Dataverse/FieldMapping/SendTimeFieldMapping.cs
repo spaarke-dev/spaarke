@@ -172,8 +172,8 @@ internal static class SendTimeFieldMapping
             // read its table name). Not named for the communication table: that would read as a create of one to the census scan.
             var scratch = new Entity(ScratchRowName);
             var engineWarnings = new List<string>();
-            var written = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            CreateTimeFieldMapping.ApplyFillOnly(rules, scratch, masked, NothingProtected, engineWarnings, logger, mappedColumns: written);
+            var writtenBy = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
+            CreateTimeFieldMapping.ApplyFillOnly(rules, scratch, masked, NothingProtected, engineWarnings, logger, writtenBy: writtenBy);
 
             // Task 067 (C3, C7): from the filing parent, each rule that reads an access-model column is named (it copies only what
             // the caller can read), and each value copied past the caller's column view is logged by rule, source and target.
@@ -186,7 +186,7 @@ internal static class SendTimeFieldMapping
                         AccessModelSourceColumns.ReadAsTheCallerWarning(accessModelTarget), correlationId);
                 }
 
-                MappingSourceCallerMask.LogCopiesPastTheMask(logger, "send", AnalysisTable, rules, written);
+                MappingSourceCallerMask.LogCopiesPastTheMask(logger, "send", AnalysisTable, rules, writtenBy);
             }
 
             if (engineWarnings.Count > 0)

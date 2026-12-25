@@ -446,10 +446,12 @@ internal sealed partial class RecordCreationService
 
         var engineWarnings = new List<string>();
         var written = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var writtenBy = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
         CreateTimeFieldMapping.ApplyFillOnly(
             copyable, target, masked, protectedColumns, engineWarnings, _logger,
             moneyAttributes: moneyAttributes,
-            mappedColumns: written);
+            mappedColumns: written,
+            writtenBy: writtenBy);
         warnings.AddRange(engineWarnings.Select(w => new RecordCreationWarning(RecordCreationWarning.MappingRuleSkippedCode, null, w)));
 
         // Task 067 (C3, C7): from the filing record, a rule that reads an access-model column is named (it copies only what the
@@ -463,7 +465,7 @@ internal sealed partial class RecordCreationService
                     AccessModelSourceColumns.ReadAsTheCallerWarning(accessModelTarget)));
             }
 
-            MappingSourceCallerMask.LogCopiesPastTheMask(_logger, "create", source.EntityLogicalName, copyable, written);
+            MappingSourceCallerMask.LogCopiesPastTheMask(_logger, "create", source.EntityLogicalName, copyable, writtenBy);
         }
 
         // Each column a secured-source rule would still have filled (the engine decides, on a copy of the row, after the copyable

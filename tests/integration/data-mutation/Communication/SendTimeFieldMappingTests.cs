@@ -388,6 +388,35 @@ public class SendTimeFieldMappingTests
         _log.Messages.Should().NotContain(m => m.Contains(AnalysisTitle) || m.Contains(AnalysisSummary), "a log line never carries the value");
     }
 
+    /// <summary>#4673: two rules on the subject. The copy log names the rule whose value was sent, not the one it replaced.</summary>
+    [Fact]
+    public async Task OfTwoRulesOnOneColumn_TheCopyLogNamesTheOneWhoseValueIsSent()
+    {
+        var replaced = CopyRule("sprk_name", "sprk_subject", 0);
+        replaced.Id = Guid.NewGuid();
+        var kept = CopyRule("sprk_description", "sprk_subject", 1);
+        kept.Id = Guid.NewGuid();
+        _profiles
+            .Setup(p => p.GetFieldMappingProfileWithRulesAsync("sprk_analysis", "sprk_communication", true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new FieldMappingProfileEntity
+            {
+                Id = Guid.NewGuid(),
+                Name = "Two rules on the subject",
+                SourceEntity = "sprk_analysis",
+                TargetEntity = "sprk_communication",
+                IsActive = true,
+                Rules = [replaced, kept],
+            });
+        _callerRead = MappingSourceCallerReadDouble.MirroringAppReads(_entities);
+        _log = new Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership.CapturingLog<CommunicationService>();
+
+        await Sut().SendAsync(Email(subject: "", body: "<p>b</p>", Analysed()), Http());
+
+        _stored!["sprk_subject"].Should().Be(AnalysisSummary);
+        _log.Entries.Where(e => e.Message.Contains("without the caller's column read")).Should().ContainSingle()
+            .Which.Message.Should().Contain(kept.Id.ToString()).And.Contain("sprk_analysis.sprk_description");
+    }
+
     /// <summary>
     /// Task 067 C2, must not fire: an analysis that is an association but not the PRIMARY one is not the email's filing parent, so
     /// the read is masked as before (#2188) and a column the caller cannot read is not copied.
