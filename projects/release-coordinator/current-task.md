@@ -114,7 +114,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 8. mcp-r2: go for its browser checks (019, 029, 039) and wrap-up 090.
 9. Here: the add-ins' Email tab (`.md` file; remove a file during upload); Regenerate ribbon metadata ("later", do not ask). Optional: the two redirect URIs on the BFF's app registration.
 
-Answered since the last survey: uac-r2's shared contacts ("Keep as is"), retiring the control. Not verified: data-onboarding's import columns on dev (it is working).
+Answered since the last survey: uac-r2's shared contacts ("Keep as is"), retiring the control. data-onboarding's import columns: "Yes add columns" (dev only), given in and relayed by the owner's session `local_2f77890e…`; not confirmed that data-onboarding has read it or run the step.
 
 Nudged ~17:50Z: provisioning (#4670 green, merge) and the cleanup-rule session (#4677 green, merge; must be in before Sunday 2026-12-27 06:00). If either stops again on this, it goes on the list.
 
