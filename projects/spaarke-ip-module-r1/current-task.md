@@ -15,13 +15,13 @@
 ## In progress
 
 1. **Hand close of a renewal period, S5 and S6** (DEF-47, #4475): `C:\wt\iplint`, branch `ip-r1/close-period-routes`, an agent builds. Brief `ip-close-period-brief-s5-s6.md`, plan `ip-close-period-build-plan.md` sections 8 to 14 (later wins).
-2. **The right as a mapping source** (held-back b582428a47): `C:\wt\ipmerge`, branch `ip-r1/right-as-mapping-source`, an agent builds. Brief `ip-right-source-brief.md`. field-mapping-r1 reviews.
+2. **The right as a mapping source** (held-back b582428a47): `ip-r1/right-as-mapping-source` head 52c47aee9a in `C:\wt\ipmerge`. field-mapping-r1 and uac-r2 AGREE; complete run going; land when clean. **Then, before master:** a small change with a closed list of columns of a right that no mapping copies (`sprk_accesspermission`, `sprk_issecure`; owner 2026-12-25, `notes/decisions.md`), for one read by uac-r2 and field-mapping-r1. Until it is in: no mapping profile from `sprk_ipright` in any environment (DEV has none).
 
 **Landed 2026-12-25, 65d83d5f5b:** hand close S1 to S4 (no route calls it, capabilities false), DEF-59 (#4663), DEF-60 (#4666), DEF-40's source change (stage, lifecycle, closed reason secured in SpaarkeMaster; #4405). uac-r2 AGREE for all, provisioning-r1 for DEF-40. Complete run on 0a7190eb8c clean; 45.118 MB.
 
 ## Exact next action
 
-1. Read each agent's report and diff. S5/S6: complete run, then uac-r2 (every new W5 caller needs its sign-off; full pass 2 comes on S1 to S8). Mapping source: field-mapping-r1, complete run, land.
+1. Read each agent's report and diff. S5 to S7 and S9 stay on their own branch until uac-r2's pass 2a (S1 to S7 and S9, without 405ad; plan section 15), then land. Pass 2b is on the head joined with 405ad and S8. They do not hold up the IP branch. Mapping source: field-mapping-r1, complete run, land.
 2. S7 (consumers, the `Settled` list), S9 (screens); S8 (contract 1.10.0) in the same build as the rules engine's 405ad.
 3. Before the PR to master: ask the owner for a new master merge and for the PR (it can publish the Console to DEV); tell provisioning-r1 first; PR text = `notes/release-order.md`; field-mapping-r1 gets the head and its difference from 3be5bbe089; build the six shared UI files again.
 
