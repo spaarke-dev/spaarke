@@ -257,7 +257,7 @@ public class IpRenewalDecisionWriterCallerGuardTests
     // The one keyed-id helper (uac-r2 O-2): no second copy of the format strings
     // =====================================================================================
 
-    private static readonly Regex KeyFormat = new(@"renewal-dr-", RegexOptions.CultureInvariant);
+    private static readonly Regex KeyFormat = new(@"renewal-(?:close-|mistake-|true-outcome-)?dr-", RegexOptions.CultureInvariant);
 
     internal static List<string> KeyFormatCopies(IReadOnlyDictionary<string, string> code) =>
         code.Where(kv => KeyFormat.IsMatch(kv.Value)
@@ -275,6 +275,16 @@ public class IpRenewalDecisionWriterCallerGuardTests
             ["src/server/api/Sprk.Bff.Api/Services/Rules/X.cs"] = "var k = $\"rules-renewal-dr-sprk_iprenewal-{id}-{d}\";",
             ["src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/IpRenewalDecisionKey.cs"] = "const string P = \"rules-renewal-dr-sprk_iprenewal-\";",
         }));
+
+        // A person's close, its correction and the true outcome have prefixes of their own, each in the helper and in no other file.
+        var helper = code.Single(f => f.Key.Replace('\\', '/').EndsWith("Services/Ip/Renewals/IpRenewalDecisionKey.cs", StringComparison.Ordinal)).Value;
+        foreach (var prefix in new[] { "ip-renewal-close-dr-", "ip-renewal-mistake-dr-", "ip-renewal-true-outcome-dr-" })
+        {
+            Assert.Contains(prefix, helper, StringComparison.Ordinal);
+            Assert.Single(KeyFormatCopies(new Dictionary<string, string> { ["src/server/api/Sprk.Bff.Api/Services/Rules/X.cs"] = $"var k = \"{prefix}\" + id;" }));
+        }
+
+        Assert.Empty(KeyFormatCopies(new Dictionary<string, string> { ["src/server/api/Sprk.Bff.Api/Services/Rules/X.cs"] = "var c = \"ip-renewal-close-paid-other\";" }));
     }
 }
 

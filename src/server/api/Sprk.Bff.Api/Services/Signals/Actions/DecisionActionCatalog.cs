@@ -1001,6 +1001,82 @@ public static class DecisionActionCatalog
         return false;
     }
 
+    // ── spaarke-ip-module-r1, close a renewal period by hand (slice S1): a person's close, the statement of a mistake, the true outcome ──
+
+    /// <summary>A person closes an open renewal period because its fee was paid by another channel.</summary>
+    public const string IpRenewalClosePaidOtherCode = "ip-renewal-close-paid-other";
+
+    /// <summary>A person closes an open renewal period because no fee is due for it.</summary>
+    public const string IpRenewalCloseNotPayableCode = "ip-renewal-close-not-payable";
+
+    /// <summary>A person states that a renewal period was closed by mistake.</summary>
+    public const string IpRenewalClosedByMistakeCode = "ip-renewal-closed-by-mistake";
+
+    /// <summary>A person records the true outcome of a renewal period that is stated as closed by mistake.</summary>
+    public const string IpRenewalTrueOutcomeCode = "ip-renewal-true-outcome";
+
+    private static DecisionActionDefinition IpPeriodClose(string code, string label, string effect, params DecisionActionParameter[] parameters) =>
+        new(code, label, PlanLane: null, IsNextStep: false, WorkType: null,
+            [new("renewal", "Renewal period", DecisionParameterKind.Lookup, Required: true, LookupEntity: "sprk_iprenewal"), .. parameters],
+            [effect],
+            Excludes: [],
+            DecisionRecordClass.Judgement)
+        { Gate = new DecisionGateFactors(GateRiskTier.Tier2b, Reversible: false, RecordOfTruthImpact: true) };
+
+    /// <summary>
+    /// What a person records about closing a renewal period by hand, a closed set of its own, recorded ONLY by
+    /// <c>DecisionRecordWriter.WriteIpPeriodCloseAsync</c> (the two closes) and <c>DecisionRecordWriter.WriteIpPeriodCorrectionAsync</c> (the statement of a
+    /// mistake and the true outcome). It is not part of <see cref="IpRenewalActions"/>, so the standing entry and the rules engine's user decisions accept none
+    /// of these codes; and it is in no other set, so no other entry does. Judgement: a person states what happened. Not reversible: a record stands, and a
+    /// mistake is stated in a record of its own. Each parameter code is the <c>Values</c> key the writer records.
+    /// </summary>
+    private static readonly DecisionActionDefinition[] IpPeriodCloseDefinitions = SeparateIpPeriodClose(
+    [
+        IpPeriodClose(IpRenewalClosePaidOtherCode, "Close period: paid by another channel", "Closes the renewal period as paid by another channel",
+            new("dueDate", "Due date", DecisionParameterKind.Date, Required: true),
+            new("lastPayableDate", "Last payable date", DecisionParameterKind.Date, Required: true)),
+        IpPeriodClose(IpRenewalCloseNotPayableCode, "Close period: not payable", "Closes the renewal period: no fee is due for it",
+            new("dueDate", "Due date", DecisionParameterKind.Date, Required: true),
+            new("lastPayableDate", "Last payable date", DecisionParameterKind.Date, Required: true)),
+        IpPeriodClose(IpRenewalClosedByMistakeCode, "State that the period was closed by mistake", "The period counts as not settled until its true outcome is recorded"),
+        IpPeriodClose(IpRenewalTrueOutcomeCode, "Record the true outcome of the period", "Replaces the outcome of a period stated as closed by mistake",
+            new("statement", "Statement of the mistake", DecisionParameterKind.Lookup, Required: true, LookupEntity: "sprk_decisionrecord"),
+            new("outcome", "Outcome", DecisionParameterKind.Text, Required: true),
+            new("paidOn", "Paid on", DecisionParameterKind.Date, Required: false),
+            new("reference", "Reference", DecisionParameterKind.Text, Required: false)),
+    ]);
+
+    /// <summary>Throws when a period-close code is also a code of another set.</summary>
+    private static DecisionActionDefinition[] SeparateIpPeriodClose(DecisionActionDefinition[] closes)
+    {
+        foreach (var clash in closes.Where(p => Definitions.Concat(BillingDefinitions).Concat(RecordProcedureDefinitions).Concat(IpCloseDefinitions)
+                     .Concat(IpFamilyWizardDefinitions).Concat(IpRenewalDefinitions).Any(s => s.Code == p.Code)))
+        {
+            throw new InvalidOperationException($"Action catalog: period-close code '{clash.Code}' is also a code of another set.");
+        }
+
+        return closes;
+    }
+
+    private static readonly FrozenDictionary<string, DecisionActionDefinition> IpPeriodCloseByCode =
+        IpPeriodCloseDefinitions.ToFrozenDictionary(d => d.Code, StringComparer.Ordinal);
+
+    /// <summary>The actions of closing a renewal period by hand, in declaration order.</summary>
+    public static IReadOnlyList<DecisionActionDefinition> IpPeriodCloseActions => IpPeriodCloseDefinitions;
+
+    /// <summary>Resolves a period-close code, as <see cref="TryGet"/> resolves a Signals code: case-sensitive, never guessed.</summary>
+    public static bool TryGetIpPeriodClose(string? code, out DecisionActionDefinition definition)
+    {
+        if (code is not null && IpPeriodCloseByCode.TryGetValue(code, out var found))
+        {
+            definition = found;
+            return true;
+        }
+
+        definition = null!;
+        return false;
+    }
+
     // ── spaarke-ip-module-r1 task 064 slice R1a: the reinstatement of a lapsed IP right, a Decision with no Signal ──
 
     /// <summary>The one reinstatement code: a right closed as lapsed is put back in an active stage after the office's decision.</summary>
@@ -1009,7 +1085,7 @@ public static class DecisionActionCatalog
     /// <summary>
     /// The reinstatement, a closed set of its own, recorded ONLY by <c>DecisionRecordWriter.BuildIpReinstateDecisionAsync</c>: not in
     /// <see cref="All"/>, <see cref="BillingActions"/>, <see cref="RecordProcedureActions"/>, <see cref="IpCloseActions"/>,
-    /// <see cref="IpFamilyWizardActions"/> or <see cref="IpRenewalActions"/>, so no other entry accepts it. Judgement: a person states what the
+    /// <see cref="IpFamilyWizardActions"/>, <see cref="IpRenewalActions"/> or <see cref="IpPeriodCloseActions"/>, so no other entry accepts it. Judgement: a person states what the
     /// office decided and whether the fee was paid. Not reversible: the record stands, and a right that was put back in error is reviewed by a
     /// person. Each parameter code is the <c>Values</c> key the writer records.
     /// </summary>
@@ -1031,7 +1107,7 @@ public static class DecisionActionCatalog
     private static DecisionActionDefinition[] SeparateIpReinstate(DecisionActionDefinition[] reinstate)
     {
         foreach (var clash in reinstate.Where(p => Definitions.Concat(BillingDefinitions).Concat(RecordProcedureDefinitions).Concat(IpCloseDefinitions)
-                     .Concat(IpFamilyWizardDefinitions).Concat(IpRenewalDefinitions).Any(s => s.Code == p.Code)))
+                     .Concat(IpFamilyWizardDefinitions).Concat(IpRenewalDefinitions).Concat(IpPeriodCloseDefinitions).Any(s => s.Code == p.Code)))
         {
             throw new InvalidOperationException($"Action catalog: reinstatement code '{clash.Code}' is also a code of another set.");
         }

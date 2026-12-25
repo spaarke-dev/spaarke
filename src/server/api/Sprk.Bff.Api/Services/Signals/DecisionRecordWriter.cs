@@ -565,6 +565,10 @@ public static class DecisionRecordRefusalReason
     /// or the read of the taken derived id, faulted). Nothing was written.</summary>
     public const string IpRenewalDecisionLookupFailed = "decision_ip_renewal_lookup_failed";
 
+    /// <summary>spaarke-ip-module-r1, close a renewal period by hand: whether this record, or an earlier one of the period, already exists could not be
+    /// read or checked. Nothing was written, and the same request can be sent again.</summary>
+    public const string IpPeriodCloseLookupFailed = "decision_ip_period_close_lookup_failed";
+
     /// <summary>spaarke-ip-module-r1 task 023 criterion 4: the IP close's derived record id is taken (this change is already recorded), so the
     /// transaction (the right's close with it) wrote nothing.</summary>
     public const string IpCloseAlreadyRecorded = "decision_ip_close_already_recorded";
@@ -3548,6 +3552,303 @@ public sealed class DecisionRecordWriter
         DeciderRole: IpRenewalStandingDeciderRole,
         Because: null,
         Reason: null);
+
+    // ── spaarke-ip-module-r1, close a renewal period by hand (slice S1): a person's close, the statement of a mistake, the true outcome ──
+
+    private const string IpPeriodReadFailedMessage =
+        "The Decision Records of the renewal period could not be read or checked, so nothing was written; the same request can be sent again.";
+
+    /// <summary>
+    /// Writes the ONE Decision Record of a person's close of an open renewal period, filed under the right (its family the core), with the person in
+    /// <c>sprk_confirmedby</c> and the reason in <c>sprk_reason</c>. It writes no renewal row: the row's writer does that from this record. The same facts
+    /// and reason again return the first record (AlreadyRecorded).
+    /// </summary>
+    /// <param name="facts">What was closed and by whom, without <see cref="Ip.Renewals.IpPeriodRecordFacts.DecidedOnToWrite"/>: this entry sets it, later
+    /// than the row's decided-on and than every earlier trusted close of the same renewal. A close whose row write did not follow therefore never states the
+    /// value a later close writes.</param>
+    /// <param name="reason">Why, in the person's words; stored without the space around it, never logged.</param>
+    /// <param name="identities">The identities the earlier records are checked with.</param>
+    /// <remarks>
+    /// <para><b>Order</b>, as <see cref="WriteIpRenewalDecisionAsync"/>: (1) the checks, no I/O; (2) the "already recorded" lookup; (3) the right's family;
+    /// (4) the earlier records of the period; (5) the shared create. When (4) cannot be read or checked, nothing is written.</para>
+    /// <para><b>Component justification (CLAUDE.md section 11).</b> Existing: the standing entry and the reinstatement's pair. Extension: the standing entry
+    /// is an automated decision with no person, and the reinstatement's record is created in one transaction with the right's update; the lookup, the
+    /// comparison, the filing, the owner and the create are the shared ones. Cost of doing nothing: a period is closed with no record of who did it and
+    /// why.</para>
+    /// <para><b>Callers.</b> Internal and pinned: <c>IpPeriodCloseCallerGuardTests</c>.</para>
+    /// </remarks>
+    /// <exception cref="DecisionRecordRefusedException">The only exception type besides cancellation: the request is invalid, or the same close is recorded
+    /// with other content; <see cref="DecisionRecordRefusalReason.IpPeriodCloseLookupFailed"/>; the right cannot be filed under one family; the owner was
+    /// refused; or the create failed.</exception>
+    /// <exception cref="OperationCanceledException">The caller cancelled.</exception>
+    internal Task<DecisionRecordWriteResult> WriteIpPeriodCloseAsync(
+        Ip.Renewals.IpPeriodCloseFacts facts, string reason, ApplicationRecordIdentities identities, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(facts);
+        return WriteIpPeriodRecordAsync(facts, facts.ClosedBy, reason, reference: null, facts.PriorDecidedOn, identities, ct);
+    }
+
+    /// <summary>
+    /// Writes the ONE Decision Record of the statement that a period was closed by mistake, or of its true outcome, as
+    /// <see cref="WriteIpPeriodCloseAsync"/> writes a close. There is one statement for what a row holds: a second person's is refused as other content. A
+    /// true outcome states a decided-on later than the row's and than every trusted answer to the same statement.
+    /// </summary>
+    /// <exception cref="DecisionRecordRefusedException">As <see cref="WriteIpPeriodCloseAsync"/>.</exception>
+    /// <exception cref="OperationCanceledException">The caller cancelled.</exception>
+    internal Task<DecisionRecordWriteResult> WriteIpPeriodCorrectionAsync(
+        Ip.Renewals.IpPeriodCorrection correction, ApplicationRecordIdentities identities, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(correction);
+        return WriteIpPeriodRecordAsync(
+            correction.Facts, correction.Person, correction.Reason, correction.Reference, correction.RowDecidedOn, identities, ct);
+    }
+
+    private async Task<DecisionRecordWriteResult> WriteIpPeriodRecordAsync(
+        Ip.Renewals.IpPeriodRecordFacts facts, Guid person, string reason, string? reference, DateTime? rowDecidedOn, ApplicationRecordIdentities identities,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(identities);
+        var reviewId = facts.RenewalId;
+        try
+        {
+            var plan = ValidateIpPeriodRecord(facts, person, reason, reference);
+            var key = facts.KeyId;
+            reviewId = key;
+            var code = plan.Steps[0].Def.Code;
+            var subject = new DecisionRecordRef(IpRightTable, facts.RightId);
+            const string otherCodeRefusal = "This entry for the renewal period is already recorded on its right under another action; nothing was written.";
+            const string otherContentRefusal = "This entry for the renewal period is already recorded on its right with other content; nothing was written.";
+            const string unreadableRefusal =
+                "This entry for the renewal period is already recorded on its right, but the recorded content cannot be read; nothing was written.";
+
+            var recorded = await FindIpPeriodRecordsAsync(subject, key, ct).ConfigureAwait(false);
+            var (existing, hash) = AlreadyRecordedOrRefuse(
+                recorded, code, () => IpPeriodRecordHash(facts, code, person, reason), otherCodeRefusal, otherContentRefusal, unreadableRefusal);
+            if (existing.Id != Guid.Empty)
+            {
+                return AlreadyRecorded(existing.Id, plan);
+            }
+
+            var (core, derived) = await ResolveBillingCoreAsync(subject, ct).ConfigureAwait(false);
+            if (core is null || !string.Equals(core.EntityLogicalName, IpFamilyTable, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new DecisionRecordRefusedException(
+                    DecisionRecordRefusalReason.SubjectUnfileable,
+                    "The IP right is not filed under exactly one family, so the entry for its renewal period cannot be recorded; nothing was written.");
+            }
+
+            var now = _timeProvider.GetUtcNow();
+            var toRecord = facts;
+            if (facts.Kind != Ip.Renewals.IpPeriodRecordKind.Mistake)
+            {
+                var latest = await LatestDecidedOnToWriteAsync(facts, identities, ct).ConfigureAwait(false);
+                var after = latest is { } l && (rowDecidedOn is not { } row || l > row) ? l : rowDecidedOn;
+                var toWrite = Ip.Renewals.IpRenewalDecisionKey.NextDecidedOn(now.UtcDateTime, after);
+                toRecord = facts with { DecidedOnToWrite = toWrite };
+                now = new DateTimeOffset(toWrite, TimeSpan.Zero);
+            }
+
+            try
+            {
+                var written = await CreateAsync(
+                        IpPeriodRecordReview(toRecord, plan, key, core, person, reason, now) with { ReviewHash = hash },
+                        plan with { AlreadyDerived = derived, RecordId = DecisionRecordIdOf(key) },
+                        resolvedOwner: null,
+                        ct)
+                    .ConfigureAwait(false);
+                _logger.LogInformation("Decision Record {RecordId} ({ActionCode}) written for renewal {RenewalId} of right {RightId}.",
+                    written.RecordId, code, facts.RenewalId, facts.RightId);
+                return written;
+            }
+            catch (DerivedRecordIdTakenException taken)
+            {
+                // A concurrent attempt (or the SDK's retry of this create) wrote it first: the same lookup and the same rules as above.
+                var stored = await FindIpPeriodRecordsAsync(subject, key, ct).ConfigureAwait(false);
+                var (found, _) = AlreadyRecordedOrRefuse(stored, code, () => hash, otherCodeRefusal, otherContentRefusal, unreadableRefusal);
+                if (found.Id != Guid.Empty)
+                {
+                    await ShareIfThisCallsRecordAsync(taken, found.Id).ConfigureAwait(false);
+                    return AlreadyRecorded(found.Id, plan);
+                }
+
+                throw DerivedRecordIdNotAnswered(DecisionRecordRefusalReason.IpPeriodCloseLookupFailed, taken);
+            }
+        }
+        catch (DecisionRecordRefusedException ex)
+        {
+            LogRefusal(reviewId, ex);
+            throw;
+        }
+
+        DecisionRecordWriteResult AlreadyRecorded(Guid id, Plan plan)
+        {
+            _logger.LogInformation("The entry for renewal {RenewalId} is already recorded as Decision Record {RecordId}; nothing written.",
+                facts.RenewalId, id);
+            return new DecisionRecordWriteResult(id, plan.Class, []) { AlreadyRecorded = true };
+        }
+    }
+
+    /// <summary>The latest decided-on that a trusted record <paramref name="facts"/> comes after states for the row; null when there is none. A record that is
+    /// not trusted says nothing. A read that failed or was cut short, or a check that could not be made, refuses the write.</summary>
+    private async Task<DateTime?> LatestDecidedOnToWriteAsync(
+        Ip.Renewals.IpPeriodRecordFacts facts, ApplicationRecordIdentities identities, CancellationToken ct)
+    {
+        static DecisionRecordRefusedException NotRead(Exception? inner = null) =>
+            new(DecisionRecordRefusalReason.IpPeriodCloseLookupFailed, IpPeriodReadFailedMessage, innerException: inner);
+
+        if (await identities.OntologyWriterAsync(ct).ConfigureAwait(false) is not { } writer)
+        {
+            throw NotRead();
+        }
+
+        EntityCollection? page;
+        try
+        {
+            page = await _entities.RetrieveMultipleAsync(Ip.Renewals.IpPeriodCloseRecords.QueryOf([facts.RightId], writer), ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            throw NotRead(ex);
+        }
+
+        if (page is null || page.MoreRecords)
+        {
+            throw NotRead();
+        }
+
+        DateTime? latest = null;
+        foreach (var row in page.Entities)
+        {
+            // What the record says of itself decides whether it matters here; only then is it checked.
+            if (Ip.Renewals.IpPeriodCloseRecords.StatedFactsOf(row) is not { DecidedOnToWrite: { } on } stated || !facts.ComesAfter(stated))
+            {
+                continue;
+            }
+
+            switch (await Ip.Renewals.IpPeriodCloseRecords.CheckAsync(row, facts.RightId, identities, ct).ConfigureAwait(false))
+            {
+                case Ip.Renewals.IpPeriodRecordTrust.Unavailable { LogCode: var logCode }:
+                    if (logCode is not null)
+                    {
+                        _logger.LogError("Decision Record {RecordId} could not be checked ({Code}); nothing written.", row.Id, logCode);
+                    }
+
+                    throw NotRead();
+                case Ip.Renewals.IpPeriodRecordTrust.Trusted when latest is not { } known || on > known:
+                    latest = on;
+                    break;
+            }
+        }
+
+        return latest;
+    }
+
+    /// <summary>The stable hash of such an entry (stored in <c>sprk_steps</c> beside the key): its code, the facts as handed in (without the decided-on
+    /// this writer sets), the person and the reason's hash.</summary>
+    internal static string IpPeriodRecordHash(Ip.Renewals.IpPeriodRecordFacts facts, string code, Guid person, string reason)
+    {
+        ArgumentNullException.ThrowIfNull(facts);
+        var canonical = new
+        {
+            code,
+            facts = facts.ToFactValues(),
+            person,
+            reasonHash = Ip.Renewals.IpPeriodCloseRecords.HashOf(reason),
+        };
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(canonical))));
+    }
+
+    /// <summary>The codes of these records, as the "already recorded" lookup's <c>sprk_actioncode In</c> values (ordinal order).</summary>
+    private static readonly object[] IpPeriodCloseLookupCodes =
+        [.. DecisionActionCatalog.IpPeriodCloseActions.Select(d => d.Code).Order(StringComparer.Ordinal)];
+
+    private Task<IReadOnlyList<(Guid Id, Guid? ConfirmedBy, string Code, string? Hash)>> FindIpPeriodRecordsAsync(
+        DecisionRecordRef subject, Guid key, CancellationToken ct) =>
+        FindKeyedRecordsAsync(
+            subject,
+            key,
+            IpPeriodCloseLookupCodes,
+            static code => DecisionActionCatalog.TryGetIpPeriodClose(code, out _),
+            DecisionRecordRefusalReason.IpPeriodCloseLookupFailed,
+            IpPeriodReadFailedMessage,
+            ct);
+
+    /// <summary>The checks of such an entry, with no I/O, and its plan: one taken step under the facts' code, Judgement, Authorized, asked by the person who
+    /// confirmed it. No refusal repeats the reason or the reference.</summary>
+    private static Plan ValidateIpPeriodRecord(Ip.Renewals.IpPeriodRecordFacts facts, Guid person, string reason, string? reference)
+    {
+        static DecisionRecordRefusedException Invalid(string message) => new(DecisionRecordRefusalReason.ReviewInvalid, message);
+
+        if (!facts.IsComplete()) throw Invalid("The entry's facts are not complete, or do not fit the renewal period.");
+        if (facts.DecidedOnToWrite is not null) throw Invalid("The decided-on for the row is set here, never handed in.");
+        if (person == Guid.Empty || (facts.Person is { } named && named != person)) throw Invalid("The entry names the person who made it.");
+        if (string.IsNullOrWhiteSpace(reason)) throw Invalid("A reason is required.");
+        if (reason.Trim().Length > ReasonMaxLength) throw Invalid("The reason is too long for sprk_reason.");
+        var (reasonHash, referenceHash) = facts switch
+        {
+            Ip.Renewals.IpPeriodCloseFacts close => (close.ReasonHash, null),
+            Ip.Renewals.IpTrueOutcomeFacts answer => (answer.ReasonHash, answer.ReferenceHash),
+            _ => ((string?)null, (string?)null),
+        };
+        if (reasonHash is not null && reasonHash != Ip.Renewals.IpPeriodCloseRecords.HashOf(reason)) throw Invalid("The facts name another reason.");
+        if ((referenceHash is null) != string.IsNullOrWhiteSpace(reference)
+            || (referenceHash is not null && referenceHash != Ip.Renewals.IpPeriodCloseRecords.HashOf(reference!)))
+        {
+            throw Invalid("A reference stands with a paid fee, and is the one the facts name.");
+        }
+
+        if (reference?.Trim().Length > Ip.Renewals.IpPeriodCloseRecords.ReferenceMaxLength) throw Invalid("The reference is too long.");
+
+        if (!DecisionActionCatalog.TryGetIpPeriodClose(facts.ActionCode, out var definition) || definition.Gate is null)
+        {
+            throw new DecisionRecordRefusedException(
+                DecisionRecordRefusalReason.RecordClassUnderivable,
+                "The entry's action is not in the catalog, so the record class cannot be derived; nothing was written.");
+        }
+
+        static string Day(DateOnly date) => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var values = new Dictionary<string, object?>(StringComparer.Ordinal) { ["renewal"] = facts.RenewalId };
+        var outcome = "Stated";
+        switch (facts)
+        {
+            case Ip.Renewals.IpPeriodCloseFacts close:
+                values["dueDate"] = Day(close.DueDate);
+                values["lastPayableDate"] = Day(close.LastPayableDate);
+                outcome = "Closed";
+                break;
+            case Ip.Renewals.IpTrueOutcomeFacts answer:
+                values["statement"] = answer.StatementId;
+                values["outcome"] = answer.TrueOutcome;
+                values["paidOn"] = answer.PaidOn is { } paid ? Day(paid) : null;
+                values["reference"] = reference?.Trim();
+                outcome = "Recorded";
+                break;
+        }
+
+        var step = new DecisionRecordStep(definition.Code, Taken: true, values, outcome, [new DecisionRecordRef(IpRightTable, facts.RightId)]);
+        var steps = new List<(DecisionRecordStep Step, DecisionActionDefinition Def)> { (step, definition) };
+        var recordClass = definition.RecordClass == DecisionRecordClass.Judgement ? RecordedDecisionClass.Judgement : RecordedDecisionClass.Routine;
+        return new Plan(recordClass, AuthorizedOutcome, steps, steps);
+    }
+
+    /// <summary>The review shape the shared builders read: the person as confirmer, no policy version, no Signal, filed under the right, the family as the
+    /// core.</summary>
+    private static DecisionRecordRequest IpPeriodRecordReview(
+        Ip.Renewals.IpPeriodRecordFacts facts, Plan plan, Guid key, DecisionRecordCore core, Guid person, string reason, DateTimeOffset decidedOn) => new(
+        ReviewId: key,
+        PolicyVersionId: Guid.Empty,
+        Core: core,
+        ItemSubject: new DecisionRecordRef(IpRightTable, facts.RightId),
+        ConfirmedByUserId: person,
+        DecidedOn: decidedOn,
+        Steps: plan.Steps.Select(s => s.Step).ToList(),
+        FollowOns: [],
+        GateTier: Ai.PublicContracts.DecisionGateTier.ToText(Ai.PublicContracts.DecisionGateTier.Resolve(plan.Steps[0].Def.Gate!)),
+        ResolvedSignalIds: [],
+        FactValues: facts.ToFactValues(),
+        DeciderRole: "ip-right-editor",
+        Because: null,
+        Reason: reason.Trim());
 
     /// <summary>
     /// The fact (in <c>sprk_factsnapshot</c>'s <c>facts</c>) under which a human billing decision stores the D-122 set it read before its
