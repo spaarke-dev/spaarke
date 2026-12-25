@@ -84,3 +84,8 @@
 
 - **Decided ("One person is enough"):** when the original record is damaged or missing, one IP Administrator may state that a fee was paid. The payment date and a reference are required, and the people assigned to the right are told. No second person confirms. It applies to the corrections B, D and E of `ip-shape-renewal-corrections.md` (DEF-46, DEF-47).
 - **Told to the owner, no objection so far:** anyone who may edit the right may close a period as Paid by another channel or Not payable, and report such a close as a mistake; only IP Administrators correct damaged records.
+
+## 2026-12-25: field mapping and the protected fields of a right or family (owner)
+
+- **Decided ("Yes protected can be copied"):** the owner's rule of 2026-11-26/27 for field mapping holds for IP rights and families as it does for matters: a record filed under one gets the values the mapping rules name, protected fields included.
+- **Never copied from a right, as told to the owner with the question:** `sprk_accesspermission` and `sprk_issecure`. `sprk_familyvalues` stays refused as a source. The list is on the IP branch before that branch goes to master.
