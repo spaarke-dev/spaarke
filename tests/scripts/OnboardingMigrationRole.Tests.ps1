@@ -8,6 +8,8 @@
 #     rules, and the created-on override without -Reason (both scripts exit 2 before any call for the last one and for the environment guard);
 #   - the default-team Read preflight fires on a missing Read and does not fire when every R1 table is covered;
 #   - -Apply writes the object id in the same POST as the client id and refuses a row whose object id, unit or roles differ;
+#   - the identity's roles, its own and its teams', are the planned ones by the planned routes; a team's role adds no right on the tables the
+#     job writes outside the closed list; the effective Read on the mapping tables is Global; what cannot be read in full is refused;
 #   - -Remove removes only the migration role and disables the user; it never touches another role and never disables a user that holds one.
 #
 # Pester 3.4 under pwsh 7:  Import-Module Pester -RequiredVersion 3.4.0 ; Invoke-Pester tests/scripts/OnboardingMigrationRole.Tests.ps1
@@ -18,6 +20,8 @@ $script:ModulePath = Join-Path $repoRoot 'scripts/onboarding/OnboardingMigration
 $script:RoleScript = Join-Path $repoRoot 'scripts/onboarding/Deploy-OnboardingMigrationRole.ps1'
 $script:UserScript = Join-Path $repoRoot 'scripts/onboarding/Set-OnboardingMigrationUser.ps1'
 $script:LandingScript = Join-Path $repoRoot 'scripts/dataverse/Setup-OnboardingLandingSchema.ps1'
+$script:UserFixture = Join-Path $repoRoot 'tests/scripts/fixtures/Invoke-OnboardingMigrationUserAgainstFake.ps1'
+$script:BasicRoleFile = Join-Path $repoRoot 'src/dataverse/solutions/SpaarkeMaster/Roles/Spaarke Basic User.xml'
 $script:NotesPath = Join-Path $repoRoot 'projects/spaarke-data-onboarding-r1/notes/migration-role-privileges.md'
 Import-Module $script:ModulePath -Force
 $script:K = Get-OnboardingMigrationRoleConstants
@@ -28,7 +32,7 @@ function Get-ValidPlan { New-OnboardingMigrationRolePlan }
 
 # The expected plan, written out independently of the module's rules.
 $script:Expected = @()
-$r1 = 'sprk_organization', 'contact', 'sprk_matter', 'sprk_project', 'sprk_externalidentifier', 'sprk_event', 'sprk_communication', 'sprk_document'
+$r1 = 'sprk_organization', 'contact', 'sprk_matter', 'sprk_project', 'sprk_event', 'sprk_communication', 'sprk_document'
 foreach ($t in $r1) { foreach ($v in 'Create', 'Read', 'Write', 'Append', 'AppendTo', 'Assign') { $script:Expected += New-Entry $t $v 'Deep' } }
 foreach ($v in 'Create', 'Read', 'Write', 'Append', 'AppendTo') { $script:Expected += New-Entry 'sprk_importbatch' $v 'Deep' }
 # uac-r2 round 2: stage runs are owned by the batch approver team, so sprk_processingjob also holds Assign at Deep.
@@ -36,14 +40,16 @@ foreach ($v in 'Create', 'Read', 'Write', 'Append', 'AppendTo', 'Assign') { $scr
 foreach ($t in 'sprk_mattertype_ref', 'sprk_practicearea_ref', 'sprk_eventtype_ref', 'sprk_organizationtype_ref', 'sprk_contacttype_ref', 'sprk_projecttype_ref') {
     foreach ($v in 'Read', 'AppendTo') { $script:Expected += New-Entry $t $v 'Global' }
 }
+# uac-r2 2026-12-24: the tables the field mappings are read from, Read at Global and nothing else.
+foreach ($t in 'sprk_recordtype_ref', 'sprk_fieldmappingprofile', 'sprk_fieldmappingrule') { $script:Expected += New-Entry $t 'Read' 'Global' }
 $script:Expected += New-Entry 'systemuser' 'Read' 'Deep'
 $script:Expected += New-Entry 'team' 'Read' 'Global'
 $script:Expected += New-Entry 'businessunit' 'Read' 'Global'
 
 Describe 'New-OnboardingMigrationRolePlan: exactly the ruled privileges' {
-    It 'produces the 74 privileges and depths of the uac-r2 rulings, nothing else' {
+    It 'produces the 71 privileges and depths of the uac-r2 rulings, nothing else' {
         $plan = Get-ValidPlan
-        $plan.Count | Should Be 74
+        $plan.Count | Should Be 71
         Format-Plan $plan | Should Be (Format-Plan $script:Expected)
     }
 
@@ -53,7 +59,7 @@ Describe 'New-OnboardingMigrationRolePlan: exactly the ruled privileges' {
                 $t = $Matches[1]; $d = $Matches[3]
                 foreach ($v in ($Matches[2] -split ',\s*')) { New-Entry $t $v.Trim() $d }
             })
-        $rows.Count | Should Be 74
+        $rows.Count | Should Be 71
         Format-Plan $rows | Should Be (Format-Plan (Get-ValidPlan))
     }
 
@@ -61,10 +67,10 @@ Describe 'New-OnboardingMigrationRolePlan: exactly the ruled privileges' {
         @(Get-ValidPlan | Where-Object { [string]::IsNullOrWhiteSpace($_.Reason) }).Count | Should Be 0
     }
 
-    It 'uses task 012''s eight R1 tables (Setup-OnboardingLandingSchema.ps1 $Targets)' {
+    It 'uses task 012''s seven loaded tables (Setup-OnboardingLandingSchema.ps1 $SourceKeyTargets)' {
         $tokens = $null; $errors = $null
         $ast = [System.Management.Automation.Language.Parser]::ParseFile($script:LandingScript, [ref]$tokens, [ref]$errors)
-        $assign = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$Targets' }, $true) | Select-Object -First 1
+        $assign = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$SourceKeyTargets' }, $true) | Select-Object -First 1
         $targets = @(Invoke-Expression $assign.Right.Extent.Text)
         ($script:K.R1Tables -join ',') | Should Be ($targets -join ',')
     }
@@ -74,15 +80,26 @@ Describe 'New-OnboardingMigrationRolePlan: exactly the ruled privileges' {
         @(Get-ValidPlan | Where-Object { $_.Verb -eq 'Assign' -and $_.Table -eq 'sprk_processingjob' -and $_.Depth -eq 'Deep' }).Count | Should Be 1
     }
 
-    It 'leaves sprk_recordtype_ref out (task 015 has not derived the regarding pair) and gives systemuser no AppendTo (task 035)' {
-        @(Get-ValidPlan | Where-Object { $_.Table -eq 'sprk_recordtype_ref' }).Count | Should Be 0
+    It 'holds sprk_externalidentifier nowhere (owner decision Q-O5, 2026-12-10), and refuses it when asked for' {
+        $script:K.R1Tables -contains 'sprk_externalidentifier' | Should Be $false
+        (Get-OnboardingMigrationRoleRules).Contains('sprk_externalidentifier') | Should Be $false
+        @(Get-ValidPlan | Where-Object { $_.Table -eq 'sprk_externalidentifier' }).Count | Should Be 0
+        { New-OnboardingMigrationRolePlan -R1Tables @('sprk_matter', 'sprk_externalidentifier') } | Should Throw 'onboarding.role.table_out_of_list'
+    }
+
+    It 'gives the three mapping tables Read at Global and nothing else' {
+        (@(Get-ValidPlan | Where-Object { $_.Table -in 'sprk_recordtype_ref', 'sprk_fieldmappingprofile', 'sprk_fieldmappingrule' } | ForEach-Object { "$($_.Table) $($_.Verb) $($_.Depth)" }) -join ', ') |
+            Should Be 'sprk_recordtype_ref Read Global, sprk_fieldmappingprofile Read Global, sprk_fieldmappingrule Read Global'
+    }
+
+    It 'gives systemuser no AppendTo (task 035)' {
         @(Get-ValidPlan | Where-Object { $_.Table -eq 'systemuser' -and $_.Verb -ne 'Read' }).Count | Should Be 0
     }
 
-    It 'drops a table''s six privileges when the R1 list drops it (Q-O5: sprk_externalidentifier)' {
-        $plan = New-OnboardingMigrationRolePlan -R1Tables @($r1 | Where-Object { $_ -ne 'sprk_externalidentifier' })
-        $plan.Count | Should Be 68
-        @($plan | Where-Object { $_.Table -eq 'sprk_externalidentifier' }).Count | Should Be 0
+    It 'drops a table''s six privileges when the R1 list drops it' {
+        $plan = New-OnboardingMigrationRolePlan -R1Tables @($r1 | Where-Object { $_ -ne 'sprk_communication' })
+        $plan.Count | Should Be 65
+        @($plan | Where-Object { $_.Table -eq 'sprk_communication' }).Count | Should Be 0
     }
 
     It 'refuses an R1 table that is not task 012''s' {
@@ -101,7 +118,7 @@ Describe 'prvOverrideCreatedOnCreatedBy: only with -IncludeCreatedOnOverride and
         $o.Count | Should Be 1
         $o[0].Depth | Should Be 'Global'
         $o[0].Reason | Should Match 'keep source dates'
-        $plan.Count | Should Be 75
+        $plan.Count | Should Be 72
     }
 
     It 'is refused without -Reason (blank counts as missing)' {
@@ -123,7 +140,10 @@ Describe 'Assert-OnboardingMigrationRolePlan: refusals (fail closed, named codes
         @{ Case = 'a prvDelete name'; Entry = (New-Entry 'sprk_matter' 'Write' 'Deep' 'prvDeletesprk_Matter'); Code = 'onboarding.role.delete_privilege' }
         @{ Case = 'Share on an R1 table'; Entry = (New-Entry 'sprk_document' 'Share' 'Deep'); Code = 'onboarding.role.share_privilege' }
         @{ Case = 'a table outside the lists'; Entry = (New-Entry 'account' 'Read' 'Global'); Code = 'onboarding.role.table_out_of_list' }
-        @{ Case = 'sprk_recordtype_ref'; Entry = (New-Entry 'sprk_recordtype_ref' 'AppendTo' 'Global'); Code = 'onboarding.role.table_out_of_list' }
+        @{ Case = 'sprk_externalidentifier'; Entry = (New-Entry 'sprk_externalidentifier' 'Read' 'Deep'); Code = 'onboarding.role.table_out_of_list' }
+        @{ Case = 'AppendTo on sprk_recordtype_ref'; Entry = (New-Entry 'sprk_recordtype_ref' 'AppendTo' 'Global'); Code = 'onboarding.role.privilege_out_of_list' }
+        @{ Case = 'Write on sprk_fieldmappingrule'; Entry = (New-Entry 'sprk_fieldmappingrule' 'Write' 'Global'); Code = 'onboarding.role.privilege_out_of_list' }
+        @{ Case = 'Read on sprk_fieldmappingprofile at Deep'; Entry = (New-Entry 'sprk_fieldmappingprofile' 'Read' 'Deep'); Code = 'onboarding.role.depth_out_of_list' }
         @{ Case = 'Assign on the batch table'; Entry = (New-Entry 'sprk_importbatch' 'Assign' 'Deep'); Code = 'onboarding.role.privilege_out_of_list' }
         @{ Case = 'Assign on sprk_processingjob at Global'; Entry = (New-Entry 'sprk_processingjob' 'Assign' 'Global'); Code = 'onboarding.role.depth_out_of_list' }
         @{ Case = 'Create on a _ref table (Q-021-3 narrow default)'; Entry = (New-Entry 'sprk_mattertype_ref' 'Create' 'Global'); Code = 'onboarding.role.privilege_out_of_list' }
@@ -221,8 +241,14 @@ $script:ApproverTeam = '00000000-0000-0000-0000-0000000000a9'
 $script:Client = '11111111-1111-1111-1111-111111111111'
 $script:Object = '22222222-2222-2222-2222-222222222222'
 $script:UserId = '33333333-3333-3333-3333-333333333333'
+$script:BasicRoot = '11f93c04-ddf6-f011-8406-7c1e520aa4df'   # "Spaarke Basic User", as the solution ships it
+$script:BasicCopy = '00000000-0000-0000-0000-0000000000c1'
+$script:OtherRoot = '00000000-0000-0000-0000-0000000000c8'
+$script:OtherCopy = '00000000-0000-0000-0000-0000000000c9'
+$script:OtherTeam = '00000000-0000-0000-0000-0000000000d1'
+$script:MappingTables = 'sprk_recordtype_ref', 'sprk_fieldmappingprofile', 'sprk_fieldmappingrule'
 $script:Schemas = @{ sprk_organization = 'sprk_Organization'; contact = 'Contact'; sprk_matter = 'sprk_Matter'; sprk_project = 'sprk_Project'
-    sprk_externalidentifier = 'sprk_externalidentifier'; sprk_event = 'sprk_Event'; sprk_communication = 'sprk_Communication'; sprk_document = 'sprk_Document' }
+    sprk_event = 'sprk_Event'; sprk_communication = 'sprk_Communication'; sprk_document = 'sprk_Document' }
 
 # Business units by name (Dataverse's name eq): the customer unit, the root under a name, and the three reserved units.
 function Get-DefaultUnits {
@@ -235,26 +261,55 @@ function Get-DefaultUnits {
     }
 }
 
+# Privileges: 'prvReadContact' is held at Basic, 'prvReadContact:Deep' at Deep. -TeamReads: what "Spaarke Basic User" holds, on the root role
+# and on the unit's copy; -RolePrivs sets one role's list. -TeamRoles: team id -> its role rows. -FailOn: a GET that matches is refused.
+# -PageOn: a list that matches is answered in two pages, the last row on the second; -FailPage2 refuses that second page.
 function New-FakeDv {
-    param([object[]]$Users = @(), [hashtable]$UserRoles = @{}, [string[]]$TeamReads = $null, [bool]$RoleExists = $true, [hashtable]$UserTeams = @{}, [hashtable]$Units = $null,
+    param([hashtable]$RolePrivs = @{}, [hashtable]$TeamRoles = @{}, [string]$FailOn = '', [string]$PageOn = '', [switch]$FailPage2, [scriptblock]$Edit = $null,
+        [object[]]$Users = @(), [hashtable]$UserRoles = @{}, [string[]]$TeamReads = $null, [bool]$RoleExists = $true, [hashtable]$UserTeams = @{}, [hashtable]$Units = $null,
         [object]$DefaultRoleInherits = 1, [string[]]$ApproverReads = @('prvReadsprk_processingjob'), [object[]]$ApproverTeams = $null, [bool]$ProcessingJobExists = $true)
     if ($null -eq $TeamReads) { $TeamReads = @($script:Schemas.Values | ForEach-Object { "prvRead$_" }) }
     if ($null -eq $Units) { $Units = Get-DefaultUnits }
     if ($null -eq $ApproverTeams) { $ApproverTeams = @([pscustomobject]@{ teamid = $script:ApproverTeam; name = 'Onboarding Batch Approvers'; _businessunitid_value = $script:Bu }) }
-    $schemas = @{} + $script:Schemas
+    $schemas = @{ sprk_importbatch = 'sprk_ImportBatch'; sprk_recordtype_ref = 'sprk_RecordType_Ref'; sprk_fieldmappingprofile = 'sprk_FieldMappingProfile'; sprk_fieldmappingrule = 'sprk_FieldMappingRule' } + $script:Schemas
+    $mappingReads = @('prvReadsprk_RecordType_Ref:Global', 'prvReadsprk_FieldMappingProfile:Global', 'prvReadsprk_FieldMappingRule:Global')
+    $basic = @($TeamReads) + @('prvCreateContact', 'prvWriteContact', 'prvAssignContact')
+    $privs = @{ $script:K.RoleId = $mappingReads; $script:Copy = $mappingReads; $script:BasicRoot = $basic; $script:BasicCopy = $basic; 'r-appr' = $ApproverReads }
+    foreach ($k in $RolePrivs.Keys) { $privs[$k] = $RolePrivs[$k] }
+    $troles = @{ $script:DefaultTeam = @(New-RoleRow $script:BasicCopy 'Spaarke Basic User' $script:BasicRoot $DefaultRoleInherits); $script:ApproverTeam = @(New-RoleRow 'r-appr' 'Onboarding Approver' 'r-appr-root' 0) }
+    foreach ($k in $TeamRoles.Keys) { $troles[$k] = $TeamRoles[$k] }
     if ($ProcessingJobExists) { $schemas['sprk_processingjob'] = 'sprk_processingjob' }
-    $global:FakeDv = @{ Users = [System.Collections.Generic.List[object]]::new(); UserRoles = @{}; TeamReads = $TeamReads; RoleExists = $RoleExists; Units = $Units
-        DefaultRoleInherits = $DefaultRoleInherits; ApproverReads = $ApproverReads; ApproverTeams = $ApproverTeams; ApproverTeam = $script:ApproverTeam
+    $global:FakeDv = @{ Users = [System.Collections.Generic.List[object]]::new(); UserRoles = @{}; RoleExists = $RoleExists; Units = $Units
+        ApproverTeams = $ApproverTeams; Privs = $privs; TeamRoles = $troles; FailOn = $FailOn; PageOn = $PageOn; FailPage2 = [bool]$FailPage2; Page2 = $null
+        DefaultTeamRow = New-TeamRow $script:DefaultTeam 'Spaarke Business Unit 1' $script:Bu $true
         UserTeams = $UserTeams; Calls = [System.Collections.Generic.List[string]]::new(); Bodies = [System.Collections.Generic.List[object]]::new()
         K = $script:K; Root = $script:Root; Bu = $script:Bu; Secure = $script:Secure; Copy = $script:Copy; DefaultTeam = $script:DefaultTeam; Schemas = $schemas }
     foreach ($u in $Users) { $global:FakeDv.Users.Add($u) }
     foreach ($k in $UserRoles.Keys) { $global:FakeDv.UserRoles[$k] = [System.Collections.Generic.List[object]]::new(); foreach ($r in $UserRoles[$k]) { $global:FakeDv.UserRoles[$k].Add($r) } }
+    if ($Edit) { & $Edit $global:FakeDv }
     Set-OnboardingDvTransport {
         param($Method, $Path, $Body)
         $f = $global:FakeDv
         $f.Calls.Add("$Method $Path"); if ($null -ne $Body) { $f.Bodies.Add($Body) }
-        $v = { param($rows) [pscustomobject]@{ value = @($rows) } }
+        $asPriv = { param($x) $n, $d = ([string]$x) -split ':'; [pscustomobject]@{ PrivilegeName = $n; Depth = $(if ($d) { $d } else { 'Basic' }) } }
+        $v = {
+            param($rows)
+            $rows = @($rows)
+            if ($f.PageOn -and $Path -match $f.PageOn -and $rows.Count) {
+                $f.Page2 = $rows[-1]
+                return [pscustomobject]@{ value = @($rows | Select-Object -SkipLast 1); '@odata.nextLink' = 'https://fake.crm.dynamics.com/api/data/v9.2/page2' }
+            }
+            [pscustomobject]@{ value = $rows }
+        }
         if ($Method -eq 'GET') {
+            if ($f.FailOn -and $Path -match $f.FailOn) { throw 'API error HTTP 403: refused by the fake' }
+            if ($Path -eq 'https://fake.crm.dynamics.com/api/data/v9.2/page2') { if ($f.FailPage2) { throw 'API error HTTP 500: page 2 refused by the fake' }; return [pscustomobject]@{ value = @($f.Page2) } }
+            if ($Path -match '^systemusers\(([^)]+)\)/Microsoft\.Dynamics\.CRM\.RetrieveUserSetOfPrivilegesByNames\(PrivilegeNames=@p1\)\?@p1=(.+)$') {
+                # Computed: the named privileges over the user's own roles and its teams' roles.
+                $id = $Matches[1]; $asked = @([Uri]::UnescapeDataString($Matches[2]) | ConvertFrom-Json)
+                $roles = @(if ($f.UserRoles.ContainsKey($id)) { $f.UserRoles[$id] }) + @($f.TeamRoles[$f.DefaultTeam])
+                return [pscustomobject]@{ RolePrivileges = @($roles | ForEach-Object { $f.Privs[$_.roleid] } | Where-Object { $_ } | ForEach-Object { & $asPriv $_ } | Where-Object { $asked -contains $_.PrivilegeName }) }
+            }
             if ($Path -like 'businessunits?$filter=_parentbusinessunitid_value eq null*') { return & $v @([pscustomobject]@{ businessunitid = $f.Root }) }
             if ($Path -match "^businessunits\?\`$filter=name eq '([^']+)'") {
                 $n = [Uri]::UnescapeDataString($Matches[1]).Replace("''", "'")
@@ -265,19 +320,15 @@ function New-FakeDv {
             if ($Path -like "roles?`$filter=_parentrootroleid_value eq *") { return & $v @([pscustomobject]@{ roleid = $f.Copy; name = $f.K.RoleName }) }
             if ($Path -match '^systemusers\?\$filter=applicationid eq ([0-9a-f-]+)') { $id = $Matches[1]; return & $v @($f.Users | Where-Object { $_.applicationid -eq $id }) }
             if ($Path -match '^systemusers\(([^)]+)\)/systemuserroles_association') { $id = $Matches[1]; return & $v @(if ($f.UserRoles.ContainsKey($id)) { $f.UserRoles[$id] }) }
-            if ($Path -match '^systemusers\(([^)]+)\)/teammembership_association') { $id = $Matches[1]; return & $v @(if ($f.UserTeams.ContainsKey($id)) { $f.UserTeams[$id] }) }
+            if ($Path -match '^systemusers\(([^)]+)\)/teammembership_association') { $id = $Matches[1]; return & $v @(if ($f.UserTeams.ContainsKey($id)) { $f.UserTeams[$id] } else { $f.DefaultTeamRow }) }
             if ($Path -match "^EntityDefinitions\?\`$filter=LogicalName eq '([^']+)'") { $t = $Matches[1]; return & $v @(if ($f.Schemas.ContainsKey($t)) { [pscustomobject]@{ LogicalName = $t; SchemaName = $f.Schemas[$t] } }) }
-            if ($Path -like 'teams?$filter=isdefault eq true*') { return & $v @([pscustomobject]@{ teamid = $f.DefaultTeam; name = 'Spaarke Business Unit 1' }) }
+            if ($Path -like 'teams?$filter=isdefault eq true*') { return & $v @($f.DefaultTeamRow) }
             if ($Path -like 'teams?$filter=teamtype eq 0 and isdefault eq false*') { return & $v @($f.ApproverTeams) }
-            if ($Path -match '^teams\(([^)]+)\)/teamroles_association') {
-                $tid = $Matches[1]
-                if ($tid -eq $f.DefaultTeam) { return & $v @([pscustomobject]@{ roleid = 'r-basic'; name = 'Spaarke Basic User'; isinherited = $f.DefaultRoleInherits }) }
-                if ($tid -eq $f.ApproverTeam) { return & $v @([pscustomobject]@{ roleid = 'r-appr'; name = 'Onboarding Approver'; isinherited = 0 }) }
-                return & $v @()
-            }
+            if ($Path -match '^teams\(([^)]+)\)/teamroles_association') { $tid = $Matches[1]; return & $v @(if ($f.TeamRoles.ContainsKey($tid)) { $f.TeamRoles[$tid] }) }
             if ($Path -match '^RetrieveRolePrivilegesRole\(RoleId=([^)]+)\)') {
-                $names = if ($Matches[1] -eq 'r-appr') { $f.ApproverReads } else { $f.TeamReads }
-                return [pscustomobject]@{ RolePrivileges = @($names | ForEach-Object { [pscustomobject]@{ PrivilegeName = $_; Depth = 'Basic' } }) }
+                $rid = $Matches[1]
+                if (-not $f.Privs.ContainsKey($rid)) { throw "API error HTTP 404: role $rid is not in the fake" }
+                return [pscustomobject]@{ RolePrivileges = @($f.Privs[$rid] | ForEach-Object { & $asPriv $_ }) }
             }
         }
         if ($Method -eq 'POST' -and $Path -eq 'systemusers') {
@@ -302,11 +353,11 @@ function New-FakeDv {
 function New-User([string]$Bu = $script:Bu, [string]$ObjectId = $script:Object, [bool]$Disabled = $false) {
     [pscustomobject]@{ systemuserid = $script:UserId; fullname = 'onboarding job'; applicationid = $script:Client; azureactivedirectoryobjectid = $ObjectId; _businessunitid_value = $Bu; isdisabled = $Disabled }
 }
-function New-RoleRow([string]$Id, [string]$Name, [string]$RootId) { [pscustomobject]@{ roleid = $Id; name = $Name; _parentrootroleid_value = $RootId } }
+function New-RoleRow([string]$Id, [string]$Name, [string]$RootId, $Inherits = 1) { [pscustomobject]@{ roleid = $Id; name = $Name; _parentrootroleid_value = $RootId; isinherited = $Inherits } }
 function Get-Writes { @($global:FakeDv.Calls | Where-Object { $_ -notlike 'GET *' }) }
 function Invoke-User([string]$Mode, [string]$Unit = 'Spaarke Business Unit 1') { Invoke-OnboardingMigrationUser -Mode $Mode -ClientId $script:Client -ObjectId $script:Object -BusinessUnitName $Unit -ApproverTeamId $script:ApproverTeam }
 function Get-Code([scriptblock]$Block) { try { $null = & $Block; return '(no refusal)' } catch { $c = Get-OnboardingRefusalCode $_; if ($c) { return $c } else { return "(uncoded: $($_.Exception.Message))" } } }
-function New-TeamRow([string]$Id, [string]$Name, [string]$Bu) { [pscustomobject]@{ teamid = $Id; name = $Name; _businessunitid_value = $Bu } }
+function New-TeamRow([string]$Id, [string]$Name, [string]$Bu, [bool]$IsDefault = $false, $Type = 0) { [pscustomobject]@{ teamid = $Id; name = $Name; isdefault = $IsDefault; teamtype = $Type; _businessunitid_value = $Bu } }
 
 Describe 'Default-team Read preflight (must fire / must not fire)' {
     $names = [ordered]@{ sprk_matter = 'prvReadsprk_Matter'; contact = 'prvReadContact' }
@@ -316,7 +367,7 @@ Describe 'Default-team Read preflight (must fire / must not fire)' {
     It 'fires on each table whose Read is missing' {
         (@(Get-DefaultTeamReadGaps -ReadPrivilegeNames $names -HeldPrivilegeNames @('prvReadsprk_Matter', 'prvWriteContact')) -join ',') | Should Be 'contact'
     }
-    It 'live: does not fire on the DEV-shaped default team (Basic User reads all eight)' {
+    It 'live: does not fire on the DEV-shaped default team (Basic User reads all seven)' {
         New-FakeDv
         @((Test-OnboardingDefaultTeamRead -BusinessUnitId $script:Bu).Gaps).Count | Should Be 0
     }
@@ -496,40 +547,59 @@ Describe 'Review round 1 (F1): no team membership but the target unit''s default
     }
 }
 
-Describe 'Review round 2: Delete or Share the default team passes to its members is REFUSED at every depth' {
+Describe 'Delete or Share the default team gives its members is REFUSED at every depth, whatever isinherited is' {
     $suffix = [ordered]@{ sprk_matter = 'sprk_Matter'; contact = 'Contact'; sprk_processingjob = 'sprk_processingjob' }
-    It 'must fire: an inherited Delete at Basic (member inheritance on)' {
-        $held = @([pscustomobject]@{ Name = 'prvDeletesprk_Matter'; Depth = 'Basic'; Role = 'Basic User'; IsInherited = 1 })
-        (@(Get-DefaultTeamInheritedRights -SuffixByTable $suffix -Held $held) -join ' | ') | Should Be "Delete on sprk_matter (prvDeletesprk_Matter, Basic) through role 'Basic User' (member inheritance on)"
+    function New-Held([string]$Name, [string]$Depth = 'Basic', $Inherits = 1, [string]$Role = 'Basic User') { [pscustomobject]@{ Name = $Name; Depth = $Depth; Role = $Role; RoleRootId = $script:BasicRoot; IsInherited = $Inherits } }
+    It 'must fire: an inherited Delete at Basic' {
+        (@(Get-DefaultTeamInheritedRights -SuffixByTable $suffix -Held @(New-Held 'prvDeletesprk_Matter')) -join ' | ') | Should Be "Delete on sprk_matter (prvDeletesprk_Matter, Basic) through role 'Basic User' (member inheritance on)"
     }
-    It 'must fire: Share on sprk_processingjob, and an unreadable inheritance value counts as on' {
-        $held = @([pscustomobject]@{ Name = 'prvSharesprk_processingjob'; Depth = 'Global'; Role = 'R'; IsInherited = $null })
-        (@(Get-DefaultTeamInheritedRights -SuffixByTable $suffix -Held $held) -join ' | ') | Should Match "^Share on sprk_processingjob .*counted as on"
+    It 'must fire: the same Delete with team-only inheritance (a member reaches the rows the team owns); the value stays in the output' {
+        (@(Get-DefaultTeamInheritedRights -SuffixByTable $suffix -Held @(New-Held 'prvDeletesprk_Matter' 'Basic' 0)) -join ' | ') | Should Be "Delete on sprk_matter (prvDeletesprk_Matter, Basic) through role 'Basic User' (member inheritance off)"
     }
-    It 'must not fire: the same Delete with team-only inheritance (isinherited 0)' {
-        $held = @([pscustomobject]@{ Name = 'prvDeletesprk_Matter'; Depth = 'Basic'; Role = 'Basic User'; IsInherited = 0 })
-        @(Get-DefaultTeamInheritedRights -SuffixByTable $suffix -Held $held).Count | Should Be 0
+    It 'must fire: a name that differs in case only' {
+        @(Get-DefaultTeamInheritedRights -SuffixByTable $suffix -Held @(New-Held 'prvShareSPRK_matter')).Count | Should Be 1
+    }
+    It 'must fire: a role whose inheritance value cannot be read, also when it holds no Delete or Share' {
+        (@(Get-DefaultTeamInheritedRights -SuffixByTable $suffix -Held @((New-Held 'prvReadContact' 'Basic' $null 'R'), (New-Held 'prvWriteContact' 'Basic' $null 'R'))) -join ' | ') | Should Be "rights of role 'R', whose member inheritance is unreadable ''"
+        @(Get-DefaultTeamInheritedRights -SuffixByTable $suffix -Held @(New-Held 'prvSharesprk_processingjob' 'Global' 7)).Count | Should Be 2
     }
     It 'must not fire: Read, Write, and Delete on a table outside the list' {
-        $held = @([pscustomobject]@{ Name = 'prvReadsprk_Matter'; Depth = 'Basic'; Role = 'r'; IsInherited = 1 }, [pscustomobject]@{ Name = 'prvDeleteAccount'; Depth = 'Global'; Role = 'r'; IsInherited = 1 })
-        @(Get-DefaultTeamInheritedRights -SuffixByTable $suffix -Held $held).Count | Should Be 0
+        @(Get-DefaultTeamInheritedRights -SuffixByTable $suffix -Held @((New-Held 'prvReadsprk_Matter'), (New-Held 'prvWriteContact'), (New-Held 'prvDeleteAccount' 'Global'))).Count | Should Be 0
     }
     $reads = @($script:Schemas.Values | ForEach-Object { "prvRead$_" })
     $role = @{ $script:UserId = @(New-RoleRow $script:Copy $script:K.RoleName $script:K.RoleId) }
-    It 'live must fire: -Apply and -DryRun refuse before any write; -Verify reports a gap naming the role and the privilege' {
-        New-FakeDv -Users @(New-User) -UserRoles $role -TeamReads ($reads + 'prvDeletesprk_Document' + 'prvSharesprk_processingjob')
+    It 'live must fire, isinherited <Inherits>: -Apply and -DryRun refuse before any write; -Verify names the role, the right and the value' -TestCases @(@{ Inherits = 1; Word = 'on' }, @{ Inherits = 0; Word = 'off' }) {
+        param($Inherits, $Word)
+        New-FakeDv -Users @(New-User) -UserRoles $role -TeamReads ($reads + 'prvDeletesprk_Document' + 'prvSharesprk_processingjob') -DefaultRoleInherits $Inherits
         Get-Code { Invoke-User 'Apply' } | Should Be 'onboarding.user.default_team_inherited_rights'
         Get-Code { Invoke-User 'DryRun' } | Should Be 'onboarding.user.default_team_inherited_rights'
         @(Get-Writes).Count | Should Be 0
-        $g = @((Invoke-User 'Verify').Gaps)
+        $g = @((Invoke-User 'Verify').Gaps | Where-Object { $_ -like 'onboarding.user.default_team_inherited_rights*' })
         $g.Count | Should Be 2
-        ($g -join "`n") | Should Match "prvDeletesprk_Document, Basic\) through role 'Spaarke Basic User'"
-        ($g -join "`n") | Should Match "prvSharesprk_processingjob, Basic\) through role 'Spaarke Basic User'"
+        ($g -join "`n") | Should Match "prvDeletesprk_Document, Basic\) through role 'Spaarke Basic User' \(member inheritance $Word\)"
+        ($g -join "`n") | Should Match "prvSharesprk_processingjob, Basic\) through role 'Spaarke Basic User' \(member inheritance $Word\)"
     }
-    It 'live must not fire: the same privileges on a team-only role' {
-        New-FakeDv -Users @(New-User) -UserRoles $role -TeamReads ($reads + 'prvDeletesprk_Document' + 'prvSharesprk_processingjob') -DefaultRoleInherits 0
+    It 'live must fire: an unreadable isinherited refuses -Apply before any write' {
+        New-FakeDv -Users @(New-User) -UserRoles $role -DefaultRoleInherits $null
+        Get-Code { Invoke-User 'Apply' } | Should Be 'onboarding.user.default_team_inherited_rights'
+        @(Get-Writes).Count | Should Be 0
+    }
+    It 'live must fire: Delete and Share on contact, which the closed list does not hold' {
+        New-FakeDv -Users @(New-User) -UserRoles $role -TeamReads ($reads + 'prvDeleteContact' + 'prvShareContact')
+        Get-Code { Invoke-User 'Apply' } | Should Be 'onboarding.user.default_team_inherited_rights'
+    }
+    It 'live must not fire: Create, Write and Assign on contact only' {
+        New-FakeDv -Users @(New-User) -UserRoles $role
         { Invoke-User 'Apply' } | Should Not Throw
-        @((Invoke-User 'Verify').Gaps).Count | Should Be 0
+        @((Invoke-User 'Verify').Gaps) -join "`n" | Should Be ''
+    }
+    It 'live must fire: the offending role is on the second page of the team''s roles, or that page cannot be read' {
+        $two = @{ $script:DefaultTeam = @((New-RoleRow $script:BasicCopy 'Spaarke Basic User' $script:BasicRoot), (New-RoleRow $script:OtherCopy 'Extra Role' $script:OtherRoot)) }
+        New-FakeDv -Users @(New-User) -UserRoles $role -TeamRoles $two -RolePrivs @{ $script:OtherCopy = @('prvDeletesprk_Matter') } -PageOn '/teamroles_association'
+        Get-Code { Invoke-User 'Apply' } | Should Be 'onboarding.user.default_team_inherited_rights'
+        New-FakeDv -Users @(New-User) -UserRoles $role -TeamRoles $two -PageOn '/teamroles_association' -FailPage2
+        { Invoke-User 'Apply' } | Should Throw 'page 2 refused'
+        @(Get-Writes).Count | Should Be 0
     }
     It 'live must fire: sprk_processingjob missing from the environment cannot be checked' {
         New-FakeDv -ProcessingJobExists $false
@@ -595,6 +665,204 @@ Describe 'Review round 1 (K): the role''s holders - only the migration applicati
         $out = & pwsh -NoProfile -NonInteractive -File $script:RoleScript -MigrationClientId 'not-a-guid' -Verify 2>&1 | Out-String
         $LASTEXITCODE | Should Be 2
         $out | Should Match 'onboarding\.args\.client_id'
+    }
+}
+
+Describe 'The identity''s roles, its own and its teams'' (uac-r2 2026-12-25): Test-OnboardingIdentityRoles' {
+    $mine = New-RoleRow $script:Copy $script:K.RoleName $script:K.RoleId
+    $basic = New-RoleRow $script:BasicCopy 'Spaarke Basic User' $script:BasicRoot
+    $extra = New-RoleRow $script:OtherCopy 'Extra Role' $script:OtherRoot
+    $ownTeam = New-TeamRow $script:DefaultTeam 'Spaarke Business Unit 1' $script:Bu $true
+    $other = New-TeamRow $script:OtherTeam 'Litigation' $script:Other
+    $extraPrivs = @{ $script:OtherCopy = @('prvReadAccount'); $script:OtherRoot = @('prvReadAccount') }
+    # The planned world, changed by $A. Checks that the run only read.
+    function Invoke-Check([hashtable]$A = @{}) {
+        $w = @{ Users = @(New-User); UserRoles = @{ $script:UserId = @($mine) }; RolePrivs = $extraPrivs }
+        foreach ($k in $A.Keys) { $w[$k] = $A[$k] }
+        New-FakeDv @w
+        $r = Test-OnboardingIdentityRoles -ClientId $script:Client
+        $null = @(Get-Writes).Count | Should Be 0   # Should returns a value: it must not join the result
+        return $r
+    }
+    function Get-GapCodes($r) { @($r.Gaps | ForEach-Object { ($_ -split ':')[0] -replace '^onboarding\.roles\.', '' }) -join ',' }
+
+    It 'the planned set is exactly the two ruled roles, each by its route; the ids are the fixed role and the one the solution ships' {
+        (@($script:K.PlannedRoles | ForEach-Object { "$($_.RootId)|$($_.Name)|$($_.Route)" }) -join "`n") | Should Be "$($script:K.RoleId)|Spaarke Onboarding Migration|direct`n$($script:BasicRoot)|Spaarke Basic User|default team"
+        (Get-Content -Raw -LiteralPath $script:BasicRoleFile) | Should Match ([regex]::Escape("<Role id=`"{$($script:BasicRoot)}`" name=`"Spaarke Basic User`""))
+    }
+    It 'passes the planned set, and says what it accepted' {
+        $r = Invoke-Check
+        ($r.Gaps -join "`n") | Should Be ''
+        ($r.Lines -join "`n") | Should Match "'Spaarke Onboarding Migration' held directly: planned"
+        ($r.Lines -join "`n") | Should Match "'Spaarke Basic User' through 'Spaarke Business Unit 1', the default team of its own business unit: planned"
+        ($r.Lines -join "`n") | Should Match 'adds Assign on contact \(Basic, the root role\): accepted by the closed list'
+        ($r.Lines -join "`n") | Should Match "adds Assign on contact \(Basic, the unit's copy\): accepted by the closed list"
+    }
+    It 'refuses an extra role held directly, by name and route, and sends it to uac-r2' {
+        $r = Invoke-Check @{ UserRoles = @{ $script:UserId = @($mine, $extra) } }
+        Get-GapCodes $r | Should Be 'unplanned_role'
+        $r.Gaps[0] | Should Match "'Extra Role' \(root role $($script:OtherRoot)\), held directly, is not a planned role.*uac-r2.*nothing was assigned or removed"
+    }
+    It 'refuses an extra role through the default team' {
+        $r = Invoke-Check @{ TeamRoles = @{ $script:DefaultTeam = @($basic, $extra) } }
+        Get-GapCodes $r | Should Be 'unplanned_role'
+        $r.Gaps[0] | Should Match "'Extra Role' .*through 'Spaarke Business Unit 1', the default team of its own business unit"
+    }
+    It 'refuses an extra role through another team' {
+        $r = Invoke-Check @{ UserTeams = @{ $script:UserId = @($ownTeam, $other) }; TeamRoles = @{ $script:OtherTeam = @($extra) } }
+        Get-GapCodes $r | Should Be 'unplanned_role'
+        $r.Gaps[0] | Should Match "'Extra Role' .*through the team 'Litigation'"
+    }
+    It 'refuses a role with a planned name but another root role, and says so' {
+        $r = Invoke-Check @{ UserRoles = @{ $script:UserId = @($mine, (New-RoleRow $script:OtherCopy $script:K.RoleName $script:OtherRoot)) } }
+        Get-GapCodes $r | Should Be 'unplanned_role'
+        $r.Gaps[0] | Should Match 'has the name of a planned role but is another role'
+    }
+    It 'refuses a planned role by another route: <Case>' -TestCases @(
+        @{ Case = 'Basic User held directly'; A = @{ UserRoles = @{ $script:UserId = @($mine, $basic) } }; Why = "'Spaarke Basic User' .*comes held directly; it is planned by the route 'default team' only" }
+        @{ Case = 'Basic User through another team'; A = @{ UserTeams = @{ $script:UserId = @($ownTeam, $other) }; TeamRoles = @{ $script:OtherTeam = @($basic) } }; Why = "'Spaarke Basic User' .*through the team 'Litigation'" }
+        @{ Case = 'Basic User through the default team of another unit'; A = @{ UserTeams = @{ $script:UserId = @($ownTeam, (New-TeamRow $script:OtherTeam 'Unit 2' $script:Other $true)) }; TeamRoles = @{ $script:OtherTeam = @($basic) } }; Why = "'Spaarke Basic User' .*through the team 'Unit 2'" }
+        @{ Case = 'the migration role through the default team'; A = @{ TeamRoles = @{ $script:DefaultTeam = @($basic, $mine) } }; Why = "'Spaarke Onboarding Migration' .*planned by the route 'direct' only" }
+    ) {
+        param($Case, $A, $Why)
+        ((Invoke-Check $A).Gaps -join "`n") | Should Match "onboarding\.roles\.other_route: $Why"
+    }
+    It 'reports a planned role that is missing by its route' {
+        Get-GapCodes (Invoke-Check @{ TeamRoles = @{ $script:DefaultTeam = @() } }) | Should Be 'planned_role_missing'
+        Get-GapCodes (Invoke-Check @{ UserRoles = @{ $script:UserId = @() } }) | Should Be 'planned_role_missing,mapping_read_depth,mapping_read_depth,mapping_read_depth'
+    }
+    It 'refuses what cannot be read, never as none: <Case>' -TestCases @(
+        @{ Case = 'the user'; A = @{ FailOn = '^systemusers\?' }; What = 'the application user' }
+        @{ Case = 'the teams'; A = @{ FailOn = '/teammembership_association' }; What = 'the teams the identity is in' }
+        @{ Case = 'the default team'; A = @{ FailOn = '^teams\?\$filter=isdefault' }; What = "the default team of the identity's own business unit" }
+        @{ Case = 'the default team is no Owner team'; A = @{ Edit = { param($f) $f.DefaultTeamRow = New-TeamRow $script:DefaultTeam 'Spaarke Business Unit 1' $script:Bu $true 2 } }; What = "the default team of the identity's own business unit" }
+        @{ Case = 'a membership list without the default team'; A = @{ UserTeams = @{ $script:UserId = @() } }; What = 'the teams the identity is in' }
+        @{ Case = 'the direct roles'; A = @{ FailOn = '/systemuserroles_association' }; What = 'the roles the identity holds itself' }
+        @{ Case = 'a team''s roles'; A = @{ FailOn = '/teamroles_association' }; What = "the roles of the team 'Spaarke Business Unit 1'" }
+        @{ Case = 'the privileges of the root role'; A = @{ FailOn = "RoleId=$($script:BasicRoot)" }; What = "the privileges of 'Spaarke Basic User' \(the root role" }
+        @{ Case = 'the privileges of the unit''s copy'; A = @{ FailOn = "RoleId=$($script:BasicCopy)" }; What = "the privileges of 'Spaarke Basic User' \(the unit's copy" }
+        @{ Case = 'a written table'; A = @{ FailOn = "LogicalName eq 'sprk_importbatch'" }; What = 'the table sprk_importbatch' }
+        @{ Case = 'a written table that is not there'; A = @{ ProcessingJobExists = $false }; What = 'the table sprk_processingjob' }
+        @{ Case = 'the effective privileges'; A = @{ FailOn = 'RetrieveUserSetOfPrivilegesByNames' }; What = "the identity's effective Read on sprk_recordtype_ref" }
+        @{ Case = 'a role row without an id'; A = @{ TeamRoles = @{ $script:DefaultTeam = @($basic, (New-RoleRow '' 'No id' '')) } }; What = "the roles of the team 'Spaarke Business Unit 1'" }
+        @{ Case = 'a privilege with an unknown depth'; A = @{ RolePrivs = @{ $script:BasicRoot = @('prvDeleteContact:Odd') } }; What = "the privileges of 'Spaarke Basic User' \(the root role" }
+    ) {
+        param($Case, $A, $What)
+        ((Invoke-Check $A).Gaps -join "`n") | Should Match "onboarding\.roles\.unreadable: $What.* could not be read .*never taken as none"
+    }
+    It 'refuses when no application user carries the client id' { Get-GapCodes (Invoke-Check @{ Users = @() }) | Should Be 'user_missing' }
+
+    It 'follows every page: the extra role is on the second page of <Case>' -TestCases @(
+        @{ Case = 'the direct roles'; A = @{ UserRoles = @{ $script:UserId = @($mine, $extra) }; PageOn = '/systemuserroles_association' } }
+        @{ Case = 'the default team''s roles'; A = @{ TeamRoles = @{ $script:DefaultTeam = @($basic, $extra) }; PageOn = '/teamroles_association' } }
+        @{ Case = 'the teams'; A = @{ UserTeams = @{ $script:UserId = @($ownTeam, $other) }; TeamRoles = @{ $script:OtherTeam = @($extra) }; PageOn = '/teammembership_association' } }
+    ) {
+        param($Case, $A)
+        Get-GapCodes (Invoke-Check $A) | Should Be 'unplanned_role'
+        $A['FailPage2'] = $true
+        ((Invoke-Check $A).Gaps -join "`n") | Should Match 'onboarding\.roles\.unreadable: .*page 2 refused'
+    }
+    It 'refuses an incomplete answer: <Case>' -TestCases @(
+        @{ Case = 'no rows data'; Answer = [pscustomobject]@{ error = 'x' } }
+        @{ Case = 'nothing'; Answer = $null }
+        @{ Case = 'a blank next-page link'; Answer = [pscustomobject]@{ value = @(); '@odata.nextLink' = '' } }
+        @{ Case = 'a next-page link that repeats'; Answer = [pscustomobject]@{ value = @(); '@odata.nextLink' = 'same' } }
+    ) {
+        param($Case, $Answer)
+        $global:OnbAnswer = $Answer
+        Set-OnboardingDvTransport { param($Method, $Path, $Body) $global:OnbAnswer }
+        ((Test-OnboardingIdentityRoles -ClientId $script:Client).Gaps -join "`n") | Should Match 'onboarding\.roles\.unreadable: the application user .*onboarding\.read\.incomplete'
+    }
+
+    $rights = foreach ($t in @($script:K.R1Tables) + @($script:K.BatchTables)) { foreach ($v in 'Create', 'Write', 'Delete', 'Share', 'Assign') { if ($t -ne 'contact' -or $v -in 'Delete', 'Share') { @{ Right = $v; Table = $t } } } }
+    It 'refuses a team role that adds <Right> on <Table>, on the root role alone and on the copy alone' -TestCases $rights {
+        param($Right, $Table)
+        $schema = @{ sprk_importbatch = 'sprk_ImportBatch'; sprk_processingjob = 'sprk_processingjob' } + $script:Schemas
+        foreach ($at in @{ Id = $script:BasicRoot; Which = 'the root role' }, @{ Id = $script:BasicCopy; Which = "the unit's copy" }) {
+            $r = Invoke-Check @{ RolePrivs = @{ $at.Id = @("prv$Right$($schema[$Table])") } }
+            Get-GapCodes $r | Should Be 'team_right'
+            $r.Gaps[0] | Should Match "'Spaarke Basic User' .* adds $Right on $Table .*read on $($at.Which)\).*uac-r2"
+        }
+    }
+    It 'refuses it whatever the role''s member inheritance is, and compares names without case' {
+        Get-GapCodes (Invoke-Check @{ DefaultRoleInherits = 0; RolePrivs = @{ $script:BasicCopy = @('prvdeletesprk_matter') } }) | Should Be 'team_right'
+    }
+    It 'accepts Read, and a right on another table' {
+        Get-GapCodes (Invoke-Check @{ RolePrivs = @{ $script:BasicCopy = @('prvReadsprk_Matter:Deep', 'prvDeleteAccount:Global') } }) | Should Be ''
+    }
+    It 'the closed list holds exactly three rights, each with a reason: a new entry must be added here too' {
+        (@($script:K.TeamRightExceptions | ForEach-Object { "$($_.RoleRootId) $($_.Table) $($_.Right) $($_.Route) $($_.MaxDepth)" }) -join "`n") |
+            Should Be (@('Create', 'Write', 'Assign' | ForEach-Object { "$($script:BasicRoot) contact $_ default team Basic" }) -join "`n")
+        @($script:K.TeamRightExceptions | Where-Object { [string]::IsNullOrWhiteSpace($_.Reason) }).Count | Should Be 0
+    }
+    It 'the closed list accepts one role by one route, up to its depth' {
+        Get-GapCodes (Invoke-Check @{ RolePrivs = @{ $script:BasicCopy = @('prvWriteContact:Local') } }) | Should Be 'team_right'
+        ((Invoke-Check @{ UserTeams = @{ $script:UserId = @($ownTeam, $other) }; TeamRoles = @{ $script:OtherTeam = @($basic) } }).Gaps -join "`n") | Should Match "team_right: 'Spaarke Basic User' through the team 'Litigation' .*adds Write on contact"
+        ((Invoke-Check @{ TeamRoles = @{ $script:DefaultTeam = @($basic, $extra) }; RolePrivs = @{ $script:OtherCopy = @('prvWriteContact'); $script:OtherRoot = @('prvReadContact') } }).Gaps -join "`n") | Should Match "team_right: 'Extra Role' .*adds Write on contact"
+    }
+    It 'one more line in the closed list is enough for both checks' {
+        $privs = @{ $script:BasicRoot = @('prvDeleteContact', 'prvShareContact'); $script:BasicCopy = @('prvDeleteContact', 'prvShareContact') }
+        $held = @('Delete', 'Share' | ForEach-Object { [pscustomobject]@{ Name = "prv${_}Contact"; Depth = 'Basic'; Role = 'Spaarke Basic User'; RoleRootId = $script:BasicRoot; IsInherited = 1 } })
+        InModuleScope OnboardingMigrationRole {
+            $script:SavedExceptions = $script:TeamRightExceptions
+            $script:TeamRightExceptions += [pscustomobject]@{ RoleRootId = $script:BasicUserRoleId; Table = 'contact'; Right = 'Delete'; Route = $script:RouteDefaultTeam; MaxDepth = 'Basic'; Reason = 'test' }
+        }
+        try {
+            (@((Invoke-Check @{ RolePrivs = $privs }).Gaps | ForEach-Object { $_ -replace '.* adds (\w+) on (\w+) .*', '$1 $2' }) -join ',') | Should Be 'Share contact,Share contact'
+            (@(Get-DefaultTeamInheritedRights -SuffixByTable @{ contact = 'Contact' } -Held $held) -join '|') | Should Match '^Share on contact [^|]*$'
+        } finally { InModuleScope OnboardingMigrationRole { $script:TeamRightExceptions = $script:SavedExceptions } }
+    }
+
+    It 'refuses an effective Read on <Table> below Global (<Depth>)' -TestCases $(foreach ($t in $script:MappingTables) { foreach ($d in 'Deep', 'Local', 'Basic', 'none') { @{ Table = $t; Depth = $d } } }) {
+        param($Table, $Depth)
+        $suffix = @{ sprk_recordtype_ref = 'sprk_RecordType_Ref'; sprk_fieldmappingprofile = 'sprk_FieldMappingProfile'; sprk_fieldmappingrule = 'sprk_FieldMappingRule' }
+        $p = @($suffix.Keys | Where-Object { $_ -ne $Table } | ForEach-Object { "prvRead$($suffix[$_]):Global" }) + @(if ($Depth -ne 'none') { "prvRead$($suffix[$Table]):$Depth" })
+        $r = Invoke-Check @{ RolePrivs = @{ $script:Copy = $p } }
+        Get-GapCodes $r | Should Be 'mapping_read_depth'
+        $r.Gaps[0] | Should Match "effective Read on $Table is $Depth, not Global"
+    }
+    It 'takes the depth over ALL the roles: Global through the default team counts' {
+        $g = @($script:MappingTables | ForEach-Object { 'prvRead' + @{ sprk_recordtype_ref = 'sprk_RecordType_Ref'; sprk_fieldmappingprofile = 'sprk_FieldMappingProfile'; sprk_fieldmappingrule = 'sprk_FieldMappingRule' }[$_] })
+        Get-GapCodes (Invoke-Check @{ RolePrivs = @{ $script:Copy = @($g | ForEach-Object { "${_}:Deep" }); $script:BasicCopy = @($g | ForEach-Object { "${_}:Global" }) } }) | Should Be ''
+    }
+
+    It '-Verify includes the check; -Apply and -DryRun do not change what they write' {
+        New-FakeDv -Users @(New-User) -UserRoles @{ $script:UserId = @($mine) } -TeamRoles @{ $script:DefaultTeam = @($basic, $extra) } -RolePrivs $extraPrivs
+        ((Invoke-User 'Verify').Gaps -join "`n") | Should Match "^onboarding\.roles\.unplanned_role: 'Extra Role'"
+        @(Get-Writes).Count | Should Be 0
+    }
+}
+
+Describe 'Set-OnboardingMigrationUser.ps1 -VerifyRoles: by itself, read-only (the whole script against a fake, no network)' {
+    function Invoke-Script([string]$With = '', [string[]]$More = @()) {
+        $out = & pwsh -NoProfile -NonInteractive -File $script:UserFixture -ScriptPath $script:UserScript -With $With @More 2>&1 | Out-String -Width 4000
+        [pscustomobject]@{ Exit = [regex]::Match($out, 'RUNNER-EXIT: (\d+)').Groups[1].Value; NonGet = [regex]::Match($out, 'RUNNER-NONGET: (\d+)').Groups[1].Value; Gets = [int][regex]::Match($out, 'RUNNER-GET: (\d+)').Groups[1].Value; Text = $out }
+    }
+    It 'passes the planned set (exit 0) with only -ClientId, in any environment, sends no write, and says the output stays out of git' {
+        $r = Invoke-Script '' @('-Url', 'https://contoso.crm.dynamics.com')
+        $r.Exit | Should Be '0'; $r.NonGet | Should Be '0'; $r.Gets | Should BeGreaterThan 10
+        $r.Text | Should Match 'VERIFY PASS'
+        $r.Text | Should Match ([regex]::Escape($script:K.OutputNotice))
+    }
+    It 'fails (exit 1) on an extra role from a second page, by name, and still says the output stays out of git' {
+        $r = Invoke-Script 'ExtraOnPage2'
+        $r.Exit | Should Be '1'; $r.NonGet | Should Be '0'
+        $r.Text | Should Match "GAP  onboarding\.roles\.unplanned_role: 'Extra Role'"
+        $r.Text | Should Match ([regex]::Escape($script:K.OutputNotice))
+    }
+    It 'fails (exit 1) when the roles cannot be read' {
+        $r = Invoke-Script 'RolesUnreadable'
+        $r.Exit | Should Be '1'; $r.NonGet | Should Be '0'
+        $r.Text | Should Match 'onboarding\.roles\.unreadable'
+    }
+    It 'is exclusive with -Apply, and the other modes still need -ObjectId: refused before any call' {
+        $r = Invoke-Script '' @('-Apply')
+        $r.Exit | Should Be '2'; $r.Gets | Should Be 0; $r.Text | Should Match 'onboarding\.args\.modes'
+        $r = Invoke-Script '' @('-NoVerifyRoles')
+        $r.Exit | Should Be '2'; $r.Gets | Should Be 0; $r.Text | Should Match 'onboarding\.args\.object_id'
+    }
+    It 'the role script prints the same notice where it lists the role''s holders' {
+        (Get-Content -Raw -LiteralPath $script:RoleScript) | Should Match '\$\(\$C\.OutputNotice\)'
     }
 }
 

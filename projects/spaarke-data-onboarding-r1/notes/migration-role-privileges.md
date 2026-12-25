@@ -14,7 +14,7 @@
 | Application user's unit | The customer's main business unit (H10's rule). On DEV this is **Spaarke Business Unit 1** (`cb15f587-baa0-f111-aaac-000d3a99d1d7`). Never the root, never Secure Record, and never a member of a Secure Record team. |
 | Depth model | Deep is measured from the customer unit: it covers that unit's subtree and does **not** reach the Secure Record unit (a sibling on DEV) or another customer's unit. Global is used only on organisation-wide lookups (`_ref`, `team`, `businessunit`). |
 
-## Privileges (74; 75 with the override)
+## Privileges (71; 72 with the override)
 
 Depth names: Deep = Parent: Child Business Units; Global = Organization.
 
@@ -24,7 +24,6 @@ Depth names: Deep = Parent: Child Business Units; Global = Organization.
 | `contact` | Create, Read, Write, Append, AppendTo, Assign | Deep | As above. Contacts go to the customer BU's default team (contract row 5). |
 | `sprk_matter` | Create, Read, Write, Append, AppendTo, Assign | Deep | As above. |
 | `sprk_project` | Create, Read, Write, Append, AppendTo, Assign | Deep | As above. |
-| `sprk_externalidentifier` | Create, Read, Write, Append, AppendTo, Assign | Deep | As above. Drops out if the owner removes the table from R1 (Q-O5): the builder then plans 67 privileges. |
 | `sprk_event` | Create, Read, Write, Append, AppendTo, Assign | Deep | As above. |
 | `sprk_communication` | Create, Read, Write, Append, AppendTo, Assign | Deep | As above. |
 | `sprk_document` | Create, Read, Write, Append, AppendTo, Assign | Deep | As above. |
@@ -36,6 +35,9 @@ Depth names: Deep = Parent: Child Business Units; Global = Organization.
 | `sprk_organizationtype_ref` | Read, AppendTo | Global | As above (organisation). |
 | `sprk_contacttype_ref` | Read, AppendTo | Global | As above (contact). |
 | `sprk_projecttype_ref` | Read, AppendTo | Global | As above (project). |
+| `sprk_recordtype_ref` | Read | Global | The load reads the field mappings (uac-r2, 2026-12-24). At a narrower depth Dataverse leaves rows out and says nothing. Read only: no AppendTo until task 015 derives the regarding pair server-side. |
+| `sprk_fieldmappingprofile` | Read | Global | As above. |
+| `sprk_fieldmappingrule` | Read | Global | As above. |
 | `systemuser` | Read | Deep | Resolves source users (`user_ref`, task 035) inside the application user's subtree. A source user who does not resolve to a reachable user is rejected per row with a stable code. **No AppendTo** until a task 035 descriptor maps a person lookup; then add AppendTo at Deep. Never Write, Assign or Share. |
 | `team` | Read | Global | The registry recognises the BU default teams and the reserved teams by id. |
 | `businessunit` | Read | Global | The registry recognises the customer unit and the reserved units by id. |
@@ -43,7 +45,8 @@ Depth names: Deep = Parent: Child Business Units; Global = Organization.
 **Never in the plan, and refused by the builder with a named error:** any bypass privilege (`prvBypassCustomBusinessLogic`, `prvBypassCustomPlugins`, `prvBypassMSBusinessLogic`, or any other name containing "bypass"; `onboarding.role.bypass_privilege`), any Delete (`onboarding.role.delete_privilege`), any Share (`onboarding.role.share_privilege`), any table outside the lists above (`onboarding.role.table_out_of_list`), any other privilege or depth (`onboarding.role.privilege_out_of_list`, `onboarding.role.depth_out_of_list`). No System Administrator or System Customizer role is ever assigned to the user: `Set-OnboardingMigrationUser.ps1` refuses a user that holds any role other than the migration role (`onboarding.user.other_roles`).
 
 **Left out on purpose:**
-- `sprk_recordtype_ref` (the regarding pair's record type): out unless task 015 **derives** the regarding pair server-side. Then add Read and AppendTo at Global. A record type taken from the source file is never written.
+- `sprk_externalidentifier`: not loaded in R1 (owner Q-O5, 2026-12-10). A Pester test keeps it out.
+- `sprk_recordtype_ref` AppendTo: out unless task 015 **derives** the regarding pair server-side. A record type taken from the source file is never written.
 - `systemuser` AppendTo: see the row above (task 035).
 - Create and Write on `_ref` (Q-021-3): see below.
 
@@ -66,15 +69,31 @@ Not in the plan by default. `Deploy-OnboardingMigrationRole.ps1 -IncludeCreatedO
 If the owner chooses the onboarding job instead, then:
 1. Add **Create and Write at Global** on the six `_ref` tables to `Get-OnboardingMigrationRoleRules` and the table above. They are organisation-owned (`sprk_eventtype_ref` is user-owned: Deep is enough there only if every type row is created in the customer's subtree; Global otherwise). Never Delete.
 2. The role can then edit the shared taxonomy that every customer user reads. FR-08's "merged with or replacing the H12b starter pack" would run as this identity. Replacement must still be done by update, never by delete.
-3. Tests: move the `_ref` Create case in `OnboardingMigrationRole.Tests.ps1` from the refusal list to the plan, and update the 74 count.
+3. Tests: move the `_ref` Create case in `OnboardingMigrationRole.Tests.ps1` from the refusal list to the plan, and update the 71 count.
 
 ## Default-team Read preflight
 
-uac-r2 ruling: for each R1 table, the customer BU's default team must hold Read through its roles. A row the loader assigns to that team would otherwise fail, because Dataverse requires the assignee to hold Read on the table. `Set-OnboardingMigrationUser.ps1` checks this in every mode. In `-Apply` and the dry run a gap refuses the run before any write (`onboarding.user.default_team_read`, exit 2); in `-Verify` it is a gap. Any depth counts. Must-fire and must-not-fire tests are in `OnboardingMigrationRole.Tests.ps1`. On DEV (2026-12-08) the BU1 default team holds Read on all eight tables through Spaarke Basic User: Deep on seven, Basic on `sprk_communication`.
+uac-r2 ruling: for each R1 table, the customer BU's default team must hold Read through its roles. A row the loader assigns to that team would otherwise fail, because Dataverse requires the assignee to hold Read on the table. `Set-OnboardingMigrationUser.ps1` checks this in every mode. In `-Apply` and the dry run a gap refuses the run before any write (`onboarding.user.default_team_read`, exit 2); in `-Verify` it is a gap. Any depth counts. Must-fire and must-not-fire tests are in `OnboardingMigrationRole.Tests.ps1`. On DEV (2026-12-08) the BU1 default team held Read on all eight tables of that time through Spaarke Basic User: Deep on seven, Basic on `sprk_communication`.
 
 The per-batch refusal ("the batch is refused before the first row") is the load stage's job (task 037's gate). It applies the same rule at load time.
 
 Review round 1 (2026-12-08): the same preflight also REPORTS, never refuses, any Delete or Share on an R1 table that the default team's roles hold (every member of the unit can use it on a row assigned to the team). The open question for uac-r2 is in `021-migration-identity-notes.md` "Review round 1".
+
+uac-r2, 2026-12-25: a Delete or Share on a loaded table or `sprk_processingjob` that the default team's roles hold is refused at every depth, whatever the role's `isinherited` is, because a member reaches the rows the team owns. An unreadable value is refused too.
+
+## The identity's roles (uac-r2, 2026-12-25)
+
+`Set-OnboardingMigrationUser.ps1 -ClientId <id> -VerifyRoles` checks them by itself, with read calls only; `-Verify` includes it. It must pass in an environment before the first load there (task 037).
+
+| Planned role (compared by root role id) | Only route |
+|---|---|
+| Spaarke Onboarding Migration | held directly by the application user |
+| Spaarke Basic User | the default Owner team of the business unit the user is in now |
+
+- Any other role, or either role by another route, is refused by name and route and goes to uac-r2. Whatever cannot be read in full, all pages included, is refused.
+- On the R1 tables, `sprk_importbatch` and `sprk_processingjob`, a role held through a team adds no Create, Write, Delete, Share or Assign, read on the root role and on the unit's copy. The closed list of exceptions (`$script:TeamRightExceptions`): Spaarke Basic User, `contact`, Create, Write and Assign, default team, up to Basic, because the migration role holds them at a greater depth.
+- The identity's effective Read on the three mapping tables, over all its roles, is Global.
+- The results, and which roles an identity or a team holds, stay out of git.
 
 ## Constraints for task 015 (from the uac-r2 ruling, binding)
 

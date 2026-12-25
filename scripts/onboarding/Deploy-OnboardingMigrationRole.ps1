@@ -13,10 +13,12 @@
       -Verify   read-only; exit 0 when the role holds exactly the plan (platform defaults aside), exit 1 naming every gap.
 
     The plan (uac-r2 ruling 2026-12-08; every row and reason in projects/spaarke-data-onboarding-r1/notes/migration-role-privileges.md):
-      the 8 R1 tables              Create, Read, Write, Append, AppendTo, Assign   Deep
+      the 7 R1 tables              Create, Read, Write, Append, AppendTo, Assign   Deep
       sprk_importbatch             Create, Read, Write, Append, AppendTo          Deep (no Assign: the job's own rows)
       sprk_processingjob           Create, Read, Write, Append, AppendTo, Assign  Deep (Assign: stage runs owned by the approver team)
-      6 _ref tables R1 rows bind   Read, AppendTo                                 Global (sprk_recordtype_ref out until task 015)
+      6 _ref tables R1 rows bind   Read, AppendTo                                 Global
+      3 mapping tables             Read                                           Global (sprk_recordtype_ref, sprk_fieldmappingprofile,
+                                                                                  sprk_fieldmappingrule: a narrower depth leaves rows out)
       systemuser                   Read                                           Deep (no AppendTo until task 035)
       team, businessunit           Read                                           Global
       prvOverrideCreatedOnCreatedBy                                               Global, ONLY with -IncludeCreatedOnOverride -Reason
@@ -230,6 +232,7 @@ try {
             $teamHolders += @((Invoke-Dv "roles($rid)/teamroles_association?`$select=name").value | ForEach-Object { $_.name })
             $userHolders += @((Invoke-Dv "roles($rid)/systemuserroles_association?`$select=fullname,applicationid").value | ForEach-Object { [pscustomobject]@{ FullName = [string]$_.fullname; ApplicationId = [string]$_.applicationid } })
         }
+        Write-Host "  $($C.OutputNotice)" -ForegroundColor Yellow
         Write-Host "  held by $($userHolders.Count) user(s): $(@($userHolders | ForEach-Object { "$($_.FullName) (applicationid $($_.ApplicationId))" }) -join '; ')"
         # Review round 1 (K): any holder other than the migration application user is a gap (Get-OnboardingRoleHolderGaps, Pester-tested).
         foreach ($hg in @(Get-OnboardingRoleHolderGaps -TeamHolders $teamHolders -UserHolders $userHolders -MigrationClientId $MigrationClientId)) { $Gaps.Add($hg) }

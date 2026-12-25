@@ -115,15 +115,17 @@ pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1           # live (owner
 
 ### `onboarding/Deploy-OnboardingMigrationRole.ps1`, `onboarding/Set-OnboardingMigrationUser.ps1` (module `OnboardingMigrationRole.psm1`)
 **Purpose:** The data-migration identity's Dataverse security role and application user (spaarke-data-onboarding-r1 task 021).
-- The role has least-privilege depths: Deep on the R1 tables; Read + AppendTo Global on the reference tables; no Share, no Delete, no bypass.
+- The role has least-privilege depths: Deep on the R1 tables; Read + AppendTo Global on the reference tables; Read Global on the mapping tables; no Share, no Delete, no bypass.
 - The user goes in the customer's main business unit. Its object id must match the managed identity's.
-- The scripts refuse to run if the customer's default team can't read the R1 tables.
+- The scripts refuse to run if the customer's default team can't read the R1 tables, or if its roles give Delete or Share on them.
+- `-VerifyRoles` (read calls only, needs only `-ClientId`) checks every role the identity holds, itself and through its teams, against the planned roles and routes, the rights a team's role adds on the tables the job writes, and the identity's effective Read on the mapping tables. It must pass in an environment before the first load there. Exit 1 lists every finding; a role it names goes to uac-r2. Keep the output out of git.
 - Privilege table: `projects/spaarke-data-onboarding-r1/notes/migration-role-privileges.md`.
 
 **Usage:** 🟡 Dry run by default. `-Apply` is an owner-OK step, after task 011's schema apply and task 018's identity deploy. `-Remove` removes only the migration role.
 ```powershell
 pwsh scripts/onboarding/Deploy-OnboardingMigrationRole.ps1                      # dry run
 pwsh scripts/onboarding/Set-OnboardingMigrationUser.ps1 -ClientId <id> -ObjectId <id>   # dry run
+pwsh scripts/onboarding/Set-OnboardingMigrationUser.ps1 -ClientId <id> -VerifyRoles      # read-only role check
 ```
 
 ### `onboarding/Deploy-OnboardingApproverRole.ps1` (module `OnboardingApproverRole.psm1`, reuses `OnboardingMigrationRole.psm1`)
