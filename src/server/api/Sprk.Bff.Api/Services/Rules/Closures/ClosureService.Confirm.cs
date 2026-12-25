@@ -151,11 +151,11 @@ internal sealed partial class ClosureService
         {
             case ClosureRightCheck.Matches:
                 break;
-            case ClosureRightCheck.LinkMismatch:
-                _logger.LogWarning("[RULES-CONFIRM] Item {ItemId}: its right and its source Action {ActionId}'s are not the same ({Code}); nothing written.",
-                    itemId, action, ActionEvaluationCodes.RightLinkMismatch);
-                return ConfirmResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.RightLinkMismatch,
-                    "The item and the Action it was raised by do not agree on what they are about, so the item cannot be confirmed here.");
+            case (ClosureRightCheck.LinkMismatch or ClosureRightCheck.ActionMoved or ClosureRightCheck.ActionMovedMoveBackOnly or ClosureRightCheck.ActionWithoutRight) and var apart:
+                _logger.LogWarning("[RULES-CONFIRM] Item {ItemId}: its right and its source Action {ActionId}'s are not the same ({Code}, {Check}); nothing written.",
+                    itemId, action, ActionEvaluationCodes.RightLinkMismatch, apart);
+                return ConfirmResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.RightLinkMismatch, RightApartText(apart, own)
+                    ?? "The item and the Action it was raised by do not agree on what they are about, so the item cannot be confirmed here.");
             case ClosureRightCheck.SourceActionUnproven:
                 _logger.LogWarning("[RULES-CONFIRM] Item {ItemId}: its source Action {ActionId} names no source Action and is not verified ({Code}); nothing written.",
                     itemId, action, ClosureCodes.SourceActionUnproven);

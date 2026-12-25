@@ -425,6 +425,8 @@ public class InvoiceFamilyFieldLockGuardTests
             "Writes one registry-declared column of the host record as a JSON envelope STRING; a locked column is a lookup, which Dataverse sets only from a reference (<nav>@odata.bind), never from a string."),
 
         // Fixed tables outside the invoice family.
+        (typeof(Sprk.Bff.Api.Services.Dataverse.OwnedChildWrite), "PatchEventOnVersionAsync",
+            "rules-engine task 405ag: PATCHes, as the caller, a sprk_event only (the entity set is named in the method); not a family table."),
         (typeof(Sprk.Bff.Api.Services.Finance.FinanceRollupService), "WriteRollupAsync",
             "Writes a matter's or project's finance rollup columns; not a family table."),
         (typeof(Sprk.Bff.Api.Services.ScorecardCalculatorService), "UpdateEntityGradesAsync",

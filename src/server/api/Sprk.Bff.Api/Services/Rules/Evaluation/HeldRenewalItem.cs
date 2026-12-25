@@ -84,7 +84,7 @@ internal static class RenewalItemCodes
     internal const string PeriodTaskExistsText = "This renewal period already has this Task, so nothing was written.";
 
     internal const string PeriodTaskUnprovenText =
-        "This renewal period has another item or Task whose rules marking could not be verified, so nothing was written. If it still waits to be confirmed, delete it, then confirm this item again. If it is a Task, ask an administrator to check it.";
+        "This renewal period has another item or Task whose rules marking could not be verified, so nothing was written. Ask an administrator to check it.";
 
     /// <summary>
     /// Task 405n (slice 2e): the item's renewal period has an outcome, so a check pass shows the item and leaves it as it is (a run's review item, with

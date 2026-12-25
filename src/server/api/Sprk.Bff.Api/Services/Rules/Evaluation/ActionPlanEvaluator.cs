@@ -96,14 +96,16 @@ internal static class ActionEvaluationCodes
 
     internal static readonly IReadOnlyList<string> All =
         [.. Final, SettingsUnavailable, ReleaseUnavailable, ReleaseChanged, OpenBlocksUnavailable, BaseDateUnavailable,
-            ExecutorCodes.RenewalInputsUnavailable]; // task 405n: what the plan's renewal parts were made from cannot be read now
+            ExecutorCodes.RenewalInputsUnavailable, // task 405n: what the plan's renewal parts were made from cannot be read now
+            EvaluateActionJobHandler.FamilyUnreadableCode]; // task 405ag: the right's family cannot be read now
 }
 
 /// <summary>
 /// The right an Action is about, as <see cref="ActionPlanEvaluator.TrustedRightAsync"/> derives it: the right, family, as-of and Action type
 /// code of the Action's one trusted evaluate run, or the code saying why there is none. Exactly one of <see cref="RightId"/> and
 /// <see cref="Code"/> is set. <see cref="EvaluatedAt"/> is when that run evaluated (task 411c R3 S4: the blocks created after it are not the
-/// Action's open blocks); null when the run's instant does not parse.
+/// Action's open blocks); null when the run's instant does not parse. <see cref="FamilyId"/> is what the run recorded, and decides nothing: the right's
+/// family is the one in its facts (task 405ag).
 /// </summary>
 internal sealed record ActionTrustedRight(Guid? RightId, Guid? FamilyId, LocalDate? AsOf, string? TypeCode, string? Code, Instant? EvaluatedAt = null)
 {
@@ -304,7 +306,7 @@ internal sealed class ActionPlanEvaluator
             return ActionPlanEvaluation.Unevaluated(ActionEvaluationCodes.BaseDateUnavailable);
         }
 
-        // 2. The facts of the trusted right, as the caller. A read fault propagates (passing); a contract version this build cannot read is final.
+        // 2. The facts of the trusted right, as the caller, for the right alone (task 405ag: the run's family is a record). A read fault propagates (passing); a contract version this build cannot read is final.
         var evaluatedAt = Instant.FromDateTimeOffset(_time.GetUtcNow());
         FactResolution resolution;
         try
@@ -314,13 +316,17 @@ internal sealed class ActionPlanEvaluator
                 RightId = right,
                 AsOf = evaluatedAt,
                 Caller = caller,
-                FamilyId = trusted.FamilyId,
                 ActionId = actionId.ToString("D", CultureInfo.InvariantCulture),
             }, ct).ConfigureAwait(false);
         }
         catch (FactContractVersionException)
         {
             return ActionPlanEvaluation.Unevaluated(ActionEvaluationCodes.FactsUnavailable);
+        }
+        catch (IpFamilyUnreadException)
+        {
+            // Passing, with its own code: the caller tries again and stores nothing, and its last try says why (task 405ag).
+            return ActionPlanEvaluation.Unevaluated(EvaluateActionJobHandler.FamilyUnreadableCode);
         }
 
         if (resolution.Snapshot is not { } snapshot)
@@ -371,7 +377,7 @@ internal sealed class ActionPlanEvaluator
         var hash = release.Key.ContentHash;
         var inputs = await _renewals.RecordAsync(plan, content, hash, snapshot, typeCode!, base0, right, ct).ConfigureAwait(false);
         return inputs is not null
-            ? evaluated with { Renewal = new ActionRenewalInputs(actionId, trusted.FamilyId, hash, inputs) }
+            ? evaluated with { Renewal = new ActionRenewalInputs(actionId, snapshot.FamilyId, hash, inputs) }
             : _renewals.DecidesRecalculation(caller) ? ActionPlanEvaluation.Unevaluated(ExecutorCodes.RenewalInputsUnavailable) : evaluated;
     }
 

@@ -3,6 +3,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Spaarke.Rules.Plans;
+using Sprk.Bff.Api.Services.Ip.Engine;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 
@@ -19,16 +20,30 @@ namespace Sprk.Bff.Api.Services.Rules.Execution.Core;
 /// The engine's own Task of this right for the same rule and member, with another Task type (slice 2g): the rule's Task type was changed since it was made. No
 /// second one is created. Null when there is none, or when the period's Task was found.
 /// </param>
-internal readonly record struct PeriodTaskLookup(Guid? ExistingId, Guid? LookalikeId, Guid? UnprovenId = null, Guid? OtherTypeId = null);
+/// <param name="ToShow">
+/// Task 405ag: the engine's own Tasks for the member that a person has to look at because of what their source Actions say now, whatever else was found. Null when
+/// there is none.
+/// </param>
+internal readonly record struct PeriodTaskLookup(
+    Guid? ExistingId, Guid? LookalikeId, Guid? UnprovenId = null, Guid? OtherTypeId = null, IReadOnlyList<PeriodTaskToShow>? ToShow = null);
+
+/// <summary>A verified Task of the period and the code it is shown with (<see cref="ExecutorCodes.PeriodTaskActionMoved"/> or <see cref="ExecutorCodes.ActionWithoutRight"/>).</summary>
+internal readonly record struct PeriodTaskToShow(VerifiedEngineRow Own, string Code);
 
 /// <summary>One item of a renewal period that was held for a person and never confirmed (<see cref="RenewalPeriodTaskGuard.FindHeldAsync"/>).</summary>
 /// <param name="Own">The verified row. Who wrote it last is not asked: its seal says that what the engine relies on is as the engine wrote it.</param>
-/// <param name="ActionMoved">
-/// Whether its own source Action, read now, is about another right than the item (task 405ae; uac-r2, 2026-12-24). No evaluation of the item's right plans it again and
-/// its confirmation is refused, so it is only shown.
+/// <param name="Action">
+/// What its own source Action says now. When that is another right than the item's (task 405ae; uac-r2, 2026-12-24), or no right any more (task 405ag), no evaluation of
+/// the item's right plans it again and its confirmation is refused, so it is only shown.
 /// </param>
-internal readonly record struct HeldPeriodItem(VerifiedEngineRow Own, bool ActionMoved = false)
+internal readonly record struct HeldPeriodItem(VerifiedEngineRow Own, SourceActionRight Action = SourceActionRight.RowsRight)
 {
+    /// <summary>Whether its own source Action is about another right now.</summary>
+    public bool ActionMoved => Action == SourceActionRight.AnotherRight;
+
+    /// <summary>Whether its own source Action has no right any more.</summary>
+    public bool ActionWithoutRight => Action == SourceActionRight.NoRight;
+
     /// <summary>Whether it still waits: its own status says so, whether or not the row is active. False: a person closed it without confirming it.</summary>
     public bool IsOpen => Own.Row.GetAttributeValue<OptionSetValue>(EventStateColumns.StatusCode) is { } status && EventStatusCode.IsOpenWork(status.Value);
 
@@ -46,8 +61,11 @@ internal readonly record struct HeldPeriodItem(VerifiedEngineRow Own, bool Actio
 /// <remarks>
 /// <para><b>Open, closed, active or inactive.</b> All count: a completed or inactive Task is still the period's. There is no filter on state.</para>
 /// <para><b>What counts</b> (uac-r2 K3; task 405h). A verified row (<see cref="EngineRowSeal.Verify"/>) of this right, Task type and member, whose intent key is
-/// the CreateTask id of the member under its source Action (<see cref="EngineTaskRow.CreatingVersionOf(VerifiedEngineRow, Guid)"/>). When its source Action can
-/// still be read, that Action must be about the same right.</para>
+/// the CreateTask id of the member under its source Action (<see cref="EngineTaskRow.CreatingVersionOf(VerifiedEngineRow, Guid)"/>). The right is the one in the
+/// row's seal, whatever its source Action names now (task 405ag; uac-r2, 2026-12-25).</para>
+/// <para><b>What its source Action says now</b> (task 405ag). About another right, or without a right: the row is still the period's Task, and it is among
+/// <see cref="PeriodTaskLookup.ToShow"/> so that every run shows it. An Action that cannot be read is thrown, so it is retried and never taken for one of the two. A Task
+/// whose Action is about this right answers before one whose Action is not.</para>
 /// <para><b>A person looks</b> (uac-r2 2026-12-23; task 405h). A row this application created whose seal is missing or different, and that names the member or
 /// whose intent key does, answers "cannot tell" (<see cref="PeriodTaskLookup.UnprovenId"/>), never "none" and never "exists". A Task whose source Action was
 /// deleted is one of these, because its seal covers that link. Another read would say the same, so it is no retry. The read therefore takes every engine row
@@ -56,7 +74,7 @@ internal readonly record struct HeldPeriodItem(VerifiedEngineRow Own, bool Actio
 /// plan gives, is told apart (<see cref="PeriodTaskLookup.OtherTypeId"/>): a person looks, and no second Task is made. The rule key is part of it, so two rules of
 /// one slot may use one member with two Task types, and each has its Task. A row without a Task type (a held item, a claim) is not a Task and does not count. The
 /// period's Task under the plan's own type answers first.</para>
-/// <para><b>A look-alike</b>, a row that names the member and that this application did not create for nobody, or that is about another right's Action,
+/// <para><b>A look-alike</b>, a row that names the member and that this application did not create for nobody, or whose intent key is not its source Action's,
 /// suppresses nothing; its id goes on the outcome for the daily check to show.</para>
 /// <para><b>The one row left out.</b> For a create, the row with the plan's own key: the intent's own claim answers it, as before. For a held item, its own row and
 /// no other, by its id (uac-r2 2026-12-24): an item keeps the key it was made with while it is planned again under another, so the row with the plan's key may be the
@@ -100,7 +118,8 @@ internal sealed class RenewalPeriodTaskGuard
             return default;
 
         var app = await _entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
-        Guid? lookalike = null, unproven = null, otherType = null;
+        Guid? existing = null, existingElsewhere = null, lookalike = null, unproven = null, otherType = null;
+        List<PeriodTaskToShow>? toShow = null;
         foreach (var row in others)
         {
             var verdict = EngineRowSeal.Verify(row, app);
@@ -111,20 +130,33 @@ internal sealed class RenewalPeriodTaskGuard
 
                 if (!string.Equals(own.TypeCode, task.TypeCode, StringComparison.Ordinal))
                 {
-                    if (otherType is null && !string.IsNullOrWhiteSpace(own.TypeCode) && string.Equals(own.RuleKey, task.Rule.RuleKey, StringComparison.Ordinal)
-                        && EngineTaskRow.CreatingVersionOf(own, own.SourceActionId ?? request.ActionEventId) is not null
-                        && await SourceIsAboutAsync(own, request, ct).ConfigureAwait(false))
+                    if (!string.IsNullOrWhiteSpace(own.TypeCode) && string.Equals(own.RuleKey, task.Rule.RuleKey, StringComparison.Ordinal)
+                        && EngineTaskRow.CreatingVersionOf(own, own.SourceActionId ?? request.ActionEventId) is not null)
                     {
-                        otherType = row.Id;
+                        // Of the two, only "no right any more" is shown here: a moved Action's Task of another type keeps the answer of its type.
+                        if (await RightOfSourceAsync(own, request, ct).ConfigureAwait(false) == SourceActionRight.NoRight)
+                            (toShow ??= []).Add(new PeriodTaskToShow(own, ExecutorCodes.ActionWithoutRight));
+                        otherType ??= row.Id;
                     }
 
                     continue;
                 }
 
-                if (EngineTaskRow.CreatingVersionOf(own, own.SourceActionId ?? request.ActionEventId) is not null
-                    && await SourceIsAboutAsync(own, request, ct).ConfigureAwait(false))
+                if (EngineTaskRow.CreatingVersionOf(own, own.SourceActionId ?? request.ActionEventId) is not null)
                 {
-                    return new PeriodTaskLookup(row.Id, null);
+                    var now = await RightOfSourceAsync(own, request, ct).ConfigureAwait(false);
+                    if (now is SourceActionRight.AnotherRight or SourceActionRight.NoRight)
+                    {
+                        existingElsewhere ??= row.Id;
+                        (toShow ??= []).Add(new PeriodTaskToShow(own,
+                            now == SourceActionRight.NoRight ? ExecutorCodes.ActionWithoutRight : ExecutorCodes.PeriodTaskActionMoved));
+                    }
+                    else
+                    {
+                        existing ??= row.Id;
+                    }
+
+                    continue;
                 }
 
                 if (own.SourceActionId is null)
@@ -133,6 +165,9 @@ internal sealed class RenewalPeriodTaskGuard
                     lookalike ??= row.Id;
                 continue;
             }
+
+            if ((existing ?? existingElsewhere) is not null)
+                continue; // The period's Task was found: no other row is asked about.
 
             // Task 405h: a row this application created that is not verified is never the period's Task, and no second one is created beside it.
             if (EngineTaskRow.IsAppCreated(row, app) && (verdict.IsSealReason || EngineRowSeal.HasSeal(row)))
@@ -148,13 +183,15 @@ internal sealed class RenewalPeriodTaskGuard
             }
         }
 
-        return new PeriodTaskLookup(null, lookalike, unproven, otherType);
+        return (existing ?? existingElsewhere) is { } found
+            ? new PeriodTaskLookup(found, null, ToShow: toShow)
+            : new PeriodTaskLookup(null, lookalike, unproven, otherType, toShow);
     }
 
     /// <summary>
     /// Task 405n (slice 2e): the held renewal Tasks of one period and slot, now, under any key: verified rows of the right whose rule is one of the
     /// slot's and whose member is a Task of the period, not confirmed. One that a person closed is among them (<see cref="HeldPeriodItem.IsOpen"/>), because it keeps its
-    /// key, and so is one whose own Action is about another right now (<see cref="HeldPeriodItem.ActionMoved"/>). An item has no Task type yet, so <see cref="FindAsync"/> never takes one for the period's Task; and a row that is not verified is that look-up's to
+    /// key, and so is one whose own Action is about another right now, or about none (<see cref="HeldPeriodItem.Action"/>). An item has no Task type yet, so <see cref="FindAsync"/> never takes one for the period's Task; and a row that is not verified is that look-up's to
     /// answer. A read that faults, or an answer that is not whole, is thrown.
     /// </summary>
     public async Task<IReadOnlyList<HeldPeriodItem>> FindHeldAsync(PlanExecutionRequest request, RenewalCheckPeriod period, CancellationToken ct)
@@ -184,7 +221,7 @@ internal sealed class RenewalPeriodTaskGuard
             if (EngineRowSeal.Verify(row, app).Verified is { TypeCode: null } own && period.CoversRule(own.RuleKey) && period.CoversMember(own.MemberKey)
                 && RenewalTaskMember.ClaimPeriodOf(own.MemberKey) is null)
             {
-                found.Add(new HeldPeriodItem(own, ActionMoved: !await SourceIsAboutAsync(own, request, ct).ConfigureAwait(false)));
+                found.Add(new HeldPeriodItem(own, await RightOfSourceAsync(own, request, ct).ConfigureAwait(false)));
             }
         }
 
@@ -212,16 +249,77 @@ internal sealed class RenewalPeriodTaskGuard
     }
 
     /// <summary>
-    /// Whether the row's source Action is about the right the row names. The request's own Action is (the job checked it), and an Action that is gone says
-    /// nothing against the row.
+    /// What the row's source Action says now of the right in the row's seal. The request's own Action is about it (the job checked it), and an Action that is gone
+    /// says nothing against the row. A read that faults is thrown.
     /// </summary>
-    private async Task<bool> SourceIsAboutAsync(VerifiedEngineRow row, PlanExecutionRequest request, CancellationToken ct)
+    private async Task<SourceActionRight> RightOfSourceAsync(VerifiedEngineRow row, PlanExecutionRequest request, CancellationToken ct)
     {
         if (row.SourceActionId is not { } source || source == request.ActionEventId || await EvaluateActionJobHandler.ReadActionAsync(_entities, source, ct).ConfigureAwait(false) is not { } action)
-            return true;
+            return SourceActionRight.RowsRight;
         var own = await EvaluateActionJobHandler.ActionRightOfAsync(_entities, action.Row, ct).ConfigureAwait(false);
         if (own.SealReason is { } reason)
             EngineRowSeal.LogRefused(_logger, source, reason, "Action of a period Task");
-        return own.RightId is not { } right || right == request.RightId;
+        return SourceActionNow.Of(action.Row, own, request.RightId);
+    }
+}
+
+/// <summary>What the source Action of an engine row says now of the right in the row's seal (task 405ag; uac-r2, 2026-12-25).</summary>
+internal enum SourceActionRight
+{
+    /// <summary>It is about the row's right.</summary>
+    RowsRight,
+
+    /// <summary>It is about another right: it was moved.</summary>
+    AnotherRight,
+
+    /// <summary>It names no right: the right was deleted, or the value was emptied. The two look the same.</summary>
+    NoRight,
+
+    /// <summary>It names a right and is not verified as the engine's own, so nothing is said of a move.</summary>
+    NotVerified,
+}
+
+/// <summary>
+/// THE one place that says whether an Action that was read moved, or has no right any more, for the runs, the close and the confirmation alike (task 405ag). The Action is
+/// one that was read; one that cannot be read or is gone is the reader's to answer. Pure.
+/// </summary>
+/// <remarks>
+/// <b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <see cref="EvaluateActionJobHandler.ActionRightOfAsync"/> and
+/// <see cref="IpCreatingActionWriter.IsIpAction"/>, which this asks. (2) Extension: the first gives one right or one of several codes, and what a code means for a row is
+/// asked in two places. (3) Cost of doing nothing: a run and a close could say two things about one Action.
+/// </remarks>
+internal static class SourceActionNow
+{
+    /// <summary>What <paramref name="action"/>, whose own right is <paramref name="right"/>, says of <paramref name="rowsRight"/>.</summary>
+    /// <param name="action">The Action, read with the columns of <see cref="EngineRowSeal.ReadColumns"/>.</param>
+    /// <param name="right">Its own right, or why it has none to trust.</param>
+    /// <param name="rowsRight">The right in the seal of the row that was made from it.</param>
+    internal static SourceActionRight Of(Entity action, EvaluateActionJobHandler.ActionRight right, Guid rowsRight)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        ArgumentNullException.ThrowIfNull(right);
+        if (right.RightId is { } named)
+            return named == rowsRight ? SourceActionRight.RowsRight : SourceActionRight.AnotherRight;
+
+        // An engine Action whose right was emptied no longer matches its seal: that it names no right at all is what a person is told.
+        return right.Code is EvaluateActionJobHandler.RightAbsentCode or EvaluateActionJobHandler.EngineRightMissingCode
+               || (action.GetAttributeValue<EntityReference>(EngineEventColumns.EngineRight) is null
+                   && action.GetAttributeValue<EntityReference>(EngineEventRegardingLock.RightColumn) is null)
+            ? SourceActionRight.NoRight
+            : SourceActionRight.NotVerified;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="action"/> is one of IP's own (<see cref="IpCreatingActionWriter.IsIpAction"/>); null: that cannot be told, because the application
+    /// <paramref name="me"/> or the creator is not known. An id of another version is never IP's.
+    /// </summary>
+    internal static bool? IsIpAction(Entity action, Guid me)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        if (action.Id.Version != 8)
+            return false;
+        return me == Guid.Empty || action.GetAttributeValue<EntityReference>(IpCreatingActionWriter.CreatedByColumn) is null
+            ? null
+            : IpCreatingActionWriter.IsIpAction(action, me);
     }
 }

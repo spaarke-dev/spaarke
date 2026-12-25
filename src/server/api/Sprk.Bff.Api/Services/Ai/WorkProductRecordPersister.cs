@@ -223,21 +223,22 @@ public sealed partial class TopicRegistryWorkProductPersister : IWorkProductReco
                 $"{mapping.HostEntity}.{mapping.TargetField}, which is not written: {writerOnly.Reason} Fix the registry row.");
         }
 
-        // rules-engine task 405h: whether an event's base date may change depends on the stored row, so the lock reads it app-only (a fault, or no
-        // app-only reader, refuses). Any other target reads nothing here: the locked columns were refused on shape above.
-        if (await Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.RefuseUpdateAsync(
-                _appOnlyEntities, mapping.HostEntity, recordId, [mapping.TargetField], _logger, cancellationToken).ConfigureAwait(false) is { } lockRefusal)
-        {
-            throw new InvalidOperationException(
-                $"Work-product persistence for output '{entry.Key}': {mapping.HostEntity}.{mapping.TargetField} is not written: " +
-                $"{lockRefusal.Reason} ({lockRefusal.RefusalCode}).");
-        }
-
         // ── 2. Derive the envelope VERBATIM from the stored ledger entry (ADR-040: the
         // ledger SessionOutput is the source the persisted envelope derives from).
         var envelopeJson = JsonSerializer.Serialize(
             WorkProductEnvelope.FromStoredEntry(entry),
             EnvelopeSerializerOptions);
+
+        // rules-engine task 405h: whether an event's base date may change depends on the stored row, so the lock reads it app-only (a fault, or no
+        // app-only reader, refuses). Any other target reads nothing here: the locked columns were refused on shape above.
+        if (await Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.RefuseUpdateAsync(
+                _appOnlyEntities, mapping.HostEntity, recordId, [KeyValuePair.Create(mapping.TargetField, (object?)envelopeJson)], personCanRead: null,
+                _logger, cancellationToken).ConfigureAwait(false) is { } lockRefusal)
+        {
+            throw new InvalidOperationException(
+                $"Work-product persistence for output '{entry.Key}': {mapping.HostEntity}.{mapping.TargetField} is not written: " +
+                $"{lockRefusal.Reason} ({lockRefusal.RefusalCode}).");
+        }
 
         // ── 3. PATCH the single registry-declared column under the USER's token.
         // Entity-set resolution under the same token (write-handler pattern): a host table

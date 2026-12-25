@@ -357,9 +357,7 @@ internal sealed class IpFactSource : IIpFactSource
 
         // The family, the type-specific rows, the renewal rows and the party rows.
         var families = subject.FamilyId is { } familyId
-            ? (await ByIdsAsync(FamilyTable, "sprk_ipfamilyid",
-                ["sprk_iptype", "sprk_firstfilingrightid", "sprk_earliestprioritydate", "sprk_clientid", "sprk_renewalinstruction",
-                    "sprk_renewalinstructionfromperiod", "sprk_renewalservicestartdate", "sprk_renewalscope"], [familyId], ct).ConfigureAwait(false))
+            ? new[] { await ReadFamilyAsync(familyId, ct).ConfigureAwait(false) }
                 .Select(e => new IpFactFamily(e.Id, Opt(e, "sprk_iptype"), Ref(e, "sprk_firstfilingrightid"), Date(e, "sprk_earliestprioritydate"),
                     Ref(e, "sprk_clientid"), Opt(e, "sprk_renewalinstruction"), Int(e, "sprk_renewalinstructionfromperiod"),
                     Date(e, "sprk_renewalservicestartdate"), Opt(e, "sprk_renewalscope"))).ToDictionary(r => r.Id)
@@ -521,6 +519,27 @@ internal sealed class IpFactSource : IIpFactSource
     }
 
     // ── Dataverse reads (as the application) ────────────────────────────────────────────────────
+
+    /// <summary>
+    /// The row of the family the right names. A family that cannot be read now is <see cref="IpFamilyUnreadException"/>, never "the right has no family"
+    /// (rules engine task 405ag). Called after the access checks only: a person who may not read the family is answered before.
+    /// </summary>
+    private async Task<Entity> ReadFamilyAsync(Guid familyId, CancellationToken ct)
+    {
+        List<Entity> rows;
+        try
+        {
+            rows = await ByIdsAsync(FamilyTable, "sprk_ipfamilyid",
+                ["sprk_iptype", "sprk_firstfilingrightid", "sprk_earliestprioritydate", "sprk_clientid", "sprk_renewalinstruction",
+                    "sprk_renewalinstructionfromperiod", "sprk_renewalservicestartdate", "sprk_renewalscope"], [familyId], ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            throw new IpFamilyUnreadException(ex);
+        }
+
+        return rows.FirstOrDefault() ?? throw new IpFamilyUnreadException();
+    }
 
     private async Task<List<Entity>> ByIdsAsync(
         string table, string idColumn, string[] columns, IEnumerable<Guid?> ids, CancellationToken ct) =>

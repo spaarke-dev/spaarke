@@ -25,8 +25,9 @@ namespace Sprk.Bff.Api.Tests.DataMutation.Rules;
 /// re-filed and re-typed as before; a fault of the origin read refuses with <c>record_update.regarding_locked.check_unavailable</c> and
 /// nothing is written. The re-file core (<see cref="OwnedChildWrite.RefileAsync"/>) is the path of the browser child routes and the chat
 /// update tool. Repair is in <c>RecordRepairModeTests.EngineEventLock</c>; the guard's own rules in <c>EngineEventRegardingLockTests</c>.
+/// Task 405ag, an Action deadlines were made from, is in <c>EngineEventRegardingLockPathTests.Deadlines.cs</c>.
 /// </summary>
-public class EngineEventRegardingLockPathTests
+public partial class EngineEventRegardingLockPathTests
 {
     private const string Event = EngineEventColumns.Table;
     private static readonly Guid Row = Guid.Parse("e408b000-0000-4000-8000-0000000e0e01");
@@ -84,6 +85,8 @@ public class EngineEventRegardingLockPathTests
         app.Setup(a => a.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
             .Returns((QueryExpression query, CancellationToken _) =>
             {
+                if (_stored.Events.Count > 0 && ActionLockReads.IsOne(query))
+                    return _stored.Answer(query);
                 if (query.EntityName != Event || !query.ColumnSet.Columns.Contains(EngineEventColumns.Source))
                     return Task.FromResult(new EntityCollection());
                 _lockReads++;
@@ -98,6 +101,7 @@ public class EngineEventRegardingLockPathTests
                     row[EngineEventColumns.EngineSeal] = _seal;
                 return Task.FromResult(new EntityCollection(new List<Entity> { row }));
             });
+        app.Setup(a => a.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(ActionLockReads.App);
         app.Setup(a => a.GetEntitySetNameAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string table, CancellationToken _) => EntitySetNameFixtures.SetOf(table));
         return app.Object;

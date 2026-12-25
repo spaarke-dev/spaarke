@@ -562,6 +562,11 @@ internal sealed class InteractiveRulesService
         {
             return (null, new InteractiveRefusal(StatusCodes.Status503ServiceUnavailable, InteractiveCodes.FactsContractVersion, "The fact source cannot be read by this build."));
         }
+        catch (IpFamilyUnreadException)
+        {
+            // Only for a caller who may read the right and its family; anyone else was answered "not found" before the family was read.
+            return (null, new InteractiveRefusal(StatusCodes.Status503ServiceUnavailable, InteractiveCodes.FamilyUnreadable, "The right's family cannot be read now. Try again."));
+        }
 
         if (facts.Snapshot is not { } snapshot)
             return (null, InteractiveRefusal.NotFound);

@@ -11,6 +11,7 @@
  *   - `{ ok: true, value }` when the server answered 200;
  *   - `{ ok: false, status, errorCode, message }` for everything else, where `message` is one of the fixed plain sentences below,
  *     chosen from the status and the problem's `errorCode` / `reasonCode`, never the server's own `detail` (ADR-015: it may name a record).
+ *     One code differs, `rules.closure.right_link_mismatch`: the server words it per case, so its `detail` is shown when it sent one.
  *
  * A failure reaches here two ways and both are handled (`utils/thrownFetchError.ts`): the injected `@spaarke/auth` fetch THROWS an
  * `ApiError` (or an `AuthError` once its 401 retries are spent), and a fetch that returns failures RETURNS a non-2xx `Response`.
@@ -263,7 +264,7 @@ const CODE_MESSAGES: Readonly<Record<string, string>> = {
     'This item is out of date: what it was planned from has changed, so nothing was written. The next calculation of the right replaces this item, or shows that its renewal period is no longer planned.',
   [RENEWAL_PERIOD_TASK_EXISTS]: 'This renewal period already has this Task, so nothing was written.',
   [RENEWAL_PERIOD_TASK_UNPROVEN]:
-    'This renewal period has another item or Task whose rules marking could not be verified, so nothing was written. If it still waits to be confirmed, delete it, then confirm this item again. If it is a Task, ask an administrator to check it.',
+    'This renewal period has another item or Task whose rules marking could not be verified, so nothing was written. Ask an administrator to check it.',
   'rules.renewal.unavailable':
     'Whether this item is still up to date could not be checked now, so nothing was written. Try again.',
   // The refusal's sentence (task 405d). A run's review item with this code has the server's own words for a settled period.
@@ -273,6 +274,12 @@ const CODE_MESSAGES: Readonly<Record<string, string>> = {
   'rules.renewal.held_item_not_planned':
     'The renewal period this item was made for is not planned now. The item can be deleted: if the period is planned again, its Task is made again.',
 };
+
+/**
+ * Codes the server words per case (the Action was moved, or has no right any more): the problem's `detail` is shown when it
+ * sent one, and the sentence in `CODE_MESSAGES` when it did not. A bulk row carries no `detail`.
+ */
+const SERVER_WORDED_CODES: readonly string[] = ['rules.closure.right_link_mismatch'];
 
 /** The sentence beside a confirmation that went through, by its `note` code. */
 const CONFIRM_NOTE_MESSAGES: Readonly<Record<string, string>> = {
@@ -376,13 +383,15 @@ function failure(
 ): DocketFailure {
   const errorCode = asString(body?.errorCode);
   const reasonCode = asString(body?.reasonCode);
+  const serverSentence =
+    errorCode !== null && SERVER_WORDED_CODES.indexOf(errorCode) >= 0 ? asString(body?.detail)?.trim() : undefined;
   // ADR-015: ids, the status and the codes only.
   console.warn(`[${label}] refused`, { id, status, errorCode, reasonCode });
   return {
     ok: false,
     status,
     errorCode: errorCode ?? reasonCode,
-    message: messageForFailure(status, errorCode, reasonCode),
+    message: serverSentence || messageForFailure(status, errorCode, reasonCode),
     ...conflictMembers(status, errorCode, body),
   };
 }

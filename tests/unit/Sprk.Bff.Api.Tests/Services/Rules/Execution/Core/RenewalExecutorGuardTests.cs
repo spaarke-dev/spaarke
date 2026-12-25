@@ -517,25 +517,24 @@ public sealed class RenewalExecutorGuardTests
 
     [Theory(DisplayName = "405n G1: a row that looks like the period's Task and is not the engine's own for it suppresses nothing; the Task is created and the row's id is in its outcome")]
     [InlineData("a person made it")]
-    [InlineData("its Action is about another right")]
+    [InlineData("a person made it, and its Action is about another right")]
     public async Task ALookalike_DoesNotSuppressTheTask(string kind)
     {
         var from = _world.Make(version: 3);
         await _world.RunAsync(from.Only(Due), Run);
         var row = _world.TaskRow(Due);
-        switch (kind)
+        if (kind != "a person made it") // Task 405ag: a verified row of such an Action is the period's Task (MovedActionTests).
         {
-            case "a person made it": row["createdby"] = new EntityReference("systemuser", RenewalWorld.Person); break;
-            case "its Action is about another right": // a verified row
-                var other = Guid.NewGuid();
-                _world.Events[other] = Copy(_world.Events[RenewalWorld.ActionId], other);
-                _world.Events[other][EngineEventRegardingLock.RightColumn] = new EntityReference("sprk_ipright", RenewalWorld.OtherRight);
-                var rule = from.Plan.Intents[0].Rule;
-                _world.Write(row, EngineEventColumns.SourceAction, new EntityReference(EngineEventColumns.Table, other), RenewalWorld.Person);
-                row[EngineEventColumns.IntentKey] = IntentId.Compute(other.ToString("D"), rule, IntentKind.CreateTask, Due);
-                row.Sealed();
-                break;
+            var other = Guid.NewGuid();
+            _world.Events[other] = Copy(_world.Events[RenewalWorld.ActionId], other);
+            _world.Events[other][EngineEventRegardingLock.RightColumn] = new EntityReference("sprk_ipright", RenewalWorld.OtherRight);
+            var rule = from.Plan.Intents[0].Rule;
+            _world.Write(row, EngineEventColumns.SourceAction, new EntityReference(EngineEventColumns.Table, other), RenewalWorld.Person);
+            row[EngineEventColumns.IntentKey] = IntentId.Compute(other.ToString("D"), rule, IntentKind.CreateTask, Due);
+            row.Sealed();
         }
+
+        row["createdby"] = new EntityReference("systemuser", RenewalWorld.Person);
 
         var result = await _world.RunAsync(_world.Make(version: 4).Only(Due), NewRun);
 

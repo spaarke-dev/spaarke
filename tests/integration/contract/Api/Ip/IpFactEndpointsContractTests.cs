@@ -14,6 +14,9 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
+using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Ip;
@@ -281,6 +284,45 @@ public class IpFactEndpointsContractTests
         (answer.Status, answer.ContentType).Should().Be((expected.Status, expected.ContentType));
         static string WithoutItsId(string body) => System.Text.RegularExpressions.Regex.Replace(body, "\"correlationId\":\"[^\"]*\"", "");
         answer.Body.Should().NotContain("reinstatement").And.NotContain(record.Id.ToString("D"));
+    }
+
+    /// <summary>Rules engine task 405ag, slice 6: a family that cannot be read now is a failed read for a caller who may read it, and the uniform 404 for one who may not.</summary>
+    [Fact]
+    public async Task GetFacts_WhenTheFamilyCannotBeReadNow_IsAFailedRead_AndTheUniform404ForACallerWhoMayNotReadTheFamily()
+    {
+        var deniedScenario = new IpFactsScenario();
+        var denied = await GetAsync(deniedScenario, deniedScenario.Outsider(), IpFactsScenario.Walled);
+        var scenario = new IpFactsScenario();
+        scenario.World.Remove("sprk_ipfamily", IpFactsScenario.FamilyId);
+
+        var allowed = await GetAsync(scenario, scenario.Insider().Answer(Set, IpFactsScenario.Open, AccessRights.Read), IpFactsScenario.Open);
+        var refused = await GetAsync(scenario, scenario.Insider().Answer(Set, IpFactsScenario.Open, AccessRights.Read)
+            .AnswerAppOnly(IpFactsScenario.CallerSystemUser, "sprk_ipfamilies", IpFactsScenario.FamilyId, AccessRights.None), IpFactsScenario.Open);
+
+        allowed.Status.Should().Be(HttpStatusCode.InternalServerError);
+        allowed.Body.Should().NotContain(IpFactsScenario.FamilyId.ToString("D"));
+        (refused.Status, refused.Body).Should().Be((HttpStatusCode.NotFound, denied.Body));
+    }
+
+    /// <summary>Rules engine task 405ag, slice 6: the 500 of a family that cannot be read holds no message of the fault and no id of the family, and is not cached.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GetFacts_WhenTheFamilyCannotBeReadNow_TheAnswerHoldsNoMessageAndNoFamily_AndIsNotCached(bool faults)
+    {
+        const string Message = "the family store said no";
+        var scenario = new IpFactsScenario();
+        scenario.World.Entities.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_ipfamily"), It.IsAny<CancellationToken>()))
+            .Returns(() => faults ? Task.FromException<EntityCollection>(new TimeoutException(Message)) : Task.FromResult(new EntityCollection()));
+
+        var response = await ClientFor(scenario, scenario.Insider().Answer(Set, IpFactsScenario.Open, AccessRights.Read))
+            .GetAsync($"/api/ip/rights/{IpFactsScenario.Open:D}/facts");
+
+        response.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+        response.Headers.CacheControl!.NoStore.Should().BeTrue();
+        var body = await response.Content.ReadAsStringAsync();
+        body.Should().Contain("server_error").And.NotContain(Message).And.NotContain(nameof(TimeoutException)).And.NotContain(new IpFamilyUnreadException().Message);
+        body.Should().NotContainEquivalentOf(IpFactsScenario.FamilyId.ToString("D")).And.NotContainEquivalentOf(IpFactsScenario.FamilyId.ToString("N"));
     }
 
     // =====================================================================================

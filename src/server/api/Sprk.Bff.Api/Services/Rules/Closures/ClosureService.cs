@@ -200,11 +200,11 @@ internal sealed partial class ClosureService
         {
             case ClosureRightCheck.Matches:
                 break;
-            case ClosureRightCheck.LinkMismatch:
-                _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: its right and its source Action {ActionId}'s are not the same ({Code}); nothing written.",
-                    taskId, action, ActionEvaluationCodes.RightLinkMismatch);
-                return ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.RightLinkMismatch,
-                    "The Task and the Action it was raised by do not agree on what they are about, so the Task cannot be closed here.");
+            case (ClosureRightCheck.LinkMismatch or ClosureRightCheck.ActionMoved or ClosureRightCheck.ActionMovedMoveBackOnly or ClosureRightCheck.ActionWithoutRight) and var apart:
+                _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: its right and its source Action {ActionId}'s are not the same ({Code}, {Check}); nothing written.",
+                    taskId, action, ActionEvaluationCodes.RightLinkMismatch, apart);
+                return ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.RightLinkMismatch, RightApartText(apart, own)
+                    ?? "The Task and the Action it was raised by do not agree on what they are about, so the Task cannot be closed here.");
             case ClosureRightCheck.SourceActionUnproven:
                 _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: its source Action {ActionId} names no source Action and is not verified ({Code}); nothing written.",
                     taskId, action, ClosureCodes.SourceActionUnproven);
@@ -592,6 +592,22 @@ internal sealed partial class ClosureService
 
         caller.RefusedActions.Add(action);
         return false;
+    }
+
+    /// <summary>
+    /// Task 405ag: the words of a close or a confirmation whose row and source Action are not about the same right: those of a run's review entry for the same case, from the
+    /// same source. Null for an Action that cannot be verified, which is not said to have moved. The caller may read the Action: that was asked before.
+    /// </summary>
+    private static string? RightApartText(ClosureRightCheck apart, VerifiedEngineRow own)
+    {
+        var item = own.TypeCode is null;
+        return apart switch
+        {
+            ClosureRightCheck.ActionMoved => ExecutorCodes.ActionMovedShown(item, ipAction: false, mayReadAction: true).Text,
+            ClosureRightCheck.ActionMovedMoveBackOnly => ExecutorCodes.ActionMovedShown(item, ipAction: null, mayReadAction: true).Text,
+            ClosureRightCheck.ActionWithoutRight => ExecutorCodes.ActionWithoutRightShown(item, mayReadAction: true).Text,
+            _ => null,
+        };
     }
 
     /// <summary>

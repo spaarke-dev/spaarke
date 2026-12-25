@@ -135,8 +135,14 @@ public class IpCreatingActionWriterGuardTests
     /// <summary>The one caller of <see cref="BaseDateUpdate"/>.</summary>
     internal static readonly IReadOnlySet<MemberSig> BaseDateUpdateCallers = new HashSet<MemberSig> { BaseDateChangeApply };
 
-    /// <summary>The callers of <see cref="ActionIdOf"/>: the writer's create and the base-date change's lookup.</summary>
-    internal static readonly IReadOnlySet<MemberSig> ActionIdCallers = new HashSet<MemberSig> { WriteAsync, BaseDateChangeFindActions };
+    /// <summary>Whether an Action was made for a right (rules-engine task 405ag): compares its id with the two ids of the right. It writes nothing.</summary>
+    internal static readonly MemberSig IsActionOfRight = Sig(Writer, "IsActionOfRight", "System.Guid", "System.Guid");
+
+    /// <summary>
+    /// The callers of <see cref="ActionIdOf"/>: the writer's create, the base-date change's lookup and <see cref="IsActionOfRight"/>, which calls it only to
+    /// compare an id and writes nothing.
+    /// </summary>
+    internal static readonly IReadOnlySet<MemberSig> ActionIdCallers = new HashSet<MemberSig> { WriteAsync, BaseDateChangeFindActions, IsActionOfRight };
 
     /// <summary>uac-r2 ruling Q1-4: the writer's only caller is the raiser.</summary>
     internal static readonly IReadOnlySet<MemberSig> WriterCallers = new HashSet<MemberSig> { RaiserRaise };

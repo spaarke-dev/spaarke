@@ -316,7 +316,7 @@ public sealed partial class IpRenewalCompletionIntakeTests
                     });
                 }
 
-                test._log.Text.Should().NotContain("secret-405").And.NotContain("2027-01").And.NotContain("1999").And.NotContain("Mars").And.NotContain("UTC+01");
+                test._log.Text.Should().NotContain("secret-405").And.NotContain("2027-01").And.NotMatchRegex("(?<![0-9a-fA-F-])1999(?![0-9a-fA-F])").And.NotContain("Mars").And.NotContain("UTC+01");
             }
     }
 
@@ -578,7 +578,7 @@ public sealed partial class IpRenewalCompletionIntakeTests
             ["ActionEventId"] = null,
             ["TasksClosed"] = 0,
         });
-        entry.Text.Should().NotContain("secret-405").And.NotContain("2027-01-11").And.NotContain("1999").And.NotContain("10000000");
+        entry.Text.Should().NotContain("secret-405").And.NotContain("2027-01-11").And.NotMatchRegex("(?<![0-9a-fA-F-])1999(?![0-9a-fA-F])").And.NotContain("10000000");
     }
 
     [Theory(DisplayName = "405b part 2 (a person who holds the Delete permission may delete a Task, 2026-12-23): a period whose claim row was deleted answers no_period_claim for every kind, and it is logged once as an error with the right and the period, ids and the code only")]
@@ -609,7 +609,7 @@ public sealed partial class IpRenewalCompletionIntakeTests
             ["ActionEventId"] = null,
             ["TasksClosed"] = 0,
         });
-        entry.Text.Should().NotContain("secret-405").And.NotContain("2027-01-1").And.NotContain("1999");
+        entry.Text.Should().NotContain("secret-405").And.NotContain("2027-01-1").And.NotMatchRegex("(?<![0-9a-fA-F-])1999(?![0-9a-fA-F])");
     }
 
     [Fact(DisplayName = "405b part 2 control: the raise those cases start from is accepted as it is")]

@@ -26,7 +26,7 @@ public interface IPlanExecutor
 /// <param name="RunId">The run record's id (the run key of every stamp the executor writes: design 7.3).</param>
 /// <param name="ActionEventId">The source Action's <c>sprk_event</c> row.</param>
 /// <param name="RightId">The right the Action is about.</param>
-/// <param name="FamilyId">The family the Action names, when it names one.</param>
+/// <param name="FamilyId">The family the run recorded, when it names one: a record, which decides nothing (task 405ag).</param>
 /// <param name="ReleaseId">The release the plan was evaluated under (stamped on every outcome).</param>
 /// <param name="SettingsVersion">The version of the docketing settings the run evaluated under.</param>
 /// <param name="CorrelationId">The job's correlation id (ADR-004), for the executor's own logs and writes.</param>
@@ -138,9 +138,11 @@ public sealed record PlanExecutionResult(
 /// <c>ReviewItem</c>, <c>HeldNoHandler</c>, <c>Refused</c>, <c>Failed</c>, <c>NotReached</c>, <c>NotChosen</c>).</param>
 /// <param name="Code">The stable code for a held, refused, failed or not chosen intent.</param>
 /// <param name="EventId">The <c>sprk_event</c> row that holds the intent's claim, when there is one; for a renewal Task the period already has under
-/// another key, that Task (task 405n).</param>
+/// another key, that Task (task 405n); for a renewal Task whose held item was left, that item; for an intent whose key is held for another right, the row that holds
+/// it (task 405ag).</param>
 /// <param name="LookalikeEventId">Task 405n: a row that looks like the renewal period's Task and is not the engine's own, shown beside the Task that was
 /// created; or, when nothing was created, an engine Task that cannot be verified as the period's, or that is the same rule's for the member with another Task
-/// type (<see cref="Execution.Core.ExecutorCodes.PeriodTaskOtherType"/>). <paramref name="Code"/> says which.</param>
+/// type (<see cref="Execution.Core.ExecutorCodes.PeriodTaskOtherType"/>), or whose Action has no right any more
+/// (<see cref="Execution.Core.ExecutorCodes.ActionWithoutRight"/>). <paramref name="Code"/> says which.</param>
 public sealed record IntentOutcome(
     string IntentId, string Kind, string Gate, string State, string? Code = null, Guid? EventId = null, Guid? LookalikeEventId = null);

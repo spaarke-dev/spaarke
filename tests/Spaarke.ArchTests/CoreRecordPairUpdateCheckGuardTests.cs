@@ -40,6 +40,8 @@ public class CoreRecordPairUpdateCheckGuardTests
         // A helper whose only caller asks the check first.
         (typeof(Sprk.Bff.Api.Services.Dataverse.DataverseUpdateHandler), "PatchAsync",
             "Private write helper of UpdateAsync (through WriteAsync / UpdateWithOptimisticConcurrencyAsync), which asks the check first."),
+        (typeof(Sprk.Bff.Api.Services.Dataverse.OwnedChildWrite), "PatchEventOnVersionAsync",
+            "rules-engine task 405ag: private write helper of RefileAsync, which asks the check first; it writes a sprk_event only."),
 
         // A helper whose callers ask the check first, on tables that hold no core record pair.
         (typeof(Sprk.Bff.Api.Services.Dataverse.InvoiceFamilyCoreRecordGuard), "UpdateExistingAsync",

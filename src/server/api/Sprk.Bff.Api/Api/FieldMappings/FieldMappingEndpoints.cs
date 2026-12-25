@@ -2192,8 +2192,14 @@ public static class FieldMappingEndpoints
                     // rules-engine task 408b (uac-r2 ruling 2026-12-11): an engine or system event's right, family and type are fixed after
                     // create, asked on the columns this child's write sends, before anything is written (app-only read of the stored
                     // origin; a fault, or no app-only reader, refuses). A refused child is not written; the push goes on to the next child.
+                    // Task 405ag: and an Action deadlines were made from keeps them too. A child the caller cannot read gets no such answer: Dataverse
+                    // answers the write. The push writes on no row version, so it gives no way back.
+                    var acceptedChange = new Sprk.Bff.Api.Services.Rules.Execution.EngineEventAcceptedChange();
                     if (await Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.RefuseUpdateAsync(
-                            appOnlyEntities, targetEntity, childRecordId, updatePayload.Keys, logger, ct) is { } lockRefusal)
+                            appOnlyEntities, targetEntity, childRecordId, updatePayload,
+                            Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.AsPerson(
+                                callerQuery, appOnlyEntities, callerSystemUserId, targetEntity, childRecordId),
+                            logger, ct, accepted: acceptedChange) is { } lockRefusal)
                     {
                         LogRefileRefusal(logger, "engine-event lock", targetEntity, childRecordId, lockRefusal);
                         failed++;
@@ -2215,7 +2221,7 @@ public static class FieldMappingEndpoints
                         errors.Add(new PushFieldMappingsError
                         {
                             RecordId = childRecordId,
-                            Error = EngineEventLockRefusedMessage(lockRefusal.RefusalCode),
+                            Error = EngineEventLockRefusedMessage(lockRefusal),
                             ReasonCode = lockRefusal.RefusalCode,
                         });
                         continue;
@@ -2286,6 +2292,9 @@ public static class FieldMappingEndpoints
                             recordNotFound = true;
                             throw;
                         }
+
+                        // Task 405ag: this child is written, so the engine rows of an Action the push changed are read once more.
+                        Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.SignalAfterWrite(acceptedChange, logger);
                     }
 
                     Func<Task<bool>>? wasIsolated = null;
@@ -2674,14 +2683,17 @@ public static class FieldMappingEndpoints
             : $"Not written: this record is a private message, which is never filed, so nothing was written for it ({refusalCode}).";
 
     /// <summary>rules-engine task 408b: the push's words for a child the engine-event lock refused (<see cref="Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock"/>).</summary>
-    internal static string EngineEventLockRefusedMessage(string? refusalCode) =>
-        refusalCode switch
+    internal static string EngineEventLockRefusedMessage(Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution refusal) =>
+        refusal.RefusalCode switch
         {
+            // Task 405ag: the lock's own words, which name no record.
+            Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.HasDeadlinesReasonCode =>
+                $"Not written: {refusal.Reason} ({refusal.RefusalCode}).",
             Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.CheckUnavailable =>
-                $"Not written: whether this event's right, family, type and base date may change could not be checked now, so nothing was written for it; try again ({refusalCode}).",
+                $"Not written: whether this event's right, family, type and base date may change could not be checked now, so nothing was written for it; try again ({refusal.RefusalCode}).",
             Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.BaseDateReasonCode =>
-                $"Not written: {Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.BaseDateReason}, so nothing was written for it ({refusalCode}).",
-            _ => $"Not written: this is an engine or system event, whose right, family and type are fixed when it is created, so nothing was written for it ({refusalCode}).",
+                $"Not written: {Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.BaseDateReason}, so nothing was written for it ({refusal.RefusalCode}).",
+            _ => $"Not written: this is an engine or system event, whose right, family and type are fixed when it is created, so nothing was written for it ({refusal.RefusalCode}).",
         };
 
     /// <summary>Logs a refused re-file's reason with a correlation id; the response carries the code only.</summary>

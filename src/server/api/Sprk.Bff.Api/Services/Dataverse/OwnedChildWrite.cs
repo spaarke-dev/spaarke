@@ -2481,6 +2481,12 @@ internal static class OwnedChildWrite
         /// so the thread that follows the filing moves on the same rights.
         /// </summary>
         public Sprk.Bff.Api.Services.Access.SecureRemovalCaller? SecureExitCaller { get; init; }
+
+        /// <summary>
+        /// Rules-engine task 405ag: with <see cref="NotARefile"/>, the change of an event the lock let through. The caller that writes the update gives it to
+        /// <see cref="Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.SignalAfterWrite"/> once its write is done.
+        /// </summary>
+        public Sprk.Bff.Api.Services.Rules.Execution.EngineEventAcceptedChange? ActionChange { get; init; }
     }
 
     /// <summary>The caller's PATCH was refused by Dataverse inside the re-file — carried out so no owner is assigned.</summary>
@@ -2607,12 +2613,24 @@ internal static class OwnedChildWrite
         // Asked once, before both the ordinary update and the re-file, on the columns this PATCH sends (app-only read of the stored origin;
         // a fault or no app-only reader refuses: 503 check_unavailable; origin 1 or 5: 409 regarding_locked; a missing row: not_found, which
         // each caller answers as its usual not-found, uac-r2 pass 1 F1-a). Nothing written.
-        if (await Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.RefuseUpdateAsync(
-                appOnlyEntities, table, recordId, item.Columns, logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, ct)
-                .ConfigureAwait(false) is { } lockRefusal)
-        {
+        // Task 405ag: an Action deadlines were made from keeps them too (409 regarding_locked.has_deadlines). Before that answer the caller's own access is
+        // asked, as below for a change that is written, and what it answers comes first. The way back is written on the row version the lock read.
+        RefileOutcome? callersAnswer = null;
+        var wayBack = new Sprk.Bff.Api.Services.Rules.Execution.EngineEventWayBack();
+        var acceptedChange = new Sprk.Bff.Api.Services.Rules.Execution.EngineEventAcceptedChange();
+        var lockRefusal = await Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.RefuseUpdateAsync(
+                appOnlyEntities, table, recordId, LockFieldsOf(table, item),
+                async token =>
+                {
+                    callersAnswer = await CallersAnswerAsync(user, table, entitySetName, primaryIdAttribute, recordId, item, token).ConfigureAwait(false);
+                    return callersAnswer is null;
+                },
+                logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, ct, wayBack, acceptedChange)
+            .ConfigureAwait(false);
+        if (callersAnswer is not null)
+            return callersAnswer;
+        if (lockRefusal is not null)
             return new RefileOutcome { OwnerRefusal = lockRefusal };
-        }
 
         // rules-engine task 405b (#4428, uac-r2 ruling 2026-12-22): a renewal due or grace Task is completed on the closure route only. A row the caller
         // cannot read is not refused here: their own PATCH goes on and Dataverse answers it, as before. An update that completes no event reads nothing.
@@ -2658,22 +2676,12 @@ internal static class OwnedChildWrite
             // No ownership lookup changes — an ordinary update, unless it moves the ADR-024 pair, whose record costs AppendTo
             // exactly as a lookup's does (Dataverse checks only the lookups of the caller's own PATCH).
             return await CheckCallerMayRefileByPairAsync(user, null, table, entitySetName, recordId, item, ct).ConfigureAwait(false)
-                   ?? new RefileOutcome { NotARefile = true };
+                   ?? new RefileOutcome { NotARefile = true, ActionChange = acceptedChange };
         }
 
-        var me = await WhoAmIAsync(user, ct).ConfigureAwait(false);
-        if (me.Failure is { } whoAmIFailure)
-            return new RefileOutcome { ClientFailure = whoAmIFailure };
-
-        var appendTo = await CheckCallerMayAppendToAsync(user, me.SystemUserId, newParents, ct).ConfigureAwait(false);
-        if (appendTo.Denied is { } denied)
-            return new RefileOutcome { Denied = denied, ParentUnavailable = appendTo.ParentUnavailable };
-
-        if (await CheckCallerMayRefileByPairAsync(user, me.SystemUserId, table, entitySetName, recordId, item, ct).ConfigureAwait(false)
-            is { } pairRefusal)
-        {
-            return pairRefusal;
-        }
+        var me = await CallerMayRefileAsync(user, table, entitySetName, recordId, item, newParents, ct).ConfigureAwait(false);
+        if (me.Answer is { } usualAnswer)
+            return usualAnswer;
 
         if (!isChild)
         {
@@ -2741,6 +2749,13 @@ internal static class OwnedChildWrite
                 },
                 async token =>
                 {
+                    // Task 405ag: the way back is the same PATCH as the caller, on the row version the lock read.
+                    if (wayBack.Version is { } version)
+                    {
+                        await PatchEventOnVersionAsync(user, recordId, item.JsonBody, version, token).ConfigureAwait(false);
+                        return;
+                    }
+
                     // PATCH carries If-Match: * (update-only), run AS THE CALLER — Dataverse authorizes the change itself.
                     // #2799 (uac-r2): a locked invoice-family column in it is checked AS THE CALLER and written AS THE APP
                     // (appOnlyFields); a body without one is the caller's PATCH exactly as before.
@@ -2751,6 +2766,9 @@ internal static class OwnedChildWrite
                     switch (written.Kind)
                     {
                         case InvoiceFamilyLockedWrite.CallerPatchKind.Written:
+                            // Task 405ag: written, so the engine rows of an Action this re-file changed are read once more.
+                            Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.SignalAfterWrite(
+                                acceptedChange, logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
                             return;
                         case InvoiceFamilyLockedWrite.CallerPatchKind.ClientFailure:
                             throw new CallerWriteFailedException(written.ClientFailure!);
@@ -2772,6 +2790,11 @@ internal static class OwnedChildWrite
                 Resolution = resolution,
             };
         }
+        catch (CallerWriteFailedException changed) when (wayBack.Version is not null && changed.Response.StatusCode == StatusCodes.Status412PreconditionFailed)
+        {
+            // Task 405ag: the Action changed after the lock read it, so nothing was written: try again.
+            return new RefileOutcome { OwnerRefusal = Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.ChangedSinceRead() };
+        }
         catch (CallerWriteFailedException failed)
         {
             // Privilege-denied update surfaces the USER's own access error — never escalates; no owner was assigned.
@@ -2782,6 +2805,78 @@ internal static class OwnedChildWrite
             // #2799: refused or unanswered (nothing written), or partly saved (K-1, logged by the helper); no owner was assigned.
             return new RefileOutcome { LockedWrite = notWritten.Kind };
         }
+    }
+
+    /// <summary>
+    /// What a re-file asks as the caller about the records it names, before anything is decided: who they are, AppendTo on each record the row is
+    /// moved under, then the same on the record its pair will name. <c>Answer</c> is the caller's usual refusal, or null with their id.
+    /// </summary>
+    private static async Task<(RefileOutcome? Answer, Guid SystemUserId)> CallerMayRefileAsync(
+        IDataverseUserClient user, string table, string entitySetName, Guid recordId, DataverseWriteItemMapper.MappedItem item,
+        IReadOnlyList<DataverseWriteItemMapper.MappedLookup> newParents, CancellationToken ct)
+    {
+        var me = await WhoAmIAsync(user, ct).ConfigureAwait(false);
+        if (me.Failure is { } whoAmIFailure)
+            return (new RefileOutcome { ClientFailure = whoAmIFailure }, Guid.Empty);
+
+        var appendTo = await CheckCallerMayAppendToAsync(user, me.SystemUserId, newParents, ct).ConfigureAwait(false);
+        if (appendTo.Denied is { } denied)
+            return (new RefileOutcome { Denied = denied, ParentUnavailable = appendTo.ParentUnavailable }, me.SystemUserId);
+
+        return (await CheckCallerMayRefileByPairAsync(user, me.SystemUserId, table, entitySetName, recordId, item, ct).ConfigureAwait(false), me.SystemUserId);
+    }
+
+    /// <summary>
+    /// Task 405ag: the usual answer to a caller who may not make this change of an event, asked as them in the order <see cref="RefileAsync"/> asks it,
+    /// or null when they may. A change that files the event nowhere is Dataverse's to answer when they cannot read the row
+    /// (<see cref="RefileOutcome.NotARefile"/>), as <see cref="Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard"/> leaves it. An access read that
+    /// gave no answer throws.
+    /// </summary>
+    private static async Task<RefileOutcome?> CallersAnswerAsync(
+        IDataverseUserClient user, string table, string entitySetName, string? primaryIdAttribute, Guid recordId,
+        DataverseWriteItemMapper.MappedItem item, CancellationToken ct)
+    {
+        var newParents = item.Lookups.Where(l => RecordOwnershipResolver.IsOwnershipParent(l.RelatedTable)).ToArray();
+        var refiles = newParents.Length > 0 || item.ClearedColumns.Count > 0;
+        var answer = refiles
+            ? (await CallerMayRefileAsync(user, table, entitySetName, recordId, item, newParents, ct).ConfigureAwait(false)).Answer
+            : await CheckCallerMayRefileByPairAsync(user, null, table, entitySetName, recordId, item, ct).ConfigureAwait(false);
+        if (answer is not null)
+            return answer;
+
+        var row = await user.GetAsync($"{entitySetName}({recordId:D})?$select={primaryIdAttribute ?? table + "id"}", ct).ConfigureAwait(false);
+        if (refiles)
+            return row.IsSuccess ? null : new RefileOutcome { ClientFailure = row };
+        return Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.CanRead(row.IsSuccess ? StatusCodes.Status200OK : row.StatusCode)
+            ? null
+            : new RefileOutcome { NotARefile = true };
+    }
+
+    /// <summary>
+    /// Task 405ag: the caller's own PATCH of an event, written only while the row is at <paramref name="version"/>. It addresses events alone: the lock gives
+    /// a version for no other table, and an event has no locked invoice-family column.
+    /// </summary>
+    private static async Task PatchEventOnVersionAsync(IDataverseUserClient user, Guid eventId, string body, long version, CancellationToken ct)
+    {
+        var written = await user.PatchAsync($"sprk_events({eventId:D})", body, version, ct).ConfigureAwait(false);
+        if (!written.IsSuccess)
+            throw new CallerWriteFailedException(written);
+    }
+
+    /// <summary>
+    /// Task 405ag: what <paramref name="item"/> writes, for <see cref="Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock"/>
+    /// (<see cref="WrittenFieldsOf"/>). A column the item names without a value that can be read is given with one no stored value equals, so it counts as
+    /// a change. The body is read only for an update the lock reads for.
+    /// </summary>
+    private static IReadOnlyList<KeyValuePair<string, object?>> LockFieldsOf(string table, DataverseWriteItemMapper.MappedItem item)
+    {
+        if (!Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.Triggers(table, item.Columns))
+            return [];
+
+        var fields = WrittenFieldsOf(item).ToList();
+        var given = fields.Select(f => f.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        fields.AddRange(item.Columns.Where(c => !given.Contains(c)).Select(c => KeyValuePair.Create(c, (object?)item)));
+        return fields;
     }
 
     /// <summary>

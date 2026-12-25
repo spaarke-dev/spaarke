@@ -234,7 +234,7 @@ public sealed class RenewalGuardTests
         }
     }
 
-    [Theory(DisplayName = "405n G1 must-fire: the same rule's Task for the member with another Task type is told apart, whatever its state, version and Action; must-not-fire: another rule's, another member's, a row with no Task type, one whose key is not a Task's, one under another right's Action, and one beside the period's own Task")]
+    [Theory(DisplayName = "405n G1 must-fire: the same rule's Task for the member with another Task type is told apart, whatever its state, version and Action, also when its Action is about another right now (task 405ag); must-not-fire: another rule's, another member's, a row with no Task type, one whose key is not a Task's, and one beside the period's own Task")]
     [InlineData("an older version's", true)]
     [InlineData("closed", true)]
     [InlineData("inactive", true)]
@@ -243,7 +243,7 @@ public sealed class RenewalGuardTests
     [InlineData("another member's", false)]
     [InlineData("it has no Task type", false)]
     [InlineData("its key is not a Task's", false)]
-    [InlineData("its Action is about another right", false)]
+    [InlineData("its Action is about another right", true)]
     [InlineData("beside the period's Task", false)]
     public async Task ATaskOfAnotherType_IsToldApart(string what, bool found)
     {

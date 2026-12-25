@@ -628,6 +628,24 @@ public sealed class RenewalClosureTests
         _r.Rig.Status(DueTask).Should().Be(EventStatusCode.Open);
     }
 
+    [Fact(DisplayName = "405ag must-fire: the close of a renewal Task whose Action is about another right now writes nothing, and IP is not read or told; once the Action is back, the same request closes it")]
+    public async Task ACloseOfAMovedActionsTask_WritesNothing()
+    {
+        _r.Rig.PersonsAction(Guid.NewGuid());
+
+        var refusal = (await _r.CloseAsync(DueTask)).Refusal!;
+
+        refusal.ErrorCode.Should().Be(ClosureCodes.RightLinkMismatch);
+        refusal.Detail.Should().StartWith("The Action this Task was made from is about another right now.");
+        NothingWritten();
+        _r.StateReads.Should().BeEmpty();
+        _r.IpWrites.Should().Be(0);
+        _r.Rig.Status(DueTask).Should().Be(EventStatusCode.Open);
+
+        _r.Rig.PersonsAction();
+        (await _r.CloseAsync(DueTask)).Refusal.Should().BeNull();
+    }
+
     [Fact(DisplayName = "405b must-fire: a repeat on a Task whose engine right is not the right the close is about is 422; IP is not read or told and no Action is recorded")]
     public async Task Repeat_AnotherEngineRight_IsRefused()
     {

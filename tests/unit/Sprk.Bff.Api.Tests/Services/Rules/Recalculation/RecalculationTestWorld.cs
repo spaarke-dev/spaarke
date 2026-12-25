@@ -207,7 +207,11 @@ internal sealed class RecalculationWorld
         world._dataverse.Object, new ServiceCollection().BuildServiceProvider(), TimeProvider.System,
         RenewalGuards.Switch(world.SwitchedOn), NullLogger<RenewalInputsReader>.Instance)
     {
-        protected override Task<RenewalInputsRead?> ReadAsAsync(PlanExecutionRequest request, FactCaller caller, CancellationToken ct)
+        /// <summary>The run's Action is about the run's right: these rows hold no right.</summary>
+        public override Task<RunActionNow> ReadRunActionAsync(PlanExecutionRequest request, CancellationToken ct) =>
+            Task.FromResult(new RunActionNow(null, request.RightId, null));
+
+        protected override Task<RenewalInputsRead?> ReadAsAsync(PlanExecutionRequest request, FactCaller caller, RunActionNow? action, CancellationToken ct)
         {
             world.Steps.Add("facts");
             world.BeforeFacts?.Invoke();

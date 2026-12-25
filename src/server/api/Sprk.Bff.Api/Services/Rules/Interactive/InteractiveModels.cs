@@ -99,6 +99,9 @@ public static class InteractiveCodes
     /// <summary>The fact source answered in a contract version this build cannot read (503).</summary>
     public const string FactsContractVersion = "rules.interactive.facts_contract_version";
 
+    /// <summary>The right's family cannot be read now: try again (503). Only for a caller who may read the right and its family; anyone else gets the uniform "not found".</summary>
+    public const string FamilyUnreadable = "rules.interactive.family_unreadable";
+
     /// <summary>The engine's services cannot be built in this environment (the fact source is not configured) (503).</summary>
     public const string NotConfigured = "rules.interactive.not_configured";
 

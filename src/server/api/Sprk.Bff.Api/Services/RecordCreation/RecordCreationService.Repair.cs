@@ -275,9 +275,13 @@ internal sealed partial class RecordCreationService
         }
 
         // rules-engine task 408b (uac-r2 ruling 2026-12-11): an engine or system event's right, family and type are fixed after create, so
-        // a mapping into one is skipped with the code (an unreadable origin fails the row); nothing is written either way.
+        // a mapping into one is skipped with the code (an unreadable origin fails the row); nothing is written either way. Task 405ag: and an Action
+        // deadlines were made from keeps them too, except its right's own family. Repair runs as nobody, so there is no person's read to ask first.
+        var acceptedChange = new Sprk.Bff.Api.Services.Rules.Execution.EngineEventAcceptedChange();
         if (await Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.RefuseUpdateAsync(
-                _entities, table, id, patch.Keys, _logger, ct).ConfigureAwait(false) is { } lockRefusal)
+                _entities, table, id, patch.Select(f => KeyValuePair.Create(f.Key, (object?)f.Value)), personCanRead: null, _logger, ct,
+                accepted: acceptedChange)
+                .ConfigureAwait(false) is { } lockRefusal)
         {
             // uac-r2 pass 1 (F1-a): a row gone since it was read is Repair's usual not-found answer, nothing written.
             if (lockRefusal.RefusalCode == Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.NotFound)
@@ -303,6 +307,9 @@ internal sealed partial class RecordCreationService
         try
         {
             await _entities.UpdateIfRowVersionMatchesAsync(table, id, version, patch, ct).ConfigureAwait(false);
+
+            // Rules-engine task 405ag: the row is written, so the engine rows of an Action the repair changed are read once more.
+            Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.SignalAfterWrite(acceptedChange, _logger);
         }
         catch (DBConcurrencyException ex)
         {
