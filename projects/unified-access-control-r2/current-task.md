@@ -16,7 +16,7 @@
 
 ## Awaited, in this order
 1. **Rules 405d slices 1+2** LANDED bb53c7bdcb on IP's branch, first pass closed. Next there: slices 3-9 (item 5), second pass on the whole of 405d.
-2. **IP's merge of master: LANDED 3be5bbe089** on IP's branch (local_81160a7a). Then, before the IP branch goes to master: IP DEF-40 PR (column security; no SpaarkeMaster release in between), #4663 guard, local mark of the app-only writers (diff to me).
+2. **IP's merge of master: LANDED 3be5bbe089** on IP's branch (local_81160a7a). AGREE d27d0f134d (#4663, #4666) if their full run is clean. DEF-40 goes on the branch, diff to me. **Hand close S1-S4 at 1ffbbed870: pass 1 running** (export S/ipclose, diff S/ipclose.diff, Opus agent); verdict to IP when it reports. Asked IP: how is a statement settled whose record is no longer trusted?
 3. IP #4661: done with that merge (f7bc2a53ee).
 4. IP Part 1 + E (hand close of a renewal period): head after S4 (pass 1), then S1-S8 (pass 2).
 5. Rules: one changed design for 405d slices 3-9 + 405ah (draft 3, after the owner's answers; key list of a recreated period row); 405ag build (shape agreed, one pass). Slice 3 and the daily check list open held items at or below the limit.
@@ -29,7 +29,7 @@
 
 10. Onboarding 049 (local_88c89de6): first pass answered at 03713b3e8e, four points; next comes their fix diff with the independent review and complete run: read only the fixes. Live step on DEV: owner's go here.
 
-11. Rules 405ag: nine points answered (decisions.md, last line); one pass on slices 1-4 when built. 405aj (daily check) and 405ad's open points answered too. Nothing of mine runs.
+11. Rules 405ag: nine points answered (decisions.md, last line); one pass on slices 1-4 when built. 405aj (daily check) and 405ad's open points answered too. 
 
 **Done lately:** onboarding PR 3 AGREE final 19ac6a2d5e; rows 68+53 LANDED 68d8fc8786; IP's 405d part LANDED 4ad32d7b33; 405h slice 5 server LANDED 3f357200ca; #4646, #4648, #4649, #4653 MERGED.
 
