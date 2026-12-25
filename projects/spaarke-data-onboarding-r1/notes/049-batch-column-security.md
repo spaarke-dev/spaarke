@@ -14,3 +14,13 @@
 3. **`sprk_loadedby`** is created and secured by that script. Its writer is task 042.
 4. **Restrict on delete** for the eight lookups waits for the helper of ip-module-r1 (`Set-LookupDeleteBehavior`), which is not on this branch. No second helper is written.
 5. **Who voids an approval** (uac-r2, 2026-12-25): the BFF moves Approved to Staged, never the job; bound on 031, 042 and 049. The code for it is built in 042, not here.
+
+## Part B: the script (2026-12-25, tested against a fake Dataverse only)
+
+- Profiles: the existing BFF writers (approval columns, `sprk_loadedby`) and readers (read on all nine); new `Spaarke Import Batch Shared Field Writers` (BFF and migration identity) and `Spaarke Onboarding Migration Field Readers` (migration identity, read only).
+- It never changes members. The first `-Apply` creates the two new profiles, prints the members to add and stops; the second secures the columns. So a live step has an operator action in the middle.
+- Dataverse refuses a field permission on a column that is not secured, so: check everything, secure one column, grant, read back, revert on failure.
+- The ordinary-user check is `RetrievePrincipalAttributePrivileges`, read only, for a named ordinary user.
+- To see on DEV: Restrict on the lookup to `systemuser`, the answer shape of that function, updating the number, memo and choice columns by full definition.
+- **After the DEV apply, in one change:** the SpaarkeMaster export (secured flags, `sprk_loadedby` with its relationship, both new profiles) and `ScriptSecuredColumnsSourceGuardTests` (approval columns and `sprk_loadedby` in its pairs; a second grant shape for the shared columns; the migration reader profile). Not before: the guard would fail without the export.
+- No CI job runs the onboarding Pester suites today.
