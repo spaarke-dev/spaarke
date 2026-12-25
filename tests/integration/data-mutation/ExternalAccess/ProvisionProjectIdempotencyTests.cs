@@ -475,10 +475,14 @@ public class ProvisionProjectIdempotencyTests : IClassFixture<ProvisionProjectTe
         using var client = host.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "provision-test-token");
 
+        // Only ends a run that hangs (#4512): the first request also starts this test's own host, which takes long on a busy machine.
+        var hangLimit = TimeSpan.FromMinutes(5);
+        client.Timeout = hangLimit;
+
         var pending = ProvisionAsync(client, projectId);
-        await holding.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        await holding.Task.WaitAsync(hangLimit);
         clock.Advance(ProvisionProjectEndpoint.ContainerRecordTimeout + TimeSpan.FromSeconds(1));
-        var response = await pending.WaitAsync(TimeSpan.FromSeconds(30));
+        var response = await pending.WaitAsync(hangLimit);
 
         response.IsSuccessStatusCode.Should().BeFalse("a record write that timed out recorded nothing");
         (await ReasonCodeOf(response)).Should().Be(ProvisionProjectEndpoint.ReasonContainerNotRecorded);
@@ -491,7 +495,7 @@ public class ProvisionProjectIdempotencyTests : IClassFixture<ProvisionProjectTe
             && e.Message.Contains(projectId.ToString()),
             "the orphaned container's id is logged for the operator who reconciles it");
         _fixture.ContainerIdOf(projectId).Should().NotBe(ProvisionProjectTestFixture.ProvisionedContainerId);
-        await _fixture.ServerRequestsCompleted.WaitAsync(TimeSpan.FromSeconds(30));
+        await _fixture.ServerRequestsCompleted.WaitAsync(hangLimit);
     }
 
     /// <summary>
