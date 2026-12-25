@@ -876,3 +876,7 @@ Known limits:
 ## Import of renewal rows: `sprk_engineruleref` stays empty (rules-engine-r1, 2026-12-25)
 
 An import that creates `sprk_iprenewal` rows must leave `sprk_engineruleref` empty: only W3 writes it. The rules engine uses it to tell a period it planned from one that came in by an import. Belongs to renewal history slice 4 and #4260.
+
+## DEF-57 (#4658): deleting a right deletes its child records, after a warning
+
+Owner rule, relayed by uac-r2 and rules-engine-r1, 2026-12-25. Own task, designed with uac-r2: which children go, which records stay as history or block the delete, the warning with counts, who may delete, the same rule for a family, one path for every delete route. After #4475 and the merge of master.
