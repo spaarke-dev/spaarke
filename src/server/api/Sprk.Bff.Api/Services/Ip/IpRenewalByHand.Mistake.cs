@@ -42,6 +42,9 @@ internal sealed partial class IpRenewalByHand
 
     private sealed record TrueOutcomeRequest(Guid StatementId, string Outcome, DateOnly? PaidOn, string? Reference, string Reason, string RowVersion);
 
+    /// <summary>The earliest date a person can give for a payment. An earlier one is a slip of the keys.</summary>
+    internal static readonly DateOnly EarliestPaidOn = new(1900, 1, 1);
+
     private static Refusal CorrectionInvalid(string problem) => new(StatusCodes.Status400BadRequest, IpErrorCodes.RenewalCorrectionInvalid, problem);
 
     private static (StatementRequest? Request, Refusal? Refusal) ParseStatement(JsonElement body)
@@ -78,6 +81,8 @@ internal sealed partial class IpRenewalByHand
                 return No("'paidOn' must be the date the fee was paid, as yyyy-MM-dd.");
             }
 
+            if (on < EarliestPaidOn)
+                return No($"The date the fee was paid must be {Text(EarliestPaidOn)} or later.");
             if (on > IpOfficeLocalDate.LatestToday(now))
                 return No("The date the fee was paid cannot be in the future.");
             if (!values.TryGetValue("reference", out var named)
@@ -406,28 +411,28 @@ internal sealed partial class IpRenewalByHand
     private static Refusal NotUsable(IpPeriodRecordTrust? trust) => trust is IpPeriodRecordTrust.NotTrusted ? MistakeNotTrusted : MistakeUnreadable;
 
     private static Refusal MistakeNotTrusted { get; } = new(StatusCodes.Status500InternalServerError, IpErrorCodes.RenewalMistakeNotTrusted,
-        "The Decision Record of this mistake cannot be used, so nothing was changed and the period counts as not settled. Ask an IP administrator to look at it.");
+        "The Decision Record of this mistake cannot be used, so the period was not changed and counts as not settled. Ask an IP administrator to look at it.");
 
     private static Refusal MistakeUnreadable { get; } = new(StatusCodes.Status503ServiceUnavailable, IpErrorCodes.RenewalMistakeUnreadable,
         "Whether this period is stated as closed by mistake could not be read. Send the same request again in a few minutes: it is never recorded twice.");
 
     private static Refusal MistakeNotApplicable { get; } = new(StatusCodes.Status409Conflict, IpErrorCodes.RenewalMistakeNotApplicable,
-        $"Only a period closed as paid by another channel or as not payable can be stated as closed by mistake, {NothingChanged}");
+        $"Only a period closed as paid by another channel or as not payable can be stated as closed by mistake, {NotChanged}");
 
     private static Refusal AlreadyStated { get; } = new(StatusCodes.Status409Conflict, IpErrorCodes.RenewalMistakeAlreadyStated,
-        $"The result of this period is already stated as wrong, {NothingChanged} Record its true outcome.");
+        $"The result of this period is already stated as wrong, {NotChanged} Record its true outcome.");
 
     private static Refusal MistakeNotStated { get; } = new(StatusCodes.Status409Conflict, IpErrorCodes.RenewalMistakeNotStated,
-        $"This period is not stated as closed by mistake, {NothingChanged} State the mistake first.");
+        $"This period is not stated as closed by mistake, {NotChanged} State the mistake first.");
 
     private static Refusal StatementTrusted { get; } = new(StatusCodes.Status409Conflict, IpErrorCodes.RenewalMistakeTrusted,
-        $"The Decision Record of this mistake is in order, {NothingChanged} Record the true outcome in the ordinary way.");
+        $"The Decision Record of this mistake is in order, {NotChanged} Record the true outcome in the ordinary way.");
 
     private static Refusal StatementOfEarlierRow { get; } = new(StatusCodes.Status409Conflict, IpRenewalDecisionRules.RecordOfEarlierRowCode,
-        $"This renewal was deleted and created again after the mistake was stated, {NothingChanged} Reload it.");
+        $"This renewal was deleted and created again after the mistake was stated, {NotChanged} Reload it.");
 
     private static Refusal OutcomeRecorded(IpRenewalDecisionRow row) => new(StatusCodes.Status409Conflict, IpErrorCodes.RenewalTrueOutcomeRecorded,
         row.Outcome == IpFactCodes.OutcomePaid && row.PaidOn is { } on
-            ? $"The true outcome of this period is already recorded: paid on {Text(on)}. Nothing was changed."
-            : $"The true outcome of this period is already recorded, {NothingChanged} Reload it to see it.");
+            ? $"The true outcome of this period is already recorded: paid on {Text(on)}. The period was not changed."
+            : $"The true outcome of this period is already recorded, {NotChanged} Reload it to see it.");
 }

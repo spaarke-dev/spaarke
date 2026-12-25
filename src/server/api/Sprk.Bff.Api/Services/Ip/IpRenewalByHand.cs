@@ -19,7 +19,8 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// rules. (5) The Decision Record. (6) W5 (<see cref="IpRenewalDecisionWriter"/>), the only writer of the row, which judges everything again under the right's
 /// lease. (7) The raise to the rules engine. Nothing is written before (5).</para>
 /// <para><b>From (5) on the request's cancellation is not used</b>: a person who leaves the page stops neither the write nor the raise that follows it. And from
-/// there a fault is never answered with "nothing was changed" (<see cref="FromTheWriteOnAsync"/>).</para>
+/// there a fault is never answered with "the period was not changed" (<see cref="FromTheWriteOnAsync"/>). A refusal by W5 is: its Decision Record exists then, and
+/// the row is as it was.</para>
 /// <para><b>A repeat</b> of a request that was carried out writes nothing and raises again: that is how a raise that was lost is repaired.</para>
 /// <para><b>Answers</b> are ProblemDetails with a stable code and a text for the person, which has no internal code of the server's checks. <b>Logs</b> carry ids and codes only; a
 /// reason, a reference and a Task's name are never logged (ADR-015).</para>
@@ -38,7 +39,8 @@ internal sealed partial class IpRenewalByHand
     internal const string RightNotReadCode = "ip_renewal_by_hand.right_not_read";
     internal const string RightsNotAnsweredCode = "ip_renewal_by_hand.rights_not_answered";
 
-    private const string NothingChanged = "so nothing was changed.";
+    /// <summary>True before the Decision Record is written and after it: only W5 changes the period.</summary>
+    private const string NotChanged = "so the period was not changed.";
     private const string MakeActiveFirst =
         "A right that is closed must be made active again first: a lapsed right by its reinstatement, any other by a change of its stage.";
 
@@ -94,7 +96,7 @@ internal sealed partial class IpRenewalByHand
             _logger.LogError("{Tag} access not checked | RenewalId: {RenewalId} | Code: {Code} | Exception: {ExceptionType}",
                 Tag, renewalId, code, fault?.GetType().Name ?? "none");
             return (null, new Refusal(StatusCodes.Status503ServiceUnavailable, IpErrorCodes.RenewalAccessNotChecked,
-                $"Whether you may use this renewal could not be checked, {NothingChanged} Try again in a few minutes."));
+                $"Whether you may use this renewal could not be checked, {NotChanged} Try again in a few minutes."));
         }
 
         if (await _callerAccess.GetCallerSystemUserIdAsync(token, ct).ConfigureAwait(false) is not { } person || person == Guid.Empty)
@@ -119,7 +121,7 @@ internal sealed partial class IpRenewalByHand
     }
 
     private static Refusal NotAvailable() => new(StatusCodes.Status503ServiceUnavailable, IpErrorCodes.RenewalCloseNotAvailable,
-        $"This is not available here now, {NothingChanged}");
+        $"This is not available here now, {NotChanged}");
 
     // =====================================================================================
     // W5's codes, in words for the person
@@ -130,28 +132,28 @@ internal sealed partial class IpRenewalByHand
     {
         IpRenewalDecisionRules.ChangedCode => Changed,
         IpRenewalDecisionRules.NotFoundCode => new(StatusCodes.Status409Conflict, IpErrorCodes.RenewalPeriodNotOpen,
-            $"The right is closed or not active, or this renewal is not one that is changed by hand, {NothingChanged} {MakeActiveFirst}"),
+            $"The right is closed or not active, or this renewal is not one that is changed by hand, {NotChanged} {MakeActiveFirst}"),
         IpRenewalDecisionRules.DecisionClosedCode => new(StatusCodes.Status409Conflict, IpErrorCodes.RenewalPeriodNotOpen,
-            $"This period is not open, {NothingChanged}"),
+            $"This period is not open, {NotChanged}"),
         IpRenewalDecisionRules.BusyCode or IpRenewalDecisionRules.LeaseLostCode => new(StatusCodes.Status503ServiceUnavailable, code,
-            $"Another change to the renewals of this right is running, {NothingChanged} Try again in a moment."),
+            $"Another change to the renewals of this right is running, {NotChanged} Wait a moment. Send the same request again to finish it."),
         IpRenewalPeriodRules.ReinstatementUnavailableCode => new(StatusCodes.Status503ServiceUnavailable, code,
-            $"Whether this right was reinstated could not be checked, {NothingChanged} Try again in a few minutes."),
+            $"Whether this right was reinstated could not be checked, {NotChanged} Try again in a few minutes."),
         IpRenewalPeriodRules.ReinstatementNotTrustedCode => new(StatusCodes.Status409Conflict, code,
-            $"The record of this right's reinstatement cannot be used, {NothingChanged} Ask an administrator to look at it."),
+            $"The record of this right's reinstatement cannot be used, {NotChanged} Ask an administrator to look at it."),
         IpRenewalPeriodRules.HistoryUnreadableCode => new(StatusCodes.Status409Conflict, code,
-            $"The renewals of this right do not fit together, {NothingChanged} Ask an administrator to look at them."),
+            $"The renewals of this right do not fit together, {NotChanged} Ask an administrator to look at them."),
         IpRenewalDecisionRules.DecisionRecordInvalidCode => new(StatusCodes.Status409Conflict, code,
-            $"The Decision Record of this change cannot be used, {NothingChanged} Ask an administrator to look at it."),
+            $"The Decision Record of this change cannot be used, {NotChanged} Ask an administrator to look at it."),
         IpRenewalDecisionRules.RecordOfEarlierRowCode => new(StatusCodes.Status409Conflict, code,
-            $"This renewal was deleted and created again in between, {NothingChanged} Reload it and close it again."),
+            $"This renewal was deleted and created again in between, {NotChanged} Reload it and close it again."),
         IpRenewalDecisionRules.StatementNotInForceCode => MistakeNotStated,
         IpRenewalDecisionRules.StatementNotTrustedCode => MistakeNotTrusted,
         IpRenewalDecisionRules.StatementTrustedCode => StatementTrusted,
         IpRenewalDecisionRules.StatementAnswersDifferCode => new(StatusCodes.Status409Conflict, code,
-            $"Two answers about the true outcome of this period do not agree, {NothingChanged} Ask an administrator to look at them."),
+            $"Two answers about the true outcome of this period do not agree, {NotChanged} Ask an administrator to look at them."),
         IpRenewalDecisionRules.LaterPeriodExistsCode => new(StatusCodes.Status409Conflict, IpErrorCodes.RenewalAbandonLaterPeriod,
-            "This right has a later renewal period, so this one cannot be recorded as abandoned and nothing was changed. Its Task stays open."),
+            "This right has a later renewal period, so this one cannot be recorded as abandoned and the period was not changed. Its Task stays open."),
         IpRenewalDecisionRules.PaidDateInFutureCode => CorrectionInvalid("The date the fee was paid cannot be in the future."),
         // The write was sent, or may have been, and nothing says how it ended.
         IpRenewalDecisionRules.UnavailableCode => NotConfirmed,
@@ -159,13 +161,13 @@ internal sealed partial class IpRenewalByHand
     };
 
     private static Refusal Changed { get; } = new(StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict,
-        $"The renewal changed in between, {NothingChanged} Reload it and try again.");
+        $"The renewal changed in between, {NotChanged} Reload it and try again.");
 
     private static Refusal NotConfirmed { get; } = new(StatusCodes.Status500InternalServerError, IpErrorCodes.RenewalCloseNotConfirmed,
         "The change could not be confirmed, so the period may already be changed. Send the same request again: it is never recorded twice.");
 
     private static Refusal CheckFailed { get; } = new(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
-        $"The change could not be checked or recorded, {NothingChanged} Try again in a few minutes.");
+        $"The change could not be checked or recorded, {NotChanged} Try again in a few minutes.");
 
     // =====================================================================================
     // Shared steps
@@ -173,7 +175,7 @@ internal sealed partial class IpRenewalByHand
 
     /// <summary>
     /// The answer of <paramref name="work"/>, as HTTP. A fault that reaches this comes from before the first write, or is a Decision Record that was certainly not
-    /// written (<see cref="FromTheWriteOnAsync"/>). So nothing was changed.
+    /// written (<see cref="FromTheWriteOnAsync"/>). So the period was not changed.
     /// </summary>
     private async Task<IResult> AnswerAsync(Guid renewalId, string traceId, Func<Task<(IResult? Result, Refusal? Refusal)>> work, CancellationToken ct)
     {

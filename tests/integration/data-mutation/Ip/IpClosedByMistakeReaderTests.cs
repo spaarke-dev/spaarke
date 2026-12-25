@@ -133,6 +133,55 @@ public sealed class IpClosedByMistakeReaderTests
         (await ReadAsync()).Should().BeEquivalentTo(new IpMistakeStatements([], []), "there is no row to tell it from");
     }
 
+    /// <summary>A statement that is not trusted, whose facts still give its record's own id: they say which row it is about. It is not in force on a row that
+    /// was created again, open or closed, and stays in force on its own.</summary>
+    [Theory]
+    [InlineData("changed for a person", IpPeriodCloseRecords.ChangedCode)]
+    [InlineData("with another decision's code", IpPeriodCloseRecords.OtherActionCode)]
+    public async Task AStatementThatIsNotTrusted_IsAboutTheRowThatItsOwnIdNames(string how, string code)
+    {
+        var row = Row();
+        var record = Store(Record(Mistake()));
+        if (how == "changed for a person")
+            ChangedForAPerson(record);
+        else
+            record["sprk_actioncode"] = "ip-renewal-pay";
+        var read = await ReadAsync();
+        (read.InForce.Single().NotTrustedCode, read.OfEarlierRows.Count).Should().Be((code, 0));
+
+        row["createdon"] = RowCreatedAt.AddSeconds(1);
+        read = await ReadAsync();
+        read.InForce.Should().BeEmpty();
+        read.OfEarlierRows.Should().Equal(record.Id);
+
+        row["sprk_outcome"] = null;
+        row["sprk_decidedon"] = null;
+        (await ReadAsync()).InForce.Should().BeEmpty();
+        Lines().Should().OnlyContain(l => l.Level == LogLevel.Warning && l.Text.Contains(code), "it is still reported in the log");
+    }
+
+    /// <summary>Its facts do not give its own id, so they say nothing of the row it is about: it stays in force, with its code.</summary>
+    [Theory]
+    [InlineData("that cannot be read", IpPeriodCloseRecords.UnreadableFactsCode)]
+    [InlineData("that name another creation of the row", IpPeriodCloseRecords.OtherIdCode)]
+    public async Task AStatementWithFactsThatDoNotGiveItsOwnId_StaysInForce_OnARowCreatedAgainToo(string facts, string code)
+    {
+        var row = Row();
+        var record = Store(Record(Mistake()));
+        record["sprk_factsnapshot"] = facts == "that cannot be read"
+            ? "{\"facts\":{\"mistakenOutcome\":7}}"
+            : System.Text.Json.JsonSerializer.Serialize(
+                new { facts = (Mistake() with { RowCreatedOn = RowCreatedAt.AddSeconds(-5) }).ToFactValues().ToDictionary(f => f.Key, f => f.Value) });
+
+        foreach (var created in new[] { RowCreatedAt, RowCreatedAt.AddSeconds(1) })
+        {
+            row["createdon"] = created;
+            var read = await ReadAsync();
+            var statement = read.InForce.Should().ContainSingle().Subject;
+            (statement.StatementId, statement.NotTrustedCode, read.OfEarlierRows.Count).Should().Be((record.Id, code, 0));
+        }
+    }
+
     /// <summary>The row holds another outcome or another decided-on than the statement names.</summary>
     [Theory]
     [InlineData(false)]

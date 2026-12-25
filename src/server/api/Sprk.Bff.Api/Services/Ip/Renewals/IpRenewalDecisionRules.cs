@@ -242,7 +242,7 @@ internal static class IpRenewalDecisionRules
 
     /// <summary>The standing path's attempts under one trigger (task 064g, uac-r2: standing retries are capped): a version mismatch is re-read
     /// and judged again at most this many times in all; then Unavailable <see cref="ChangedCode"/>, and W3's hand-off answers
-    /// <see cref="IpRenewalPeriodRules.StandingPendingCode"/>.</summary>
+    /// <see cref="IpRenewalPeriodRules.StandingPendingCode"/>. A person's entries for a period closed by hand have the same limit.</summary>
     internal const int StandingMaxAttempts = 2;
 
     /// <summary>

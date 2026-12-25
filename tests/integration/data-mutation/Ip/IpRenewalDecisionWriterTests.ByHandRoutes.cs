@@ -430,7 +430,7 @@ public sealed partial class IpRenewalDecisionWriterTests
         var refusal = RefusalIn(await SendPeriodClose(seen: "1"));
 
         (refusal.Status, refusal.Code).Should().Be((409, IpErrorCodes.ChangeConflict));
-        refusal.Detail.Should().Contain("nothing was changed");
+        refusal.Detail.Should().Contain("so the period was not changed");
         Row.GetAttributeValue<EntityReference>("sprk_decidedbyid").Id.Should().Be(Ben);
         _engine.Raises.Should().BeEmpty("Ann's close was not written");
         await IsRefusedWithNothingWritten(() => SendPeriodClose(), 409, IpErrorCodes.RenewalAlreadyClosed);
@@ -468,13 +468,133 @@ public sealed partial class IpRenewalDecisionWriterTests
         _recordStore.Created.Should().ContainSingle();
         _engine.Raises.Should().BeEmpty();
         Row.Contains("sprk_outcome").Should().BeFalse();
-        refusal.Detail.Should().Contain(why == "the write fails" ? "Send the same request again" : "nothing was changed");
+        refusal.Detail.Should().NotContainEquivalentOf("nothing was changed", "the Decision Record is there");
+        if (why == "the write fails")
+            refusal.Detail.Should().Contain("Send the same request again").And.NotContain("was not changed");
+        else
+            refusal.Detail.Should().Contain("so the period was not changed");
+        if (why.StartsWith("the lease", StringComparison.Ordinal))
+            refusal.Detail.Should().EndWith("Send the same request again to finish it.");
 
         _beforeApply = null;
         await held.ReleaseAsync();
         Answered<IpRenewalByHand.PeriodClosed>(await SendPeriodClose(seen: "1")).Outcome.Should().Be(OtherChannel);
         _recordStore.Created.Should().HaveCount(why == "the row was created again" ? 2 : 1, "a row created again takes a record of its own");
         _engine.Raises.Should().ContainSingle();
+    }
+
+    // ── The update that reaches Dataverse twice, and somebody else's change at the write ──────────────────────────────
+
+    /// <summary>The client library sends an update again that had landed: Dataverse answers the second one with a version mismatch, which our own write made.</summary>
+    private void TheUpdateIsSentAgainAfterItLanded() => _beforeApply = () =>
+    {
+        _beforeApply = null;
+        Apply(_transactions[^1]);
+    };
+
+    public static TheoryData<string> RowWrites => new() { "close", "true outcome", "administrator" };
+
+    [Theory]
+    [MemberData(nameof(RowWrites))]
+    public async Task AWriteThatLanded_AndIsAnsweredWithAVersionMismatch_IsWritten_AndRaisedOnce(string write)
+    {
+        var send = await ReadyToSend(write);
+        var (sent, raises) = (_transactions.Count, _engine.Raises.Count);
+        TheUpdateIsSentAgainAfterItLanded();
+
+        var answer = await send();
+
+        if (write == "close")
+            Answered<IpRenewalByHand.PeriodClosed>(answer).Outcome.Should().Be(OtherChannel);
+        else
+            Answered<IpRenewalByHand.TrueOutcomeRecorded>(answer).Outcome.Should().Be(Paid);
+        Option(Row, "sprk_outcome").Should().Be(write == "close" ? IpFactCodes.OutcomePaidOtherChannel : IpFactCodes.OutcomePaid);
+        _transactions.Should().HaveCount(sent + 1, "the row holds the record already");
+        _engine.Raises.Should().HaveCount(raises + 1);
+    }
+
+    /// <summary>The version that the person saw is gone. The row still takes the answer, and it is not written: they did not see that version.</summary>
+    [Theory]
+    [MemberData(nameof(RowWrites))]
+    public async Task AVersionMismatchThatSomebodyElseMade_IsChanged_AndIsNotWrittenOnAnUnseenVersion(string write)
+    {
+        var send = await ReadyToSend(write);
+        var (sent, raises, before) = (_transactions.Count, _engine.Raises.Count, Copy(Row));
+        _beforeApply = () => Row.RowVersion = "99";
+
+        var refusal = RefusalIn(await send());
+
+        (refusal.Status, refusal.Code).Should().Be((409, IpErrorCodes.ChangeConflict), refusal.Detail);
+        refusal.Detail.Should().Contain("so the period was not changed");
+        _transactions.Should().HaveCount(sent + 1);
+        Row.Attributes.Should().BeEquivalentTo(before.Attributes);
+        _engine.Raises.Should().HaveCount(raises);
+    }
+
+    [Theory]
+    [MemberData(nameof(RowWrites))]
+    public async Task AVersionMismatchWithoutAChange_IsTriedOnceMore_AndNotAgain(string write)
+    {
+        var send = await ReadyToSend(write);
+        var (sent, raises) = (_transactions.Count, _engine.Raises.Count);
+        _beforeApply = () => throw IpRenewalPeriodWriterTests.VersionMismatch(_transactions[^1], 0);
+
+        RefusalIn(await send()).Code.Should().Be(IpErrorCodes.ChangeConflict);
+
+        _transactions.Should().HaveCount(sent + 2);
+        _engine.Raises.Should().HaveCount(raises);
+    }
+
+    // ── A Task's close and this one at once ───────────────────────────────────────────────────────────────────────────
+
+    /// <summary>A Task of the period is closed as completed after this request looked at the row and before it has the lease: the period has the Task's
+    /// outcome, and only that.</summary>
+    [Fact]
+    public async Task ATaskCloseThatIsFirst_IsThePeriodsOneOutcome_AndThisCloseIsChanged()
+    {
+        _confirmation.Known.Add((Task4, Right, 4));
+        IpRenewalWriteResult? task = null;
+        _lease.OnAcquire = _ =>
+        {
+            _lease.OnAcquire = null;
+            task = Pay().GetAwaiter().GetResult();
+        };
+
+        var refusal = RefusalIn(await SendPeriodClose(seen: "1"));
+
+        task!.Outcome.Should().Be(IpRenewalWriteOutcome.Written);
+        (refusal.Status, refusal.Code).Should().Be((409, IpErrorCodes.ChangeConflict));
+        Option(Row, "sprk_outcome").Should().Be(IpFactCodes.OutcomePaid);
+        Row.GetAttributeValue<EntityReference>("sprk_decidedbyid").Should().BeNull("this close wrote nothing of its own");
+        _transactions.Should().ContainSingle();
+        _engine.Raises.Should().BeEmpty("the engine records the completion of its own Task");
+        await IsRefusedWithNothingWritten(() => SendPeriodClose(), 409, IpErrorCodes.RenewalPeriodNotOpen);
+    }
+
+    /// <summary>The other order: the Task's close meets this one's lease, then its outcome. The period keeps the one outcome, and it can still be corrected.</summary>
+    [Fact]
+    public async Task ThisCloseThatIsFirst_IsThePeriodsOneOutcome_AndItCanStillBeCorrected()
+    {
+        _confirmation.Known.Add((Task4, Right, 4));
+        IpRenewalWriteResult? during = null;
+        _beforeApply = () =>
+        {
+            _beforeApply = null;
+            during = Pay().GetAwaiter().GetResult();
+        };
+
+        Answered<IpRenewalByHand.PeriodClosed>(await SendPeriodClose(seen: "1")).AlreadyRecorded.Should().BeFalse();
+
+        (during!.Outcome, during.Code).Should().Be((IpRenewalWriteOutcome.Unavailable, IpRenewalDecisionRules.BusyCode));
+        var after = await Pay();
+        (after.Outcome, after.Code).Should().Be((IpRenewalWriteOutcome.Refused, IpRenewalDecisionRules.DecisionClosedCode));
+        Option(Row, "sprk_outcome").Should().Be(IpFactCodes.OutcomePaidOtherChannel);
+        _transactions.Should().ContainSingle();
+
+        _time.Advance(TimeSpan.FromMinutes(1));
+        var statement = Answered<IpRenewalByHand.MistakeStated>(await SendStatement()).StatementId;
+        Answered<IpRenewalByHand.TrueOutcomeRecorded>(await SendTrueOutcome(statement, Paid)).Outcome.Should().Be(Paid);
+        Option(Row, "sprk_outcome").Should().Be(IpFactCodes.OutcomePaid);
     }
 
     /// <summary>A lease somebody else holds on the right.</summary>
@@ -543,7 +663,7 @@ public sealed partial class IpRenewalDecisionWriterTests
         var text = await IsRefusedWithNothingWritten(() => SendPeriodClose(), 409, IpErrorCodes.RenewalTaskCloseInProgress);
 
         text.Should().Be(named
-            ? $"The close of the Task '{TaskName}' was started by Ben Clark on 2026-05-02 and is not finished, so nothing was changed. Finish closing that Task first."
+            ? $"The close of the Task '{TaskName}' was started by Ben Clark on 2026-05-02 and is not finished, so the period was not changed. Finish closing that Task first."
             : "A close of this period was started and is not finished. Try again later.");
         _steps.Should().Contain($"rights sprk_events {TaskBeingClosed:D}");
         _steps.Contains("read systemuser").Should().Be(named, "the person is looked up only for a caller who may read the Task");

@@ -14,7 +14,8 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <para><b>How it answers.</b> One query for the records of all the rights (<see cref="IpPeriodCloseRecords.QueryOf"/>), each judged by the one trust check;
 /// one for the renewal rows they name; one for the reinstatements of the rights with a statement in force (<see cref="IpReinstatementReader"/>). The last two
 /// are left out when no statement needs them. The rule itself is <see cref="IpClosedByMistakeRules"/>.</para>
-/// <para><b>Not trusted.</b> A statement that is not trusted is returned with its code, never left out. An answer that is not trusted ends nothing. Each is
+/// <para><b>Not trusted.</b> A statement that is not trusted is returned with its code, never left out; one whose facts still give its record's own id and name an
+/// earlier row is returned among <see cref="IpMistakeStatements.OfEarlierRows"/>, as a trusted one is. An answer that is not trusted ends nothing. Each is
 /// one Warning. A statement that ended is settled only when both its records are trusted; else it is listed apart, with the code.</para>
 /// <para><b>What it throws for</b>, each with one Error that carries its code: the Ontology writer's identity is not known; a query fails or fills its page;
 /// a record cannot be checked now; the right's reinstatement cannot be read. A reinstatement that is not trusted skips nothing, as for every reader of
@@ -92,8 +93,9 @@ internal sealed class IpClosedByMistakeReader
             var written = IpClosedByMistakeRules.AnswersWritten(
                 statement.Row.Id, statement.Facts?.RenewalId, answers.Where(a => a.Facts.RightId == statement.RightId), DecidedOnOf);
             var row = statement.Facts is { } stated ? rows.GetValueOrDefault(stated.RenewalId) : null;
-            // A statement of an earlier row says nothing about the row that is there now: neither in force on it, nor a clash of it.
-            if (row is not null && TrustedFactsOf(statement) is { } trusted && !IpRenewalDecisionRules.IsOfThisRow(trusted.RowCreatedOn, row))
+            // A statement of an earlier row says nothing about the row that is there now: neither in force on it, nor a clash of it. That holds for one
+            // that is not trusted as well, while its facts still give its record's own id (JudgedAsync): when the row was created is part of that id.
+            if (row is not null && statement.Facts is IpMistakeStatementFacts about && !IpRenewalDecisionRules.IsOfThisRow(about.RowCreatedOn, row))
             {
                 ofEarlierRows.Add(statement.Row.Id);
                 continue;

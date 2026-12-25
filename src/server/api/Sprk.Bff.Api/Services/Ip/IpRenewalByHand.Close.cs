@@ -128,17 +128,17 @@ internal sealed partial class IpRenewalByHand
     /// <summary>What no version of the row changes: a design item's renewal, and one without a due date.</summary>
     private static Refusal? NotClosableAtAll(IpRenewalDecisionRow row) =>
         row.DesignItemId is not null
-            ? new(StatusCodes.Status409Conflict, IpErrorCodes.RenewalCloseDesignItem, $"The renewal of a design item is not closed by hand, {NothingChanged}")
+            ? new(StatusCodes.Status409Conflict, IpErrorCodes.RenewalCloseDesignItem, $"The renewal of a design item is not closed by hand, {NotChanged}")
             : NoDueDate(row);
 
     private static Refusal? NoDueDate(IpRenewalDecisionRow row) => row.DueDate is not null ? null
-        : new(StatusCodes.Status409Conflict, IpErrorCodes.RenewalCloseNoDueDate, $"This renewal has no due date yet, {NothingChanged}");
+        : new(StatusCodes.Status409Conflict, IpErrorCodes.RenewalCloseNoDueDate, $"This renewal has no due date yet, {NotChanged}");
 
     /// <summary>Whether the row holds one of the two outcomes that a person closes a period with.</summary>
     private static bool IsClosedByHand(IpRenewalDecisionRow row) => IpRenewalDecisionKey.PersonCloseOutcomes.Contains(IpRenewalDecisionKey.OutcomeText(row.Outcome));
 
     private static Refusal AlreadyClosed { get; } = new(StatusCodes.Status409Conflict, IpErrorCodes.RenewalAlreadyClosed,
-        $"This period is already closed, {NothingChanged} Reload it to see how.");
+        $"This period is already closed, {NotChanged} Reload it to see how.");
 
     /// <summary>Why the period cannot be closed now: W5's own rules, then a Task of it that somebody is closing. Null when nothing stands in the way.</summary>
     private async Task<Refusal?> NotOpenNowAsync(IpRenewalLook look, Caller caller, CancellationToken ct) =>
@@ -167,7 +167,7 @@ internal sealed partial class IpRenewalByHand
         if (answer is not IpRenewalCloseInProgressAnswer.InProgress running)
         {
             return new(StatusCodes.Status503ServiceUnavailable, IpErrorCodes.RenewalTasksUnreadable,
-                $"Whether a Task of this period is being closed could not be read, {NothingChanged} Try again in a few minutes.");
+                $"Whether a Task of this period is being closed could not be read, {NotChanged} Try again in a few minutes.");
         }
 
         _logger.LogInformation("{Tag} a Task of the period is being closed | RenewalId: {RenewalId} | TaskId: {TaskId}", Tag, caller.RenewalId, running.TaskId);
@@ -181,7 +181,7 @@ internal sealed partial class IpRenewalByHand
 
         var by = await NameOfAsync(running.PersonId, ct).ConfigureAwait(false) is { } name ? $" by {name}" : string.Empty;
         return new(StatusCodes.Status409Conflict, IpErrorCodes.RenewalTaskCloseInProgress,
-            $"The close of the Task '{running.TaskName}' was started{by} on {running.Since.UtcDateTime:yyyy-MM-dd} and is not finished, {NothingChanged} Finish closing that Task first.");
+            $"The close of the Task '{running.TaskName}' was started{by} on {running.Since.UtcDateTime:yyyy-MM-dd} and is not finished, {NotChanged} Finish closing that Task first.");
     }
 
     /// <summary>A person's name for a caller who may read what that person is doing; null when it cannot be read.</summary>

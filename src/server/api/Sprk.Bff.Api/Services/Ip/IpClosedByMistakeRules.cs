@@ -81,8 +81,8 @@ internal sealed record IpSettledMistake(Guid RightId, Guid StatementId, Guid Ren
 /// <param name="Clashes">The statements that ended with answers that do not agree.</param>
 internal sealed record IpMistakeStatements(IReadOnlyList<IpClosedByMistake> InForce, IReadOnlyList<IpMistakeAnswerClash> Clashes)
 {
-    /// <summary>The trusted statements about a row that was deleted and created again since: none is in force, and no answer to one belongs on the row that is
-    /// there now.</summary>
+    /// <summary>The statements about a row that was deleted and created again since: none is in force, and no answer to one belongs on the row that is there now.
+    /// One that is not trusted is among them while its facts still give its record's own id; else it stays in <see cref="InForce"/>.</summary>
     internal IReadOnlyList<Guid> OfEarlierRows { get; init; } = [];
 
     /// <summary>The trusted statements that ended with a trusted true outcome, each about the row that is there now.</summary>
@@ -115,7 +115,8 @@ internal enum IpLapseAnswer
 /// starts without a statement (<see cref="IpRenewalDecisionRules.IsOfThisRow"/>). The time an answer was recorded is never used: it says nothing about the row.
 /// </summary>
 /// <remarks><para><b>Not trusted.</b> What such a statement names is not used, so a changed record cannot take the statement away: it stays, shown as not trusted,
-/// until the row was written with a trusted answer to it (<see cref="AnswersWritten"/>).</para>
+/// until the row was written with a trusted answer to it (<see cref="AnswersWritten"/>). One use remains: facts that still give the record's own id tell that it is
+/// about an earlier row (<see cref="IpMistakeStatements.OfEarlierRows"/>).</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> Existing: <see cref="IpRenewalHistory"/>, which judges a right's rows. Extension: it knows no
 /// Decision Record, and its judgement of open and closed rows stays as it is. Cost of doing nothing: the rule would be written once in the reader and once in
 /// the writer that has to refuse an answer to a statement that has ended.</para></remarks>

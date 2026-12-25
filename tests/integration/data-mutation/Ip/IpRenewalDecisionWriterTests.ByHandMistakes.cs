@@ -251,7 +251,7 @@ public sealed partial class IpRenewalDecisionWriterTests
     [Theory]
     [InlineData("its record is not read")]
     [InlineData("it cannot be checked")]
-    public async Task AFaultAfterAStatementWasWritten_NeverSaysThatNothingWasChanged(string fault)
+    public async Task AFaultAfterAStatementWasWritten_NeverSaysThatThePeriodWasNotChanged(string fault)
     {
         await AClosedPeriod();
         var records = _recordStore.Created.Count;
@@ -269,7 +269,7 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         var refusal = RefusalIn(await SendStatement());
 
-        refusal.Detail.Should().NotContain("nothing was changed").And.Contain("Send the same request again");
+        refusal.Detail.Should().NotContain("was not changed").And.Contain("Send the same request again");
         (refusal.Status, refusal.Code).Should().Be(fault == "its record is not read"
             ? (500, IpErrorCodes.RenewalCloseNotConfirmed) : (503, IpErrorCodes.RenewalMistakeUnreadable));
         (_recordStore.Created.Count, _engine.Raises.Count).Should().Be((records + 1, raises));
@@ -284,7 +284,7 @@ public sealed partial class IpRenewalDecisionWriterTests
     private static void IsNotConfirmed((int Status, string Code, string Detail) refusal)
     {
         (refusal.Status, refusal.Code).Should().Be((500, IpErrorCodes.RenewalCloseNotConfirmed), refusal.Detail);
-        refusal.Detail.Should().NotContain("nothing was changed").And.Contain("Send the same request again");
+        refusal.Detail.Should().NotContain("was not changed").And.Contain("Send the same request again");
     }
 
     public static TheoryData<string, string> NotConfirmedRecords()
@@ -302,7 +302,7 @@ public sealed partial class IpRenewalDecisionWriterTests
     /// <summary>The create of each route's Decision Record was sent and its end is not known. The same request again finishes it, with one record.</summary>
     [Theory]
     [MemberData(nameof(NotConfirmedRecords))]
-    public async Task ARecordWhoseCreateIsNotConfirmed_NeverSaysThatNothingWasChanged_AndTheSameRequestFinishesIt(string write, string fault)
+    public async Task ARecordWhoseCreateIsNotConfirmed_NeverSaysThatThePeriodWasNotChanged_AndTheSameRequestFinishesIt(string write, string fault)
     {
         var send = await ReadyToSend(write);
         var records = _recordStore.Created.Count;
@@ -355,7 +355,7 @@ public sealed partial class IpRenewalDecisionWriterTests
         _recordStore.BeforeCreate = _ => throw new System.ServiceModel.FaultException<OrganizationServiceFault>(
             new OrganizationServiceFault { ErrorCode = unchecked((int)0x80040220) }, new System.ServiceModel.FaultReason("scripted"));
 
-        (await IsRefusedWithNothingWritten(send, 500, IpErrorCodes.CheckFailed)).Should().Contain("nothing was changed");
+        (await IsRefusedWithNothingWritten(send, 500, IpErrorCodes.CheckFailed)).Should().Contain("so the period was not changed");
     }
 
     /// <summary>The request of one route, with everything there that it needs.</summary>
@@ -459,6 +459,7 @@ public sealed partial class IpRenewalDecisionWriterTests
                 { "a blank reference", new { statementId, outcome = Paid, paidOn, reference = " ", reason, rowVersion }, IpErrorCodes.RenewalCorrectionInvalid },
                 { "a reference that is too long", new { statementId, outcome = Paid, paidOn, reference = new string('1', 101), reason, rowVersion }, IpErrorCodes.RenewalCorrectionInvalid },
                 { "paid tomorrow, everywhere", new { statementId, outcome = Paid, paidOn = "2026-05-04", reference, reason, rowVersion }, IpErrorCodes.RenewalCorrectionInvalid },
+                { "paid the day before the first date that is taken", new { statementId, outcome = Paid, paidOn = "1899-12-31", reference, reason, rowVersion }, IpErrorCodes.RenewalCorrectionInvalid },
                 { "abandoned with a date", new { statementId, outcome = Abandoned, paidOn, reason, rowVersion }, IpErrorCodes.RenewalCorrectionInvalid },
                 { "not payable with a reference", new { statementId, outcome = NotPayable, reference, reason, rowVersion }, IpErrorCodes.RenewalCorrectionInvalid },
                 { "one more property", new { statementId, outcome = OtherChannel, reason, rowVersion, notTrusted = true }, IpErrorCodes.RenewalCorrectionInvalid },
@@ -476,6 +477,17 @@ public sealed partial class IpRenewalDecisionWriterTests
         await IsRefusedWithNothingWritten(() => ByHand().RecordTrueOutcomeOfUntrustedStatementAsync(Renewal, Body(body), "caller-token", "t", default), 400, code);
         await IsRefusedWithNothingWritten(() => ByHand().StateMistakeAsync(Renewal, Body(body), "caller-token", "t", default), 400, IpErrorCodes.RenewalCorrectionInvalid);
         _steps.Should().BeEmpty(what);
+    }
+
+    /// <summary>The first date that is taken: the request goes on to the next question, who asks.</summary>
+    [Fact]
+    public async Task APaidDateOnTheFirstDateThatIsTaken_IsNoInvalidRequest()
+    {
+        var statement = await AStatedMistake();
+
+        Answered<IpRenewalByHand.TrueOutcomeRecorded>(await SendTrueOutcome(statement, Paid, paidOn: "1900-01-01"));
+
+        Row.GetAttributeValue<DateTime?>("sprk_paidon").Should().Be(new DateTime(1900, 1, 1));
     }
 
     /// <summary>
@@ -558,7 +570,7 @@ public sealed partial class IpRenewalDecisionWriterTests
         {
             _caller.Person = by;
             (await IsRefusedWithNothingWritten(() => SendTrueOutcome(statement, Paid, reference: reference), 409, IpErrorCodes.RenewalTrueOutcomeRecorded))
-                .Should().Be("The true outcome of this period is already recorded: paid on 2026-05-01. Nothing was changed.");
+                .Should().Be("The true outcome of this period is already recorded: paid on 2026-05-01. The period was not changed.");
         }
 
         await IsRefusedWithNothingWritten(() => SendTrueOutcome(Guid.NewGuid(), Paid), 409, IpErrorCodes.RenewalMistakeNotStated);
@@ -618,7 +630,7 @@ public sealed partial class IpRenewalDecisionWriterTests
         var anns = RefusalIn(await SendTrueOutcome(statement, Paid, seen));
 
         Answered<IpRenewalByHand.TrueOutcomeRecorded>(bens!).AlreadyRecorded.Should().BeFalse();
-        anns.Should().Be((409, IpErrorCodes.RenewalTrueOutcomeRecorded, "The true outcome of this period is already recorded: paid on 2026-05-01. Nothing was changed."));
+        anns.Should().Be((409, IpErrorCodes.RenewalTrueOutcomeRecorded, "The true outcome of this period is already recorded: paid on 2026-05-01. The period was not changed."));
         Row.GetAttributeValue<EntityReference>("sprk_decidedbyid").Id.Should().Be(Ben);
         _engine.Raises.OfType<IpClosedByMistakeRaise>().Count(r => r.StatementId is not null).Should().Be(1);
     }
@@ -646,7 +658,9 @@ public sealed partial class IpRenewalDecisionWriterTests
         var refusal = RefusalIn(await SendTrueOutcome(statement, Abandoned));
 
         (refusal.Status, refusal.Code).Should().Be((status, code));
-        refusal.Detail.Should().EndWith(NotSettled);
+        refusal.Detail.Should().EndWith(NotSettled).And.Contain("so the period was not changed").And.NotContainEquivalentOf("nothing was changed");
+        if (why == "the lease is held")
+            refusal.Detail.Should().Contain("Send the same request again to finish it.");
         (await StillInForce()).Should().ContainSingle();
         await held.ReleaseAsync();
         Answered<IpRenewalByHand.TrueOutcomeRecorded>(await SendTrueOutcome(statement, OtherChannel)).Outcome.Should().Be(OtherChannel);
@@ -679,7 +693,7 @@ public sealed partial class IpRenewalDecisionWriterTests
         var text = await IsRefusedWithNothingWritten(
             () => administrator ? SendAdministratorsOutcome(statement, Abandoned) : SendTrueOutcome(statement, Abandoned), 409, IpErrorCodes.RenewalAbandonLaterPeriod);
 
-        text.Should().Be("This right has a later renewal period, so this one cannot be recorded as abandoned and nothing was changed. Its Task stays open.");
+        text.Should().Be("This right has a later renewal period, so this one cannot be recorded as abandoned and the period was not changed. Its Task stays open.");
         (await StillInForce()).Should().ContainSingle();
     }
 
@@ -691,6 +705,26 @@ public sealed partial class IpRenewalDecisionWriterTests
         Row["sprk_outcome"] = new OptionSetValue((int)IpFactCodes.OutcomePaidOtherChannel);
 
         await IsRefusedWithNothingWritten(() => SendTrueOutcome(statement, Paid), 409, IpRenewalDecisionRules.RecordOfEarlierRowCode);
+    }
+
+    /// <summary>The same when the old statement's record is not trusted: neither route takes an answer to it, and the new row has no statement. Its own mistake can
+    /// be stated and settled.</summary>
+    [Fact]
+    public async Task ARowThatWasCreatedAgain_IsNotHeldByAnOldStatementThatIsNotTrusted()
+    {
+        var statement = await AStatedMistake();
+        SomebodyChanged(statement);
+        CreateTheRowAgain();
+        await AClosedPeriod();
+
+        (await ShownNow()).Stated.Should().BeNull();
+        await IsRefusedWithNothingWritten(() => SendTrueOutcome(statement, Paid), 409, IpRenewalDecisionRules.RecordOfEarlierRowCode);
+        await IsRefusedWithNothingWritten(() => SendAdministratorsOutcome(statement, Paid), 409, IpRenewalDecisionRules.RecordOfEarlierRowCode);
+
+        var again = Answered<IpRenewalByHand.MistakeStated>(await SendStatement()).StatementId;
+        again.Should().NotBe(statement);
+        Answered<IpRenewalByHand.TrueOutcomeRecorded>(await SendTrueOutcome(again, Paid)).Outcome.Should().Be(Paid);
+        (await StillInForce()).Should().BeEmpty();
     }
 
     [Fact]

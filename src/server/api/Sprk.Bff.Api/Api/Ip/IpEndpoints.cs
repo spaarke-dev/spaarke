@@ -257,7 +257,7 @@ public static class IpEndpoints
             .WithName("RecordIpRenewalTrueOutcome")
             .WithSummary("Record the true outcome of a period closed by mistake")
             .WithDescription("Internal users only, with Read and Write on the renewal's right (404 ip_record_not_found otherwise). Body: statementId (the mistake that was " +
-                "shown), outcome (PAID, PAID_OTHER_CHANNEL, NOT_PAYABLE or ABANDONED), paidOn (yyyy-MM-dd, not in the future) and reference (1 to 100 characters), both " +
+                "shown), outcome (PAID, PAID_OTHER_CHANNEL, NOT_PAYABLE or ABANDONED), paidOn (yyyy-MM-dd, 1900-01-01 or later and not in the future) and reference (1 to 100 characters), both " +
                 "required for PAID and refused otherwise, reason and rowVersion. 400 ip_renewal_correction_invalid or ip_renewal_close_reason_required. 409 " +
                 "ip_renewal_mistake_not_stated, ip_renewal_true_outcome_recorded, ip_renewal_abandon_later_period (the right has a later period, so the Task stays open), " +
                 "ip_renewal_period_not_open (the right is closed) or ip_change_conflict. 500 ip_renewal_mistake_not_trusted: an IP administrator has to look at the " +

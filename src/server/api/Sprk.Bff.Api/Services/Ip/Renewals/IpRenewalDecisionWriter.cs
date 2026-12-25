@@ -109,7 +109,8 @@ internal sealed record IpRenewalStandingAnswer
 /// one is <c>changed</c>, and nothing is written; (7) the statement in force, and the rules. An Abandoned is refused while the series has a later period: W3
 /// creates one under the same lease, so the two cannot pass each other. A Paid with a date in the future is refused
 /// (<see cref="IpOfficeLocalDate.LatestToday"/>). Two people at the same moment therefore give one write, and the other gets
-/// <c>changed</c> or a conflict.</para>
+/// <c>changed</c> or a conflict. A version mismatch at the write is judged once more, from (1): the client can send an update again that had landed, and then the row
+/// holds this record (4). A change by anybody else ends at (6).</para>
 /// <para><b>A statement whose own record is not trusted</b> (<see cref="RecordOutcomeOfUntrustedStatementAsync"/>). The ordinary entry never takes it. The
 /// administrator's entry takes nothing else, and uses nothing that record says: its id must be the one computed from the row as read under the lease
 /// (<see cref="IpRenewalDecisionRules.UntrustedStatementProblem"/>). The record is looked for under the row's own right, and stays as it is. The outcome's own record
@@ -440,8 +441,9 @@ internal sealed partial class IpRenewalDecisionWriter
 
         try
         {
-            // At most StandingMaxAttempts passes (task 064g: capped), the later ones only for the standing path after a version mismatch
-            // (condition 3: changed after a retry).
+            // At most StandingMaxAttempts passes (task 064g: capped), the later ones only after a version mismatch: for the standing path
+            // (condition 3: changed after a retry), and for a person's entries, where our own write can have moved the version. Every pass reads
+            // the row, the right, the record and the statements again.
             for (var attempt = 1; ; attempt++)
             {
                 // (2) The row, re-read under the lease.
@@ -673,7 +675,7 @@ internal sealed partial class IpRenewalDecisionWriter
                 }
                 catch (Exception ex) when (DataverseConcurrencyFault.IsVersionMismatch(ex))
                 {
-                    if (input.Entry == IpRenewalDecisionEntry.Standing && attempt < IpRenewalDecisionRules.StandingMaxAttempts)
+                    if ((input.Entry == IpRenewalDecisionEntry.Standing || IsByHand(input.Entry)) && attempt < IpRenewalDecisionRules.StandingMaxAttempts)
                         continue;
                     return Unapplied(standingRecord, Unavailable(input, IpRenewalDecisionRules.ChangedCode, ex));
                 }
