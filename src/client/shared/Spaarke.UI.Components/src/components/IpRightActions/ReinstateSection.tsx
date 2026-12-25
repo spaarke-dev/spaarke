@@ -96,7 +96,7 @@ export const ReinstatementProblem: React.FC<IReinstatementProblemProps> = ({
   // The form is longer than a small window, and the person pressed a button at its foot: bring the message to them.
   const bar = React.useRef<HTMLDivElement>(null);
   React.useEffect(() => {
-    if (lost ?? problem) bar.current?.scrollIntoView?.({ block: 'nearest' });
+    if (lost ?? problem) bar.current?.scrollIntoView({ block: 'nearest' });
   }, [lost, problem]);
 
   if (lost) {
