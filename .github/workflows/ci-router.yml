@@ -393,14 +393,12 @@ jobs:
             -s scripts/provisioning-prereqs/intake.schema.json
 
       # Runs every check recipe against fake az / curl / pac and proves it exits 1 on the defect it exists to catch.
-      # The file is written for Pester 3.4, which keeps TestDrive under $env:TEMP (unset on Linux).
+      # Pester 4.10.1: it reads the file's 3.4 syntax and, unlike 3.4 (Get-WmiObject), runs on Linux.
       - name: Recipe tests (Pester)
         shell: pwsh
-        env:
-          TEMP: ${{ runner.temp }}
         run: |
-          Install-Module Pester -RequiredVersion 3.4.0 -Scope CurrentUser -Force -SkipPublisherCheck
-          Import-Module Pester -RequiredVersion 3.4.0
+          Install-Module Pester -RequiredVersion 4.10.1 -Scope CurrentUser -Force -SkipPublisherCheck
+          Import-Module Pester -RequiredVersion 4.10.1
           $r = Invoke-Pester tests/scripts/Prereqs-Recipes.Tests.ps1 -PassThru
           if ($r.FailedCount -gt 0 -or $r.PassedCount -eq 0) { exit 1 }
 

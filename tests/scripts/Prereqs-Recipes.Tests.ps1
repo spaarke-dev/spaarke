@@ -11,6 +11,7 @@
 # 99 so a recipe that makes an unexpected call fails loudly instead of passing by accident.
 #
 # Pester 3.4:  Import-Module Pester -RequiredVersion 3.4.0 ; Invoke-Pester tests/scripts/Prereqs-Recipes.Tests.ps1
+# CI (Linux) runs it with Pester 4.10.1, which reads the same syntax: ci-router.yml "Provisioning prerequisites".
 # Requires bash (Git Bash on Windows) on PATH and the powershell-yaml module (installed by validate.ps1).
 # ---------------------------------------------------------------------------
 
