@@ -417,6 +417,22 @@ public class SendTimeFieldMappingTests
             .Which.Message.Should().Contain(kept.Id.ToString()).And.Contain("sprk_analysis.sprk_description");
     }
 
+    /// <summary>#4673: a value too long for the subject is not sent, so the copy log does not name its rule.</summary>
+    [Fact]
+    public async Task AValueThatDoesNotFit_IsNotLoggedAsCopied()
+    {
+        SubjectAndBodyProfile();
+        _analysis!["sprk_name"] = new string('s', SendTimeFieldMapping.MaxSubjectLength + 1);
+        _callerRead = MappingSourceCallerReadDouble.MirroringAppReads(_entities);
+        _log = new Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership.CapturingLog<CommunicationService>();
+
+        // The send itself is refused for want of a subject; only what the mapping logged is asked here.
+        await FluentActions.Awaiting(() => Sut().SendAsync(Email(subject: "", body: "", Analysed()), Http())).Should().ThrowAsync<Exception>();
+
+        _log.Entries.Where(e => e.Message.Contains("without the caller's column read")).Should().ContainSingle()
+            .Which.Message.Should().Contain("into sprk_body");
+    }
+
     /// <summary>
     /// Task 067 C2, must not fire: an analysis that is an association but not the PRIMARY one is not the email's filing parent, so
     /// the read is masked as before (#2188) and a column the caller cannot read is not copied.

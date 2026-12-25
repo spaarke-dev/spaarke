@@ -282,9 +282,9 @@ internal static partial class MappingSourceCallerMask
     }
 
     /// <summary>
-    /// C7: one Information line per rule in <paramref name="writtenBy"/> (the rule whose value each written column holds) that copied it from a source column read past the caller's
-    /// column view (any of its source columns that is not an access-model column): the surface, the rule id and the source and
-    /// target column names. Never a value.
+    /// C7: one Information line per rule in <paramref name="writtenBy"/> (the rule whose value each written column holds)
+    /// that copied it from a source column read past the caller's column view (any of its source columns that is not an
+    /// access-model column): the surface, the rule id and the source and target column names. Never a value.
     /// </summary>
     internal static void LogCopiesPastTheMask(
         ILogger logger, string surface, string sourceTable, IEnumerable<Spaarke.Dataverse.FieldMappingRuleEntity> rules,

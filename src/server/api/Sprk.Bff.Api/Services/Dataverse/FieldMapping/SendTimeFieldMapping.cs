@@ -176,7 +176,8 @@ internal static class SendTimeFieldMapping
             CreateTimeFieldMapping.ApplyFillOnly(rules, scratch, masked, NothingProtected, engineWarnings, logger, writtenBy: writtenBy);
 
             // Task 067 (C3, C7): from the filing parent, each rule that reads an access-model column is named (it copies only what
-            // the caller can read), and each value copied past the caller's column view is logged by rule, source and target.
+            // the caller can read), and each value copied past the caller's column view is logged by rule, source and target (below,
+            // once it is known to fit).
             if (sourceIsFilingParent && masked is not null)
             {
                 foreach (var accessModelTarget in AccessModelSourceColumns.TargetsOfRulesReadingOne(rules))
@@ -185,8 +186,6 @@ internal static class SendTimeFieldMapping
                         "[FIELD-MAPPING-SEND] {Warning} | CorrelationId: {CorrelationId}",
                         AccessModelSourceColumns.ReadAsTheCallerWarning(accessModelTarget), correlationId);
                 }
-
-                MappingSourceCallerMask.LogCopiesPastTheMask(logger, "send", AnalysisTable, rules, writtenBy);
             }
 
             if (engineWarnings.Count > 0)
@@ -197,6 +196,15 @@ internal static class SendTimeFieldMapping
 
             var subject = needSubject ? FittingText(scratch, SubjectColumn, MaxSubjectLength, logger, correlationId) : null;
             var body = needBody ? FittingText(scratch, BodyColumn, MaxBodyLength, logger, correlationId) : null;
+            if (sourceIsFilingParent && masked is not null)
+            {
+                if (subject is null)
+                    writtenBy.Remove(SubjectColumn);
+                if (body is null)
+                    writtenBy.Remove(BodyColumn);
+                MappingSourceCallerMask.LogCopiesPastTheMask(logger, "send", AnalysisTable, rules, writtenBy);
+            }
+
             if (subject is null && body is null)
             {
                 return request;
