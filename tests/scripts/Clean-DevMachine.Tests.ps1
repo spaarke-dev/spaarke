@@ -368,6 +368,8 @@ Describe 'Clean-DevMachine.ps1 open and finished projects' {
             Add-Archived 'bare-r1' @{ Remark = '' }
             Add-Archived 'revived-r1' @{ Date = [DateTime]::UtcNow.AddDays(-70).ToString('yyyy-MM-dd') }
             Add-Archived 'undated-r1' @{ Date = 'last spring' }
+            Add-Archived 'twodates-r1'
+            Publish-File $f 'projects/twodates-r1/.archived' (@(Get-Marker $script:P['twodates-r1'] 'work/twodates-r1') + 'Archived: 2020-01-01')
             Add-Archived 'suffix-r1' @{ Branch = 'work/suffix-r1-wrapup' }
             Add-Archived 'shared-r1'
             Add-Archived 'reused-r1'
@@ -411,7 +413,8 @@ Describe 'Clean-DevMachine.ps1 open and finished projects' {
         @{ name = 'quiet-r1'; why = 'no archived project names this folder' }
         @{ name = 'local-r1'; why = 'no archived project names this folder' }
         @{ name = 'revived-r1'; why = 'revived-r1 was archived on [\d-]+, but this folder was used after that' }
-        @{ name = 'undated-r1'; why = 'undated-r1/.archived gives no archive date' }
+        @{ name = 'undated-r1'; why = 'undated-r1/.archived gives no single archive date' }
+        @{ name = 'twodates-r1'; why = 'twodates-r1/.archived gives no single archive date' }
         @{ name = 'suffix-r1'; why = 'suffix-r1 is archived, but this folder is on another branch' }
         @{ name = 'shared-r1'; why = 'projects/INDEX.md lists this folder' }
         @{ name = 'branch-only'; why = 'no archived project names this folder' }
@@ -467,8 +470,8 @@ Describe 'Clean-DevMachine.ps1 folders a session used' {
     BeforeAll {
         $f = $script:F = New-Fixture
         $script:Used = @{}
-        foreach ($n in 'shell', 'moved', 'anchor', 'wrote', 'bash', 'archived') { $script:Used[$n] = New-Worktree $f "used-$n" }
-        Add-Session $f 'u' @{ cwd = $f.Main; isArchived = $false; shellFolders = @("$($script:Used.shell)\src", ($script:Used.bash -replace '^(\w):', '/$1' -replace '\\', '/'), '/home/me')
+        foreach ($n in 'shell', 'moved', 'anchor', 'wrote', 'bash', 'wsl', 'long', 'archived') { $script:Used[$n] = New-Worktree $f "used-$n" }
+        Add-Session $f 'u' @{ cwd = $f.Main; isArchived = $false; shellFolders = @("$($script:Used.shell)\src", ($script:Used.bash -replace '^(\w):', '/$1' -replace '\\', '/'), ($script:Used.wsl -replace '^(\w):', '/mnt/$1' -replace '\\', '/'), "\\?\$($script:Used.long)", '/home/me', '\\server\share')
             cwdMoves = @(@{ at = 1; directory = $script:Used.moved }); gitAnchors = @(@{ gitRoot = $script:Used.anchor })
             writtenBranches = @("$($script:Used.wrote)$([char]0)task/used-wrote") }
         Add-Session $f 'v' @{ cwd = $f.Main; isArchived = $true; shellFolders = @($script:Used.archived) }
@@ -490,7 +493,7 @@ Describe 'Clean-DevMachine.ps1 folders a session used' {
     AfterAll { Remove-Fixture $script:F }
 
     It 'keeps a worktree a session that is not archived has worked in: <name>' -ForEach @(
-        @{ name = 'shell' }, @{ name = 'moved' }, @{ name = 'anchor' }, @{ name = 'wrote' }, @{ name = 'bash' }) {
+        @{ name = 'shell' }, @{ name = 'moved' }, @{ name = 'anchor' }, @{ name = 'wrote' }, @{ name = 'bash' }, @{ name = 'wsl' }, @{ name = 'long' }) {
         Test-Reported $script:R $script:Used[$name] 'a Claude session that is not archived has worked in it'
     }
 
@@ -619,6 +622,7 @@ Describe 'Clean-DevMachine.ps1 unreadable session records' {
         @{ name = 'renamed folder field'; text = '{"folder":"C:/x","isArchived":false}'; why = 'no folder in local_main' }
         @{ name = 'not a record'; text = '[]'; why = 'unexpected content in local_main' }
         @{ name = 'worked-in folders as objects'; text = '{"cwd":"C:/x","isArchived":false,"shellFolders":[{"path":"C:/x"}]}'; why = 'unexpected folder entry in local_main' }
+        @{ name = 'path without a drive'; text = '{"cwd":"C:/x","isArchived":false,"shellFolders":["\\x\\y"]}'; why = 'unexpected folder entry in local_main' }
         @{ name = 'anchors keyed by folder'; text = '{"cwd":"C:/x","isArchived":false,"gitAnchors":{"C:/x":{}}}'; why = 'unexpected folder entry in local_main' }
         @{ name = 'moves as plain text'; text = '{"cwd":"C:/x","isArchived":false,"cwdMoves":["C:/x"]}'; why = 'unexpected folder entry in local_main' }) {
         Set-Content -LiteralPath $script:Record -Value $text

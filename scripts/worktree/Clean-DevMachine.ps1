@@ -55,7 +55,7 @@
         (current folder and command line elsewhere) is not seen, so its delete fails and is reported;
       - files hidden with `git update-index --assume-unchanged / --skip-worktree` are not seen;
       - session folders come from files of the Claude desktop app whose format is not documented. A folder
-        entry of an unknown shape, or no worked-in folder in any record, keeps every worktree;
+        entry of an unknown shape, or no worked-in folder in any record of a session that is not archived, keeps every worktree;
       - a session started in a terminal has no record that says whether it is still wanted. Its folder is protected
         while its process runs and for -ProjectMinIdleDays after its last transcript entry; a temporary worktree it
         only worked in, without starting there, has the process, idle and merge rules alone;
@@ -334,10 +334,11 @@ function Get-SessionFolder([string]$root) {
             foreach ($e in $session['writtenBranches']) { , ($e -is [string] ? $e.Split([char]0)[0] : $null) }        # "<folder>\0<branch>"
         )
         foreach ($folder in $worked) {
-            if ($folder -isnot [string] -or $folder -notmatch '^(?:[A-Za-z]:[\\/]|[\\/])') { throw "unexpected folder entry in $(Split-Path -Leaf $file) (has the format changed?)" }
+            # \\?\C:\x, /c/x and /mnt/c/x are drive paths too; other /x and \\server\x paths are not on this PC's drives
+            if ($folder -is [string]) { $folder = $folder -replace '^\\\\\?\\(?=[A-Za-z]:)' -replace '^/(?:mnt/)?([A-Za-z])(?=/|$)', '$1:/' }
+            if ($folder -isnot [string] -or $folder -notmatch '^(?:[A-Za-z]:[\\/]|/[^/]|\\\\[^\\?.])') { throw "unexpected folder entry in $(Split-Path -Leaf $file) (has the format changed?)" }
             $workedSeen++
-            $folder = $folder -replace '^/([A-Za-z])/', '$1:/'                                # Git Bash form
-            if ($folder -match '^[A-Za-z]:') { @{ Path = ConvertTo-NormalPath $folder; Home = $false } }        # else not on this PC's drives
+            if ($folder -match '^[A-Za-z]:') { @{ Path = ConvertTo-NormalPath $folder; Home = $false } }
         }
     }
     if (-not $workedSeen) { throw 'no session record names a folder it worked in (has the format changed?)' }
@@ -403,7 +404,7 @@ function Get-OpenProjectReason([hashtable]$wt) {
     if ($found[0].Remark -notmatch '^\(PRESERVED \S{1,3} not removed by (?:this skill|archive); clean up separately if desired\)$') { return "$name/.archived has its own instruction for the worktree: $($found[0].Remark)" }
     if (-not $branch -or "$($found[0].Marker['Remote branch'])" -notmatch "^``?$([regex]::Escape($branch))``?(?:\s|$)") { return "$name is archived, but this folder is on another branch than its .archived names" }
     # used again after the close-out (a follow-up project in the same folder): three days cover the close-out itself
-    if ("$($found[0].Marker['Archived'])" -notmatch '^(\d{4}-\d{2}-\d{2})(?:\s|$)') { return "$name/.archived gives no archive date" }
+    if ("$($found[0].Marker['Archived'])" -notmatch '^(\d{4}-\d{2}-\d{2})(?:\s[^|]*)?$') { return "$name/.archived gives no single archive date" }
     $archived = [DateTimeOffset]::ParseExact($Matches[1], 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture, 'AssumeUniversal')
     if ((Get-ReflogTime $wt.Path) -gt $archived.AddDays(4).ToUnixTimeSeconds()) { return "$name was archived on $($Matches[1]), but this folder was used after that" }
     return $null
