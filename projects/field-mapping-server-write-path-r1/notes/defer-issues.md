@@ -753,7 +753,7 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4672 |
 | **Failure** | `DataverseWebApiService.GetFieldMappingProfileWithRulesAsync` takes the first row without an order, so the rules applied can change between runs. |
 | **Fix** | A fixed order and a warning when more than one matches, or refuse the second active profile on save; one line in the maker guide. |
-| **Status** | Open. |
+| **Status** | In Progress: PR #4684 (2026-12-25). Dev has no pair with two active profiles. |
 
 ## DI-074 — The copied-value log line also names a mapping rule whose value was replaced
 
@@ -765,4 +765,28 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4673 |
 | **Failure** | The log names a rule as having copied a value although a later rule on the same column replaced it (`FieldMappingEndpoints`, `MappingSourceCallerMask.LogCopiesPastTheMask`, `FilingParentMapping.SecuredCopiesOf`). |
 | **Fix** | Log only the last rule that wrote the column, in all three places. |
+| **Status** | Open. |
+
+## DI-075 — A table listed twice in the record-type table can stop its mapping without a warning
+
+| Field | Value |
+|---|---|
+| **Urgency** | next-round |
+| **Filed** | 2026-12-25 |
+| **Source** | Review of the #4672 fix (by reading the code; not seen on real data) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4682 |
+| **Failure** | `LookupRecordTypeIdsAsync` reads `sprk_recordtype_ref` without an active filter or an order, and the last row wins; with an old inactive row the read can find no profile. Dev has no duplicate (2026-12-25). |
+| **Fix** | Active rows only, fixed order, a warning on more than one. |
+| **Status** | Open. |
+
+## DI-076 — Provisioning can add a second profile for a pair when the first was renamed
+
+| Field | Value |
+|---|---|
+| **Urgency** | next-round |
+| **Filed** | 2026-12-25 |
+| **Source** | Review of the #4672 fix (by reading the code; not seen on real data) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4683 |
+| **Failure** | The seeder finds an existing profile by name only; after a rename, a second run adds another active profile whose rules do nothing. |
+| **Fix** | Look up by source and target record type with a blank Purpose Key; agree with provisioning-r1, who own the seeder. |
 | **Status** | Open. |
