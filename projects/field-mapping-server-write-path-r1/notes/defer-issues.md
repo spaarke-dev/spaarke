@@ -717,7 +717,7 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4638 |
 | **Failure** | The standard install rewrites `src/client/pcf/CommunicationConversationPanel/package-lock.json` (154 lines added, 115 removed): it records `@spaarke/ui-components` 2.3.0 (is 3.3.0) and Fluent `react-components` 9.74.4, while every standard build ships 9.68.0. An audit or `npm ci` reads other versions than the published ones. |
 | **Fix** | Commit the lock as the standard install leaves it with the panel's next version, after checking that the bundle stays the same; check the other PCF controls for the same drift. |
-| **Status** | In Progress (2026-12-25), branch `work/fm-panel-lock`. |
+| **Status** | In Progress (2026-12-25), PR #4697. |
 
 ## DI-071 — Two mapping rules on one column with the same Execution Order: which one counts is not defined
 
