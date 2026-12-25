@@ -343,6 +343,24 @@ public sealed record ThreadAssignment(
     string? AnchorEntityType = null,
     Guid? AnchorRecordId = null)
 {
+    /// <summary>
+    /// Who reads a Direct message with no pair, decided by the join's grant and kept for the later grants of the same send
+    /// (<see cref="AtJoin"/>). <c>null</c> on an assignment that is not a join's: a grant on it adds nobody to such a message.
+    /// Not part of the assignment's equality: it is what one send learned, not where the message was filed.
+    /// </summary>
+    internal Access.DirectJoinReaders? JoinReaders { get; private init; }
+
+    /// <summary>This assignment for a join whose grant has not run: that grant decides <see cref="JoinReaders"/>, once.</summary>
+    internal ThreadAssignment AtJoin() => this with { JoinReaders = new Access.DirectJoinReaders() };
+
+    /// <inheritdoc/>
+    public bool Equals(ThreadAssignment? other) =>
+        other is not null && ThreadId == other.ThreadId && Audience == other.Audience
+        && AnchorEntityType == other.AnchorEntityType && AnchorRecordId == other.AnchorRecordId;
+
+    /// <inheritdoc/>
+    public override int GetHashCode() => HashCode.Combine(ThreadId, Audience, AnchorEntityType, AnchorRecordId);
+
     /// <summary>No grant from this thread.</summary>
     public static ThreadAssignment NoGrant(Guid threadId) => new(threadId, ThreadGrantAudience.None);
 

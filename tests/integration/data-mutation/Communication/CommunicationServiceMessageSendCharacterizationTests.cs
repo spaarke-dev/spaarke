@@ -82,6 +82,9 @@ public class CommunicationServiceMessageSendCharacterizationTests
     private List<DataversePrincipalAccess> _threadShares = new() { UserShare(Other) };
     private bool _failTheRecordCreate;
 
+    /// <summary>The readers the join's grant decides for a message with no pair; <c>null</c>: it could not read them.</summary>
+    private IReadOnlyList<Guid>? _joinReaders = [Sender];
+
     public CommunicationServiceMessageSendCharacterizationTests()
     {
         _sender = new RecordingSender(_events);
@@ -138,7 +141,11 @@ public class CommunicationServiceMessageSendCharacterizationTests
 
         _directAccess
             .Setup(d => d.GrantMessageAccessAsync(It.IsAny<Guid>(), It.IsAny<ThreadAssignment>(), It.IsAny<CancellationToken>()))
-            .Callback(() => _events.Add("grant"))
+            .Callback<Guid, ThreadAssignment, CancellationToken>((_, assignment, _) =>
+            {
+                _events.Add("grant");
+                assignment.JoinReaders?.Decide(_joinReaders);
+            })
             .Returns(Task.CompletedTask);
 
         _enrichment
@@ -363,6 +370,36 @@ public class CommunicationServiceMessageSendCharacterizationTests
             "enrich",                     // direction-symmetric enrichment
             "grant",                      // #4211: the join's grant again, so the rows enrichment wrote are granted
             "arrived");                   // communication-arrived, last
+    }
+
+    /// <summary>A reply into a Direct thread of three (no pair): when the join could not read its readers, the message is removed before
+    /// enrichment and nobody is notified; when it could, both run.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SendMessage_IntoAThreadOfThree_RunsEnrichmentAndArrived_OnlyWhenItsReadersWereRead(bool readersRead)
+    {
+        _threadShares = new() { UserShare(Other), UserShare(AppUser) };
+        _joinReaders = readersRead ? [Sender, Other] : null;
+        var step = new DirectMessageOwnerStep(
+            _directAccess.Object, _entities.Object, DirectMessageOwnerTeamDouble.Unconfigured(), _stepLog, recordShares: _shares.Object);
+        var service = Service(new Mock<IThreadResolver>(MockBehavior.Strict).Object, ownerStep: step, arrived: ArrivedProducer());
+
+        var act = () => service.SendAsync(MessageTo(OtherAddress) with { ThreadId = DirectThread }, Caller(), CancellationToken.None);
+
+        if (readersRead)
+        {
+            await act.Should().NotThrowAsync();
+            _events.Should().Contain("enrich").And.Contain("arrived");
+            return;
+        }
+
+        var problem = (await act.Should().ThrowAsync<SdapProblemException>()).Which;
+        problem.StatusCode.Should().Be(503);
+        problem.Code.Should().Be(CommunicationService.MessageNotSavedCode);
+        _entities.Verify(e => e.DeleteAsync("sprk_communication", MessageId, It.IsAny<CancellationToken>()), Times.Once);
+        _events.Should().NotContain("enrich").And.NotContain("arrived");
+        _arrivedReads.Should().BeEmpty();
     }
 
     [Fact]

@@ -994,8 +994,8 @@ public class DirectMessageParticipantSharesTests
             && q.ColumnSet.Columns.Contains("sprk_sentby") && q.ColumnSet.Columns.Contains("sprk_directrecipient"));
     }
 
-    [Fact(DisplayName = "198 R2 must-fire: no recipient stamped, the job grants and revokes nothing, settles it, and does not carry it")]
-    public async Task R2_Job_NoRecipient_GrantsAndRevokesNothing_IsSettled_AndIsNotCarried_UntilItIsStamped()
+    [Fact(DisplayName = "198 R2 must-fire: no recipient stamped, the job grants the content to the message's own readers only, revokes nothing, settles it, and does not carry it")]
+    public async Task R2_Job_NoRecipient_GrantsOnlyTheContentToTheMessagesReaders_IsSettled_AndIsNotCarried_UntilItIsStamped()
     {
         var (message, rows) = DirectMessage();
         Stamp(message, Caller, null);
@@ -1006,8 +1006,9 @@ public class DirectMessageParticipantSharesTests
 
         first.Success.Should().BeTrue(first.ErrorMessage);
         first.ResultJson.Should().Contain("\"incomplete\":0").And.Contain("\"carried\":0").And.Contain("\"examined\":1");
-        _shares.WriteLog.Should().BeEmpty("an unstamped pair grants and revokes nothing");
-        Holds("sprk_communication", message, Outsider).Should().BeTrue();
+        _shares.WriteLog.Should().OnlyContain(w => w.Action == "GrantAccess" && w.RecordId != message && w.Principal == DataversePrincipalRef.User(Outsider),
+            "with no pair, the message's own readers read its content, and nobody is added or removed");
+        ReadersAre(rows, Outsider);
 
         // A later repair stamps the recipient (modifiedon moves): the pass lists it again and grants the pair.
         Stamp(message, Caller, Other);
@@ -1037,15 +1038,15 @@ public class DirectMessageParticipantSharesTests
         _shares.WriteLog.Should().BeEmpty();
     }
 
-    [Theory(DisplayName = "198 R2 must-fire: an invalid pair grants and revokes nothing, and is settled")]
+    [Theory(DisplayName = "198 R2 must-fire: an invalid pair grants only the content rows, to the message's own readers, revokes nothing, and is settled")]
     [InlineData("no sender")]
     [InlineData("neither")]
     [InlineData("sender is recipient")]
     [InlineData("recipient is a contact")]
     [InlineData("sender is a team")]
-    public async Task R2_AnInvalidPair_GrantsAndRevokesNothing(string shape)
+    public async Task R2_AnInvalidPair_GrantsOnlyTheContentToTheMessagesReaders_AndRevokesNothing(string shape)
     {
-        var (message, _) = DirectMessage();
+        var (message, rows) = DirectMessage();
         _shares.Seed("sprk_communication", message, DataversePrincipalRef.User(Outsider), Read);
         switch (shape)
         {
@@ -1064,12 +1065,12 @@ public class DirectMessageParticipantSharesTests
 
         outcome.Status.Should().Be(DirectMessageParticipantShares.Status.NoAudience);
         outcome.Complete.Should().BeTrue();
-        _shares.WriteLog.Should().BeEmpty("an invalid pair grants nothing and revokes nothing");
-        Holds("sprk_communication", message, Outsider).Should().BeTrue();
+        _shares.WriteLog.Should().OnlyContain(w => w.Action == "GrantAccess" && w.RecordId != message);
+        ReadersAre(rows, Outsider);
     }
 
-    [Fact(DisplayName = "198 R2 must-fire: a pair absent from the returned row grants nothing and revokes nothing")]
-    public async Task R2_APairAbsentFromTheReturnedRow_GrantsAndRevokesNothing()
+    [Fact(DisplayName = "198 R2 must-fire: a pair absent from the returned row adds nobody to the message and revokes nothing")]
+    public async Task R2_APairAbsentFromTheReturnedRow_AddsNobodyToTheMessage_AndRevokesNothing()
     {
         // The row as Dataverse answers a select that did not take the lookups, or a row never stamped: the attributes are not in it.
         var (message, rows) = DirectMessage();
@@ -1079,14 +1080,332 @@ public class DirectMessageParticipantSharesTests
         var run = await Job().ExecuteAsync(RunContext(), CancellationToken.None);
 
         run.Success.Should().BeTrue(run.ErrorMessage);
-        _shares.WriteLog.Should().BeEmpty();
+        Revokes().Should().Be(0);
+        _shares.WriteLog.Should().NotContain(w => w.RecordId == message);
+        ReadersAre(rows, Outsider); // neither the thread's owner nor its sharee is a source
+    }
+
+    // ── A message with no pair: its readers are the people it is shared with, and they read its content ──────────────────
+
+    /// <summary>Exactly <paramref name="readers"/>, of every user of this world, hold Read on each of <paramref name="rows"/>.</summary>
+    private void ReadersAre(IReadOnlyList<(string Table, Guid Id)> rows, params Guid[] readers)
+    {
         foreach (var (table, id) in rows)
         {
-            Holds(table, id, Caller).Should().BeFalse("the thread's owner is not a source");
-            Holds(table, id, Other).Should().BeFalse("the thread's sharee is not a source");
+            new[] { Caller, Other, Outsider, AnchorGrantee, Stamped }.Where(u => Holds(table, id, u))
+                .Should().BeEquivalentTo(readers, $"{table} is read by exactly the message's readers");
+        }
+    }
+
+    /// <summary>A Direct-team message with no stamped recipient, shared with <paramref name="readers"/>.</summary>
+    private (Guid Message, IReadOnlyList<(string Table, Guid Id)> Rows) UnpairedMessage(params Guid[] readers)
+    {
+        var (message, rows) = DirectMessage();
+        Stamp(message, Caller, null);
+        foreach (var reader in readers)
+            _shares.Seed("sprk_communication", message, DataversePrincipalRef.User(reader), Read);
+        return (message, rows);
+    }
+
+    [Fact]
+    public async Task Unpaired_Job_EveryContentTable_IsReadByExactlyTheMessagesReaders_AndTheNextRunWritesNothing()
+    {
+        var (_, rows) = UnpairedMessage(Caller, Outsider, Stamped);
+        var job = Job();
+
+        var first = await job.ExecuteAsync(RunContext(), CancellationToken.None);
+
+        first.Success.Should().BeTrue(first.ErrorMessage);
+        ReadersAre(rows, Caller, Outsider, Stamped); // not Other, the thread's sharee
+        Revokes().Should().Be(0);
+
+        var writes = _shares.WriteLog.Count;
+        _time.Advance(TimeSpan.FromMinutes(2));
+        await job.ExecuteAsync(RunContext(), CancellationToken.None);
+        _shares.WriteLog.Should().HaveCount(writes, "idempotent");
+    }
+
+    [Fact]
+    public async Task Unpaired_ADocumentLinkedAfterTheSend_IsGrantedToTheMessagesReadersByTheNextRun()
+    {
+        var (message, _) = UnpairedMessage(Caller, Outsider);
+        var job = Job();
+        await job.ExecuteAsync(RunContext(), CancellationToken.None);
+        var document = Guid.NewGuid();
+        _world.Add("sprk_document", document, OwnedBy(DirectTeam), ("sprk_relatedcommunication", new EntityReference("sprk_communication", message)));
+        _time.Advance(TimeSpan.FromMinutes(2));
+
+        await job.ExecuteAsync(RunContext(), CancellationToken.None);
+
+        ReadersAre([("sprk_document", document)], Caller, Outsider);
+    }
+
+    [Fact]
+    public async Task Unpaired_IsGrantOnly_AShareOnAContentRowOfSomeoneWhoDoesNotReadTheMessage_IsLeft()
+    {
+        var (_, rows) = UnpairedMessage(Caller);
+        var document = rows.Single(r => r.Table == "sprk_document").Id;
+        _shares.Seed("sprk_document", document, DataversePrincipalRef.User(AnchorGrantee), Read);
+
+        await Job().ExecuteAsync(RunContext(), CancellationToken.None);
+
+        Revokes().Should().Be(0);
+        ReadersAre([("sprk_document", document)], Caller, AnchorGrantee);
+    }
+
+    [Theory]
+    [InlineData("a share without Read")]
+    [InlineData("a disabled user")]
+    [InlineData("a flagged external user")]
+    [InlineData("a team")]
+    public async Task Unpaired_AMessageShareThatDoesNotCount_IsNotCarriedToTheContent(string shape)
+    {
+        var (message, rows) = UnpairedMessage(Caller);
+        var stub = NoRoot(rows);
+        switch (shape)
+        {
+            case "a share without Read": _shares.Seed("sprk_communication", message, DataversePrincipalRef.User(Outsider), 2); break;
+            case "a disabled user":
+                _shares.Seed("sprk_communication", message, DataversePrincipalRef.User(Outsider), Read);
+                _users.Disabled[Outsider] = true;
+                break;
+            case "a flagged external user": // the no-root exemption is a pair's
+                _shares.Seed("sprk_communication", message, DataversePrincipalRef.User(Outsider), Read);
+                _users.Flags[Outsider] = true;
+                break;
+            default: _shares.Seed("sprk_communication", message, DataversePrincipalRef.Team(DirectTeam), Read); break;
         }
 
-        Holds("sprk_communication", message, Outsider).Should().BeTrue("nothing is revoked");
+        await Reconciler198(stub.Seam).AfterRefileAsync(message, CancellationToken.None);
+
+        ReadersAre(rows.Where(r => r.Table != "sprk_communication").ToList(), Caller);
+        _shares.WriteLog.Where(w => w.Action == "GrantAccess").Should().OnlyContain(w => w.Principal == DataversePrincipalRef.User(Caller));
+        Revokes().Should().Be(shape == "a flagged external user" ? 1 : 0, "only a flagged user's hidden share is removed");
+    }
+
+    // ── With no pair, a share a user flagged external holds is removed where the visibility predicate hides the row ──────
+
+    private void HoldsEveryRow(IReadOnlyList<(string Table, Guid Id)> rows, Guid user)
+    {
+        foreach (var (table, id) in rows)
+        {
+            if (!Holds(table, id, user))
+                _shares.Seed(table, id, DataversePrincipalRef.User(user), Read);
+        }
+    }
+
+    /// <summary>A reader flagged external after the send loses the message and its content; an unflagged reader keeps every share,
+    /// and the next run writes nothing.</summary>
+    [Fact]
+    public async Task Unpaired_AReaderFlaggedExternalLater_LosesTheMessageAndItsContent_AnUnflaggedOneKeepsThem()
+    {
+        var (_, rows) = UnpairedMessage(Caller, Stamped);
+        HoldsEveryRow(rows, Outsider);
+        HoldsEveryRow(rows, Stamped);
+        _users.Flags[Outsider] = true;
+        var job = Job(visibility: NoRoot(rows).Seam);
+
+        var run = await job.ExecuteAsync(RunContext(), CancellationToken.None);
+
+        run.Success.Should().BeTrue(run.ErrorMessage);
+        ReadersAre(rows, Caller, Stamped);
+        _shares.WriteLog.Where(w => w.Action == "RevokeAccess").Should().HaveCount(rows.Count)
+            .And.OnlyContain(w => w.Principal == DataversePrincipalRef.User(Outsider));
+
+        var writes = _shares.WriteLog.Count;
+        _time.Advance(TimeSpan.FromMinutes(2));
+        await job.ExecuteAsync(RunContext(), CancellationToken.None);
+        _shares.WriteLog.Should().HaveCount(writes, "idempotent");
+    }
+
+    [Fact]
+    public async Task Unpaired_AFlaggedUserWhoHoldsOnlyAContentRow_LosesIt_AndTheOutcomeNamesIt()
+    {
+        var (message, rows) = UnpairedMessage(Caller);
+        var document = rows.Single(r => r.Table == "sprk_document").Id;
+        _shares.Seed("sprk_document", document, DataversePrincipalRef.User(AnchorGrantee), Read);
+        _users.Flags[AnchorGrantee] = true;
+
+        var outcome = await Reconciler198(NoRoot(rows).Seam).AfterRefileAsync(message, CancellationToken.None);
+
+        outcome.Complete.Should().BeTrue(outcome.Detail);
+        outcome.HiddenRevoked.Should().ContainSingle().Which.Should().Be(("sprk_document", document, AnchorGrantee));
+        outcome.Revoked.Should().BeEmpty();
+        ReadersAre(rows, Caller);
+    }
+
+    [Fact]
+    public async Task Unpaired_AFlaggedReaderThePredicateShowsTheRows_KeepsThem()
+    {
+        var (message, rows) = UnpairedMessage(Caller);
+        HoldsEveryRow(rows, Outsider);
+        _users.Flags[Outsider] = true;
+
+        var outcome = await Reconciler198(new ExternalVisibilitySeamStub().Seam).AfterRefileAsync(message, CancellationToken.None);
+
+        outcome.Complete.Should().BeTrue(outcome.Detail);
+        Revokes().Should().Be(0);
+        ReadersAre(rows, Caller, Outsider);
+    }
+
+    /// <summary>An answer that is not known yet removes nothing and is retried; the retry removes once it is known.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Unpaired_AnUnknownAnswer_RemovesNothing_AndIsRetried(bool withPredicate)
+    {
+        var (message, rows) = UnpairedMessage(Caller);
+        var held = rows.Where(r => r.Table != "sprk_emailreviewlog").ToList(); // never external: hidden whatever the message is
+        HoldsEveryRow(held, Outsider);
+        _users.Flags[Outsider] = true;
+        var transient = NoRoot(rows).Set("sprk_communication", message, VUndecided, Sprk.Bff.Api.Infrastructure.ExternalAccess.ExternalVisibilityReason.ReadFailed);
+
+        var first = await Reconciler198(withPredicate ? transient.Seam : null).AfterRefileAsync(message, CancellationToken.None);
+
+        first.Complete.Should().BeFalse();
+        Revokes().Should().Be(0);
+        ReadersAre(held, Caller, Outsider);
+
+        (await Reconciler198(NoRoot(rows).Seam).AfterRefileAsync(message, CancellationToken.None)).Complete.Should().BeTrue();
+        ReadersAre(rows, Caller);
+    }
+
+    /// <summary>One content row whose answer is not known yet: its share stays, the other rows are settled, and the message is retried.</summary>
+    [Fact]
+    public async Task Unpaired_AnUnknownAnswerOnOneContentRow_KeepsItsShare_AndIsRetried()
+    {
+        var (message, rows) = UnpairedMessage(Caller);
+        HoldsEveryRow(rows, Outsider);
+        _users.Flags[Outsider] = true;
+        var document = rows.Single(r => r.Table == "sprk_document").Id;
+        var stub = new ExternalVisibilitySeamStub().Set("sprk_document", document, VUndecided, Sprk.Bff.Api.Infrastructure.ExternalAccess.ExternalVisibilityReason.ReadFailed);
+
+        var outcome = await Reconciler198(stub.Seam).AfterRefileAsync(message, CancellationToken.None);
+
+        outcome.Complete.Should().BeFalse();
+        Revokes().Should().Be(0);
+        ReadersAre(rows, Caller, Outsider);
+    }
+
+    [Fact]
+    public async Task Unpaired_AMessageReownedBeforeTheRemoval_KeepsEveryShare_AndIsRetried()
+    {
+        var (message, rows) = UnpairedMessage(Outsider);
+        _users.Flags[Outsider] = true;
+        _shares.BeforeStrictRead = (table, _) =>
+        {
+            if (table == "sprk_document")
+                _world.MoveOwner("sprk_communication", message, DataversePrincipalRef.Team(Guid.NewGuid()));
+        };
+
+        var outcome = await Reconciler198(NoRoot(rows).Seam).AfterRefileAsync(message, CancellationToken.None);
+
+        outcome.Complete.Should().BeFalse();
+        _shares.WriteLog.Should().BeEmpty();
+        Holds("sprk_communication", message, Outsider).Should().BeTrue();
+    }
+
+    /// <summary>Re-owned while the content rows are being settled: no share is removed from then on.</summary>
+    [Fact]
+    public async Task Unpaired_AMessageReownedBetweenTwoRemovals_KeepsTheSharesNotYetRemoved()
+    {
+        var (message, rows) = UnpairedMessage(Outsider);
+        HoldsEveryRow(rows, Outsider);
+        _users.Flags[Outsider] = true;
+        var removed = false;
+        _shares.BeforeStrictRead = (table, _) =>
+        {
+            // The first content row's shares, read after the message's own removal.
+            if (table == "sprk_communication" || removed || Holds("sprk_communication", message, Outsider))
+                return;
+            removed = true;
+            _world.MoveOwner("sprk_communication", message, DataversePrincipalRef.Team(Guid.NewGuid()));
+        };
+
+        var outcome = await Reconciler198(NoRoot(rows).Seam).AfterRefileAsync(message, CancellationToken.None);
+
+        removed.Should().BeTrue("the premise: the message's own share was removed first");
+        outcome.Complete.Should().BeFalse();
+        ReadersAre(rows.Where(r => r.Table != "sprk_communication").ToList(), Outsider);
+    }
+
+    /// <summary>A message with no content rows whose own answer is not known yet: its share stays, and it is retried.</summary>
+    [Fact]
+    public async Task Unpaired_AnUnknownAnswerOnAMessageWithNoContent_KeepsItsShare_AndIsRetried()
+    {
+        var message = Guid.NewGuid();
+        _world.Add("sprk_communication", message, OwnedBy(DirectTeam),
+            ("sprk_communicationthread", new EntityReference("sprk_communicationthread", DirectThread())));
+        Stamp(message, Caller, null);
+        _shares.Seed("sprk_communication", message, DataversePrincipalRef.User(Outsider), Read);
+        _users.Flags[Outsider] = true;
+        var stub = new ExternalVisibilitySeamStub().Set("sprk_communication", message, VUndecided,
+            Sprk.Bff.Api.Infrastructure.ExternalAccess.ExternalVisibilityReason.ReadFailed);
+
+        var outcome = await Reconciler198(stub.Seam).AfterRefileAsync(message, CancellationToken.None);
+
+        outcome.Complete.Should().BeFalse();
+        Holds("sprk_communication", message, Outsider).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Unpaired_ARemovalThatFails_IsNotReported_AndIsRetried()
+    {
+        var (message, rows) = UnpairedMessage(Outsider);
+        _users.Flags[Outsider] = true;
+        _shares.FailWritesOnRecord = ("sprk_communications", message);
+
+        var outcome = await Reconciler198(NoRoot(rows).Seam).AfterRefileAsync(message, CancellationToken.None);
+
+        outcome.Complete.Should().BeFalse();
+        outcome.HiddenRevoked.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Unpaired_AContentRowAnotherTeamOwns_IsNotGranted()
+    {
+        var (_, rows) = UnpairedMessage(Caller);
+        var document = rows.Single(r => r.Table == "sprk_document").Id;
+        _world.MoveOwner("sprk_document", document, DataversePrincipalRef.Team(Guid.NewGuid()));
+
+        await Job().ExecuteAsync(RunContext(), CancellationToken.None);
+
+        ReadersAre([("sprk_document", document)]);
+        ReadersAre(rows.Where(r => r.Table != "sprk_document").ToList(), Caller);
+    }
+
+    [Fact]
+    public async Task Unpaired_WhenTheMessagesReadersCannotBeRead_NothingIsGranted_AndItIsRetriedUntilItLands()
+    {
+        var (message, rows) = UnpairedMessage(Caller);
+        _shares.FailReadsOfRecord = ("sprk_communication", message);
+        var job = Job();
+
+        var first = await job.ExecuteAsync(RunContext(), CancellationToken.None);
+
+        first.Success.Should().BeFalse("an unknown reader list is retried");
+        _shares.WriteLog.Should().BeEmpty();
+
+        _shares.FailReadsOfRecord = null;
+        _time.Advance(TimeSpan.FromMinutes(2));
+        (await job.ExecuteAsync(RunContext(), CancellationToken.None)).Success.Should().BeTrue();
+        ReadersAre(rows, Caller);
+    }
+
+    [Fact]
+    public async Task Unpaired_AMessageReownedWhileItsContentIsDecided_GrantsNothing()
+    {
+        var (message, _) = UnpairedMessage(Caller);
+        _shares.BeforeStrictRead = (table, id) =>
+        {
+            if (table == "sprk_communication" && id == message)
+                _world.MoveOwner("sprk_communication", message, DataversePrincipalRef.Team(Guid.NewGuid()));
+        };
+
+        var outcome = await Reconciler198().AfterRefileAsync(message, CancellationToken.None);
+
+        outcome.Complete.Should().BeFalse();
+        Grants().Should().Be(0);
     }
 
     [Fact(DisplayName = "198 R2 must-fire: a disabled recipient is not granted; the sender still is, and the outcome is complete")]
