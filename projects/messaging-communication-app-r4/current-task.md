@@ -1,6 +1,6 @@
 # Current Task State — messaging-communication-app-r4
 
-> **Last Updated**: 2026-12-25 (all code merged; dev deploy requested)
+> **Last Updated**: 2026-12-25 20:30Z (unfiled Message test passed; dev deploy waits for the owner's NDA test)
 > **Recovery**: self-contained; read this, then project `CLAUDE.md` and `notes/defer-issues.md`.
 
 ## Quick Recovery
@@ -9,7 +9,7 @@
 |---|---|
 | **Active task** | **090 project wrap-up**, reopened by the owner 2026-12-24: "we need to complete all of these items" |
 | **Current step** | **All code is merged**: #4675 (3cb72be653, #4644) and #4643 (0a6d9c3009: #3930, #3931, #4422, #4503, #4522). Dev deploy of BFF, Console and `sprk_communicationconversationpage` requested from the release coordinator. Dev runs BFF build 101 (421a7378f5), without #4675 |
-| **Next action** | (a) After the BFF notice, ask the owner to import the five PCF zips (`src/client/pcf/*/Solution/bin`: MessageActions 1.0.15, Timeline 1.0.15, ConversationPanel 1.18.21, CommunicationActions 1.3.36, SemanticSearch 1.1.103), then check on dev. (b) Item 7: the test Message waits for the owner's sign-in in the Browser pane. (c) Ask about ACME (#3902) and when to do #4678. (d) The leftover folder `C:/wtm7` is for the owner to delete |
+| **Next action** | (a) The coordinator deploys after the owner's NDA test: BFF build 102, then Console and conversation page, then it imports the five PCFs itself (MessageActions 1.0.15, Timeline 1.0.15, ConversationPanel 1.18.21, CommunicationActions 1.3.36, SemanticSearch 1.1.103; the owner imports nothing). Check each part on dev when it reports it live. (b) Test Message 17fcefc9-a000-f211-b017-00224829aef9: keep until uac-r2 is done, then remove it as our own test record. (c) Ask the owner about #4687 (D28), ACME (#3902) and #4678. (d) The leftover folder `C:/wtm7` is for the owner to delete |
 
 ## Done
 - Server PR #4640 merged (dd5559c5e9): #4318, #4319, #4421, #4504 part 1, #4505, #4548. uac-r2 has the merge SHA.
@@ -24,7 +24,7 @@
 5. #4644 (D24): owner chose everyone in the conversation except the sender, only those who can read the message. Addressees are stored as contacts or bare addresses, so they are mapped to users by email.
 6. #3902 closes once ACME has a BFF deploy (owner's go; customer environment). Ask the owner at the end.
 
-7. Live check asked by uac-r2, after the dev build with #4646 (8d62006b57) is announced: one new unfiled Message, plain text, no file, marked as a test, owner's account to Test User 1 only (confirm the row is a test user). Send uac-r2 the message id, UTC time and build SHA; if refused, the status and code, no retry. Keep the message until uac-r2 is done, then remove it.
+7. Live check asked by uac-r2: done 2026-12-25T20:21:57Z on build 101 (421a7378f5), without #4675. Status 200, owner Direct message owner team, Read for sender and Test User 1 only. Reported to uac-r2 and the coordinator.
 
 Out of scope, not ours: #4236 (external SPA threads).
 
