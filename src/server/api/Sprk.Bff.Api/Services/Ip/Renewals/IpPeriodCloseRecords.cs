@@ -38,6 +38,7 @@ internal abstract record IpPeriodRecordFacts(Guid RenewalId, Guid RightId, Guid?
     private const string TrueOutcomeFact = "mistakeStatementId";
 
     private const string DecidedOnToWriteFact = "decidedOnToWrite";
+    private const string RowCreatedOnFact = "rowCreatedOn";
 
     /// <summary>What the record is.</summary>
     internal abstract IpPeriodRecordKind Kind { get; }
@@ -123,17 +124,19 @@ internal abstract record IpPeriodRecordFacts(Guid RenewalId, Guid RightId, Guid?
             DateOnly Date(string name) => DateOnly.ParseExact(Required(name), "yyyy-MM-dd", CultureInfo.InvariantCulture);
             DateTime? Stamp(string name) =>
                 Str(name) is { } text ? IpRenewalDecisionKey.DecidedOnOfFact(text) ?? throw new FormatException($"{name} is not a date-time") : null;
+            DateTime RowCreated() => Stamp(RowCreatedOnFact) ?? throw new FormatException($"no {RowCreatedOnFact}");
 
             var (renewal, right, item, period) =
                 (Id("renewalId"), Id("rightId"), Str("designItemId") is null ? (Guid?)null : Id("designItemId"), facts.GetProperty("periodNumber").GetInt32());
             IpPeriodRecordFacts read = kind switch
             {
                 IpPeriodRecordKind.Close => new IpPeriodCloseFacts(
-                    renewal, right, item, period, Stamp("rowCreatedOn") ?? throw new FormatException("no rowCreatedOn"),
+                    renewal, right, item, period, RowCreated(),
                     Required("priorOutcome"), Required("priorDecision"), Stamp("priorDecidedOn"), Date("dueDate"), Date("lastPayableDate"),
                     Required(CloseFact), Id("closedBy"), Required("reasonHash"))
                 { DecidedOnToWrite = Stamp(DecidedOnToWriteFact) },
-                IpPeriodRecordKind.Mistake => new IpMistakeStatementFacts(renewal, right, item, period, Required(MistakeFact), Stamp("mistakenDecidedOn")),
+                IpPeriodRecordKind.Mistake => new IpMistakeStatementFacts(
+                    renewal, right, item, period, RowCreated(), Required(MistakeFact), Stamp("mistakenDecidedOn")),
                 _ => new IpTrueOutcomeFacts(
                     renewal, right, item, period, Id(TrueOutcomeFact), Required("trueOutcome"), Str("paidOn") is null ? null : Date("paidOn"), Str("referenceHash"),
                     Id("recordedBy"), Required("reasonHash"))
@@ -146,6 +149,14 @@ internal abstract record IpPeriodRecordFacts(Guid RenewalId, Guid RightId, Guid?
             return null;
         }
     }
+
+    /// <summary>The fact that tells a row from an earlier one with the same id, for <see cref="OwnFactValues"/>.</summary>
+    private protected static KeyValuePair<string, object?> RowCreatedOnValue(DateTime rowCreatedOn) =>
+        new(RowCreatedOnFact, IpRenewalDecisionKey.PriorDecidedOnFact(rowCreatedOn));
+
+    /// <summary>Whether <paramref name="rowCreatedOn"/> is there, and to the whole second.</summary>
+    private protected static bool IsRowCreatedOn(DateTime rowCreatedOn) =>
+        rowCreatedOn != default && rowCreatedOn == IpRenewalDecisionKey.ToStoredSecond(rowCreatedOn);
 
     private protected static string Text(Guid id) => id.ToString("D", CultureInfo.InvariantCulture);
 
@@ -185,7 +196,7 @@ internal sealed record IpPeriodCloseFacts(
     internal override Guid? Person => ClosedBy;
 
     internal override bool IsComplete() =>
-        base.IsComplete() && RowCreatedOn != default && RowCreatedOn == IpRenewalDecisionKey.ToStoredSecond(RowCreatedOn)
+        base.IsComplete() && IsRowCreatedOn(RowCreatedOn)
         && IpRenewalDecisionKey.OpenOutcomes.Contains(PriorOutcome) && IpRenewalDecisionKey.IsPriorText(PriorDecision)
         && IpRenewalDecisionKey.PersonCloseOutcomes.Contains(Outcome) && LastPayableDate >= DueDate && ClosedBy != Guid.Empty
         && IpPeriodCloseRecords.IsHash(ReasonHash)
@@ -195,7 +206,7 @@ internal sealed record IpPeriodCloseFacts(
 
     private protected override IEnumerable<KeyValuePair<string, object?>> OwnFactValues() =>
     [
-        new("rowCreatedOn", IpRenewalDecisionKey.PriorDecidedOnFact(RowCreatedOn)), new("priorOutcome", PriorOutcome), new("priorDecision", PriorDecision),
+        RowCreatedOnValue(RowCreatedOn), new("priorOutcome", PriorOutcome), new("priorDecision", PriorDecision),
         new("priorDecidedOn", IpRenewalDecisionKey.PriorDecidedOnFact(PriorDecidedOn)),
         new("dueDate", Text(DueDate)), new("lastPayableDate", Text(LastPayableDate)), new(TellingFactOf(Kind), Outcome), new("closedBy", Text(ClosedBy)),
         new("reasonHash", ReasonHash),
@@ -203,10 +214,12 @@ internal sealed record IpPeriodCloseFacts(
 }
 
 /// <summary>The statement that a period was closed by mistake: the row, and what it held when the mistake was stated.</summary>
+/// <param name="RowCreatedOn">When the row was created, as in <see cref="IpPeriodCloseFacts"/>: the statement is about this row, and not about one created again
+/// with the same id and the same data.</param>
 /// <param name="MistakenOutcome">The row's outcome: one of <see cref="IpRenewalDecisionKey.PersonCloseOutcomes"/>.</param>
 /// <param name="MistakenDecidedOn">The row's decided-on; null when it had none.</param>
 internal sealed record IpMistakeStatementFacts(
-    Guid RenewalId, Guid RightId, Guid? DesignItemId, int PeriodNumber, string MistakenOutcome, DateTime? MistakenDecidedOn)
+    Guid RenewalId, Guid RightId, Guid? DesignItemId, int PeriodNumber, DateTime RowCreatedOn, string MistakenOutcome, DateTime? MistakenDecidedOn)
     : IpPeriodRecordFacts(RenewalId, RightId, DesignItemId, PeriodNumber)
 {
     internal override IpPeriodRecordKind Kind => IpPeriodRecordKind.Mistake;
@@ -218,12 +231,15 @@ internal sealed record IpMistakeStatementFacts(
     internal override Guid? Person => null;
 
     internal override bool IsComplete() =>
-        base.IsComplete() && IpRenewalDecisionKey.PersonCloseOutcomes.Contains(MistakenOutcome) && DecidedOnToWrite is null;
+        base.IsComplete() && IsRowCreatedOn(RowCreatedOn) && IpRenewalDecisionKey.PersonCloseOutcomes.Contains(MistakenOutcome) && DecidedOnToWrite is null;
 
     internal override bool ComesAfter(IpPeriodRecordFacts earlier) => false;
 
     private protected override IEnumerable<KeyValuePair<string, object?>> OwnFactValues() =>
-        [new(TellingFactOf(Kind), MistakenOutcome), new("mistakenDecidedOn", IpRenewalDecisionKey.PriorDecidedOnFact(MistakenDecidedOn))];
+    [
+        RowCreatedOnValue(RowCreatedOn), new(TellingFactOf(Kind), MistakenOutcome),
+        new("mistakenDecidedOn", IpRenewalDecisionKey.PriorDecidedOnFact(MistakenDecidedOn)),
+    ];
 }
 
 /// <summary>The true outcome of a period stated as closed by mistake, which can be the outcome it already has.</summary>

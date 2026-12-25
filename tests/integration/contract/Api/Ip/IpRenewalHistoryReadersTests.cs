@@ -426,7 +426,7 @@ public sealed partial class IpRenewalHistoryReadersTests
         foreach (var columns in new[] { IpFactSource.RenewalColumns, IpRenewalPeriodWriter.RowColumns, IpRenewalDecisionWriter.RowColumns })
             columns.Should().Contain(IpRenewalHistorySource.Columns).And.OnlyHaveUniqueItems();
         IpRenewalDecisionWriter.RowColumns.Should().NotContain("createdon");
-        IpRenewalDecisionWriter.PersonCloseRowColumns.Should().Equal([.. IpRenewalDecisionWriter.RowColumns, "createdon"], "only a person's close needs it");
+        IpRenewalDecisionWriter.PersonCloseRowColumns.Should().Equal([.. IpRenewalDecisionWriter.RowColumns, "createdon"], "only a period closed by hand needs it");
     }
 
     [Fact(DisplayName = "A block payment: the row W5 reads carries the stored number of periods, and is paid through the same period as the document says")]

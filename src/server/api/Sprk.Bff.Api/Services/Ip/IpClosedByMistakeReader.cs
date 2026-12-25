@@ -85,11 +85,14 @@ internal sealed class IpClosedByMistakeReader
 
         var inForce = new List<(Entity Row, Guid RightId, IpPeriodRecordFacts? Facts, string? Code)>();
         var clashes = new List<IpMistakeAnswerClash>();
+        var ofEarlierRows = new List<Guid>();
         foreach (var statement in statements)
         {
             var written = IpClosedByMistakeRules.AnswersWritten(
                 statement.Row.Id, statement.Facts?.RenewalId, answers.Where(a => a.Facts.RightId == statement.RightId), DecidedOnOf);
             var row = statement.Facts is { } stated ? rows.GetValueOrDefault(stated.RenewalId) : null;
+            if (row is not null && TrustedFactsOf(statement) is { } trusted && !IpRenewalDecisionRules.IsOfThisRow(trusted.RowCreatedOn, row))
+                ofEarlierRows.Add(statement.Row.Id);
             if (IpClosedByMistakeRules.IsInForce(TrustedFactsOf(statement), row, written))
                 inForce.Add(statement);
             else if (IpClosedByMistakeRules.Clash(written, DecidedOnOf) is { Count: > 0 } clash)
@@ -100,7 +103,8 @@ internal sealed class IpClosedByMistakeReader
         return new IpMistakeStatements(
             inForce.Select(s => AnswerOf(s, s.Facts is { } facts ? rows.GetValueOrDefault(facts.RenewalId) : null, limits[s.RightId]))
                 .OrderBy(s => s.StatedOn).ThenBy(s => s.StatementId).ToList(),
-            clashes);
+            clashes)
+        { OfEarlierRows = ofEarlierRows };
     }
 
     private static IpMistakeStatementFacts? TrustedFactsOf((Entity Row, Guid RightId, IpPeriodRecordFacts? Facts, string? Code) statement) =>
@@ -113,6 +117,7 @@ internal sealed class IpClosedByMistakeReader
             RenewalId = statement.Facts?.RenewalId,
             DesignItemId = statement.Facts?.DesignItemId,
             PeriodNumber = statement.Facts?.PeriodNumber,
+            RowCreatedOn = TrustedFactsOf(statement)?.RowCreatedOn,
             MistakenOutcome = TrustedFactsOf(statement)?.MistakenOutcome,
             MistakenDecidedOn = TrustedFactsOf(statement)?.MistakenDecidedOn,
             DueDate = renewal?.DueDate,
@@ -171,7 +176,8 @@ internal sealed class IpClosedByMistakeReader
     {
         try
         {
-            return (await IpRenewalHistorySource.ReadRowsAtAsync(_entities, renewals.Distinct().ToList(), IpRenewalDecisionWriter.RowColumns, ct).ConfigureAwait(false))
+            return (await IpRenewalHistorySource.ReadRowsAtAsync(_entities, renewals.Distinct().ToList(), IpRenewalDecisionWriter.PersonCloseRowColumns, ct)
+                    .ConfigureAwait(false))
                 .ToDictionary(r => r.Id, IpRenewalDecisionWriter.RowOf);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)

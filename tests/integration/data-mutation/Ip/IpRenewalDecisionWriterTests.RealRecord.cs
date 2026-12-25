@@ -67,7 +67,7 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         // The statement.
         var row = IpRenewalDecisionWriter.RowOf(Row);
-        var stated = new IpMistakeStatementFacts(Renewal, Right, null, 4, IpRenewalDecisionKey.OutcomeText(row.Outcome), row.DecidedOn);
+        var stated = new IpMistakeStatementFacts(Renewal, Right, null, 4, row.CreatedOn!.Value, IpRenewalDecisionKey.OutcomeText(row.Outcome), row.DecidedOn);
         var statement = Stored(await records.WriteIpPeriodCorrectionAsync(IpPeriodCorrection.Mistake(stated, Ben, Why), identities, default));
         var inForce = (await mistakes.ReadInForceAsync([Right], default)).Should().ContainSingle().Subject;
         (inForce.StatementId, inForce.Trusted, inForce.MistakenOutcome, inForce.MistakenDecidedOn).Should().Be((statement.Id, true, closed, row.DecidedOn));
@@ -108,8 +108,9 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         async Task<(Guid Id, Func<Task<Guid>> Answered)> StatedAsMistake()
         {
-            var on = IpRenewalDecisionWriter.RowOf(Row).DecidedOn;
-            var facts = new IpMistakeStatementFacts(Renewal, Right, null, 4, OtherChannel, on);
+            var row = IpRenewalDecisionWriter.RowOf(Row);
+            var on = row.DecidedOn;
+            var facts = new IpMistakeStatementFacts(Renewal, Right, null, 4, row.CreatedOn!.Value, OtherChannel, on);
             var statement = stored(await records.WriteIpPeriodCorrectionAsync(IpPeriodCorrection.Mistake(facts, Ann, Why), identities, default)).Id;
             return (statement, async () =>
             {
@@ -140,5 +141,50 @@ public sealed partial class IpRenewalDecisionWriterTests
         (await InForceNow()).Should().BeEmpty();
 
         new[] { firstClose, first.Id, secondClose, second.Id, secondAnswer, firstAnswer ?? Guid.Empty }.Should().OnlyHaveUniqueItems();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARowCreatedClosedAgain_StartsWithoutAStatement_AndTakesOneOfItsOwn(bool answered)
+    {
+        var (records, writer, mistakes, identities, stored) = BothHalves(clockStands: true);
+        async Task<(IpMistakeStatementFacts Facts, Guid Id)> StatedNow()
+        {
+            var row = IpRenewalDecisionWriter.RowOf(Row);
+            row.DecidedOn.Should().BeNull();
+            var facts = new IpMistakeStatementFacts(Renewal, Right, null, 4, row.CreatedOn!.Value, OtherChannel, MistakenDecidedOn: null);
+            return (facts, stored(await records.WriteIpPeriodCorrectionAsync(IpPeriodCorrection.Mistake(facts, Ann, Why), identities, default)).Id);
+        }
+
+        async Task<Guid> AnswerTo(IpMistakeStatementFacts facts) => stored(await records.WriteIpPeriodCorrectionAsync(IpPeriodCorrection.TrueOutcome(
+            IpPeriodCloseSamples.TrueOutcome(facts, Ann, Why, NotPayable), rowDecidedOn: null, Why, reference: null), identities, default)).Id;
+        Task<IpRenewalWriteResult> Send(Guid statement, Guid answer) => writer.RecordCorrectedOutcomeAsync(
+            IpRenewalDecisionInput.ForCorrection(Renewal, NotPayable, statement, answer, Why, Row.RowVersion), default);
+        async Task<IEnumerable<Guid>> InForceNow() => (await mistakes.ReadInForceAsync([Right], default)).Select(s => s.StatementId);
+
+        CreatedClosed();
+        var first = await StatedNow();
+        (await InForceNow()).Should().Equal(first.Id);
+        var firstAnswer = await AnswerTo(first.Facts);
+        if (answered)
+        {
+            Is(await Send(first.Id, firstAnswer), IpRenewalWriteOutcome.Written, IpRenewalDecisionRules.WrittenCode);
+            Is(await Send(first.Id, firstAnswer), IpRenewalWriteOutcome.AlreadyWritten, IpRenewalDecisionRules.AlreadyWrittenCode);
+        }
+
+        CreatedClosed(secondsLater: 1);
+        (await InForceNow()).Should().BeEmpty();
+        await IsRefused(() => Send(first.Id, firstAnswer), IpRenewalDecisionRules.RecordOfEarlierRowCode);
+
+        var second = await StatedNow();
+        (await InForceNow()).Should().Equal(second.Id);
+        await IsRefused(() => Send(first.Id, firstAnswer), IpRenewalDecisionRules.RecordOfEarlierRowCode);
+        var secondAnswer = await AnswerTo(second.Facts);
+        Is(await Send(second.Id, secondAnswer), IpRenewalWriteOutcome.Written, IpRenewalDecisionRules.WrittenCode);
+        Is(await Send(second.Id, secondAnswer), IpRenewalWriteOutcome.AlreadyWritten, IpRenewalDecisionRules.AlreadyWrittenCode);
+        (await InForceNow()).Should().BeEmpty();
+
+        new[] { first.Id, firstAnswer, second.Id, secondAnswer }.Should().OnlyHaveUniqueItems();
     }
 }

@@ -52,8 +52,8 @@ public sealed class IpPeriodCloseKeyTests
             $"ip-renewal-close-dr-sprk_iprenewal-{renewal}-20260301T083015Z-NONE-NONE-0-20260601-20261201-PAID_OTHER_CHANNEL-{Person:D}-{reason}");
         IpRenewalDecisionKey.PersonCloseKeyOf(Close(prior: ClosedAt)).Should().Contain("-NONE-PAY-20261220T090000Z-");
         IpRenewalDecisionKey.MistakeKeyOf(Mistake()).Should().Be(
-            $"ip-renewal-mistake-dr-sprk_iprenewal-{renewal}-PAID_OTHER_CHANNEL-20261220T090000Z");
-        IpRenewalDecisionKey.MistakeKeyOf(Mistake() with { MistakenDecidedOn = null }).Should().EndWith("-PAID_OTHER_CHANNEL-0");
+            $"ip-renewal-mistake-dr-sprk_iprenewal-{renewal}-20260301T083015Z-PAID_OTHER_CHANNEL-20261220T090000Z");
+        IpRenewalDecisionKey.MistakeKeyOf(Mistake() with { MistakenDecidedOn = null }).Should().EndWith($"-{renewal}-20260301T083015Z-PAID_OTHER_CHANNEL-0");
         IpRenewalDecisionKey.TrueOutcomeKeyOf(TrueOutcome()).Should().Be(
             $"ip-renewal-true-outcome-dr-sprk_decisionrecord-{Mistake().RecordId:D}-PAID-20260520-{IpPeriodCloseRecords.HashOf(Reference)}-{Person:D}-{reason}");
         IpRenewalDecisionKey.TrueOutcomeKeyOf(TrueOutcome(outcome: IpRenewalDecisionKey.OutcomeAbandoned)).Should().Contain("-ABANDONED-0-0-");
@@ -81,6 +81,9 @@ public sealed class IpPeriodCloseKeyTests
 
         Mistake(decidedOn: ClosedAt.AddSeconds(1)).RecordId.Should().NotBe(Mistake().RecordId);
         Mistake(outcome: IpRenewalDecisionKey.OutcomeNotPayable).RecordId.Should().NotBe(Mistake().RecordId);
+        var again = Mistake(rowCreated: RowCreatedAt.AddSeconds(1));
+        again.RecordId.Should().NotBe(Mistake().RecordId, "it is about a row created again");
+        TrueOutcome(again).RecordId.Should().NotBe(paid.RecordId, "a true outcome's key holds the statement's id");
 
         (close with { DecidedOnToWrite = ClosedAt }).RecordId.Should().Be(close.RecordId, "a repeat finds the first record, whatever the time");
         (paid with { DecidedOnToWrite = ClosedAt }).RecordId.Should().Be(paid.RecordId);
@@ -127,7 +130,13 @@ public sealed class IpPeriodCloseKeyTests
     [Fact]
     public void AFactLeftOut_OrNoSnapshot_IsNotRead()
     {
-        var facts = Close(toWrite: ClosedAt);
+        IpPeriodRecordFacts facts = Close(toWrite: ClosedAt), statement = Mistake();
+        foreach (var name in statement.ToFactValues().Keys)
+        {
+            var without = statement.ToFactValues().Where(f => f.Key != name).ToDictionary(f => f.Key, f => f.Value);
+            IpPeriodRecordFacts.Parse(statement.Kind, System.Text.Json.JsonSerializer.Serialize(new { facts = without })).Should().BeNull($"{name} is left out");
+        }
+
         foreach (var name in facts.ToFactValues().Keys)
         {
             var without = facts.ToFactValues().Where(f => f.Key != name).ToDictionary(f => f.Key, f => f.Value);

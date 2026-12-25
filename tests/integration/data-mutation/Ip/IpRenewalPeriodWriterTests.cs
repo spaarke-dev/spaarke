@@ -637,6 +637,7 @@ public sealed partial class IpRenewalPeriodWriterTests
                     if (row.Id == Guid.Empty || renewals.ContainsKey(row.Id))
                         throw new InvalidOperationException("Duplicate key: a record with that id already exists.");
                     var created = Copy(row);
+                    created["createdon"] = IpPeriodCloseSamples.RowCreatedAt;
                     created["createdby"] = new EntityReference("systemuser", Me);
                     created["modifiedby"] = new EntityReference("systemuser", Me);
                     created.RowVersion = "1";

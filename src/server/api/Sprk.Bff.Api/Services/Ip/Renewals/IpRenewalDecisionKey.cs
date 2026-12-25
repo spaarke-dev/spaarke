@@ -24,10 +24,10 @@ namespace Sprk.Bff.Api.Services.Ip.Renewals;
 /// <para><b>A person's close of a period</b> (slice S1) has three keys of its own, each with its prefix: the close
 /// (<c>ip-renewal-close-dr-sprk_iprenewal-</c>), the statement that a close was a mistake (<c>ip-renewal-mistake-dr-sprk_iprenewal-</c>) and the true
 /// outcome recorded after it (<c>ip-renewal-true-outcome-dr-sprk_decisionrecord-</c>). A close and a true outcome name the person and the hash of the
-/// reason, so one person's record that never reached the row does not stand in the way of another person's. The close also names when the row was created: a
-/// row created again has the same id, and a close of it is another record. The statement names neither: a second person's
-/// statement on the same row meets the first. No key holds the decided-on that the record states for the row: a repeat finds its record and keeps the
-/// first value.</para>
+/// reason, so one person's record that never reached the row does not stand in the way of another person's. The statement names neither: a second
+/// person's statement on the same row meets the first. The close and the statement also name when the row was created: a row created again has the same id, and
+/// a close of it or a statement about it is another record. The true outcome has that from the statement, whose id it names. No key holds the decided-on that
+/// the record states for the row: a repeat finds its record and keeps the first value.</para>
 /// <para><b>The record id.</b> The key text hashes to a <see cref="Guid"/> (its SHA-256's first 16 bytes, as <see cref="IpCloseDecisionKey"/>),
 /// and the record's primary id is <see cref="DecisionRecordWriter.DecisionRecordIdOf"/> of it, the derivation every keyed entry uses.</para>
 /// <para><b>The action code.</b> A user decision's record carries <see cref="EngineActionCodeOf"/> of its decision. OPEN POINT for rules task
@@ -199,12 +199,14 @@ internal static class IpRenewalDecisionKey
                + facts.ClosedBy.ToString("D", CultureInfo.InvariantCulture) + "-" + facts.ReasonHash;
     }
 
-    /// <summary>The key text of the statement that a period was closed by mistake: the row and what it held. Not the person: there is one statement.</summary>
+    /// <summary>The key text of the statement that a period was closed by mistake: the row, when it was created and what it held. Not the person: there is one
+    /// statement.</summary>
     /// <exception cref="ArgumentException">The facts do not name a renewal, or an outcome that can be stated as a mistake.</exception>
     internal static string MistakeKeyOf(IpMistakeStatementFacts facts)
     {
         ArgumentNullException.ThrowIfNull(facts);
-        return MistakePrefix + RenewalText(facts.RenewalId) + "-" + Checked(facts.MistakenOutcome, PersonCloseOutcomes) + "-" + StampText(facts.MistakenDecidedOn);
+        return MistakePrefix + RenewalText(facts.RenewalId) + "-" + StampText(facts.RowCreatedOn) + "-" + Checked(facts.MistakenOutcome, PersonCloseOutcomes) + "-"
+               + StampText(facts.MistakenDecidedOn);
     }
 
     /// <summary>The key text of the true outcome that answers a statement.</summary>

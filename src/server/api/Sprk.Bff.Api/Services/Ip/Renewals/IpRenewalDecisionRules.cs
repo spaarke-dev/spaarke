@@ -22,8 +22,8 @@ internal sealed record IpRenewalDecisionRow : IIpRenewalHistoryRow
     public DateOnly? GraceEnd { get; init; }
     public string? RowVersion { get; init; }
 
-    /// <summary><c>createdon</c>, which Dataverse sets. Read for a person's close only (<see cref="IpRenewalDecisionWriter.PersonCloseRowColumns"/>); null in
-    /// every other read.</summary>
+    /// <summary><c>createdon</c>, which Dataverse sets. Read for a person's close, a statement "closed by mistake" and its true outcome only
+    /// (<see cref="IpRenewalDecisionWriter.PersonCloseRowColumns"/>); null in every other read.</summary>
     public DateTime? CreatedOn { get; init; }
 
     /// <summary>The stored <c>sprk_pipeline</c> option value (task 064g: Lapsed closes the period's decision).</summary>
@@ -263,8 +263,8 @@ internal static class IpRenewalDecisionRules
     /// </summary>
     internal const string StandingRecordUnappliedCode = "ip_renewal.standing_record_unapplied";
 
-    /// <summary>Final (a person's close): the record is of an earlier row, deleted since, that had the same id (<see cref="IsOfThisRow"/>). A close of the row that
-    /// is there now is another record.</summary>
+    /// <summary>Final (a person's close and a correction): the close, or the statement that the true outcome answers, is of an earlier row, deleted since, that had
+    /// the same id (<see cref="IsOfThisRow"/>). A close of the row that is there now, or a statement about it, is another record.</summary>
     internal const string RecordOfEarlierRowCode = "ip_renewal.record_of_earlier_row";
 
     /// <summary>Final (correction): the statement the true outcome answers is not in force for this row: there is none, it is about another row, or it was
@@ -714,13 +714,12 @@ internal static class IpRenewalDecisionRules
         };
     }
 
-    /// <summary>Whether the record of a person's close is of this very row: the row was created when the record says. The id does not tell, because a row created
-    /// again for the same period has the same one.</summary>
-    internal static bool IsOfThisRow(IpPeriodCloseFacts close, IpRenewalDecisionRow row)
+    /// <summary>Whether a record that names <paramref name="rowCreatedOn"/>, a person's close or a statement "closed by mistake", is of this very row: the row was
+    /// created then. The id does not tell, because a row created again for the same period has the same one. A record that names no time is of no row.</summary>
+    internal static bool IsOfThisRow(DateTime? rowCreatedOn, IpRenewalDecisionRow row)
     {
-        ArgumentNullException.ThrowIfNull(close);
         ArgumentNullException.ThrowIfNull(row);
-        return StoredOn(row.CreatedOn) == close.RowCreatedOn;
+        return rowCreatedOn is { } created && StoredOn(row.CreatedOn) == created;
     }
 
     /// <summary>
@@ -750,7 +749,8 @@ internal static class IpRenewalDecisionRules
         {
             null => StatementNotInForceCode,
             { Trusted: false } => StatementNotTrustedCode,
-            var stated when stated.RenewalId == row.Id && IpClosedByMistakeRules.HoldsMistake(row, stated.MistakenOutcome, stated.MistakenDecidedOn) => null,
+            var stated when stated.RenewalId == row.Id
+                            && IpClosedByMistakeRules.HoldsMistake(row, stated.RowCreatedOn, stated.MistakenOutcome, stated.MistakenDecidedOn) => null,
             _ => StatementNotInForceCode,
         };
     }

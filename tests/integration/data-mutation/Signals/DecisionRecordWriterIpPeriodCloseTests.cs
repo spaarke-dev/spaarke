@@ -307,6 +307,7 @@ public sealed class DecisionRecordWriterIpPeriodCloseTests
     public static TheoryData<string> Invalid => new()
     {
         "facts of another period", "facts without the row's creation", "a creation that is no whole second",
+        "a statement without the row's creation", "a statement with a creation that is no whole second",
         "a decided-on handed in", "no reason", "a reason too long", "another reason than the facts'", "no person",
         "a payment without a reference", "another reference than the facts'", "a reference without a payment", "a reference too long",
     };
@@ -322,6 +323,9 @@ public sealed class DecisionRecordWriterIpPeriodCloseTests
             "facts of another period" => () => WriteAsync(writer, Close() with { PeriodNumber = 5 }),
             "facts without the row's creation" => () => WriteAsync(writer, Close() with { RowCreatedOn = default }),
             "a creation that is no whole second" => () => WriteAsync(writer, Close() with { RowCreatedOn = ClosedAt.AddMilliseconds(500) }),
+            "a statement without the row's creation" => () => WriteAsync(writer, IpPeriodCorrection.Mistake(Mistake() with { RowCreatedOn = default }, Person, Reason)),
+            "a statement with a creation that is no whole second" =>
+                () => WriteAsync(writer, IpPeriodCorrection.Mistake(Mistake(rowCreated: ClosedAt.AddMilliseconds(500)), Person, Reason)),
             "a decided-on handed in" => () => WriteAsync(writer, Close(toWrite: NowStored)),
             "no reason" => () => WriteAsync(writer, Close(reason: " "), " "),
             "a reason too long" => () => WriteAsync(writer, Close(reason: tooLong), tooLong),

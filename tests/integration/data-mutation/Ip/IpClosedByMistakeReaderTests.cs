@@ -34,7 +34,7 @@ public sealed class IpClosedByMistakeReaderTests
 
     private Entity Row(Guid? right = null, int period = 4, DateTime? decidedOn = null, DateOnly? due = null, bool grace = true) =>
         _world.Add("sprk_iprenewal", RenewalOf(right ?? Right, period),
-            ("sprk_rightid", new EntityReference("sprk_ipright", right ?? Right)), ("sprk_periodnumber", period),
+            ("createdon", RowCreatedAt), ("sprk_rightid", new EntityReference("sprk_ipright", right ?? Right)), ("sprk_periodnumber", period),
             ("sprk_outcome", new OptionSetValue((int)IpFactCodes.OutcomePaidOtherChannel)), ("sprk_decidedon", decidedOn ?? ClosedAt),
             ("sprk_duedate", (due ?? new DateOnly(2026, 6, 1)).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc)),
             ("sprk_graceperiodend", grace ? InMemoryEntityWorld.Day("2026-12-01") : null));
@@ -58,6 +58,7 @@ public sealed class IpClosedByMistakeReaderTests
         {
             RenewalId = RenewalOf(Right),
             PeriodNumber = 4,
+            RowCreatedOn = RowCreatedAt,
             MistakenOutcome = IpRenewalDecisionKey.OutcomePaidOtherChannel,
             MistakenDecidedOn = ClosedAt,
             DueDate = new(2026, 6, 1),
@@ -77,7 +78,39 @@ public sealed class IpClosedByMistakeReaderTests
         (await ReadAsync()).InForce.Should().BeEmpty("a later write of the row does not bring it back");
     }
 
-    /// <summary>A row can be created again under the same id: the statement was about what the earlier one held.</summary>
+    /// <summary>A row that is deleted and created again has the same id: a statement is about the earlier one, also when the new one holds the same data.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AStatement_IsAboutTheRowItWasMadeOn_AndNotAboutOneCreatedAgain(bool hasDecidedOn)
+    {
+        DateTime? held = hasDecidedOn ? ClosedAt : null;
+        var row = Row();
+        row["sprk_decidedon"] = held;
+        var earlier = Mistake() with { MistakenDecidedOn = held };
+        Store(Record(earlier));
+        var read = await ReadAsync();
+        (read.InForce.Single().StatementId, read.OfEarlierRows.Count).Should().Be((earlier.RecordId, 0));
+
+        row["createdon"] = RowCreatedAt.AddMilliseconds(400);
+        (await ReadAsync()).InForce.Should().ContainSingle("a time is compared to the second");
+
+        row["createdon"] = RowCreatedAt.AddSeconds(1);
+        read = await ReadAsync();
+        read.InForce.Should().BeEmpty();
+        read.OfEarlierRows.Should().Equal(earlier.RecordId);
+
+        var again = earlier with { RowCreatedOn = RowCreatedAt.AddSeconds(1) };
+        Store(Record(again));
+        read = await ReadAsync();
+        read.InForce.Should().ContainSingle().Which.StatementId.Should().Be(again.RecordId).And.NotBe(earlier.RecordId);
+        read.OfEarlierRows.Should().Equal(earlier.RecordId);
+
+        _world.Remove("sprk_iprenewal", RenewalOf(Right));
+        (await ReadAsync()).Should().BeEquivalentTo(new IpMistakeStatements([], []), "there is no row to tell it from");
+    }
+
+    /// <summary>The row holds another outcome or another decided-on than the statement names.</summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -167,6 +200,7 @@ public sealed class IpClosedByMistakeReaderTests
     [InlineData("changed for a person", IpPeriodCloseRecords.ChangedCode, true)]
     [InlineData("with another decision's code", IpPeriodCloseRecords.OtherActionCode, true)]
     [InlineData("with facts that cannot be read", IpPeriodCloseRecords.UnreadableFactsCode, false)]
+    [InlineData("without when the row was created", IpPeriodCloseRecords.UnreadableFactsCode, false)]
     public async Task AStatementThatIsNotTrusted_IsReturnedAsSuch(string how, string code, bool readable)
     {
         Row();
@@ -175,12 +209,17 @@ public sealed class IpClosedByMistakeReaderTests
         {
             case "changed for a person": ChangedForAPerson(record); break;
             case "with another decision's code": record["sprk_actioncode"] = "ip-renewal-pay"; break;
+            case "without when the row was created":
+                record["sprk_factsnapshot"] = System.Text.Json.JsonSerializer.Serialize(
+                    new { facts = Mistake().ToFactValues().Where(f => f.Key != "rowCreatedOn").ToDictionary(f => f.Key, f => f.Value) });
+                break;
             default: record["sprk_factsnapshot"] = "{\"facts\":{\"mistakenOutcome\":7}}"; break;
         }
 
         var statement = (await ReadAsync()).InForce.Should().ContainSingle().Subject;
 
         (statement.StatementId, statement.Trusted, statement.NotTrustedCode).Should().Be((Mistake().RecordId, false, code));
+        (statement.RowCreatedOn, statement.MistakenOutcome).Should().Be((null, null), "what it names is not used");
         (statement.RenewalId, statement.PeriodNumber, statement.DueDate).Should().Be(
             readable ? (RenewalOf(Right), 4, new DateOnly(2026, 6, 1)) : ((Guid?)null, (int?)null, (DateOnly?)null));
         Lines().Should().ContainSingle().Which.Should().Match<(LogLevel Level, string Text)>(l => l.Level == LogLevel.Warning && l.Text.Contains(code));

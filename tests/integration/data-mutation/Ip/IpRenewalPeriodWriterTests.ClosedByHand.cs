@@ -18,7 +18,7 @@ public sealed partial class IpRenewalPeriodWriterTests
     private async Task<IpRenewalDecisionInput> AbandonedAnswerForPeriod4()
     {
         (await Writer().WriteFreshAsync(IpRenewalSamples.Period(4, paidOtherChannel: true), CancellationToken.None)).Outcome.Should().Be(IpRenewalWriteOutcome.Written);
-        var statement = new IpMistakeStatementFacts(IdOf(4), Right, null, 4, IpRenewalDecisionKey.OutcomePaidOtherChannel, MistakenDecidedOn: null);
+        var statement = new IpMistakeStatementFacts(IdOf(4), Right, null, 4, IpPeriodCloseSamples.RowCreatedAt, IpRenewalDecisionKey.OutcomePaidOtherChannel, MistakenDecidedOn: null);
         var answer = IpPeriodCloseSamples.TrueOutcome(statement, outcome: IpRenewalDecisionKey.OutcomeAbandoned, toWrite: IpPeriodCloseSamples.ClosedAt);
         foreach (var record in new[] { IpPeriodCloseSamples.Record(statement), IpPeriodCloseSamples.Record(answer) })
             _records[record.Id] = record;
