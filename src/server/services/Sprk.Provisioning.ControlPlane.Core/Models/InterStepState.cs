@@ -679,4 +679,13 @@ public sealed class InterStepState
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     [ProducedBy(HandlerIds.H9b)]
     public IList<OwedItem>? OwedItems { get; set; }
+
+    /// <summary>
+    /// Fields of the stored document this build does not know, written by a newer one: read and written back unchanged, so a
+    /// host that is one release behind does not drop them. Cosmos's own <c>_</c> fields are not kept. Null when there are none.
+    /// </summary>
+    [JsonIgnore]
+    [Newtonsoft.Json.JsonExtensionData]
+    [NoProducer("Fields of a newer build, carried through unread.")]
+    public IDictionary<string, Newtonsoft.Json.Linq.JToken>? UnknownFields { get; set; }
 }
