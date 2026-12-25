@@ -2,7 +2,7 @@
 
 > **Format:** CURRENT state only; rewrite at each checkpoint, keep ≤ 10 KB. Standing rules: project `CLAUDE.md`. Every ruling: `notes/decisions.md`.
 
-> **Last Updated**: 2026-12-25 (uac-r2). **LIVE on dev: build 100 = 437893234b.** Deploys and rollback are with the Release coordinator.
+> **Last Updated**: 2026-12-25 (uac-r2). **LIVE on dev: build 101 = 421a7378f5** (rollback build 100). Deploys and rollback are with the Release coordinator.
 >
 > **Environment:** az device-code sign-in, subscription 484bc857 (dev). Prepend `C:\nvm\v22.18.0` to PATH for every commit (husky). Never `--no-verify`. Scratchpad S = `C:/Users/ralph/AppData/Local/Temp/claude/s/848510169873/scratchpad`. PC busy: pushes can time out.
 
@@ -15,9 +15,9 @@
 | **NEXT ACTION** | Wait for messages; items 1 and 2 below are the next to arrive. No agent runs. Uncommitted: only the three left-alone entries. |
 
 ## Awaited, in this order
-1. **Release coordinator, dev BFF build 101** at master 421a7378f5e5c3cce63dddc2d30c99e0c760355f: AGREE sent 2026-12-25. They send start time and live SHA. Rollback = build 100, `CommunicationPostSend` queue empty first.
+1. Dev BFF build 101 LIVE since 2026-12-25T15:16:57Z; coordinator (local_3e41986c) watches until 15:47Z. A 503 or a wrong owner goes to them.
 2. **Messaging-r4 (local_200a8a1d) after that deploy:** one marked test Message, owner's account to Test User 1; they send message id, UTC time, SHA. I check owner and shares read-only, report to coordinator and messaging, and say who removes it.
-3. **IP** (local_81160a7a): branch at 65d83d5f5b (DEF-40, hand close S1-S4 landed; nothing of mine open before master unless new code or a conflict). Next: hand close pass 2a (S1-S7+S9, without 405ad), later 2b (S8, 405ad's raises, capabilities true); the right as a mapping source (diff here and to field-mapping before it lands).
+3. **IP** (local_81160a7a): branch at 65d83d5f5b (DEF-40, hand close S1-S4 landed; nothing of mine open before master unless new code or a conflict). Next: hand close pass 2a (S1-S7+S9, without 405ad), later 2b (S8, 405ad's raises, capabilities true); the right as a mapping source AGREE 52c47aee9a; its closed column list comes as an own change before master (I read it).
 4. **Rules** (local_4d54f7e0): 405ag whole (one pass) with 405aj; solution source for the five 405h slice 6 columns (I read it), then its live step on DEV (owner's go here, with the `-WhatIf` list); 405d slices 3-9 + 405ah draft 3 after the owner's answers, second pass on the whole of 405d; 405ad first pass (two).
 5. **Onboarding** (local_88c89de6): 049 AGREE ba08adff0c, 021 AGREE 4c406b482c, 047 AGREE 09470d4a0c; task 012 ran on DEV. Next: 042 (second pass, with the 047 role), 031, 034, 037, 062, 063. Live steps (049 after 042 and 031 are live; 047 what-if and deploy): owner's go here.
 6. Provisioning: #4559 final head; ACME run order and BFF SHA (must contain #4566 and #4646).
