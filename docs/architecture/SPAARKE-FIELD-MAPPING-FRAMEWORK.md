@@ -40,7 +40,7 @@ This is the complete build surface. Every row is a distinct, live component; pat
 | `FieldMappingRuleDto.cs` / `FieldMappingProfileWithRulesDto.cs` / `FieldMappingProfileDto.cs` | `src/server/api/Sprk.Bff.Api/Models/FieldMapping/` | The additive rule/profile contract the server engine and the push consume (`MappingType`, `DefaultValue`, `Expression`, `IsRequired`, `CompatibilityMode` surfaced this project) |
 | `PushFieldMappingsRequest.cs` / `PushFieldMappingsResponse.cs` | `.../Models/FieldMapping/Dtos/` | Request/response for the update-time `POST /push` path (unchanged logic; consumes the same additive DTO) |
 | `IFieldMappingDataverseService.cs` | `src/server/shared/Spaarke.Dataverse/` | Service contract: `GetFieldMappingProfileWithRulesAsync`, `QueryFieldMappingProfilesAsync`, `GetFieldMappingRulesAsync`, `RetrieveRecordFieldsAsync`, `QueryChildRecordIdsAsync`, `UpdateRecordFieldsAsync` |
-| `DataverseWebApiService.cs` | `src/server/shared/Spaarke.Dataverse/` | Implements the read: `LookupRecordTypeIdsAsync` (logical name → `sprk_recordtype_ref` GUID) then one profile query with `$expand` of active rules ordered by `sprk_executionorder`; `MapToFieldMappingProfileEntity`/`MapToFieldMappingRuleEntity` project the OData rows. `FieldMappingProfileEntity`/`FieldMappingRuleEntity` in `Models.cs` are the read-side shapes |
+| `DataverseWebApiService.cs` | `src/server/shared/Spaarke.Dataverse/` | Implements the read: `LookupRecordTypeIdsAsync` (logical name → `sprk_recordtype_ref` GUID) then one profile query with `$expand` of active rules ordered by `sprk_executionorder`. A pair should have one active profile with a blank Purpose Key; when the read finds more than one profile, the oldest applies (then by id) and a warning in the log names the others (#4672); `MapToFieldMappingProfileEntity`/`MapToFieldMappingRuleEntity` project the OData rows. `FieldMappingProfileEntity`/`FieldMappingRuleEntity` in `Models.cs` are the read-side shapes |
 
 ### Client call-sites (browser)
 
@@ -224,7 +224,7 @@ The request has three optional members. **`preview: true`** writes nothing and r
   - the external-invite columns `sprk_externalinvitecodehash`, `sprk_externalinvitedemailhash`, `sprk_externalinvitedtenantid` and `sprk_externalinvitedon`;
   - the identity columns `sprk_externalobjectid`, its uniqueness mirror `sprk_externalobjectidkey`, `sprk_externaltenantid`, `sprk_identityplane`, `sprk_externalaccessremovedon`, and a user's `sprk_hometenantid`, `sprk_homeobjectid`, their mirrors `sprk_hometenantidkey` and `sprk_homeobjectidkey`, `azureactivedirectoryobjectid` and `sprk_isexternal`;
   - the grant and secure-root columns (`sprk_standinggrant`, `sprk_accesspermissiongrant`, `sprk_issecure`, `sprk_accessinheritance`, `sprk_accesspermission`);
-  - a communication's internal-only flag (`sprk_isinternalonly`);
+  - a communication's internal-only flag (`sprk_isinternalonly`) and its email-document filing marker (`sprk_documentfilingpending`);
   - a document's submission marker and file binding (`sprk_restrictedbysubmission`, `sprk_graphdriveid`, `sprk_graphitemid`, `sprk_graphitemidbound`);
   - an invoice's firm and firm hold (`sprk_vendororg`, `sprk_firmhold`: they decide which firm's contacts see it) and a user's own contact (`sprk_primarycontact`);
   - every column whose name starts with `sprk_identitycollision`.
