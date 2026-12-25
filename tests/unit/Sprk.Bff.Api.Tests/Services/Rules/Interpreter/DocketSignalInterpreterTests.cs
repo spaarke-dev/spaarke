@@ -34,19 +34,19 @@ public class DocketSignalInterpreterTests
         return new(_resolver.Object, _runner.Object, Microsoft.Extensions.Options.Options.Create(options ?? Options()), factory.CreateLogger<DocketSignalInterpreter>());
     }
 
-    private void ModelReturns(JsonElement output, AiModelTier tier = AiModelTier.Fast)
+    private void ModelReturns(JsonElement output, AiModelTier tier = AiModelTier.Fast, double? probability = null)
     {
         _resolver.Setup(r => r.ResolveAsync(DocketSignalInterpreter.ConsumerType, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new AnalysisAction { Name = "Docket Interpret", SystemPrompt = "{}", OutputSchemaJson = "{}", ModelTier = tier });
-        _runner.Setup(r => r.RunAsync(It.IsAny<AnalysisAction>(), It.IsAny<BoundInputs>(), It.IsAny<LinearRunContext>(), It.IsAny<CancellationToken>()))
-            .Callback<AnalysisAction, BoundInputs, LinearRunContext, CancellationToken>((_, inputs, _, _) => _sent = inputs)
-            .ReturnsAsync(output);
+        _runner.Setup(r => r.RunScoredAsync(It.IsAny<AnalysisAction>(), It.IsAny<BoundInputs>(), "actionTypeCode", It.IsAny<LinearRunContext>(), It.IsAny<CancellationToken>()))
+            .Callback<AnalysisAction, BoundInputs, string, LinearRunContext, CancellationToken>((_, inputs, _, _, _) => _sent = inputs)
+            .ReturnsAsync(new ScoredActionOutput(output, probability));
     }
 
     private void NoModelCall() => _runner.VerifyNoOtherCalls();
 
     [Fact]
-    public async Task AFlawlessAnswer_IsRedForNow_BecauseThereIsNoCalibratedScore_AndTheModelsOwnConfidenceIsNotUsed()
+    public async Task AFlawlessAnswer_WithoutATokenProbability_IsRed_AndTheModelsOwnConfidenceIsNotUsed()
     {
         ModelReturns(Answer(("confidence", 1.0)));
 
@@ -55,8 +55,22 @@ public class DocketSignalInterpreterTests
         result.Outcome.Should().Be(DocketInterpretationOutcome.Interpreted);
         result.ActionTypeCode.Should().Be(Code);
         result.FailedChecks.Should().BeEmpty();
-        result.Score.Should().BeNull("task 509 adds the token probability; until then nothing is yellow");
+        result.Score.Should().BeNull();
         result.Band.Should().Be(ConfidenceBand.Red);
+    }
+
+    [Theory]
+    [InlineData(0.9995, 0.999, true)]
+    [InlineData(0.998, 0.999, false)]
+    [InlineData(1.0, null, false)] // Not calibrated: the default for every Action type.
+    public async Task TheTokenProbability_IsTheScore_AndTheThresholdDecidesTheBand(double probability, double? threshold, bool yellow)
+    {
+        ModelReturns(Answer(("confidence", 0.0)), probability: probability);
+
+        var result = await Sut(Options(threshold)).InterpretAsync(Item());
+
+        result.Score.Should().Be(probability);
+        result.Band.Should().Be(yellow ? ConfidenceBand.Yellow : ConfidenceBand.Red);
     }
 
     [Fact]
@@ -299,7 +313,7 @@ public class DocketSignalInterpreterTests
                 _resolver.Setup(r => r.ResolveAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ThrowsAsync(new FeatureDisabledException("x", leaky.Message));
                 break;
             case "runner-throws":
-                _runner.Setup(r => r.RunAsync(It.IsAny<AnalysisAction>(), It.IsAny<BoundInputs>(), It.IsAny<LinearRunContext>(), It.IsAny<CancellationToken>())).ThrowsAsync(leaky);
+                _runner.Setup(r => r.RunScoredAsync(It.IsAny<AnalysisAction>(), It.IsAny<BoundInputs>(), "actionTypeCode", It.IsAny<LinearRunContext>(), It.IsAny<CancellationToken>())).ThrowsAsync(leaky);
                 break;
         }
 
