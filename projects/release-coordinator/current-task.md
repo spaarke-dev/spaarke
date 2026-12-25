@@ -1,6 +1,6 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-25 ~16:35Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-25 ~17:50Z. State, not history: rewrite at every checkpoint.
 > Deployed work: `notes/deploy-log.md`. How-to, and uac-r2's handover: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -100,21 +100,23 @@ Procedure: `docs/procedures/dev-bff-deploy-coordination.md`. Plus: read "Failed:
 - **Rules job (#4555, rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`):** stays undeployed (`deployRulesJob = false`); the first deployment needs the owner's go.
 - **mcp-r3** (`local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`): tell it when the build with #4566 is live. Dev Redis (`spaarke-bff-redis-dev`, Balanced_B0, AllKeysLRU, about 1% used) is small for its 42 MB, 4-hour drafts: small files first. Its MCP route now takes 48 MiB requests (owner decision 2026-12-12; sign-in and rate limit run before the body is read); one such call can use about 250 to 420 MiB of BFF memory (#4242), so it tells me before a large test and I watch memory.
 
-## Open for the owner (survey of the sessions, 2026-12-25 ~16:15Z)
+## Open for the owner (survey of the sessions, 2026-12-25 ~17:50Z)
 
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6.
 
-1. intake: as Tony Howe, look at RQST-0025, then submit the new NDA (`nda-01-bluefin-harbor-mutual3.docx`, NDA review, email updates on). Can run now on build 101. Holds up the engine image, intake's prompt update and ai-consolidation 063c.
-2. Sign-ins to dev in the session's own browser pane: messaging (unfiled-Message test), mcp-r3 (Copilot and Console retest), ebilling (Procedures and Invoice Review pages). field-mapping asks for Chrome instead (unread marks), or "Skip the check".
-3. Daily quality-alert triage: (a) `local_57dd8900-9bf9-4033-82d6-4a3a864bb0d9`: open a PR to retire `CommunicationTimelineRegarding`, which is on no form? Recommend yes. (b) `local_66265b0f-2d0e-43be-8529-dc63cfd08a91`: move the daily run until after the nightly checks? Recommend yes. It also found worktree `C:\code_files\spaarke-wt-qa-4046` with one uncommitted change.
-4. accelerator-claude-r2: reopen the session (ai-consolidation needs its answer on the skill side of the rule list) and run L1 in Claude.
-5. code-reuse: the last baseline step (delete the `msal.cache.encryption` cookie, open the Console, send the log; which browser).
-6. mcp-r2: go for its browser checks (019, 029, 039) and wrap-up 090.
-7. Here: the add-ins' Email tab (`.md` file; remove a file during upload); Regenerate ribbon metadata ("later", do not ask). Optional: the two redirect URIs on the BFF's app registration.
+1. intake: as Tony Howe, look at RQST-0025, then submit the new NDA (`nda-01-bluefin-harbor-mutual3.docx`, NDA review, email updates on). Holds up BFF build 102 and everything after it, the engine image, intake's prompt update and ai-consolidation 063c.
+2. Sign-ins to dev in the session's own browser pane: messaging (unfiled-Message test, wanted before build 102), mcp-r3 (Copilot and Console retest), ebilling (Procedures and Invoice Review pages). field-mapping asks for Chrome instead (unread marks), or "Skip the check".
+3. rules-engine: ten questions on lapse and reinstatement; "yes to all" plus a name for question 10 is enough. Holds up 405d slices 3 to 9 and 405ah.
+4. code-reuse: (a) its sign-in question (details only in that session; recommend yes); (b) may it run the normal sign-in checks on dev itself (recommend yes). The owner's own part of the baseline stays: browser restart, multi-factor, blocked cookies, second user.
+5. Quality-alert triage `local_57dd8900-9bf9-4033-82d6-4a3a864bb0d9`: merge #4679, which retires `CommunicationTimelineRegarding` (green; recommend merge). Taking the control out of dev is a later request to me; SpaarkeMaster keeps it until a planned release. `local_66265b0f-2d0e-43be-8529-dc63cfd08a91`: move the daily run until after the nightly checks (recommend yes).
+6. word-add-in: count the stored welcome emails on dev that still hold a password, read only (recommend yes).
+7. accelerator-claude-r2: reopen the session (ai-consolidation needs its answer on the skill side of the rule list) and run L1 in Claude.
+8. mcp-r2: go for its browser checks (019, 029, 039) and wrap-up 090.
+9. Here: the add-ins' Email tab (`.md` file; remove a file during upload); Regenerate ribbon metadata ("later", do not ask). Optional: the two redirect URIs on the BFF's app registration.
 
-Answered or working again on 2026-12-25: intake's state rule, ai-consolidation's fallback clause, ci-self-hosting (four CI cuts, firewall PR #4669), word-add-in ("Yes all three"), messaging (reply notifications), IP (protected fields may be copied), system-monitor (nightly cleanup once open projects are protected), control plane. **Not verified whether answered:** uac-r2 (who may delete shared contacts), rules-engine (ten lapse questions), data-onboarding (import columns on dev); all three sessions were working, so read their last messages at the next check.
+Answered since the last survey: uac-r2's shared contacts ("Keep as is"), retiring the control. Not verified: data-onboarding's import columns on dev (it is working).
 
-No nudge open.
+Nudged ~17:50Z: provisioning (#4670 green, merge) and the cleanup-rule session (#4677 green, merge; must be in before Sunday 2026-12-27 06:00). If either stops again on this, it goes on the list.
 
 provisioning's #4670 (one step in `ci-router.yml`): no objection; it goes before ci-self-hosting's router changes.
 
