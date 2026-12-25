@@ -845,3 +845,17 @@ The body of `RepairMappingAsync` is now `Spaarke.Dataverse.FieldMapping.FilingPa
 
 
 The server returns `confirmItems` for fields changed on a right; `RecordFamilyModal` neither shows them nor sends `confirmedOverwrites`. Until it does, such a field is kept. Required behaviour: in the issue. Needs its own task after the family values land. The same task opens the window for an IP family: the family route names `sprk_ipfamily` itself, and the communication routes' list stays unchanged.
+
+## Family values: conditions before master (field-mapping-r1 and uac-r2, 2026-12-24)
+
+Merged into this branch as 3ad2d8f440. Before the merge to master:
+- `sprk_familyvalues` exists in each environment before a BFF build with this code runs there (`scripts/Set-IpFieldOwnershipSchema.ps1 -Verify` passes). Told in writing to the Release coordinator and provisioning-r1, 2026-12-24. On DEV the live step needs the owner's go (uac-r2's session).
+- A test of the count rule on the apply for a table other than a right.
+- After the merge of master: a test that an emptied column of a right stays empty through `PlanFill`; field-mapping-r1 looks at Repair on that head (PR 4630 changed `PlanFill`: an access-giving column must be in `AlsoNeverFill`).
+
+Before customers use the family push: #4600, and the family window shows and sends confirmations (#4625, #4613).
+
+Known limits:
+- Repair records the value it sent. When a rule's two columns have different precision, the next push asks once more.
+- The caller's rights are asked once per push; when that answer is incomplete, the push is refused and can be repeated.
+- A family is also a possible push source for its other child tables. They have no recorded family values, so a push overwrites there as on every other table: decide that before such a profile is added.
