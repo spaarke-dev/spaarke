@@ -99,10 +99,12 @@ public partial class Issue4114_UnreadableUnfiledMessageFailsTheSendTests
         _arrivedReads.Should().BeEmpty("a failed send notifies nobody");
     }
 
-    /// <summary>#4318: these two say something could not be READ this time, so a retry may work and the 503 stays.</summary>
+    /// <summary>#4318: these say, or may say, that something could not be READ this time, so a retry may work and the 503 stays.</summary>
     [Theory]
     [InlineData(RecordOwnerRefusal.DirectTeamUnavailable)]
     [InlineData(RecordOwnerRefusal.ParentUndetermined)]
+    [InlineData(RecordOwnerRefusal.RestrictedContentOwnerTeamUnresolved)]
+    [InlineData(RecordOwnerRefusal.CommunicationFilingUnresolved)]
     public async Task SendMessage_UnfiledSendWhoseThreadStampCouldNotBeDecided_KeepsThe503(string refusalCode)
     {
         var ownership = TheThreadsRecordRefusesTheMessage(refusalCode);

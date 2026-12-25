@@ -275,6 +275,15 @@ public sealed class DirectThreadAccessService : IDirectThreadAccessService
                 }
             }
 
+            // #4504: the post-send job adds no reader to a message the Direct team does not own; its readers were settled in the
+            // request. The gate Decision Records enrichment may have written still follow the shares a user-owned message has.
+            if (assignment.ReadersSettled)
+            {
+                if (messageOwningTeam is null)
+                    await _gateDecisionRecords.MirrorCommunicationSharesAsync(communicationId, ct);
+                return;
+            }
+
             IReadOnlyList<Guid> principals = assignment.Audience switch
             {
                 // uac-r2 197b: a participant flagged external is granted only what THE predicate allows (the NoRoot exemption only

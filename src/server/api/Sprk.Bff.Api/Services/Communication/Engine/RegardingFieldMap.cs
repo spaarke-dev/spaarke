@@ -53,6 +53,21 @@ public static class RegardingFieldMap
     public static readonly IReadOnlyList<string> ThreadRegardingColumns =
         ThreadRegardingFields.Select(x => x.RegardingField).ToArray();
 
+    /// <summary>
+    /// #4654: whether a row that carries both records is regarding <paramref name="entityType"/> rather than
+    /// <paramref name="other"/>: the first in the priority order of <see cref="All"/>, whose default thread a Message that names no
+    /// thread joins (<c>ThreadResolver</c>). <c>false</c> for an unmapped type.
+    /// </summary>
+    public static bool ComesBefore(string entityType, string other)
+    {
+        var order = All.Select(x => x.EntityLogicalName).ToList();
+        var (mine, theirs) = (IndexIn(order, entityType), IndexIn(order, other));
+        return mine >= 0 && theirs >= 0 && mine < theirs;
+
+        static int IndexIn(List<string> names, string name) =>
+            names.FindIndex(x => string.Equals(x, name.Trim(), StringComparison.OrdinalIgnoreCase));
+    }
+
     /// <summary>Resolve the regarding lookup field for an entity logical name; null when unmapped.</summary>
     public static string? FieldFor(string entityLogicalName) =>
         EntityToField.TryGetValue(entityLogicalName, out var field) ? field : null;
