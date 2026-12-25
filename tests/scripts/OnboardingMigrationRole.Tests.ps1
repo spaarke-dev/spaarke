@@ -584,9 +584,18 @@ Describe 'Delete or Share the default team gives its members is REFUSED at every
         Get-Code { Invoke-User 'Apply' } | Should Be 'onboarding.user.default_team_inherited_rights'
         @(Get-Writes).Count | Should Be 0
     }
-    It 'live must fire: Delete and Share on contact, which the closed list does not hold' {
+    It 'live must not fire: Delete and Share on contact, which the closed list holds (owner decision 2026-12-25)' {
         New-FakeDv -Users @(New-User) -UserRoles $role -TeamReads ($reads + 'prvDeleteContact' + 'prvShareContact')
-        Get-Code { Invoke-User 'Apply' } | Should Be 'onboarding.user.default_team_inherited_rights'
+        { Invoke-User 'Apply' } | Should Not Throw
+        @((Invoke-User 'Verify').Gaps | Where-Object { $_ -like 'onboarding.user.default_team_inherited_rights*' }).Count | Should Be 0
+    }
+    It 'must not fire: <Right> on contact at Basic; must fire: deeper, or by another role' -TestCases @(@{ Right = 'Delete' }, @{ Right = 'Share' }) {
+        param($Right)
+        @(Get-DefaultTeamInheritedRights -SuffixByTable $suffix -Held @((New-Held "prv${Right}Contact"), (New-Held "prv${Right}Contact" 'Basic' 0))).Count | Should Be 0
+        foreach ($d in 'Local', 'Deep', 'Global') { @(Get-DefaultTeamInheritedRights -SuffixByTable $suffix -Held @(New-Held "prv${Right}Contact" $d)).Count | Should Be 1 }
+        $other = New-Held "prv${Right}Contact" 'Basic' 1 'Extra Role'
+        $other.RoleRootId = $script:OtherRoot
+        @(Get-DefaultTeamInheritedRights -SuffixByTable $suffix -Held @($other)).Count | Should Be 1
     }
     It 'live must not fire: Create, Write and Assign on contact only' {
         New-FakeDv -Users @(New-User) -UserRoles $role
@@ -774,7 +783,7 @@ Describe 'The identity''s roles, its own and its teams'' (uac-r2 2026-12-25): Te
         ((Test-OnboardingIdentityRoles -ClientId $script:Client).Gaps -join "`n") | Should Match 'onboarding\.roles\.unreadable: the application user .*onboarding\.read\.incomplete'
     }
 
-    $rights = foreach ($t in @($script:K.R1Tables) + @($script:K.BatchTables)) { foreach ($v in 'Create', 'Write', 'Delete', 'Share', 'Assign') { if ($t -ne 'contact' -or $v -in 'Delete', 'Share') { @{ Right = $v; Table = $t } } } }
+    $rights = foreach ($t in @($script:K.R1Tables) + @($script:K.BatchTables)) { foreach ($v in 'Create', 'Write', 'Delete', 'Share', 'Assign') { if ($t -ne 'contact') { @{ Right = $v; Table = $t } } } }
     It 'refuses a team role that adds <Right> on <Table>, on the root role alone and on the copy alone' -TestCases $rights {
         param($Right, $Table)
         $schema = @{ sprk_importbatch = 'sprk_ImportBatch'; sprk_processingjob = 'sprk_processingjob' } + $script:Schemas
@@ -790,26 +799,29 @@ Describe 'The identity''s roles, its own and its teams'' (uac-r2 2026-12-25): Te
     It 'accepts Read, and a right on another table' {
         Get-GapCodes (Invoke-Check @{ RolePrivs = @{ $script:BasicCopy = @('prvReadsprk_Matter:Deep', 'prvDeleteAccount:Global') } }) | Should Be ''
     }
-    It 'the closed list holds exactly three rights, each with a reason: a new entry must be added here too' {
+    It 'the closed list holds exactly five rights, each with a reason: a new entry must be added here too' {
         (@($script:K.TeamRightExceptions | ForEach-Object { "$($_.RoleRootId) $($_.Table) $($_.Right) $($_.Route) $($_.MaxDepth)" }) -join "`n") |
-            Should Be (@('Create', 'Write', 'Assign' | ForEach-Object { "$($script:BasicRoot) contact $_ default team Basic" }) -join "`n")
+            Should Be (@('Create', 'Write', 'Assign', 'Delete', 'Share' | ForEach-Object { "$($script:BasicRoot) contact $_ default team Basic" }) -join "`n")
         @($script:K.TeamRightExceptions | Where-Object { [string]::IsNullOrWhiteSpace($_.Reason) }).Count | Should Be 0
     }
-    It 'the closed list accepts one role by one route, up to its depth' {
-        Get-GapCodes (Invoke-Check @{ RolePrivs = @{ $script:BasicCopy = @('prvWriteContact:Local') } }) | Should Be 'team_right'
-        ((Invoke-Check @{ UserTeams = @{ $script:UserId = @($ownTeam, $other) }; TeamRoles = @{ $script:OtherTeam = @($basic) } }).Gaps -join "`n") | Should Match "team_right: 'Spaarke Basic User' through the team 'Litigation' .*adds Write on contact"
-        ((Invoke-Check @{ TeamRoles = @{ $script:DefaultTeam = @($basic, $extra) }; RolePrivs = @{ $script:OtherCopy = @('prvWriteContact'); $script:OtherRoot = @('prvReadContact') } }).Gaps -join "`n") | Should Match "team_right: 'Extra Role' .*adds Write on contact"
+    It 'the closed list accepts <Right> on contact of one role by one route, up to its depth' -TestCases @(@{ Right = 'Write' }, @{ Right = 'Delete' }, @{ Right = 'Share' }) {
+        param($Right)
+        $name = "prv${Right}Contact"
+        Get-GapCodes (Invoke-Check @{ RolePrivs = @{ $script:BasicRoot = @($name); $script:BasicCopy = @($name) } }) | Should Be ''
+        Get-GapCodes (Invoke-Check @{ RolePrivs = @{ $script:BasicCopy = @("${name}:Local") } }) | Should Be 'team_right'
+        ((Invoke-Check @{ UserTeams = @{ $script:UserId = @($ownTeam, $other) }; TeamRoles = @{ $script:OtherTeam = @($basic) }; RolePrivs = @{ $script:BasicCopy = @($name) } }).Gaps -join "`n") | Should Match "team_right: 'Spaarke Basic User' through the team 'Litigation' .*adds $Right on contact"
+        ((Invoke-Check @{ TeamRoles = @{ $script:DefaultTeam = @($basic, $extra) }; RolePrivs = @{ $script:OtherCopy = @($name); $script:OtherRoot = @('prvReadContact') } }).Gaps -join "`n") | Should Match "team_right: 'Extra Role' .*adds $Right on contact"
     }
     It 'one more line in the closed list is enough for both checks' {
-        $privs = @{ $script:BasicRoot = @('prvDeleteContact', 'prvShareContact'); $script:BasicCopy = @('prvDeleteContact', 'prvShareContact') }
-        $held = @('Delete', 'Share' | ForEach-Object { [pscustomobject]@{ Name = "prv${_}Contact"; Depth = 'Basic'; Role = 'Spaarke Basic User'; RoleRootId = $script:BasicRoot; IsInherited = 1 } })
+        $privs = @{ $script:BasicRoot = @('prvDeletesprk_Matter', 'prvSharesprk_Matter'); $script:BasicCopy = @('prvDeletesprk_Matter', 'prvSharesprk_Matter') }
+        $held = @('Delete', 'Share' | ForEach-Object { [pscustomobject]@{ Name = "prv${_}sprk_Matter"; Depth = 'Basic'; Role = 'Spaarke Basic User'; RoleRootId = $script:BasicRoot; IsInherited = 1 } })
         InModuleScope OnboardingMigrationRole {
             $script:SavedExceptions = $script:TeamRightExceptions
-            $script:TeamRightExceptions += [pscustomobject]@{ RoleRootId = $script:BasicUserRoleId; Table = 'contact'; Right = 'Delete'; Route = $script:RouteDefaultTeam; MaxDepth = 'Basic'; Reason = 'test' }
+            $script:TeamRightExceptions += [pscustomobject]@{ RoleRootId = $script:BasicUserRoleId; Table = 'sprk_matter'; Right = 'Delete'; Route = $script:RouteDefaultTeam; MaxDepth = 'Basic'; Reason = 'test' }
         }
         try {
-            (@((Invoke-Check @{ RolePrivs = $privs }).Gaps | ForEach-Object { $_ -replace '.* adds (\w+) on (\w+) .*', '$1 $2' }) -join ',') | Should Be 'Share contact,Share contact'
-            (@(Get-DefaultTeamInheritedRights -SuffixByTable @{ contact = 'Contact' } -Held $held) -join '|') | Should Match '^Share on contact [^|]*$'
+            (@((Invoke-Check @{ RolePrivs = $privs }).Gaps | ForEach-Object { $_ -replace '.* adds (\w+) on (\w+) .*', '$1 $2' }) -join ',') | Should Be 'Share sprk_matter,Share sprk_matter'
+            (@(Get-DefaultTeamInheritedRights -SuffixByTable @{ sprk_matter = 'sprk_Matter' } -Held $held) -join '|') | Should Match '^Share on sprk_matter [^|]*$'
         } finally { InModuleScope OnboardingMigrationRole { $script:TeamRightExceptions = $script:SavedExceptions } }
     }
 

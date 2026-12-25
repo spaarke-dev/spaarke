@@ -79,7 +79,7 @@ The per-batch refusal ("the batch is refused before the first row") is the load 
 
 Review round 1 (2026-12-08): the same preflight also REPORTS, never refuses, any Delete or Share on an R1 table that the default team's roles hold (every member of the unit can use it on a row assigned to the team). The open question for uac-r2 is in `021-migration-identity-notes.md` "Review round 1".
 
-uac-r2, 2026-12-25: a Delete or Share on a loaded table or `sprk_processingjob` that the default team's roles hold is refused at every depth, whatever the role's `isinherited` is, because a member reaches the rows the team owns. An unreadable value is refused too.
+uac-r2, 2026-12-25: a Delete or Share on a loaded table or `sprk_processingjob` that the default team's roles hold is refused at every depth, whatever the role's `isinherited` is, because a member reaches the rows the team owns. The one exception is the closed list below (contact, owner decision 2026-12-25). An unreadable value is refused too.
 
 ## The identity's roles (uac-r2, 2026-12-25)
 
@@ -91,7 +91,7 @@ uac-r2, 2026-12-25: a Delete or Share on a loaded table or `sprk_processingjob` 
 | Spaarke Basic User | the default Owner team of the business unit the user is in now |
 
 - Any other role, or either role by another route, is refused by name and route and goes to uac-r2. Whatever cannot be read in full, all pages included, is refused.
-- On the R1 tables, `sprk_importbatch` and `sprk_processingjob`, a role held through a team adds no Create, Write, Delete, Share or Assign, read on the root role and on the unit's copy. The closed list of exceptions (`$script:TeamRightExceptions`): Spaarke Basic User, `contact`, Create, Write and Assign, default team, up to Basic, because the migration role holds them at a greater depth.
+- On the R1 tables, `sprk_importbatch` and `sprk_processingjob`, a role held through a team adds no Create, Write, Delete, Share or Assign, read on the root role and on the unit's copy. The closed list of exceptions (`$script:TeamRightExceptions`): Spaarke Basic User, `contact`, default team, up to Basic: Create, Write and Assign, because the migration role holds them at a greater depth; Delete and Share, by the owner's decision of 2026-12-25 (the packaged role stays as it is). The job's code calls neither (`OnboardingJobMessageGuardTests`).
 - The identity's effective Read on the three mapping tables, over all its roles, is Global.
 - The results, and which roles an identity or a team holds, stay out of git.
 

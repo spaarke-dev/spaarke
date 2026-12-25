@@ -98,6 +98,8 @@ $script:TeamRightExceptions = @(
     [pscustomobject]@{ RoleRootId = $script:BasicUserRoleId; Table = 'contact'; Right = 'Create'; Route = $script:RouteDefaultTeam; MaxDepth = 'Basic'; Reason = 'the migration role holds it at a greater depth' }
     [pscustomobject]@{ RoleRootId = $script:BasicUserRoleId; Table = 'contact'; Right = 'Write'; Route = $script:RouteDefaultTeam; MaxDepth = 'Basic'; Reason = 'the migration role holds it at a greater depth' }
     [pscustomobject]@{ RoleRootId = $script:BasicUserRoleId; Table = 'contact'; Right = 'Assign'; Route = $script:RouteDefaultTeam; MaxDepth = 'Basic'; Reason = 'the migration role holds it at a greater depth' }
+    [pscustomobject]@{ RoleRootId = $script:BasicUserRoleId; Table = 'contact'; Right = 'Delete'; Route = $script:RouteDefaultTeam; MaxDepth = 'Basic'; Reason = 'owner decision 2026-12-25: the packaged role stays as it is' }
+    [pscustomobject]@{ RoleRootId = $script:BasicUserRoleId; Table = 'contact'; Right = 'Share'; Route = $script:RouteDefaultTeam; MaxDepth = 'Basic'; Reason = 'owner decision 2026-12-25: the packaged role stays as it is' }
 )
 
 $script:DepthRank = @{ Basic = 0; Local = 1; Deep = 2; Global = 3 }
