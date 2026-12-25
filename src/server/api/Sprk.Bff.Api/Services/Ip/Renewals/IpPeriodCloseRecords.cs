@@ -368,8 +368,8 @@ internal static class IpPeriodCloseRecords
     private const string SnapshotColumn = "sprk_factsnapshot";
 
     /// <summary>Every Decision Record about <paramref name="rights"/> that the Ontology writer created on behalf of nobody, the rights' other decisions
-    /// included. The query does not select by a column that can be changed afterwards, so a record whose action code was changed is still found
-    /// (<see cref="KindOf"/>) and judged.</summary>
+    /// included. It selects by the right's lookup and by who created the record. It does not select by the action code, so a record whose code was changed is
+    /// still found (<see cref="KindOf"/>) and judged. A record is found under the right that its lookup names now.</summary>
     internal static QueryExpression QueryOf(IReadOnlyCollection<Guid> rights, Guid ontologyWriter)
     {
         ArgumentNullException.ThrowIfNull(rights);

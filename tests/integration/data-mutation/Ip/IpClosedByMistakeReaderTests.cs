@@ -225,6 +225,23 @@ public sealed class IpClosedByMistakeReaderTests
         Lines().Should().ContainSingle().Which.Should().Match<(LogLevel Level, string Text)>(l => l.Level == LogLevel.Warning && l.Text.Contains(code));
     }
 
+    /// <summary>The facts were changed so that they name another period of the same right.</summary>
+    [Fact]
+    public async Task AStatementWhoseFactsNameAnotherPeriod_IsShownOnNone()
+    {
+        Row();
+        Row(period: 5);
+        var record = Store(Record(Mistake()));
+        var other = Mistake() with { RenewalId = RenewalOf(Right, 5), PeriodNumber = 5 };
+        record["sprk_factsnapshot"] = System.Text.Json.JsonSerializer.Serialize(new { facts = other.ToFactValues().ToDictionary(f => f.Key, f => f.Value) });
+        IpPeriodCloseRecords.StatedFactsOf(record).Should().Be(other, "the changed facts can be read");
+
+        var statement = (await ReadAsync()).InForce.Should().ContainSingle().Subject;
+
+        (statement.StatementId, statement.NotTrustedCode).Should().Be((Mistake().RecordId, IpPeriodCloseRecords.OtherIdCode));
+        (statement.RenewalId, statement.PeriodNumber, statement.DueDate).Should().Be(((Guid?)null, (int?)null, (DateOnly?)null));
+    }
+
     [Fact]
     public async Task AnAnswerThatIsNotTrusted_EndsNothing()
     {

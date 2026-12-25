@@ -166,7 +166,9 @@ internal sealed class IpClosedByMistakeReader
                     break;
                 case IpPeriodRecordTrust.NotTrusted notTrusted:
                     _logger.LogWarning("[IP-MISTAKE] record not trusted | RightId: {RightId} | RecordId: {RecordId} | Code: {Code}", right, row.Id, notTrusted.Code);
-                    judged.Add((row, right, IpPeriodCloseRecords.StatedFactsOf(row), notTrusted.Code));
+                    // Its facts name a period only while the record's id is still the one they give: changed facts would show it on another period.
+                    var stated = IpPeriodCloseRecords.StatedFactsOf(row);
+                    judged.Add((row, right, stated?.RecordId == row.Id ? stated : null, notTrusted.Code));
                     break;
                 case var unavailable:
                     throw NotRead(rights, (unavailable as IpPeriodRecordTrust.Unavailable)?.LogCode ?? NotCheckedCode);

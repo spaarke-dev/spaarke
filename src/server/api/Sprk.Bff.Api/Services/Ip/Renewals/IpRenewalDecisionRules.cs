@@ -26,6 +26,9 @@ internal sealed record IpRenewalDecisionRow : IIpRenewalHistoryRow
     /// (<see cref="IpRenewalDecisionWriter.PersonCloseRowColumns"/>); null in every other read.</summary>
     public DateTime? CreatedOn { get; init; }
 
+    /// <summary>The stored decision reason. Read with <see cref="CreatedOn"/> only, to tell two true outcomes Abandoned of one second apart; never logged.</summary>
+    public string? DecisionReason { get; init; }
+
     /// <summary>The stored <c>sprk_pipeline</c> option value (task 064g: Lapsed closes the period's decision).</summary>
     public long? Pipeline { get; init; }
 
@@ -720,6 +723,16 @@ internal static class IpRenewalDecisionRules
     {
         ArgumentNullException.ThrowIfNull(row);
         return rowCreatedOn is { } created && StoredOn(row.CreatedOn) == created;
+    }
+
+    /// <summary>Whether the row holds <paramref name="reason"/>, the one the call's record states. Line ends don't count: a multi-line column may store them
+    /// another way.</summary>
+    internal static bool HoldsReason(IpRenewalDecisionRow row, string? reason)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        return Plain(row.DecisionReason) == Plain(reason);
+
+        static string? Plain(string? text) => text?.ReplaceLineEndings("\n").Trim();
     }
 
     /// <summary>

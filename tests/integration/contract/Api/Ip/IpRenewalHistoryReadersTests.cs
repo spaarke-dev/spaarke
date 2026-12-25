@@ -425,8 +425,9 @@ public sealed partial class IpRenewalHistoryReadersTests
             "sprk_rightid", "sprk_designitemid", "sprk_periodnumber", "sprk_periodscovered", "sprk_outcome", "createdby", "createdonbehalfby");
         foreach (var columns in new[] { IpFactSource.RenewalColumns, IpRenewalPeriodWriter.RowColumns, IpRenewalDecisionWriter.RowColumns })
             columns.Should().Contain(IpRenewalHistorySource.Columns).And.OnlyHaveUniqueItems();
-        IpRenewalDecisionWriter.RowColumns.Should().NotContain("createdon");
-        IpRenewalDecisionWriter.PersonCloseRowColumns.Should().Equal([.. IpRenewalDecisionWriter.RowColumns, "createdon"], "only a period closed by hand needs it");
+        IpRenewalDecisionWriter.RowColumns.Should().NotContain(["createdon", "sprk_decisionreason"]);
+        IpRenewalDecisionWriter.PersonCloseRowColumns.Should().Equal(
+            [.. IpRenewalDecisionWriter.RowColumns, "createdon", "sprk_decisionreason"], "only a period closed by hand needs them");
     }
 
     [Fact(DisplayName = "A block payment: the row W5 reads carries the stored number of periods, and is paid through the same period as the document says")]

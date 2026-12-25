@@ -412,6 +412,27 @@ public sealed partial class IpRenewalDecisionWriterTests
         Option(Row, "sprk_outcome").Should().Be(IpFactCodes.OutcomeNotPayable);
     }
 
+    /// <summary>One person sends Abandoned twice at the same moment, with another reason. The row holds one of them.</summary>
+    [Fact]
+    public async Task TwoAnswersAbandonedOfTheSameMoment_WithTwoReasons_TheOtherIsNeverToldAlreadyWritten()
+    {
+        const string held = "The client gave it up.\nConfirmed by letter.";
+        const string other = "Merged into another right.";
+        var statement = await ClosedByMistake();
+        var (first, second) = (Answer(statement, Abandoned, reason: held), Answer(statement, Abandoned, reason: other));
+        (first.DecidedOnToWrite, first.RecordId == second.RecordId).Should().Be((second.DecidedOnToWrite, false));
+        Recorded(first);
+        Recorded(second);
+        var seen = Row.RowVersion;
+        (await SendAnswer(first, seen, held)).Outcome.Should().Be(IpRenewalWriteOutcome.Written);
+
+        await IsRefused(() => SendAnswer(second, seen, other), IpRenewalDecisionRules.StatementAnswersDifferCode);
+
+        await WritesNothing(() => SendAnswer(first, seen, held), IpRenewalWriteOutcome.AlreadyWritten, IpRenewalDecisionRules.AlreadyWrittenCode);
+        Row["sprk_decisionreason"] = held.Replace("\n", "\r\n");
+        await WritesNothing(() => SendAnswer(first, seen, held), IpRenewalWriteOutcome.AlreadyWritten, IpRenewalDecisionRules.AlreadyWrittenCode);
+    }
+
     [Theory]
     [InlineData(Paid, NotPayable, false)]
     [InlineData(NotPayable, NotPayable, true)]

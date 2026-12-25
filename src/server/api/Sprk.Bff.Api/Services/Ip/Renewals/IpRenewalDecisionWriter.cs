@@ -103,7 +103,7 @@ internal sealed record IpRenewalStandingAnswer
 /// of this very row, not of an earlier one with the same id (<see cref="IpRenewalDecisionRules.IsOfThisRow"/>; final); (3) for a true outcome the right's
 /// statements (<see cref="IpClosedByMistakeReader"/>; one that cannot be read is Unavailable, never "no statement"); an answer to a statement
 /// of an earlier row is final as well, and two trusted answers that differ are a conflict; (4) the repeat check
-/// (<see cref="IpRenewalDecisionRules.HoldsRecord"/>), which needs the record's own person; (5) a closed right takes neither; (6) the version seen; another
+/// (<see cref="IpRenewalDecisionRules.HoldsRecord"/>), which needs the record's own person, and for a true outcome Abandoned the row's reason; (5) a closed right takes neither; (6) the version seen; another
 /// one is <c>changed</c>, and nothing is written; (7) the statement in force, and the rules. An Abandoned is refused while the series has a later period: W3
 /// creates one under the same lease, so the two cannot pass each other. Two people at the same moment therefore give one write, and the other gets
 /// <c>changed</c> or a conflict.</para>
@@ -164,8 +164,8 @@ internal sealed class IpRenewalDecisionWriter
     ];
 
     /// <summary>The columns a person's close, a statement "closed by mistake" and its true outcome are made from and judged by: <see cref="RowColumns"/>, and when
-    /// the row was created. Dataverse sets that one.</summary>
-    internal static readonly string[] PersonCloseRowColumns = [.. RowColumns, CreatedOnColumn];
+    /// the row was created, which Dataverse sets, and the reason of its decision.</summary>
+    internal static readonly string[] PersonCloseRowColumns = [.. RowColumns, CreatedOnColumn, IpRenewalDecisionRules.DecisionReasonColumn];
 
     /// <summary>The closed reason of a lapsed right (<c>sprk_ipclosedreason_ref.sprk_code</c>, seeded "Lapsed (fee not paid)").</summary>
     internal const string LapsedClosedReasonCode = "LAPSED";
@@ -724,7 +724,13 @@ internal sealed class IpRenewalDecisionWriter
             if (statements?.Clashes.Any(c => c.StatementId == input.StatementId) == true)
                 return No(IpRenewalDecisionRules.StatementAnswersDifferCode);
             if (IpRenewalDecisionRules.HoldsRecord(row, facts, person))
-                return (IpRenewalDecisionVerdict.Already(), null);
+            {
+                // One person's two answers Abandoned of the same second: the row holds one reason, and the other answer must not hear that it was written.
+                return facts is IpTrueOutcomeFacts { TrueOutcome: IpRenewalDecisionKey.OutcomeAbandoned } && !IpRenewalDecisionRules.HoldsReason(row, input.Reason)
+                    ? No(IpRenewalDecisionRules.StatementAnswersDifferCode)
+                    : (IpRenewalDecisionVerdict.Already(), null);
+            }
+
             // A closed right can still have an active row: neither entry changes its periods.
             if (right.Closed)
                 return No(IpRenewalDecisionRules.NotFoundCode);
@@ -940,6 +946,7 @@ internal sealed class IpRenewalDecisionWriter
             GraceEnd = e.GetAttributeValue<DateTime?>(IpRenewalPeriodWriter.GraceEndColumn) is { } grace ? DateOnly.FromDateTime(grace) : null,
             RowVersion = e.RowVersion,
             CreatedOn = e.GetAttributeValue<DateTime?>(CreatedOnColumn),
+            DecisionReason = e.GetAttributeValue<string>(IpRenewalDecisionRules.DecisionReasonColumn),
             Pipeline = e.GetAttributeValue<OptionSetValue>(IpRenewalDecisionRules.PipelineColumn)?.Value,
             // Task 064h: the office zone W3 stored from the engine's trusted release data (null when the release had no calendar for the
             // office, or the row predates the column): then the lapse date never closes a decision, coded and counted.
