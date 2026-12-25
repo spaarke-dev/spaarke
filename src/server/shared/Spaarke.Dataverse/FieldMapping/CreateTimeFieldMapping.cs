@@ -143,7 +143,7 @@ public static class CreateTimeFieldMapping
         ISet<string>? faultedColumns = null,
         ICollection<MappingRuleWarning>? ruleWarnings = null)
     {
-        var ordered = rules.ToList();
+        var ordered = InOrder(rules).ToList(); // the snapshot asks the rules in turn, so it follows the same order
         var callerSupplied = SnapshotSuppliedColumns(ordered, target, protectedAttributes);
         ApplyAll(ordered, target, source, protectedAttributes, warnings, logger, moneyAttributes, callerSupplied, mappedColumns, faultedColumns,
             ruleWarnings);
@@ -194,6 +194,11 @@ public static class CreateTimeFieldMapping
         return notCopy;
     }
 
+    /// <summary>DI-071 (#4657): by Execution Order, then by rule id, so which rule counts does not follow the order they were read in.
+    /// The push and its preview (FieldMappingEndpoints, FieldMappingPushFamily) and a bulk load sort the same way.</summary>
+    private static IEnumerable<FieldMappingRuleEntity> InOrder(IEnumerable<FieldMappingRuleEntity> rules) =>
+        rules.OrderBy(r => r.ExecutionOrder).ThenBy(r => r.Id);
+
     private static void ApplyAll(
         IEnumerable<FieldMappingRuleEntity> rules,
         Entity target,
@@ -207,7 +212,7 @@ public static class CreateTimeFieldMapping
         ISet<string>? faulted = null,
         ICollection<MappingRuleWarning>? ruleWarnings = null)
     {
-        foreach (var rule in rules.OrderBy(r => r.ExecutionOrder))
+        foreach (var rule in InOrder(rules))
         {
             try
             {

@@ -240,6 +240,12 @@ jobs:
               - 'scripts/provisioning-prereqs/**'
               - '.claude/skills/provision-environment/**'
               - '.github/workflows/ci-router.yml'
+              # The recipe tests and the sources they compare the recipes with.
+              - 'tests/scripts/Prereqs-Recipes.Tests.ps1'
+              - 'infrastructure/bicep/customer.bicep'
+              - 'src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/RuntimeReferences/PinnedModelCatalog.cs'
+              - 'src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/ControlPlaneGraphAppRoles.cs'
+              - 'src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/SubscriptionReadiness/**'
 
       # ----------------------------------------------------------------------
       # CHANGED 2026-10-06 (ontology task 081 round 8, PR #1309) — owner-approved
@@ -366,7 +372,7 @@ jobs:
     needs: classify
     if: needs.classify.outputs.provisioning_prereqs == 'true'
     runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci-light' || 'ubuntu-latest' }}
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -385,6 +391,17 @@ jobs:
             --spec=draft2020 \
             -c ajv-formats \
             -s scripts/provisioning-prereqs/intake.schema.json
+
+      # Runs every check recipe against fake az / curl / pac and proves it exits 1 on the defect it exists to catch.
+      # Pester 4.10.1: it reads the file's 3.4 syntax and, unlike 3.4 (Get-WmiObject), runs on Linux.
+      - name: Recipe tests (Pester)
+        shell: pwsh
+        run: |
+          Install-Module Pester -RequiredVersion 4.10.1 -Scope CurrentUser -Force -SkipPublisherCheck
+          Import-Module Pester -RequiredVersion 4.10.1
+          $r = Invoke-Pester tests/scripts/Prereqs-Recipes.Tests.ps1 -PassThru
+          if ($r.FailedCount -gt 0 -or $r.PassedCount -eq 0) { exit 1 }
+          exit 0   # the last test runs a command that is meant to fail; its exit code must not become the step's
 
   # ==========================================================================
   # JOB 2c — secret-scan: gitleaks over the commits of this change (BLOCKING via the Router)
@@ -565,10 +582,11 @@ jobs:
       # in the "Unit-test verdict" step below. `fail` means a test failed twice in
       # both passes of the run and is not in tests/.known-unit-test-failures.json,
       # the tests could not be built or run, or a verdict was lost. An empty value
-      # when tests were due is also a failure. It is read from the verdict output, never
-      # from tier2's job result, so the cancellation problem above cannot return:
-      # `cancelled`, `no-verdict` (a shard cancelled or timed out) and, when no tests were due, an empty
-      # value (tests not run) do not fail the gate. Every other Tier 2 job stays advisory.
+      # when tests were due is also a failure. Every other Tier 2 job stays advisory.
+      # 2026-12-25 (owner decision): `no-verdict` and `cancelled` (a unit-test shard was cancelled or timed
+      # out) fail the gate too, because tests that did not run are not a pass. The way out is "re-run failed
+      # jobs". The other Tier 2 jobs still cannot fail the gate by being cancelled: only the verdict counts.
+      # Controls that run this step's script: tests/scripts/Unit-Test-Verdict.Tests.ps1.
       # ----------------------------------------------------------------------
       - name: Build adjudication set (tier2 excluded — advisory per FR-A03)
         id: adjudicate
@@ -606,20 +624,17 @@ jobs:
               echo "::error::Full Unit Tests (Debug) verdict is fail. A test failed in both passes of this run and is not a known failure, or the tests did not build or run, or a shard's verdict was lost. See the 'Full Unit Tests (Debug) / <shard>' logs ('Test verdict' step). Fix the test or the code, or delete the test if what it covers is gone, and push. If the cause was the runner (checkout, SDK setup, restore), re-run ALL jobs: 're-run failed jobs' re-runs only this check."
               exit 1 ;;
             no-verdict|cancelled)
-              echo "::warning::Full Unit Tests (Debug): $UNIT_TESTS — a shard was cancelled or timed out. Not a pass: re-run the failed jobs before merge." ;;
+              echo "::error::Full Unit Tests (Debug): $UNIT_TESTS — a shard was cancelled or timed out, so its tests did not finish. Use 're-run failed jobs' on this run. If the same shard times out again, look at the step where it stopped: a test that hangs is a defect to fix."
+              exit 1 ;;
             pass) echo "Full Unit Tests (Debug): pass" ;;
             '')
               # Tests were due (classify) and Tier 2 ran, yet no result came back: the
               # aggregating job died before it reported. Not "not run".
-              if [ "$TESTS_EXPECTED" = "true" ] && [ "$TIER2_RESULT" != "skipped" ] && [ "$TIER2_RESULT" != "cancelled" ]; then
+              if [ "$TESTS_EXPECTED" = "true" ] && [ "$TIER2_RESULT" != "skipped" ]; then
                 echo "::error::Full Unit Tests (Debug) were due for this change but reported no result (the 'Full Unit Tests (Debug)' job did not finish). Re-run all jobs."
                 exit 1
               fi
-              if [ "$TESTS_EXPECTED" = "true" ] && [ "$TIER2_RESULT" = "cancelled" ]; then
-                echo "::warning::Full Unit Tests (Debug) were due but Tier 2 was cancelled and reported no result. Not a pass: re-run the failed jobs before merge."
-              else
-                echo "Full Unit Tests (Debug): not run for this change"
-              fi ;;
+              echo "Full Unit Tests (Debug): not run for this change" ;;
             *)
               echo "::error::Unknown unit-test verdict '$UNIT_TESTS' — ci-tier2-advisory.yml and this step are out of sync"
               exit 1 ;;
@@ -639,8 +654,8 @@ jobs:
             echo "| prereqs (blocking) | ${{ needs.prereqs.result }} |"
             echo "| secret-scan (blocking) | ${{ needs.secret-scan.result }} |"
             echo "| tier2 (advisory) | ${{ needs.tier2.result }} |"
-            echo "| unit-test verdict (fail is blocking) | ${{ needs.tier2.outputs.unit-tests-result || 'not run' }} |"
+            echo "| unit-test verdict (anything but pass is blocking when tests were due) | ${{ needs.tier2.outputs.unit-tests-result || 'not run' }} |"
             echo ""
-            echo "Tier 2 is **advisory** — its result does NOT block merge (per spec FR-A03) — except a unit-test verdict of \`fail\`."
+            echo "Tier 2 is **advisory** — its result does NOT block merge (per spec FR-A03) — except the unit tests: \`fail\`, a cancelled or timed-out shard, or no result when they were due."
             echo "Tier 1, prereqs, secret-scan or classify failure DOES fail the required check \`CI / Router\`."
           } >> "$GITHUB_STEP_SUMMARY"

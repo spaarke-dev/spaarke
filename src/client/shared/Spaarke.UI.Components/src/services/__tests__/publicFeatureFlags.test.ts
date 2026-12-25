@@ -11,6 +11,8 @@ import {
   fetchPublicFeatureFlags,
   usePublicFeatureFlag,
 } from '../publicFeatureFlags';
+// Relative source import: jest then loads the same `publicConfigReader` file as `@spaarke/auth/publicConfigReader` does.
+import { createPublicConfigStore } from '../../../../Spaarke.Auth/src/createPublicConfigStore';
 
 const HOST = 'https://bff-one.example.test';
 const OTHER_HOST = 'https://bff-two.example.test';
@@ -307,5 +309,53 @@ describe('fetchPublicFeatureFlags', () => {
   it('resolves {} (never rejects) for an empty host', async () => {
     await expect(fetchPublicFeatureFlags('')).resolves.toEqual({});
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('one request and one cache with createPublicConfigStore (#4503)', () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    jest.spyOn(console, 'info').mockImplementation(() => undefined);
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
+  const stores = () => [createPublicConfigStore({ logLabel: 'A' }), createPublicConfigStore({ logLabel: 'B' })];
+
+  it('two stores and the flag reader on one URL, all at once, send one request', async () => {
+    fetchMock.mockResolvedValue(configResponse({ [MESSAGE_ATTACHMENTS_FEATURE_FLAG]: true }));
+    const [a, b] = stores();
+
+    const [, , flags] = await Promise.all([
+      a.fetchPublicConfig(HOST),
+      b.fetchPublicConfig(`${HOST}/`),
+      fetchPublicFeatureFlags(`${HOST}/api`),
+    ]);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(flags[MESSAGE_ATTACHMENTS_FEATURE_FLAG]).toBe(true);
+    expect(a.getFeatureFlag(MESSAGE_ATTACHMENTS_FEATURE_FLAG)).toBe(true);
+    expect(b.getFeatureFlag(MESSAGE_ATTACHMENTS_FEATURE_FLAG)).toBe(true);
+  });
+
+  it('agrees on a failure, and on the recovery after PUBLIC_CONFIG_RETRY_MS', async () => {
+    fetchMock
+      .mockResolvedValueOnce(configResponse({}, 429))
+      .mockResolvedValue(configResponse({ [MESSAGE_ATTACHMENTS_FEATURE_FLAG]: true }));
+    const [a] = stores();
+
+    await expect(a.fetchPublicConfig(HOST)).resolves.toBeNull();
+    await expect(fetchPublicFeatureFlags(HOST)).resolves.toEqual({});
+    expect(a.getFeatureFlag(MESSAGE_ATTACHMENTS_FEATURE_FLAG)).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    jest.advanceTimersByTime(PUBLIC_CONFIG_RETRY_MS);
+    await expect(fetchPublicFeatureFlags(HOST)).resolves.toEqual({ [MESSAGE_ATTACHMENTS_FEATURE_FLAG]: true });
+    expect(a.getFeatureFlag(MESSAGE_ATTACHMENTS_FEATURE_FLAG)).toBe(true);
+    await expect(a.fetchPublicConfig(HOST)).resolves.not.toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });

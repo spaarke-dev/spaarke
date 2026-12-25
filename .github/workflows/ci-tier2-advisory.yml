@@ -247,54 +247,29 @@ jobs:
   # while a too-tight value costs the signal entirely. Re-tune from observed p95
   # once green runs accumulate.
   #
-  # SHARDED 2026-10-05 (customer-provisioning-orchestration-r1). The 30-minute
-  # guard above stopped being reachable: Sprk.Bff.Api.Tests alone took 48m50s on
-  # master (legacy SDAP CI run 37319731281, 14,306 tests; it was ~20 min on
-  # 2026-09-21), so this job was cancelled on every run and Tier 2 reported
-  # nothing. Raising the timeout was rejected: the Router waits on tier2, so a
-  # ~60-minute job would make every merge wait an hour. Time is dominated by tests
-  # that boot a full BFF host (~4 CPU-seconds per warm host; 193 test-minutes in
-  # all on a 4-core runner), so the cure is parallel runners, not a bigger wall.
+  # SHARDED 2026-10-05 (customer-provisioning-orchestration-r1). The 30-minute guard above stopped being
+  # reachable: Sprk.Bff.Api.Tests alone took 48m50s on master, and the Router waits on tier2, so the cure was
+  # parallel runners, not a longer cap. Time is dominated by tests that boot a full BFF host.
   #
-  # The five shards are namespace filters over FullyQualifiedName. Shards 1-4 name
-  # namespaces; `rest` is the complement of all of them, so a test in a new
-  # namespace (or a new test project) always runs somewhere. Simulated against
-  # every test in master's 2026-10-05 TRX: 16,553 tests, each in exactly one
-  # shard; shares 25.0 / 24.9 / 27.3 / 22.8 % of test time (four shards then).
-  # Rebalance by moving a namespace between the named shards and its exclusion
-  # into `rest`/`api-seam` - never by listing it in two shards.
-  # 2026-11-11: `api-ai-finance-external` split out of `api-seam` (Api.Ai,
-  # Api.Finance, Api.ExternalAccess). After #2689 api-seam ran ~8,750 tests
-  # and hit the 40-min guard on every run; those three namespaces were ~44% of
-  # its test time (local TRX).
-  # 2026-11-30 (#3255, quality alert #2060): `office-version-save` split out of
-  # `api-insights-integration`. That shard ran 34-39 min on master (runs
-  # 46428568998, 46428866675, 46458405413) and was cancelled at the guard on slower
-  # runners; its test step logs nothing while passing tests run, so it read as a
-  # stall. In master's TRX (run 46458405413) Integration.DataMutation.OfficeVersionSave
-  # was 303 tests but 4,171 of the shard's 6,645 test-seconds (63%): each test boots
-  # its own host. The Office gate splits the same namespace into its own leg.
-  # nightly-health.yml mirrors the split (TestShardFilterSyncGuardTests).
-  # 2026-12-11 (bff-test-host-sharing-r1 task 019): office-version-save gets its own 16-min
-  # cap (matrix `timeout` key) after its classes moved to one host per class; see the shard.
-  # 2026-12-11 (bff-test-host-sharing-r1 task 029): api-office gets a 21-min cap the same way
-  # after Phase 2; see the shard.
-  # 2026-12-13 (bff-test-host-sharing-r1 task 039): api-insights-integration 20 and api-seam 34 min
-  # caps after Phase 3; see the shards. api-ai-finance-external 28 min by owner decision (2x its slowest run).
+  # Shards are namespace filters over FullyQualifiedName. The named shards list namespaces; `rest` is the
+  # complement of them and of the seam namespaces, so a test in a new namespace (or a new test project) always
+  # runs somewhere. Rebalance by moving a namespace between shards - never by listing it in two.
   #
-  # 2026-12-14: the seam namespaces ALSO run BLOCKING in ci-tier1-blocking.yml `bff-seam-tests`; they stay
-  # in these shards so the nightly mirror keeps running them (TestShardFilterSyncGuardTests).
-  # 2026-12-23 (ci-self-hosting-r1 task 012, supersedes the line above): `api-seam` and `api-insights-integration`
-  # now exclude the seam namespaces, so a PR run tests them once, in Tier 1. The nightly shards keep them: that is
-  # the only difference TestShardFilterSyncGuardTests allows. `api-seam` is not folded into another shard.
+  # 2026-12-25 (ci-self-hosting-r1): `api-office`, `api-insights-integration`, `office-version-save` and
+  # `api-seam` became the one shard `api-integration`. Each spent ~4 min building the same code for 1.6-4.0 min
+  # of tests (medians of 30 PR runs). nightly-health.yml keeps them split: it runs each shard three times, and
+  # its coverage shards are slower.
+  #
+  # The seam namespaces (Tests.Seam., Integration.Seam.) run BLOCKING in ci-tier1-blocking.yml `bff-seam-tests`
+  # and in no shard here; the nightly shards run them. TestShardFilterSyncGuardTests holds all of this.
   #
   # Each shard writes its own verdict; `full-unit-tests` (below) aggregates them,
   # so the PR comment keeps one line. A crashed shard reads as a failure; a cancelled
   # or timed-out one as `no-verdict`; neither as green.
   # ============================================================================
   # RUNNER: ubuntu-latest since 2026-12-09 (was windows-latest). Actions minutes are billed
-  # since the repo went private, and a Windows minute costs roughly twice a Linux one; these
-  # six shards were ~9,000 Windows minutes a day. The same filters already run on
+  # since the repo went private, and a Windows minute costs roughly twice a Linux one; the
+  # six shards of that time were ~9,000 Windows minutes a day. The same tests already run on
   # ubuntu-latest every night (nightly-health.yml flake-hunt-run / coverage-shard), and
   # every step here is pwsh or dotnet, both cross-platform.
   full-unit-tests-shard:
@@ -302,7 +277,7 @@ jobs:
     runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci' || 'ubuntu-latest' }}
     if: ${{ inputs.run-unit-tests != 'false' }}
     continue-on-error: true
-    # Runaway guard: expected ~18 min per shard (~13-14 min of tests + ~4.5 min setup).
+    # Runaway guard: expected ~20 min for `rest`, ~16 for `api-integration` (medians, setup included).
     # A shard may set its own cap with a `timeout` key in its matrix entry (FR-15, below).
     timeout-minutes: ${{ matrix.timeout || 40 }}
     strategy:
@@ -312,29 +287,11 @@ jobs:
         # Restore Release here ONLY after surviving suite green >= 7 days (CICD-075).
         configuration: [Debug]
         # KEEP IN SYNC with the shard list in `full-unit-tests` (the aggregator).
-        shard: [api-office, api-insights-integration, office-version-save, api-ai-finance-external, api-seam, rest]
+        shard: [api-integration, api-ai-finance-external, rest]
         include:
-          - shard: api-office
-            filter: 'FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Office.'
-            # 2026-12-11 (bff-test-host-sharing-r1 task 029, FR-15): 40 -> 21 min. After Phase 2
-            # (Api.Office one host per class) the job took 6.4-10.4 min in 10 master runs
-            # (48854127296..48886067717, 2026-12-11 19:13-22:09Z), down from 12.7-23.6 min in 12
-            # runs before it (48791497319..48843823657, 13:23-18:17Z). Cap = ~2x the slowest run.
-            timeout: 21
-          - shard: api-insights-integration
-            filter: '(FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Insights.|FullyQualifiedName~Sprk.Bff.Api.Tests.Integration.)&FullyQualifiedName!~Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Integration.Seam.'
-            # 2026-12-13 (bff-test-host-sharing-r1 task 039, FR-15): 40 -> 20 min. After Phase 3 (Insights,
-            # Workspace, DataMutation, Auth, Regression one host per class) the job took 7.2-9.9 min in 5 master runs
-            # (49075824086..49118974166, 2026-12-13), down from 8.7-15.5 min (median 13.0) in 14 runs before it
-            # (48886143591..49020335077, 2026-12-11/12). Cap = ~2x the slowest run.
-            timeout: 20
-          - shard: office-version-save
-            filter: 'FullyQualifiedName~Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.'
-            # 2026-12-11 (bff-test-host-sharing-r1 task 019, FR-15): 40 -> 16 min. After Phase 1
-            # (one host per class) the job took 4.6 and 6.2 min on master (runs 48671166655,
-            # 48675090960) and 7.6 min on PR #4104's run, down from 13.4-18.1 min (runs
-            # 48479451348..48576252514, 2026-12-10). Cap = ~2x the slowest run, rounded up.
-            timeout: 16
+          - shard: api-integration
+            filter: '(FullyQualifiedName~Sprk.Bff.Api.Tests.Api.|FullyQualifiedName~Sprk.Bff.Api.Tests.Integration.)&FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.Ai.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.Finance.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.ExternalAccess.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Integration.Seam.'
+            # No `timeout`: the 40-min default is ~2x the slowest (19 min; median 16) of 30 PR runs, the four summed.
           - shard: api-ai-finance-external
             filter: 'FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Ai.|FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Finance.|FullyQualifiedName~Sprk.Bff.Api.Tests.Api.ExternalAccess.'
             # 2026-12-13 (bff-test-host-sharing-r1, owner decision after task 039, FR-15): 40 -> 28 min. The job is
@@ -342,17 +299,15 @@ jobs:
             # 3 runs 49082630198..49118974166); its slowest master run in the 51 measured was 14.1 min (48886067717).
             # Cap = ~2x that: it only stops a stuck job sooner.
             timeout: 28
-          - shard: api-seam
-            filter: '(FullyQualifiedName~Sprk.Bff.Api.Tests.Api.|FullyQualifiedName~Sprk.Bff.Api.Tests.Seam.)&FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.Office.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.Insights.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Integration.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.Ai.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.Finance.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.ExternalAccess.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Seam.'
-            # 2026-12-13 (bff-test-host-sharing-r1 task 039, FR-15): 40 -> 34 min. After Phase 3 (Documents,
-            # Memory, Mcp, Communication one host per class) the job took 13.6-16.6 min in 3 master runs
-            # (49082630198..49118974166, 2026-12-13), down from 14.8-24.6 min (median 16.9) in 14 runs before it
-            # (48886143591..49020335077). Cap = ~2x the slowest after-run, above every before-run.
-            timeout: 34
           - shard: rest
             filter: 'FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Seam.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Integration.'
     steps:
+      # Two attempts: on 2026-12-25 `git fetch` hung here twice without any output until the job's time limit (runs
+      # 51808432879 and 51823085252), and that fails the Router. In 2,000 checkouts the slowest good one took 105 s.
       - name: Checkout
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 5
         uses: actions/checkout@v6
         with:
           fetch-depth: 0
@@ -360,6 +315,14 @@ jobs:
           # (.gitattributes: *.docx filter=lfs). Without this the ComposeNumbering/Projection
           # seam tests parse pointer files → ~30 Compose tests fail. Mirrors the sdap-ci.yml
           # build-test fix (email-communication-intelligence-r2, 2026-08-13).
+          lfs: true
+
+      - name: Checkout (second attempt)
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 5
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
           lfs: true
 
       - name: Setup .NET 10
@@ -481,8 +444,8 @@ jobs:
   # the PR comment and the Router read: pass | fail | no-verdict | cancelled.
   # `fail` fails the required `CI / Router` check: a shard reported fail, or a verdict
   # file is missing although no shard was cancelled. A verdict missing because a shard
-  # was cancelled or hit its timeout is `no-verdict`: it does not fail the Router and
-  # is not a pass. Every file is read first, so one timed-out shard cannot hide a
+  # was cancelled or hit its timeout is `no-verdict`: it fails the Router too (owner,
+  # 2026-12-25) until the failed jobs are re-run. Every file is read first, so one timed-out shard cannot hide a
   # `fail` from another.
   # ============================================================================
   full-unit-tests:
@@ -520,7 +483,7 @@ jobs:
           # tests/scripts/Unit-Test-Verdict.Tests.ps1.
           ./scripts/ci/aggregate-unit-test-verdicts.ps1 `
             -VerdictDirectory ./verdicts `
-            -ExpectedShard api-office, api-insights-integration, office-version-save, api-ai-finance-external, api-seam, rest `
+            -ExpectedShard api-integration, api-ai-finance-external, rest `
             -Configuration Debug `
             -ShardJobResult $env:SHARD_JOB_RESULT
 
@@ -892,7 +855,8 @@ jobs:
             function fmt(name, result, outputResult) {
               if (name.startsWith('Full Unit Tests')) {
                 if (outputResult === 'fail') return `- ❌ **${name}**: fail — **blocking** (fails \`CI / Router\`)`;
-                if (outputResult === 'no-verdict') return `- ⚪ **${name}**: no verdict (a shard was cancelled or timed out) — re-run the failed jobs before merge`;
+                if (outputResult === 'no-verdict') return `- ⚪ **${name}**: no verdict (a shard was cancelled or timed out) — **blocking** (fails \`CI / Router\`); re-run the failed jobs`;
+                if (outputResult === 'cancelled') return `- ❌ **${name}**: cancelled or timed out — **blocking** (fails \`CI / Router\`); re-run the failed jobs`;
                 if (!outputResult && result !== 'skipped' && result !== 'cancelled') return `- ❌ **${name}**: no result reported — **blocking** (fails \`CI / Router\`)`;
               }
               if (outputResult === 'skip') return `- ⏭️ **${name}**: pending (CICD-044 follow-up)`;
@@ -910,7 +874,7 @@ jobs:
             }
 
             let comment = '## 🛈 Tier 2 Advisory Report\n\n';
-            comment += '_Advisory checks — they do not block merge, except a **Full Unit Tests** result of `fail`, which fails `CI / Router`. See ';
+            comment += '_Advisory checks — they do not block merge, except **Full Unit Tests**: a failure, or a cancelled or timed-out shard, fails `CI / Router`. See ';
             comment += '[spec FR-A03](../blob/master/projects/ci-cd-unit-test-remediation-r1/spec.md) ';
             comment += 'for the binding contract._\n\n';
 
