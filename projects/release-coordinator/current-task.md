@@ -67,6 +67,7 @@ Keep one row per surface; add the order it needs (usually BFF first; when a serv
 | Surface | On dev | Waiting on master |
 |---|---|---|
 | BFF | `421a7378f5` | field-mapping #4674 `d7d73a5300` (two mapping rules on one column with the same order now apply by rule id): next regular build, not urgent; no schema, setting or role change; nothing to run after |
+| Office add-ins, dev | Same commit as build 102 | word-add-in #4680 `86ba777edd` (HTML email text): **the add-ins go live with or BEFORE any server build that holds #4680**, never after (Quick Save could file to a weaker match in between). So publish them just before build 102, read back all files, then the server. A server rollback may leave the newer add-ins. No manifest, schema, setting or package change |
 | BFF build 102 | master at or after `0a6d9c3009` | messaging #4675 `3cb72be653` (#4644, a Message notifies everyone in its conversation; uac-r2 agreed on the PR), with #4674. No setting, schema or permission change; rollback safe. **Held until intake reports the owner's NDA test.** Read the CI logs at the chosen commit and get uac-r2's word on it first |
 | Console and `sprk_communicationconversationpage` | `0a6d9c3009` or later | messaging #4643, AFTER build 102. `@spaarke/auth` changed (public config store): tell code-reuse first; build Spaarke.Auth and UI.Components first; save live bytes |
 | PCFs CommunicationActions, CommunicationConversationPanel, CommunicationMessageActions, CommunicationTimeline, SemanticSearchControl | `0a6d9c3009` or later | messaging #4643, after build 102. I build and import them from master (messaging agreed). Expected versions: Actions 1.3.36, ConversationPanel 1.18.21, MessageActions 1.0.15, Timeline 1.0.15, SemanticSearch 1.1.103 |
@@ -122,7 +123,7 @@ provisioning's #4670 (one step in `ci-router.yml`): no objection; it goes before
 
 Cut 1 is #4681 (tests unchanged; merges when green, no hold from me): after it a commit has THREE unit test shards instead of six, the nightly stays split. ci-self-hosting: cut 3 (hourly full run on master) agreed here with five conditions; it sends me each head before merging. After cut 3, gate 3 for a deploy needs a manual full run on the exact commit.
 
-When the owner approves an Acme server update: the Direct message setup must exist there first (#4646, uac-r2); the commit must contain #4462, #4488, #4515, #4569; tell word-add-in the commit and time.
+When the owner approves an Acme server update: the Direct message setup must exist there first (#4646, uac-r2); the commit must contain #4462, #4488, #4515, #4569; if it also holds #4680, Acme's add-ins go live with or before the server; tell word-add-in the commit and time.
 
 ## Later: self-hosted CI runners
 
