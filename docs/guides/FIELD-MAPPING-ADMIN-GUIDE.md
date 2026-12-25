@@ -53,15 +53,15 @@ There is **no custom admin app or PCF control** for this. Profiles and rules are
    - **Advanced Find** (classic) inside the model-driven app → Look for **Field Mapping Profile**.
    - A direct record URL if you have one: `.../main.aspx?etn=sprk_fieldmappingprofile&pagetype=entitylist`.
    > The retired Feb-2026 guide claimed a `Settings > Administration > Field Mapping Profiles` subarea — **that path no longer exists**; ignore it.
-2. To create a new profile: **+ New**. To extend the seeded attorney matrix, open the existing profile for the pair you want (e.g. "Matter → Event"). Keep one active profile per source and target pair: with two, only the older one is used, and the rules of the other do nothing.
+2. To create a new profile: **+ New**. To extend the seeded attorney matrix, open the existing profile for the pair you want (e.g. "Matter → Event"). Keep one active profile with a blank **Purpose Key** per source and target pair: with two, only the older one is used, and the rules of the other do nothing.
 3. Fill in:
    - **Name** — a descriptive label (e.g. "Matter → Event (Attorney Matrix)").
    - **Source Record Type** (`sprk_sourcerecordtype`) — lookup to `sprk_recordtype_ref`, pick the parent entity (e.g. Matter).
    - **Target Record Type** (`sprk_targetrecordtype`) — lookup to `sprk_recordtype_ref`, pick the child entity being created (e.g. Event).
-   - **Is Active** — must be checked for the profile to be used.
+   - **Status** — must be Active for the profile to be used (it is on a new profile; use Deactivate to switch one off).
 4. Save the record. Saving unlocks the **Field Mapping Rules** subgrid on the form.
 
-**Expected output**: the profile form shows Name, Source Record Type, Target Record Type, Is Active, and (after first save) an editable subgrid of rules.
+**Expected output**: the profile form shows Name, Source Record Type, Target Record Type, and (after first save) an editable subgrid of rules.
 
 ### Step 2: Add a rule to the subgrid
 
@@ -254,7 +254,7 @@ A **Default** rule sets `"sprk_mapping_type": 1` + `"sprk_defaultvalue": "…"`.
 
 ## Verification
 
-1. **Confirm the profile is live** — open the profile record: `sprk_isactive` is checked, `sprk_sourcerecordtype` and `sprk_targetrecordtype` point at the correct `sprk_recordtype_ref` rows.
+1. **Confirm the profile is live** — open the profile record: its Status is Active, `sprk_sourcerecordtype` and `sprk_targetrecordtype` point at the correct `sprk_recordtype_ref` rows.
 2. **Confirm each rule is live** — every rule you expect to apply has `sprk_isactive` checked and a valid `sprk_executionorder`.
 3. **Create a test child record** via the appropriate "+" wizard (e.g. create an Event from a Matter) with the parent's mapped source fields populated.
 4. **Inspect the new record** — expected result: every mapped field (per the profile's active rules) is populated on the new record exactly as configured, with no manual data entry needed.
@@ -266,10 +266,10 @@ A **Default** rule sets `"sprk_mapping_type": 1` + `"sprk_defaultvalue": "…"`.
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| A new child record doesn't inherit any mapped fields | The profile isn't active | Open the profile, confirm `sprk_isactive` is checked. |
+| A new child record doesn't inherit any mapped fields | The profile isn't active | Open the profile, confirm its Status is Active. |
 | A new child record doesn't inherit any mapped fields | No `sprk_recordtype_ref` row exists for the source and/or target entity | Ask a developer to check the full `sprk_recordtype_ref` table (not a filtered query — a missing row won't show up in a search) and add the missing registry row if the entity is genuinely new. This happened for Report Card during initial seeding and required a developer-added registry row before a profile could reference it at all. |
 | Communication cannot be picked as a profile's Target Record Type | The environment has no `sprk_communication` row in `sprk_recordtype_ref` (no provisioning run since the worker got the seeder change) | Add the row with the values in "Email subject and body from an analysis", then create the profile. |
-| None of the rules on a profile I added take effect | Another active profile exists for the same source and target, and the older one is used | Move the rules to the older profile, then deactivate the one you added. |
+| None of the rules on a profile I added take effect | Another active profile with a blank Purpose Key exists for the same source and target, and the older one is used | Move the rules to the older profile, then deactivate the one you added. |
 | A push does not update a field I mapped | The rule's Sync Mode is One-time (the default for a new rule), so the push skips it; the push preview names the field | Set the rule's Sync Mode to Manual Refresh on its form (Step 2a). A filing or Assigned-To rule is not named here: see Step 2a for those classes. |
 | A push or Repair does not set a matter, project or other record link on some documents (an email file or an email attachment), but does on the others, with a warning that the rule "was skipped for an email document" | Expected (field-mapping-server-write-path-r1 task 080): an email document's record links follow its email, so a field-mapping rule never writes them. A document counts as an email document when it is an email archive, or has a related communication or a parent document. Its other fields are still mapped. A rule onto the parent document or related communication is never applied to any document | Nothing to fix. An email document's record links are set when it is created from its email, in its `sprk_related*` columns (matter into Related Matter, and so on). Re-filing the email communication to another matter, project or other owning record, or unfiling it, moves them too: every record the email is filed to, organizations and people included (word-add-in-r1 task 154). A change to only the email's organization or person does not move them at once: they follow with the next such re-file, or with the alignment pass once it ships (word-add-in-r1 task 158). Do not add or change a rule to set these links. |
 | A specific field doesn't inherit, but others on the same profile do | That rule is inactive, or its `sprk_executionorder`/config is wrong | Open the individual rule; confirm `sprk_isactive` is checked and the mapping-type-specific fields (Source/Target Field for Copy, Default Value for Default, Expression for Concat/Template) are populated. |

@@ -1,3 +1,4 @@
+using System.Data.SqlTypes;
 using System.Net;
 using System.Net.Http;
 using System.Text;
@@ -15,13 +16,15 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.FieldMapping;
 
 /// <summary>
 /// #4672: with two active field-mapping profiles for one table pair, every create, Repair, send and push uses the same
-/// one (the oldest, then the lowest id), and the log names the others.
+/// one (the oldest, then by id), and the log names the others.
 /// </summary>
 /// <remarks>The production <see cref="DataverseWebApiService"/> over a stand-in for Dataverse that, like Dataverse, returns
 /// rows in no useful order unless the request asks for one.</remarks>
 [Trait("status", "new")]
 public sealed class OneProfilePerPairTests
 {
+    // Dataverse compares ids by their last bytes first (seen on dev, 2026-12-25), so ...0001 comes before ...0002 although
+    // "bbbb" sorts after "aaaa" as text.
     private const string Older = "bbbbbbbb-0000-4000-8000-000000000001";
     private const string Newer = "aaaaaaaa-0000-4000-8000-000000000002";
     private const string SourceRef = "11111111-0000-4000-8000-000000000001";
@@ -58,14 +61,14 @@ public sealed class OneProfilePerPairTests
 
     [Theory]
     [MemberData(nameof(EveryReadInBothStoredOrders))]
-    public async Task TwoActiveProfilesCreatedAtTheSameTime_TheLowerIdApplies(string read, bool lowerFirst)
+    public async Task TwoActiveProfilesCreatedAtTheSameTime_TheIdDecides(string read, bool firstByIdStoredFirst)
     {
-        var lower = Profile(Newer, "2026-01-01T00:00:00Z");
-        var higher = Profile(Older, "2026-01-01T00:00:00Z");
+        var first = Profile(Older, "2026-01-01T00:00:00Z");
+        var second = Profile(Newer, "2026-01-01T00:00:00Z");
 
-        var profile = await ReadAsync(read, new WarningLog(), lowerFirst ? [lower, higher] : [higher, lower]);
+        var profile = await ReadAsync(read, new WarningLog(), firstByIdStoredFirst ? [first, second] : [second, first]);
 
-        profile!.Id.Should().Be(Guid.Parse(Newer));
+        profile!.Id.Should().Be(Guid.Parse(Older));
     }
 
     [Fact]
@@ -135,6 +138,7 @@ public sealed class OneProfilePerPairTests
                 throw new InvalidOperationException("Unexpected request: " + uri);
             }
 
+            query.Should().Contain("statecode eq 0", "only active profiles count");
             var expand = query.Contains("$expand=", StringComparison.Ordinal);
             if (expand && refuseExpand)
             {
@@ -164,12 +168,15 @@ public sealed class OneProfilePerPairTests
                 term.Should().EndWith(" asc");
                 stored.Should().OnlyContain(p => p.ContainsKey(column), "Dataverse refuses an order on a column the table does not have");
                 sorted = sorted is null
-                    ? stored.OrderBy(p => (string?)p[column], StringComparer.Ordinal)
-                    : sorted.ThenBy(p => (string?)p[column], StringComparer.Ordinal);
+                    ? stored.OrderBy(p => SortKey(p, column))
+                    : sorted.ThenBy(p => SortKey(p, column));
             }
 
             return sorted ?? stored.AsEnumerable();
         }
+
+        private static IComparable SortKey(JsonObject row, string column) =>
+            Guid.TryParse((string)row[column]!, out var id) ? new SqlGuid(id) : DateTimeOffset.Parse((string)row[column]!);
 
         private static Task<HttpResponseMessage> Rows(params JsonObject[] rows) =>
             Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)

@@ -24,8 +24,8 @@ internal static class FieldMappingColumns
         + "sprk_capabilitymode,sprk_defaultvalue,sprk_description,statecode";
 
     /// <summary>
-    /// Which active profile applies when a table pair has more than one: the oldest, then the lowest id. A second profile
-    /// added later therefore never takes over from the one in use (#4672).
+    /// Which active profile applies when a read finds more than one for a table pair: the oldest, then by id. A second
+    /// profile added later therefore never takes over from the one in use (#4672).
     /// </summary>
     internal const string ProfileOrder = "createdon asc,sprk_fieldmappingprofileid asc";
 

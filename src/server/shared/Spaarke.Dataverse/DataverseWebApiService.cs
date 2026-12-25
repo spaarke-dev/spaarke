@@ -824,8 +824,8 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
     }
 
     /// <summary>
-    /// A table pair has one active profile. When it has more, the first in <see cref="FieldMappingColumns.ProfileOrder"/>
-    /// applies and the others do nothing, so name them for the administrator who has to deactivate them (#4672).
+    /// These reads apply one profile: the first in <see cref="FieldMappingColumns.ProfileOrder"/>. When they find more, name
+    /// the others, whose rules do nothing here, for the administrator (#4672).
     /// </summary>
     private void WarnWhenMoreThanOneProfile(
         IReadOnlyList<Dictionary<string, JsonElement>> rows, string sourceEntity, string targetEntity)
