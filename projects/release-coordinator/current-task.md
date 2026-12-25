@@ -102,7 +102,7 @@ Procedure: `docs/procedures/dev-bff-deploy-coordination.md`. Plus: read "Failed:
 - **Rules job (#4555, rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`):** stays undeployed (`deployRulesJob = false`); the first deployment needs the owner's go.
 - **mcp-r3** (`local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`): tell it when the build with #4566 is live. Dev Redis (`spaarke-bff-redis-dev`, Balanced_B0, AllKeysLRU, about 1% used) is small for its 42 MB, 4-hour drafts: small files first. Its MCP route now takes 48 MiB requests (owner decision 2026-12-12; sign-in and rate limit run before the body is read); one such call can use about 250 to 420 MiB of BFF memory (#4242), so it tells me before a large test and I watch memory.
 
-## Open for the owner (survey of the sessions, 2026-12-25 ~21:55Z)
+## Open for the owner (survey of the sessions, 2026-12-25 ~23:50Z)
 
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6. Security details stay in the session that asked: this file is public.
 
@@ -111,7 +111,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 3. rre-408b `local_864c1c8b-d082-4476-ab70-226d6b6a85c0`: four decisions wait in its question box; two let work start at once.
 4. rules-engine: (a) at a lapse, keep a later renewal that has a recorded payment (recommend keep); (b) correct wrong engine dates through a checked step (recommend yes).
 5. word-add-in: its question on six old stored e-mails on dev (recommend yes; cannot be undone).
-6. messaging: the reply box under a Message conversation sends a Message, or hide it (recommend send).
+6. messaging: the reply box under a Message conversation sends a Message, or hide it (recommend send). Also: permanently delete its own marked test message on dev, or keep it (recommend delete; covered by the test-data rule, but the session confirms every permanent deletion with the owner; do not message it about this again).
 7. Admin monitoring list `local_734d80f5-4971-40eb-881a-328cd02b2d29` (#4688, draft): six design questions, "yes to all six" is enough (recommend yes).
 8. code-reuse: five sign-in checks by the owner; the first MSAL 5 release waits for them.
 9. Quality-alert triage `local_57dd8900-9bf9-4033-82d6-4a3a864bb0d9`: merge #4679, which retires `CommunicationTimelineRegarding` (green; recommend merge). Taking the control out of dev is a later request to me; SpaarkeMaster keeps it until a planned release. `local_66265b0f-2d0e-43be-8529-dc63cfd08a91`: move the daily run until after the nightly checks (recommend yes).
@@ -119,9 +119,9 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 11. mcp-r2: go for its browser checks (019, 029, 039) and wrap-up 090.
 12. Here: the add-ins' Email tab (`.md` file; remove a file during upload); Regenerate ribbon metadata ("later", do not ask). Optional: the two redirect URIs on the BFF's app registration.
 
-Coming: the IP session is about to ask for its branch to go to master (merge only; its deploy conditions are recorded below). Answered since the last survey: rules-engine's ten lapse questions, code-reuse's two decisions, word-add-in's count, data-onboarding's import columns. Later, not now: docketing in intake needs a new request type (schema).
+Coming, not asked yet: IP's branch to master, after its reinstatement switch, hand close fixes, full tests and review (merge only; its deploy conditions are recorded below). Answered since the last survey: rules-engine's ten lapse questions, code-reuse's two decisions, word-add-in's count, data-onboarding's import columns. Later, not now: docketing in intake needs a new request type (schema).
 
-No nudge open. messaging: told that the test-data rule covers deleting its own test message.
+No nudge open.
 
 provisioning's #4670 (one step in `ci-router.yml`): no objection; it goes before ci-self-hosting's router changes.
 
