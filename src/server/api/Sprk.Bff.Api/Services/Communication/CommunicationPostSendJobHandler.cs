@@ -381,6 +381,11 @@ public class CommunicationPostSendJobHandler : IJobHandler
             return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
         }
 
+        // #4652: a stopping host leaves the job for its redelivery only where a redelivery picks up what is left: before the thread, in the
+        // archive (its own rule), and after it. A step that may have written runs without the host's token: each swallows a cancellation,
+        // so what is left of it would be skipped and never done again.
+        ct.ThrowIfCancellationRequested();
+
         // 1. Thread (skipped when the row already has one: a redelivery, or the inline fallback ran).
         var threadStep = "skipped";
         if (row.GetAttributeValue<EntityReference>("sprk_communicationthread") is null)
@@ -394,7 +399,7 @@ public class CommunicationPostSendJobHandler : IJobHandler
                 InReplyToMessageId = row.GetAttributeValue<string>("sprk_inreplyto"),
                 CreateThreadPrivate = payload.CreateThreadPrivate,
                 ThreadId = payload.ThreadId,
-            }, job.CorrelationId, ct, ownerLookups)).ConfigureAwait(false);
+            }, job.CorrelationId, CancellationToken.None, ownerLookups)).ConfigureAwait(false);
             threadStep = "resolved";
         }
 
@@ -446,7 +451,12 @@ public class CommunicationPostSendJobHandler : IJobHandler
         // 3. Enrichment, with the archive id. A failure that will be retried skips it (RAG indexing needs the document); a final or
         //    poisoned one runs it without a document, as the inline path does after a failed archive.
         var willRetryArchive = archiveFailure is { Status: JobStatus.Failed } && !job.IsFinalDelivery;
-        var enrichStep = payload.Enrich ? (willRetryArchive ? "deferred" : await TimeStage("enrichment", () => EnrichOnceAsync(job, payload, archivedDocumentId, ownerLookups, ct)).ConfigureAwait(false)) : "not-requested";
+
+        // #4652: the last delivery, or an archive that can never succeed, has no useful redelivery: it goes on, so its bell is not lost.
+        if (!job.IsFinalDelivery && archiveFailure is not { Status: JobStatus.Poisoned })
+            ct.ThrowIfCancellationRequested();
+
+        var enrichStep = payload.Enrich ? (willRetryArchive ? "deferred" : await TimeStage("enrichment", () => EnrichOnceAsync(job, payload, archivedDocumentId, ownerLookups, CancellationToken.None)).ConfigureAwait(false)) : "not-requested";
 
         // 4. Participant index (idempotent per role and address).
         await TimeStage("participant-index", () => _communication.WriteParticipantIndexAsync(
@@ -456,17 +466,17 @@ public class CommunicationPostSendJobHandler : IJobHandler
             CommunicationService.SplitRecipients(row.GetAttributeValue<string>("sprk_to")),
             CommunicationService.SplitRecipients(row.GetAttributeValue<string>("sprk_cc")),
             CommunicationService.SplitRecipients(row.GetAttributeValue<string>("sprk_bcc")),
-            ct,
+            CancellationToken.None,
             ownerLookups)).ConfigureAwait(false);
 
         // 5. communication-arrived, once.
-        var arrivedStep = await EmitArrivedOnceAsync(id, ct).ConfigureAwait(false);
+        var arrivedStep = await EmitArrivedOnceAsync(id, CancellationToken.None).ConfigureAwait(false);
 
         if (archiveFailure is not null)
         {
             // 6. A final archive failure (the last delivery, or a fault no retry can fix): ONE bell to the sender (D-216 as amended).
             if (archiveFailure.Status == JobStatus.Poisoned || job.IsFinalDelivery)
-                await BellArchiveFailedOnceAsync(job, payload, row, ct).ConfigureAwait(false);
+                await BellArchiveFailedOnceAsync(job, payload, row, CancellationToken.None).ConfigureAwait(false);
             return archiveFailure;
         }
 
