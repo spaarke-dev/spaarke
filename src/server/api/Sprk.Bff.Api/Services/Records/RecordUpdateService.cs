@@ -2,6 +2,7 @@ using System.Text.Json;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.RecordCreation;
 using Sprk.Bff.Api.Services.Signals;
 using Sprk.Bff.Api.Services.Signals.Actions;
@@ -299,6 +300,13 @@ internal sealed class RecordUpdateService
         }
         mapped = mapped with { Item = prepared.Item };
 
+        // spaarke-ip-module-r1 DEF-58 (#4661): an edit of an inventor link or ownership row marks it LOCAL in the same write, as the
+        // browser's update does (ChildRecordEndpoints.UpdateAsync), so a later family push asks a Confirm. The mark is the server's
+        // column, which a caller may not set: it stays APART from the caller's item, whose columns every check here judges, and is
+        // added only to what is written (OwnedChildWrite.WithServerMarks). Other tables: nothing is added.
+        var serverMarks = IpFieldOwnership.LocalMarksFor(
+            tablename, mapped.Item!.Columns.Concat(mapped.Item.Lookups.Select(l => l.Column)));
+
         // Task 041 (FR-12/FR-13): a versioned update is written only by the caller's one conditional PATCH below. An update any
         // other path would write (each with its own unconditional write) is refused here, before anything is written.
         if (concurrency.Mode == RecordUpdateConcurrencyMode.CopilotVersioned
@@ -380,7 +388,7 @@ internal sealed class RecordUpdateService
 
         // Task 146 r2 (verifier item 2): a change to the records the row is FILED under is a re-file.
         var refile = await RefileIfFiledAsync(
-            tablename, recordId, entitySetName, primaryIdAttribute, mapped.Item!, request.CallerUserId, cancellationToken, lockedFields)
+            tablename, recordId, entitySetName, primaryIdAttribute, mapped.Item!, serverMarks, request.CallerUserId, cancellationToken, lockedFields)
             .ConfigureAwait(false);
         if (refile.Result is { } refileResult)
         {
@@ -392,6 +400,7 @@ internal sealed class RecordUpdateService
         var grantorOid = concurrency.Mode == RecordUpdateConcurrencyMode.CopilotVersioned ? request.CallerUserId : null;
         if (!refile.Written)
         {
+            var written = OwnedChildWrite.WithServerMarks(tablename, mapped.Item!, serverMarks);
             if (concurrency.Mode == RecordUpdateConcurrencyMode.CopilotVersioned)
             {
                 // FR-12/FR-13: If-Match on the version the caller read (W/"v"); a 412 is a concurrent change: nothing written, and
@@ -401,7 +410,7 @@ internal sealed class RecordUpdateService
                 try
                 {
                     versioned = await _dataverse.PatchAsync(
-                            $"{entitySetName}({recordId:D})", mapped.Item!.JsonBody, concurrency.ExpectedVersion!.Value, cancellationToken)
+                            $"{entitySetName}({recordId:D})", written.JsonBody, concurrency.ExpectedVersion!.Value, cancellationToken)
                         .ConfigureAwait(false);
                 }
                 catch (Exception)
@@ -441,7 +450,7 @@ internal sealed class RecordUpdateService
                 {
                     response = await InvoiceFamilyLockedWrite.PatchAsCallerAsync(
                         _dataverse, lockedFields, tablename, entitySetName, recordId,
-                        mapped.Item!.JsonBody,
+                        written.JsonBody,
                         _logger, traceId: null,
                         cancellationToken).ConfigureAwait(false);
                 }
@@ -836,13 +845,13 @@ internal sealed class RecordUpdateService
     /// </summary>
     private async Task<RefileStep> RefileIfFiledAsync(
         string tablename, Guid recordId, string entitySetName, string? primaryIdAttribute,
-        DataverseWriteItemMapper.MappedItem item, string? callerUserId, CancellationToken ct,
+        DataverseWriteItemMapper.MappedItem item, IReadOnlyDictionary<string, object?> serverMarks, string? callerUserId, CancellationToken ct,
         Spaarke.Dataverse.IFieldMappingDataverseService? lockedFields)
     {
         var callerOid = Guid.TryParse(callerUserId, out var oid) && oid != Guid.Empty ? oid : (Guid?)null;
         var outcome = await OwnedChildWrite.RefileAsync(
             _dataverse, _ownership, tablename, recordId, entitySetName, primaryIdAttribute, item, callerOid, ct, _appOnlyEntities,
-            _directOwner, lockedFields, _logger, renewals: _renewals)
+            _directOwner, lockedFields, _logger, serverMarks: serverMarks, renewals: _renewals)
             .ConfigureAwait(false);
 
         // rules-engine 408b, uac-r2 pass 1 (F1-a): a row the engine-event lock's read did not find gets the tool error a normal update of
