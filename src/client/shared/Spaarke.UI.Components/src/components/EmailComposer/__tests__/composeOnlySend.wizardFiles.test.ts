@@ -16,6 +16,7 @@ import {
   setWizardFileIncluded,
 } from '../composeOnlySend';
 import type { IComposedEmail, IWizardEmailFile } from '../composeOnlySend';
+import { throwingAuthenticatedFetch } from '../../../__tests__/helpers/authenticatedFetchDouble';
 
 const FILES: IWizardEmailFile[] = [
   { id: 'f-1', name: 'brief.pdf', sizeBytes: 10 },
@@ -131,5 +132,34 @@ describe('attachWizardFilesToEmail (#3897)', () => {
     expect(result.success).toBe(true);
     expect(sends).toHaveLength(1);
     expect(sends[0].attachmentDocumentIds).toEqual(['doc-2']);
+  });
+});
+
+describe('sendComposedEmail — a send the mail service never confirmed', () => {
+  it('says it may have been sent and to check first; never "not sent"', async () => {
+    const fetch = throwingAuthenticatedFetch(
+      async () =>
+        ({
+          ok: false,
+          status: 500,
+          json: async () => ({
+            code: 'GRAPH_SEND_FAILED',
+            title: 'Email Send Failed',
+            detail: 'The mail service did not confirm that the email was sent.',
+            sendOutcome: 'Unknown',
+          }),
+        }) as unknown as Response
+    );
+
+    const result = await sendComposedEmail(EMAIL, {
+      authenticatedFetch: fetch,
+      bffBaseUrl: 'https://example.test',
+      associations: [],
+    });
+
+    expect(result.success).toBe(false);
+    expect(result.warning).toBe(
+      'The email may have been sent: the mail service did not confirm it. Check your Sent Items before sending it again.'
+    );
   });
 });

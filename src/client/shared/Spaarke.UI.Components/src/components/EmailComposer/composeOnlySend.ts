@@ -15,7 +15,7 @@
  * No Xrm (ADR-012); `authenticatedFetch` is injected (ADR-028).
  */
 import type { AuthenticatedFetchFn } from '../../services/EntityCreationService';
-import { sendCommunication } from '../../services/communicationApi';
+import { SEND_OUTCOME_UNKNOWN, sendCommunication } from '../../services/communicationApi';
 import type { CommunicationSendMode, ICommunicationAssociation } from '../../services/communicationApi';
 import { EMAIL_RE, initialState, mapStateToSendRequest } from './EmailComposer.reducer';
 import { findUnresolvedLinks, resolveAttachmentShareLinks } from './EmailComposer';
@@ -313,6 +313,9 @@ function failureWarning(err: unknown, context: IFailureContext): string {
   if (e.code === SEND_FAILURE_UNCONFIRMED_CODE) {
     const onRecord = context.hasRecord ? ', so it may not appear on the record' : '';
     return `The email may have been sent: Spaarke accepted it but did not confirm it${onRecord}. ${checkFirst}${reference}`;
+  }
+  if (e.sendOutcome === SEND_OUTCOME_UNKNOWN) {
+    return `The email may have been sent: the mail service did not confirm it. ${checkFirst}${reference}`;
   }
   if (e.code === SEND_FAILURE_NETWORK_CODE) {
     return `The email may not have been sent: no response came from the Spaarke server. ${checkFirst}${reference}`;
