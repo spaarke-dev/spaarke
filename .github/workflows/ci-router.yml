@@ -240,6 +240,12 @@ jobs:
               - 'scripts/provisioning-prereqs/**'
               - '.claude/skills/provision-environment/**'
               - '.github/workflows/ci-router.yml'
+              # The recipe tests and the sources they compare the recipes with.
+              - 'tests/scripts/Prereqs-Recipes.Tests.ps1'
+              - 'infrastructure/bicep/customer.bicep'
+              - 'src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/RuntimeReferences/PinnedModelCatalog.cs'
+              - 'src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/ControlPlaneGraphAppRoles.cs'
+              - 'src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/SubscriptionReadiness/**'
 
       # ----------------------------------------------------------------------
       # CHANGED 2026-10-06 (ontology task 081 round 8, PR #1309) — owner-approved
@@ -366,7 +372,7 @@ jobs:
     needs: classify
     if: needs.classify.outputs.provisioning_prereqs == 'true'
     runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci-light' || 'ubuntu-latest' }}
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -385,6 +391,17 @@ jobs:
             --spec=draft2020 \
             -c ajv-formats \
             -s scripts/provisioning-prereqs/intake.schema.json
+
+      # Runs every check recipe against fake az / curl / pac and proves it exits 1 on the defect it exists to catch.
+      # Pester 4.10.1: it reads the file's 3.4 syntax and, unlike 3.4 (Get-WmiObject), runs on Linux.
+      - name: Recipe tests (Pester)
+        shell: pwsh
+        run: |
+          Install-Module Pester -RequiredVersion 4.10.1 -Scope CurrentUser -Force -SkipPublisherCheck
+          Import-Module Pester -RequiredVersion 4.10.1
+          $r = Invoke-Pester tests/scripts/Prereqs-Recipes.Tests.ps1 -PassThru
+          if ($r.FailedCount -gt 0 -or $r.PassedCount -eq 0) { exit 1 }
+          exit 0   # the last test runs a command that is meant to fail; its exit code must not become the step's
 
   # ==========================================================================
   # JOB 2c — secret-scan: gitleaks over the commits of this change (BLOCKING via the Router)
