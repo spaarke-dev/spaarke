@@ -221,10 +221,13 @@ public sealed class FieldMappingFixture
         };
         if (row.Operation.Kind == InvariantOperationKind.Create)
             handed = RecordNumberFixture.WithOwnerBind(RecordNumberFixture.WithLegacyNumber(handed));
-        var entries = RecordInvariants.Entries.Concat(extra)
-            .Append(new InvariantEntry(table, FieldMappingFromFilingParentDerivation.Order - 1, new Reader(this, table)));
-        return (await new RecordInvariantRegistry(entries, Loaders()).EvaluateAsync(table, [handed], Context)).Single();
+        return (await Registry(table, extra).EvaluateAsync(table, [handed], Context)).Single();
     }
+
+    /// <summary>The registry over every registered entry and this world's facts. <see cref="Outcome"/> is the last row it judged.</summary>
+    public RecordInvariantRegistry Registry(string table, params InvariantEntry[] extra) =>
+        new(RecordInvariants.Entries.Concat(extra)
+            .Append(new InvariantEntry(table, FieldMappingFromFilingParentDerivation.Order - 1, new Reader(this, table))), Loaders());
 
     public MappedTargetOutcome Target(string column) => Outcome!.Targets.Single(t => t.Column == column);
 

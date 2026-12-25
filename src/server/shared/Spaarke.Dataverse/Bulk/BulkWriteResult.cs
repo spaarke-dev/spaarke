@@ -166,7 +166,12 @@ public static class BulkWriteCodes
     /// own source keys, so the row is rejected, never overwritten (contract §2.7 landing-key ownership).</summary>
     public const string RowOwnedByOtherBatch = "onboarding.row_owned_by_other_batch";
 
-    /// <summary>A Create row with no <c>ownerid</c> bind: the Create seam refuses it and never sends it (contract §2.8; until task
+    /// <summary>The row is filed under a row of the same call. Every row is judged before the first is sent, so its parent is judged as
+    /// it was before this call: rejected, never sent. Load the parent's level in an earlier call. The chunk is not recorded, because
+    /// the refusal is about the call and not about the row.</summary>
+    public const string ParentInSameCall = "onboarding.parent_in_same_call";
+
+    /// <summary>A Create row with no <see cref="BulkWriteRow.Owner"/>, or one that is not a team or user with an id: the Create seam refuses it and never sends it (contract §2.8; until task
     /// 015's batch owner route exists, every Create row is refused this way).</summary>
     public const string OwnerUnbound = "onboarding.owner_unbound";
 

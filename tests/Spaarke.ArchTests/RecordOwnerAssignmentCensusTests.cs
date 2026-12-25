@@ -609,7 +609,7 @@ public class RecordOwnerAssignmentCensusTests
         // Slice C2c: that create is the binder's guarded invite create (the invite service calls it).
         new OwnerSeam("ContactIdentityBinder.cs", "CreateInviteContactGuardedAsync", Refusal),
         // spaarke-data-onboarding-r1 task 014 (invariant registry contract rev. 4.1 §2.8): the onboarding bulk writer builds its
-        // Create target ONLY here. It refuses a row with no team/systemuser owner bound (the registry binds it; the row is then
+        // Create target ONLY here. It refuses a row with no team/systemuser owner (BulkWriteRow.Owner, the caller's answer; the row is then
         // rejected onboarding.owner_unbound and never sent) and binds the owner as given. The writer's table is the request's
         // (computed), so the child census and the task 061 registry scan cannot see this create; this entry and
         // BulkRecordWriterSendGuardTests (every send only after the registry ran on the chunk) are what pin it.
@@ -769,8 +769,8 @@ public class RecordOwnerAssignmentCensusTests
             + "refused the same way when it does not resolve; a binder over ANOTHER environment binds none. The rule is "
             + "plane-independent (the CIAM plane creates nothing today); CreatePayload throws on an empty team on any plane."),
         new OwnerWriteEntry("BulkRecordWriter.cs", "BuildCreateTarget", 1, OwnerWriteKind.Seam,
-            "spaarke-data-onboarding-r1 task 014: the owner the invariant registry bound on the onboarding row (a team or system "
-            + "user) — RequireOwner refuses the row (onboarding.owner_unbound) when there is none; the Update target never sets it."),
+            "spaarke-data-onboarding-r1 task 014: the owner the caller answered for the onboarding row (BulkWriteRow.Owner, a team "
+            + "or system user) — RequireOwner refuses the row (onboarding.owner_unbound) when there is none; the Update target never sets it."),
         new OwnerWriteEntry("ContactIdentityBinder.cs", "CreateInviteContactGuardedAsync", 1, OwnerWriteKind.Seam,
             "ISS-005 (#1673 review F1; slice C2c moved the create into the binder's guarded invite create, which checks for a "
             + "removal immediately before it writes): the invite's new contact is owned by the default team of the customer business unit "

@@ -9,6 +9,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
@@ -17,6 +18,7 @@ using Spaarke.Dataverse.Invariants;
 using Spaarke.Dataverse.Onboarding;
 using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Api.Onboarding;
+using Sprk.Bff.Api.Services.Ai.Membership;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Onboarding;
 using Sprk.Bff.Api.Services.RecordCreation;
@@ -146,6 +148,12 @@ internal sealed class OwnerAnswersWorld
     /// <summary>The resolver's answer, when a test replaces the real one.</summary>
     public RecordOwnerResolution? ResolverAnswer { get; set; }
 
+    /// <summary>The access-conferring columns the environment is set up with, per table; null: the BFF has no such setting.</summary>
+    public Dictionary<string, string?[]>? BoundConferringColumns { get; set; }
+
+    /// <summary>True: the environment's setting does not bind, so reading it faults.</summary>
+    public bool BoundConferringColumnsFault { get; set; }
+
     /// <summary>The batch route's reads, in order: "caller", "batch", "proof".</summary>
     public List<string> Reads { get; } = [];
 
@@ -221,7 +229,27 @@ internal sealed class OwnerAnswersWorld
 
         return RouteRecordCreation.Over(
             resolver, appOnly.Object, Stamps.Restamper, SecureChildShareWorld.Standard().Synchronizer(new FakeRecordShareTable()),
-            SecureRootFilingGateFixtures.Over(Entities()), entities: Entities());
+            SecureRootFilingGateFixtures.Over(Entities()), MembershipScopes(), entities: Entities());
+    }
+
+    private IServiceScopeFactory MembershipScopes()
+    {
+        var services = new ServiceCollection();
+        if (BoundConferringColumnsFault)
+            services.AddOptions<MembershipOptions>().Validate(_ => false);
+        else if (BoundConferringColumns is { } bound)
+        {
+            services.AddSingleton(Options.Create(new MembershipOptions
+            {
+                AccessConferringRoles = new AccessConferringRegistry
+                {
+                    Entities = bound.ToDictionary(
+                        t => t.Key, t => t.Value.Select(c => new AccessConferringColumn { Field = c!, IdentityType = "Contact" }).ToList()),
+                },
+            }));
+        }
+
+        return services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
     }
 
     public OwnerAnswersService Answers() =>

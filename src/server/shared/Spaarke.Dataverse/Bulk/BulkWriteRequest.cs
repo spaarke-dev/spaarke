@@ -1,3 +1,5 @@
+using Microsoft.Xrm.Sdk;
+
 namespace Spaarke.Dataverse.Bulk;
 
 /// <summary>The caller's intent for a request's rows (FR-14).</summary>
@@ -19,17 +21,32 @@ public enum BulkWriteMode
 }
 
 /// <summary>
-/// One row to write: its source id and its mapped columns.
+/// One row to write: its source id, its mapped columns, and what the caller answered about it (<see cref="Owner"/>,
+/// <see cref="MappedCreatorId"/>).
 /// </summary>
 /// <param name="SourceId">The row's id in the source system; becomes <c>sprk_sourceid</c>. A missing or invalid id rejects the
 /// row (<see cref="SourceKey.ValidateSourceId"/>).</param>
 /// <param name="Attributes">Mapped column values as SDK values (<c>string</c>, numbers, <c>bool</c>, <c>DateTime</c>,
 /// <c>Guid</c>, <c>EntityReference</c>, <c>OptionSetValue</c>, <c>OptionSetValueCollection</c>, <c>Money</c>, <c>byte[]</c>, or
 /// null). Values for <see cref="LandingColumns.WriterOwned"/> columns are ignored and replaced. A value that is not supplied
-/// under FR-02 (null, or a blank string) is OMITTED from the payload, never sent as a clear. <c>ownerid</c> is the owner the
-/// Create seam binds as given (an <see cref="Microsoft.Xrm.Sdk.EntityReference"/> to a team or user); a Create row without it is
-/// refused (<see cref="BulkWriteCodes.OwnerUnbound"/>), and an Update never sends it.</param>
-public sealed record BulkWriteRow(string? SourceId, IReadOnlyDictionary<string, object?> Attributes);
+/// under FR-02 (null, or a blank string) is OMITTED from the payload, never sent as a clear. Every column here is the source's. One
+/// that names <c>ownerid</c> in any form, blank or not, refuses the row, on a Create and an Update alike (contract row 1): the owner
+/// is <see cref="Owner"/>.</param>
+public sealed record BulkWriteRow(string? SourceId, IReadOnlyDictionary<string, object?> Attributes)
+{
+    /// <summary>
+    /// Who owns the row: the team or user the Create seam binds as <c>ownerid</c>, as given. It is the caller's answer, never a column
+    /// of the source, and the registry judges it as the seam's bind. A Create row without a team or user with an id is refused
+    /// (<see cref="BulkWriteCodes.OwnerUnbound"/>). An Update never sends it. It counts in the row's etag, as the column <c>ownerid</c>.
+    /// </summary>
+    public EntityReference? Owner { get; init; }
+
+    /// <summary>The <c>systemuser</c> the row's legacy creator was mapped to, on a Create and an Update alike
+    /// (<see cref="Invariants.InvariantRow.MappedCreatorId"/>). It is not written and is no part of the row's etag, but it counts in
+    /// the chunk's hash: a chunk the ledger recorded under another creator is changed input
+    /// (<see cref="BulkWriteCodes.LedgerInputMismatch"/>). Null is "not stated"; a rule that needs it then refuses the row.</summary>
+    public Guid? MappedCreatorId { get; init; }
+}
 
 /// <summary>
 /// One <see cref="IBulkRecordWriter.WriteAsync"/> call: the rows of ONE table, for one batch (design §7.2).
@@ -60,6 +77,10 @@ public sealed record BulkWriteRequest
 
     /// <summary>The person who approved the batch (FR-03), passed to the invariant registry. Not empty.</summary>
     public required Guid ApproverSystemUserId { get; init; }
+
+    /// <summary>The <c>systemuser</c> the writer's client runs as (<see cref="Invariants.InvariantWriteContext.LoadingIdentityId"/>).
+    /// Null is "not stated"; a rule that needs it then refuses the row.</summary>
+    public Guid? LoadingIdentityId { get; init; }
 
     /// <summary>The approved mapping version, when there is one.</summary>
     public string? MappingVersion { get; init; }

@@ -109,4 +109,8 @@ public static class LoadedMappingReason
 
     /// <summary>The value would mark an ordinary document as an email.</summary>
     public const string EmailMark = "loaded_mapping.email_mark";
+
+    /// <summary>A rule onto the column reads an access-model column of the source (<see cref="AccessModelSourceColumns"/>), which is never
+    /// copied, and nothing else gave the column a value.</summary>
+    public const string ReadsAccessModelColumn = "loaded_mapping.reads_access_model_column";
 }

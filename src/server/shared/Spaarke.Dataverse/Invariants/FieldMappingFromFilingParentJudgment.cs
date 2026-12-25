@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Collections.Frozen;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
+using Spaarke.Dataverse.Bulk;
 using Spaarke.Dataverse.FieldMapping;
 
 namespace Spaarke.Dataverse.Invariants;
@@ -41,10 +42,6 @@ internal sealed class FieldMappingFromFilingParentJudgment
     private const string TypeColumn = RecordColumnSets.RegardingPairTypeColumn;
 
     private const string IdColumn = RecordColumnSets.RegardingPairIdColumn;
-
-    /// <summary>The columns the bulk writer sets on every row. When <c>LandingColumns.WriterOwned</c> is in this library, this reads it.</summary>
-    private static readonly string[] Landing =
-        ["sprk_sourcesystem", "sprk_sourceid", "sprk_sourceetag", "sprk_sourceasof", "sprk_importbatch", RecordColumnSets.EventSourceColumn];
 
     /// <summary>The secure roots: every core record but the service request, which is none (D-36).</summary>
     internal static readonly FrozenSet<string> SecureRoots = CoreAncestorTaxonomy.CoreRecordEntities
@@ -100,7 +97,7 @@ internal sealed class FieldMappingFromFilingParentJudgment
         _partyTables = parties.Select(p => p.Target).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
         var never = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var column in Landing)
+        foreach (var column in LandingColumns.WriterOwned)
         {
             never.TryAdd(column, LoadedMappingReason.LandingColumn);
         }
@@ -504,7 +501,7 @@ internal sealed class FieldMappingFromFilingParentJudgment
 
         return result.FaultedTargets.Count > 0
             ? Undecided(result.FaultedTargets.Order(StringComparer.Ordinal).First(), "a field-mapping rule failed", source)
-            : WithoutWhatChangesTheRow(row, filed, source, result, target => NotTold(target, plan, read, operation, result.Misfits));
+            : WithoutWhatChangesTheRow(row, filed, source, plan, result, target => NotTold(target, plan, read, operation, result.Misfits));
     }
 
     /// <summary>The rule targets a load leaves alone on this row, each with its reason. What the source supplies is first, read from the
@@ -660,11 +657,24 @@ internal sealed class FieldMappingFromFilingParentJudgment
         _ => false,
     };
 
+    /// <summary>The outcomes with their own reason where nothing was filled because the rule reads an access-model column, which the shared
+    /// member answers with "no value".</summary>
+    private static List<MappedTargetOutcome> NamingAccessModelRules(List<MappedTargetOutcome> targets, MappingPlan plan)
+    {
+        var reading = FilingParentMapping.PlanSource(plan.Rules, plan.SourceColumns).AccessModelTargets;
+        return reading.Count == 0
+            ? targets
+            : [.. targets.Select(t => t.Reason == FieldMappingReason.NoValue && reading.Contains(t.Column, StringComparer.OrdinalIgnoreCase)
+                ? t with { Reason = LoadedMappingReason.ReadsAccessModelColumn }
+                : t)];
+    }
+
     /// <summary>The result less two values that would change what the row is: an email's mark on an ordinary document, and a party
     /// that is the record the regarding pair names, which the stamp rule would read as a row filed under nothing. Undecided when
     /// <paramref name="notTold"/> says so of another target.</summary>
     private FilingParentFill WithoutWhatChangesTheRow(
-        InvariantRow row, Filed filed, MappingSourceRecord source, FilingParentMappingResult result, Func<MappedTargetOutcome, string?> notTold)
+        InvariantRow row, Filed filed, MappingSourceRecord source, MappingPlan plan, FilingParentMappingResult result,
+        Func<MappedTargetOutcome, string?> notTold)
     {
         var isEmail = _table != RecordColumnSets.DocumentTable || EmailDocumentLinkCheck.NamesItsCommunication(row.Operation);
         var hasPair = RegardingPair.TryReadId(filed.Row.Attributes.TryGetValue(IdColumn, out var id) ? id : null, out var paired);
@@ -699,7 +709,7 @@ internal sealed class FieldMappingFromFilingParentJudgment
             }
         }
 
-        return new FilingParentFill(FilingParentFillState.Applied, null, null, null, source, fill, targets,
+        return new FilingParentFill(FilingParentFillState.Applied, null, null, null, source, fill, NamingAccessModelRules(targets, plan),
             [.. result.SecuredCopies.Where(copy => fill.ContainsKey(copy.TargetColumn))]);
     }
 

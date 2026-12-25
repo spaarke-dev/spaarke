@@ -1492,6 +1492,26 @@ internal sealed partial class RecordCreationService
         foreach (var column in new[] { SecureRootInheritance.PairIdColumn, SecureRootInheritance.PairTypeColumn })
             columns.TryAdd(column, RecordRepairReason.MappedValueWouldRefilePair);
 
+        foreach (var field in AccessConferringColumnsOf(table))
+            columns.TryAdd(field, RecordRepairReason.MappedValueAssignsAccess);
+
+        // Task 032b-1: a display copy (an invoice's attorney columns) is set at create only; Repair never re-fills it.
+        if (MembershipOptionsDefaults.DisplayCopyColumns.TryGetValue(table, out var displayCopies))
+        {
+            foreach (var column in displayCopies)
+                columns.TryAdd(column, RecordRepairReason.MappedValueIsDisplayCopy);
+        }
+
+        return columns;
+    }
+
+    /// <summary>
+    /// The names of <paramref name="table"/>'s Assigned / access-conferring columns, from both the canonical registry and the bound one
+    /// (<see cref="ColumnsRepairNeverMaps"/>). Empty when neither lists the table. A fault reading the bound registry propagates. The
+    /// owner answers give a load the same list (data-onboarding task 015 slice 4d-4).
+    /// </summary>
+    internal IReadOnlyList<string> AccessConferringColumnsOf(string table)
+    {
         var conferring = new List<AccessConferringColumn>();
         if (MembershipOptionsDefaults.CanonicalAccessConferringRegistry.TryGetValue(table, out var canonical))
             conferring.AddRange(canonical);
@@ -1504,17 +1524,7 @@ internal sealed partial class RecordCreationService
             }
         }
 
-        foreach (var field in conferring.Select(c => c?.Field?.Trim()).Where(f => !string.IsNullOrEmpty(f)))
-            columns.TryAdd(field!, RecordRepairReason.MappedValueAssignsAccess);
-
-        // Task 032b-1: a display copy (an invoice's attorney columns) is set at create only; Repair never re-fills it.
-        if (MembershipOptionsDefaults.DisplayCopyColumns.TryGetValue(table, out var displayCopies))
-        {
-            foreach (var column in displayCopies)
-                columns.TryAdd(column, RecordRepairReason.MappedValueIsDisplayCopy);
-        }
-
-        return columns;
+        return [.. conferring.Select(c => c?.Field?.Trim() ?? string.Empty).Where(f => f.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase)];
     }
 
     /// <summary>The source columns Repair reads to tell whether it may copy from it (review F1-e (ii)): the shared

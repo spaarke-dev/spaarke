@@ -97,6 +97,27 @@ internal sealed partial class OwnerAnswersService
         return answers;
     }
 
+    /// <summary>
+    /// Per table asked about, the columns that give somebody access, as Repair reads them
+    /// (<see cref="RecordCreationService.AccessConferringColumnsOf"/>); names only, in ordinal order. Null when they could not be read: the
+    /// answers about owners stand, and a load takes the columns as not known.
+    /// </summary>
+    internal IReadOnlyDictionary<string, IReadOnlyList<string>>? ConferringColumns(IReadOnlyList<AskedOwnerQuestion> asked)
+    {
+        ArgumentNullException.ThrowIfNull(asked);
+        try
+        {
+            return asked.Select(a => a.Question.Table).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal).ToDictionary(
+                table => table,
+                IReadOnlyList<string> (table) => [.. _creation.AccessConferringColumnsOf(table).Order(StringComparer.Ordinal)]);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError("Owner answers: the access-conferring columns could not be read ({Fault})", ex.GetType().Name);
+            return null;
+        }
+    }
+
     private sealed record Decided(string State, Guid? TeamId, string? Code, IReadOnlyList<OwnerAnswerParent> Parents)
     {
         internal static Decided Refused(string code) => new(OwnerAnswersContract.RefusedState, null, code, []);

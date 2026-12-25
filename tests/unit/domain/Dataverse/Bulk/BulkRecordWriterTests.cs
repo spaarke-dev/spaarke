@@ -90,7 +90,7 @@ public class BulkRecordWriterTests
         fake.Existing("SRC-00001");
         var otherTeam = new EntityReference("team", Guid.Parse("07000000-0000-0000-0000-0000000000aa"));
         var rows = Rows(2);
-        rows[1] = rows[1] with { Attributes = new Dictionary<string, object?>(rows[1].Attributes) { ["ownerid"] = otherTeam } };
+        rows[1] = rows[1] with { Owner = otherTeam };
 
         var result = await NewWriter(fake).WriteAsync(Request(rows));
 
@@ -112,12 +112,8 @@ public class BulkRecordWriterTests
         var fake = new FakeDataverse();
         var registry = new FakeRegistry(fake);
         var unbound = new Dictionary<string, object?> { ["sprk_name"] = "x" };
-        if (emptyId)
-        {
-            unbound["ownerid"] = new EntityReference("team", Guid.Empty);
-        }
-
-        var rows = Rows(2).Append(new BulkWriteRow("SRC-UNOWNED", unbound)).ToList();
+        var owner = emptyId ? new EntityReference("team", Guid.Empty) : null;
+        var rows = Rows(2).Append(new BulkWriteRow("SRC-UNOWNED", unbound) { Owner = owner }).ToList();
 
         var result = await NewWriter(fake, registry).WriteAsync(Request(rows));
 
@@ -137,12 +133,8 @@ public class BulkRecordWriterTests
         // uac-r2 review round 1 item 4: a real id on a table that cannot own a record (only a team or a user can).
         var fake = new FakeDataverse();
         var registry = new FakeRegistry(fake);
-        var notAPrincipal = new Dictionary<string, object?>
-        {
-            ["sprk_name"] = "x",
-            ["ownerid"] = new EntityReference(ownerTable, Guid.Parse("0c000000-0000-0000-0000-000000000001")),
-        };
-        var rows = Rows(1).Append(new BulkWriteRow("SRC-NOTPRINCIPAL", notAPrincipal)).ToList();
+        var notAPrincipal = new EntityReference(ownerTable, Guid.Parse("0c000000-0000-0000-0000-000000000001"));
+        var rows = Rows(1).Append(new BulkWriteRow("SRC-NOTPRINCIPAL", Values("x")) { Owner = notAPrincipal }).ToList();
 
         var result = await NewWriter(fake, registry).WriteAsync(Request(rows));
 
@@ -217,7 +209,7 @@ public class BulkRecordWriterTests
             },
         };
 
-        var result = await NewWriter(fake, registry).WriteAsync(Request([new BulkWriteRow("SRC-00000", values)]));
+        var result = await NewWriter(fake, registry).WriteAsync(Request([Owned("SRC-00000", values)]));
 
         result.Rows.Single().Status.Should().Be(update ? BulkWriteRowStatus.Updated : BulkWriteRowStatus.Created);
         ((EntityReference)registry.Rows.Single().Row["sprk_matter"]).Id.Should().Be(hijack, "the stub did mutate its copy");
@@ -275,7 +267,7 @@ public class BulkRecordWriterTests
         var registry = new FakeRegistry(fake);
         var values = Values("x");
         values[column] = new EntityReference("businessunit", Guid.Parse("0e000000-0000-0000-0000-000000000001"));
-        var rows = Rows(1).Append(new BulkWriteRow("SRC-BU", values)).ToList();
+        var rows = Rows(1).Append(Owned("SRC-BU", values)).ToList();
 
         var result = await NewWriter(fake, registry).WriteAsync(Request(rows));
 
@@ -297,7 +289,7 @@ public class BulkRecordWriterTests
         var values = Values("x");
         values["owningbusinessunit"] = null;
 
-        var result = await NewWriter(fake).WriteAsync(Request([new BulkWriteRow("SRC-NULLBU", values)]));
+        var result = await NewWriter(fake).WriteAsync(Request([Owned("SRC-NULLBU", values)]));
 
         result.Rows.Single().Code.Should().Be(BulkWriteCodes.OwnershipColumnRefused, "naming the column at all is a mapping error");
         fake.Calls.Should().BeEmpty();
@@ -364,10 +356,9 @@ public class BulkRecordWriterTests
             ["sprk_description"] = null,
             ["sprk_note"] = "   ",
             ["sprk_reference"] = null,
-            ["ownerid"] = new EntityReference("team", OwnerTeam),
         };
 
-        await NewWriter(fake).WriteAsync(Request([new BulkWriteRow("SRC-1", values), new BulkWriteRow("SRC-2", values)]));
+        await NewWriter(fake).WriteAsync(Request([Owned("SRC-1", values), Owned("SRC-2", values)]));
 
         var sent = fake.Calls.SelectMany(c => c.Targets).ToList();
         sent.Should().HaveCount(2);
@@ -965,7 +956,7 @@ public class BulkRecordWriterTests
     {
         var fake = new FakeDataverse();
         var badId = $"PCT{reserved}US2020";
-        var rows = Rows(3).Append(new BulkWriteRow(badId, Values("x"))).ToList();
+        var rows = Rows(3).Append(Owned(badId, Values("x"))).ToList();
 
         var result = await NewWriter(fake).WriteAsync(Request(rows));
 
@@ -984,7 +975,7 @@ public class BulkRecordWriterTests
     public async Task WriteAsync_RowWithoutSourceId_RejectedAsInvalid(string? sourceId)
     {
         var fake = new FakeDataverse();
-        var rows = Rows(2).Append(new BulkWriteRow(sourceId, Values("x"))).ToList();
+        var rows = Rows(2).Append(Owned(sourceId, Values("x"))).ToList();
 
         var result = await NewWriter(fake).WriteAsync(Request(rows));
 
@@ -997,7 +988,7 @@ public class BulkRecordWriterTests
     public async Task WriteAsync_SourceIdLongerThan100_RejectedAsInvalid()
     {
         var fake = new FakeDataverse();
-        var rows = new[] { new BulkWriteRow(new string('a', 101), Values("x")), new BulkWriteRow(new string('b', 100), Values("y")) };
+        var rows = new[] { Owned(new string('a', 101), Values("x")), Owned(new string('b', 100), Values("y")) };
 
         var result = await NewWriter(fake).WriteAsync(Request(rows));
 
@@ -1012,7 +1003,7 @@ public class BulkRecordWriterTests
     public async Task WriteAsync_SourceIdWithLeadingOrTrailingWhitespace_RejectedAsInvalid(string sourceId)
     {
         var fake = new FakeDataverse();
-        var rows = new[] { new BulkWriteRow(sourceId, Values("x")), new BulkWriteRow("SRC-1", Values("y")) };
+        var rows = new[] { Owned(sourceId, Values("x")), Owned("SRC-1", Values("y")) };
 
         var result = await NewWriter(fake).WriteAsync(Request(rows));
 
@@ -1025,7 +1016,7 @@ public class BulkRecordWriterTests
     public async Task WriteAsync_KeysThatDifferOnlyInAccentsOrCase_AreOneKey()
     {
         var fake = new FakeDataverse();
-        var rows = new[] { new BulkWriteRow("CAFÉ-1", Values("first")), new BulkWriteRow("cafe-1", Values("last")) };
+        var rows = new[] { Owned("CAFÉ-1", Values("first")), Owned("cafe-1", Values("last")) };
 
         var result = await NewWriter(fake).WriteAsync(Request(rows));
 
@@ -1067,10 +1058,9 @@ public class BulkRecordWriterTests
     public async Task WriteAsync_CallerValuesForWriterColumns_AreReplaced()
     {
         var fake = new FakeDataverse();
-        var row = new BulkWriteRow("SRC-1", new Dictionary<string, object?>
+        var row = Owned("SRC-1", new Dictionary<string, object?>
         {
             ["sprk_name"] = "n",
-            ["ownerid"] = new EntityReference("team", OwnerTeam),
             [LandingColumns.ImportBatch] = new EntityReference(LandingColumns.ImportBatchTable, OtherBatchId),
             [LandingColumns.SourceSystem] = "caller-system",
             [LandingColumns.Source] = new OptionSetValue(0),
@@ -1092,9 +1082,9 @@ public class BulkRecordWriterTests
         var fake = new FakeDataverse();
         var rows = new[]
         {
-            new BulkWriteRow("SRC-A", Values("first")),
-            new BulkWriteRow("SRC-B", Values("other")),
-            new BulkWriteRow("src-a", Values("last")),
+            Owned("SRC-A", Values("first")),
+            Owned("SRC-B", Values("other")),
+            Owned("src-a", Values("last")),
         };
 
         var result = await NewWriter(fake).WriteAsync(Request(rows));
@@ -1194,7 +1184,7 @@ public class BulkRecordWriterTests
         var conflicting = new FakeRegistry(fake) { Derive = new Dictionary<string, object?> { ["sprk_name"] = "overwrite" } };
 
         var filled = await NewWriter(fake, registry).WriteAsync(Request(Rows(1)));
-        var refused = await NewWriter(fake, conflicting).WriteAsync(Request([new BulkWriteRow("SRC-99999", Values("x"))]));
+        var refused = await NewWriter(fake, conflicting).WriteAsync(Request([Owned("SRC-99999", Values("x"))]));
 
         filled.Rows.Single().Status.Should().Be(BulkWriteRowStatus.Created);
         fake.Calls.First().Targets.Single()["sprk_owner_derived"].Should().Be("team-1");
@@ -1285,7 +1275,7 @@ public class BulkRecordWriterTests
         var registry = new FakeRegistry(fake) { DeriveFor = row => RaiseOf(row) };
         var supplied = new Dictionary<string, object?>(Values("x")) { [AccessPermission] = new OptionSetValue(Standard) };
 
-        var result = await NewWriter(fake, registry).WriteAsync(Request([new BulkWriteRow("SRC-00000", supplied)]));
+        var result = await NewWriter(fake, registry).WriteAsync(Request([Owned("SRC-00000", supplied)]));
 
         result.Rows.Single().Code.Should().Be(BulkWriteCodes.DerivationConflict);
         result.Rows.Single().Column.Should().Be(AccessPermission);
@@ -1557,11 +1547,13 @@ public class BulkRecordWriterTests
         };
 
     private static List<BulkWriteRow> Rows(int count) =>
-        Enumerable.Range(0, count).Select(i => new BulkWriteRow($"SRC-{i:D5}", Values($"{Secret}-{i}"))).ToList();
+        Enumerable.Range(0, count).Select(i => Owned($"SRC-{i:D5}", Values($"{Secret}-{i}"))).ToList();
 
-    /// <summary>A row's mapped columns, with the owner the (task 015) batch owner route would hand the writer.</summary>
-    private static Dictionary<string, object?> Values(string name) =>
-        new() { ["sprk_name"] = name, ["ownerid"] = new EntityReference("team", OwnerTeam) };
+    /// <summary>A row with the owner the (task 015) batch owner route would hand the writer.</summary>
+    private static BulkWriteRow Owned(string? sourceId, IReadOnlyDictionary<string, object?> values) =>
+        new(sourceId, values) { Owner = new EntityReference("team", OwnerTeam) };
+
+    private static Dictionary<string, object?> Values(string name) => new() { ["sprk_name"] = name };
 
     private static ColumnMetadata SourceColumn(params int[] options) =>
         new(LandingColumns.Source, "Picklist", true, false, null, OptionValues: options);
@@ -1621,6 +1613,12 @@ public class BulkRecordWriterTests
             public Guid? Batch { get; set; }
             public Dictionary<string, object?> Values { get; } = new(StringComparer.Ordinal);
         }
+
+        /// <summary>The table the rows are of.</summary>
+        public string EntityName { get; init; } = Table;
+
+        /// <summary>What Dataverse itself puts on a row with every write.</summary>
+        public Dictionary<string, object?> SetByDataverse { get; } = new(StringComparer.Ordinal);
 
         public List<SentCall> Calls { get; } = [];
         public List<IReadOnlyList<string>> KeyedReads { get; } = [];
@@ -1694,6 +1692,15 @@ public class BulkRecordWriterTests
             }
         }
 
+        /// <summary>Someone deletes the stored row.</summary>
+        public void DeleteByUser(string sourceId)
+        {
+            lock (_sync)
+            {
+                _rows.Remove(sourceId).Should().BeTrue();
+            }
+        }
+
         public Guid IdOf(string sourceId)
         {
             lock (_sync)
@@ -1755,7 +1762,7 @@ public class BulkRecordWriterTests
                 return Task.FromResult(PermissionRows(query));
             }
 
-            query.EntityName.Should().Be(Table);
+            query.EntityName.Should().Be(EntityName);
             query.ColumnSet.AllColumns.Should().BeTrue();
             var system = (string)query.Criteria.Conditions.Single(c => c.AttributeName == LandingColumns.SourceSystem).Values.Single();
             var ids = query.Criteria.Conditions.Single(c => c.AttributeName == LandingColumns.SourceId && c.Operator == ConditionOperator.In)
@@ -1782,7 +1789,7 @@ public class BulkRecordWriterTests
 
                     foreach (var row in stored)
                     {
-                        var entity = new Entity(Table, row.Id) { RowVersion = row.Version.ToString(System.Globalization.CultureInfo.InvariantCulture) };
+                        var entity = new Entity(EntityName, row.Id) { RowVersion = row.Version.ToString(System.Globalization.CultureInfo.InvariantCulture) };
                         foreach (var (name, value) in row.Values)
                         {
                             entity[name] = value;
@@ -1815,7 +1822,7 @@ public class BulkRecordWriterTests
             }
 
             var leg = query.LinkEntities.Single().LinkToEntityName == "teamprofiles" ? "team" : "own";
-            var table = SecuredGrant == leg ? Table : SecuredGrant == "other table" ? "sprk_other" : null;
+            var table = SecuredGrant == leg ? EntityName : SecuredGrant == "other table" ? "sprk_other" : null;
             var asked = query.Criteria.Conditions.Single(c => c.AttributeName == "attributelogicalname").Values.Cast<string>();
             return new EntityCollection(table is null
                 ? []
@@ -2006,9 +2013,9 @@ public class BulkRecordWriterTests
             }
         }
 
-        private static void Copy(Entity target, Stored stored)
+        private void Copy(Entity target, Stored stored)
         {
-            foreach (var (name, value) in target.Attributes)
+            foreach (var (name, value) in target.Attributes.Concat(SetByDataverse))
             {
                 if (name is not (LandingColumns.SourceId or LandingColumns.SourceSystem or LandingColumns.ImportBatch))
                 {
@@ -2037,7 +2044,7 @@ public class BulkRecordWriterTests
             new()
             {
                 MessageName = message,
-                EntityLogicalName = Table,
+                EntityLogicalName = EntityName,
                 Rows = rows,
                 RequestFaultCode = fault,
                 RequestRolledBack = rolledBack,

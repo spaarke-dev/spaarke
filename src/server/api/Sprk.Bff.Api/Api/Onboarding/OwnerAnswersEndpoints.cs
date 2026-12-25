@@ -144,7 +144,8 @@ public static class OwnerAnswersEndpoints
             batchId, reason, answers.Count(a => a.State == OwnerAnswersContract.OwnedState),
             answers.Count(a => a.State == OwnerAnswersContract.SecureState), answers.Count(a => a.State == OwnerAnswersContract.RefusedState));
         return Results.Ok(new OwnerAnswersResponse(
-            read!.Batch.Status == ImportBatchStatus.Loading ? OwnerAnswersContract.LoadingStatus : OwnerAnswersContract.StagedStatus, answers));
+            read!.Batch.Status == ImportBatchStatus.Loading ? OwnerAnswersContract.LoadingStatus : OwnerAnswersContract.StagedStatus,
+            answers, service.ConferringColumns(questions)));
     }
 
     /// <summary>The body, or null when it is larger than the bound; never more than the bound is held.</summary>

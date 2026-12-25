@@ -137,6 +137,22 @@ The rule is confirmed; seven small fixes come before the merge. Rulings: an acco
 
 **With its AGREE at 9adeaaf5cc (condition 1 is done there):** a linked record whose name really is blank refuses the row where a rule writes the name as text; PR 3's report groups such rows by source column. A missing `MaxLength` does not refuse (Dataverse refuses a text that is too long); PR 3 names it in `MappingPlan`'s contract as the one part that may be missing.
 
+## 0g. PR 3 part a as built, and what task 037 must add (2026-12-24)
+
+The writer states the supplied columns, the loading identity, the mapped creator, "not released" (only after it read the batch as Loading in the same call) and the version the update is conditional on. A row whose parent is in the same call is refused with `onboarding.parent_in_same_call`. The owner answers carry the access-conferring list per table.
+
+**The owner is its own input of a row, never a column.** A source column that names `ownerid` in any form is refused.
+
+**Not possible yet, bound on task 037 with its durable ledger** (`IBulkWriteLedger` has only an in-memory form today). Before the first load:
+
+1. The ledger records each confirmed create (source id and record id), also of a chunk that did not finish and of a create settled after an unknown outcome. Then the writer states `CreatedByBatchId`, and a row the record says was created but that is gone is reported and never created again. Until then `CreatedByBatchId` stays null, so rule 9's refill does not happen and a gone row of an unrecorded chunk reads as a new one.
+2. The same batch can load a row again on purpose (the refill after a parent changed, 061). Today a recorded chunk is skipped and changed content is refused.
+3. The ledger key gets a part for the call or level: today a second call for one batch and table is refused `ledger-input-mismatch`, so parents and children of one table cannot load one level after the other.
+
+4. `LoadingIdentityId` is not in the chunk hash, so a refusal recorded because it was missing or wrong is replayed after it is corrected. The ledger settles this (such a refusal is not recorded, or the identity is part of the entry).
+
+**Known limits:** two rules on one column with the same execution order: a load takes them by rule id, Repair in the order the server returns them; the validation (034) reports such a pair of rules. A Concat or Template rule that also reads an access-model column still fills from its other columns, with that part blank, and is reported as filled; 034 reports such a rule before the approval.
+
 ## 0e. Conditions for PR 3 (field-mapping-r1, 2026-12-24, with its AGREE on PR #4630 at 8eeadec4b8)
 
 Both before any load runs. `FieldMappingFromFilingParentJudgment.Apply` drops two things `PlanFill` returns:

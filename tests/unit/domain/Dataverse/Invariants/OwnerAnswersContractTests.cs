@@ -111,6 +111,60 @@ public class OwnerAnswersContractTests
         read[Matter].Should().Be(OwnerAnswer.Undecided);
     }
 
+    // ── The access-conferring columns ─────────────────────────────────────────────────────────────────────────────────
+
+    private static OwnerAnswersResponse Listing(string? status, params (string Table, string?[]? Columns)[] lists) =>
+        new(status, [], lists.ToDictionary(l => l.Table, l => (IReadOnlyList<string>)l.Columns!));
+
+    [Fact]
+    public void AListOfConferringColumns_IsReadPerTable_InAnyCase_AndAnEmptyOneIsAnAnswer()
+    {
+        var response = Listing("loading", ("sprk_event", ["sprk_assignedto", " sprk_Extra "]), ("sprk_document", []));
+
+        var columns = OwnerAnswersContract.ReadConferringColumns(response, "SPRK_Event", OwnerAnswerUse.Write);
+
+        columns.Should().BeEquivalentTo(["sprk_assignedto", "sprk_Extra"]);
+        columns!.Contains("SPRK_EXTRA").Should().BeTrue();
+        OwnerAnswersContract.ReadConferringColumns(response, "sprk_document", OwnerAnswerUse.Write).Should().NotBeNull().And.BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("loading", OwnerAnswerUse.Write, true)]
+    [InlineData("loading", OwnerAnswerUse.Preview, true)]
+    [InlineData("staged", OwnerAnswerUse.Preview, true)]
+    [InlineData("staged", OwnerAnswerUse.Write, false)]
+    [InlineData("validated", OwnerAnswerUse.Preview, false)]
+    [InlineData("Loading", OwnerAnswerUse.Write, false)]
+    [InlineData(null, OwnerAnswerUse.Write, false)]
+    public void AListOfConferringColumns_IsReadForTheUseItsBatchStatusAllows(string? status, OwnerAnswerUse use, bool isRead) =>
+        (OwnerAnswersContract.ReadConferringColumns(Listing(status, ("sprk_event", ["sprk_assignedto"])), "sprk_event", use) is not null)
+            .Should().Be(isRead);
+
+    [Fact]
+    public void AListThatIsMissing_OrDoesNotSayPlainly_IsNotKnown()
+    {
+        OwnerAnswersResponse?[] unclear =
+        [
+            null, new OwnerAnswersResponse("loading", []), Listing("loading"), Listing("loading", ("sprk_document", [])),
+            Listing("loading", ("sprk_event", null)), Listing("loading", ("sprk_event", [])) with { BatchStatus = "staged" },
+            Listing("loading", ("sprk_event", ["sprk_assignedto", " "])), Listing("loading", ("sprk_event", [null])),
+            Listing("loading", ("sprk_event", []), ("SPRK_EVENT", ["sprk_assignedto"])),
+        ];
+
+        foreach (var response in unclear)
+            OwnerAnswersContract.ReadConferringColumns(response, "sprk_event", OwnerAnswerUse.Write).Should().BeNull();
+    }
+
+    [Fact]
+    public void AListOfConferringColumns_IsReadBackFromItsOwnJson()
+    {
+        var json = JsonSerializer.Serialize(Listing("loading", ("sprk_event", ["sprk_assignedto"])));
+
+        json.Should().Be("""{"batchStatus":"loading","answers":[],"conferringColumns":{"sprk_event":["sprk_assignedto"]}}""");
+        OwnerAnswersContract.ReadConferringColumns(JsonSerializer.Deserialize<OwnerAnswersResponse>(json), "sprk_event", OwnerAnswerUse.Write)
+            .Should().Equal("sprk_assignedto");
+    }
+
     [Fact]
     public void TheResponse_IsReadBackFromItsOwnJson_AndNamesATeamOnlyWhenOwned()
     {

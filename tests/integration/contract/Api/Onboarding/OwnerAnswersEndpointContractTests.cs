@@ -8,9 +8,11 @@ using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
+using Spaarke.Dataverse.Invariants;
 using Spaarke.Dataverse.Onboarding;
 using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Services.Onboarding;
@@ -52,11 +54,70 @@ public sealed class OwnerAnswersEndpointContractTests
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         response.Headers.CacheControl!.NoStore.Should().BeTrue();
         var team = OwnershipTeam();
+        var conferring = JsonSerializer.Serialize(new Dictionary<string, string[]>
+        {
+            ["sprk_event"] =
+            [
+                "sprk_assignedattorney1", "sprk_assignedattorney2", "sprk_assignedlawfirm1", "sprk_assignedlawfirm2", "sprk_assignedparalegal1",
+                "sprk_assignedparalegal2", "sprk_assignedto", "sprk_assignedto1", "sprk_assignedto2", "sprk_assignedtoexternal",
+                "sprk_assignedtointernal",
+            ],
+            ["sprk_matter"] =
+            [
+                "sprk_assignedattorney1", "sprk_assignedattorney2", "sprk_assignedlawfirm1", "sprk_assignedlawfirm2", "sprk_assignedparalegal1",
+                "sprk_assignedparalegal2", "sprk_assignedtoexternal", "sprk_assignedtointernal",
+            ],
+        });
         (await response.Content.ReadAsStringAsync()).Should().Be(
             $$"""{"batchStatus":"loading","answers":[{"id":"{{ids[0]}}","state":"secure","parents":[{"table":"sprk_matter","id":"{{World.SecureMatter}}"}]},"""
             + $$"""{"id":"{{ids[1]}}","state":"owned","teamId":"{{team}}","parents":[{"table":"sprk_matter","id":"{{Matter}}"}]},"""
             + $$"""{"id":"{{ids[2]}}","state":"refused","code":"record_owner_no_source","parents":[]},"""
-            + $$"""{"id":"{{ids[3]}}","state":"owned","teamId":"{{team}}","parents":[{"table":"sprk_matter","id":"{{Matter}}"}]}]}""");
+            + $$"""{"id":"{{ids[3]}}","state":"owned","teamId":"{{team}}","parents":[{"table":"sprk_matter","id":"{{Matter}}"}]}],"conferringColumns":{{conferring}}}""");
+    }
+
+    private static async Task<OwnerAnswersResponse> AnswerAsync(OwnerAnswersHost host, params string[] tables)
+    {
+        var response = await host.AskAsync(new
+        {
+            questions = tables.Select(table => new { id = Guid.NewGuid(), table, parents = Array.Empty<object>() }).ToArray(),
+        });
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        return (await response.Content.ReadFromJsonAsync<OwnerAnswersResponse>())!;
+    }
+
+    [Fact]
+    public async Task TheConferringColumns_AreTheCanonicalAndTheEnvironmentsTogether_ForTheTablesAskedAbout()
+    {
+        _world.BoundConferringColumns = new()
+        {
+            ["sprk_event"] = ["sprk_ownextra", " sprk_AssignedTo ", " ", null],
+            ["sprk_communication"] = ["sprk_ownreader"],
+            ["sprk_matter"] = ["sprk_notasked"],
+        };
+        await using var host = await _world.StartAsync();
+
+        var response = await AnswerAsync(host, "sprk_event", "sprk_document", "sprk_communication", "sprk_event");
+
+        IReadOnlySet<string>? Read(string table) => OwnerAnswersContract.ReadConferringColumns(response, table, OwnerAnswerUse.Write);
+        Read("sprk_event").Should().BeEquivalentTo(
+            RecordColumnSets.AccessConferringColumns["sprk_event"].Select(c => c.Column).Append("sprk_ownextra"));
+        Read("sprk_communication").Should().Equal("sprk_ownreader");
+        Read("sprk_document").Should().NotBeNull("neither list names it, which is an answer").And.BeEmpty();
+        Read("sprk_matter").Should().BeNull("nobody asked about it");
+        response.ConferringColumns!["sprk_event"].Should().BeInAscendingOrder(StringComparer.Ordinal).And.OnlyHaveUniqueItems();
+    }
+
+    [Fact]
+    public async Task ConferringColumnsThatCannotBeRead_AreLeftOut_AndTheOwnersAreStillAnswered()
+    {
+        _world.BoundConferringColumnsFault = true;
+        await using var host = await _world.StartAsync();
+
+        var response = await host.AskAsync();
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("\"state\":\"owned\"").And.NotContain("conferringColumns");
+        _world.AnswersLog.Entries.Should().ContainSingle(e => e.Level == LogLevel.Error);
     }
 
     private static Guid OwnershipTeam() => TestInfrastructure.OwnershipDirectory.ChildTeam;

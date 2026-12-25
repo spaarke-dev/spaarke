@@ -112,7 +112,7 @@ public sealed class ServerOwnedColumnsCheck : IRowCheck
     }
 
     /// <summary>Whether <paramref name="column"/> names the owner in any form (normalised, trimmed).</summary>
-    private static bool NamesOwner(string? column) =>
+    internal static bool NamesOwner(string? column) =>
         string.Equals(ServerOwnedColumnRule.NormalizeColumn(column!).Trim(), OwnerColumn, StringComparison.Ordinal);
 
     /// <summary>

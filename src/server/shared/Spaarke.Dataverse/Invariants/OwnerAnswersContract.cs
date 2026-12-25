@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Text.Json.Serialization;
 
 namespace Spaarke.Dataverse.Invariants;
@@ -55,9 +56,14 @@ public sealed record OwnerAnswersQuestionParent
 /// <param name="BatchStatus">The batch's status as read before the answers: <see cref="OwnerAnswersContract.StagedStatus"/> or
 /// <see cref="OwnerAnswersContract.LoadingStatus"/>.</param>
 /// <param name="Answers">One answer per question, in the order asked.</param>
+/// <param name="ConferringColumns">Per table asked about, the columns that give somebody access, by name: the canonical list
+/// (<see cref="RecordColumnSets.AccessConferringColumns"/>) and the one this environment is set up with, together. An empty list is an
+/// answer. Left out when it could not be read. Read it with <see cref="OwnerAnswersContract.ReadConferringColumns"/>.</param>
 public sealed record OwnerAnswersResponse(
     [property: JsonPropertyName("batchStatus")] string? BatchStatus,
-    [property: JsonPropertyName("answers")] IReadOnlyList<OwnerAnswerItem>? Answers);
+    [property: JsonPropertyName("answers")] IReadOnlyList<OwnerAnswerItem>? Answers,
+    [property: JsonPropertyName("conferringColumns"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyDictionary<string, IReadOnlyList<string>>? ConferringColumns = null);
 
 /// <summary>One answer.</summary>
 /// <param name="Id">The question's id.</param>
@@ -134,12 +140,28 @@ public static class OwnerAnswersContract
         OwnerAnswersResponse? response, IEnumerable<Guid> asked, OwnerAnswerUse use)
     {
         ArgumentNullException.ThrowIfNull(asked);
-        var usable = response?.BatchStatus == LoadingStatus
-                     || (use == OwnerAnswerUse.Preview && response?.BatchStatus == StagedStatus);
-        var answers = (usable ? response!.Answers ?? [] : []).Where(a => a is not null).ToLookup(a => a.Id);
+        var answers = (IsUsable(response, use) ? response!.Answers ?? [] : []).Where(a => a is not null).ToLookup(a => a.Id);
         return asked.Distinct().ToDictionary(
             id => id, id => answers[id].Take(2).ToList() is [var only] ? Read(only) : OwnerAnswer.Undecided);
     }
+
+    /// <summary>
+    /// The access-conferring columns of <paramref name="table"/>, for <paramref name="use"/>: what a <see cref="MappingPlan"/> is given.
+    /// Empty is an answer. Null is "not known": no response, a batch status that does not allow the use, no list, a list that does not
+    /// name the table or names it twice, and a list with a column that has no name.
+    /// </summary>
+    public static IReadOnlySet<string>? ReadConferringColumns(OwnerAnswersResponse? response, string table, OwnerAnswerUse use)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(table);
+        var named = (IsUsable(response, use) ? response!.ConferringColumns : null)?
+            .Where(t => string.Equals(t.Key, table, StringComparison.OrdinalIgnoreCase)).Take(2).ToList();
+        return named is [{ Value: { } columns }] && !columns.Any(string.IsNullOrWhiteSpace)
+            ? columns.Select(c => c.Trim()).ToFrozenSet(StringComparer.OrdinalIgnoreCase)
+            : null;
+    }
+
+    private static bool IsUsable(OwnerAnswersResponse? response, OwnerAnswerUse use) =>
+        response?.BatchStatus == LoadingStatus || (use == OwnerAnswerUse.Preview && response?.BatchStatus == StagedStatus);
 
     private static OwnerAnswer Read(OwnerAnswerItem answer)
     {
