@@ -29,7 +29,7 @@ internal enum IpRenewalDecisionEntry
 /// <see cref="ForStanding"/>, <see cref="ForPersonClose"/> and <see cref="ForCorrection"/> are the only construction sites (IL-pinned,
 /// <c>IpRenewalDecisionWriterCallerGuardTests</c>), and each factory's
 /// callers are pinned to its entry's one caller: closure and outcome land EMPTY until rules task 410 and the engine's close path add themselves
-/// under uac-r2 review; standing is W3's post-commit hand-off; the two for a period closed by hand are empty until their routes add themselves. A sealed
+/// under uac-r2 review; standing is W3's post-commit hand-off; a person's close is the route that closes a period, and nothing else; the one for a true outcome is empty until its route adds itself. A sealed
 /// class, not a record, so no copy constructor or <c>with</c> clone exists.</para>
 /// <para><b>No person.</b> The payload names no actor (uac-r2 U2, rules-engine R1): W5 reads the decider from the Decision Record's
 /// <c>sprk_confirmedby</c>. The caller's own check (Write on the renewal as the caller, and the record's confirmed-by equal to that caller) is
@@ -140,7 +140,7 @@ internal sealed class IpRenewalDecisionInput
     }
 
     /// <summary>
-    /// THE factory of a person's close (pinned, empty until its route adds itself): <paramref name="renewalId"/>, seen at <paramref name="seenVersion"/>, is
+    /// THE factory of a person's close (the route that closes a period, and nothing else; pinned): <paramref name="renewalId"/>, seen at <paramref name="seenVersion"/>, is
     /// closed with <paramref name="outcome"/>, as <paramref name="decisionRecordId"/> records it.
     /// </summary>
     internal static IpRenewalDecisionInput ForPersonClose(Guid renewalId, string outcome, Guid decisionRecordId, string seenVersion) =>

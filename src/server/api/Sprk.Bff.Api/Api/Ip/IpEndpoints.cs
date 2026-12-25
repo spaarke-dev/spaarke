@@ -20,13 +20,16 @@ namespace Sprk.Bff.Api.Api.Ip;
 /// <see cref="IpKeyFieldChange"/>). <c>PATCH /api/ip/rights/{id}/stage</c>: the typed stage change (task 023, FR-14;
 /// <see cref="IpStageChange"/>). <c>PATCH /api/ip/rights/{id}/base-date</c>: the typed base-date change (B4;
 /// <see cref="IpBaseDateChange"/>). <c>GET /api/ip/rights/{id}/reinstatement</c> and <c>POST /api/ip/rights/{id}/reinstate</c>: the reinstatement of a
-/// lapsed right and its preview (task 064; <see cref="IpStageChange"/>). Later IP tasks add their routes to this group.</para>
+/// lapsed right and its preview (task 064; <see cref="IpStageChange"/>). <c>GET</c> and <c>POST /api/ip/renewals/{id}/close-period</c>: a person closes a renewal
+/// period, and what the form shows before that (<see cref="IpRenewalByHand"/>). Later IP tasks add their routes to this group.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: <c>ChildRecordEndpoints</c> (the create and re-file of child
 /// records). Extension: its update core is the generic path the owner locked the key fields out of, so the typed change cannot
 /// live there without becoming the second update pipeline the owner rejected (E1, option A3). Cost of doing nothing: no route
 /// changes a right's office, number or family after create. The reinstatement pair (task 064): existing, the stage route; extension, its body and its
 /// write have no place for the office's date, the fee and the Decision Record they need; cost of doing nothing, a lapsed right goes back to an active
-/// stage with no record of the fee.</para>
+/// stage with no record of the fee. The close of a renewal period: existing, the engine's close of a Task and the generic update; extension, the first knows no
+/// period that is closed without its Task, and the second refuses the outcome columns; cost of doing nothing, a fee that another channel paid stays an open
+/// period for good.</para>
 /// </remarks>
 public static class IpEndpoints
 {
@@ -179,6 +182,42 @@ public static class IpEndpoints
             .ProducesProblem(StatusCodes.Status409Conflict)
             .ProducesProblem(StatusCodes.Status500InternalServerError);
 
+        // Close a renewal period by hand, slice S5. The route names the renewal; the caller's rights are asked on the renewal's right.
+        group.MapGet("/renewals/{id:guid}/close-period", PreviewClosePeriodAsync)
+            .WithName("PreviewIpRenewalClosePeriod")
+            .WithSummary("What closing a renewal period by hand would do")
+            .WithDescription("Internal users only, with Read on the renewal's right (404 ip_record_not_found when the renewal is not there or the caller may not " +
+                "read its right; 503 ip_renewal_access_not_checked when that could not be checked). 503 ip_renewal_close_not_available when no period is closed by hand here " +
+                "now. Answers the period, its due date, the last day the fee can be paid, the current outcome, the row version, each answer with whether it can be " +
+                "given now, and what stands in the way (a code and a text; null when the period can be closed). The period's open Tasks are closed with it. " +
+                "Writes nothing. 503 ip_renewal_tasks_unreadable when it cannot be told whether a Task of the period is being closed.")
+            .Produces<IpRenewalByHand.PeriodClosePreview>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status500InternalServerError)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+
+        group.MapPost("/renewals/{id:guid}/close-period", ClosePeriodAsync)
+            .WithName("CloseIpRenewalPeriod")
+            .WithSummary("Close a renewal period by hand")
+            .WithDescription("Internal users only, with Read and Write on the renewal's right (404 ip_record_not_found otherwise, one answer for a renewal that is not there " +
+                "and one the caller may not change). Body: outcome (PAID_OTHER_CHANNEL or NOT_PAYABLE), reason (1 to 2000 characters) and rowVersion (the version the " +
+                "preview answered). 400 ip_renewal_close_invalid or ip_renewal_close_reason_required. 503 ip_renewal_close_not_available when this answer cannot be given " +
+                "here now. 409 ip_renewal_close_design_item, ip_renewal_close_no_due_date, ip_renewal_period_not_open, ip_renewal_already_closed or " +
+                "ip_change_conflict. 409 ip_renewal_task_close_in_progress when somebody is closing a Task of the period. The decision is recorded first, then the period " +
+                "is closed. The same request sent again by the same person answers 200 and records nothing. 500 ip_renewal_close_not_confirmed: the period may already be " +
+                "closed; send the same request again.")
+            .Produces<IpRenewalByHand.PeriodClosed>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status500InternalServerError)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+
         // Task 027 (FR-04, FR-15, FR-27): the IP administrator routes, /api/ip/admin, behind the IP Administrator role. They declare their
         // own group (Api/Ip/IpAdminEndpoints.cs), so the route guard reads them in that file and no group is passed across files.
         app.MapIpAdminEndpoints();
@@ -262,6 +301,21 @@ public static class IpEndpoints
                 Sprk.Bff.Api.Infrastructure.Auth.TokenHelper.ExtractBearerTokenOrNull(httpContext)),
             resolveGateway: () => httpContext.RequestServices.GetService<Sprk.Bff.Api.Services.Ip.Engine.IIpRulesEngineGateway>(),
             bffApplicationIds: Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.BffApplicationIdsFrom(configuration));
+
+    internal static Task<IResult> PreviewClosePeriodAsync(
+        Guid id,
+        [FromServices] IpRenewalByHand renewals,
+        HttpContext httpContext,
+        CancellationToken ct) =>
+        renewals.PreviewCloseAsync(id, Sprk.Bff.Api.Infrastructure.Auth.TokenHelper.ExtractBearerTokenOrNull(httpContext), httpContext.TraceIdentifier, ct);
+
+    internal static Task<IResult> ClosePeriodAsync(
+        Guid id,
+        [FromBody] JsonElement body,
+        [FromServices] IpRenewalByHand renewals,
+        HttpContext httpContext,
+        CancellationToken ct) =>
+        renewals.CloseAsync(id, body, Sprk.Bff.Api.Infrastructure.Auth.TokenHelper.ExtractBearerTokenOrNull(httpContext), httpContext.TraceIdentifier, ct);
 
     internal static Task<IResult> ChangeBaseDateAsync(
         Guid id,

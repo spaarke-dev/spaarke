@@ -233,8 +233,18 @@ public sealed class IpRenewalCloseAvailabilityTests
         scope.ServiceProvider.GetServices<IIpRenewalCloseInProgress>().Should().ContainSingle().Which.Should().BeSameAs(engine);
     }
 
+    /// <summary>The real availability of a server whose engine has <paramref name="gateway"/>'s capabilities, with every other condition met: the switch is on and
+    /// the eight columns are secured and readable. For the tests of the routes that ask it.</summary>
+    internal static IpRenewalCloseAvailability Met(IIpRulesEngineGateway gateway, IConfiguration configuration, DataverseWebApiClient? metadata = null)
+    {
+        return new IpRenewalCloseAvailability(gateway, configuration, metadata ?? new Metadata(), Profiles(), NullLogger<IpRenewalCloseAvailability>.Instance);
+    }
+
+    /// <summary>A Dataverse whose application user may read the eight secured columns.</summary>
+    internal static IGenericEntityService Profiles() => new IpRenewalCloseAvailabilityTests()._entities.Object;
+
     /// <summary>The attribute metadata of the renewal table, every column secured once unless a test says otherwise.</summary>
-    private sealed class Metadata() : DataverseWebApiClient(
+    internal sealed class Metadata() : DataverseWebApiClient(
         new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Dataverse:ServiceUrl"] = "https://test.crm.dynamics.com" }).Build(),
         NullLogger<DataverseWebApiClient>.Instance, Mock.Of<Azure.Core.TokenCredential>())
     {

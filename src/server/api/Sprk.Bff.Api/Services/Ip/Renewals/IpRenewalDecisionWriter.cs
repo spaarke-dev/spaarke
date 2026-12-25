@@ -47,8 +47,8 @@ internal sealed record IpRenewalStandingAnswer
 /// <see cref="IIpRenewalTaskConfirmation"/>. Pin EMPTY until the engine's close path and its confirmation seam exist.</item>
 /// <item><see cref="RecordStandingDecisionAsync"/>: a standing instruction (PAY_AUTO, DO_NOT_RENEW), from W3's post-commit hand-off only
 /// (<c>IpRenewalPeriodWriter.HandOffStandingAsync</c>). See "The standing path" below.</item>
-/// <item><see cref="RecordPersonCloseAsync"/>: a person closes an open period as paid by another channel or not payable. Pin EMPTY until its route adds
-/// itself. See "Closed by hand" below.</item>
+/// <item><see cref="RecordPersonCloseAsync"/>: a person closes an open period as paid by another channel or not payable, from
+/// <see cref="IpRenewalByHand"/> only, which has checked the person's access. See "Closed by hand" below.</item>
 /// <item><see cref="RecordCorrectedOutcomeAsync"/>: the true outcome of a period stated as closed by mistake. Pin EMPTY until its route adds itself.</item>
 /// <item><see cref="ReadPeriodStandingAsync"/>: how a period stands now, for the rules engine's confirmation of a held item (rules-engine task 405n, uac-r2
 /// 2026-12-24). It writes nothing. It judges by the standing entry's own steps, in their order, under the right's lease.</item>
@@ -121,7 +121,7 @@ internal sealed record IpRenewalStandingAnswer
 /// pinned to another source of truth (the engine's record, a Task, the right's data); the lease, the row check and the write are shared. (3) Cost of doing
 /// nothing: a second writer of the outcome columns.</para>
 /// </remarks>
-internal sealed class IpRenewalDecisionWriter
+internal sealed partial class IpRenewalDecisionWriter
 {
     internal const string RecordTable = "sprk_decisionrecord";
     internal const string RecordIdColumn = "sprk_decisionrecordid";

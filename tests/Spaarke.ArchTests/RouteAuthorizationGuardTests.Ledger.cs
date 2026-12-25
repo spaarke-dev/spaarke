@@ -700,7 +700,9 @@ public partial class RouteAuthorizationGuardTests
             + "Task 035 adds PATCH /api/ip/{table}/{id:guid}/party (the typed change of an inventor link's or ownership row's rule columns), decided the same way. "
             + "Task 064 adds GET /api/ip/rights/{id:guid}/reinstatement and POST /api/ip/rights/{id:guid}/reinstate (the reinstatement of a lapsed right and its preview), decided the same way. "
             + "B4 adds PATCH /api/ip/rights/{id:guid}/base-date (the typed change of a right's two base dates): read as the caller, Write checked as the caller, "
-            + "written by the application (see its HandlerDecision)."),
+            + "written by the application (see its HandlerDecision). "
+            + "GET and POST /api/ip/renewals/{id:guid}/close-period (a person closes a renewal period, and what the form shows before): the caller's Read, and Write for the POST, on the renewal's right "
+            + "are asked AS THE CALLER before the availability, the row or a rule; a renewal that is not there and a right the caller may not use are one 404 (see their HandlerDecisions)."),
 
         // ---- IP administration: added by spaarke-ip-module-r1 task 027 (FR-04, FR-15, FR-27) ----
         new GovernedFile("Api/Ip/IpAdminEndpoints.cs", Scope.RouteLevelGate,
@@ -3120,6 +3122,19 @@ public partial class RouteAuthorizationGuardTests
             + "request, so a stage change committed in between is a 409 with nothing written. The dates are not field-secured (IpBaseDateChangeFieldSecurityGuardTests); the "
             + "Action update's one caller is pinned (IpCreatingActionWriterGuardTests). Known limits: rights checked before the write can change in between; the rules engine is "
             + "not told of a synced Action (Warning ip_base_date.engine_not_told, :218)."),
+        new HandlerDecision("GET /api/ip/renewals/{id:guid}/close-period", "PreviewClosePeriodAsync", "CallerRecordAccessProbe",
+            new[] { "IpRenewalByHand.PreviewCloseAsync", "IpRenewalByHand.CallerOfAsync" },
+            "spaarke-ip-module-r1, close a renewal period by hand, slice S5: internal users only (RequireInternalCallerAsync). IpRenewalByHand.CallerOfAsync identifies the caller (IpRenewalByHand.cs:97, OBO WhoAmI), reads app-only the row's "
+            + "lookup to its right and nothing else of the row (:103), and asks the caller's own rights on that right through CallerRecordAccessProbe (:111, OBO RetrievePrincipalAccess): Read is required. A renewal that is not "
+            + "there and a denied right are ONE 404 ip_record_not_found; a check that is not answered is 503 ip_renewal_access_not_checked. Only then the availability (503 ip_renewal_close_not_available), and "
+            + "only then the row's content is read app-only (IpRenewalDecisionWriter.LookAsync, caller-pinned). A Task that is being closed is named only to a caller whose Read on that Task is confirmed. Writes nothing."),
+        new HandlerDecision("POST /api/ip/renewals/{id:guid}/close-period", "ClosePeriodAsync", "CallerRecordAccessProbe",
+            new[] { "IpRenewalByHand.CloseAsync", "IpRenewalByHand.CallerOfAsync" },
+            "spaarke-ip-module-r1, close a renewal period by hand, slice S5: internal users only (RequireInternalCallerAsync); the shape is refused before any I/O (a closed set of properties). The caller check is the "
+            + "preview's (IpRenewalByHand.cs:113 CallerOfAsync), with Read AND Write on the renewal's right; then the availability with the chosen outcome (IpRenewalByHand.Close.cs:82); then the row is read app-only and judged. The writes are the "
+            + "application's: a keyed Decision Record that names the caller as the person who confirmed it (DecisionRecordWriter.WriteIpPeriodCloseAsync), then the renewal's outcome and decision columns by "
+            + "W5 (IpRenewalDecisionWriter.RecordPersonCloseAsync: under the right's lease, conditional on the version the person saw, judged again, and only with that record), then the raise to the rules engine. Each "
+            + "has this one caller (IpPeriodCloseCallerGuardTests, IpRenewalDecisionWriterCallerGuardTests). Known limit: rights checked before the write can change in between."),
         // ---- IP module lookups: added by spaarke-ip-module-r1 task 028 (allowed-parents is credited by its record filter, so it has no entry) ----
         new HandlerDecision("GET /api/ip/lookups/offices", "OfficesAsync", "IDataverseUserClient", Array.Empty<string>(),
             "spaarke-ip-module-r1 task 028 (FR-19 step 3): the shape is refused before any I/O (IpLookupEndpoints.cs:194 ipType, filingType); the filing types and "

@@ -11,10 +11,11 @@ internal abstract record IpRenewalCloseInProgressAnswer
     internal sealed record None : IpRenewalCloseInProgressAnswer;
 
     /// <summary>A Task of the period is being closed.</summary>
-    /// <param name="TaskName">The Task's name, for the person who has to finish it. Shown, never logged.</param>
+    /// <param name="TaskId">The Task (an <c>sprk_event</c>): its name and the person are shown only to a caller who may read it.</param>
+    /// <param name="TaskName">The Task's name, for the person who has to finish it. Never logged.</param>
     /// <param name="PersonId">Who started the close, as a <c>systemuserid</c>.</param>
     /// <param name="Since">When it was started.</param>
-    internal sealed record InProgress(string TaskName, Guid PersonId, DateTimeOffset Since) : IpRenewalCloseInProgressAnswer;
+    internal sealed record InProgress(Guid TaskId, string TaskName, Guid PersonId, DateTimeOffset Since) : IpRenewalCloseInProgressAnswer;
 
     /// <summary>It cannot be told now. Never read as <see cref="None"/>.</summary>
     internal sealed record Unavailable : IpRenewalCloseInProgressAnswer;

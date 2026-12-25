@@ -199,6 +199,39 @@ public static class IpRefusalCodes
     /// <summary>A renewal decision on a period that is not open.</summary>
     public const string RenewalPeriodNotOpen = "ip_renewal_period_not_open";
 
+    // Closing a renewal period by hand.
+
+    /// <summary>The request to close a renewal period is not one the route takes. Nothing was written. 400.</summary>
+    public const string RenewalCloseInvalid = "ip_renewal_close_invalid";
+
+    /// <summary>The reason is empty or too long, for a close, a stated mistake or a true outcome. Nothing was written. 400.</summary>
+    public const string RenewalCloseReasonRequired = "ip_renewal_close_reason_required";
+
+    /// <summary>Closing a period by hand, or this answer, is not available in this environment. Nothing was written. 503.</summary>
+    public const string RenewalCloseNotAvailable = "ip_renewal_close_not_available";
+
+    /// <summary>Whether the caller may use the right could not be checked. Nothing was written. A retry may succeed. 503.</summary>
+    public const string RenewalAccessNotChecked = "ip_renewal_access_not_checked";
+
+    /// <summary>The renewal is of a design item, which is not closed by hand. Nothing was written. 409.</summary>
+    public const string RenewalCloseDesignItem = "ip_renewal_close_design_item";
+
+    /// <summary>The renewal has no due date. Nothing was written. 409.</summary>
+    public const string RenewalCloseNoDueDate = "ip_renewal_close_no_due_date";
+
+    /// <summary>Somebody is closing a Task of the period, and that close is not finished. Nothing was written. 409.</summary>
+    public const string RenewalTaskCloseInProgress = "ip_renewal_task_close_in_progress";
+
+    /// <summary>Whether a Task of the period is being closed could not be read. Nothing was written. A retry may succeed. 503.</summary>
+    public const string RenewalTasksUnreadable = "ip_renewal_tasks_unreadable";
+
+    /// <summary>The period is already closed: by another person, with another reason, or with another answer. Nothing was written. 409.</summary>
+    public const string RenewalAlreadyClosed = "ip_renewal_already_closed";
+
+    /// <summary>The change was sent and its outcome is not known: the period MAY already be changed. Send the identical request again: it is never recorded
+    /// twice. 500.</summary>
+    public const string RenewalCloseNotConfirmed = "ip_renewal_close_not_confirmed";
+
     /// <summary>Registry path (<see cref="IpRenewalRowIdCheck"/>): a renewal create names no right, or no period from 1 to
     /// <see cref="IpRenewalRowId.MaxPeriod"/>.</summary>
     public const string RenewalIdentityIncomplete = "ip_renewal_identity_incomplete";

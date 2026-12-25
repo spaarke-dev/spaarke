@@ -113,6 +113,8 @@ public static class IpModule
         services.TryAddSingleton<Sprk.Bff.Api.Services.Ip.Renewals.IIpRenewalCloseInProgress,
             Sprk.Bff.Api.Services.Ip.Renewals.NoEngineRenewalCloseInProgress>();
         services.AddScoped<Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalCloseAvailability>();
+        // Slice S5: what the routes under /api/ip/renewals/{id} do for a person. Scoped, as the W5 that it asks. Justification in the type's remarks.
+        services.AddScoped<Sprk.Bff.Api.Services.Ip.IpRenewalByHand>();
         // The standing path (uac-r2 ruling on the 064a stop point, option (b)) writes its keyed record FIRST, as the Decision Record writer,
         // through WriteIpRenewalDecisionAsync; this factory is that entry's ONE caller (IL-pinned), and W5 reads the record back and checks it.
         services.AddScoped(sp =>

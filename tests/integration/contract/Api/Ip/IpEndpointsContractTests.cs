@@ -45,10 +45,11 @@ namespace Sprk.Bff.Api.Tests.Contract.Api.Ip;
 /// </summary>
 /// <remarks><see cref="CustomWebAppFactory"/>'s fake handler authenticates on any <c>Authorization</c> header and answers 401
 /// without one, so the unauthenticated cases need no other fixture.</remarks>
-public class IpEndpointsContractTests
+public partial class IpEndpointsContractTests
     : SharedHostTest<IpEndpointsContractTests.IpHostFixture>, IClassFixture<IpEndpointsContractTests.IpHostFixture>
 {
     private static readonly Guid Right = Guid.Parse("a0210000-0000-4000-8000-0000000000c1");
+    private static readonly Guid Renewal = Guid.Parse("a0210000-0000-4000-8000-0000000000c2");
     private readonly IpHostFixture _factory;
 
     public IpEndpointsContractTests(IpHostFixture factory) : base(factory)
@@ -88,6 +89,8 @@ public class IpEndpointsContractTests
             IdentitySlot = SharedHost.CreateSlot<ISystemUserIdentityResolver>();
             RecordsSlot = SharedHost.CreateSlot<DecisionRecordWriter>();
             GatewaySlot = SharedHost.CreateSlot<IIpRulesEngineGateway>();
+            InProgressSlot = SharedHost.CreateSlot<IIpRenewalCloseInProgress>();
+            MetadataSlot = SharedHost.CreateSlot<DataverseWebApiClient>();
         }
 
         public SharedHostFixture SharedHost { get; }
@@ -107,6 +110,12 @@ public class IpEndpointsContractTests
 
         /// <summary>The rules engine's seam; the host's own unless a test sets one.</summary>
         internal Slot<IIpRulesEngineGateway> GatewaySlot { get; }
+
+        /// <summary>Whether a Task of a period is being closed; the host's own answer unless a test sets one.</summary>
+        internal Slot<IIpRenewalCloseInProgress> InProgressSlot { get; }
+
+        /// <summary>The attribute metadata; the host's own client unless a test sets one.</summary>
+        public Slot<DataverseWebApiClient> MetadataSlot { get; }
 
         protected override void ConfigureWebHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder)
         {
@@ -130,6 +139,12 @@ public class IpEndpointsContractTests
                 var defaultGateway = RegisteredDefault.Of<IIpRulesEngineGateway>(services);
                 services.RemoveAll<IIpRulesEngineGateway>();
                 services.AddScoped(sp => GatewaySlot.IsSet ? GatewaySlot.Current : defaultGateway(sp));
+                var defaultInProgress = RegisteredDefault.Of<IIpRenewalCloseInProgress>(services);
+                services.RemoveAll<IIpRenewalCloseInProgress>();
+                services.AddTransient(sp => InProgressSlot.IsSet ? InProgressSlot.Current : defaultInProgress(sp));
+                var defaultMetadata = RegisteredDefault.Of<DataverseWebApiClient>(services);
+                services.RemoveAll<DataverseWebApiClient>();
+                services.AddTransient(sp => MetadataSlot.IsSet ? MetadataSlot.Current : defaultMetadata(sp));
             });
         }
     }
@@ -183,6 +198,14 @@ public class IpEndpointsContractTests
             new { stageId = Right, reinstatedOn = "2020-12-01", fee = "NOT_APPLICABLE", shownLapsedPeriod = (int?)null, rowVersion = "7" }),
     ];
 
+    /// <summary>One complete request for each route of the group about a renewal. They ask for the caller's rights before anything else, so the read they reach first
+    /// is another one than that of <see cref="GroupRequests"/>.</summary>
+    private static readonly (string Method, string Path, object? Body)[] RenewalRequests =
+    [
+        ("GET", $"/api/ip/renewals/{Renewal:D}/close-period", null),
+        ("POST", $"/api/ip/renewals/{Renewal:D}/close-period", new { outcome = "PAID_OTHER_CHANNEL", reason = "why", rowVersion = "1" }),
+    ];
+
     private async Task<HttpResponseMessage> SendAsync((string Method, string Path, object? Body) request)
     {
         var client = _factory.CreateClient();
@@ -205,7 +228,7 @@ public class IpEndpointsContractTests
         _factory.AppSlot.Set(application.Object);
         CallerIs(caller);
 
-        foreach (var request in GroupRequests)
+        foreach (var request in GroupRequests.Concat(RenewalRequests))
         {
             var response = await SendAsync(request);
             response.StatusCode.Should().Be(HttpStatusCode.Forbidden, request.Path);

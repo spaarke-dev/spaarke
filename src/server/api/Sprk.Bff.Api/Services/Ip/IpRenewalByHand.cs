@@ -1,0 +1,225 @@
+using System.Globalization;
+using System.Text.Json;
+using Spaarke.Dataverse;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
+using Sprk.Bff.Api.Services.Ip.Engine;
+using Sprk.Bff.Api.Services.Ip.Renewals;
+using Sprk.Bff.Api.Services.Signals;
+
+namespace Sprk.Bff.Api.Services.Ip;
+
+/// <summary>
+/// spaarke-ip-module-r1, close a renewal period by hand: what the routes under <c>/api/ip/renewals/{id}</c> do for a person. This part has what they share; each
+/// route has its own part.
+/// </summary>
+/// <remarks>
+/// <para><b>Order, the same for each route.</b> (1) The request's shape. (2) The caller: who they are, and their rights on the renewal's right, asked as the
+/// caller. For that only the row's lookup to its right is read, as the application. A renewal that is not there and a right the caller may not use give ONE
+/// answer (404), whatever comes after. (3) <see cref="IpRenewalCloseAvailability"/>, with the outcome the person chose. (4) Only now the row's content, and the
+/// rules. (5) The Decision Record. (6) W5 (<see cref="IpRenewalDecisionWriter"/>), the only writer of the row, which judges everything again under the right's
+/// lease. (7) The raise to the rules engine. Nothing is written before (5).</para>
+/// <para><b>From (5) on the request's cancellation is not used</b>: a person who leaves the page stops neither the write nor the raise that follows it.</para>
+/// <para><b>A repeat</b> of a request that was carried out writes nothing and raises again: that is how a raise that was lost is repaired.</para>
+/// <para><b>Answers</b> are ProblemDetails with a stable code and a text for the person, which has no internal code of the server's checks. <b>Logs</b> carry ids and codes only; a
+/// reason, a reference and a Task's name are never logged (ADR-015).</para>
+/// <para><b>Component justification (CLAUDE.md section 11).</b> Existing: <see cref="IpStageChange"/>, whose pattern this follows. Extension: that one writes
+/// the right as the caller's change and asks for Append; this writes a renewal through W5 and must not tell a caller without access that the renewal exists.
+/// Cost of doing nothing: no route closes a period by hand, and a period closed by mistake cannot be corrected.</para>
+/// </remarks>
+internal sealed partial class IpRenewalByHand
+{
+    private const string Tag = "[IP-RENEWAL-BY-HAND]";
+    private const string RightSet = "sprk_iprights";
+    private const string EventSet = "sprk_events";
+
+    /// <summary>The access question itself could not be asked: the caller is not known, the row's right could not be read, or the rights were not answered.</summary>
+    internal const string CallerUnknownCode = "ip_renewal_by_hand.caller_unknown";
+    internal const string RightNotReadCode = "ip_renewal_by_hand.right_not_read";
+    internal const string RightsNotAnsweredCode = "ip_renewal_by_hand.rights_not_answered";
+
+    private const string NothingChanged = "so nothing was changed.";
+    private const string MakeActiveFirst =
+        "A right that is closed must be made active again first: a lapsed right by its reinstatement, any other by a change of its stage.";
+
+    private readonly IGenericEntityService _entities;
+    private readonly CallerRecordAccessProbe _callerAccess;
+    private readonly IpRenewalCloseAvailability _availability;
+    private readonly IIpRenewalCloseInProgress _inProgress;
+    private readonly DecisionRecordWriter _records;
+    private readonly IpRenewalDecisionWriter _decisions;
+    private readonly IpReinstatementReader _reinstatements;
+    private readonly IIpRulesEngineGateway _gateway;
+    private readonly TimeProvider _time;
+    private readonly ILogger<IpRenewalByHand> _logger;
+
+    public IpRenewalByHand(
+        IGenericEntityService entities, CallerRecordAccessProbe callerAccess, IpRenewalCloseAvailability availability, IIpRenewalCloseInProgress inProgress,
+        DecisionRecordWriter records, IpRenewalDecisionWriter decisions, IpReinstatementReader reinstatements, IIpRulesEngineGateway gateway,
+        ILogger<IpRenewalByHand> logger, TimeProvider? time = null)
+    {
+        _entities = entities ?? throw new ArgumentNullException(nameof(entities));
+        _callerAccess = callerAccess ?? throw new ArgumentNullException(nameof(callerAccess));
+        _availability = availability ?? throw new ArgumentNullException(nameof(availability));
+        _inProgress = inProgress ?? throw new ArgumentNullException(nameof(inProgress));
+        _records = records ?? throw new ArgumentNullException(nameof(records));
+        _decisions = decisions ?? throw new ArgumentNullException(nameof(decisions));
+        _reinstatements = reinstatements ?? throw new ArgumentNullException(nameof(reinstatements));
+        _gateway = gateway ?? throw new ArgumentNullException(nameof(gateway));
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _time = time ?? TimeProvider.System;
+    }
+
+    /// <summary>A caller whose rights on the renewal's right were confirmed.</summary>
+    private sealed record Caller(Guid RenewalId, Guid RightId, Guid Person, string? Token);
+
+    /// <summary>What a person is told instead of the change.</summary>
+    internal sealed record Refusal(int Status, string Code, string Detail);
+
+    // =====================================================================================
+    // Who asks
+    // =====================================================================================
+
+    /// <summary>
+    /// Step (2): the caller, with Read on the right of <paramref name="renewalId"/>, and Write for a change. The caller is identified before anything is read. A
+    /// row that is not there has its rights asked as well, of an id that is no right, so the answer and the time it takes are those of a denied one. A check
+    /// that was not answered is a retry and never a yes.
+    /// </summary>
+    private async Task<(Caller? Caller, Refusal? Refusal)> CallerOfAsync(Guid renewalId, string? token, bool writes, CancellationToken ct)
+    {
+        (Caller?, Refusal?) NotChecked(string code, Exception? fault = null)
+        {
+            _logger.LogError("{Tag} access not checked | RenewalId: {RenewalId} | Code: {Code} | Exception: {ExceptionType}",
+                Tag, renewalId, code, fault?.GetType().Name ?? "none");
+            return (null, new Refusal(StatusCodes.Status503ServiceUnavailable, IpErrorCodes.RenewalAccessNotChecked,
+                $"Whether you may use this renewal could not be checked, {NothingChanged} Try again in a few minutes."));
+        }
+
+        if (await _callerAccess.GetCallerSystemUserIdAsync(token, ct).ConfigureAwait(false) is not { } person || person == Guid.Empty)
+            return NotChecked(CallerUnknownCode);
+
+        Guid? right;
+        try
+        {
+            right = await IpRenewalHistorySource.ReadRightOfAsync(_entities, renewalId, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            return NotChecked(RightNotReadCode, ex);
+        }
+
+        var needed = writes ? AccessRights.Read | AccessRights.Write : AccessRights.Read;
+        if (await _callerAccess.GetCallerRightsForAuthorizationGateOrUnknownAsync(token, RightSet, right ?? renewalId, ct).ConfigureAwait(false) is not { } held)
+            return NotChecked(RightsNotAnsweredCode);
+        return right is { } rightId && (held & needed) == needed
+            ? (new Caller(renewalId, rightId, person, token), null)
+            : (null, new Refusal(StatusCodes.Status404NotFound, IpErrorCodes.RecordNotFound, "The renewal was not found, or you may not use it."));
+    }
+
+    private static Refusal NotAvailable() => new(StatusCodes.Status503ServiceUnavailable, IpErrorCodes.RenewalCloseNotAvailable,
+        $"This is not available here now, {NothingChanged}");
+
+    // =====================================================================================
+    // W5's codes, in words for the person
+    // =====================================================================================
+
+    /// <summary>What the person is told for a code of W5, from its look at the row or from its result. A code this does not know is a failed check.</summary>
+    internal static Refusal RefusalOf(string code) => code switch
+    {
+        IpRenewalDecisionRules.ChangedCode => Changed,
+        IpRenewalDecisionRules.NotFoundCode => new(StatusCodes.Status409Conflict, IpErrorCodes.RenewalPeriodNotOpen,
+            $"The right is closed or not active, or this renewal is not one that is changed by hand, {NothingChanged} {MakeActiveFirst}"),
+        IpRenewalDecisionRules.DecisionClosedCode => new(StatusCodes.Status409Conflict, IpErrorCodes.RenewalPeriodNotOpen,
+            $"This period is not open, {NothingChanged}"),
+        IpRenewalDecisionRules.BusyCode or IpRenewalDecisionRules.LeaseLostCode => new(StatusCodes.Status503ServiceUnavailable, code,
+            $"Another change to the renewals of this right is running, {NothingChanged} Try again in a moment."),
+        IpRenewalPeriodRules.ReinstatementUnavailableCode => new(StatusCodes.Status503ServiceUnavailable, code,
+            $"Whether this right was reinstated could not be checked, {NothingChanged} Try again in a few minutes."),
+        IpRenewalPeriodRules.ReinstatementNotTrustedCode => new(StatusCodes.Status409Conflict, code,
+            $"The record of this right's reinstatement cannot be used, {NothingChanged} Ask an administrator to look at it."),
+        IpRenewalPeriodRules.HistoryUnreadableCode => new(StatusCodes.Status409Conflict, code,
+            $"The renewals of this right do not fit together, {NothingChanged} Ask an administrator to look at them."),
+        IpRenewalDecisionRules.DecisionRecordInvalidCode => new(StatusCodes.Status409Conflict, code,
+            $"The Decision Record of this change cannot be used, {NothingChanged} Ask an administrator to look at it."),
+        IpRenewalDecisionRules.RecordOfEarlierRowCode => new(StatusCodes.Status409Conflict, code,
+            $"This renewal was deleted and created again in between, {NothingChanged} Reload it and close it again."),
+        // The write was sent, or may have been, and nothing says how it ended.
+        IpRenewalDecisionRules.UnavailableCode => new(StatusCodes.Status500InternalServerError, IpErrorCodes.RenewalCloseNotConfirmed,
+            "The change could not be confirmed, so the period may already be changed. Send the same request again: it is never recorded twice."),
+        _ => CheckFailed,
+    };
+
+    private static Refusal Changed { get; } = new(StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict,
+        $"The renewal changed in between, {NothingChanged} Reload it and try again.");
+
+    private static Refusal CheckFailed { get; } = new(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
+        $"The change could not be checked or recorded, {NothingChanged} Try again in a few minutes.");
+
+    // =====================================================================================
+    // Shared steps
+    // =====================================================================================
+
+    /// <summary>
+    /// The answer of <paramref name="work"/>, as HTTP. A fault that reaches this comes from a read or from the Decision Record: W5 and the raises answer theirs. So
+    /// no row was changed.
+    /// </summary>
+    private async Task<IResult> AnswerAsync(Guid renewalId, string traceId, Func<Task<(IResult? Result, Refusal? Refusal)>> work, CancellationToken ct)
+    {
+        Refusal refusal;
+        try
+        {
+            var answer = await work().ConfigureAwait(false);
+            if (answer.Result is { } result)
+                return result;
+            refusal = answer.Refusal ?? CheckFailed;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            // The fault itself is not logged: it may carry what was sent (ADR-015).
+            _logger.LogError("{Tag} fault | RenewalId: {RenewalId} | Exception: {ExceptionType} | Reason: {Reason} | TraceId: {TraceId}",
+                Tag, renewalId, ex.GetType().Name, (ex as DecisionRecordRefusedException)?.Reason ?? "none", traceId);
+            refusal = CheckFailed;
+        }
+
+        _logger.LogWarning("{Tag} refused | RenewalId: {RenewalId} | Status: {Status} | Code: {Code} | TraceId: {TraceId}",
+            Tag, renewalId, refusal.Status, refusal.Code, traceId);
+        return IpKeyFieldChange.Problem(refusal.Status, refusal.Code, refusal.Detail, traceId);
+    }
+
+    /// <summary>Whether the engine did not take the raise now, so what follows from the change comes with the daily check.</summary>
+    private static bool FollowsLater(IpRaiseOutcome outcome) => outcome.Kind is not (IpRaiseOutcomeKind.Enqueued or IpRaiseOutcomeKind.AlreadyEnqueued);
+
+    /// <summary>
+    /// The properties of a JSON object, by name: each of <paramref name="required"/> once, each of <paramref name="optional"/> at most once, and no other. Else
+    /// what is wrong, in words for the person.
+    /// </summary>
+    private static (IReadOnlyDictionary<string, JsonElement>? Values, string? Problem) PropertiesOf(JsonElement body, string[] required, string[]? optional = null)
+    {
+        if (body.ValueKind != JsonValueKind.Object)
+            return (null, "The request must be a JSON object.");
+        var values = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        foreach (var property in body.EnumerateObject())
+        {
+            if (!required.Contains(property.Name, StringComparer.Ordinal) && optional?.Contains(property.Name, StringComparer.Ordinal) != true)
+                return (null, "The request has a property that is not part of it.");
+            if (!values.TryAdd(property.Name, property.Value))
+                return (null, $"'{property.Name}' is named twice.");
+        }
+
+        return required.FirstOrDefault(name => !values.ContainsKey(name)) is { } missing ? (null, $"'{missing}' is required.") : (values, null);
+    }
+
+    private static string? TextOf(JsonElement value) => value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    /// <summary>The row version as the person saw it: digits, as Dataverse writes it. Null for anything else.</summary>
+    private static string? RowVersionOf(JsonElement value) =>
+        long.TryParse(TextOf(value), NumberStyles.None, CultureInfo.InvariantCulture, out var version) ? version.ToString(CultureInfo.InvariantCulture) : null;
+
+    /// <summary>The reason without the space around it, as its record keeps it; null when it is empty or too long.</summary>
+    private static string? ReasonOf(JsonElement value) =>
+        TextOf(value)?.Trim() is { Length: > 0 and <= IpRenewalDecisionInput.ReasonMaxLength } reason ? reason : null;
+
+    private static Refusal ReasonRequired { get; } = new(StatusCodes.Status400BadRequest, IpErrorCodes.RenewalCloseReasonRequired,
+        $"Give a reason of 1 to {IpRenewalDecisionInput.ReasonMaxLength} characters.");
+
+    private static string? Text(DateOnly? date) => date?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+}

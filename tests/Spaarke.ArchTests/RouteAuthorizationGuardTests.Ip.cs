@@ -17,7 +17,7 @@ public partial class RouteAuthorizationGuardTests
     /// <summary>The five endpoint files under <c>/api/ip</c> and how many routes each maps today: that the scan finds them, not what it may find.</summary>
     private static readonly IReadOnlyDictionary<string, int> KnownIpRoutes = new Dictionary<string, int>(StringComparer.Ordinal)
     {
-        ["Api/Ip/IpEndpoints.cs"] = 7,
+        ["Api/Ip/IpEndpoints.cs"] = 9,
         ["Api/Ip/IpAdminEndpoints.cs"] = 5,
         ["Api/Ip/IpFactEndpoints.cs"] = 1,
         ["Api/Ip/IpFamilyWizardEndpoints.cs"] = 2,

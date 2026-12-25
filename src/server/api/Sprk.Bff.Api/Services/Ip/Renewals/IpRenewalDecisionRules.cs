@@ -911,14 +911,21 @@ internal static class IpRenewalDecisionRules
         });
     }
 
+    /// <summary>Whether a person can close the period: no outcome or on hold, no Abandon as its current decision, no lapse, and not left behind by a
+    /// reinstatement (<see cref="IpRenewalHistory.IsSkipped"/>).</summary>
+    internal static bool TakesPersonClose(IpRenewalDecisionRow row, int? skippedThroughPeriod)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        return !IsAbandoned(row) && !IsDecisionClosed(row) && !IpRenewalHistory.IsSkipped(row, skippedThroughPeriod);
+    }
+
     /// <summary>
-    /// A person's close. Only an open period takes one: no outcome or on hold, no Abandon as its current decision, no lapse, and not left behind by a
-    /// reinstatement (<see cref="IpRenewalHistory.IsSkipped"/>). The record must be of the row as it stands, else the row moved after the record was made:
+    /// A person's close. Only a period that <see cref="TakesPersonClose"/> takes one. The record must be of the row as it stands, else the row moved after the record was made:
     /// <see cref="ChangedCode"/>.
     /// </summary>
     private static IpRenewalDecisionVerdict DecidePersonClose(IpPeriodCloseFacts close, IpRenewalDecisionRow row, Guid by, int? skippedThroughPeriod)
     {
-        if (IsAbandoned(row) || IsDecisionClosed(row) || IpRenewalHistory.IsSkipped(row, skippedThroughPeriod))
+        if (!TakesPersonClose(row, skippedThroughPeriod))
             return IpRenewalDecisionVerdict.Refuse(DecisionClosedCode);
         if (close.PriorOutcome != IpRenewalDecisionKey.OutcomeText(row.Outcome) || close.PriorDecision != IpRenewalDecisionKey.PriorText(row.Decision)
             || StoredOn(close.PriorDecidedOn) != StoredOn(row.DecidedOn) || close.DueDate != row.DueDate
