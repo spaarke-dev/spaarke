@@ -333,6 +333,88 @@ public class IpEndpointsContractTests
         body.RootElement.GetProperty("errorCode").GetString().Should().Be(IpErrorCodes.ReinstatementInvalid);
     }
 
+    private static Mock<IIpRulesEngineGateway> EngineThatTakesAReinstatement()
+    {
+        var gateway = new Mock<IIpRulesEngineGateway>(MockBehavior.Strict);
+        gateway.SetupGet(g => g.Capabilities).Returns(new IpRulesEngineCapabilities(false, false, false, TakesReinstatement: true));
+        return gateway;
+    }
+
+    private static readonly (string Method, string Path, object? Body) PreviewRequest = GroupRequests.Single(r => r.Path.Contains("/reinstatement?"));
+    private static readonly (string Method, string Path, object? Body) ReinstateRequest = GroupRequests.Single(r => r.Path.EndsWith("/reinstate"));
+
+    [Fact]
+    public Task ReinstatementPreview_AsTheApplicationIsRegistered_Returns409NotAvailable_AndReadsNoRenewalAndNoRecord() => IsNotAvailableAsync(PreviewRequest);
+
+    [Fact]
+    public Task Reinstate_AsTheApplicationIsRegistered_Returns409NotAvailable_AndReadsNoRenewalAndNoRecord_AndWritesNothing() => IsNotAvailableAsync(ReinstateRequest);
+
+    /// <summary>The host's own rules engine gateway: it does not take a reinstatement. The caller may change the right, which is closed as lapsed.</summary>
+    private async Task IsNotAvailableAsync((string Method, string Path, object? Body) request)
+    {
+        var caller = new IpKeyFieldChangeTests.ScriptedCaller { OnPatch = () => throw new InvalidOperationException("nothing is written") };
+        caller.Rows[$"sprk_iprights({Right:D})"] = new()
+        {
+            ["sprk_iptype"] = 100000000L,
+            ["_sprk_stageid_value"] = Guid.NewGuid().ToString("D"),
+            ["sprk_lifecycle"] = 659490003L,
+            ["_sprk_closedreasonid_value"] = Guid.NewGuid().ToString("D"),
+            ["versionnumber"] = 7L,
+        };
+        caller.Rows["WhoAmI()"] = new() { ["UserId"] = Guid.NewGuid().ToString("D") };
+        caller.Rows["sprk_iprightlinks"] = new() { ["value"] = Array.Empty<object>() };
+        var probe = new Mock<CallerRecordAccessProbe>(MockBehavior.Strict, new HttpClient(), new ConfigurationBuilder().Build(),
+            NullLogger<CallerRecordAccessProbe>.Instance, null!, null!);
+        probe.Setup(p => p.GetCallerRightsForRecordsOrUnknownAsync(It.IsAny<string?>(), It.IsAny<IReadOnlyList<(string, Guid)>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([AccessRights.Read | AccessRights.Write | AccessRights.Append]);
+        var application = new Mock<IGenericEntityService>(MockBehavior.Strict);
+        IpKeyFieldChangeTests.ApplicationReadsTheStoredStatus(application, caller, Right);
+        var writer = new DecisionRecordWriterTests.Harness();
+        _factory.CallerSlot.Set(caller);
+        _factory.ProbeSlot.Set(probe.Object);
+        _factory.AppSlot.Set(application.Object);
+        _factory.RecordsSlot.Set(IpReinstatementTests.WriterOver(writer));
+
+        var response = await SendAsync(request);
+
+        var json = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict, json);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
+        using var body = JsonDocument.Parse(json);
+        body.RootElement.GetProperty("errorCode").GetString().Should().Be("ip_reinstatement.not_available");
+        body.RootElement.GetProperty("reasonCode").GetString().Should().Be("ip_reinstatement.not_available");
+        body.RootElement.GetProperty("correlationId").GetString().Should().NotBeNullOrEmpty();
+        body.RootElement.GetProperty("detail").GetString().Should().Be("Reinstating a right is not available yet.");
+        application.Invocations.Should().ContainSingle("the one read is the right's own stored status")
+            .Which.Arguments.Should().Contain("sprk_ipright").And.Contain(Right);
+        caller.Reads.Should().OnlyContain(r => r == IpKeyFieldChangeTests.ApplicationRead || r.StartsWith("sprk_iprights(")
+            || r.StartsWith("sprk_iprightlinks?") || r.StartsWith("WhoAmI"), "the right as the caller, and who they are");
+        writer.Org.Invocations.Should().BeEmpty();
+        writer.Entities.Invocations.Should().BeEmpty();
+    }
+
+    /// <summary>A right the caller may not read and a right that does not exist have one answer, so neither route says which it is.</summary>
+    [Fact]
+    public async Task ReinstatementRoutes_ForARightTheCallerCannotRead_AnswerAsForOneThatDoesNotExist()
+    {
+        foreach (var request in new[] { PreviewRequest, ReinstateRequest })
+        {
+            var answers = new List<string>();
+            foreach (var denied in new[] { true, false })
+            {
+                var caller = new IpKeyFieldChangeTests.ScriptedCaller();
+                (denied ? caller.Denied : caller.Missing).Add($"sprk_iprights({Right:D})");
+                _factory.CallerSlot.Set(caller);
+                var response = await SendAsync(request);
+                using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+                answers.Add($"{(int)response.StatusCode} " + string.Join("|", body.RootElement.EnumerateObject()
+                    .Where(p => p.Name is not ("correlationId" or "traceId")).Select(p => $"{p.Name}={p.Value}")));
+            }
+
+            answers[0].Should().StartWith("404 ").And.Contain(IpErrorCodes.RecordNotFound).And.Be(answers[1]);
+        }
+    }
+
     /// <summary>The preview over HTTP: the JSON names the form reads, for a lapsed right with one open lapsed period.</summary>
     [Fact]
     public async Task ReinstatementPreview_ForALapsedRight_AnswersTheFormsJson()
@@ -372,6 +454,7 @@ public class IpEndpointsContractTests
         _factory.CallerSlot.Set(caller);
         _factory.ProbeSlot.Set(probe.Object);
         _factory.AppSlot.Set(application.Object);
+        _factory.GatewaySlot.Set(EngineThatTakesAReinstatement().Object);
         var client = _factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "test-token");
 
@@ -429,7 +512,7 @@ public class IpEndpointsContractTests
         var writer = new DecisionRecordWriterTests.Harness();
         IpReinstatementTests.FiledUnder(writer, Right, family);
         writer.Org.Setup(o => o.ExecuteAsync(It.IsAny<ExecuteTransactionRequest>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ExecuteTransactionResponse());
-        var gateway = new Mock<IIpRulesEngineGateway>(MockBehavior.Strict);
+        var gateway = EngineThatTakesAReinstatement();
         gateway.Setup(g => g.RaiseReinstatementAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(IpRaiseOutcome.NoEngine);
         _factory.CallerSlot.Set(caller);
@@ -454,6 +537,7 @@ public class IpEndpointsContractTests
         writer.Org.Verify(o => o.ExecuteAsync(
             It.Is<ExecuteTransactionRequest>(t => t.Requests.OfType<CreateRequest>().Single().Target.Id == record), It.IsAny<CancellationToken>()), Times.Once);
         gateway.Verify(g => g.RaiseReinstatementAsync(record, Right, person, It.IsAny<CancellationToken>()), Times.Once);
+        gateway.VerifyGet(g => g.Capabilities);
         gateway.VerifyNoOtherCalls();
     }
 

@@ -84,9 +84,9 @@ internal interface IIpRulesEngineGateway
     Task<IpRaiseOutcome> RaiseReopenedAsync(Guid rightId, long movedFromVersion, Guid actingUserId, CancellationToken ct);
 
     /// <summary>
-    /// Close a renewal period by hand, slice S4: what the engine takes of the three raises below. A constant of each implementation. A true value is set in the
+    /// Close a renewal period by hand, slice S4: what the engine takes of the three raises below, and of a reinstatement. A constant of each implementation. A true value is set in the
     /// change that makes the implementation take that raise (<c>IpEngineCapabilityGuardTests</c>); <c>IpRenewalCloseAvailability</c> reads it before a person
-    /// may close a period.
+    /// may close a period, and the reinstatement routes before a right may be reinstated.
     /// </summary>
     IpRulesEngineCapabilities Capabilities { get; }
 

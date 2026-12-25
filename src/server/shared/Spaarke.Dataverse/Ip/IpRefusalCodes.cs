@@ -253,8 +253,12 @@ public static class IpRefusalCodes
     // ── Reinstatement (task 064, slice R1a) ───────────────────────────────────────────────────────────────────────────
 
     /// <summary>Task 064: a right closed as lapsed is moved to a stage that does not close, or given another closed reason although
-    /// its renewals show a lapse. Reinstate it; then close it with the right reason if it must be closed. Nothing was written. 400.</summary>
+    /// its renewals show a lapse. A reinstatement comes first, once it is available. Nothing was written. 400.</summary>
     public const string ReinstatementRequired = "ip_stage.reinstatement_required";
+
+    /// <summary>Task 064: reinstating a right is not available yet, because the rules engine does not take a reinstatement. Asked after the caller's access to the
+    /// right and before anything else, for a repeat too. Nothing was read of its renewals or records, and nothing was written. 409.</summary>
+    public const string ReinstatementNotAvailable = "ip_reinstatement.not_available";
 
     /// <summary>Task 064: a reinstatement names an unknown property, leaves out a required one, gives a value of the wrong shape or a date
     /// that is in the future, before the right started or before the lapsed period was due. Nothing was written. 400.</summary>

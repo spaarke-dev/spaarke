@@ -17,6 +17,10 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// a right here (<see cref="ReinstatementRequiredAsync"/>).
 /// </summary>
 /// <remarks>
+/// <para><b>Available when the rules engine takes a reinstatement.</b> Both routes ask <see cref="Engine.IpRulesEngineCapabilities.TakesReinstatement"/> after the
+/// request's shape and the caller's access to the right, and before anything else (<see cref="NotAvailableRefusal"/>): until it is true they answer 409
+/// <see cref="IpErrorCodes.ReinstatementNotAvailable"/>, for a repeat of a recorded reinstatement too, no renewal and no Decision Record is read and nothing is
+/// written. Not wired, or no answer, is a no. Enforced by: <c>IpReinstatementAvailabilityGuardTests</c>.</para>
 /// <para><b>Checked as the caller, exactly as the stage change.</b> The right is read as the caller, their Write and Append on it are confirmed before
 /// any rule, the classification, status and base-date rules run on the right as it will be, and their AppendTo on the stage is confirmed. Then the
 /// right's renewal history is read as the application. Then the writer identity writes the right and its Decision Record in ONE transaction,
@@ -150,14 +154,41 @@ internal static partial class IpStageChange
     }
 
     // =====================================================================================
+    // Whether a right can be reinstated here
+    // =====================================================================================
+
+    private const string NotAvailableDetail = "Reinstating a right is not available yet.";
+
+    /// <summary>The refusal while the rules engine does not take a reinstatement; <c>null</c> when it does.</summary>
+    private static IResult? NotAvailableRefusal(Guid id, Func<Engine.IIpRulesEngineGateway?>? resolveGateway, ILogger logger, string traceId) =>
+        TakesReinstatement(id, resolveGateway, logger, traceId)
+            ? null
+            : Refuse(id, StatusCodes.Status409Conflict, IpErrorCodes.ReinstatementNotAvailable, NotAvailableDetail, logger, traceId);
+
+    /// <summary>What the rules engine's gateway says of a reinstatement. Only a clear yes is a yes.</summary>
+    private static bool TakesReinstatement(Guid id, Func<Engine.IIpRulesEngineGateway?>? resolveGateway, ILogger logger, string traceId)
+    {
+        try
+        {
+            return resolveGateway?.Invoke()?.Capabilities.TakesReinstatement == true;
+        }
+        catch (Exception ex)
+        {
+            logger.LogError("{Tag} {Id}: whether a reinstatement is available was not answered ({ExceptionType}) (traceId={TraceId})",
+                ReinstateTag, id, ex.GetType().Name, traceId);
+            return false;
+        }
+    }
+
+    // =====================================================================================
     // The preview
     // =====================================================================================
 
     /// <summary>What a reinstatement on <paramref name="reinstatedOn"/> would record about the lapse. Writes nothing. Asked only by someone who may
-    /// change the right: the caller's Write and Append come first, as for the reinstatement itself.</summary>
+    /// change the right: the caller's Write and Append come first, as for the reinstatement itself, and then whether a right can be reinstated here.</summary>
     internal static async Task<IResult> PreviewReinstatementAsync(
         Guid id, string? reinstatedOn, IDataverseUserClient user, IGenericEntityService entities, IpBaseDateChange.WriteAccess? access,
-        ILogger logger, string traceId, CancellationToken ct, TimeProvider? clock = null)
+        ILogger logger, string traceId, CancellationToken ct, TimeProvider? clock = null, Func<Engine.IIpRulesEngineGateway?>? resolveGateway = null)
     {
         if (!DateOnly.TryParseExact(reinstatedOn, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var on))
             return Refuse(id, StatusCodes.Status400BadRequest, IpErrorCodes.ReinstatementInvalid, "'reinstatedOn' must be a date as yyyy-MM-dd.", logger, traceId);
@@ -171,6 +202,8 @@ internal static partial class IpStageChange
         var (_, notHeld) = await CallerOnRight.CheckRightAsync(id, stored!, access, user, entities, logger, traceId, ct).ConfigureAwait(false);
         if (notHeld is not null)
             return notHeld;
+        if (NotAvailableRefusal(id, resolveGateway, logger, traceId) is { } notAvailable)
+            return notAvailable;
         if (await NotLapsedRefusalAsync(id, stored!, user, entities, logger, traceId, ct).ConfigureAwait(false) is { } notLapsed)
             return notLapsed;
         if (await BeforeTheRightRefusalAsync(id, stored!, on, user, logger, traceId, ct).ConfigureAwait(false) is { } beforeTheRight)
@@ -189,7 +222,7 @@ internal static partial class IpStageChange
     // =====================================================================================
 
     /// <summary>
-    /// Reinstates lapsed right <paramref name="id"/>: shape, the caller's read, their Write and Append, a repeat of a reinstatement already recorded,
+    /// Reinstates lapsed right <paramref name="id"/>: shape, the caller's read, their Write and Append, whether a right can be reinstated here, a repeat of a reinstatement already recorded,
     /// the version they saw, the lapse, the move's own rules, their AppendTo on the stage, the renewal history, the lapsed period they were shown, then
     /// the one transaction, then the two raises. The HTTP result (204, or ProblemDetails with a code). Anything not wired fails closed.
     /// </summary>
@@ -213,6 +246,8 @@ internal static partial class IpStageChange
         var (onRight, notHeld) = await CallerOnRight.CheckRightAsync(id, stored!, access, user, entities, logger, traceId, ct).ConfigureAwait(false);
         if (notHeld is not null)
             return notHeld;
+        if (NotAvailableRefusal(id, resolveGateway, logger, traceId) is { } notAvailable)
+            return notAvailable;
 
         if (records is null)
         {
@@ -413,11 +448,12 @@ internal static partial class IpStageChange
     /// and another closed reason is refused when the right's renewals show a lapse (<see cref="IpReinstatementRules.ShowsALapse"/>), because the right
     /// did lapse. Another reason is a correction, and allowed, when they show none. The same reason again is no change. A history that cannot be read
     /// refuses, retryable. No refusal: allowed, or the right is not one of those; <c>CorrectsLapsed</c> says that the move is that correction. Asked
-    /// after the caller's Write and before any write.
+    /// after the caller's Write and before any write. The refusal says whether the right can be reinstated here.
     /// </summary>
     private static async Task<(bool CorrectsLapsed, IResult? Refusal)> ReinstatementRequiredAsync(
         Guid id, IpKeyFieldChange.StoredRow stored, IpStatusRules.Derived moved, IpStatusRules.IpClosedReason? reason, IDataverseUserClient user,
-        IGenericEntityService entities, ILogger logger, string traceId, DateTimeOffset now, CancellationToken ct)
+        IGenericEntityService entities, Func<Engine.IIpRulesEngineGateway?>? resolveGateway, ILogger logger, string traceId, DateTimeOffset now,
+        CancellationToken ct)
     {
         var (closedAs, failure) = await StoredClosedReasonAsync(id, stored, user, entities, logger, traceId, ct).ConfigureAwait(false);
         if (failure is not null)
@@ -437,7 +473,9 @@ internal static partial class IpStageChange
         }
 
         return (false, Refuse(id, StatusCodes.Status400BadRequest, IpErrorCodes.ReinstatementRequired,
-            "This right is closed as lapsed, so nothing was changed. Reinstate it first. If it must be closed for another reason, close it again after that.",
+            TakesReinstatement(id, resolveGateway, logger, traceId)
+                ? "This right is closed as lapsed, so nothing was changed. Reinstate it first. If it must be closed for another reason, close it again after that."
+                : "This right is closed as lapsed, so nothing was changed. " + NotAvailableDetail,
             logger, traceId));
     }
 
