@@ -93,7 +93,7 @@ public sealed partial class IpRenewalPeriodWriterTests
 
     private IpRenewalDecisionWriter Decisions() => new(
         _entities.Object, _lease, new NoEngineRenewalTaskConfirmation(), _ => Task.FromResult(RecordWriter), _standing.WriteAsync,
-        TimeProvider.System, Shared.Ip.IpReinstatementSamples.Reader(_entities.Object), _decisionLog);
+        TimeProvider.System, Shared.Ip.IpReinstatementSamples.Reader(_entities.Object), Shared.Ip.IpPeriodCloseSamples.MistakeReader(_entities.Object), _decisionLog);
 
     private static Guid IdOf(int period) => IpRenewalRowId.RowIdOf(Right, null, period);
 

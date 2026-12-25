@@ -92,7 +92,7 @@ internal static class RenewalGuards
         var lease = new ProcessLocalScheduledJobLease();
         return new IpRenewalPeriodWriter(entities, new RecordOwnershipResolverDouble(), lease,
             new IpRenewalDecisionWriter(entities, lease, new NoEngineRenewalTaskConfirmation(), _ => throw new InvalidOperationException("reads only"),
-                (_, _) => throw new InvalidOperationException("reads only"), TimeProvider.System, Shared.Ip.IpReinstatementSamples.NoneReader(), NullLogger<IpRenewalDecisionWriter>.Instance),
+                (_, _) => throw new InvalidOperationException("reads only"), TimeProvider.System, Shared.Ip.IpReinstatementSamples.NoneReader(), Shared.Ip.IpPeriodCloseSamples.NoStatements(), NullLogger<IpRenewalDecisionWriter>.Instance),
             Shared.Ip.IpReinstatementSamples.NoneReader(), NullLogger<IpRenewalPeriodWriter>.Instance);
     }
 

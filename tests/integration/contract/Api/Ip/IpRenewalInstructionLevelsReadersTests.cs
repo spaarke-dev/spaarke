@@ -169,5 +169,5 @@ public sealed class IpRenewalInstructionLevelsReadersTests
     private static IpRenewalDecisionWriter DecisionWriter(IpFactsScenario scenario) => new(
         scenario.World.Entities.Object, Mock.Of<IScheduledJobLease>(), Mock.Of<IIpRenewalTaskConfirmation>(),
         _ => throw new NotSupportedException(), (_, _) => throw new NotSupportedException(), TimeProvider.System,
-        IpReinstatementSamples.Reader(scenario.World.Entities.Object), NullLogger<IpRenewalDecisionWriter>.Instance);
+        IpReinstatementSamples.Reader(scenario.World.Entities.Object), IpPeriodCloseSamples.MistakeReader(scenario.World.Entities.Object), NullLogger<IpRenewalDecisionWriter>.Instance);
 }

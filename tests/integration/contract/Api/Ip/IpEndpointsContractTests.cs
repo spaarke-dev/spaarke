@@ -26,6 +26,7 @@ using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Identity;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Engine;
+using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.RecordCreation;
 using Sprk.Bff.Api.Services.Signals;
 using Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
@@ -131,6 +132,18 @@ public class IpEndpointsContractTests
                 services.AddScoped(sp => GatewaySlot.IsSet ? GatewaySlot.Current : defaultGateway(sp));
             });
         }
+    }
+
+    /// <summary>The application's own registrations build the reader of the statements in force, and the writer that judges a true outcome with it.</summary>
+    [Fact]
+    public void TheHost_BuildsTheReaderOfStatements_AndTheDecisionWriterThatTakesIt()
+    {
+        using var scope = _factory.Services.CreateScope();
+
+        scope.ServiceProvider.GetRequiredService<IpClosedByMistakeReader>().Should().NotBeNull();
+        scope.ServiceProvider.GetRequiredService<IpRenewalDecisionWriter>().Should().NotBeNull();
+        typeof(IpRenewalDecisionWriter).GetConstructors().Single().GetParameters()
+            .Should().ContainSingle(p => p.ParameterType == typeof(IpClosedByMistakeReader)).Which.IsOptional.Should().BeFalse();
     }
 
     [Fact]

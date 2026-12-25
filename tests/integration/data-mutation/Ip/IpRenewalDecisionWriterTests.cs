@@ -78,7 +78,7 @@ public sealed partial class IpRenewalDecisionWriterTests
     private IpRenewalDecisionWriter Writer(IIpRenewalTaskConfirmation? confirmation = null) =>
         new(_entities.Object, _lease, confirmation ?? _confirmation,
             _ => _identityFault is { } fault ? Task.FromException<Guid>(fault) : Task.FromResult(RecordWriter), _standingRecords.WriteAsync, _time,
-            Shared.Ip.IpReinstatementSamples.Reader(_entities.Object, logger: _readerLog), _log, _bffApplications);
+            Shared.Ip.IpReinstatementSamples.Reader(_entities.Object, logger: _readerLog), Shared.Ip.IpPeriodCloseSamples.MistakeReader(_entities.Object), _log, _bffApplications);
 
     /// <summary>The engine's keyed record of <paramref name="decision"/> on <paramref name="renewal"/>, as rules task 410 writes it.</summary>
     /// <summary>The engine record's id as rules task 410 computes it: from the row's decision and decided-on as they stand now (review 2, F1).</summary>
@@ -531,6 +531,10 @@ public sealed partial class IpRenewalDecisionWriterTests
     {
         if (Shared.Ip.IpReinstatementSamples.IsSearch(q))
             return Reinstatements(q);
+
+        // The right's renewal rows, or those at given ids.
+        if (q.EntityName == IpRenewalPeriodWriter.Table && q.Criteria.Filters.Count > 0)
+            return new EntityCollection(_renewals.Values.Where(r => Shared.Ip.InMemoryEntityWorld.Matches(r, q.Criteria)).Select(Copy).ToList());
 
         // The re-send's record search (task 064) is the one query with several conditions.
         if (q.EntityName == IpRenewalDecisionWriter.RecordTable && q.Criteria.Conditions.Count > 1)

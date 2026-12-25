@@ -12,6 +12,12 @@ internal enum IpRenewalDecisionEntry
     /// <summary>A standing instruction (PAY_AUTO, DO_NOT_RENEW), from W3's post-commit hand-off only: IP derives the decision from the right's
     /// stored data and writes its own keyed Decision Record first (uac-r2 ruling on the 064a stop point: option (b)).</summary>
     Standing,
+
+    /// <summary>A person's close of an open period as paid by another channel or not payable, after its Decision Record exists.</summary>
+    PersonClose,
+
+    /// <summary>The true outcome of a period stated as closed by mistake, after its Decision Record exists.</summary>
+    Correction,
 }
 
 /// <summary>
@@ -19,13 +25,16 @@ internal enum IpRenewalDecisionEntry
 /// Named <c>Input</c> because <see cref="IpRenewalDecision"/> is W3's decide result.
 /// </summary>
 /// <remarks>
-/// <para><b>One factory per entry point.</b> The constructor is private; <see cref="ForClosure"/>, <see cref="ForOutcome"/> and
-/// <see cref="ForStanding"/> are the only construction sites (IL-pinned, <c>IpRenewalDecisionWriterCallerGuardTests</c>), and each factory's
+/// <para><b>One factory per entry point.</b> The constructor is private; <see cref="ForClosure"/>, <see cref="ForOutcome"/>,
+/// <see cref="ForStanding"/>, <see cref="ForPersonClose"/> and <see cref="ForCorrection"/> are the only construction sites (IL-pinned,
+/// <c>IpRenewalDecisionWriterCallerGuardTests</c>), and each factory's
 /// callers are pinned to its entry's one caller: closure and outcome land EMPTY until rules task 410 and the engine's close path add themselves
-/// under uac-r2 review; standing is W3's post-commit hand-off. A sealed class, not a record, so no copy constructor or <c>with</c> clone exists.</para>
+/// under uac-r2 review; standing is W3's post-commit hand-off; the two for a period closed by hand are empty until their routes add themselves. A sealed
+/// class, not a record, so no copy constructor or <c>with</c> clone exists.</para>
 /// <para><b>No person.</b> The payload names no actor (uac-r2 U2, rules-engine R1): W5 reads the decider from the Decision Record's
 /// <c>sprk_confirmedby</c>. The caller's own check (Write on the renewal as the caller, and the record's confirmed-by equal to that caller) is
-/// made ONCE, on the engine's route, not in W5 (rules-engine reply 2026-12-19).</para>
+/// made ONCE, on the engine's route, not in W5 (rules-engine reply 2026-12-19). For a period closed by hand the caller's check is Read and Write on the
+/// right, made once by IP's route.</para>
 /// <para><b>The reason</b> is stored on the row, never logged (ADR-015).</para>
 /// </remarks>
 internal sealed class IpRenewalDecisionInput
@@ -46,10 +55,11 @@ internal sealed class IpRenewalDecisionInput
     /// <summary>Closure: PAY, ABANDON or HOLD (<see cref="IpRenewalDecisionKey.UserDecisions"/>). Null for the outcome entry.</summary>
     public string? Decision { get; private init; }
 
-    /// <summary>Closure: the engine's keyed Decision Record of this decision. W5 requires it to equal the id it recomputes.</summary>
+    /// <summary>Closure: the engine's keyed Decision Record of this decision. W5 requires it to equal the id it recomputes. Person close and correction: the
+    /// Decision Record of the close or of the true outcome; W5 reads it and requires its facts to be this call's.</summary>
     public Guid? DecisionRecordId { get; private init; }
 
-    /// <summary>Closure: why (required for ABANDON). Stored, never logged.</summary>
+    /// <summary>Closure: why (required for ABANDON). Correction: why, as the record's own reason. Stored, never logged.</summary>
     public string? Reason { get; private init; }
 
     /// <summary>When the decision was made, or the Task closed; stored as the decided-on time (closure).</summary>
@@ -60,6 +70,16 @@ internal sealed class IpRenewalDecisionInput
 
     /// <summary>Outcome: the closed due or grace Task, verified through the engine confirmation seam.</summary>
     public Guid? TaskEventId { get; private init; }
+
+    /// <summary>Person close: one of <see cref="IpRenewalDecisionKey.PersonCloseOutcomes"/>. Correction: one of
+    /// <see cref="IpRenewalDecisionKey.TrueOutcomes"/>.</summary>
+    public string? Outcome { get; private init; }
+
+    /// <summary>Correction: the Decision Record of the statement "closed by mistake" that this answers.</summary>
+    public Guid? StatementId { get; private init; }
+
+    /// <summary>Person close and correction: the row's version as the person saw it. A row of another version takes nothing.</summary>
+    public string? SeenVersion { get; private init; }
 
     /// <summary>
     /// THE closure factory (rules task 410's engine decision route only; pinned, empty until it adds itself): a user's
@@ -116,6 +136,51 @@ internal sealed class IpRenewalDecisionInput
             PaidOn = paidOn,
             TaskEventId = taskEventId,
             OccurredAt = occurredAt,
+        };
+    }
+
+    /// <summary>
+    /// THE factory of a person's close (pinned, empty until its route adds itself): <paramref name="renewalId"/>, seen at <paramref name="seenVersion"/>, is
+    /// closed with <paramref name="outcome"/>, as <paramref name="decisionRecordId"/> records it.
+    /// </summary>
+    internal static IpRenewalDecisionInput ForPersonClose(Guid renewalId, string outcome, Guid decisionRecordId, string seenVersion) =>
+        ByHand(IpRenewalDecisionEntry.PersonClose, renewalId, outcome, IpRenewalDecisionKey.PersonCloseOutcomes, decisionRecordId, seenVersion, null, null);
+
+    /// <summary>
+    /// THE factory of a true outcome (pinned, empty until its route adds itself): the answer to the statement <paramref name="statementId"/> about
+    /// <paramref name="renewalId"/>, seen at <paramref name="seenVersion"/>, as <paramref name="decisionRecordId"/> records it. The date a fee was paid is read
+    /// from that record.
+    /// </summary>
+    internal static IpRenewalDecisionInput ForCorrection(
+        Guid renewalId, string outcome, Guid statementId, Guid decisionRecordId, string? reason, string seenVersion)
+    {
+        if (statementId == Guid.Empty)
+            throw new ArgumentException("The statement is required.", nameof(statementId));
+        return ByHand(
+            IpRenewalDecisionEntry.Correction, renewalId, outcome, IpRenewalDecisionKey.TrueOutcomes, decisionRecordId, seenVersion, statementId, reason);
+    }
+
+    private static IpRenewalDecisionInput ByHand(
+        IpRenewalDecisionEntry entry, Guid renewalId, string outcome, IReadOnlyList<string> outcomes, Guid decisionRecordId, string seenVersion, Guid? statementId,
+        string? reason)
+    {
+        if (renewalId == Guid.Empty)
+            throw new ArgumentException("The renewal is required.", nameof(renewalId));
+        if (outcome is null || !outcomes.Contains(outcome, StringComparer.Ordinal))
+            throw new ArgumentOutOfRangeException(nameof(outcome), outcome, "Not an outcome this entry takes.");
+        if (decisionRecordId == Guid.Empty)
+            throw new ArgumentException("The Decision Record is required.", nameof(decisionRecordId));
+        ArgumentException.ThrowIfNullOrWhiteSpace(seenVersion);
+
+        return new IpRenewalDecisionInput
+        {
+            Entry = entry,
+            RenewalId = renewalId,
+            Outcome = outcome,
+            DecisionRecordId = decisionRecordId,
+            StatementId = statementId,
+            Reason = string.IsNullOrWhiteSpace(reason) ? null : reason,
+            SeenVersion = seenVersion,
         };
     }
 }

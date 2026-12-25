@@ -108,11 +108,11 @@ internal static class IpRenewalWriterConstructionFixtures
 
     internal static IpRenewalDecisionWriter ForgedW5(Spaarke.Dataverse.IGenericEntityService entities, Spaarke.Scheduling.IScheduledJobLease lease) =>
         new(entities, lease, new NoEngineRenewalTaskConfirmation(), _ => Task.FromResult(Forged), (_, _) => Task.CompletedTask, TimeProvider.System,
-            ForgedReinstatementReader(entities), Microsoft.Extensions.Logging.Abstractions.NullLogger<IpRenewalDecisionWriter>.Instance);
+            ForgedReinstatementReader(entities), ForgedMistakeReader(entities), Microsoft.Extensions.Logging.Abstractions.NullLogger<IpRenewalDecisionWriter>.Instance);
 
     internal static Func<IpRenewalDecisionWriter> ForgedW5Lambda(Spaarke.Dataverse.IGenericEntityService entities, Spaarke.Scheduling.IScheduledJobLease lease) =>
         () => new IpRenewalDecisionWriter(entities, lease, new NoEngineRenewalTaskConfirmation(), _ => Task.FromResult(Forged),
-            (_, _) => Task.CompletedTask, TimeProvider.System, ForgedReinstatementReader(entities),
+            (_, _) => Task.CompletedTask, TimeProvider.System, ForgedReinstatementReader(entities), ForgedMistakeReader(entities),
             Microsoft.Extensions.Logging.Abstractions.NullLogger<IpRenewalDecisionWriter>.Instance);
 
     internal static IpRenewalPeriodWriter SecondW3(
@@ -124,6 +124,9 @@ internal static class IpRenewalWriterConstructionFixtures
     internal static Sprk.Bff.Api.Services.Ip.IpReinstatementReader ForgedReinstatementReader(Spaarke.Dataverse.IGenericEntityService entities) =>
         new(entities, _ => Task.FromResult(Forged), new HashSet<Guid>(),
             Microsoft.Extensions.Logging.Abstractions.NullLogger<Sprk.Bff.Api.Services.Ip.IpReinstatementReader>.Instance);
+
+    private static Sprk.Bff.Api.Services.Ip.IpClosedByMistakeReader ForgedMistakeReader(Spaarke.Dataverse.IGenericEntityService entities) =>
+        new(entities, ForgedReinstatementReader(entities), Microsoft.Extensions.Logging.Abstractions.NullLogger<Sprk.Bff.Api.Services.Ip.IpClosedByMistakeReader>.Instance);
 
     internal static string NameOnly() => typeof(IpRenewalPeriodWriter).FullName + nameof(IpRenewalDecisionWriter) + nameof(Sprk.Bff.Api.Services.Ip.IpReinstatementReader);
 }

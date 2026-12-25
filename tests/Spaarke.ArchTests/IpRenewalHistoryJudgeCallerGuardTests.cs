@@ -20,6 +20,9 @@ public class IpRenewalHistoryJudgeCallerGuardTests
         ["Services/Ip/IpFactSource.cs"] = "reinstatements[r].SkippedThroughPeriod",
         ["Services/Ip/Renewals/IpRenewalPeriodWriter.cs"] = "reinstatement.SkippedThroughPeriod",
 
+        // Only whether the period has a later one, for the true outcome Abandoned.
+        ["Services/Ip/Renewals/IpRenewalDecisionWriter.cs"] = "reinstatement.SkippedThroughPeriod",
+
         // The engine compares the facts it holds with the rows, so the limit is the facts' own.
         ["Services/Rules/Evaluation/RenewalInputsReader.cs"] =
             "facts.TryGet(\"asset.renewal.reinstatement.skippedThroughPeriod\", out var skipped) ? (int?)skipped.Integer : null",

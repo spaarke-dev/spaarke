@@ -352,17 +352,25 @@ internal static class IpPeriodCloseRecords
     internal static QueryExpression QueryOf(IReadOnlyCollection<Guid> rights, Guid ontologyWriter)
     {
         ArgumentNullException.ThrowIfNull(rights);
-        var query = new QueryExpression(IpReinstatementRecord.Table)
-        {
-            ColumnSet = new ColumnSet(
-                [ActionColumn, IpReinstatementRecord.RightColumn, ConfirmedByColumn, SnapshotColumn, CreatedOnColumn, .. ApplicationDecisionRecord.Columns]),
-        };
+        var query = new QueryExpression(IpReinstatementRecord.Table) { ColumnSet = CheckedColumns() };
         query.Criteria.AddCondition(IpReinstatementRecord.RightColumn, ConditionOperator.In, rights.Cast<object>().ToArray());
         WriterCreatedRecord.AddConditions(query.Criteria, ontologyWriter);
         return query;
     }
 
-    /// <summary><see cref="IpPeriodRecordFacts.KindOf"/> for a record that <see cref="QueryOf"/> read.</summary>
+    /// <summary>The one Decision Record at <paramref name="recordId"/>, whoever wrote it: <see cref="CheckAsync"/> judges that.</summary>
+    internal static QueryExpression QueryOfRecord(Guid recordId)
+    {
+        var query = new QueryExpression(IpReinstatementRecord.Table) { ColumnSet = CheckedColumns(), TopCount = 1 };
+        query.Criteria.AddCondition(IpRenewalDecisionWriter.RecordIdColumn, ConditionOperator.Equal, recordId);
+        return query;
+    }
+
+    /// <summary>The columns <see cref="CheckAsync"/> judges a record by.</summary>
+    private static ColumnSet CheckedColumns() =>
+        new([ActionColumn, IpReinstatementRecord.RightColumn, ConfirmedByColumn, SnapshotColumn, CreatedOnColumn, .. ApplicationDecisionRecord.Columns]);
+
+    /// <summary><see cref="IpPeriodRecordFacts.KindOf"/> for a record that <see cref="QueryOf"/> or <see cref="QueryOfRecord"/> read.</summary>
     internal static IpPeriodRecordKind? KindOf(Entity row)
     {
         ArgumentNullException.ThrowIfNull(row);
@@ -376,7 +384,7 @@ internal static class IpPeriodCloseRecords
         return KindOf(row) is { } kind ? IpPeriodRecordFacts.Parse(kind, row.GetAttributeValue<string>(SnapshotColumn)) : null;
     }
 
-    /// <summary>The check of a record that <see cref="QueryOf"/> read, as one of right <paramref name="rightId"/>. Throws only for the caller's own
+    /// <summary>The check of a record that <see cref="QueryOf"/> or <see cref="QueryOfRecord"/> read, as one of right <paramref name="rightId"/>. Throws only for the caller's own
     /// cancellation.</summary>
     /// <param name="identities">The identities it compares with, looked up once for all the records of one read.</param>
     internal static async Task<IpPeriodRecordTrust> CheckAsync(Entity row, Guid rightId, ApplicationRecordIdentities identities, CancellationToken ct)

@@ -196,7 +196,7 @@ internal sealed class RenewalWorld : IEngineEventCreator
     /// <summary>IP's writer of a period's decision, and its answer about how a period stands, over the same rows and lease.</summary>
     public IpRenewalDecisionWriter Decisions() => new(
         Entities.Object, Lease, new NoEngineRenewalTaskConfirmation(), _ => Task.FromResult(RecordWriter),
-        _standing.WriteAsync, TimeProvider.System, Shared.Ip.IpReinstatementSamples.NoneReader(), NullLogger<IpRenewalDecisionWriter>.Instance);
+        _standing.WriteAsync, TimeProvider.System, Shared.Ip.IpReinstatementSamples.NoneReader(), Shared.Ip.IpPeriodCloseSamples.NoStatements(), NullLogger<IpRenewalDecisionWriter>.Instance);
 
     /// <summary>What <see cref="Closures"/> logged.</summary>
     public Recalculation.CapturedLog ClosureLog { get; } = new();

@@ -9,12 +9,12 @@ namespace Spaarke.ArchTests;
 
 /// <summary>
 /// spaarke-ip-module-r1, close a renewal period by hand: who may call what records and reads a person's close of a renewal period, from the compiled IL of
-/// <c>Sprk.Bff.Api</c>. The lists are EMPTY until a caller that checks the person's access and holds the right's lease adds itself here:
+/// <c>Sprk.Bff.Api</c>. The lists of the records are EMPTY until a caller that checks the person's access adds itself here:
 /// <list type="bullet">
 /// <item><b>The close's record</b> (<c>DecisionRecordWriter.WriteIpPeriodCloseAsync</c>).</item>
 /// <item><b>The correction's records</b> (<c>DecisionRecordWriter.WriteIpPeriodCorrectionAsync</c>): the statement of a mistake, and the true outcome.</item>
 /// <item><b>The statements in force</b> (<c>IpClosedByMistakeReader.ReadInForceAsync</c>, <c>ReadAsync</c>): read as the application, so a caller has decided
-/// who may ask.</item>
+/// who may ask. W5 reads them under the right's lease, for the true outcome.</item>
 /// </list>
 /// Enforced by: this guard, with must-fire controls (a call, a method group, a lambda) and must-not-fire controls (an allowed caller, a name only, the real
 /// assembly). Not covered: reflection and <c>dynamic</c> (code review).
@@ -37,8 +37,13 @@ public class IpPeriodCloseCallerGuardTests
         "close record" => (Sig(RecordWriter, "WriteIpPeriodCloseAsync", Renewals + "IpPeriodCloseFacts", "System.String", Identities, Ct), new HashSet<MemberSig>()),
         "correction record" => (Sig(RecordWriter, "WriteIpPeriodCorrectionAsync", Renewals + "IpPeriodCorrection", Identities, Ct), new HashSet<MemberSig>()),
         "statements in force" => (Sig(Reader, "ReadInForceAsync", RightIds, Ct), new HashSet<MemberSig>()),
-        // The reader's own short form is the one caller.
-        "statements and clashes" => (Sig(Reader, "ReadAsync", RightIds, Ct), new HashSet<MemberSig> { Sig(Reader, "ReadInForceAsync", RightIds, Ct) }),
+        // The reader's own short form, and W5's judgement of a true outcome.
+        "statements and clashes" => (Sig(Reader, "ReadAsync", RightIds, Ct), new HashSet<MemberSig>
+        {
+            Sig(Reader, "ReadInForceAsync", RightIds, Ct),
+            Sig(IpRenewalDecisionWriterCallerGuardTests.Writer, "JudgeByHandAsync", IpRenewalDecisionWriterCallerGuardTests.Input, Renewals + "IpRenewalDecisionRow",
+                "System.Int32", Renewals + "IpRenewalRightStatus", "System.Guid", "System.Guid", Ct),
+        }),
         _ => throw new ArgumentOutOfRangeException(nameof(pin)),
     };
 

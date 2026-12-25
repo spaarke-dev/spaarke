@@ -23,9 +23,12 @@ namespace Spaarke.ArchTests;
 /// item ONLY, through one method (<c>HeldRenewalItem.AskIpAsync</c>). It writes nothing; the answer is for the moment and is not kept.</item>
 /// <item><b>The standing record</b> (<c>DecisionRecordWriter.WriteIpRenewalDecisionAsync</c>): only <c>IpModule.AddIpModule</c>'s W5 factory,
 /// which hands it to W5 as a delegate; W5 reads back and checks what it writes (condition 1).</item>
+/// <item><b>Person close</b> (<c>RecordPersonCloseAsync</c>, <c>IpRenewalDecisionInput.ForPersonClose</c>) and <b>correction</b>
+/// (<c>RecordCorrectedOutcomeAsync</c>, <c>ForCorrection</c>): EMPTY. The route that closes a period and the route that records the true outcome add themselves,
+/// one each, under uac-r2 review. Each checks the caller's Read and Write on the right; W5 checks no caller.</item>
 /// </list>
-/// <para><c>InteractiveRulesService.CommitAsync</c> is NEVER listed. The payload has one private constructor, built only inside its three
-/// factories (<c>newobj</c> scan); only the three entry points reach <c>WriteAsync</c>, only that reaches <c>WriteUnderLeaseAsync</c>, and only
+/// <para><c>InteractiveRulesService.CommitAsync</c> is NEVER listed. The payload has one private constructor, reached only from its five
+/// factories (<c>newobj</c> scan; the last two build it in one private method); only the five entry points reach <c>WriteAsync</c>, only that reaches <c>WriteUnderLeaseAsync</c>, and only
 /// that writes Dataverse or reaches the Will-lapse seam.</para>
 /// Enforced by: this guard, with must-fire controls (a call, an await, a method group, a lambda, for each entry and factory; a second
 /// construction site; a new member reaching the internal path) and must-not-fire controls (an allowed caller, a name only, the real shape, the
@@ -46,10 +49,24 @@ public class IpRenewalDecisionWriterCallerGuardTests
         "Sprk.Bff.Api.Services.Signals.DecisionRecordWriter", "WriteIpRenewalDecisionAsync", "Sprk.Bff.Api.Services.Signals.IpRenewalDecisionRecordRequest", Ct);
     internal static readonly MemberSig ForClosure = Sig(Input, "ForClosure", "System.Guid", "System.String", "System.Guid", "System.String", "System.DateTimeOffset");
     internal static readonly MemberSig ForOutcome = Sig(Input, "ForOutcome", "System.Guid", "System.DateOnly", "System.Guid", "System.DateTimeOffset");
+    internal static readonly MemberSig PersonCloseEntry = Sig(Writer, "RecordPersonCloseAsync", Input, Ct);
+    internal static readonly MemberSig CorrectionEntry = Sig(Writer, "RecordCorrectedOutcomeAsync", Input, Ct);
+    internal static readonly MemberSig ForPersonClose = Sig(Input, "ForPersonClose", "System.Guid", "System.String", "System.Guid", "System.String");
+    internal static readonly MemberSig ForCorrection =
+        Sig(Input, "ForCorrection", "System.Guid", "System.String", "System.Guid", "System.Guid", "System.String", "System.String");
+    internal static readonly MemberSig ByHand = Sig(
+        Input, "ByHand", "Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalDecisionEntry", "System.Guid", "System.String",
+        "System.Collections.Generic.IReadOnlyList`1<System.String>", "System.Guid", "System.String", "System.Nullable`1<System.Guid>", "System.String");
     internal static readonly MemberSig InputConstructor = Sig(Input, ".ctor");
 
     /// <summary>Rules task 410's engine decision route adds itself here under uac-r2 review; nothing else.</summary>
     internal static readonly IReadOnlySet<MemberSig> AllowedClosureCallers = new HashSet<MemberSig>();
+
+    /// <summary>The route that closes a period by hand adds itself here under uac-r2 review; nothing else.</summary>
+    internal static readonly IReadOnlySet<MemberSig> AllowedPersonCloseCallers = new HashSet<MemberSig>();
+
+    /// <summary>The route that records the true outcome adds itself here under uac-r2 review; nothing else.</summary>
+    internal static readonly IReadOnlySet<MemberSig> AllowedCorrectionCallers = new HashSet<MemberSig>();
 
     /// <summary>The engine's close path (rules-engine task 405b), after the closure record is completed, and nothing else.</summary>
     internal static readonly IReadOnlySet<MemberSig> AllowedOutcomeCallers = new HashSet<MemberSig>
@@ -82,11 +99,13 @@ public class IpRenewalDecisionWriterCallerGuardTests
         var closure = Sig(writer, "RecordClosureDecisionAsync", input, ct);
         var outcome = Sig(writer, "RecordOutcomeAsync", input, ct);
         var standing = Sig(writer, "RecordStandingDecisionAsync", input, ct);
+        var personClose = Sig(writer, "RecordPersonCloseAsync", input, ct);
+        var correction = Sig(writer, "RecordCorrectedOutcomeAsync", input, ct);
         var write = Sig(writer, "WriteAsync", input, ct);
         var underLease = Sig(writer, "WriteUnderLeaseAsync", input, "System.Guid", "System.String", ct); // 064a review 2: the lease token
         return new Dictionary<string, IReadOnlySet<MemberSig>>(StringComparer.Ordinal)
         {
-            ["WriteAsync"] = new HashSet<MemberSig> { closure, outcome, standing },
+            ["WriteAsync"] = new HashSet<MemberSig> { closure, outcome, standing, personClose, correction },
             ["WriteUnderLeaseAsync"] = new HashSet<MemberSig> { write },
             ["WillLapseStageMove"] = new HashSet<MemberSig> { underLease },
             [IpRenewalPeriodWriterCallerGuardTests.WriteTransaction] = new HashSet<MemberSig> { underLease },
@@ -115,7 +134,14 @@ public class IpRenewalDecisionWriterCallerGuardTests
     }
 
     private static readonly string[] PinNames =
-        ["closure entry", "closure factory", "outcome entry", "outcome factory", "standing entry", "standing factory", "standing read", "standing record"];
+    [
+        "closure entry", "closure factory", "outcome entry", "outcome factory", "standing entry", "standing factory", "standing read", "standing record",
+        "person close entry", "person close factory", "correction entry", "correction factory",
+    ];
+
+    /// <summary>The pins no method may call yet. The change that adds the caller takes its pin off this list.</summary>
+    private static readonly string[] EmptyPins =
+        ["closure entry", "closure factory", "person close entry", "person close factory", "correction entry", "correction factory"];
 
     private static (MemberSig Target, IReadOnlySet<MemberSig> Allowed) PinOf(string pin) => pin switch
     {
@@ -127,6 +153,10 @@ public class IpRenewalDecisionWriterCallerGuardTests
         "standing factory" => (ForStanding, AllowedStandingCallers),
         "standing read" => (StandingRead, AllowedStandingReadCallers),
         "standing record" => (StandingRecordEntry, AllowedStandingRecordCallers),
+        "person close entry" => (PersonCloseEntry, AllowedPersonCloseCallers),
+        "person close factory" => (ForPersonClose, AllowedPersonCloseCallers),
+        "correction entry" => (CorrectionEntry, AllowedCorrectionCallers),
+        "correction factory" => (ForCorrection, AllowedCorrectionCallers),
         _ => throw new ArgumentOutOfRangeException(nameof(pin)),
     };
 
@@ -143,26 +173,28 @@ public class IpRenewalDecisionWriterCallerGuardTests
         Assert.True(problems.Count == 0, $"uac-r2 U1: W5's {pin} is app-only and takes no principal; a caller is added only under uac-r2 review "
                                          + "(rules task 410's route; never InteractiveRulesService.CommitAsync):\n  "
                                          + string.Join("\n  ", problems));
-        if (pin.StartsWith("closure", StringComparison.Ordinal))
+        if (EmptyPins.Contains(pin))
             Assert.Empty(allowed);
         else
             Assert.Single(allowed);
         Assert.DoesNotContain(allowed, a => a.Name == "CommitAsync");
     }
 
-    [Fact(DisplayName = "IP renewal W5: the payload is constructed only inside its three factories")]
+    [Fact(DisplayName = "IP renewal W5: the payload is constructed only inside its factories")]
     public void ThePayloadIsConstructedOnlyInsideTheFactories()
     {
         using var module = Bff();
 
         var problems = IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(
-            References(module), InputConstructor, new HashSet<MemberSig> { ForClosure, ForOutcome, ForStanding }, callers: module);
+            References(module), InputConstructor, new HashSet<MemberSig> { ForClosure, ForOutcome, ForStanding, ByHand }, callers: module);
+        problems.AddRange(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(
+            References(module), ByHand, new HashSet<MemberSig> { ForPersonClose, ForCorrection }, callers: module));
 
-        Assert.True(problems.Count == 0, "uac-r2 U1: IpRenewalDecisionInput is built only by ForClosure, ForOutcome and ForStanding:\n  "
+        Assert.True(problems.Count == 0, "uac-r2 U1: IpRenewalDecisionInput is built only by its five factories:\n  "
                                          + string.Join("\n  ", problems));
     }
 
-    [Fact(DisplayName = "IP renewal W5: only the three entry points reach the internal write path")]
+    [Fact(DisplayName = "IP renewal W5: only the five entry points reach the internal write path")]
     public void OnlyTheEntryPointsReachTheInternalPath()
     {
         using var module = Bff();
@@ -172,7 +204,7 @@ public class IpRenewalDecisionWriterCallerGuardTests
         Assert.True(problems.Count == 0, "uac-r2 U1: W5's write path is reached only through its pinned entry points:\n  " + string.Join("\n  ", problems));
     }
 
-    [Fact(DisplayName = "IP renewal W5: the payload has one private constructor and three factories; the writer is sealed, has no interface and no subclass")]
+    [Fact(DisplayName = "IP renewal W5: the payload has one private constructor and five factories; the writer is sealed, has no interface and no subclass")]
     public void ThePayloadAndTheWriterCannotBeReachedAnotherWay()
     {
         var input = typeof(IpRenewalDecisionInput);
@@ -182,8 +214,10 @@ public class IpRenewalDecisionWriterCallerGuardTests
         Assert.Empty(constructors[0].GetParameters());
         Assert.True(input.IsSealed);
         Assert.Null(input.GetMethod("<Clone>$", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic));
-        Assert.Equal(new[] { "ForClosure", "ForOutcome", "ForStanding" },
-            input.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic).Where(m => m.ReturnType == input).Select(m => m.Name).Order());
+        var builders = input.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic).Where(m => m.ReturnType == input).ToList();
+        Assert.Equal(new[] { "ForClosure", "ForCorrection", "ForOutcome", "ForPersonClose", "ForStanding" },
+            builders.Where(m => !m.IsPrivate).Select(m => m.Name).Order());
+        Assert.Equal(new[] { "ByHand" }, builders.Where(m => m.IsPrivate).Select(m => m.Name));
 
         var writer = typeof(IpRenewalDecisionWriter);
         Assert.True(writer.IsSealed);
@@ -211,6 +245,12 @@ public class IpRenewalDecisionWriterCallerGuardTests
     [InlineData("standing read", nameof(IpRenewalDecisionGuardControlFixtures.StandingReadMethodGroup))]
     [InlineData("standing record", nameof(IpRenewalDecisionGuardControlFixtures.StandingRecordMethodGroup))]
     [InlineData("standing record", nameof(IpRenewalDecisionGuardControlFixtures.StandingRecordLambda))]
+    [InlineData("person close entry", nameof(IpRenewalDecisionGuardControlFixtures.PersonCloseCall))]
+    [InlineData("person close entry", nameof(IpRenewalDecisionGuardControlFixtures.PersonCloseMethodGroup))]
+    [InlineData("person close factory", nameof(IpRenewalDecisionGuardControlFixtures.BuildPersonClose))]
+    [InlineData("correction entry", nameof(IpRenewalDecisionGuardControlFixtures.CorrectionAwait))]
+    [InlineData("correction entry", nameof(IpRenewalDecisionGuardControlFixtures.CorrectionLambda))]
+    [InlineData("correction factory", nameof(IpRenewalDecisionGuardControlFixtures.BuildCorrectionLambda))]
     public void FiresOutsideTheAllowList(string pin, string fixture)
     {
         using var module = Controls();
@@ -335,8 +375,28 @@ internal static class IpRenewalDecisionGuardControlFixtures
     internal static Func<Sprk.Bff.Api.Services.Signals.IpRenewalDecisionRecordRequest, CancellationToken, Task>
         StandingRecordLambda(Sprk.Bff.Api.Services.Signals.DecisionRecordWriter records) => (r, ct) => records.WriteIpRenewalDecisionAsync(r, ct);
 
+    internal static Task<IpRenewalWriteResult> PersonCloseCall(IpRenewalDecisionWriter writer, IpRenewalDecisionInput input) =>
+        writer.RecordPersonCloseAsync(input, CancellationToken.None);
+
+    internal static Func<IpRenewalDecisionInput, CancellationToken, Task<IpRenewalWriteResult>> PersonCloseMethodGroup(IpRenewalDecisionWriter writer) =>
+        writer.RecordPersonCloseAsync;
+
+    internal static IpRenewalDecisionInput BuildPersonClose(Guid id) =>
+        IpRenewalDecisionInput.ForPersonClose(id, IpRenewalDecisionKey.OutcomeNotPayable, id, "1");
+
+    internal static async Task<bool> CorrectionAwait(IpRenewalDecisionWriter writer, IpRenewalDecisionInput input, CancellationToken ct) =>
+        (await writer.RecordCorrectedOutcomeAsync(input, ct).ConfigureAwait(false)).Outcome == IpRenewalWriteOutcome.Written;
+
+    internal static Func<Task<IpRenewalWriteResult>> CorrectionLambda(IpRenewalDecisionWriter writer, IpRenewalDecisionInput input) =>
+        () => writer.RecordCorrectedOutcomeAsync(input, CancellationToken.None);
+
+    internal static Func<IpRenewalDecisionInput> BuildCorrectionLambda(Guid id) =>
+        () => IpRenewalDecisionInput.ForCorrection(id, IpRenewalDecisionKey.OutcomePaid, id, id, "why", "1");
+
     internal static string NameOnly() =>
-        nameof(IpRenewalDecisionWriter.RecordClosureDecisionAsync) + nameof(IpRenewalDecisionWriter.RecordOutcomeAsync)
+        nameof(IpRenewalDecisionWriter.RecordPersonCloseAsync) + nameof(IpRenewalDecisionWriter.RecordCorrectedOutcomeAsync)
+        + nameof(IpRenewalDecisionInput.ForPersonClose) + nameof(IpRenewalDecisionInput.ForCorrection)
+        + nameof(IpRenewalDecisionWriter.RecordClosureDecisionAsync) + nameof(IpRenewalDecisionWriter.RecordOutcomeAsync)
         + nameof(IpRenewalDecisionWriter.ReadPeriodStandingAsync)
         + nameof(IpRenewalDecisionWriter.RecordStandingDecisionAsync) + nameof(IpRenewalDecisionInput.ForStanding)
         + nameof(Sprk.Bff.Api.Services.Signals.DecisionRecordWriter.WriteIpRenewalDecisionAsync)
@@ -354,6 +414,10 @@ internal sealed class IpRenewalDecisionWriterLookalike(Spaarke.Dataverse.IGeneri
     internal Task<int> RecordOutcomeAsync(IpRenewalDecisionInputLookalike input, CancellationToken ct) => WriteAsync(input, ct);
 
     internal Task<int> RecordStandingDecisionAsync(IpRenewalDecisionInputLookalike input, CancellationToken ct) => WriteAsync(input, ct);
+
+    internal Task<int> RecordPersonCloseAsync(IpRenewalDecisionInputLookalike input, CancellationToken ct) => WriteAsync(input, ct);
+
+    internal Task<int> RecordCorrectedOutcomeAsync(IpRenewalDecisionInputLookalike input, CancellationToken ct) => WriteAsync(input, ct);
 
     // A new member reaching the internal path: no entry check, no lease.
     internal Task<int> Bypass(IpRenewalDecisionInputLookalike input) => WriteUnderLeaseAsync(input, Guid.Empty, "t", CancellationToken.None);

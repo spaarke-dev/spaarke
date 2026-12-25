@@ -1,8 +1,10 @@
 using System.Text.Json;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Moq;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Ip;
+using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Signals;
 
@@ -65,6 +67,14 @@ internal static class IpPeriodCloseSamples
     }
 
     internal static string SnapshotOf(IpPeriodRecordFacts facts) => JsonSerializer.Serialize(new { facts = facts.ToFactValues() });
+
+    /// <summary>The reader of statements in force over <paramref name="entities"/>.</summary>
+    internal static IpClosedByMistakeReader MistakeReader(IGenericEntityService entities, IpReinstatementReader? reinstatements = null) =>
+        new(entities, reinstatements ?? IpReinstatementSamples.Reader(entities), NullLogger<IpClosedByMistakeReader>.Instance);
+
+    /// <summary>The reader over a Dataverse that holds no Decision Record, for a test that is not about a period closed by hand.</summary>
+    internal static IpClosedByMistakeReader NoStatements() => new(Mock.Of<IGenericEntityService>(MockBehavior.Strict), IpReinstatementSamples.NoneReader(),
+        NullLogger<IpClosedByMistakeReader>.Instance);
 
     /// <summary>The identities of a server whose Ontology writer is <paramref name="writer"/>, and which knows no BFF user.</summary>
     internal static ApplicationRecordIdentities Identities(Guid? writer = null) =>

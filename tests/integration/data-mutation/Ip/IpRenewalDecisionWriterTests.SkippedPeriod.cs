@@ -25,7 +25,10 @@ public sealed partial class IpRenewalDecisionWriterTests
     private EntityCollection Reinstatements(QueryExpression query)
     {
         _reinstatementSearches.Add(query);
-        return _reinstatementFault is { } fault ? throw fault : new EntityCollection(_reinstatements.Select(Copy).ToList());
+        // The search is by right and creator, so it answers the records of a period closed by hand as well.
+        return _reinstatementFault is { } fault
+            ? throw fault
+            : new EntityCollection(_reinstatements.Concat(_records.Values.Where(r => InMemoryEntityWorld.Matches(r, query.Criteria))).Select(Copy).ToList());
     }
 
     private Entity Reinstated(int? lapsedPeriod)
