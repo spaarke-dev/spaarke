@@ -12,11 +12,14 @@ namespace Spaarke.ArchTests;
 /// <c>coverage-shard</c>) each split the unit tests into namespace shards. On 2026-11-11 the PR run split
 /// <c>api-ai-finance-external</c> out of <c>api-seam</c>; the nightly matrices were not updated, so the nightly api-seam
 /// leg hit its caps every night from 2026-11-19.</para>
-/// <para>The seam namespaces run blocking in <c>ci-tier1-blocking.yml</c> <c>bff-seam-tests</c>, so the PR shards exclude
-/// them (<see cref="SeamExclusions"/>). The nightly has no Tier 1 job and runs them in its shards.</para>
+/// <para>The seam namespaces run blocking in <c>ci-tier1-blocking.yml</c> <c>bff-seam-tests</c>, so the PR shards leave
+/// them out (<see cref="SeamExclusions"/>). The nightly has no Tier 1 job and runs them in its shards.</para>
+/// <para>One PR shard runs several nightly shards (<see cref="MergedShards"/>): a PR run pays every job's build, and
+/// the nightly, which runs each shard three times and measures coverage, stays split.</para>
 /// <para><b>MAINTENANCE PROCEDURE</b>: a failure names the shard or namespace. Rebalance in all three matrices in one
-/// PR (and <c>EXPECTED_SHARDS</c> in the flake-hunt analysis). If the seam job's filter changes, change
-/// <see cref="SeamExclusions"/> and the two PR shard filters with it. A path added to the router's <c>dotnet_tests</c>
+/// PR (and <c>EXPECTED_SHARDS</c> in the flake-hunt analysis); a filter change in a nightly shard of
+/// <see cref="MergedShards"/> goes into its PR shard too. If the seam job's filter changes, change
+/// <see cref="SeamExclusions"/> and the PR shard filters with it. A path added to the router's <c>dotnet_tests</c>
 /// filter goes into Tier 1's <c>bff_seam</c> filter too. <c>other-projects</c> is coverage-only (the other test
 /// projects of Spaarke.sln) and is not compared.</para>
 /// <para>Per <c>tests/CLAUDE.md</c> "Structural fitness functions" this file is MAINTAIN-class.</para>
@@ -35,11 +38,19 @@ public class TestShardFilterSyncGuardTests
     /// <summary>Shards that exist only in the nightly coverage matrix, by design.</summary>
     private static readonly IReadOnlySet<string> CoverageOnlyShards = new HashSet<string>(StringComparer.Ordinal) { "other-projects" };
 
-    /// <summary>What a PR shard filter adds to the nightly filter of the same shard. The only allowed difference.</summary>
+    /// <summary>The PR shards that run several nightly shards in one job, and which ones.</summary>
+    private static readonly IReadOnlyDictionary<string, string[]> MergedShards = new Dictionary<string, string[]>(StringComparer.Ordinal)
+    {
+        ["api-integration"] = ["api-office", "api-insights-integration", "office-version-save", "api-seam"],
+    };
+
+    /// <summary>
+    /// What a PR shard leaves out of what its nightly shard (or <see cref="MergedShards"/>) selects, because the seam job
+    /// runs it. The only allowed difference.
+    /// </summary>
     private static readonly IReadOnlyDictionary<string, string> SeamExclusions = new Dictionary<string, string>(StringComparer.Ordinal)
     {
-        ["api-insights-integration"] = "&FullyQualifiedName!~Sprk.Bff.Api.Tests.Integration.Seam.",
-        ["api-seam"] = "&FullyQualifiedName!~Sprk.Bff.Api.Tests.Seam.",
+        ["api-integration"] = "&FullyQualifiedName!~Sprk.Bff.Api.Tests.Seam.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Integration.Seam.",
     };
 
     [Fact(DisplayName = "CI shards: each test namespace runs in exactly one PR job (the Tier 1 seam job or one Tier 2 shard)")]
@@ -56,8 +67,8 @@ public class TestShardFilterSyncGuardTests
             + string.Join("; ", problems));
     }
 
-    [Fact(DisplayName = "CI shards: the nightly matrices run every namespace and differ from the PR run only by the seam exclusions")]
-    public void NightlyShardFilters_DifferFromThePrRunOnlyByTheSeamExclusions()
+    [Fact(DisplayName = "CI shards: the nightly matrices run every namespace and differ from the PR run only by merged shards and seam exclusions")]
+    public void NightlyShardFilters_DifferFromThePrRunOnlyByMergedShardsAndSeamExclusions()
     {
         var pr = ShardFilters(Read(PrWorkflow), "full-unit-tests-shard");
         var nightly = Read(NightlyWorkflow);
@@ -126,13 +137,13 @@ public class TestShardFilterSyncGuardTests
     [Fact(DisplayName = "CI shards: negative control — a PR shard without its seam exclusion, or with another difference, is flagged")]
     public void ShardSync_NegativeControl_FlagsAnyDifferenceButTheSeamExclusion()
     {
-        var nightly = new Dictionary<string, string> { ["api-seam"] = "F~A.", ["rest"] = "F!~A." };
-        var pr = new Dictionary<string, string> { ["api-seam"] = "F~A.", ["rest"] = "F!~A." + SeamExclusions["api-seam"] };
+        var nightly = new Dictionary<string, string> { ["api-integration"] = "F~A.", ["rest"] = "F!~A." };
+        var pr = new Dictionary<string, string> { ["api-integration"] = "F~A.", ["rest"] = "F!~A." + SeamExclusions["api-integration"] };
 
         var problems = Differences(pr, nightly, "flake-hunt-run");
 
         Assert.Equal(2, problems.Count);
-        Assert.Contains(problems, p => p.Contains("'api-seam' has another filter", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.Contains("'api-integration' has another filter", StringComparison.Ordinal));
         Assert.Contains(problems, p => p.Contains("'rest' has another filter", StringComparison.Ordinal));
     }
 
@@ -143,6 +154,47 @@ public class TestShardFilterSyncGuardTests
         var pr = SeamExclusions.ToDictionary(e => e.Key, e => "F~A." + e.Value);
 
         Assert.Empty(Differences(pr, nightly, "flake-hunt-run"));
+    }
+
+    [Fact(DisplayName = "CI shards: positive control — a merged PR shard that runs its nightly shards minus the seam namespaces passes")]
+    public void MergedShard_PositiveControl_TheUnionMinusTheSeamNamespacesPasses()
+    {
+        var (pr, nightly) = MergedMatrices();
+
+        Assert.Empty(Differences(pr, nightly, "flake-hunt-run"));
+    }
+
+    [Theory(DisplayName = "CI shards: negative control — a merged PR shard that does not run exactly its nightly shards is flagged")]
+    // A nightly part gains a namespace the PR shard does not have.
+    [InlineData("nightly", "api-office", "~Api.Office.|~NewArea.", "does not run 'Sprk.Bff.Api.Tests.NewArea'")]
+    [InlineData("nightly", "office-version-save", "~Integration.DataMutation.|~NewArea.", "does not run 'Sprk.Bff.Api.Tests.NewArea'")]
+    // The PR shard loses a namespace of a part, or selects one that no part runs.
+    [InlineData("pr", "api-integration", "(~Api.|~Integration.)&!~Api.Office.&!~Integration.Seam.", "does not run 'Sprk.Bff.Api.Tests.Api.Office'")]
+    [InlineData("pr", "api-integration", "(~Api.|~Integration.|~Other.)&!~Integration.Seam.", "runs 'Sprk.Bff.Api.Tests.Other'")]
+    // The PR shard runs a seam namespace.
+    [InlineData("pr", "api-integration", "~Api.|~Integration.", "runs 'Sprk.Bff.Api.Tests.Integration.Seam'")]
+    [InlineData("pr", "api-integration", "(~Api.|~Integration.|~Seam.)&!~Integration.Seam.", "runs 'Sprk.Bff.Api.Tests.Seam'")]
+    public void MergedShard_NegativeControl_FlagsAnyDifferenceFromItsNightlyShards(string run, string shard, string filter, string expected)
+    {
+        var (pr, nightly) = MergedMatrices();
+        (run == "pr" ? pr : nightly)[shard] = Short(filter);
+
+        var problems = Differences(pr, nightly, "flake-hunt-run");
+
+        Assert.Contains(problems, p => p.Contains($"merged shard 'api-integration' {expected}", StringComparison.Ordinal));
+    }
+
+    [Fact(DisplayName = "CI shards: negative control — a missing part of a merged shard, or a nightly shard the PR run does not have, is flagged")]
+    public void MergedShard_NegativeControl_FlagsAMissingPartAndAnUnmappedShard()
+    {
+        var (pr, nightly) = MergedMatrices();
+        Assert.True(nightly.Remove("api-office"));
+        nightly["new-shard"] = Short("~NewArea.");
+
+        var problems = Differences(pr, nightly, "flake-hunt-run");
+
+        Assert.Contains("flake-hunt-run: shard 'api-office', part of 'api-integration', is missing", problems);
+        Assert.Contains("flake-hunt-run: shard 'new-shard' is not in the PR run", problems);
     }
 
     [Fact(DisplayName = "CI shards: negative control — a namespace in two PR jobs or in none is flagged")]
@@ -382,18 +434,84 @@ public class TestShardFilterSyncGuardTests
     private static List<string> Differences(IReadOnlyDictionary<string, string> pr, IReadOnlyDictionary<string, string> nightly, string job)
     {
         var problems = new List<string>();
+        var merged = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (shard, filter) in pr)
         {
-            if (!nightly.TryGetValue(shard, out var other))
+            if (nightly.TryGetValue(shard, out var other))
+            {
+                if (filter != other + SeamExclusions.GetValueOrDefault(shard, string.Empty))
+                    problems.Add($"{job}: shard '{shard}' has another filter");
+            }
+            else if (MergedShards.TryGetValue(shard, out var parts))
+            {
+                merged.UnionWith(parts);
+                problems.AddRange(MergedShardProblems(shard, filter, parts, nightly).Select(p => $"{job}: {p}"));
+            }
+            else
+            {
                 problems.Add($"{job}: shard '{shard}' is missing");
-            else if (filter != other + SeamExclusions.GetValueOrDefault(shard, string.Empty))
-                problems.Add($"{job}: shard '{shard}' has another filter");
+            }
         }
+
         problems.AddRange(nightly.Keys
-            .Where(shard => !pr.ContainsKey(shard) && !CoverageOnlyShards.Contains(shard))
+            .Where(shard => !pr.ContainsKey(shard) && !merged.Contains(shard) && !CoverageOnlyShards.Contains(shard))
             .Select(shard => $"{job}: shard '{shard}' is not in the PR run"));
         return problems;
     }
+
+    /// <summary>
+    /// Where the merged PR filter selects something other than its nightly parts together, minus its seam exclusion.
+    /// Compared on one probe per namespace any of these filters names, so a namespace with no test yet counts too.
+    /// </summary>
+    private static List<string> MergedShardProblems(
+        string shard,
+        string filter,
+        IReadOnlyList<string> parts,
+        IReadOnlyDictionary<string, string> nightly)
+    {
+        var problems = parts.Where(part => !nightly.ContainsKey(part))
+            .Select(part => $"shard '{part}', part of '{shard}', is missing")
+            .ToList();
+        var partFilters = parts.Where(nightly.ContainsKey).Select(part => nightly[part]).ToList();
+        var exclusion = SeamExclusions.GetValueOrDefault(shard, string.Empty).TrimStart('&');
+
+        var namespaces = partFilters.Append(filter).Append(exclusion)
+            .SelectMany(f => Regex.Matches(f, @"~([A-Za-z0-9_.]+)").Select(m => m.Groups[1].Value.TrimEnd('.')))
+            .Append("Unnamed.Namespace")
+            .Distinct(StringComparer.Ordinal);
+
+        foreach (var ns in namespaces)
+        {
+            var probe = Probe(ns);
+            var expected = partFilters.Any(f => Matches(f, probe)) && (exclusion.Length == 0 || Matches(exclusion, probe));
+            if (Matches(filter, probe) != expected)
+            {
+                problems.Add($"merged shard '{shard}' {(expected ? "does not run" : "runs")} '{ns}', unlike "
+                    + $"{string.Join(" + ", parts)} without the seam namespaces");
+            }
+        }
+
+        return problems;
+    }
+
+    /// <summary><c>~Api.</c> / <c>!~Api.</c> written out as the workflows write them.</summary>
+    private static string Short(string filter) => Regex.Replace(filter, "!?~", "FullyQualifiedName$0Sprk.Bff.Api.Tests.");
+
+    /// <summary>A matching PR and nightly pair of the shape of the real ones: one merged shard and one plain shard.</summary>
+    private static (Dictionary<string, string> Pr, Dictionary<string, string> Nightly) MergedMatrices() => (
+        new Dictionary<string, string>
+        {
+            ["api-integration"] = Short("(~Api.|~Integration.)&!~Integration.Seam."),
+            ["rest"] = Short("!~Api.&!~Integration.&!~Seam."),
+        },
+        new Dictionary<string, string>
+        {
+            ["api-office"] = Short("~Api.Office."),
+            ["api-insights-integration"] = Short("(~Api.Insights.|~Integration.)&!~Integration.DataMutation."),
+            ["office-version-save"] = Short("~Integration.DataMutation."),
+            ["api-seam"] = Short("(~Api.|~Seam.)&!~Api.Office.&!~Api.Insights.&!~Integration."),
+            ["rest"] = Short("!~Api.&!~Integration.&!~Seam."),
+        });
 
     private static string Job(string name, params (string Shard, string Filter)[] shards) =>
         $"jobs:\n  {name}:\n    strategy:\n      matrix:\n        include:\n" +

@@ -154,8 +154,9 @@ function showTaskPane(event: Office.AddinCommands.Event): void {
  * Spaarke" link to the saved .eml's `sprk_document`, or the error. It replaces the Outlook item info bar, which
  * stayed behind after the click and could not carry a link.
  *
- * Filing: the Association Engine's PREDICTED record (the SHARED `derivePrimaryReview` model via
- * `fetchEnginePreSelection` — no fork) when the caller can file to it. When there is no prediction — including the
+ * Filing: the record the Association Engine would file to BY ITSELF (the SHARED `derivePrimaryReview` model via
+ * `fetchEnginePreSelection` — no fork; #4448) when the caller can file to it. When there is no prediction — including a
+ * suggestion a person must confirm, and the
  * 404 "not saved yet" answer, which is a normal state, not an error — or the caller cannot file to it (task 084: a
  * contact, a record without AppendTo), the email is saved UNFILED and the dialog says so. An unfiled save is a
  * supported case (owner standing decision); the user files it later from the pane. A guess is never auto-filed.

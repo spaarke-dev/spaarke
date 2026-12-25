@@ -7,6 +7,12 @@ This file tracks changes to the agent-procedure surface — `.claude/skills/`, `
 Format follows [Keep a Changelog](https://keepachangelog.com/) conventions.
 
 ---
+###### 2026-12-25 - The machine cleanup never removes an open project's worktree
+
+- **`Clean-DevMachine.ps1`** (owner, 2026-12-25: open projects can be quiet for weeks): a project worktree is removable only when `projects/<name>/.archived` on master marks it finished and names that folder and branch, and `projects/INDEX.md` no longer lists it. INDEX-listed folders and branches count as project worktrees whatever their name. Unreadable register: every worktree is kept.
+- It also keeps folders that a desktop session which is not archived has worked in, and folders any session was started in within 14 days. A scratch folder that denies access is now "kept", not a failure.
+- `devops-project-archive` says that the script reads the marker's exact wording. Enforced by: `tests/scripts/Clean-DevMachine.Tests.ps1` (CI `agent-guard-tests`).
+
 ###### 2026-12-25 - New customer environments keep deleted records
 
 Root `CLAUDE.md` unchanged (0 bytes). Owner decision, 2026-12-25.
