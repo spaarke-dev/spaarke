@@ -4,7 +4,7 @@
     <title>Docs and user guidance (FR-19)</title>
     <phase>3 Wrap-up</phase>
     <gate>after 049 (Phase 2 deployed and the routing eval written up)</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>MINIMAL</rigor>
     <rigor-reason>Documentation only; no code</rigor-reason>
     <model-tier>sonnet</model-tier>
