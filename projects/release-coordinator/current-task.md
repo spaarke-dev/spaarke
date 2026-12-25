@@ -11,7 +11,7 @@
 | **Next action** | (1) Take in the peers' results: messaging's unfiled-Message test (#4646; a 503 or a wrong owner = rollback decision here), uac-r2's owner and share check, ebilling's two pages, mcp-r3's retest (#4632). Log each in `notes/deploy-log.md`. (2) When intake reports that the owner's NDA test passed: the engine image swap (approved, steps below). **No planned BFF restart before that test, except a rollback.** (3) Two-hourly session check (:17 plus an offset; schedule lives in this session only, see CronList) |
 | **Console** | Only the coordinator publishes it, once the server it needs is live: `gh workflow run deploy-spaarke-ai.yml -f environment=dev`. A merge only builds (checked on #4581's merge run 51592604394: both deploy jobs skipped, live Console unchanged) |
 | **Ribbons (#4570)** | NOT live in the app (feed still old at 13:08Z). The owner answered "later" (2026-12-24) on Regenerate ribbon metadata: do not ask again unprompted. When they say it is done: `scripts/Test-RibbonAppFeed.ps1 -Entity sprk_procedureversion -Rules @{ 'sprk.sprk_procedureversion.FormExisting.DisplayRule'=$true; 'sprk.sprk_procedure.FormExisting.DisplayRule'=$true }`, then ebilling checks in a browser without saved data |
-| **Cleanup** | `C:\wtbffe-421a7378f5` and `C:\wtcp-8e32dd6d35`: remove with `Remove-WorktreeSafe.ps1` (check `git worktree list`). Rollback copies in `deploy/rollback`: builds 99 and 100 |
+| **Cleanup** | None. Rollback copies in `deploy/rollback`: builds 99 and 100 |
 | **Background jobs** | The two-hourly session check (this session's schedule) |
 | **Uncommitted** | None |
 
