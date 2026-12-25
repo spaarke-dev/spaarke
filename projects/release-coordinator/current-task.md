@@ -1,6 +1,6 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-25 ~01:55Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-25 ~03:55Z. State, not history: rewrite at every checkpoint.
 > Deployed work: `notes/deploy-log.md`. How-to, and uac-r2's handover: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -76,7 +76,7 @@ Keep one row per surface; add the order it needs (usually BFF first; when a serv
 | BFF | `437893234b` | #4592 `1e5e79a593` (rules-engine): order does not matter; the field lock is live on dev (read 13:20Z), run by uac-r2 on the owner's go. rules-engine OK, no rules switch changes. No BFF restart before the owner's NDA test |
 | `sprk_agentprofile`, `sprk_rulereviewpage` | Before #4598 | #4598 `e9ee1c1f5c`: a refactor with no behaviour change. Goes out with the next deploy of either page |
 
-**First build with the IP module (not on master; merges only on the owner's go):** the column `sprk_ipright.sprk_familyvalues` must exist in the environment BEFORE the build runs there, dev included; otherwise field-mapping pushes into IP rights are refused and Repair fails. Gate: `scripts/Set-IpFieldOwnershipSchema.ps1 -Verify` passes (script on `work/spaarke-ip-module-r1`, `3ad2d8f440`). On dev uac-r2 runs the live step on the owner's go. At every gate, check whether the diff brings in `sprk_familyvalues`.
+**First build with the IP module (not on master; merges only on the owner's go):** the column `sprk_ipright.sprk_familyvalues` must exist in the environment BEFORE the build runs there, dev included; otherwise field-mapping pushes into IP rights are refused and Repair fails. Gate: `scripts/Set-IpFieldOwnershipSchema.ps1 -Verify` passes (script on `work/spaarke-ip-module-r1`, `3ad2d8f440`). On dev the column exists since 2026-12-25 03:27Z (read by me; `-Verify` still to be run at the gate). At every gate, check whether the diff brings in `sprk_familyvalues`.
 
 **Control plane on dev (provisioning-r1; waits for its request):** API and Worker, `scripts/provisioning/Deploy-ControlPlane.ps1 -Target Both -Swap`, from master `8e32dd6d35` or later WITHOUT #4559. I run it. Before: the owner has given the Worker its Graph permission (read it back), no provisioning run in progress, no BFF deploy or watch running. The Worker has no slot: note the live build and a way back first. Worker last deployed 2026-12-07.
 
@@ -100,7 +100,7 @@ Procedure: `docs/procedures/dev-bff-deploy-coordination.md`. Plus: read "Failed:
 - **Rules job (#4555, rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`):** stays undeployed (`deployRulesJob = false`); the first deployment needs the owner's go.
 - **mcp-r3** (`local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`): tell it when the build with #4566 is live. Dev Redis (`spaarke-bff-redis-dev`, Balanced_B0, AllKeysLRU, about 1% used) is small for its 42 MB, 4-hour drafts: small files first. Its MCP route now takes 48 MiB requests (owner decision 2026-12-12; sign-in and rate limit run before the body is read); one such call can use about 250 to 420 MiB of BFF memory (#4242), so it tells me before a large test and I watch memory.
 
-## Open for the owner (survey of the sessions, 2026-12-25 ~01:50Z)
+## Open for the owner (survey of the sessions, 2026-12-25 ~03:50Z)
 
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6 (#4610, on master `3ee8f7f82a`); intake, ebilling and mcp-r3 were pointed to it ~16:05Z.
 
@@ -113,9 +113,8 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 7. mcp-r2: go for its browser checks (019, 029, 039) and wrap-up 090.
 8. accelerator-claude-r2: run L1 in Claude (since 2026-12-22).
 9. ai-consolidation: when a clause already meets the NDA standard's fallback position, should the server accept it (recommends yes) or keep editing?
-10. uac-r2: add the "Family Values" column to the IP Right table on dev, for the IP module (recommend yes).
-11. system-monitor: update `C:\code_files\spaarke` to master before Sunday 06:00, so the weekly cleanup uses the new rules.
-12. Here: the add-ins' Email tab (`.md` file; remove a file during upload); Regenerate ribbon metadata ("later"). Optional: the two redirect URIs on the BFF's app registration.
+10. system-monitor: update `C:\code_files\spaarke` to master before Sunday 06:00, so the weekly cleanup uses the new rules.
+11. Here: the add-ins' Email tab (`.md` file; remove a file during upload); Regenerate ribbon metadata ("later"). Optional: the two redirect URIs on the BFF's app registration.
 
 When the owner approves an Acme server update: the Direct message setup must exist there first (#4646, uac-r2); the commit must contain #4462, #4488, #4515, #4569; tell word-add-in the commit and time.
 
