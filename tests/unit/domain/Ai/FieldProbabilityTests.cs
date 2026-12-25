@@ -48,6 +48,7 @@ public class FieldProbabilityTests
     public void Of_WithoutTokens_IsNull() => FieldProbability.Of(Completion("""{"code":"A"}"""), "code").Should().BeNull();
 
     [Fact]
-    public void Of_ALogProbabilityRoundedAboveZero_IsCappedAtOne() =>
-        FieldProbability.Of(Completion("""{"code":"A"}""", ("""{"code":"A"}""", 0.0001)), "code").Should().Be(1);
+    public void Of_ALogProbabilityRoundedAboveZero_CountsAsOne_AndDoesNotOffsetAnother() =>
+        FieldProbability.Of(Completion("""{"code":"AB"}""", ("""{"code":"A""", 0.0006), ("""B"}""", -0.0015)), "code")
+            .Should().BeApproximately(Math.Exp(-0.0015), 1e-9);
 }

@@ -28,14 +28,13 @@ internal static class FieldProbability
             var next = position + token.Utf8.Length;
             if (next > start && position < end)
             {
-                sum += token.LogProbability;
+                sum += Math.Min(0, token.LogProbability); // The service can round one to slightly above zero; it must not offset another.
             }
 
             position = next;
         }
 
-        // The service can round a log probability to slightly above zero.
-        return double.IsNaN(sum) ? null : Math.Min(1.0, Math.Exp(sum));
+        return double.IsNaN(sum) ? null : Math.Exp(sum);
     }
 
     /// <summary>Positions mean something only when the tokens are the text, byte for byte.</summary>

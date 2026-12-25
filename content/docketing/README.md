@@ -19,6 +19,7 @@ The official docketing rule library, kept as canonical JSON in this repository s
 | `drafts/` | Machine-assembled drafts not yet in `rules/`: `spike/` (migration spike), `{JUR}/` (full migration), `_deferred/` (areas awaiting an owner decision) | as for `rules/` | 004, 203 |
 | `migration/reports/` | Migration reports — aggregates, codes and ids only, never a raw legacy row. `stage-backfill.json` (606b) lists the rules the stage backfill left unset | — | 003–006, 203, 606b |
 | `settings/` | Default docketing settings (`default-settings.json`), seeded by task 418 as version 1 of the `DK-SETTINGS` policy. Tenant configuration, not release content | `schema/settings.schema.json` (303) | 303 |
+| `settings/interpreter-thresholds.json` | Which Action types the AI signal interpreter may show as yellow, and from which score. Written by `tests/eval/docketing-interpreter/gate.py`, never by hand. Not release content | `schema/interpreter-thresholds.schema.json` (509) | 509 |
 | `synthetic/dev-portfolio/` | The development-only synthetic IP portfolio (IP fact contract 1.3.0, the `golden/facts/` format; every name `SYNTHETIC-*`): embedded in the BFF and served only behind `Rules:Facts:SyntheticPortfolio` (switch AND this BFF's Dataverse environment on the allowlist). Removed when IP 061 lands | as for `golden/facts/` | DEV slice, `projects/spaarke-rules-engine-r1/notes/dev-synthetic-portfolio.md` |
 
 ## Layout and the CLI

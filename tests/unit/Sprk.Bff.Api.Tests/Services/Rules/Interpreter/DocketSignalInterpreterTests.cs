@@ -214,6 +214,7 @@ public class DocketSignalInterpreterTests
     [Theory]
     [InlineData("17755427", true)]
     [InlineData("18/400,777", false)]
+    [InlineData("1775", false)] // Too short to count as printed: these digits are only part of the number the item prints.
     public void TheRightsNumber_IsSentOnlyWhenTheItemPrintsIt(string number, bool sent)
     {
         var input = DocketSignalInterpreter.BuildInput(Item(Right() with { Numbers = [new DocketRightNumber("applicationNumber", number)] }));
