@@ -119,6 +119,47 @@ public partial class FieldMappingPushFamilyContractTests
         world.Host.Writes.Should().BeEmpty();
     }
 
+    /// <summary>
+    /// DI-071 (#4657): two rules on one column with one Execution Order. The higher rule id counts in whichever order the profile
+    /// read returned them, on the apply and on the preview, and the preview lists that one value only.
+    /// </summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task TwoRulesOnOneColumnWithOneExecutionOrder_TheHigherRuleIdCounts_WhateverTheReadOrder(bool higherIdFirst, bool preview)
+    {
+        var lower = PushHost.Rule(Column, 0, Column, 0);
+        lower.Id = Guid.Parse("00000000-0000-0000-0000-000000000001");
+        var higher = PushHost.Rule("sprk_matterid", 0, Column, 0);
+        higher.Id = Guid.Parse("00000000-0000-0000-0000-000000000002");
+        await using var world = await World.StartAsync(writable: [ChildA], rules: higherIdFirst ? [higher, lower] : [lower, higher]);
+        world.Dataverse.Current[ChildA] = "OLD";
+
+        var response = await world.PostAsync(new
+        {
+            sourceEntity = "sprk_matter",
+            sourceRecordId = MatterId,
+            targetEntity = "sprk_event",
+            preview,
+            childIds = new[] { ChildA },
+        });
+
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        if (preview)
+        {
+            JsonNode.Parse(body)!["changes"]!.AsArray().Should().ContainSingle().Which!["to"]!.GetValue<string>()
+                .Should().Be(MatterId.ToString());
+            world.Host.Writes.Should().BeEmpty();
+        }
+        else
+        {
+            world.Host.Writes.Should().ContainSingle().Which.Payload[Column].Should().Be(MatterId.ToString());
+        }
+    }
+
     // ───────────────────────── confirmed children ─────────────────────────
 
     [Fact]
