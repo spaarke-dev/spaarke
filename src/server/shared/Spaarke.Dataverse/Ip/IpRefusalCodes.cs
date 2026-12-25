@@ -232,6 +232,33 @@ public static class IpRefusalCodes
     /// twice. 500.</summary>
     public const string RenewalCloseNotConfirmed = "ip_renewal_close_not_confirmed";
 
+    /// <summary>The statement of a mistake, or the true outcome, is not one the route takes. Nothing was written. 400.</summary>
+    public const string RenewalCorrectionInvalid = "ip_renewal_correction_invalid";
+
+    /// <summary>The period is not one that a person closed, so no mistake can be stated about it. Nothing was written. 409.</summary>
+    public const string RenewalMistakeNotApplicable = "ip_renewal_mistake_not_applicable";
+
+    /// <summary>The mistake is already stated: by another person, or with another reason. Nothing was written. 409.</summary>
+    public const string RenewalMistakeAlreadyStated = "ip_renewal_mistake_already_stated";
+
+    /// <summary>No statement <c>closed by mistake</c> is in force for the period, so there is no true outcome to record. Nothing was written. 409.</summary>
+    public const string RenewalMistakeNotStated = "ip_renewal_mistake_not_stated";
+
+    /// <summary>The Decision Record of the statement cannot be used. The period counts as not settled until an administrator records its true outcome. 500.</summary>
+    public const string RenewalMistakeNotTrusted = "ip_renewal_mistake_not_trusted";
+
+    /// <summary>The administrator's way was asked for a statement whose record is in order. Nothing was written. 409.</summary>
+    public const string RenewalMistakeTrusted = "ip_renewal_mistake_trusted";
+
+    /// <summary>Whether the period is stated as closed by mistake could not be read. A retry may succeed. 503.</summary>
+    public const string RenewalMistakeUnreadable = "ip_renewal_mistake_unreadable";
+
+    /// <summary>The period cannot become Abandoned while the right has a later period. Nothing was written. 409.</summary>
+    public const string RenewalAbandonLaterPeriod = "ip_renewal_abandon_later_period";
+
+    /// <summary>The true outcome of the period is already recorded. Nothing was written. 409.</summary>
+    public const string RenewalTrueOutcomeRecorded = "ip_renewal_true_outcome_recorded";
+
     /// <summary>Registry path (<see cref="IpRenewalRowIdCheck"/>): a renewal create names no right, or no period from 1 to
     /// <see cref="IpRenewalRowId.MaxPeriod"/>.</summary>
     public const string RenewalIdentityIncomplete = "ip_renewal_identity_incomplete";

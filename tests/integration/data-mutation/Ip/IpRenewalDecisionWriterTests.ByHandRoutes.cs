@@ -72,17 +72,24 @@ public sealed partial class IpRenewalDecisionWriterTests
                 });
         }
 
+        var (reinstatements, mistakes, writer) = OverTheStoredRecords();
+        _caller.Steps = _engine.Steps = _closing.Steps = _steps;
+        _engine.RowOutcome = () => Option(Row, "sprk_outcome");
+        return new IpRenewalByHand(
+            _entities.Object, _caller, IpRenewalCloseAvailabilityTests.Met(_engine, _configuration, _columns), _closing, _recordWriter, writer, reinstatements,
+            mistakes, _engine, _handLog, _time);
+    }
+
+    /// <summary>The two readers and W5 on a server that knows the record writer and the BFF's own applications.</summary>
+    private (IpReinstatementReader Reinstatements, IpClosedByMistakeReader Mistakes, IpRenewalDecisionWriter Writer) OverTheStoredRecords()
+    {
         var reinstatements = new IpReinstatementReader(
             _entities.Object, _ => Task.FromResult(DecisionRecordWriterTests.WriterUser), _bffApplications, NullLogger<IpReinstatementReader>.Instance);
         var mistakes = IpPeriodCloseSamples.MistakeReader(_entities.Object, reinstatements);
         var writer = new IpRenewalDecisionWriter(
             _entities.Object, _lease, _confirmation, _ => Task.FromResult(DecisionRecordWriterTests.WriterUser), _standingRecords.WriteAsync, _time, reinstatements,
             mistakes, _log, _bffApplications);
-        _caller.Steps = _engine.Steps = _closing.Steps = _steps;
-        _engine.RowOutcome = () => Option(Row, "sprk_outcome");
-        return new IpRenewalByHand(
-            _entities.Object, _caller, IpRenewalCloseAvailabilityTests.Met(_engine, _configuration, _columns), _closing, _recordWriter, writer, reinstatements,
-            _engine, _handLog, _time);
+        return (reinstatements, mistakes, writer);
     }
 
     private void TakeWhatWasRecorded()
@@ -99,7 +106,8 @@ public sealed partial class IpRenewalDecisionWriterTests
     /// <summary>For the test that goes through the host's own registrations: this class's Dataverse, records, caller, engine and columns.</summary>
     internal sealed record World(
         IGenericEntityService Entities, CallerDouble Caller, DecisionRecordWriter Records, RecordingGateway Engine, IIpRenewalCloseInProgress InProgress,
-        IpRenewalCloseAvailabilityTests.Metadata Columns, Guid RenewalId, Guid RightId, Func<Entity> Row, IReadOnlyList<Entity> Written, List<string> Steps);
+        IpRenewalCloseAvailabilityTests.Metadata Columns, Guid RenewalId, Guid RightId, Func<Entity> Row, IReadOnlyList<Entity> Written, List<string> Steps,
+        Action<Guid> LosesItsFacts);
 
     internal World ForAHost()
     {
@@ -112,7 +120,8 @@ public sealed partial class IpRenewalDecisionWriterTests
                 ? Task.FromResult(new EntityCollection([new Entity("systemuser", Me)]))
                 : profiles.RetrieveMultipleAsync(q, ct));
         _caller.Token = "test-token";
-        return new(_entities.Object, _caller, _recordWriter!, _engine, _closing, _columns, Renewal, Right, () => Row, _recordStore.Created, _steps);
+        return new(_entities.Object, _caller, _recordWriter!, _engine, _closing, _columns, Renewal, Right, () => Row, _recordStore.Created, _steps,
+            record => _records[record]["sprk_factsnapshot"] = "{}");
     }
 
     private static JsonElement Body(object body) => JsonSerializer.SerializeToElement(body);
@@ -493,12 +502,20 @@ public sealed partial class IpRenewalDecisionWriterTests
     {
         using var left = new CancellationTokenSource();
         _closing.OnAsked = left.Cancel; // after the last read, before the record
+        TheRecordIsNeverGivenUp();
 
         Answered<IpRenewalByHand.PeriodClosed>(await SendPeriodClose(ct: left.Token));
 
         left.IsCancellationRequested.Should().BeTrue();
         Option(Row, "sprk_outcome").Should().Be(IpFactCodes.OutcomePaidOtherChannel);
         _engine.Raises.Should().ContainSingle();
+    }
+
+    /// <summary>The record writer is not handed anything that a person who leaves can cancel.</summary>
+    private void TheRecordIsNeverGivenUp()
+    {
+        ByHand();
+        _recordStore.QueryFault = (_, ct) => ct.CanBeCanceled ? new OperationCanceledException(ct) : null;
     }
 
     [Fact]

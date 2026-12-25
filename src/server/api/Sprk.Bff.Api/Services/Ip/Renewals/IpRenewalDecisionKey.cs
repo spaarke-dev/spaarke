@@ -218,7 +218,9 @@ internal static class IpRenewalDecisionKey
             throw new ArgumentException("The statement is required.", nameof(facts));
         return TrueOutcomePrefix + facts.StatementId.ToString("D", CultureInfo.InvariantCulture) + "-" + Checked(facts.TrueOutcome, TrueOutcomes) + "-"
                + (facts.PaidOn is { } paid ? DateText(paid) : "0") + "-" + (facts.ReferenceHash ?? "0") + "-"
-               + facts.RecordedBy.ToString("D", CultureInfo.InvariantCulture) + "-" + facts.ReasonHash;
+               + facts.RecordedBy.ToString("D", CultureInfo.InvariantCulture) + "-" + facts.ReasonHash
+               // Only an administrator's answer to a statement that is not trusted has this part, so every other key stays as it is.
+               + (facts.StatementNotTrustedCode is { } code ? "-" + code : string.Empty);
     }
 
     /// <summary>The action code the record of a person's close carries.</summary>

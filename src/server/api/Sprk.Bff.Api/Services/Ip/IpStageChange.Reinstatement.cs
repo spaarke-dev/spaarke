@@ -56,9 +56,6 @@ internal static partial class IpStageChange
     internal sealed record ReinstatementPreview(
         int? LapsedPeriod, string? LapsedPeriodDueDate, bool? LapsedPeriodOpen, bool HasDesignItemRows, string RowVersion);
 
-    /// <summary>The latest date that is today somewhere (UTC+14).</summary>
-    private static DateOnly LatestToday(DateTimeOffset now) => DateOnly.FromDateTime(now.UtcDateTime.AddHours(14));
-
     /// <summary>The request's shape (no I/O): the parsed request, or what is wrong with it in words for the person. Pure.</summary>
     internal static (Reinstatement? Request, string? Problem) ParseReinstatement(JsonElement body, DateTimeOffset now)
     {
@@ -127,9 +124,9 @@ internal static partial class IpStageChange
         var answers = new IpReinstatementAnswers(stage!.Value, reinstatedOn!.Value, fee ?? string.Empty, feeDate, feeDateKind, shown);
         if (answers.Problem() is { } problem)
             return (null, problem);
-        if (answers.ReinstatedOn > LatestToday(now))
+        if (answers.ReinstatedOn > IpOfficeLocalDate.LatestToday(now))
             return (null, "'reinstatedOn' cannot be in the future.");
-        return answers.Fee == IpReinstatementAnswers.Paid && answers.FeeDate > LatestToday(now)
+        return answers.Fee == IpReinstatementAnswers.Paid && answers.FeeDate > IpOfficeLocalDate.LatestToday(now)
             ? (null, "'feeDate' cannot be in the future when the fee was paid.")
             : (new Reinstatement(answers, rowVersion!), null);
     }
@@ -161,7 +158,7 @@ internal static partial class IpStageChange
     {
         if (!DateOnly.TryParseExact(reinstatedOn, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var on))
             return Refuse(id, StatusCodes.Status400BadRequest, IpErrorCodes.ReinstatementInvalid, "'reinstatedOn' must be a date as yyyy-MM-dd.", logger, traceId);
-        if (on > LatestToday((clock ?? TimeProvider.System).GetUtcNow()))
+        if (on > IpOfficeLocalDate.LatestToday((clock ?? TimeProvider.System).GetUtcNow()))
             return Refuse(id, StatusCodes.Status400BadRequest, IpErrorCodes.ReinstatementInvalid, "'reinstatedOn' cannot be in the future.", logger, traceId);
 
         var (stored, readFailure) = await IpKeyFieldChange.ReadStoredAsync(

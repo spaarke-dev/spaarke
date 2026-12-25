@@ -603,6 +603,7 @@ public class IpAdminEndpointsTests : SharedHostTest<IpAdminEndpointsTests.AdminH
         ("PUT", "numbering"),
         ("POST", "families/{0}/renumber"),
         ("POST", "rights/{0}/renumber"),
+        ("POST", "renewals/{0}/true-outcome"),
     ];
 
     public static IEnumerable<object[]> AllRoutes() => Routes.Select(r => new object[] { r.Method, r.Path });
@@ -668,7 +669,7 @@ public class IpAdminEndpointsTests : SharedHostTest<IpAdminEndpointsTests.AdminH
     }
 
     [Fact]
-    public void TheAdminRoutes_AreExactlyTheFive_InTheAuthorizedGroup_AndNoneCreatesAFilingType()
+    public void TheAdminRoutes_AreExactlyTheSix_InTheAuthorizedGroup_AndNoneCreatesAFilingType()
     {
         var admin = _factory.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>()
             .Where(e => e.RoutePattern.RawText!.StartsWith("/api/ip/admin", StringComparison.Ordinal))
@@ -682,6 +683,7 @@ public class IpAdminEndpointsTests : SharedHostTest<IpAdminEndpointsTests.AdminH
             "PUT /api/ip/admin/numbering",
             "POST /api/ip/admin/families/{id:guid}/renumber",
             "POST /api/ip/admin/rights/{id:guid}/renumber",
+            "POST /api/ip/admin/renewals/{id:guid}/true-outcome",
         ]);
         admin.Should().OnlyContain(a => a.Endpoint.Metadata.GetOrderedMetadata<IAuthorizeData>().Any());
         admin.Where(a => a.Pattern.Contains("filing-types")).Select(a => a.Method).Should().ContainSingle().Which.Should().Be("PATCH", "a filing type is never created, replaced or deleted here");

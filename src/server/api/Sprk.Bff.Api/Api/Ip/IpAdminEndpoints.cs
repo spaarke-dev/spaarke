@@ -17,7 +17,9 @@ namespace Sprk.Bff.Api.Api.Ip;
 /// <remarks>
 /// <para><b>Routes.</b> <c>PATCH /api/ip/admin/filing-types/{id}</c> (a firm's name, hidden flag and suffix only; nothing else, no create);
 /// <c>GET</c> and <c>PUT /api/ip/admin/numbering</c> (the family pattern and scope); <c>POST /api/ip/admin/families/{id}/renumber</c> and
-/// <c>POST /api/ip/admin/rights/{id}/renumber</c> (an audited renumber that keeps the old number as an alias).</para>
+/// <c>POST /api/ip/admin/rights/{id}/renumber</c> (an audited renumber that keeps the old number as an alias);
+/// <c>POST /api/ip/admin/renewals/{id}/true-outcome</c> (the true outcome of a period whose statement "closed by mistake" has a record that is not trusted;
+/// <see cref="IpRenewalByHand"/>). That one also asks the administrator's own Read and Write on the renewal's right.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: <c>IpEndpoints</c> (the IP group; its routes are typed record changes by
 /// ordinary IP users) and <c>PersonAccessAdministrationEndpoints</c> (the role-gated admin route-group shape). Extension: a separate file
 /// so the administrator gate sits on one group and no ordinary route can inherit it by accident, and so parallel IP tasks do not edit
@@ -92,6 +94,23 @@ public static class IpAdminEndpoints
             .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
+
+        // Close a renewal period by hand, slice S6: the one way to settle a period whose statement has a record that cannot be used.
+        admin.MapPost("/renewals/{id:guid}/true-outcome", RecordTrueOutcomeAsync)
+            .WithName("RecordIpRenewalTrueOutcomeAsAdministrator")
+            .WithSummary("Record the true outcome when the record of the mistake cannot be used")
+            .WithDescription("For a period stated as closed by mistake whose Decision Record is not trusted (ip_renewal_mistake_not_trusted on the ordinary route), and for no " +
+                "other (409 ip_renewal_mistake_trusted). The IP Administrator role, and the administrator's own Read and Write on the renewal's right (404 " +
+                "ip_record_not_found otherwise). The body, the checks and the other answers are those of POST /api/ip/renewals/{id}/true-outcome. The new Decision Record " +
+                "says that the statement was not trusted, and why; the statement's own record stays as it is.")
+            .Produces<IpRenewalByHand.TrueOutcomeRecorded>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status500InternalServerError)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
     }
 
     private static string RenumberDescription(string noun) =>
@@ -142,6 +161,14 @@ public static class IpAdminEndpoints
         ILogger<Program> logger,
         CancellationToken ct) =>
         IpAdminService.RenumberAsync(IpFamilyInvariant.RightTable, id, body, user, entities, Actor(httpContext), logger, httpContext.TraceIdentifier, ct);
+
+    internal static Task<IResult> RecordTrueOutcomeAsync(
+        Guid id,
+        [FromBody] JsonElement body,
+        [FromServices] IpRenewalByHand renewals,
+        HttpContext httpContext,
+        CancellationToken ct) =>
+        renewals.RecordTrueOutcomeOfUntrustedStatementAsync(id, body, Sprk.Bff.Api.Infrastructure.Auth.TokenHelper.ExtractBearerTokenOrNull(httpContext), httpContext.TraceIdentifier, ct);
 
     /// <summary>The acting administrator's systemuserid, as the authorization filter established it (for the audit line).</summary>
     private static Guid? Actor(HttpContext httpContext) => IpAdministratorAuthorizationFilter.DecisionOf(httpContext)?.SystemUserId;

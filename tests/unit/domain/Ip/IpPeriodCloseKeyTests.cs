@@ -55,8 +55,29 @@ public sealed class IpPeriodCloseKeyTests
             $"ip-renewal-mistake-dr-sprk_iprenewal-{renewal}-20260301T083015Z-PAID_OTHER_CHANNEL-20261220T090000Z");
         IpRenewalDecisionKey.MistakeKeyOf(Mistake() with { MistakenDecidedOn = null }).Should().EndWith($"-{renewal}-20260301T083015Z-PAID_OTHER_CHANNEL-0");
         IpRenewalDecisionKey.TrueOutcomeKeyOf(TrueOutcome()).Should().Be(
-            $"ip-renewal-true-outcome-dr-sprk_decisionrecord-{Mistake().RecordId:D}-PAID-20260520-{IpPeriodCloseRecords.HashOf(Reference)}-{Person:D}-{reason}");
+            $"ip-renewal-true-outcome-dr-sprk_decisionrecord-{Mistake().RecordId:D}-PAID-20260501-{IpPeriodCloseRecords.HashOf(Reference)}-{Person:D}-{reason}");
         IpRenewalDecisionKey.TrueOutcomeKeyOf(TrueOutcome(outcome: IpRenewalDecisionKey.OutcomeAbandoned)).Should().Contain("-ABANDONED-0-0-");
+    }
+
+    [Fact]
+    public void AnAnswerToAStatementThatIsNotTrusted_HasAnIdForEachReason_AndSaysTheReasonInItsFacts()
+    {
+        var ordinary = TrueOutcome(toWrite: ClosedAt.AddSeconds(1));
+        IpRenewalDecisionKey.TrueOutcomeKeyOf(ordinary with { StatementNotTrustedCode = IpPeriodCloseRecords.ChangedCode })
+            .Should().Be(IpRenewalDecisionKey.TrueOutcomeKeyOf(ordinary) + "-" + IpPeriodCloseRecords.ChangedCode);
+        var answers = IpPeriodCloseRecords.NotTrustedCodes.Select(code => ordinary with { StatementNotTrustedCode = code }).ToList();
+
+        answers.Append(ordinary).Select(a => a.RecordId).Should().OnlyHaveUniqueItems();
+        foreach (var answer in answers)
+        {
+            answer.IsComplete().Should().BeTrue();
+            IpPeriodRecordFacts.Parse(answer.Kind, SnapshotOf(answer)).Should().Be(answer);
+        }
+
+        (ordinary with { StatementNotTrustedCode = "another code" }).IsComplete().Should().BeFalse();
+        IpPeriodRecordFacts.Parse(ordinary.Kind, SnapshotOf(answers[0]).Replace("\"statementNotTrusted\":true,", string.Empty)).Should().BeNull("one of the two facts is no answer");
+        IpPeriodRecordFacts.Parse(ordinary.Kind, SnapshotOf(answers[0]).Replace("\"statementNotTrusted\":true", "\"statementNotTrusted\":false")).Should().BeNull();
+        SnapshotOf(ordinary).Should().NotContain("statementNotTrusted");
     }
 
     [Fact]

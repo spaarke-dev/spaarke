@@ -12,6 +12,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
@@ -76,6 +77,18 @@ public partial class IpEndpointsContractTests
         }
     }
 
+    /// <summary>The metadata client of a host whose caller holds the IP Administrator role.</summary>
+    private static IpRenewalCloseAvailabilityTests.Metadata AnAdministrator(IpRenewalCloseAvailabilityTests.Metadata? metadata = null)
+    {
+        metadata ??= new IpRenewalCloseAvailabilityTests.Metadata();
+        metadata.Answers[IpAdminOptions.DefaultAdministratorRoleName] = $$"""[{"roleid":"{{Guid.NewGuid():D}}"}]""";
+        return metadata;
+    }
+
+    /// <summary>The administrator's way for a statement that is not trusted. Its role gate is tested with the other administrator routes; here the gate says yes.</summary>
+    private static (string Method, string Path, object? Body) AdministratorsRequest =>
+        ("POST", $"/api/ip/admin/renewals/{Renewal:D}/true-outcome", new { statementId = Right, outcome = "NOT_PAYABLE", reason = "why", rowVersion = "1" });
+
     /// <summary>As the host is registered, the engine takes none of the raises, so no route does its work: a caller with access gets "not available" after the one
     /// read that the access check needs, and nothing is written.</summary>
     [Fact]
@@ -91,8 +104,9 @@ public partial class IpEndpointsContractTests
         var application = OnlyTheRightOfARenewal();
         var caller = new IpRenewalDecisionWriterTests.CallerDouble { Token = "test-token" };
         _factory.ProbeSlot.Set(caller);
+        _factory.MetadataSlot.Set(AnAdministrator());
 
-        foreach (var request in RenewalRequests)
+        foreach (var request in RenewalRequests.Append(AdministratorsRequest))
         {
             application.Invocations.Clear();
 
@@ -107,7 +121,8 @@ public partial class IpEndpointsContractTests
     [Fact]
     public async Task TheRoutesAboutARenewal_WithoutAccess_AnswerAsForARenewalThatIsNotThere()
     {
-        foreach (var request in RenewalRequests)
+        _factory.MetadataSlot.Set(AnAdministrator());
+        foreach (var request in RenewalRequests.Append(AdministratorsRequest))
         {
             var answers = new List<(HttpStatusCode, string, string)>();
             foreach (var (exists, rights) in new[] { (true, AccessRights.None), (true, AccessRights.Write), (false, AccessRights.None) })
@@ -154,6 +169,60 @@ public partial class IpEndpointsContractTests
         world.Row().GetAttributeValue<OptionSetValue>("sprk_outcome").Value.Should().Be((int)IpFactCodes.OutcomePaidOtherChannel);
         world.Written.Should().ContainSingle();
         world.Engine.Raises.Should().ContainSingle();
+    }
+
+    /// <summary>A mistake stated and settled through the host's own parts: in the ordinary way, and in the administrator's when the statement's record is not trusted.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AMistake_IsStatedAndSettled_ThroughTheHostsOwnWriterAndReader(bool administrator)
+    {
+        var world = InTheHost();
+        using var switchedOn = new SwitchedOn(_factory.Services.GetRequiredService<IConfiguration>());
+        var renewal = $"/api/ip/renewals/{world.RenewalId:D}";
+        async Task<JsonElement> Ok((string, string, object?) request)
+        {
+            var response = await SendAsync(request);
+            var body = await response.Content.ReadAsStringAsync();
+            response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+            return JsonSerializer.Deserialize<JsonElement>(body);
+        }
+
+        await Ok(("POST", $"{renewal}/close-period", new { outcome = IpRenewalDecisionKey.OutcomePaidOtherChannel, reason = "why", rowVersion = world.Row().RowVersion }));
+        var stated = await Ok(("POST", $"{renewal}/closed-by-mistake", new { reason = "wrong", rowVersion = world.Row().RowVersion }));
+        stated.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo("renewalId", "statementId", "alreadyRecorded", "followsWithDailyCheck");
+        var statementId = stated.GetProperty("statementId").GetGuid();
+        if (administrator)
+        {
+            world.LosesItsFacts(statementId);
+            AnAdministrator(world.Columns);
+        }
+
+        var shown = await Ok(("GET", $"{renewal}/closed-by-mistake", null));
+        shown.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(
+            "period", "dueDate", "lastPayableDate", "outcome", "paidOn", "rowVersion", "stated", "statementRefusal", "answers");
+        shown.GetProperty("stated").GetProperty("trusted").GetBoolean().Should().Be(!administrator);
+        var answer = new
+        {
+            statementId,
+            outcome = IpRenewalDecisionKey.OutcomePaid,
+            paidOn = "2026-05-01",
+            reference = "a",
+            reason = "it was paid",
+            rowVersion = shown.GetProperty("rowVersion").GetString(),
+        };
+        if (administrator)
+        {
+            var refusal = await RefusalAsync(await SendAsync(("POST", $"{renewal}/true-outcome", answer)));
+            (refusal.Status, refusal.Code).Should().Be((HttpStatusCode.InternalServerError, IpErrorCodes.RenewalMistakeNotTrusted));
+        }
+
+        var recorded = await Ok(("POST", administrator ? $"/api/ip/admin/renewals/{world.RenewalId:D}/true-outcome" : $"{renewal}/true-outcome", answer));
+
+        recorded.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo("renewalId", "outcome", "alreadyRecorded", "followsWithDailyCheck");
+        world.Row().GetAttributeValue<OptionSetValue>("sprk_outcome").Value.Should().Be((int)IpFactCodes.OutcomePaid);
+        world.Written.Should().HaveCount(3);
+        world.Engine.Raises.Should().HaveCount(3);
     }
 
     private IpRenewalDecisionWriterTests.World InTheHost()

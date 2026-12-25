@@ -48,14 +48,15 @@ internal sealed partial class IpRenewalByHand
     private readonly DecisionRecordWriter _records;
     private readonly IpRenewalDecisionWriter _decisions;
     private readonly IpReinstatementReader _reinstatements;
+    private readonly IpClosedByMistakeReader _mistakes;
     private readonly IIpRulesEngineGateway _gateway;
     private readonly TimeProvider _time;
     private readonly ILogger<IpRenewalByHand> _logger;
 
     public IpRenewalByHand(
         IGenericEntityService entities, CallerRecordAccessProbe callerAccess, IpRenewalCloseAvailability availability, IIpRenewalCloseInProgress inProgress,
-        DecisionRecordWriter records, IpRenewalDecisionWriter decisions, IpReinstatementReader reinstatements, IIpRulesEngineGateway gateway,
-        ILogger<IpRenewalByHand> logger, TimeProvider? time = null)
+        DecisionRecordWriter records, IpRenewalDecisionWriter decisions, IpReinstatementReader reinstatements, IpClosedByMistakeReader mistakes,
+        IIpRulesEngineGateway gateway, ILogger<IpRenewalByHand> logger, TimeProvider? time = null)
     {
         _entities = entities ?? throw new ArgumentNullException(nameof(entities));
         _callerAccess = callerAccess ?? throw new ArgumentNullException(nameof(callerAccess));
@@ -64,6 +65,7 @@ internal sealed partial class IpRenewalByHand
         _records = records ?? throw new ArgumentNullException(nameof(records));
         _decisions = decisions ?? throw new ArgumentNullException(nameof(decisions));
         _reinstatements = reinstatements ?? throw new ArgumentNullException(nameof(reinstatements));
+        _mistakes = mistakes ?? throw new ArgumentNullException(nameof(mistakes));
         _gateway = gateway ?? throw new ArgumentNullException(nameof(gateway));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _time = time ?? TimeProvider.System;
@@ -142,6 +144,14 @@ internal sealed partial class IpRenewalByHand
             $"The Decision Record of this change cannot be used, {NothingChanged} Ask an administrator to look at it."),
         IpRenewalDecisionRules.RecordOfEarlierRowCode => new(StatusCodes.Status409Conflict, code,
             $"This renewal was deleted and created again in between, {NothingChanged} Reload it and close it again."),
+        IpRenewalDecisionRules.StatementNotInForceCode => MistakeNotStated,
+        IpRenewalDecisionRules.StatementNotTrustedCode => MistakeNotTrusted,
+        IpRenewalDecisionRules.StatementTrustedCode => StatementTrusted,
+        IpRenewalDecisionRules.StatementAnswersDifferCode => new(StatusCodes.Status409Conflict, code,
+            $"Two answers about the true outcome of this period do not agree, {NothingChanged} Ask an administrator to look at them."),
+        IpRenewalDecisionRules.LaterPeriodExistsCode => new(StatusCodes.Status409Conflict, IpErrorCodes.RenewalAbandonLaterPeriod,
+            "This right has a later renewal period, so this one cannot be recorded as abandoned and nothing was changed. Its Task stays open."),
+        IpRenewalDecisionRules.PaidDateInFutureCode => CorrectionInvalid("The date the fee was paid cannot be in the future."),
         // The write was sent, or may have been, and nothing says how it ended.
         IpRenewalDecisionRules.UnavailableCode => new(StatusCodes.Status500InternalServerError, IpErrorCodes.RenewalCloseNotConfirmed,
             "The change could not be confirmed, so the period may already be changed. Send the same request again: it is never recorded twice."),

@@ -277,6 +277,12 @@ internal static class IpRenewalDecisionRules
     /// <summary>Final (correction): the statement's Decision Record is not trusted, so nothing is written on the strength of it.</summary>
     internal const string StatementNotTrustedCode = "ip_renewal.statement_not_trusted";
 
+    /// <summary>Final (an administrator's true outcome): the statement's Decision Record is trusted, so its true outcome goes the ordinary way.</summary>
+    internal const string StatementTrustedCode = "ip_renewal.statement_trusted";
+
+    /// <summary>Final (correction): the date the fee was paid is in the future (<see cref="IpOfficeLocalDate.LatestToday"/>).</summary>
+    internal const string PaidDateInFutureCode = "ip_renewal.paid_date_in_future";
+
     /// <summary>Final (correction): two trusted answers to the statement state the time the row holds and do not agree
     /// (<see cref="IpMistakeAnswerClash"/>). Neither is "already written": a person has to settle which one is right.</summary>
     internal const string StatementAnswersDifferCode = "ip_renewal.statement_answers_differ";
@@ -703,14 +709,16 @@ internal static class IpRenewalDecisionRules
     }
 
     /// <summary>Whether <paramref name="facts"/>, of a trusted record, are those of <paramref name="input"/>: a person's close or a true outcome of this
-    /// renewal, with this outcome and, for a true outcome, this statement and this reason.</summary>
+    /// renewal, with this outcome and, for a true outcome, this statement and this reason. A record that says the statement was not trusted is for the
+    /// administrator's entry alone, and that entry takes no other.</summary>
     internal static bool IsThisCallsRecord(IpRenewalDecisionInput input, IpPeriodRecordFacts facts)
     {
         ArgumentNullException.ThrowIfNull(input);
         return facts.RenewalId == input.RenewalId && facts switch
         {
             IpPeriodCloseFacts close => input.Entry == IpRenewalDecisionEntry.PersonClose && close.Outcome == input.Outcome,
-            IpTrueOutcomeFacts answer => input.Entry == IpRenewalDecisionEntry.Correction && answer.TrueOutcome == input.Outcome
+            IpTrueOutcomeFacts answer => input.Entry == (answer.StatementNotTrustedCode is null ? IpRenewalDecisionEntry.Correction : IpRenewalDecisionEntry.UntrustedCorrection)
+                                         && answer.TrueOutcome == input.Outcome
                                          && answer.StatementId == input.StatementId
                                          && input.Reason is { } reason && answer.ReasonHash == IpPeriodCloseRecords.HashOf(reason),
             _ => false,
@@ -768,6 +776,30 @@ internal static class IpRenewalDecisionRules
         };
     }
 
+    /// <summary>
+    /// Why an administrator's true outcome cannot answer a statement that is not trusted; null when it can. Nothing that statement's record says is used: its id
+    /// must be the one computed from <paramref name="row"/> as it was read here, which a person can have closed. It is still not trusted, for the same reason as
+    /// when the answer was recorded.
+    /// </summary>
+    internal static string? UntrustedStatementProblem(IpMistakeStatements statements, IpTrueOutcomeFacts answer, IpRenewalDecisionRow row, int period)
+    {
+        ArgumentNullException.ThrowIfNull(statements);
+        ArgumentNullException.ThrowIfNull(answer);
+        ArgumentNullException.ThrowIfNull(row);
+        if (statements.InForce.FirstOrDefault(s => s.StatementId == answer.StatementId) is not { } stated)
+            return StatementNotInForceCode;
+        if (stated.Trusted)
+            return StatementTrustedCode;
+        var outcome = IpRenewalDecisionKey.OutcomeText(row.Outcome);
+        var ofThisRow = row.CreatedOn is { } created && IpRenewalDecisionKey.PersonCloseOutcomes.Contains(outcome)
+                        && new IpMistakeStatementFacts(
+                            row.Id, answer.RightId, row.DesignItemId, period, IpRenewalDecisionKey.ToStoredSecond(created), outcome, row.DecidedOn).RecordId
+                        == answer.StatementId;
+        if (!ofThisRow)
+            return StatementNotTrustedCode;
+        return stated.NotTrustedCode == answer.StatementNotTrustedCode ? null : ChangedCode;
+    }
+
     /// <summary>Whether a series has a period after <paramref name="period"/>: another row that covers a higher one, a block through its last period. Its
     /// outcome does not matter.</summary>
     internal static bool HasLaterPeriod(IReadOnlyList<(int Period, IpRenewalDecisionRow Row)> series, Guid renewalId, int period) =>
@@ -803,7 +835,8 @@ internal static class IpRenewalDecisionRules
             IpRenewalDecisionEntry.Outcome => DecideOutcome(input, row, skippedThroughPeriod),
             IpRenewalDecisionEntry.PersonClose when record is IpPeriodCloseFacts close && decider is { } by =>
                 DecidePersonClose(close, row, by, skippedThroughPeriod),
-            IpRenewalDecisionEntry.Correction when record is IpTrueOutcomeFacts answer && decider is { } by => DecideCorrection(input, answer, row, by),
+            IpRenewalDecisionEntry.Correction or IpRenewalDecisionEntry.UntrustedCorrection when record is IpTrueOutcomeFacts answer && decider is { } by =>
+                DecideCorrection(input, answer, row, by, nowUtc),
             _ => IpRenewalDecisionVerdict.Refuse(PayloadInvalidCode),
         };
     }
@@ -938,13 +971,16 @@ internal static class IpRenewalDecisionRules
     }
 
     /// <summary>
-    /// The true outcome of a period stated as closed by mistake, the statement's own checks done (<see cref="StatementProblem"/>). It is written whatever the
+    /// The true outcome of a period stated as closed by mistake, the statement's own checks done (<see cref="StatementProblem"/>,
+    /// <see cref="UntrustedStatementProblem"/>). It is written whatever the
     /// row's outcome is, the same one included: the later decided-on is what ends the statement (<see cref="IpClosedByMistakeRules"/>).
     /// </summary>
-    private static IpRenewalDecisionVerdict DecideCorrection(IpRenewalDecisionInput input, IpTrueOutcomeFacts answer, IpRenewalDecisionRow row, Guid by)
+    private static IpRenewalDecisionVerdict DecideCorrection(IpRenewalDecisionInput input, IpTrueOutcomeFacts answer, IpRenewalDecisionRow row, Guid by, DateTime nowUtc)
     {
         if (input.Reason is { Length: > IpRenewalDecisionInput.ReasonMaxLength })
             return IpRenewalDecisionVerdict.Refuse(PayloadInvalidCode);
+        if (answer.PaidOn > IpOfficeLocalDate.LatestToday(new DateTimeOffset(nowUtc, TimeSpan.Zero)))
+            return IpRenewalDecisionVerdict.Refuse(PaidDateInFutureCode);
         if (!IsAfterRow(answer.DecidedOnToWrite, row))
             return IpRenewalDecisionVerdict.Refuse(ChangedCode);
 
