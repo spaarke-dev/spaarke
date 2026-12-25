@@ -134,17 +134,15 @@ public class IpEndpointsContractTests
         }
     }
 
-    /// <summary>The application's own registrations build the reader of the statements in force, and the writer that judges a true outcome with it.</summary>
+    /// <summary>As the application is registered, the rules engine takes no raise for a period closed by hand, so nothing may close one or correct its outcome.</summary>
     [Fact]
-    public void TheHost_BuildsTheReaderOfStatements_AndTheDecisionWriterThatTakesIt()
+    public async Task ClosingAPeriodByHand_IsNotAvailable_WhileTheRulesEngineTakesNoRaiseForIt()
     {
         using var scope = _factory.Services.CreateScope();
+        var availability = scope.ServiceProvider.GetRequiredService<IpRenewalCloseAvailability>();
 
-        scope.ServiceProvider.GetRequiredService<IpClosedByMistakeReader>().Should().NotBeNull();
-        scope.ServiceProvider.GetRequiredService<IpRenewalDecisionWriter>().Should().NotBeNull();
-        scope.ServiceProvider.GetRequiredService<IpRenewalCloseAvailability>().Should().NotBeNull();
-        typeof(IpRenewalDecisionWriter).GetConstructors().Single().GetParameters()
-            .Should().ContainSingle(p => p.ParameterType == typeof(IpClosedByMistakeReader)).Which.IsOptional.Should().BeFalse();
+        foreach (var route in Enum.GetValues<IpRenewalCloseRoute>())
+            (await availability.IsAvailableAsync(route, IpRenewalDecisionKey.OutcomePaid, CancellationToken.None)).Should().BeFalse(route.ToString());
     }
 
     [Fact]
