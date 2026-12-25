@@ -1384,6 +1384,82 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
         AssertNothingSent();
     }
 
+    /// <summary>A Message filed under an invoice is filed under the invoice's matter too, so the matter is asked like the invoice.</summary>
+    [Theory]
+    [InlineData(AccessRights.None, HttpStatusCode.Forbidden)]
+    [InlineData(AccessRights.AppendTo, HttpStatusCode.Forbidden)]
+    [InlineData(AccessRights.Read, HttpStatusCode.Forbidden)]
+    [InlineData(ReadAndAppendTo, HttpStatusCode.OK)]
+    public async Task Send_AMessageNamingARecordThatBelongsToAMatter_NeedsReadAndAppendToOnTheMatterToo(
+        AccessRights heldOnTheMatter, HttpStatusCode expected)
+    {
+        var (invoice, matter) = InvoiceOfAMatter();
+        _host.Probe.Grant(MatterSet, matter, heldOnTheMatter);
+
+        var response = await SendMessageNaming(("sprk_invoice", invoice));
+
+        await ShouldAnswerTheSend(response, expected);
+        (await response.Content.ReadAsStringAsync()).Should().NotContain(matter.ToString());
+    }
+
+    [Theory]
+    [InlineData("the matter's rights")]
+    [InlineData("which matter it is")]
+    public async Task Send_AMessageWhoseMatterCannotBeChecked_Is503TryAgain_AndNothingIsSent(string unanswered)
+    {
+        var (invoice, matter) = InvoiceOfAMatter();
+        _host.Probe.Grant(MatterSet, matter, ReadAndAppendTo);
+        if (unanswered == "the matter's rights")
+            _host.Probe.DoNotAnswer(matter);
+        else
+            _host.CoreRecords.Fault = new TimeoutException("Dataverse did not answer");
+
+        var response = await SendMessageNaming(("sprk_invoice", invoice));
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await response.Content.ReadAsStringAsync()).Should().Contain(CommunicationRecordAuthorizationFilter.AccessCheckUnavailableCode);
+        AssertNothingSent();
+    }
+
+    /// <summary>An invoice the caller may not use is refused before its matter is looked up, as one that does not exist is.</summary>
+    [Fact]
+    public async Task Send_AMessageNamingARecordTheCallerMayNotUse_IsRefusedWithoutLookingUpItsMatter_LikeAnUnknownOne()
+    {
+        var (invoice, matter) = InvoiceOfAMatter();
+        _host.Probe.Grant(InvoiceSet, invoice, AccessRights.AppendTo);
+        _host.Probe.Grant(MatterSet, matter, ReadAndAppendTo);
+
+        var denied = await SendMessageNaming(("sprk_invoice", invoice));
+        var unknown = await SendMessageNaming(("sprk_invoice", Guid.NewGuid()));
+
+        await ShouldAnswerTheSend(denied, HttpStatusCode.Forbidden);
+        (await NormalizedBodyAsync(unknown)).Should().Be(await NormalizedBodyAsync(denied));
+        _host.CoreRecords.Reads.Should().BeEmpty();
+    }
+
+    /// <summary>Unchanged by #4641: an email names an invoice with AppendTo on the invoice alone.</summary>
+    [Fact]
+    public async Task Send_AnEmailNamingARecordThatBelongsToAMatter_AsksNothingAboutTheMatter()
+    {
+        var (invoice, matter) = InvoiceOfAMatter();
+        _host.Probe.Grant(InvoiceSet, invoice, AccessRights.AppendTo);
+
+        var response = await _host.SendAsync(Request(HttpMethod.Post, "/api/communications/send", SendBody(association: ("sprk_invoice", invoice))));
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        _host.Probe.Calls.Should().NotContain(c => c.Contains(matter.ToString()));
+    }
+
+    private const string InvoiceSet = "sprk_invoices";
+
+    private (Guid Invoice, Guid Matter) InvoiceOfAMatter()
+    {
+        var (invoice, matter) = (Guid.NewGuid(), Guid.NewGuid());
+        _host.CoreRecords.MatterOf[invoice] = matter;
+        _host.Probe.Grant(InvoiceSet, invoice, ReadAndAppendTo);
+        return (invoice, matter);
+    }
+
     /// <summary>Unchanged by #4641: a Message with no record asks nothing, and an email needs AppendTo only.</summary>
     [Fact]
     public async Task Send_AMessageWithNoRecordAndNoThread_AsksNoRights()
@@ -1412,10 +1488,13 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
         _host.EmailSender.Sent.Should().NotBeEmpty();
     }
 
-    private Task<HttpResponseMessage> SendMessageRegarding(params Guid[] matters)
+    private Task<HttpResponseMessage> SendMessageRegarding(params Guid[] matters) =>
+        SendMessageNaming(matters.Select(id => ("sprk_matter", id)).ToArray());
+
+    private Task<HttpResponseMessage> SendMessageNaming(params (string Type, Guid Id)[] records)
     {
         var body = System.Text.Json.Nodes.JsonNode.Parse(JsonSerializer.Serialize(SendBody(type: "Message")))!.AsObject();
-        body["associations"] = JsonSerializer.SerializeToNode(matters.Select(id => new { entityType = "sprk_matter", entityId = id }));
+        body["associations"] = JsonSerializer.SerializeToNode(records.Select(r => new { entityType = r.Type, entityId = r.Id }));
         return _host.SendAsync(Request(HttpMethod.Post, "/api/communications/send", body));
     }
 
