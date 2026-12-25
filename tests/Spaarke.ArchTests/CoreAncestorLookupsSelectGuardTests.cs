@@ -16,7 +16,8 @@ namespace Spaarke.ArchTests;
 /// stopped being shared and re-owned, and the app-only pair reader (<c>OwnedChildWrite.PairAgreementColumns</c> →
 /// <c>AppOnlyReaders</c>), which answered 500 for a Decision Record or Signal. Dataverse faults a query naming a column its table
 /// lacks, so the next stamp column added to the list breaks every such read again.</para>
-/// <para><b>The rule.</b> A C# statement under <c>src/server/api/Sprk.Bff.Api/</c> that names <c>CoreAncestorLookups</c> and
+/// <para><b>The rule.</b> A C# statement under <c>src/server/api/Sprk.Bff.Api/</c> or <c>src/server/shared/Spaarke.Dataverse/</c>
+/// (where the list is declared, <c>CoreAncestorTaxonomy</c>) that names <c>CoreAncestorLookups</c> and
 /// EITHER reaches a query (<c>ColumnSet(</c>, <c>$select</c>, <c>RetrieveAsync(</c>, <c>RetrieveMultipleAsync(</c>) OR turns
 /// the list into a column list (<c>.Select(…).ToArray()</c> / <c>.ToList()</c>, or <c>Add(</c> / <c>AddRange(</c> of the list)
 /// must also filter it by the columns the table has: a <c>Where(… .Contains(…))</c> over a probed set
@@ -37,7 +38,8 @@ namespace Spaarke.ArchTests;
 /// </remarks>
 public class CoreAncestorLookupsSelectGuardTests
 {
-    private const string BffRelativeRoot = "src/server/api/Sprk.Bff.Api/";
+    /// <summary>The projects scanned: the BFF and the shared library that declares the list.</summary>
+    private static readonly string[] ScannedRoots = ["src/server/api/Sprk.Bff.Api/", "src/server/shared/Spaarke.Dataverse/"];
 
     /// <summary>Statements allowed to take the whole list: (file suffix, statement snippet, reason).</summary>
     private static readonly (string File, string Snippet, string Reason)[] Allowed =
@@ -50,13 +52,16 @@ public class CoreAncestorLookupsSelectGuardTests
             "task 015). ADR-034."),
         ("Services/Dataverse/CoreAncestorRestamper.cs", "columns.AddRange(CoreAncestorResolver.CoreAncestorLookups",
             "ChildColumns: the method returns columns.Where(host.Contains), the probed set its callers pass. ADR-034."),
+        ("Spaarke.Dataverse/CoreAncestorTaxonomy.cs", "StandardRootColumns()",
+            "The root columns of the to-do, event, communication, analysis and memo (IntermediateRootColumns), which carry every " +
+            "stamp column (CoreAncestorLookups remarks); a table that lacks one lists its own columns there. ADR-034."),
     ];
 
     [Fact]
     public void NoReadSelectsTheWholeCoreAncestorLookupsList_WithoutProbing()
     {
         var offenders = new List<string>();
-        foreach (var (relative, statement) in BffStatements())
+        foreach (var (relative, statement) in ScannedStatements())
         {
             if (IsViolation(statement) && !IsAllowed(relative, statement))
                 offenders.Add($"{relative}: {Shorten(statement)}");
@@ -74,7 +79,7 @@ public class CoreAncestorLookupsSelectGuardTests
     [Fact]
     public void EveryAllowlistEntry_StillMatchesAStatement()
     {
-        var statements = BffStatements().ToList();
+        var statements = ScannedStatements().ToList();
         var stale = Allowed
             .Where(a => !statements.Any(s => s.Relative.EndsWith(a.File, StringComparison.OrdinalIgnoreCase)
                                              && IsViolation(s.Statement) && s.Statement.Contains(a.Snippet, StringComparison.Ordinal)))
@@ -95,6 +100,9 @@ public class CoreAncestorLookupsSelectGuardTests
             "Add(CoreAncestorResolver.CoreAncestorLookups.Select(l => (l.LookupAttribute, l.EntityType)));",
             "var row = await entities.RetrieveAsync(table, id, CoreAncestorResolver.CoreAncestorLookups.Select(l => l.LookupAttribute).ToArray(), ct);",
             "var url = $\"sprk_todos?$select={string.Join(\",\", CoreAncestorLookups.Select(l => l.LookupAttribute))}\";",
+            // The shared library's shapes: the list under the name of the class that declares it.
+            "var query = new QueryExpression(table) { ColumnSet = new ColumnSet(CoreAncestorTaxonomy.CoreAncestorLookups.Select(l => l.LookupAttribute).ToArray()) };",
+            "columns.AddRange(CoreAncestorTaxonomy.CoreAncestorLookups.Select(l => l.LookupAttribute));",
         ];
         Assert.All(violations, v => Assert.True(IsViolation(v), v));
 
@@ -107,13 +115,16 @@ public class CoreAncestorLookupsSelectGuardTests
             "var setRootIds = CoreAncestorLookups.Select(l => row.GetAttributeValue<EntityReference>(l.LookupAttribute)?.Id ?? Guid.Empty).Where(id => id != Guid.Empty).ToHashSet();",
             "var explicitRoot = CoreAncestorResolver.CoreAncestorLookups.Any(l => carriable.Contains(l.EntityType) && fields.ContainsKey(l.LookupAttribute));",
             "return CoreAncestorResolver.CoreAncestorLookups.Select(l => l.LookupAttribute).ToHashSet(StringComparer.OrdinalIgnoreCase);",
+            // The shared library's shapes: the stamp rule's columns, kept to those the table has; a row's lookups by table.
+            "_coreColumns = CoreAncestorTaxonomy.CoreAncestorLookups.Select(l => l.LookupAttribute).Where(stampColumns.Contains).ToArray();",
+            "var core = CoreAncestorTaxonomy.CoreAncestorLookups.FirstOrDefault(l => l.EntityType == target).LookupAttribute;",
         ];
         Assert.All(clean, c => Assert.False(IsViolation(c), c));
     }
 
     private static readonly Regex Probed = new(@"\.Where\([^;]*\.Contains\b", RegexOptions.Compiled);
     private static readonly Regex Materialized = new(
-        @"CoreAncestorLookups\s*\.Select\([^;]*\.To(Array|List)\(\)|\b(Add|AddRange)\(\s*(CoreAncestorResolver\.)?CoreAncestorLookups\b",
+        @"CoreAncestorLookups\s*\.Select\([^;]*\.To(Array|List)\(\)|\b(Add|AddRange)\(\s*(CoreAncestor(Resolver|Taxonomy)\.)?CoreAncestorLookups\b",
         RegexOptions.Compiled);
 
     private static readonly string[] QuerySinks = ["ColumnSet(", "$select", "RetrieveAsync(", "RetrieveMultipleAsync("];
@@ -134,13 +145,13 @@ public class CoreAncestorLookupsSelectGuardTests
     private static bool IsAllowed(string relative, string statement) =>
         Allowed.Any(a => relative.EndsWith(a.File, StringComparison.OrdinalIgnoreCase) && statement.Contains(a.Snippet, StringComparison.Ordinal));
 
-    /// <summary>Every statement (text up to a <c>;</c>, line comments stripped) of every BFF source file.</summary>
-    private static IEnumerable<(string Relative, string Statement)> BffStatements()
+    /// <summary>Every statement (text up to a <c>;</c>, line comments stripped) of every source file under <see cref="ScannedRoots"/>.</summary>
+    private static IEnumerable<(string Relative, string Statement)> ScannedStatements()
     {
         foreach (var file in SourceScan.ServerSourceFiles())
         {
             var relative = SourceScan.Relative(file).Replace('\\', '/');
-            if (!relative.Contains(BffRelativeRoot, StringComparison.OrdinalIgnoreCase))
+            if (!ScannedRoots.Any(root => relative.Contains(root, StringComparison.OrdinalIgnoreCase)))
                 continue;
 
             var buffer = new StringBuilder();
