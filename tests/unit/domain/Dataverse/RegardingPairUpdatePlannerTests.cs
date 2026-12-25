@@ -488,6 +488,20 @@ public sealed class RegardingPairUpdatePlannerTests
         ShouldClearThePair(await Plan("sprk_event", new() { ["sprk_RegardingMatter@odata.bind"] = null }, reads));
     }
 
+    /// <summary>
+    /// spaarke-ip-module-r1 (uac-r2 2026-12-25, rule 6): a Message taken off its IP right or family leaves no pair naming that record.
+    /// </summary>
+    [Theory]
+    [InlineData("sprk_RegardingIPRight", "sprk_regardingipright", "sprk_ipright")]
+    [InlineData("sprk_RegardingIPFamily", "sprk_regardingipfamily", "sprk_ipfamily")]
+    public async Task ClearingTheIpLookupThePairRepeated_ClearsThePair_OnACommunication(string navigation, string column, string table)
+    {
+        var reads = new Reads { Row = RowOf(MatterA.ToString("D"), MatterType, (column, MatterA)) };
+        reads.Types[MatterType] = new RegardingPairType(table, null);
+
+        ShouldClearThePair(await Plan("sprk_communication", new() { [$"{navigation}@odata.bind"] = null }, reads));
+    }
+
     [Fact]
     public async Task MovingTheLookupThePairRepeated_WhenTheCatalogReadFails_IsTheReadsFailure()
     {
