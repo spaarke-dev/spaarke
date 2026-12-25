@@ -24,9 +24,9 @@
 | 020 | SQL staging store and Azure SQL Bicep module | 1 | 🔲 [open] | 018, 019 | Group C | sonnet / high | FULL | owner approves Azure SQL resource type (D-ON-06) |
 | 021 | Migration identity, application user and role scripts | 1 | 🔄 [wip] | 011, 012 | Group C | opus / high | FULL | Built + tested under uac-r2 rulings; pending owner OK: live role/user apply (task 022), notes/021-migration-identity-notes.md |
 | 022 | Deploy Phase 1 to DEV | 1 | 🔲 [open] | 012, 016, 018, 021 | serial | sonnet / high | STANDARD | owner OK per live change; BFF via uac-r2 gate |
-| 030 | Registries and table descriptors | 2 | 🔲 [open] | 012, 017, 040 | Group C | opus / high | FULL | **waits for 012 on DEV** (its trigger 1, checked 2026-12-25); then startable (D-ON-23: descriptor `triggerPolicy` block) |
+| 030 | Registries and table descriptors | 2 | ✅ [done] | 012, 017, 040 | Group C | opus / high | FULL | done 2026-12-25 (b1b6b7a8db) (D-ON-23: descriptor `triggerPolicy` block) |
 | 031 | Source adapters and canonical import format | 2 | 🔲 [open] | 017, 030, 036 | Group D | sonnet / high | FULL | startable after deps (D-ON-23: no person writes; allowed states) |
-| 032 | Mapping definition schema, versioning and transforms | 2 | 🔲 [open] | 030 | Group D | opus / high | FULL | startable after 030 |
+| 032 | Mapping definition schema, versioning and transforms | 2 | 🔄 [wip] | 030 | Group D | opus / high | FULL | startable after 030 |
 | 033 | Code-list translation and load order | 2 | 🔲 [open] | 032 | Group E | sonnet / high | FULL | startable after 032 |
 | 034 | Validation stage and report | 2 | 🔲 [open] | 015, 019, 033, 040, 048 | Group F | sonnet / xhigh | FULL | startable after deps (D-ON-23: expands and validates the policy request, hash in the report) |
 | 035 | Users and owners mapping | 2 | 🔲 [open] | 032 | Group E | sonnet / high | FULL | startable after 032 |

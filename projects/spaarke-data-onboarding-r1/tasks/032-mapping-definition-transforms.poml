@@ -4,7 +4,7 @@
     <title>Mapping definition schema, versioning and transforms</title>
     <phase>2 Mapping, validation and lineage</phase>
     <gate>startable after 030</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>FULL</rigor>
     <rigor-reason>Creates new C# code (definition model, loader, schema, transform functions, version store, diff) in the job project; 6+ steps.</rigor-reason>
     <model-tier>opus</model-tier>

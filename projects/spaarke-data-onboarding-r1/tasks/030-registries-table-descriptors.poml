@@ -4,7 +4,7 @@
     <title>Registries and table descriptors</title>
     <phase>2 Mapping, validation and lineage</phase>
     <gate>startable after 017</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Creates new C# code (registries, descriptor model, ArchTest) in the job project; the descriptor contract is consumed by every later Phase 2–5 task.</rigor-reason>
     <model-tier>opus</model-tier>
@@ -131,7 +131,8 @@
     <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
   </acceptance-criteria>
 
-  <notes>Seeding proof requested for the no-table-name ArchTest only (a guard whose only purpose is catching a regression). The canonical import format (031) and load order (033) are generated from these descriptors, so keep descriptor fields to what FR-11/FR-13 and design §6.6 name. A descriptor's `Invariants` entries are names resolved against task 015's registry; parity is 015's job.</notes>
+  <notes>Seeding proof requested for the no-table-name ArchTest only (a guard whose only purpose is catching a regression). The canonical import format (031) and load order (033) are generated from these descriptors, so keep descriptor fields to what FR-11/FR-13 and design §6.6 name. A descriptor's `Invariants` entries are names resolved against task 015's registry; parity is 015's job. Completed 2026-12-25 (ab3e0769d4, b1b6b7a8db): one adversarial pass, 8 findings fixed; ArchTests 4,167 passed, job tests 307 passed; the other suites clean at ab3e0769d4, which the fixes do not touch. Details: notes/030-registries.md.
+rework: fix-round-1 task 030</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
