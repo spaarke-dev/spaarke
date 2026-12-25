@@ -142,6 +142,7 @@ public class IpEndpointsContractTests
 
         scope.ServiceProvider.GetRequiredService<IpClosedByMistakeReader>().Should().NotBeNull();
         scope.ServiceProvider.GetRequiredService<IpRenewalDecisionWriter>().Should().NotBeNull();
+        scope.ServiceProvider.GetRequiredService<IpRenewalCloseAvailability>().Should().NotBeNull();
         typeof(IpRenewalDecisionWriter).GetConstructors().Single().GetParameters()
             .Should().ContainSingle(p => p.ParameterType == typeof(IpClosedByMistakeReader)).Which.IsOptional.Should().BeFalse();
     }

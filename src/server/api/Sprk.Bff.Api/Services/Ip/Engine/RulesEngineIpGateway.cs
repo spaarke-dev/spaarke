@@ -63,6 +63,30 @@ internal sealed class RulesEngineIpGateway : IIpRulesEngineGateway
     public Task<IpRaiseOutcome> RaiseReopenedAsync(Guid rightId, long movedFromVersion, Guid actingUserId, CancellationToken ct) =>
         Task.FromResult(new IpRaiseOutcome(IpRaiseOutcomeKind.NoEngine, ReopenNotTakenCode));
 
+    /// <summary>The answer to a period closed as Paid by another channel until the engine takes one: nothing is raised.</summary>
+    internal const string PeriodCompletedNotTakenCode = "ip_engine.period_completed_not_taken";
+
+    /// <summary>The answer to a period closed as Not payable until the engine takes one: nothing is raised.</summary>
+    internal const string PeriodNotPayableNotTakenCode = "ip_engine.period_not_payable_not_taken";
+
+    /// <summary>The answer to a statement of a mistake, and to its true outcome, until the engine takes one: nothing is raised.</summary>
+    internal const string ClosedByMistakeNotTakenCode = "ip_engine.closed_by_mistake_not_taken";
+
+    /// <inheritdoc />
+    public IpRulesEngineCapabilities Capabilities => new(TakesClosedByMistake: false, TakesNotPayable: false, EndsLaterPeriod: false);
+
+    /// <inheritdoc />
+    public Task<IpRaiseOutcome> RaisePeriodCompletedAsync(IpPeriodClosedRaise raise, Guid actingUserId, CancellationToken ct) =>
+        Task.FromResult(new IpRaiseOutcome(IpRaiseOutcomeKind.NoEngine, PeriodCompletedNotTakenCode));
+
+    /// <inheritdoc />
+    public Task<IpRaiseOutcome> RaisePeriodNotPayableAsync(IpPeriodClosedRaise raise, Guid actingUserId, CancellationToken ct) =>
+        Task.FromResult(new IpRaiseOutcome(IpRaiseOutcomeKind.NoEngine, PeriodNotPayableNotTakenCode));
+
+    /// <inheritdoc />
+    public Task<IpRaiseOutcome> RaiseClosedByMistakeAsync(IpClosedByMistakeRaise raise, Guid actingUserId, CancellationToken ct) =>
+        Task.FromResult(new IpRaiseOutcome(IpRaiseOutcomeKind.NoEngine, ClosedByMistakeNotTakenCode));
+
     /// <summary>IP's trigger as the engine's (same two members; an undefined value throws, and the raiser logs a fault code).</summary>
     internal static IpActionTrigger MapTrigger(IpCreatingTrigger trigger) => trigger switch
     {

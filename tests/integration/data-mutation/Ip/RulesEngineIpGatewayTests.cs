@@ -218,6 +218,31 @@ public sealed class RulesEngineIpGatewayTests
         entry.Invocations.Should().BeEmpty("the creating Action's entry takes no reopen");
     }
 
+    /// <summary>A person's close, a statement of a mistake and its true outcome: each has its own code until the engine takes it, and no capability says that it
+    /// does.</summary>
+    [Fact]
+    public async Task ThePeriodRaises_AreNotTakenYet_AndNoCapabilitySaysTheyAre()
+    {
+        var entry = Entry(IpActionEntryResult.Enqueued(RunId));
+        var closed = new IpPeriodClosedRaise("1", Guid.NewGuid(), RightId, null, 4, "NOT_PAYABLE", new DateOnly(2026, 6, 1), Guid.NewGuid(), DateTimeOffset.UnixEpoch);
+        var mistake = new IpClosedByMistakeRaise(
+            "1", Guid.NewGuid(), RightId, null, 4, Guid.NewGuid(), null, null, new DateOnly(2026, 6, 1), new DateOnly(2026, 12, 1), DateTimeOffset.UnixEpoch);
+
+        foreach (var gateway in new IIpRulesEngineGateway[] { new RulesEngineIpGateway(entry.Object), new NoEngineGateway(NullLogger<NoEngineGateway>.Instance) })
+        {
+            IpRaiseOutcome NotTaken(string code) => gateway is NoEngineGateway ? IpRaiseOutcome.NoEngine : new IpRaiseOutcome(IpRaiseOutcomeKind.NoEngine, code);
+            gateway.Capabilities.Should().Be(new IpRulesEngineCapabilities(false, false, false));
+            (await gateway.RaisePeriodCompletedAsync(closed, ActingUser, CancellationToken.None))
+                .Should().Be(NotTaken(RulesEngineIpGateway.PeriodCompletedNotTakenCode));
+            (await gateway.RaisePeriodNotPayableAsync(closed, ActingUser, CancellationToken.None))
+                .Should().Be(NotTaken(RulesEngineIpGateway.PeriodNotPayableNotTakenCode));
+            (await gateway.RaiseClosedByMistakeAsync(mistake, ActingUser, CancellationToken.None))
+                .Should().Be(NotTaken(RulesEngineIpGateway.ClosedByMistakeNotTakenCode));
+        }
+
+        entry.Invocations.Should().BeEmpty("the creating Action's entry takes none of them");
+    }
+
     private sealed class RecordingGateway : IIpRulesEngineGateway
     {
         public Task<IpRaiseOutcome> RaiseCreatingActionAsync(
@@ -228,6 +253,17 @@ public sealed class RulesEngineIpGatewayTests
             Task.FromResult(IpRaiseOutcome.NoEngine);
 
         public Task<IpRaiseOutcome> RaiseReopenedAsync(Guid rightId, long movedFromVersion, Guid actingUserId, CancellationToken ct) =>
+            Task.FromResult(IpRaiseOutcome.NoEngine);
+
+        public IpRulesEngineCapabilities Capabilities => default;
+
+        public Task<IpRaiseOutcome> RaisePeriodCompletedAsync(IpPeriodClosedRaise raise, Guid actingUserId, CancellationToken ct) =>
+            Task.FromResult(IpRaiseOutcome.NoEngine);
+
+        public Task<IpRaiseOutcome> RaisePeriodNotPayableAsync(IpPeriodClosedRaise raise, Guid actingUserId, CancellationToken ct) =>
+            Task.FromResult(IpRaiseOutcome.NoEngine);
+
+        public Task<IpRaiseOutcome> RaiseClosedByMistakeAsync(IpClosedByMistakeRaise raise, Guid actingUserId, CancellationToken ct) =>
             Task.FromResult(IpRaiseOutcome.NoEngine);
     }
 }

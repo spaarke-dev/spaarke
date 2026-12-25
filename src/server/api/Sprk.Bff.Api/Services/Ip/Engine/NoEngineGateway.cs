@@ -27,4 +27,19 @@ internal sealed class NoEngineGateway : IIpRulesEngineGateway
     /// <inheritdoc />
     public Task<IpRaiseOutcome> RaiseReopenedAsync(Guid rightId, long movedFromVersion, Guid actingUserId, CancellationToken ct) =>
         Task.FromResult(IpRaiseOutcome.NoEngine);
+
+    /// <inheritdoc />
+    public IpRulesEngineCapabilities Capabilities => new(TakesClosedByMistake: false, TakesNotPayable: false, EndsLaterPeriod: false);
+
+    /// <inheritdoc />
+    public Task<IpRaiseOutcome> RaisePeriodCompletedAsync(IpPeriodClosedRaise raise, Guid actingUserId, CancellationToken ct) =>
+        Task.FromResult(IpRaiseOutcome.NoEngine);
+
+    /// <inheritdoc />
+    public Task<IpRaiseOutcome> RaisePeriodNotPayableAsync(IpPeriodClosedRaise raise, Guid actingUserId, CancellationToken ct) =>
+        Task.FromResult(IpRaiseOutcome.NoEngine);
+
+    /// <inheritdoc />
+    public Task<IpRaiseOutcome> RaiseClosedByMistakeAsync(IpClosedByMistakeRaise raise, Guid actingUserId, CancellationToken ct) =>
+        Task.FromResult(IpRaiseOutcome.NoEngine);
 }

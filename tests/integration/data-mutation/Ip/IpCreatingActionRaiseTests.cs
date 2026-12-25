@@ -950,6 +950,17 @@ public sealed class IpCreatingActionRaiseTests
 
         public Task<IpRaiseOutcome> RaiseReopenedAsync(Guid rightId, long movedFromVersion, Guid actingUserId, CancellationToken ct) =>
             engine.RaiseReopenedAsync(rightId, movedFromVersion, actingUserId, ct);
+
+        public IpRulesEngineCapabilities Capabilities => engine.Capabilities;
+
+        public Task<IpRaiseOutcome> RaisePeriodCompletedAsync(IpPeriodClosedRaise raise, Guid actingUserId, CancellationToken ct) =>
+            engine.RaisePeriodCompletedAsync(raise, actingUserId, ct);
+
+        public Task<IpRaiseOutcome> RaisePeriodNotPayableAsync(IpPeriodClosedRaise raise, Guid actingUserId, CancellationToken ct) =>
+            engine.RaisePeriodNotPayableAsync(raise, actingUserId, ct);
+
+        public Task<IpRaiseOutcome> RaiseClosedByMistakeAsync(IpClosedByMistakeRaise raise, Guid actingUserId, CancellationToken ct) =>
+            engine.RaiseClosedByMistakeAsync(raise, actingUserId, ct);
     }
 
     internal sealed class ListLogger<T> : ILogger<T>, ILogger

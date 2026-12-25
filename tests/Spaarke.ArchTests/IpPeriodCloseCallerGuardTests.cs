@@ -1,5 +1,6 @@
 using Mono.Cecil;
 using Sprk.Bff.Api.Services.Ip;
+using Sprk.Bff.Api.Services.Ip.Engine;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Signals;
 using Xunit;
@@ -15,6 +16,9 @@ namespace Spaarke.ArchTests;
 /// <item><b>The correction's records</b> (<c>DecisionRecordWriter.WriteIpPeriodCorrectionAsync</c>): the statement of a mistake, and the true outcome.</item>
 /// <item><b>The statements in force</b> (<c>IpClosedByMistakeReader.ReadInForceAsync</c>, <c>ReadAsync</c>): read as the application, so a caller has decided
 /// who may ask. W5 reads them under the right's lease, for the true outcome.</item>
+/// <item><b>The raises to the rules engine</b> (<c>IIpRulesEngineGateway</c>'s <c>RaisePeriodCompletedAsync</c>, <c>RaisePeriodNotPayableAsync</c> and
+/// <c>RaiseClosedByMistakeAsync</c>): one caller each, <c>IpPeriodCloseRaise</c>, through the interface only. Its three steps have NO caller yet: the route that
+/// closes a period, the one that states a mistake and the one that records the true outcome add themselves here, each after its write.</item>
 /// </list>
 /// Enforced by: this guard, with must-fire controls (a call, a method group, a lambda) and must-not-fire controls (an allowed caller, a name only, the real
 /// assembly). Not covered: reflection and <c>dynamic</c> (code review).
@@ -30,7 +34,39 @@ public class IpPeriodCloseCallerGuardTests
     private const string Reader = "Sprk.Bff.Api.Services.Ip.IpClosedByMistakeReader";
     private const string RightIds = "System.Collections.Generic.IReadOnlyCollection`1<System.Guid>";
 
-    private static readonly string[] PinNames = ["close record", "correction record", "statements in force", "statements and clashes"];
+    private static readonly string[] PinNames =
+    [
+        "close record", "correction record", "statements in force", "statements and clashes", "completed raise", "not payable raise", "mistake raise",
+        "raise after a close", "raise after a statement", "raise after a true outcome",
+    ];
+
+    /// <summary>The pins no method may call yet. The change that adds the caller takes its pin off this list.</summary>
+    private static readonly string[] EmptyPins =
+        ["close record", "correction record", "statements in force", "raise after a close", "raise after a statement", "raise after a true outcome"];
+
+    private const string Raise = "Sprk.Bff.Api.Services.Ip.Engine.IpPeriodCloseRaise";
+    private const string ResolveGateway = "System.Func`1<" + IpCreatingActionWriterGuardTests.Gateway + ">";
+    private const string Logger = "Microsoft.Extensions.Logging.ILogger";
+    private const string ClosedPayload = "Sprk.Bff.Api.Services.Ip.Engine.IpPeriodClosedRaise";
+    private const string MistakePayload = "Sprk.Bff.Api.Services.Ip.Engine.IpClosedByMistakeRaise";
+
+    private static readonly MemberSig AfterClose = Sig(Raise, "AfterCloseAsync", ResolveGateway, Renewals + "IpPeriodCloseFacts", "System.DateTimeOffset", Logger);
+
+    private static readonly MemberSig AfterStatement = Sig(Raise, "AfterStatementAsync", ResolveGateway, Renewals + "IpMistakeStatementFacts", "System.DateOnly",
+        "System.DateOnly", "System.DateTimeOffset", "System.Guid", Logger);
+
+    private static readonly MemberSig AfterTrueOutcome = Sig(Raise, "AfterTrueOutcomeAsync", ResolveGateway, Renewals + "IpTrueOutcomeFacts", "System.DateOnly",
+        "System.DateOnly", "System.DateTimeOffset", Logger);
+
+    /// <summary>The one method of <c>IpPeriodCloseRaise</c> that raises a statement and a true outcome.</summary>
+    private static readonly MemberSig RaiseMistake = Sig(Raise, "RaiseMistakeAsync", ResolveGateway, MistakePayload, "System.Guid", Logger);
+
+    private static MemberSig GatewayRaise(string type, string pin) => pin switch
+    {
+        "completed raise" => Sig(type, "RaisePeriodCompletedAsync", ClosedPayload, "System.Guid", Ct),
+        "not payable raise" => Sig(type, "RaisePeriodNotPayableAsync", ClosedPayload, "System.Guid", Ct),
+        _ => Sig(type, "RaiseClosedByMistakeAsync", MistakePayload, "System.Guid", Ct),
+    };
 
     private static (MemberSig Target, IReadOnlySet<MemberSig> Allowed) PinOf(string pin) => pin switch
     {
@@ -44,8 +80,35 @@ public class IpPeriodCloseCallerGuardTests
             Sig(IpRenewalDecisionWriterCallerGuardTests.Writer, "JudgeByHandAsync", IpRenewalDecisionWriterCallerGuardTests.Input, Renewals + "IpRenewalDecisionRow",
                 "System.Int32", Renewals + "IpRenewalRightStatus", "System.Guid", "System.Guid", Ct),
         }),
+        "completed raise" or "not payable raise" => (GatewayRaise(IpCreatingActionWriterGuardTests.Gateway, pin), new HashSet<MemberSig> { AfterClose }),
+        "mistake raise" => (GatewayRaise(IpCreatingActionWriterGuardTests.Gateway, pin), new HashSet<MemberSig> { RaiseMistake }),
+        "raise after a close" => (AfterClose, new HashSet<MemberSig>()),
+        "raise after a statement" => (AfterStatement, new HashSet<MemberSig>()),
+        "raise after a true outcome" => (AfterTrueOutcome, new HashSet<MemberSig>()),
         _ => throw new ArgumentOutOfRangeException(nameof(pin)),
     };
+
+    [Fact(DisplayName = "Close a period by hand: no BFF method calls a period raise through a gateway's own type")]
+    public void ARaiseThroughAConcreteGateway_HasNoCaller()
+    {
+        using var module = ModuleDefinition.ReadModule(typeof(Program).Assembly.Location);
+        using var controls = ModuleDefinition.ReadModule(typeof(IpPeriodCloseGuardControlFixtures).Assembly.Location);
+        var problems = new List<string>();
+        foreach (var pin in new[] { "completed raise", "not payable raise", "mistake raise" })
+        {
+            foreach (var type in new[] { IpCreatingActionWriterGuardTests.EngineGateway, IpCreatingActionWriterGuardTests.NoEngine })
+            {
+                problems.AddRange(DeclarationProblems(module, GatewayRaise(type, pin), "pinned target"));
+                problems.AddRange(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(References(module), GatewayRaise(type, pin), new HashSet<MemberSig>()));
+            }
+        }
+
+        Assert.True(problems.Count == 0, string.Join("\n  ", problems));
+        // Must fire.
+        Assert.Contains(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(
+                References(controls).Where(r => r.Outer == Fixtures).ToList(), GatewayRaise(IpCreatingActionWriterGuardTests.EngineGateway, "completed raise"), new HashSet<MemberSig>()),
+            p => p.StartsWith($"{Fixtures}::{nameof(IpPeriodCloseGuardControlFixtures.CompletedThroughTheEngineGateway)}(", StringComparison.Ordinal));
+    }
 
     public static TheoryData<string> Pins
     {
@@ -69,6 +132,7 @@ public class IpPeriodCloseCallerGuardTests
         problems.AddRange(DeclarationProblems(module, target, "pinned target"));
 
         Assert.True(problems.Count == 0, $"The {pin} is called only by the callers listed here:\n  " + string.Join("\n  ", problems));
+        Assert.Equal(EmptyPins.Contains(pin), allowed.Count == 0);
     }
 
     [Theory(DisplayName = "Close a period by hand, guard control (must fire): each pin called outside its allow-list")]
@@ -79,6 +143,12 @@ public class IpPeriodCloseCallerGuardTests
     [InlineData("statements in force", nameof(IpPeriodCloseGuardControlFixtures.InForceCall))]
     [InlineData("statements in force", nameof(IpPeriodCloseGuardControlFixtures.InForceMethodGroup))]
     [InlineData("statements and clashes", nameof(IpPeriodCloseGuardControlFixtures.StatementsLambda))]
+    [InlineData("completed raise", nameof(IpPeriodCloseGuardControlFixtures.CompletedCall))]
+    [InlineData("not payable raise", nameof(IpPeriodCloseGuardControlFixtures.NotPayableMethodGroup))]
+    [InlineData("mistake raise", nameof(IpPeriodCloseGuardControlFixtures.MistakeLambda))]
+    [InlineData("raise after a close", nameof(IpPeriodCloseGuardControlFixtures.AfterCloseCall))]
+    [InlineData("raise after a statement", nameof(IpPeriodCloseGuardControlFixtures.AfterStatementAwait))]
+    [InlineData("raise after a true outcome", nameof(IpPeriodCloseGuardControlFixtures.AfterTrueOutcomeLambda))]
     public void FiresOutsideTheAllowList(string pin, string fixture)
     {
         using var module = ModuleDefinition.ReadModule(typeof(IpPeriodCloseGuardControlFixtures).Assembly.Location);
@@ -131,7 +201,31 @@ internal static class IpPeriodCloseGuardControlFixtures
 
     internal static Func<Task<IpMistakeStatements>> StatementsLambda(IpClosedByMistakeReader reader) => () => reader.ReadAsync([], CancellationToken.None);
 
+    internal static Task<IpRaiseOutcome> CompletedCall(IIpRulesEngineGateway gateway, IpPeriodClosedRaise raise) =>
+        gateway.RaisePeriodCompletedAsync(raise, Guid.Empty, CancellationToken.None);
+
+    internal static Task<IpRaiseOutcome> CompletedThroughTheEngineGateway(RulesEngineIpGateway gateway, IpPeriodClosedRaise raise) =>
+        gateway.RaisePeriodCompletedAsync(raise, Guid.Empty, CancellationToken.None);
+
+    internal static Func<IpPeriodClosedRaise, Guid, CancellationToken, Task<IpRaiseOutcome>> NotPayableMethodGroup(IIpRulesEngineGateway gateway) =>
+        gateway.RaisePeriodNotPayableAsync;
+
+    internal static Func<Task<IpRaiseOutcome>> MistakeLambda(IIpRulesEngineGateway gateway, IpClosedByMistakeRaise raise) =>
+        () => gateway.RaiseClosedByMistakeAsync(raise, Guid.Empty, CancellationToken.None);
+
+    internal static Task<IpRaiseOutcome> AfterCloseCall(IpPeriodCloseFacts facts, Microsoft.Extensions.Logging.ILogger logger) =>
+        IpPeriodCloseRaise.AfterCloseAsync(null, facts, default, logger);
+
+    internal static async Task<string> AfterStatementAwait(IpMistakeStatementFacts facts, Microsoft.Extensions.Logging.ILogger logger) =>
+        (await IpPeriodCloseRaise.AfterStatementAsync(null, facts, default, default, default, Guid.Empty, logger)).Code;
+
+    internal static Func<Task<IpRaiseOutcome>> AfterTrueOutcomeLambda(IpTrueOutcomeFacts facts, Microsoft.Extensions.Logging.ILogger logger) =>
+        () => IpPeriodCloseRaise.AfterTrueOutcomeAsync(null, facts, default, default, default, logger);
+
     internal static string NameOnly() =>
+        nameof(IIpRulesEngineGateway.RaisePeriodCompletedAsync) + nameof(IIpRulesEngineGateway.RaisePeriodNotPayableAsync)
+        + nameof(IIpRulesEngineGateway.RaiseClosedByMistakeAsync) + nameof(IpPeriodCloseRaise.AfterCloseAsync)
+        + nameof(IpPeriodCloseRaise.AfterStatementAsync) + nameof(IpPeriodCloseRaise.AfterTrueOutcomeAsync) +
         nameof(DecisionRecordWriter.WriteIpPeriodCloseAsync) + nameof(DecisionRecordWriter.WriteIpPeriodCorrectionAsync)
         + nameof(IpClosedByMistakeReader.ReadInForceAsync) + nameof(IpClosedByMistakeReader.ReadAsync);
 }
