@@ -608,6 +608,60 @@ Describe 'prereqs.yaml recipes honour the exit-code contract' {
         }
     }
 
+    Context 'PRQ-C-15 deleted records are kept for 30 days' {
+        BeforeEach {
+            # The fake prints rows as az does: name, days, statecode, ready - tab separated, CRLF.
+            $script:Row = { param($Name, $Days = '30', $State = '0', $Ready = 'True') "$Name\t$Days\t$State\t$Ready\r\n" }
+            $script:C15 = {
+                param([string]$Rows, [string]$Solution = '', [string]$Created = '2027-01-10T08:00:00Z', [string]$RowsExit = '0', [string]$SolutionExit = '0')
+                Set-Rules $script:Dir az @(@('organizations?', '0', "$Created\r\n"), @('recyclebinconfigs?', $RowsExit, $Rows), @('solutions?', $SolutionExit, $Solution))
+                Invoke-Recipe 'PRQ-C-15' $script:Common $script:Dir
+            }
+        }
+        It 'exits 0 before the import when the organization and contact are ready at 30 days' {
+            $r = & $script:C15 ((& $script:Row 'organization') + (& $script:Row 'contact' '-1'))
+            $r.Exit | Should Be 0
+            $r.Output | Should Match 'ok: organization contact\s*$'
+        }
+        It 'exits 0 after the import only when sprk_matter is covered too' {
+            $base = (& $script:Row 'organization') + (& $script:Row 'contact')
+            $r = & $script:C15 $base 'SpaarkeMaster\r\n'
+            $r.Exit | Should Be 1
+            $r.Output | Should Match "not kept for 'sprk_matter'"
+            $r = & $script:C15 ($base + (& $script:Row 'sprk_matter' '-1')) 'SpaarkeMaster\r\n'
+            $r.Exit | Should Be 0
+            $r.Output | Should Match 'ok: organization contact sprk_matter'
+        }
+        It 'exits 1 when the setting is off (no rows)' {
+            $r = & $script:C15 ''
+            $r.Exit | Should Be 1
+            $r.Output | Should Match "not kept for 'organization'"
+        }
+        It 'exits 1 when a row is inactive, not ready, or keeps records for another number of days' {
+            $ok = & $script:Row 'organization'
+            (& $script:C15 ($ok + (& $script:Row 'contact' '30' '1'))).Exit | Should Be 1
+            (& $script:C15 ($ok + (& $script:Row 'contact' '30' '0' 'False'))).Exit | Should Be 1
+            (& $script:C15 ($ok + (& $script:Row 'contact' '7'))).Exit | Should Be 1
+            # -1 on the organization row is "no number set", not an inherited one.
+            (& $script:C15 ((& $script:Row 'organization' '-1') + (& $script:Row 'contact'))).Exit | Should Be 1
+        }
+        It 'says NOT CHECKED and exits 1 when a read fails' {
+            $all = (& $script:Row 'organization') + (& $script:Row 'contact')
+            foreach ($r in (& $script:C15 $all '' 'not-a-date'), (& $script:C15 '' '' '2027-01-10T08:00:00Z' '1'), (& $script:C15 $all '' '2027-01-10T08:00:00Z' '0' '1')) {
+                $r.Exit | Should Be 1
+                $r.Output | Should Match 'NOT CHECKED'
+            }
+        }
+        It 'does not refuse an environment created before the decision, and never reports it as ok' {
+            $r = & $script:C15 '' 'SpaarkeMaster\r\n' '2026-10-14T17:36:22Z'
+            $r.Exit | Should Be 0
+            $r.Output | Should Match 'SKIP: NOT CHECKED'
+            $r.Output | Should Not Match 'ok:'
+            (& $script:C15 '' '' '2026-12-24T23:59:59Z').Output | Should Match 'SKIP'
+            (& $script:C15 '' '' '2026-12-25T00:00:00Z').Exit | Should Be 1
+        }
+    }
+
     # PRQ-T-04 (Word add-in app) retired by T186 (2026-10-14): one shared client app serves Outlook and Word - PRQ-T-03.
     Context 'PRQ-T-03 shared client apps H3 pre-authorizes (T186: the per-host "Outlook/Word Add-in {env}" apps never existed)' {
         BeforeEach {
