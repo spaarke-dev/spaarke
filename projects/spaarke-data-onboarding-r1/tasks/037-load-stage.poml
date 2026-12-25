@@ -63,6 +63,7 @@
     <constraint source="uac-r2, 2026-12-24, slice 4d-4 PR 3">Compare `LoadingIdentityId` with the connection's own user (`SdkColumnReadPermissionSource.ReadOwnUserIdAsync`) and refuse a difference before anything is written. Build one `MappingPlanSource` per load. Run the migration identity's access check (task 021) before the first load and stop the load when it fails.</constraint>
     <constraint source="uac-r2, 2026-12-25, slice 4d-4 PR 3">A ledger entry with a lasting refusal carries the version of the checks that made it (the release of the job). Under another version the chunk is judged again, never replayed, because a later release may allow the row. Test: the same batch and rows under a new version reach the registry.</constraint>
     <constraint source="015-slice-4d4-design.md 0h">The check before the first load also proves that `sprk_recordtype_ref` holds the type of every table the load writes; it stops the load when one is missing.</constraint>
+    <constraint source="uac-r2 2026-12-25">Scope: before the first load in an environment. `Setup-OnboardingBatchSecurity.ps1 -Verify` (049) and the role check with team roles (021) have passed there; the job does not load before.</constraint>
   </constraints>
 
   <knowledge>
