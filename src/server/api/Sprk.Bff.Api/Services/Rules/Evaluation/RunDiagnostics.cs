@@ -58,9 +58,10 @@ internal static class RunDiagnostics
     public const string PlannedByLaterVersionKind = "PlannedByLaterVersion";
 
     /// <summary>
-    /// A run-level kind (task 405h; uac-r2 2026-12-23): a completion Action names no source Action and is not verified, so nothing was evaluated or planned from
-    /// it. A review item with the Action's id and why (<c>SourceDeletedAction.Reasons</c>): a person checks the right, and its next period when the Action is a
-    /// renewal period's. For another completion Action whose link is empty the words are <c>SourceDeletedAction.SourceLinkEmptyDetail</c>. The right it stands under is from a stamp that is not proven (<see cref="RunDiagnostic.RightUnproven"/>).
+    /// A run-level kind (task 405h; uac-r2 2026-12-23): a completion Action, or since task 405af an Action of a passed Task date, names no source Action and is
+    /// not verified, so nothing was evaluated or planned from it. A review item with the Action's id and why (<c>SourceDeletedAction.Reasons</c>): a person checks
+    /// the right, and its next period when the Action is a renewal period's. For any other of these Actions whose link is empty the words are
+    /// <c>SourceDeletedAction.SourceLinkEmptyDetail</c>. The right it stands under is from a stamp that is not proven (<see cref="RunDiagnostic.RightUnproven"/>).
     /// </summary>
     public const string CompletionActionUnprovenKind = "CompletionActionUnproven";
 

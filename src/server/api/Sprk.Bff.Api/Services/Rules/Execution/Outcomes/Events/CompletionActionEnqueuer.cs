@@ -1191,6 +1191,7 @@ internal sealed class CompletionActionEnqueuer
         EngineEventCreate CreateUnder(string intentKey) =>
             new(parent, rightId, intentKey, stamp, EngineConfirmationState.AutoCreated, EngineConfidenceBand.Green)
             {
+                KeepsSourceActionId = true, // task 405af: as a completion Action's, in this one create and never later
                 Columns = new Dictionary<string, object?>(StringComparer.Ordinal)
                 {
                     [CreateTaskHandler.NameColumn] = TaskMissedAction.Name,

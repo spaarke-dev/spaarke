@@ -8,7 +8,7 @@ using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
 namespace Sprk.Bff.Api.Services.Rules.Execution;
 
 /// <summary>What a question about a deleted source Action (<see cref="SourceDeletedAction"/>) found. Exactly one of the first two is set.</summary>
-/// <param name="Action">The completion Action, verified, whose source Action was deleted.</param>
+/// <param name="Action">The Action, verified, whose source Action was deleted.</param>
 /// <param name="Reason">Why it is not one (<see cref="SourceDeletedAction.Reasons"/>).</param>
 /// <param name="FaultType">The type name of the fault, for <see cref="SourceDeletedAction.Unreadable"/>.</param>
 internal sealed record SourceDeletedAnswer(SourceDeletedAction? Action, string? Reason, string? FaultType = null);
@@ -22,14 +22,16 @@ internal sealed record SourceDeletedAnswer(SourceDeletedAction? Action, string? 
 /// <para><b>Two questions, one proof</b> (<see cref="ProveAsync"/>; who asks which: ArchTest <c>EngineRowSealGuardTests</c>).
 /// <see cref="AskOfPeriodActionAsync"/> is about a renewal period's completion Action only. The evaluation of that Action asks it, so that the next period is
 /// planned, and so does IP's completion intake (<c>IpRenewalCompletionIntake</c>), which only compares the Action's right with the claim's own.
-/// <see cref="AskToCompareRightsAsync"/> is about any completion Action the engine created. The right check of a close or confirm (<c>ClosureRight</c>) alone
+/// <see cref="AskToCompareRightsAsync"/> is about any completion Action the engine created, and any Action that records that a Task's date has passed
+/// (<c>CompletionActionEnqueuer.RecordMissAsync</c>; task 405af), by the same proof. The right check of a close or confirm (<c>ClosureRight</c>) alone
 /// asks it, only to compare the Action's right with the own right of a row the Action raised.</para>
-/// <para><b>The candidate.</b> One id (<see cref="ProveAsync"/>, where K is the completion Action). Its entry is written with the Action, in its one create
+/// <para><b>The candidate.</b> One id (<see cref="ProveAsync"/>, where K is the Action asked about). Its entry is written with the Action, in its one create
 /// (<see cref="EngineEventCreate.KeepsSourceActionId"/>), and read strictly (<see cref="FieldProvenance.SourceActionIdOf"/>). It is a candidate and proves
 /// nothing: the seal does.</para>
 /// <para><b>The order.</b> (1) The link is empty. (2) The seal of the row's own values with the one candidate as the source Action is the stored seal, and
-/// those values are a completion Action's. (3) For a period's question only: the key is the renewal period's. (4) The Action of that id does not exist: Dataverse's own not-found answer for that id, read as the application. Any
-/// other answer than found or not found (refused access, a time-out, an answer with no row) is <see cref="Unreadable"/>, and the caller retries.</para>
+/// those values are such an Action's: a right, a key, a type and a base date, no member and no block. (3) For a period's question only: the key is the renewal
+/// period's. (4) The Action of that id does not exist: Dataverse's own not-found answer for that id, read as the application. Any other answer than found or
+/// not found (refused access, a time-out, an answer with no row) is <see cref="Unreadable"/>, and the caller retries.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <see cref="EngineRowSeal"/> and <see cref="VerifiedEngineRow"/>. (2) Extension:
 /// a verified row holds a source Action that exists and every reader relies on it, so this answer may not be one. (3) Cost of doing nothing: a paid
 /// period whose source Action is deleted before its evaluation plans no next period (uac-r2's ruling on 405n).</para>
@@ -39,12 +41,13 @@ internal sealed class SourceDeletedAction
     /// <summary>The provenance entry gives no id: none, no single one, or no valid one.</summary>
     internal const string NoId = "source_id_missing";
 
-    /// <summary>The seal is not the seal of the row's values with that id, or the row is no completion Action.</summary>
+    /// <summary>The seal is not the seal of the row's values with that id, or the row is no such Action.</summary>
     internal const string NoMatch = "source_id_no_match";
 
     /// <summary>
-    /// The answer of <see cref="AskOfPeriodActionAsync"/> for any other completion Action (uac-r2, 2026-12-24): its values are the sealed ones and its source
-    /// link is empty. Whether the source Action exists is not read, so this never says that it was deleted.
+    /// The answer of <see cref="AskOfPeriodActionAsync"/> for any other completion Action, and for one that records that a Task's date has passed (uac-r2,
+    /// 2026-12-24): its values are the sealed ones and its source link is empty. Whether the source Action exists is not read, so this never says that it was
+    /// deleted.
     /// </summary>
     internal const string SourceLinkEmpty = "source_link_empty";
 
@@ -79,8 +82,9 @@ internal sealed class SourceDeletedAction
 
     /// <summary>
     /// Whether <see cref="AskOfPeriodActionAsync"/> is asked of <paramref name="row"/>, a row the check refused for its seal: its source link is empty, and it
-    /// says it is a completion Action, by a provenance entry on the link (every completion Action has one) or by a renewal period's key (for its own right or
-    /// <paramref name="rightId"/>, the run's). It says nothing about trust: it only chooses which refusals a person is shown.
+    /// says it is an Action the engine recorded, by a provenance entry on the link (every completion Action has one, and every Action of a passed date since
+    /// task 405af) or by a renewal period's key (for its own right or <paramref name="rightId"/>, the run's). It says nothing about trust: it only chooses
+    /// which refusals a person is shown.
     /// </summary>
     internal static bool IsAbout(Entity row, Guid rightId)
     {
@@ -101,8 +105,8 @@ internal sealed class SourceDeletedAction
         ProveAsync(entities, row, periodOnly: true, ct);
 
     /// <summary>
-    /// The question about any completion Action the engine created, for the right check of a close or confirm: its answer is used to compare
-    /// <see cref="RightId"/> and for nothing else.
+    /// The question about any completion Action the engine created, or any Action that records that a Task's date has passed, for the right check of a close or
+    /// confirm: its answer is used to compare <see cref="RightId"/> and for nothing else.
     /// </summary>
     internal static Task<SourceDeletedAnswer> AskToCompareRightsAsync(IGenericEntityService entities, Entity row, CancellationToken ct) =>
         ProveAsync(entities, row, periodOnly: false, ct);

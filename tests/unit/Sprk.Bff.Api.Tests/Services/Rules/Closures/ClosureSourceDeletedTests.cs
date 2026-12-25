@@ -14,7 +14,7 @@ namespace Sprk.Bff.Api.Tests.Services.Rules.Closures;
 
 /// <summary>
 /// spaarke-rules-engine-r1 task 405h (uac-r2, 2026-12-23 and 2026-12-24): a close or confirm of a Task whose source Action is a completion Action, a renewal
-/// period's or another (<c>ofAPeriod</c>), after that Action's own source Action was deleted. The completion Action's right is compared with the Task's own and used for nothing else. The real service over the
+/// period's or another, or an Action that records that a Task's date has passed (task 405af), after that Action's own source Action was deleted. That Action's right is compared with the Task's own and used for nothing else. The real service over the
 /// rig's rows.
 /// </summary>
 public sealed class ClosureSourceDeletedTests
@@ -29,11 +29,17 @@ public sealed class ClosureSourceDeletedTests
         SourceDeletedTestData.Answers(_rig.Dataverse, SourceDeletedTestData.NotFound);
     }
 
-    /// <summary>Whether the completion Action is a renewal period's, as this class starts with, or one of no period.</summary>
-    private void TheActionIs(bool ofAPeriod)
+    private const string APeriods = "a renewal period's completion Action";
+    private const string AnOrdinary = "a completion Action of no period";
+    private const string DatePassed = "an Action of a passed date (405af)";
+
+    /// <summary>What the Action is: a renewal period's completion Action, as this class starts with, or one of the other two.</summary>
+    private void TheActionIs(string kind)
     {
-        if (!ofAPeriod)
+        if (kind == AnOrdinary)
             SourceDeletedTestData.MakeOrdinary(_action);
+        else if (kind == DatePassed)
+            SourceDeletedTestData.MakeDatePassed(_action);
     }
 
     private int ReadsOfTheSource => SourceDeletedTestData.ReadsOfTheSource(_rig.Dataverse);
@@ -71,14 +77,16 @@ public sealed class ClosureSourceDeletedTests
 
     // ── The source Action was deleted ──
 
-    [Theory(DisplayName = "405h must-fire: a Task a completion Action raised is closed, and a held item confirmed, after the source Action of that Action was deleted, whether or not it is a renewal period's; that Action is left exactly as it is")]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    public async Task ItsTask_IsClosedAndConfirmed(bool confirm, bool ofAPeriod)
+    [Theory(DisplayName = "405h must-fire: a Task a completion Action raised, or an Action of a passed date (405af), is closed, and a held item confirmed, after the source Action of that Action was deleted, whether or not it is a renewal period's; that Action is left exactly as it is")]
+    [InlineData(false, APeriods)]
+    [InlineData(true, APeriods)]
+    [InlineData(false, AnOrdinary)]
+    [InlineData(true, AnOrdinary)]
+    [InlineData(false, DatePassed)]
+    [InlineData(true, DatePassed)]
+    public async Task ItsTask_IsClosedAndConfirmed(bool confirm, string kind)
     {
-        TheActionIs(ofAPeriod);
+        TheActionIs(kind);
         var before = Copy(_action);
 
         (await SendAsync(confirm)).Should().BeNull();
@@ -91,13 +99,15 @@ public sealed class ClosureSourceDeletedTests
     }
 
     [Theory(DisplayName = "405h must-fire: the request's right is still compared, last: another one gets the uniform not-found")]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    public async Task ARequestForAnotherRight_IsNotFound(bool confirm, bool ofAPeriod)
+    [InlineData(false, APeriods)]
+    [InlineData(true, APeriods)]
+    [InlineData(false, AnOrdinary)]
+    [InlineData(true, AnOrdinary)]
+    [InlineData(false, DatePassed)]
+    [InlineData(true, DatePassed)]
+    public async Task ARequestForAnotherRight_IsNotFound(bool confirm, string kind)
     {
-        TheActionIs(ofAPeriod);
+        TheActionIs(kind);
         var refusal = (await SendAsync(confirm, SourceDeletedTestData.OtherRight))!;
 
         var verified = new ClosureTestRig();
@@ -114,7 +124,17 @@ public sealed class ClosureSourceDeletedTests
 
     [Theory(DisplayName = "405h must-fire: a completion Action that is refused for another reason closes and confirms nothing, whatever the request names, and no source Action is read; one that does not say which Action it came from has a code of its own")]
     [MemberData(nameof(RefusedActions))]
-    public async Task AnyOtherRefusedAction_ClosesNothing(string why, bool confirm)
+    public Task AnyOtherRefusedAction_ClosesNothing(string why, bool confirm) => ClosesNothingAsync(why, confirm);
+
+    [Theory(DisplayName = "405af must-fire: the same for an Action of a passed date: a different id, or a value that changed, is a mismatch, and no id has the code of its own; no source Action is read")]
+    [MemberData(nameof(RefusedActions))]
+    public Task ARefusedActionOfAPassedDate_ClosesNothing(string why, bool confirm)
+    {
+        TheActionIs(DatePassed);
+        return ClosesNothingAsync(why, confirm);
+    }
+
+    private async Task ClosesNothingAsync(string why, bool confirm)
     {
         SourceDeletedTestData.Refused[why](_action);
         var code = SourceDeletedTestData.GiveNoId.Contains(why) ? ClosureCodes.SourceActionUnproven : ClosureCodes.RightLinkMismatch;
@@ -141,13 +161,15 @@ public sealed class ClosureSourceDeletedTests
     }
 
     [Theory(DisplayName = "405h must-fire: a completion Action with an empty link is refused while its source Action exists, also when that Action came back after it was deleted; whether it exists is read on each request")]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    public async Task AnEmptyLink_WhileTheSourceExists_IsRefused_OnEachRequest(bool confirm, bool ofAPeriod)
+    [InlineData(false, APeriods)]
+    [InlineData(true, APeriods)]
+    [InlineData(false, AnOrdinary)]
+    [InlineData(true, AnOrdinary)]
+    [InlineData(false, DatePassed)]
+    [InlineData(true, DatePassed)]
+    public async Task AnEmptyLink_WhileTheSourceExists_IsRefused_OnEachRequest(bool confirm, string kind)
     {
-        TheActionIs(ofAPeriod);
+        TheActionIs(kind);
         SourceDeletedTestData.Answers(_rig.Dataverse, SourceDeletedTestData.Exists);
         (await SendAsync(confirm))!.ErrorCode.Should().Be(ClosureCodes.RightLinkMismatch);
         NothingWritten();
@@ -188,7 +210,15 @@ public sealed class ClosureSourceDeletedTests
     [MemberData(nameof(UnreadableSources))]
     public async Task ASourceThatCannotBeRead_IsUnavailable_ForAnActionOfNoPeriod(string why, bool confirm)
     {
-        TheActionIs(ofAPeriod: false);
+        TheActionIs(AnOrdinary);
+        await CannotBeReadAsync(why, confirm);
+    }
+
+    [Theory(DisplayName = "405af must-fire: the same for an Action of a passed date")]
+    [MemberData(nameof(UnreadableSources))]
+    public async Task ASourceThatCannotBeRead_IsUnavailable_ForAnActionOfAPassedDate(string why, bool confirm)
+    {
+        TheActionIs(DatePassed);
         await CannotBeReadAsync(why, confirm);
     }
 
@@ -206,15 +236,17 @@ public sealed class ClosureSourceDeletedTests
     }
 
     [Theory(DisplayName = "405h must-fire: a completion Action about another right than the Task's own is refused, also for the right it is about")]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    public async Task AnActionAboutAnotherRight_IsRefused(bool confirm, bool ofAPeriod)
+    [InlineData(false, APeriods)]
+    [InlineData(true, APeriods)]
+    [InlineData(false, AnOrdinary)]
+    [InlineData(true, AnOrdinary)]
+    [InlineData(false, DatePassed)]
+    [InlineData(true, DatePassed)]
+    public async Task AnActionAboutAnotherRight_IsRefused(bool confirm, string kind)
     {
         _rig.Rows[ClosureTestRig.SourceAction] = _action =
             SourceDeletedTestData.CompletionAction(ClosureTestRig.SourceAction, SourceDeletedTestData.OtherRight, ClosureTestRig.Engine);
-        TheActionIs(ofAPeriod);
+        TheActionIs(kind);
 
         foreach (var right in new[] { ClosureTestRig.Right, SourceDeletedTestData.OtherRight })
         {

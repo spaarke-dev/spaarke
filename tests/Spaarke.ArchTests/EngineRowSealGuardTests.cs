@@ -194,7 +194,7 @@ public sealed class EngineRowSealGuardTests
         ],
 
         // The answer "verified, source deleted": given by one proof, behind two questions. The one about a renewal period's completion Action is asked for the
-        // evaluation of that very Action and by the right check of IP's completion intake; the one about any completion Action by the right check of a close
+        // evaluation of that very Action and by the right check of IP's completion intake; the one about any completion Action, or an Action of a passed date, by the right check of a close
         // or confirm alone. Both right checks have a call of their own, only to compare its right with the row's own.
         [Rules + "Execution.SourceDeletedAction..ctor"] = [Rules + "Execution.SourceDeletedAction.ProveAsync"],
         [Question] = [PeriodQuestion, WiderQuestion],
@@ -218,8 +218,11 @@ public sealed class EngineRowSealGuardTests
         [Rules + "Evaluation.EvaluateActionJobHandler.ActionRightInRunAsync"] =
             [Rules + "Evaluation.EvaluateActionJobHandler.RunAsync", Rules + "Evaluation.RenewalInputsReader.ReadAsAsync"],
 
-        // Its candidate id: asked for by the completion enqueuer's create, written by the creator from the value it seals, kept by later writes.
-        [Rules + "Execution.EngineEventCreate.set_KeepsSourceActionId"] = [Rules + "Execution.Outcomes.Events.CompletionActionEnqueuer.ClaimAndEnqueueAsync"],
+        // Its candidate id: asked for by the completion enqueuer's two creates (a completion Action, and task 405af's Action of a passed date), written by the creator from the value it seals, kept by later writes.
+        [Rules + "Execution.EngineEventCreate.set_KeepsSourceActionId"] =
+        [
+            Rules + "Execution.Outcomes.Events.CompletionActionEnqueuer.ClaimAndEnqueueAsync", Rules + "Execution.Outcomes.Events.CompletionActionEnqueuer.RecordMissAsync",
+        ],
         [Rules + "Execution.Outcomes.Fields.FieldProvenanceEntry.set_SourceAction"] =
             [Rules + "Execution.EngineEventCreator.BodyOf", Rules + "Execution.Outcomes.Fields.FieldProvenance.With"],
         [Rules + "Execution.Outcomes.Fields.FieldProvenanceEntry.SourceAction"] =

@@ -379,7 +379,7 @@ internal sealed class MissWorld
 
         public Task<EngineEventCreateResult> CreateAsync(EngineRunRoute route, EngineEventCreate create, string? correlationId, CancellationToken ct)
         {
-            EngineEventCreator.BodyOf(route, create);
+            var body = EngineEventCreator.BodyOf(route, create);
             if (Answer is { } answer)
                 return System.Threading.Tasks.Task.FromResult(new EngineEventCreateResult(answer, null, AnswerCode));
 
@@ -400,6 +400,7 @@ internal sealed class MissWorld
                 [EngineEventColumns.RunId] = route.RunId.ToString("D"),
                 [EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, create.SourceActionId),
                 [EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, create.EngineRightId),
+                [EngineEventColumns.FieldProvenance] = body.GetValueOrDefault(EngineEventColumns.FieldProvenance),
                 [EngineEventColumns.ConfirmationState] = new OptionSetValue((int)create.Confirmation),
                 ["createdby"] = new EntityReference("systemuser", world.AppIdentity),
                 ["modifiedby"] = new EntityReference("systemuser", world.AppIdentity),
