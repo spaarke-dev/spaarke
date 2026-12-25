@@ -1,6 +1,6 @@
 # Current Task State — messaging-communication-app-r4
 
-> **Last Updated**: 2026-12-24 18:20 (server PR merged, client PR open; owner: do not archive, complete every open issue first)
+> **Last Updated**: 2026-12-24 19:15 (uac-r2 PR 4646 reviewed, no objection; client PR on hold; owner: do not archive, complete every open issue first)
 > **Recovery**: self-contained; read this, then project `CLAUDE.md` and `notes/defer-issues.md`.
 
 ## Quick Recovery
@@ -19,7 +19,7 @@
 ## Then
 1. Deploy request to the release coordinator: BFF; Console (SpaarkeAi); `sprk_communicationconversationpage`; five PCF zips (the owner imports). Check on dev.
 2. #4504 part 2 after uac-r2's PR merges: work after the answer, and `RestrictedContentOwnerTeamUnresolved` / `CommunicationFilingUnresolved` join the 503 group.
-3. Review uac-r2's PR against the private notes when it sends its head (never copy them into the repo).
+3. Review of spaarke-dev/spaarke#4646 (uac-r2) done: no objection at head 9602e0e55b (code read, no tests run here). A new commit there needs a look at its diff only. After it merges: #4641 and #4504 part 2.
 4. #4641 (D23): Read and AppendTo when creating a conversation on a record or messaging a record without one. Send uac-r2 the design line first.
 5. #4644 (D24): confirmed in the code and filed.
 6. #3902 closes once ACME has a BFF deploy (owner's go; customer environment). Ask the owner at the end.
