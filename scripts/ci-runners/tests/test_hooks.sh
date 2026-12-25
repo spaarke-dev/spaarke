@@ -139,7 +139,7 @@ sha=0123456789abcdef0123456789abcdef01234567
 out=$(bash "$SRC/benchmark.sh" "$sha" --dry-run 2>&1)
 rc=$?
 check "benchmark --dry-run succeeds" test "$rc" -eq 0
-check "and shows the filters of the workflow file" has "$out" "filter FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Office."
+check "and shows the filters of the workflow file" has "$out" "filter FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Ai."
 check "and the estimated duration" has "$out" "Estimated duration: "
 refute "and leaves nothing behind" test -e /var/lib/spaarke-ci/benchmark -o -e /mnt/ci-benchmark
 refused() { out=$(bash "$SRC/benchmark.sh" "$sha" 2>&1) && return 1; has "$out" "$1"; }
