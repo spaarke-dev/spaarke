@@ -31,6 +31,7 @@ TARGET_PRECISION = 0.99
 MIN_POOLED = 299
 MIN_PER_TYPE = 30
 NONE = scoring.NONE_CODE
+NOT_OFFERED = "NOT_OFFERED"  # Written by the runner for an answer with a code that was not among the candidates.
 THRESHOLDS = REPO / "content" / "docketing" / "settings" / "interpreter-thresholds.json"
 BASELINE = HERE / "baseline.json"
 
@@ -173,8 +174,10 @@ def offline() -> int:
     problems += [f"oracle: {w}" for w in ratchet(measure(rows), baseline["oracle"])]
     if json.loads(THRESHOLDS.read_text(encoding="utf-8")).get("actionVersion") != meta["actionVersion"]:
         problems.append("the Action or its schema changed: the thresholds no longer apply, calibrate again")
-    degraded = measure(read_rows(run("degraded"))[1])
-    if not ratchet(degraded, baseline["oracle"]):
+    degraded = read_rows(run("degraded"))[1]
+    if not any(at_high(r) and r["predicted"] == NOT_OFFERED for r in degraded):
+        problems.append("a confident answer that the interpreter refused was not counted as an error")
+    if not ratchet(measure(degraded), baseline["oracle"]):
         problems.append("the ratchet did not fail on degraded answers")
 
     # The recorded answers of the real model, once a live run exists.

@@ -64,22 +64,33 @@ var rows = new JsonObject[corpus.Items.Count];
 await Parallel.ForEachAsync(Enumerable.Range(0, rows.Length), new ParallelOptions { MaxDegreeOfParallelism = 4 }, async (index, ct) =>
 {
     var item = corpus.Items[index];
-    Func<string, Task<StructuredCompletion>> answer = _ => Task.FromResult(Answers.Oracle(item, degraded: backend == "degraded" && index % 5 == 0));
-    var client = ModelStub.Create(recording is null
-        ? (prompt, _) => answer(prompt)
-        : (prompt, call) => recording.AnswerAsync(item.Id, prompt, models.FastModel, live is null ? null : () => call(live)));
+    Func<string, Task<StructuredCompletion>> answer = _ => Task.FromResult(Answers.Oracle(item, degraded: backend == "degraded" && index % 5 == 0, notOffered: index % 10 == 0));
+    StructuredCompletion? raw = null;
+    var client = ModelStub.Create(async (prompt, call) => raw = recording is null
+        ? await answer(prompt)
+        : await recording.AnswerAsync(item.Id, prompt, models.FastModel, live is null ? null : () => call(live)));
     var runner = new ActionRunner(client, new PromptSchemaRenderer(NullLogger<PromptSchemaRenderer>.Instance), NullLogger<ActionRunner>.Instance, Options.Create(models));
     var interpreter = new DocketSignalInterpreter(new FixedAction(action), runner, Options.Create(options), NullLogger<DocketSignalInterpreter>.Instance);
 
     var result = await interpreter.InterpretAsync(item.Request, ct);
+
+    // A refused answer has neither code nor score in the result, but a confident one is still an error the gate must count.
+    var predicted = result.ActionTypeCode ?? (result.Outcome == DocketInterpretationOutcome.Abstained ? DocketSignalInterpreter.NoneCode : null);
+    var score = result.Score;
+    if (predicted is null && raw is not null)
+    {
+        predicted = Answers.CodeOf(raw, item.Request.Candidates.Select(c => c.Code));
+        score = predicted is null ? null : FieldProbability.Of(raw, DocketSignalInterpreter.CodeField);
+    }
+
     rows[index] = new JsonObject
     {
         ["id"] = item.Id,
         ["notice"] = item.IsNotice,
         ["group"] = item.Group,
         ["expected"] = item.Expected,
-        ["predicted"] = result.ActionTypeCode ?? (result.Outcome == DocketInterpretationOutcome.Abstained ? DocketSignalInterpreter.NoneCode : null),
-        ["score"] = result.Score,
+        ["predicted"] = predicted,
+        ["score"] = score,
         ["band"] = result.Band.ToString(),
         ["failedChecks"] = new JsonArray(result.FailedChecks.Select(c => (JsonNode)c).ToArray()),
         ["failure"] = result.FailureCode,

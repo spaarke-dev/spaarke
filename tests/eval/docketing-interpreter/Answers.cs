@@ -14,11 +14,32 @@ namespace Docketing.InterpreterEval;
 /// <summary>Answers made from the labels.</summary>
 internal static class Answers
 {
-    /// <summary>The right answer with full probability; <paramref name="degraded"/> gives a confident wrong one, to prove the gate fails.</summary>
-    public static StructuredCompletion Oracle(EvalItem item, bool degraded)
+    /// <summary>Stands for any code that was not offered. The code itself is the model's own text, so it is never written to a row (ADR-015).</summary>
+    public const string NotOffered = "NOT_OFFERED";
+
+    /// <summary>The code of an answer the interpreter refused, or null when the answer has none.</summary>
+    public static string? CodeOf(StructuredCompletion answer, IEnumerable<string> candidates)
+    {
+        try
+        {
+            using var json = JsonDocument.Parse(answer.Json);
+            return json.RootElement.ValueKind == JsonValueKind.Object
+                && json.RootElement.TryGetProperty(DocketSignalInterpreter.CodeField, out var field) && field.ValueKind == JsonValueKind.String
+                ? candidates.Append(DocketSignalInterpreter.NoneCode).FirstOrDefault(field.ValueEquals) ?? NotOffered
+                : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The right answer with full probability; <paramref name="degraded"/> gives a confident wrong one, to prove the gate fails:
+    /// another candidate, or a code that was <paramref name="notOffered"/>.</summary>
+    public static StructuredCompletion Oracle(EvalItem item, bool degraded, bool notOffered)
     {
         var label = item.Label;
-        var code = degraded ? item.Request.Candidates.First(c => c.Code != item.Expected).Code : item.Expected;
+        var code = !degraded ? item.Expected : notOffered ? "XX.NOT.OFFERED" : item.Request.Candidates.First(c => c.Code != item.Expected).Code;
         var answer = new JsonObject { ["actionTypeCode"] = code, ["actionTypeQuote"] = "", ["confidence"] = 1.0 };
         if (label.TryGetProperty("recognition", out var recognition))
         {

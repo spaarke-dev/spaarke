@@ -78,6 +78,10 @@ class GateTests(unittest.TestCase):
     def test_a_score_that_falls_below_high_is_worse(self):
         self.assertEqual(gate.ratchet(gate.measure([row("T0", score=0.9)]), gate.measure([row("T0")])), ["T0 rightAtHigh fell from 1 to 0"])
 
+    def test_a_confident_code_that_was_not_offered_blocks_every_type(self):
+        self.assertEqual(len(gate.thresholds(meta(), full())["highThresholds"]), len(CODES))
+        self.assertEqual(gate.thresholds(meta(), full() + [row("NONE", gate.NOT_OFFERED)])["highThresholds"], {})
+
     def test_an_item_listed_twice_is_refused(self):
         with tempfile.TemporaryDirectory() as folder:
             path = pathlib.Path(folder) / "rows.jsonl"
