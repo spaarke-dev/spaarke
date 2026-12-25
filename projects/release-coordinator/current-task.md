@@ -17,7 +17,7 @@
 
 Panel rollback: see the deploy log.
 
-**Browser checks still to come:** ebilling for #4570; field-mapping for #4565 (needs the owner's sign-in to dev in that session, and the owner's go for the rename step).
+**Browser checks still to come:** ebilling for #4570; field-mapping's unread marks passed (2026-12-25); #4565's rename step still needs the owner's go in that session.
 
 ## Pull request
 
@@ -106,7 +106,7 @@ Procedure: `docs/procedures/dev-bff-deploy-coordination.md`. Plus: read "Failed:
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6.
 
 1. intake: as Tony Howe, look at RQST-0025, then submit the new NDA (`nda-01-bluefin-harbor-mutual3.docx`, NDA review, email updates on). Holds up BFF build 102 and everything after it, the engine image, intake's prompt update and ai-consolidation 063c.
-2. Sign-ins to dev in the session's own browser pane: messaging (unfiled-Message test, wanted before build 102), mcp-r3 (Copilot and Console retest), ebilling (Procedures and Invoice Review pages). field-mapping asks for Chrome instead (unread marks), or "Skip the check".
+2. Sign-ins to dev in the session's own browser pane: messaging (unfiled-Message test, wanted before build 102), mcp-r3 (Copilot and Console retest), ebilling (Procedures and Invoice Review pages).
 3. rules-engine: ten questions on lapse and reinstatement; "yes to all" plus a name for question 10 is enough. Holds up 405d slices 3 to 9 and 405ah.
 4. code-reuse: (a) its sign-in question (details only in that session; recommend yes); (b) may it run the normal sign-in checks on dev itself (recommend yes). The owner's own part of the baseline stays: browser restart, multi-factor, blocked cookies, second user.
 5. Quality-alert triage `local_57dd8900-9bf9-4033-82d6-4a3a864bb0d9`: merge #4679, which retires `CommunicationTimelineRegarding` (green; recommend merge). Taking the control out of dev is a later request to me; SpaarkeMaster keeps it until a planned release. `local_66265b0f-2d0e-43be-8529-dc63cfd08a91`: move the daily run until after the nightly checks (recommend yes).

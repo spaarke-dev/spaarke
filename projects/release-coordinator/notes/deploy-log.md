@@ -35,6 +35,7 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Checks before:** #4637: 33 passed, 12 skipped, 0 failed. Dev served 1.18.19 (`9c95cf9940ed…`), equal to the restore point.
 - **Import (scoped publish):** 22:31:01Z; solution 1.18.20, import job 100, no failure in the job data. Live bundle equals the build.
 - **Browser (Matter form, Overview tab):** PASS. Shows v1.18.20, threads and messages load, no sign-in prompt. Not checked: the unread marks themselves (field-mapping, after the owner's sign-in), the Project and Work Assignment forms.
+- **Later check (field-mapping's report, 2026-12-25): PASS.** 1.18.20 loads on a Matter with messages and on a Project and a Work Assignment without; no sign-in prompt, no blank page. Not covered: a Project or Work Assignment with messages, form load times.
 - **Rollback:** solution 1.18.19 from `31c3b40c7d`; live files in restore points `dev\pcf\20261224T195724Z-conversationpanel`.
 
 ## 2026-12-24 — Console `sprk_spaarkeai` and `sprk_communicationconversationpage.html` at master `2e832e1017`: LIVE
@@ -44,6 +45,7 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Console:** live 18:23:45Z (run 51642753803), 6,697,030 bytes, sha256 `a013ef27…8d024e`, identical to the run's build. **Conversation page:** live 18:55:16Z, 1,560,280 bytes, sha256 `2ee45987…1faa84e`, identical to a clean worktree build; served file identical too.
 - **Browser, direct URL, no cached account:** the new sign-in screen appeared, after more than a minute. The sign-in window then failed with AADSTS50011: the direct URL uses the BFF's app registration, which does not list the two redirect pages. Inside the app the pages use another registration, which lists both. Older versions have the same fault, so no rollback. code-reuse files the slow prompt and the mismatch.
 - **Browser, inside the Matter Management app, signed-in user (~19:02Z):** PASS for both. No sign-in prompt, `@spaarke/auth` 2.1.0 in the Console's log, Console connected with the Worklist loaded; the conversation page showed its thread list with unread marks and a thread's messages. The conversation page signed in silently without a cached account. Not timed: the marks appearing one by one (field-mapping checks). **Owner's incognito check inside the app (code-reuse's report):** PASS, signed in without a Spaarke prompt. So the sign-in window itself has not been completed successfully anywhere yet.
+- **Unread marks (field-mapping's report, 2026-12-25): PASS**, read only. Conversation page: 50 threads, 50 count calls, all 200, six at once, complete after about 4 s, next 50 too. Console Messages workspace: marks shown, same calls.
 - **Not deployed:** the conversation panel PCF (field-mapping sends 1.18.20) and `sprk_/scripts/bff_auth.js` (code-reuse: leave it).
 - **Rollback target:** `sprk_spaarkeai-20261224T060512Z.html` and `sprk_communicationconversationpage-20261224T001742Z.html`.
 
