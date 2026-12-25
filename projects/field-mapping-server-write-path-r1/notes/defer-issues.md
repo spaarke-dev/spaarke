@@ -753,7 +753,7 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4672 |
 | **Failure** | `DataverseWebApiService.GetFieldMappingProfileWithRulesAsync` takes the first row without an order, so the rules applied can change between runs. |
 | **Fix** | A fixed order and a warning when more than one matches, or refuse the second active profile on save; one line in the maker guide. |
-| **Status** | In Progress: PR #4684 (2026-12-25). Dev has no pair with two active profiles. |
+| **Status** | Done 2026-12-25: PR #4684 merged a28b41fc4c. Dev has no pair with two active profiles. |
 
 ## DI-074 — The copied-value log line also names a mapping rule whose value was replaced
 

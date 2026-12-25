@@ -8,9 +8,9 @@
 | Field | Value |
 |---|---|
 | **Worktree / branch** | `C:\code_files\spaarke-wt-field-mapping-server-write-path-r1`, `work/field-mapping-server-write-path-r1` (docs branch; reaches master with the next project-branch merge) |
-| **Status** | Every task done (090 closed 2026-12-08). Owner 2026-12-23: "continue with next work items" (the project's open issues). Open: PR #4684 at 3c0d798583 (worktree `C:\wt\fm-di073`). |
-| **Last finished** | #4657 (DI-071): PR #4674 merged d7d73a5300 (2026-12-25), goes to dev with the next BFF build; Release coordinator and data-onboarding-r1 told. |
-| **Next action** | #4672 (DI-073): merge PR #4684 when green under the standing rule (read the test logs, pin to the checked head), then tell the Release coordinator (BFF), set DI-073 Done, remove the worktree. On "Chrome is ready": the unread marks check below. Then the next open issue: #4671 (preview and push can differ; uac-r2 reviews), then #4673. |
+| **Status** | Every task done (090 closed 2026-12-08). Owner 2026-12-23: "continue with next work items" (the project's open issues). No open PR, no temporary worktree. |
+| **Last finished** | #4657 (PR #4674, d7d73a5300) and #4672 (PR #4684, a28b41fc4c), both merged 2026-12-25; the Release coordinator has both for the next BFF build. |
+| **Next action** | On "Chrome is ready": the unread marks check below. Otherwise the next open issue: #4671 (preview and push can differ; uac-r2 reviews), then #4673, #4682. |
 
 ## Waiting: read-only check of the unread marks on dev
 
@@ -28,7 +28,8 @@
 
 1. IP module (`spaarke-ip-module-r1`):
    - IP branch now 1454e86235 (= 52c47aee9a plus three notes files; their complete run is clean). At their next merge of master: keep their blank Purpose Key filter with our `ProfileOrder` and warning (#4672), and add `ProfileOrder` to their purpose read (told 2026-12-25). Merge of master into the IP branch, 3be5bbe089: no objection. "Right as mapping source" 52c47aee9a: mapping parts AGREED for the IP branch if their complete run is clean (uac-r2 agreed on the same head, they say).
-   - To come: a small change, only a right's `sprk_accesspermission` and `sprk_issecure` are never a mapping source; the other field-secured columns of rights and families follow the owner's rule of 2026-11-26/27 (owner's answer in the IP session, 2026-12-25, relayed by it).
+   - Never-copied columns of a right (`sprk_accesspermission`, `sprk_issecure`), 5f594e6095: AGREED 2026-12-25 for the IP branch, mapping parts, if the complete run on the next head is clean. The other field-secured columns of rights and families follow the owner's rule of 2026-11-26/27 (owner's answer in the IP session, relayed).
+   - To come: the head of their merge of master with the two #4657 resolutions. Before master: rules that read `sprk_familyvalues` are skipped by create, Repair and push but not by the load or the wizard preview (sent; their choice how).
    - Before master: that change is in; `sprk_familyvalues` exists in each environment before the BFF that reads it, stated in the PR description. The AGREE for master is given on the head of the PR to master (difference from 3be5bbe089).
 2. data-onboarding-r1: 4d-4 PR 1 to 3 agreed. Left for its task 034, before any load runs: name the Concat and Template rules that read an access-model column beside others. 4d-3/4e only if they touch this project's files.
 
