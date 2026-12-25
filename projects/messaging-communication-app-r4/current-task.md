@@ -1,6 +1,6 @@
 # Current Task State — messaging-communication-app-r4
 
-> **Last Updated**: 2026-12-25 (#4644 merged as PR #4675; PR #4643 being brought up to date)
+> **Last Updated**: 2026-12-25 (all code merged; dev deploy requested)
 > **Recovery**: self-contained; read this, then project `CLAUDE.md` and `notes/defer-issues.md`.
 
 ## Quick Recovery
@@ -8,8 +8,8 @@
 | Field | Value |
 |---|---|
 | **Active task** | **090 project wrap-up**, reopened by the owner 2026-12-24: "we need to complete all of these items" |
-| **Current step** | **#4644 merged** (PR #4675, 3cb72be653, uac-r2 agreed); follow-up #4678 (D27). Dev BFF build 101 (421a7378f5) is live with all earlier server PRs, not #4675. PR #4643 (client) gets master and new checks; the owner said "Merge when ready" |
-| **Next action** | (a) Merge #4643 pinned once green. (b) Deploy request: BFF at 3cb72be653 or later, Console, `sprk_communicationconversationpage`; the owner imports five PCF zips. (c) Item 7: the test Message on dev waits for the owner's sign-in in the Browser pane. (d) At the end ask about ACME (#3902) and when to do #4678 |
+| **Current step** | **All code is merged**: #4675 (3cb72be653, #4644) and #4643 (0a6d9c3009: #3930, #3931, #4422, #4503, #4522). Dev deploy of BFF, Console and `sprk_communicationconversationpage` requested from the release coordinator. Dev runs BFF build 101 (421a7378f5), without #4675 |
+| **Next action** | (a) After the BFF notice, ask the owner to import the five PCF zips (`src/client/pcf/*/Solution/bin`: MessageActions 1.0.15, Timeline 1.0.15, ConversationPanel 1.18.21, CommunicationActions 1.3.36, SemanticSearch 1.1.103), then check on dev. (b) Item 7: the test Message waits for the owner's sign-in in the Browser pane. (c) Ask about ACME (#3902) and when to do #4678. (d) The leftover folder `C:/wtm7` is for the owner to delete |
 
 ## Done
 - Server PR #4640 merged (dd5559c5e9): #4318, #4319, #4421, #4504 part 1, #4505, #4548. uac-r2 has the merge SHA.
@@ -17,7 +17,7 @@
 - PCF package locks are out of step with package.json (filed by others): after `npm install`, restore the lock files.
 
 ## Then
-1. Deploy request to the release coordinator: BFF; Console (SpaarkeAi); `sprk_communicationconversationpage`; five PCF zips (the owner imports). Check on dev.
+1. Deploy request sent 2026-12-25; check on dev once it is live.
 2. #4504 part 2 (#4653), #4641 (#4649) and #4654 (#4655) merged; #4652 (#4656) merged.
 3. uac-r2 #4646 reviewed (no objection) and merged: 8d62006b57.
 4. #4641 merged; the new-conversation screen offers only readable records, no follow-up.
