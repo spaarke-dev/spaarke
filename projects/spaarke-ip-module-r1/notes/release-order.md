@@ -3,7 +3,7 @@
 Agreed with uac-r2, provisioning-r1 and rules-engine-r1, 2026-12-25. This text goes into the description of the PR that brings the IP branch to master. Only the Release coordinator deploys; every live step has the owner's go.
 
 ## Every environment, DEV included
-1. **Preparatory build first.** A build from master that contains c76d5cd3de (#4487), 4e04483487 (#4490) and 2700b36dac (#4660) is live before the first build with the IP module.
+1. **Preparatory build first.** A build from master that contains c76d5cd3de (#4487), 4e04483487 (#4490) and 2700b36dac (#4660) has run in the environment before the first build with the IP module; that holds for every build of this branch, too.
 2. **Rollback of the BFF.** After a build with the IP module has run, a rollback goes only to a build that contains those three commits. Once people hold the IP roles, the BFF stays at or above the first build with the IP module; to go below it, the IP roles are taken from people first. The package is not rolled back.
 3. **`sprk_ipright.sprk_familyvalues` exists before the BFF with the IP module starts.** On DEV since 2026-12-24; customers get it with the package.
 4. **The Ontology writer's identity is configured and resolves** before engine jobs run on contract 1.9.0 or later.
@@ -37,3 +37,9 @@ Notes:
 - The engine seal (rules task 405h): the seal column and the writer profile are live there first.
 - The person who last changed a right (`sprk_keychangebyid`): the column and its audit exist there first (`Set-IpRecordSchema.ps1`), and both writer identities can write it. Customers get the column with the package.
 - The closing role: stage and closed reason are secured first, then the roles.
+
+## Before customers work with emails or Messages filed under IP records
+- #4023 is done. Until then a reply, email included, that takes its records from a communication filed under a right or family is refused.
+
+## Before the IP branch goes to master
+- #4663 and #4666 are on the branch, with uac-r2's review. field-mapping-r1 gets the head of the PR and its difference from 3be5bbe089.
