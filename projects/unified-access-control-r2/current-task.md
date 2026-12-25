@@ -11,27 +11,16 @@
 | Field | Value |
 |---|---|
 | **Mode** | Wrap-up. uac-r2 is the access gate for peers: read, answer AGREE or findings at a full SHA, record in `decisions.md`. **DEPLOYS: only the Release coordinator (local_3e41986c-c4c9-45e5-8384-395a824ad1c3).** Any other live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go (design decisions may be relayed). At most 2 agents; Opus; two passes for auth. Each session merges its own PRs with my AGREE and clean checks. |
-| **Owner questions** | None open here. Answered 2026-12-25: contacts a whole unit shares, "Keep as is" (sent to onboarding, task 021). The rules session asks the owner its own (lapse, reinstatement Task, Tasks with notes or documents on them). |
-| **NEXT ACTION** | Wait for messages; the first two below are the next to arrive. No agent runs. Nothing of mine is uncommitted. |
+| **Owner questions** | None open here. Answered 2026-12-25: contacts a whole unit shares, "Keep as is" (built, 4c406b482c). The rules session asks the owner its own (lapse, reinstatement Task, Tasks with notes or documents on them). |
+| **NEXT ACTION** | Wait for messages; items 1 and 2 below are the next to arrive. No agent runs. Uncommitted: only the three left-alone entries. |
 
 ## Awaited, in this order
-1. **Rules 405d slices 1+2** LANDED bb53c7bdcb on IP's branch, first pass closed. Next there: slices 3-9 (item 5), second pass on the whole of 405d.
-2. **IP's merge of master: LANDED 3be5bbe089** on IP's branch (local_81160a7a). #4663 and #4666 LANDED 160ab16ea4. **DEF-40 and hand close S1-S4 LANDED 65d83d5f5b**; DEF-40 condition before master met; passes 2a/2b: item 4. Bindings for later slices in decisions.md.
-3. IP #4661: done with that merge (f7bc2a53ee).
-4. IP Part 1 + E (hand close of a renewal period): pass 1 closed; pass 2a on S1-S7+S9 without 405ad, then 2b on the joined head (S8, raises, capabilities).
-5. Rules: one changed design for 405d slices 3-9 + 405ah (draft 3, after the owner's answers; key list of a recreated period row); 405ag build (shape agreed, one pass). Slice 3 and the daily check list open held items at or below the limit.
-6. Messaging: #4655 MERGED dd914fa083. After the next dev build that contains #4646 (8d62006b57): one marked test Message to Test User 1; I check owner and shares read-only.
-7. Release coordinator: SHA of the next dev build (AGREE or OBJECT). Provisioning: #4559 final head; ACME run order and BFF SHA.
-
-8. Onboarding task 042 (start route, second pass on the 047 role with it; 047 AGREE 09470d4a0c). DEV what-if and deploy of the job need the owner's go here.
-
-9. Rules 405h slice 6 #4664: MERGED 69b9923a8a. Next the solution source (I read it), then the live step on DEV (owner's go here, with the `-WhatIf` list).
-
-10. Onboarding 049 (local_88c89de6): AGREE ba08adff0c, closed; 021 role check AGREE 5744308db8. Live step on DEV only after 042 and 031 are live there: owner's go here, with the dry run's list and exact members.
-
-11. Rules 405ag: nine points answered (decisions.md, last line); one pass on slices 1-4 when built. 405aj (daily check) and 405ad's open points answered too. 
-
-**Done lately:** onboarding PR 3 AGREE final 19ac6a2d5e; rows 68+53 LANDED 68d8fc8786; IP's 405d part LANDED 4ad32d7b33; 405h slice 5 server LANDED 3f357200ca; #4646, #4648, #4649, #4653 MERGED.
+1. **Release coordinator, dev BFF build 101** at master 421a7378f5e5c3cce63dddc2d30c99e0c760355f: AGREE sent 2026-12-25. They send start time and live SHA. Rollback = build 100, `CommunicationPostSend` queue empty first.
+2. **Messaging-r4 (local_200a8a1d) after that deploy:** one marked test Message, owner's account to Test User 1; they send message id, UTC time, SHA. I check owner and shares read-only, report to coordinator and messaging, and say who removes it.
+3. **IP** (local_81160a7a): branch at 65d83d5f5b (DEF-40, hand close S1-S4 landed; nothing of mine open before master unless new code or a conflict). Next: hand close pass 2a (S1-S7+S9, without 405ad), later 2b (S8, 405ad's raises, capabilities true); the right as a mapping source (diff here and to field-mapping before it lands).
+4. **Rules** (local_4d54f7e0): 405ag whole (one pass) with 405aj; solution source for the five 405h slice 6 columns (I read it), then its live step on DEV (owner's go here, with the `-WhatIf` list); 405d slices 3-9 + 405ah draft 3 after the owner's answers, second pass on the whole of 405d; 405ad first pass (two).
+5. **Onboarding** (local_88c89de6): 049 AGREE ba08adff0c, 021 AGREE 4c406b482c, 047 AGREE 09470d4a0c; task 012 ran on DEV. Next: 042 (second pass, with the 047 role), 031, 034, 037, 062, 063. Live steps (049 after 042 and 031 are live; 047 what-if and deploy): owner's go here.
+6. Provisioning: #4559 final head; ACME run order and BFF SHA (must contain #4566 and #4646).
 
 **Rules for reading:** a clean master merge keeps an AGREE, a conflict comes back. IP branch carry-over: the landed head may differ only under `projects/spaarke-ip-module-r1/`, except `notes/ip-fact-contract-v1.md`. CI: read the unit-test verdict in Router; "no verdict" is not a pass. PRs on the IP branch have no full CI: complete local runs.
 
