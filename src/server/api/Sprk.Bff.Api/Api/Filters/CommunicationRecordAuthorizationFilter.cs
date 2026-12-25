@@ -869,6 +869,7 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
             // (3) Associations and every regarding record copied from the inherit-from communication: AppendTo.
             var targets = new List<(string EntitySet, Guid RecordId)>();
             (string EntitySet, Guid RecordId)? readTarget = null; // #4319: the one target that needs Read too
+            (string EntityType, Guid RecordId)? messageThreadRecord = null; // the same record, by its table
             foreach (var association in associations ?? Array.Empty<CommunicationAssociation>())
             {
                 var set = string.IsNullOrWhiteSpace(association?.EntityType)
@@ -906,7 +907,10 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
                         return Forbidden(reasonCode); // a thread regarding we cannot address is never guessed
                     targets.Add((set, threadRecordId));
                     if (isMessage)
+                    {
                         readTarget = (set, threadRecordId);
+                        messageThreadRecord = (threadRecordType, threadRecordId);
+                    }
                 }
             }
 
@@ -943,30 +947,38 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
             if (isMessage && threadId is null)
             {
                 return await ReadAndAppendToDenialAsync(targets, reasonCode)
-                    ?? await CoreRecordDenialAsync(associations, reasonCode);
+                    ?? (associations is [{ } primary, ..]
+                        ? await CoreRecordDenialAsync(primary.EntityType, primary.EntityId, reasonCode)
+                        : null);
             }
 
-            return await HaveRightsOnAllAsync(targets, AccessRights.AppendTo, readTarget) ? null : Forbidden(reasonCode);
+            if (!await HaveRightsOnAllAsync(targets, AccessRights.AppendTo, readTarget))
+                return Forbidden(reasonCode);
+
+            // (5) A Message into a thread is also filed under the core record of the thread's record (ApplyTargetThreadAsync), so its
+            //     sender needs the same rights there as on that record.
+            return messageThreadRecord is { } filed
+                ? await CoreRecordDenialAsync(filed.EntityType, filed.RecordId, reasonCode)
+                : null;
         }
 
         /// <summary>
-        /// #4641: the send also files a Message under the core record of its FIRST association (an invoice's matter;
-        /// <c>CommunicationService.MapAssociationFieldsAsync</c>), so its sender needs Read and AppendTo there too. The same derivation
+        /// #4641: the send also files a Message under the core record (an invoice's matter) of its FIRST association
+        /// (<c>CommunicationService.MapAssociationFieldsAsync</c>), or of the record its thread is filed under
+        /// (<c>ApplyTargetThreadAsync</c>), so its sender needs Read and AppendTo there too, as on the record itself, which the caller
+        /// of this method has already been allowed on and which is not asked again when it is its own core record. The same derivation
         /// answers here (<see cref="Services.Dataverse.CoreAncestorResolver"/>), asked only once the named records are allowed, so a
         /// record that does not exist and one the caller may not use stay one answer. A record copied from another communication needs
         /// no such step: that row already carries its core record. A derivation that was not answered is the 503; one that can never be
         /// answered (no such record, or more than one core record) is the route's 403.
         /// </summary>
-        private async Task<Denial?> CoreRecordDenialAsync(CommunicationAssociation[]? associations, string reasonCode)
+        private async Task<Denial?> CoreRecordDenialAsync(string entityType, Guid recordId, string reasonCode)
         {
-            if (associations is not { Length: > 0 } || associations[0] is not { } primary)
-                return null;
-
             Services.Dataverse.CoreAncestorResult? derived = null;
-            await Safely("core record of the first association", async () =>
+            await Safely("core record of the record the message is filed under", async () =>
             {
                 derived = await Required<Services.Dataverse.CoreAncestorResolver>().ResolveStampsAsync(
-                    primary.EntityType.Trim().ToLowerInvariant(), primary.EntityId, Ct, Services.Dataverse.CoreAncestorIntent.ReadOnly);
+                    entityType.Trim().ToLowerInvariant(), recordId, Ct, Services.Dataverse.CoreAncestorIntent.ReadOnly);
                 return derived.Succeeded;
             });
 
@@ -976,6 +988,9 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
             var targets = new List<(string EntitySet, Guid RecordId)>();
             foreach (var stamp in derived.Stamps)
             {
+                if (stamp.RecordId == recordId)
+                    continue; // the record is its own core record
+
                 var set = RegardingNameFields.EntitySetName(stamp.EntityType);
                 if (set is null)
                     return Forbidden(reasonCode); // a core record we cannot address is never guessed

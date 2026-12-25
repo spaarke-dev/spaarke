@@ -1437,6 +1437,80 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
         _host.CoreRecords.Reads.Should().BeEmpty();
     }
 
+    /// <summary>
+    /// A Message into a conversation on an invoice is filed under the invoice's matter too, whether it names no record or the
+    /// conversation's own (as the new-conversation window does).
+    /// </summary>
+    [Theory]
+    [InlineData(false, AccessRights.None, HttpStatusCode.Forbidden)]
+    [InlineData(false, AccessRights.AppendTo, HttpStatusCode.Forbidden)]
+    [InlineData(false, AccessRights.Read, HttpStatusCode.Forbidden)]
+    [InlineData(false, ReadAndAppendTo, HttpStatusCode.OK)]
+    [InlineData(true, AccessRights.AppendTo, HttpStatusCode.Forbidden)]
+    [InlineData(true, ReadAndAppendTo, HttpStatusCode.OK)]
+    public async Task Send_AMessageIntoAThreadOnARecordThatBelongsToAMatter_NeedsReadAndAppendToOnTheMatterToo(
+        bool namesTheThreadsRecord, AccessRights heldOnTheMatter, HttpStatusCode expected)
+    {
+        var (thread, (invoice, matter)) = (Guid.NewGuid(), InvoiceOfAMatter());
+        VisibleThreadAnchoredTo(thread, ("sprk_regardinginvoice", invoice));
+        _host.Probe.Grant(MatterSet, matter, heldOnTheMatter);
+
+        var response = await _host.SendAsync(Request(HttpMethod.Post, "/api/communications/send", SendBody(
+            type: "Message", threadId: thread, association: namesTheThreadsRecord ? ("sprk_invoice", invoice) : null)));
+
+        await ShouldAnswerTheSend(response, expected);
+        (await response.Content.ReadAsStringAsync()).Should().NotContain(matter.ToString());
+    }
+
+    [Theory]
+    [InlineData("the matter's rights")]
+    [InlineData("which matter it is")]
+    public async Task Send_AMessageIntoAThreadWhoseMatterCannotBeChecked_Is503TryAgain_AndNothingIsSent(string unanswered)
+    {
+        var (thread, (invoice, matter)) = (Guid.NewGuid(), InvoiceOfAMatter());
+        VisibleThreadAnchoredTo(thread, ("sprk_regardinginvoice", invoice));
+        _host.Probe.Grant(MatterSet, matter, ReadAndAppendTo);
+        if (unanswered == "the matter's rights")
+            _host.Probe.DoNotAnswer(matter);
+        else
+            _host.CoreRecords.Fault = new TimeoutException("Dataverse did not answer");
+
+        var response = await _host.SendAsync(Request(HttpMethod.Post, "/api/communications/send",
+            SendBody(type: "Message", threadId: thread)));
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await response.Content.ReadAsStringAsync()).Should().Contain(CommunicationRecordAuthorizationFilter.AccessCheckUnavailableCode);
+        AssertNothingSent();
+    }
+
+    /// <summary>A conversation on a matter asks about that matter once: it is its own core record.</summary>
+    [Fact]
+    public async Task Send_AMessageIntoAThreadOnAMatter_AsksAboutTheMatterOnce()
+    {
+        var (thread, matter) = (Guid.NewGuid(), Guid.NewGuid());
+        VisibleThreadAnchoredTo(thread, ("sprk_regardingmatter", matter));
+        _host.Probe.Grant(MatterSet, matter, ReadAndAppendTo);
+
+        var response = await _host.SendAsync(Request(HttpMethod.Post, "/api/communications/send",
+            SendBody(type: "Message", threadId: thread)));
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        _host.Probe.Calls.Where(c => c.Contains(matter.ToString())).Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task Send_AnEmailIntoAThreadOnARecordThatBelongsToAMatter_AsksNothingAboutTheMatter()
+    {
+        var (thread, (invoice, matter)) = (Guid.NewGuid(), InvoiceOfAMatter());
+        VisibleThreadAnchoredTo(thread, ("sprk_regardinginvoice", invoice));
+
+        var response = await _host.SendAsync(Request(HttpMethod.Post, "/api/communications/send",
+            SendBody(type: "Email", threadId: thread)));
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        _host.Probe.Calls.Should().NotContain(c => c.Contains(matter.ToString()));
+    }
+
     /// <summary>Unchanged by #4641: an email names an invoice with AppendTo on the invoice alone.</summary>
     [Fact]
     public async Task Send_AnEmailNamingARecordThatBelongsToAMatter_AsksNothingAboutTheMatter()
