@@ -30,7 +30,7 @@ Spaarke has one AI platform with several orchestrators (Copilot, the Spaarke eng
 - Intake's own `sprk_playbookrun` row (D3) and the FR-21 Copilot tool (D4): intake-r1. This project supplies the writer.
 - D5, app-only retrieval for email-triggered work (ADR-028 review): intake-r1.
 - The content behind the D7 checks: the standard and the prompt (intake-r1), the engines and skill text (accelerator-r1), the positions schema (specialist-legal-agents-r1).
-- The #3536 fallback rule and house positions in the server prompt: open owner decision C2 on intake's list, and intake r2 scope.
+- The #3536 fallback rule and house positions in the server prompt: owner decision C2 (made 2026-12-25: the server accepts a clause at the Fallback; intake changes the prompt), and intake r2 scope for house positions.
 - Plugin skills, tool descriptions and routing evals: mcp-r2.
 - The `ContextBinder` vs empty-envelope split: whoever next changes each facade.
 - Any production action. Dev changes go through uac-r2 with the owner's go per SHA.
@@ -286,7 +286,7 @@ Searches and candidates: `notes/reuse-scan.md`.
 
 ## Unresolved Questions
 
-- [ ] Owner decision C2 (the #3536 fallback rule) - Blocks: shrinking FR-13's baseline, not the check itself.
+- [x] Owner decision C2 (the #3536 fallback rule): made 2026-12-25, the server accepts a clause at the Fallback. FR-13's baseline shrinks when intake's prompt PR lands.
 - [ ] PR #3665 approval - Blocks: Phase 0b.
 
 ---

@@ -10,11 +10,13 @@ Read on master `3ebc5a3fdb` (2026-12-24). No evaluation answer key was opened.
 ## Agreed state
 
 17 rules are stated by both editions. Three are baseline entries on the server side: the fallback rule (the prompt states something else)
-and house positions, both owner decision C2; and the re-plan prompt's missing "no outside authority" wording, which intake adds.
+and house positions (intake r2 scope); and the re-plan prompt's missing "no outside authority" wording, which intake adds.
 
 The 21st rule, `nda.review.governing-law-state`, is an owner decision (2026-12-25, given in intake's session and relayed by it: "use home
 state only, as recommended"). No text states it yet, so the skill and both prompts have a baseline entry until their owners correct them.
-C2 (a clause at the Fallback) is separate and still open.
+
+Owner decision C2 is made (2026-12-25, in this project's session: "yes, accept clauses that already meet the fallback"). The server leaves
+such a clause alone, as the skill does. The rule was already worded that way; the baseline entry stays until intake corrects the prompt.
 
 ## Differences nobody had recorded
 

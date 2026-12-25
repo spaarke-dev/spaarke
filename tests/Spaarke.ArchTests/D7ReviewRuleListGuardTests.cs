@@ -48,7 +48,7 @@ public sealed class D7ReviewRuleListGuardTests
     internal static readonly Dictionary<string, string> KnownGaps = new(StringComparer.Ordinal)
     {
         ["nda.review.fallback-passes | Plan"] =
-            "Owner decision C2 (intake list, #3536): the server edits to the Preferred position, so it can edit a clause at the Fallback.",
+            "Owner decision C2 (2026-12-25): the server accepts a clause at the Fallback. Intake corrects the prompt in its prompt PR.",
         ["nda.review.governing-law-state | Skill"] =
             "Owner decision relayed by intake-pipeline-r1, 2026-12-25 (home state only). The skill allows the home state only under the If missing line; the accelerator adds the Preferred line.",
         ["nda.review.governing-law-state | Plan"] =
@@ -58,7 +58,7 @@ public sealed class D7ReviewRuleListGuardTests
         ["nda.review.no-outside-authority | Replan"] =
             "Agreed gap (intake, 2026-12-24): intake adds the wording to the re-plan prompt in its own prompt PR.",
         ["nda.review.house-positions | Plan"] =
-            "Owner decision C2 and intake r2 scope: the server does not receive the attorney's house positions yet.",
+            "Intake r2 scope: the server does not receive the attorney's house positions yet.",
     };
 
     internal sealed record Rule(string Id, IReadOnlyDictionary<string, string> Fields);
