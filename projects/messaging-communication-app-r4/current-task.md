@@ -8,22 +8,13 @@
 | Field | Value |
 |---|---|
 | **Active task** | **090 project wrap-up**, reopened by the owner 2026-12-24: "we need to complete all of these items" |
-| **Current step** | #4649 and #4653 merged. **PR #4655** (`C:/wtm5`): head e5e7a9ecaf sent to uac-r2 with the answers below; waiting for its answer. **PR #4656** (`C:/wtm6`, #4652): head 943cb1cb0a, CI running; no access change, so no uac-r2 review. PR #4643 ON HOLD for the owner (#4644) |
-| **Next action** | (a) Merge #4655 pinned when uac-r2 agrees and every check is green; merge #4656 pinned when every check is green. (b) Then the dev deploy request to the release coordinator. (c) On the owner's answer: #4644, then #4643. (d) Remove `C:/wtm5`, `C:/wtm6` with the safe script after their PRs merge |
+| **Current step** | #4649, #4653 and #4655 merged (dd914fa083). **PR #4656** (`C:/wtm6`, #4652): head 943cb1cb0a, CI running; no access change, so no uac-r2 review. BFF dev deploy requested from the release coordinator (it sends the SHA). PR #4643 ON HOLD for the owner (#4644) |
+| **Next action** | (a) Merge #4656 pinned when every check is green, tell the coordinator, remove `C:/wtm6` with the safe script. (b) After the deploy: the live check for uac-r2 (item 7 below). (c) On the owner's answer: #4644, then #4643 and its own deploy request |
 
 ## Done
 - Server PR #4640 merged (dd5559c5e9): #4318, #4319, #4421, #4504 part 1, #4505, #4548. uac-r2 has the merge SHA.
 - Client PR: #3930, #3931, #4422, #4503, #4522, wording for #4318 and #4505. #4422's rename came from master (#4632/#4623). Controls: MessageActions 1.0.15, Timeline 1.0.15, ConversationPanel 1.18.21, CommunicationActions 1.3.36, SemanticSearchControl 1.1.103. CommunicationTimelineRegarding 1.0.12 not rebuilt: no form uses it.
 - PCF package locks are out of step with package.json (filed by others): after `npm install`, restore the lock files.
-
-## PR 4655: what to tell uac-r2
-- Client that sends a conversation and a record together: only `NewThreadModal.tsx` (the same record as the conversation).
-- New Message on an invoice, no conversation: the join takes the regarding by priority (`ThreadResolver.MessageRegardingAnchorOf`): matter, project, invoice, ..., work assignment. Invoice of a matter or project joins that record's thread, so #4649 stays. Invoice under a work assignment only joins the invoice's own thread, shared with its members: the new rule is used there (`RegardingFieldMap.ComesBefore`).
-- Inherited records with a named conversation keep AppendTo before the send; Read on them is asked by the service, like the core record.
-- A bulk request of type Message on an invoice under a work assignment only gets the check too; all other bulk and all email is unchanged.
-- Conversation on another record than the Message names: the Message is always checked when the join files it there (not for a contact, account or organization).
-- Our choice to confirm: when the core record's Read was not answered and the Message says "no", the answer is 503, not the ruling's 403. The Message is taken back either way.
-- Known limits: a share that fails inside the join is logged only, so its sender gets the 403 (needs more than the existing check; not built); a new empty default conversation can stay after an undo and is reused by the next send.
 
 ## Then
 1. Deploy request to the release coordinator: BFF; Console (SpaarkeAi); `sprk_communicationconversationpage`; five PCF zips (the owner imports). Check on dev.
