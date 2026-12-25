@@ -91,7 +91,6 @@
       "targetEntitySet": "sprk_organizations"
     }
   ],
-  "overriddenCreatedOn": false,
   "hasSourceChoice": false,
   "triggerPolicy": {
     "statusColumn": "statuscode",

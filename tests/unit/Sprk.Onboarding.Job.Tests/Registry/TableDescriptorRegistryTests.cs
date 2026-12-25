@@ -60,9 +60,42 @@ public class TableDescriptorRegistryTests
     }
 
     [Fact]
-    public void Embedded_ParentsLoadInOnePass_OrganizationsThenContactsThenMatters()
+    public void Embedded_FilesAreNamedAfterTheirTable() // a refusal takes the table of a file it cannot read from the file's name
     {
-        var waiting = Load().All.ToDictionary(d => d.Table, d => d.ParentLookups.Where(l => !l.Reference).Select(l => l.TargetTable).ToHashSet());
+        Embedded.Select(file => Path.GetFileNameWithoutExtension(file.Name)).Should().BeEquivalentTo(Load().Tables);
+    }
+
+    [Theory]
+    [InlineData("sprk_organization", "sprk_primarycontact1", "contact")]
+    [InlineData("sprk_organization", "sprk_primarycontact2", "contact")]
+    [InlineData("sprk_organization", "sprk_billingcontact", "contact")]
+    [InlineData("sprk_event", "sprk_regardingcommunication", "sprk_communication")]
+    [InlineData("sprk_event", "sprk_regardingevent", "sprk_event")] // a lookup to its own table
+    public void Embedded_WithOneOfItsDeferredLookupsInTheFirstPass_RefusesNamingTheCycle(string table, string column, string other)
+    {
+        var files = Embedded.Select(file => file.Name == $"{table}.json" ? Changed(file, json => LookupOf(json, column).Remove("deferred")) : file);
+
+        var act = () => new TableDescriptorRegistry(files, RecordInvariants.Entries);
+
+        var failure = act.Should().Throw<TableDescriptorException>().Which.Failures.Should().ContainSingle().Which;
+        failure.Split(':')[0].Split(", ").Should().BeEquivalentTo(new[] { table, other }.Distinct().Select(t => $"{t}.json"));
+        failure.Should().Contain($"'{table}.{column}'").And.Contain($"'{table}'").And.Contain($"'{other}'");
+    }
+
+    private static TableDescriptorFile Changed(TableDescriptorFile file, Action<JsonObject> change)
+    {
+        var json = JsonNode.Parse(file.Json)!.AsObject();
+        change(json);
+        return file with { Json = json.ToJsonString() };
+    }
+
+    private static JsonObject LookupOf(JsonObject descriptor, string column) =>
+        descriptor["parentLookups"]!.AsArray().Select(l => l!.AsObject()).Single(l => (string)l["column"]! == column);
+
+    [Fact]
+    public void Embedded_ParentsBeforeChildren_OrganizationsThenContactsThenMatters()
+    {
+        var waiting = Load().All.ToDictionary(d => d.Table, d => d.ParentLookups.Where(l => l.OrdersTheLoad).Select(l => l.TargetTable).ToHashSet());
         var steps = new List<string>();
         while (waiting.Where(t => t.Value.IsSubsetOf(steps)).Select(t => t.Key).Order(StringComparer.Ordinal).FirstOrDefault() is { } next)
         {
@@ -70,7 +103,7 @@ public class TableDescriptorRegistryTests
             waiting.Remove(next);
         }
 
-        waiting.Should().BeEmpty("a table whose parents are never loaded needs a second pass");
+        waiting.Should().BeEmpty();
         steps.Should().Equal(
             "sprk_organization", "contact", "sprk_matter", "sprk_project", "sprk_event", "sprk_communication", "sprk_document");
     }
@@ -89,7 +122,7 @@ public class TableDescriptorRegistryTests
         descriptor.Holds("sprk_name").Should().BeTrue();
         descriptor.Holds("sprk_matter").Should().BeTrue();
         descriptor.Holds("sprk_other").Should().BeFalse();
-        descriptor.ParentLookups.Where(l => !l.Reference).Select(l => registry.Find(l.TargetTable)!.Table).Should().Equal("sprk_matter");
+        descriptor.ParentLookups.Where(l => l.OrdersTheLoad).Select(l => registry.Find(l.TargetTable)!.Table).Should().Equal("sprk_matter");
 
         // The bulk writer's gate and the trigger policy take the table from the same two facts.
         new RecordInvariantRegistry(entries, []).GetTableAdmission("sprk_testtable").Should().Be(RecordTableAdmission.Admitted);
@@ -118,6 +151,12 @@ public class TableDescriptorRegistryTests
         { "'sprk_testkind_ref', which has no descriptor", json => json["parentLookups"]![1]!["reference"] = false },
         { "calls 'sprk_matter' a reference table", json => json["parentLookups"]![0]!["reference"] = true },
         { "its descriptor says 'sprk_matters'", json => json["parentLookups"]![0]!["targetEntitySet"] = "sprk_matter" },
+        { "'sprk_kind' to a reference table is deferred", json => json["parentLookups"]![1]!["deferred"] = true },
+        {
+            "the lookups 'sprk_testtable.sprk_parent' form a cycle",
+            json => json["parentLookups"]!.AsArray().Add(JsonNode.Parse(
+                """{ "column": "sprk_parent", "navigationProperty": "sprk_Parent", "targetTable": "sprk_testtable", "targetEntitySet": "sprk_testtables" }"""))
+        },
         { "lists no columns", json => { json["columns"] = new JsonArray(); json.Remove("triggerPolicy"); } },
         { "'sprk_name' is listed more than once", json => json["columns"]!.AsArray().Add("sprk_name") },
         { "'sprk_matter' is listed more than once", json => json["columns"]!.AsArray().Add("sprk_matter") },
@@ -135,6 +174,7 @@ public class TableDescriptorRegistryTests
         { "not a table descriptor", json => json.Remove("primaryKey") },
         { "not a table descriptor", json => json["primaryKey"] = null },
         { "not a table descriptor", json => json["matchColumns"] = new JsonArray() }, // a member the job does not know
+        { "not a table descriptor", json => json["overriddenCreatedOn"] = false }, // no load sets the created date
     };
 
     [Theory]
@@ -152,6 +192,20 @@ public class TableDescriptorRegistryTests
     [InlineData("{ not json")]
     public void Load_FileThatHoldsNoDescriptor_RefusesNamingTheFile(string json) =>
         Failures(new TableDescriptorFile("broken.json", json)).Should().ContainSingle().Which.Should().StartWith("broken.json: ");
+
+    [Fact]
+    public void Load_FileThatCannotBeRead_LeavesOutWhatFollowsFromItAndNothingElse()
+    {
+        var files = Embedded.Select(file => file.Name == "sprk_matter.json" ? file with { Json = "{ not json" } : file)
+            .Append(Extra(json => json["parentLookups"]![0]!["targetTable"] = "sprk_nosuchtable"));
+
+        var act = () => new TableDescriptorRegistry(files, RecordInvariants.Entries);
+
+        var failures = act.Should().Throw<TableDescriptorException>().Which.Failures;
+        failures.Should().HaveCount(2);
+        failures[0].Should().StartWith("sprk_matter.json: not a table descriptor.");
+        failures[1].Should().StartWith("extra.json: ").And.Contain("'sprk_nosuchtable', which has no descriptor");
+    }
 
     [Fact]
     public void Load_SeveralFailures_ReportsAllOfThem() =>

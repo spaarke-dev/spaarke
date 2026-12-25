@@ -70,6 +70,18 @@ public class TriggerPolicyColumnCatalogTests
     }
 
     [Fact]
+    public void InitialImport_StampsDontMonitor_OnlyOnTheLoadedTablesThatHoldTheColumn()
+    {
+        // The list is task 012's for sprk_dontmonitor, less the tables no descriptor loads. No code states it yet.
+        string[] holdTheColumn = ["sprk_matter", "sprk_project", "sprk_communication", "sprk_event"];
+
+        var policy = TriggerPolicyPresets.InitialImport(new DateOnly(2026, 1, 1), Catalog);
+
+        policy.Tables.Where(t => t.Value.DontMonitorWhen.Count > 0).Select(t => t.Key).Should().BeEquivalentTo(holdTheColumn);
+        Descriptors.All.Where(d => d.TriggerPolicy?.InactiveStatusCodes.Count > 0).Select(d => d.Table).Should().BeEquivalentTo(holdTheColumn);
+    }
+
+    [Fact]
     public void Delta_BuiltFromTheCatalog_MakesEveryTableLive()
     {
         var policy = TriggerPolicyPresets.Delta(Catalog);

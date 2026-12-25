@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
@@ -18,28 +17,29 @@ public class PlugInRegistryTests
     }
 
     [Fact]
-    public async Task AddOnboardingRegistries_OnePlugInOfEachKind_IsFoundByNameAndRuns()
+    public void AddOnboardingRegistries_OnePlugInOfEachKind_IsFoundByName()
     {
         var plugIn = new EverySeam("sample");
         using var services = Services(s => s
             .AddSingleton<ISourceAdapter>(plugIn).AddSingleton<ITransformFunction>(plugIn).AddSingleton<IQualityRule>(plugIn)
             .AddSingleton<IValidationCheck>(plugIn).AddSingleton<IProfileContributor>(plugIn));
 
-        var adapter = services.GetRequiredService<SourceAdapterRegistry>().Find("sample")!;
-        var source = new SourceReference("rows.csv", new Dictionary<string, string>());
-        (await adapter.ReadSchemaAsync(source, default)).Sets.Single().Columns.Should().Equal("Id");
-        var rows = new List<SourceRow>();
-        await foreach (var row in adapter.StreamRowsAsync(source, "rows", default))
-        {
-            rows.Add(row);
-        }
+        services.GetRequiredService<SourceAdapterRegistry>().Find("sample").Should().BeSameAs(plugIn);
+        services.GetRequiredService<TransformFunctionRegistry>().Find("sample").Should().BeSameAs(plugIn);
+        services.GetRequiredService<QualityRuleRegistry>().Find("sample").Should().BeSameAs(plugIn);
+        services.GetRequiredService<ValidationCheckRegistry>().Find("sample").Should().BeSameAs(plugIn);
+        services.GetRequiredService<ProfileContributorRegistry>().Find("sample").Should().BeSameAs(plugIn);
+    }
 
-        rows.Should().HaveCount(2);
-        rows[1].Error!.Code.Should().Be("bad");
-        services.GetRequiredService<TransformFunctionRegistry>().Find("sample")!.Apply(["a"]).Value.Should().Be("a");
-        services.GetRequiredService<QualityRuleRegistry>().Find("sample")!.Judge(new Dictionary<string, object?>(), []).Should().Be("empty");
-        (await services.GetRequiredService<ValidationCheckRegistry>().Find("sample")!.CheckAsync(Guid.Empty, default)).Blocks.Should().BeTrue();
-        (await services.GetRequiredService<ProfileContributorRegistry>().Find("sample")!.ProfileAsync(Guid.Empty, default)).Should().ContainKey("rows");
+    [Fact]
+    public void TransformResult_OfAnEntryOfAList_KeepsWhichEntryForTheProvenance()
+    {
+        var result = TransformResult.Of("DDLN", "docket_crosswalk:ab12");
+
+        result.Value.Should().Be("DDLN");
+        result.RuleDetail.Should().Be("docket_crosswalk:ab12");
+        result.ErrorCode.Should().BeNull();
+        result.Reason.Should().BeNull();
     }
 
     [Fact]
@@ -69,34 +69,32 @@ public class PlugInRegistryTests
         act.Should().Throw<InvalidOperationException>().WithMessage("*quality rule EverySeam has no name*");
     }
 
-    /// <summary>A plug-in of every kind.</summary>
+    /// <summary>A plug-in of every kind. The registries read its names only.</summary>
     private sealed class EverySeam(string name) : ISourceAdapter, ITransformFunction, IQualityRule, IValidationCheck, IProfileContributor
     {
         public string Name { get; } = name;
 
         public string SectionName => Name;
 
-        public int MinArguments => 1;
+        public int MinArguments => 0;
 
-        public int? MaxArguments => 1;
+        public int? MaxArguments => null;
 
-        public Task<SourceSchema> ReadSchemaAsync(SourceReference source, CancellationToken ct) =>
-            Task.FromResult(new SourceSchema([new SourceSet("rows", ["Id"])]));
+        public Task<SourceSchema> ReadSchemaAsync(SourceReference source, CancellationToken ct) => throw new NotSupportedException();
 
-        public async IAsyncEnumerable<SourceRow> StreamRowsAsync(SourceReference source, string sourceSet, [EnumeratorCancellation] CancellationToken ct)
-        {
-            await Task.CompletedTask;
-            yield return new SourceRow(1, new Dictionary<string, object?> { ["Id"] = "1" });
-            yield return new SourceRow(2, new Dictionary<string, object?>(), new SourceRowError(source.Location, "bad", "The row has too few columns."));
-        }
+        public IAsyncEnumerable<SourceRow> StreamRowsAsync(SourceReference source, string sourceSet, CancellationToken ct) => throw new NotSupportedException();
 
-        public TransformResult Apply(IReadOnlyList<object?> arguments) => TransformResult.Of(arguments[0]);
+        public IReadOnlyList<string> CheckArguments(IReadOnlyList<TransformArgument> arguments) => throw new NotSupportedException();
 
-        public string? Judge(IReadOnlyDictionary<string, object?> row, IReadOnlyList<string> arguments) => row.Count == 0 ? "empty" : null;
+        public TransformResult Apply(IReadOnlyList<object?> arguments) => throw new NotSupportedException();
 
-        public Task<ValidationCheckResult> CheckAsync(Guid batchId, CancellationToken ct) =>
-            Task.FromResult(new ValidationCheckResult([], Blocks: true, []));
+        public IReadOnlyList<string> CheckArguments(TableDescriptor table, IReadOnlyList<string> arguments) => throw new NotSupportedException();
 
-        public Task<JsonObject> ProfileAsync(Guid batchId, CancellationToken ct) => Task.FromResult(new JsonObject { ["rows"] = 2 });
+        public string? Judge(IReadOnlyDictionary<string, object?> row, IReadOnlyList<string> arguments) => throw new NotSupportedException();
+
+        public Task<ValidationCheckResult> CheckAsync(Guid batchId, Func<RowFinding, ValueTask> report, CancellationToken ct) =>
+            throw new NotSupportedException();
+
+        public Task<JsonObject> ProfileAsync(Guid batchId, CancellationToken ct) => throw new NotSupportedException();
     }
 }

@@ -16,7 +16,6 @@
     "sprk_createddatetime",
     "sprk_lastmodifieddatetime",
     "sprk_highpriority",
-    "sprk_contentnotmigrated",
     "statuscode"
   ],
   "parentLookups": [
@@ -81,14 +80,12 @@
       "targetEntitySet": "contacts"
     }
   ],
-  "overriddenCreatedOn": false,
   "hasSourceChoice": false,
   "triggerPolicy": {
     "statusColumn": "statuscode",
     "codeColumns": ["sprk_documenttype", "sprk_documentstatus"],
     "dateColumns": ["sprk_createddatetime", "sprk_lastmodifieddatetime"],
     "activeStatusCodes": [1, 421500002, 421500001],
-    "inactiveStatusCodes": [2],
     "recordDateColumn": "sprk_createddatetime"
   }
 }

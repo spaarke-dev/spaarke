@@ -29,7 +29,7 @@ public sealed record TableDescriptor
     /// <summary>The columns a mapping may fill, lookups apart (those are <see cref="ParentLookups"/>). A landing column is never listed.</summary>
     public required IReadOnlyList<string> Columns { get; init; }
 
-    /// <summary>The lookups a mapping may fill. The load order follows from them (FR-08).</summary>
+    /// <summary>The lookups a mapping may fill. The load order follows from those that <see cref="ParentLookup.OrdersTheLoad"/> (FR-08).</summary>
     public IReadOnlyList<ParentLookup> ParentLookups { get; init; } = [];
 
     /// <summary>
@@ -37,9 +37,6 @@ public sealed record TableDescriptor
     /// invariants, it does not select them: every invariant registered for the table runs, named here or not.
     /// </summary>
     public IReadOnlyList<string> Invariants { get; init; } = [];
-
-    /// <summary>True when the load sets <c>overriddencreatedon</c> on this table (D-ON-12).</summary>
-    public bool OverriddenCreatedOn { get; init; }
 
     /// <summary>True when the table has the record-source choice that the writer stamps as migrated (FR-17).</summary>
     public bool HasSourceChoice { get; init; }
@@ -72,6 +69,16 @@ public sealed record ParentLookup
     /// is no step of the load order. False: the target has a descriptor of its own.
     /// </summary>
     public bool Reference { get; init; }
+
+    /// <summary>
+    /// True when the lookup is filled in a second pass, by an update after the rows of every table are there (FR-08). Set where the
+    /// lookup would close a cycle or points at its own table. Never on a lookup to a reference table: its rows are there before a load.
+    /// </summary>
+    public bool Deferred { get; init; }
+
+    /// <summary>Whether the target table loads before this one: the lookup is filled at create, from rows of the same load.</summary>
+    [JsonIgnore]
+    public bool OrdersTheLoad => !Reference && !Deferred;
 }
 
 /// <summary>
@@ -92,7 +99,7 @@ public sealed record TriggerPolicyFacts
     /// <summary>The status codes of a record that is still worked on. The preset baselines a code in neither list and stamps nothing on it.</summary>
     public IReadOnlyList<int> ActiveStatusCodes { get; init; } = [];
 
-    /// <summary>The status codes of a record that is no longer in use; the preset stamps it Don't Monitor.</summary>
+    /// <summary>The status codes of a record that is no longer in use; the preset stamps it Don't Monitor. Empty on a table without that column.</summary>
     public IReadOnlyList<int> InactiveStatusCodes { get; init; } = [];
 
     /// <summary>The date column the preset's cutoff applies to, or null when the table has none.</summary>

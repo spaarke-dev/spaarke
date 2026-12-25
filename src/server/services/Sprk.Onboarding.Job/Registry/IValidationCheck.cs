@@ -4,7 +4,8 @@ namespace Sprk.Onboarding.Job.Registry;
 
 /// <summary>
 /// One check of the validation stage (spec FR-09), which gives one section of the report. A check reads the batch's mapped rows from the
-/// staging store and may read Dataverse; it writes nothing (FR-01).
+/// staging store and may read Dataverse. It writes no row of a table the job loads (FR-01); the one thing it may write is the batch's
+/// own record, where it keeps a result that is a fact of the batch.
 /// </summary>
 public interface IValidationCheck
 {
@@ -12,22 +13,35 @@ public interface IValidationCheck
     string SectionName { get; }
 
     /// <summary>Checks the mapped rows of the batch <paramref name="batchId"/>.</summary>
-    Task<ValidationCheckResult> CheckAsync(Guid batchId, CancellationToken ct);
+    /// <param name="batchId">The batch.</param>
+    /// <param name="report">Takes one row the check rejects or warns about. The check hands over each finding as it finds it, awaits the
+    /// call and keeps none, so a finding on every row costs no memory.</param>
+    /// <param name="ct">Cancels the check.</param>
+    Task<ValidationCheckResult> CheckAsync(Guid batchId, Func<RowFinding, ValueTask> report, CancellationToken ct);
 }
 
-/// <summary>What one check found.</summary>
+/// <summary>What one check found, next to the rows it handed over.</summary>
 /// <param name="Content">The report section: counts and listed values.</param>
 /// <param name="Blocks">True when the batch must not become Validated, whatever the other checks say.</param>
-/// <param name="Rows">The rows the check rejects or warns about.</param>
-public sealed record ValidationCheckResult(JsonObject Content, bool Blocks, IReadOnlyList<RowFinding> Rows);
+public sealed record ValidationCheckResult(JsonObject Content, bool Blocks);
+
+/// <summary>
+/// Which staged row of a table: the part it is stored in and its place there, as <c>IStagingStore</c> keeps them. Two rows of one table
+/// never share it, also when their source ids are missing or the same.
+/// </summary>
+/// <param name="Part">The part number, from 0.</param>
+/// <param name="RowNumber">The row's 1-based number in the part, in the order the store returns.</param>
+public readonly record struct StagedRowPosition(int Part, long RowNumber);
 
 /// <summary>One row a check rejects or warns about.</summary>
 /// <param name="Table">The target table.</param>
-/// <param name="SourceId">The row's id in the source system.</param>
+/// <param name="Position">Where the mapped row is staged.</param>
+/// <param name="SourceId">The row's id in the source system, or null when the row has none.</param>
 /// <param name="Severity">Whether the row is left out of the load.</param>
 /// <param name="Code">A stable reason code, safe to log.</param>
 /// <param name="Reason">The reason in words, for the report.</param>
-public sealed record RowFinding(string Table, string SourceId, RowFindingSeverity Severity, string Code, string Reason);
+public sealed record RowFinding(
+    string Table, StagedRowPosition Position, string? SourceId, RowFindingSeverity Severity, string Code, string Reason);
 
 /// <summary>What a finding does to its row.</summary>
 public enum RowFindingSeverity

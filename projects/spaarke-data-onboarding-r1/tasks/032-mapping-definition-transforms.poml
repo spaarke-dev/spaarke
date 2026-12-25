@@ -54,6 +54,7 @@
     <constraint source="project">Scope: package references. Reuse YamlDotNet 18.1.0 and JsonSchema.Net 7.3.4 (already in the repo); add no other package (root CLAUDE.md §10/§11).</constraint>
     <constraint source="ADR-052">Scope: the job project. No reference to `Sprk.Bff.Api`; the schema file is not shared with the BFF.</constraint>
     <constraint source="ADR-038">Scope: tests added by this task. Synthetic definitions and data only.</constraint>
+    <constraint source="task 030, 2026-12-25">Scope: argument checks. The loader calls `CheckArguments` on every transform function (after checking the number of arguments) and every quality rule, and adds the definition line to each reason. `sprk_sourceid` is accepted as a target from `LandingColumns`, not from a descriptor. A code list a rule names but the definition lacks is the loader's own check.</constraint>
   </constraints>
 
   <knowledge>

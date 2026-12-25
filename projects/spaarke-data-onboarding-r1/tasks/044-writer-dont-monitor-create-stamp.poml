@@ -51,6 +51,8 @@
     <constraint source="ADR-015">Scope: logs and DR text. Ids, codes and counts only.</constraint>
     <constraint source="bff-extensions">Scope: this task's PR. Placement (writer in `Spaarke.Dataverse`; DR entry in the BFF), publish-size delta against a fresh master build, no new package.</constraint>
     <constraint source="ADR-038">Scope: tests. The 014 fake entity service; no live Dataverse; Pester without network.</constraint>
+    <constraint source="task 030 review, 2026-12-25">Scope: presets. Only the four onboarding tables that hold `sprk_dontmonitor` (matter, project, communication, event) carry inactive status codes in their descriptor, so the "initial-import" preset never flags another table.</constraint>
+    <constraint source="task 030, 2026-12-25">Scope: the list of tables that hold `sprk_dontmonitor`. It is stated only in a job test today (`InitialImport_StampsDontMonitor_OnlyOnTheLoadedTablesThatHoldTheColumn`); once code states it, that test uses the code's list.</constraint>
   </constraints>
 
   <knowledge>

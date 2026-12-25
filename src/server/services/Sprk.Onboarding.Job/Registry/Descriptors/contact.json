@@ -3,7 +3,20 @@
   "entitySet": "contacts",
   "primaryKey": "contactid",
   "alternateKeyName": "sprk_contact_sourcekey",
-  "columns": ["firstname", "lastname", "jobtitle", "emailaddress1", "telephone1", "mobilephone"],
+  "columns": [
+    "firstname",
+    "lastname",
+    "jobtitle",
+    "emailaddress1",
+    "telephone1",
+    "mobilephone",
+    "address1_line1",
+    "address1_line2",
+    "address1_city",
+    "address1_stateorprovince",
+    "address1_postalcode",
+    "address1_country"
+  ],
   "parentLookups": [
     {
       "column": "sprk_contacttype",
@@ -19,7 +32,6 @@
       "targetEntitySet": "sprk_organizations"
     }
   ],
-  "overriddenCreatedOn": false,
   "hasSourceChoice": false,
   "triggerPolicy": {
     "codeColumns": ["sprk_contacttype"]

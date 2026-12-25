@@ -59,6 +59,7 @@
     <constraint source="NFR-07">Scope: logs from every class here: ids, reason codes, counts and the hash only, never a label or customer value. Working state goes only through `IStagingStore`.</constraint>
     <constraint source="ADR-052">Scope: the job project. No reference to `Sprk.Bff.Api`; registrations via the crosswalk extension `OnboardingJobModule` calls (ADR-010: concretes; `ITargetVocabulary` is the only interface).</constraint>
     <constraint source="FR-11">Scope: all code in this task. No branch on a table logical name. The docket table and its columns come from the crosswalk header (`docketTable`, `codeColumn`, `labelColumn`, `context` column map, `openRule`), which names the source columns.</constraint>
+    <constraint source="task 030 review, 2026-12-25">Scope: descriptors. `TableDescriptor` refuses unknown members: a periodic flag or a series key is added to the model together with its start-up check.</constraint>
   </constraints>
 
   <knowledge>

@@ -3,7 +3,14 @@ using System.Xml.Linq;
 namespace Sprk.Onboarding.Job.Tests.Registry;
 
 /// <summary>One column of a table, as the solution source states it.</summary>
-internal sealed record SolutionColumn(string Name, string Type, bool IsSecured, bool CanCreate, IReadOnlyDictionary<int, int> StateByStatus);
+internal sealed record SolutionColumn(
+    string Name,
+    string Type,
+    bool IsSecured,
+    bool CanCreate,
+    bool CanUpdate,
+    IReadOnlyDictionary<int, int> StateByStatus,
+    IReadOnlySet<string> Options);
 
 /// <summary>One lookup of a table, as the solution source states it.</summary>
 internal sealed record SolutionLookup(string NavigationProperty, string TargetTable);
@@ -72,7 +79,9 @@ internal static class SolutionSource
         Lower(attribute, "Type"),
         attribute.Element("IsSecured")?.Value == "1",
         attribute.Element("ValidForCreateApi")?.Value != "0",
-        attribute.Descendants("status").ToDictionary(s => (int)s.Attribute("value")!, s => (int)s.Attribute("state")!));
+        attribute.Element("ValidForUpdateApi")?.Value != "0",
+        attribute.Descendants("status").ToDictionary(s => (int)s.Attribute("value")!, s => (int)s.Attribute("state")!),
+        attribute.Descendants("option").Select(o => (string)o.Attribute("value")!).ToHashSet(StringComparer.Ordinal));
 
     private static string Lower(XElement element, string name) => (element.Element(name)?.Value ?? string.Empty).ToLowerInvariant();
 

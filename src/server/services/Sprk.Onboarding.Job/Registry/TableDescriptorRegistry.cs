@@ -69,10 +69,12 @@ public sealed partial class TableDescriptorRegistry
 
         var failures = new List<string>();
         var read = new List<(string File, TableDescriptor Descriptor)>();
+        var unread = new HashSet<string>(StringComparer.Ordinal); // the tables of the files that could not be read: a file is named after its table
         foreach (var file in files)
         {
             if (!TryRead(file, failures, out var descriptor))
             {
+                unread.Add(Path.GetFileNameWithoutExtension(file.Name));
                 continue;
             }
 
@@ -90,7 +92,7 @@ public sealed partial class TableDescriptorRegistry
         foreach (var (file, descriptor) in read)
         {
             failures.AddRange(ColumnFailures(descriptor)
-                .Concat(ParentFailures(descriptor))
+                .Concat(ParentFailures(descriptor, unread))
                 .Concat(descriptor.Invariants
                     .Where(name => !registered[descriptor.Table].Contains(name, StringComparer.Ordinal))
                     .Select(name => $"no invariant '{name}' is registered for the table."))
@@ -98,6 +100,7 @@ public sealed partial class TableDescriptorRegistry
                 .Select(reason => $"{file}: {reason}"));
         }
 
+        failures.AddRange(CycleFailures(read));
         if (failures.Count > 0)
         {
             throw new TableDescriptorException(failures);
@@ -166,16 +169,21 @@ public sealed partial class TableDescriptorRegistry
         }
     }
 
-    private IEnumerable<string> ParentFailures(TableDescriptor descriptor)
+    private IEnumerable<string> ParentFailures(TableDescriptor descriptor, HashSet<string> unread)
     {
         foreach (var lookup in descriptor.ParentLookups)
         {
             var target = Find(lookup.TargetTable);
+            if (lookup.Reference && lookup.Deferred)
+            {
+                yield return $"the lookup '{lookup.Column}' to a reference table is deferred; the rows of '{lookup.TargetTable}' are there before the load.";
+            }
+
             if (lookup.Reference && target is not null)
             {
                 yield return $"the lookup '{lookup.Column}' calls '{lookup.TargetTable}' a reference table, and that table has a descriptor.";
             }
-            else if (!lookup.Reference && target is null)
+            else if (!lookup.Reference && target is null && !unread.Contains(lookup.TargetTable))
             {
                 yield return $"the lookup '{lookup.Column}' points at '{lookup.TargetTable}', which has no descriptor and is not marked as a reference table.";
             }
@@ -184,6 +192,46 @@ public sealed partial class TableDescriptorRegistry
                 yield return $"the lookup '{lookup.Column}' gives '{lookup.TargetEntitySet}' as the entity set of '{lookup.TargetTable}'; its descriptor says '{target.EntitySet}'.";
             }
         }
+    }
+
+    /// <summary>
+    /// The cycles among the lookups that order the load, a lookup to the own table included. One failure for each set of tables that
+    /// reach each other, with the files of those tables and every lookup between them.
+    /// </summary>
+    private static IEnumerable<string> CycleFailures(List<(string File, TableDescriptor Descriptor)> read)
+    {
+        var parents = read.ToDictionary(
+            r => r.Descriptor.Table, r => r.Descriptor.ParentLookups.Where(l => l.OrdersTheLoad).Select(l => l.TargetTable).ToList(), StringComparer.Ordinal);
+        var ancestors = parents.Keys.ToDictionary(table => table, AncestorsOf, StringComparer.Ordinal);
+
+        foreach (var cycle in read.Where(r => ancestors[r.Descriptor.Table].Contains(r.Descriptor.Table)).GroupBy(r => string.Join(',', CycleOf(r.Descriptor.Table))))
+        {
+            var tables = CycleOf(cycle.First().Descriptor.Table);
+            var lookups = cycle.SelectMany(r => r.Descriptor.ParentLookups
+                .Where(l => l.OrdersTheLoad && tables.Contains(l.TargetTable, StringComparer.Ordinal))
+                .Select(l => $"'{r.Descriptor.Table}.{l.Column}'"));
+            yield return $"{string.Join(", ", cycle.Select(r => r.File))}: the lookups {string.Join(", ", lookups)} form a cycle, so none of the tables "
+                + $"{string.Join(", ", tables.Select(table => $"'{table}'"))} can load first. Mark the lookup that closes it as deferred.";
+        }
+
+        HashSet<string> AncestorsOf(string table)
+        {
+            var found = new HashSet<string>(StringComparer.Ordinal);
+            var open = new Stack<string>([table]);
+            while (open.TryPop(out var next))
+            {
+                foreach (var parent in parents.GetValueOrDefault(next, []).Where(found.Add))
+                {
+                    open.Push(parent);
+                }
+            }
+
+            return found;
+        }
+
+        // The tables that are both above and below this one: itself, and those in a cycle with it.
+        List<string> CycleOf(string table) =>
+            [.. ancestors[table].Where(other => ancestors.TryGetValue(other, out var above) && above.Contains(table)).Order(StringComparer.Ordinal)];
     }
 
     private static IEnumerable<string> TriggerPolicyFailures(TableDescriptor descriptor, TriggerPolicyFacts policy)

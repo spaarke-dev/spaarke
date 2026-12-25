@@ -1,5 +1,7 @@
 using System.Collections.Frozen;
+using System.Globalization;
 using FluentAssertions;
+using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse.Bulk;
 using Spaarke.Dataverse.Invariants;
 using Sprk.Onboarding.Job.Registry;
@@ -13,13 +15,20 @@ namespace Sprk.Onboarding.Job.Tests.Registry;
 /// </summary>
 public class TableDescriptorMetadataTests
 {
+    /// <summary>The document column that says its file was not loaded. The job sets it on every document, so no source supplies it.</summary>
+    private const string ContentNotMigratedColumn = "sprk_contentnotmigrated";
+
     /// <summary>
     /// The columns of a platform table that a descriptor may use though the solution source does not hold them. The export of a platform
     /// table carries only the columns we added to it, so its own columns cannot be checked there; this list is closed and named.
     /// </summary>
     private static readonly Dictionary<string, string[]> PlatformColumns = new(StringComparer.Ordinal)
     {
-        ["contact"] = ["firstname", "lastname", "jobtitle", "emailaddress1", "telephone1", "mobilephone"],
+        ["contact"] =
+        [
+            "firstname", "lastname", "jobtitle", "emailaddress1", "telephone1", "mobilephone",
+            "address1_line1", "address1_line2", "address1_city", "address1_stateorprovince", "address1_postalcode", "address1_country",
+        ],
     };
 
     private static readonly TableDescriptorRegistry Descriptors = new(TableDescriptorFile.Embedded(), RecordInvariants.Entries);
@@ -36,10 +45,6 @@ public class TableDescriptorMetadataTests
     [Theory]
     [MemberData(nameof(Tables))]
     public void Descriptor_NamesNoColumnTheBulkPathRefuses(string table) => Refused(Descriptor(table)).Should().BeEmpty();
-
-    [Theory]
-    [MemberData(nameof(Tables))]
-    public void Descriptor_LeavesCreatedOnToDataverse(string table) => Descriptor(table).OverriddenCreatedOn.Should().BeFalse();
 
     [Theory]
     [InlineData("sprk_nosuchcolumn")] // not in the table
@@ -129,6 +134,28 @@ public class TableDescriptorMetadataTests
     }
 
     [Theory]
+    [InlineData("sprk_matter", "sprk_mattertype", true, "it cannot be set at create.")]
+    [InlineData("sprk_organization", "sprk_primarycontact1", false, "it cannot be set at update.")] // a deferred lookup is filled by an update
+    public void Solution_LookupTheLoadCannotSet_IsReported(string table, string column, bool canUpdate, string reason)
+    {
+        var solution = SolutionSource.Table(table)!;
+        var changed = solution.Columns[column] with { CanCreate = !canUpdate, CanUpdate = canUpdate };
+
+        Disagreements(Descriptor(table), solution with { Columns = new Dictionary<string, SolutionColumn>(solution.Columns) { [column] = changed } })
+            .Should().Equal($"{table}.{column}: {reason}");
+    }
+
+    [Fact]
+    public void Solution_SourceChoiceWithoutTheMigrationOption_IsReported()
+    {
+        var solution = SolutionSource.Table("sprk_event")!;
+        var changed = solution.Columns[LandingColumns.Source] with { Options = new HashSet<string> { "0", "1", "2", "3", "5" } };
+
+        Disagreements(Descriptor("sprk_event"), solution with { Columns = new Dictionary<string, SolutionColumn>(solution.Columns) { [LandingColumns.Source] = changed } })
+            .Should().ContainSingle().Which.Should().StartWith($"sprk_event.{LandingColumns.Source}:");
+    }
+
+    [Theory]
     [InlineData("sprk_matter", "sprk_containerid")]
     [InlineData("sprk_event", "sprk_rulekey")]
     [InlineData("sprk_event", "ownerid")]
@@ -136,6 +163,8 @@ public class TableDescriptorMetadataTests
     [InlineData("sprk_communication", "sprk_isinternalonly")]
     [InlineData("sprk_document", "sprk_graphitemid")]
     [InlineData("sprk_document", "sprk_emailsubject")]
+    [InlineData("sprk_document", "sprk_relationshiptype")]
+    [InlineData("sprk_document", ContentNotMigratedColumn)]
     [InlineData("sprk_document", "sprk_searchindexname")]
     [InlineData("sprk_document", "sprk_relatedipright")]
     [InlineData("sprk_event", "sprk_regardingipright")]
@@ -172,6 +201,10 @@ public class TableDescriptorMetadataTests
                 && key.ToHashSet().SetEquals([LandingColumns.SourceSystem, LandingColumns.SourceId]),
             "the alternate key does not exist over the source system and the source id.");
         Expect(descriptor.HasSourceChoice == solution.Columns.ContainsKey(LandingColumns.Source), "the source choice is stated wrongly.");
+        Expect(
+            !descriptor.HasSourceChoice || solution.Columns.GetValueOrDefault(LandingColumns.Source) is not { } choice
+                || choice.Options.Contains(LandingColumns.SourceMigrationValue.ToString(CultureInfo.InvariantCulture)),
+            "the choice has no Migration option.", LandingColumns.Source);
         foreach (var landing in LandingColumns.WriterOwned.Where(c => c != LandingColumns.Source))
         {
             Expect(solution.Columns.ContainsKey(landing), "the landing column does not exist.", landing);
@@ -204,6 +237,8 @@ public class TableDescriptorMetadataTests
                 continue;
             }
 
+            Expect(column.CanCreate, "it cannot be set at create.", lookup.Column);
+            Expect(column.CanUpdate || !lookup.Deferred, "it cannot be set at update.", lookup.Column);
             Expect(!column.IsSecured, "it is field-secured.", lookup.Column);
             Expect(lookup.TargetTable == actual.TargetTable, $"it points at '{actual.TargetTable}'.", lookup.Column);
             Expect(lookup.NavigationProperty == actual.NavigationProperty, $"the navigation property is '{actual.NavigationProperty}'.", lookup.Column);
@@ -232,8 +267,8 @@ public class TableDescriptorMetadataTests
     }
 
     /// <summary>
-    /// The columns of <paramref name="descriptor"/> that the bulk path refuses from a source on every row: the invariants' own rules,
-    /// asked column by column, so a rule that gains a column is met here first.
+    /// The columns of <paramref name="descriptor"/> that the bulk path refuses from a source on every row, or sets itself: the invariants'
+    /// own rules, asked column by column, so a rule that gains a column is met here first.
     /// </summary>
     private static List<string> Refused(TableDescriptor descriptor)
     {
@@ -248,6 +283,13 @@ public class TableDescriptorMetadataTests
             || RecordColumnSupply.For(table, column) is { FromSource: false }
             || RecordColumnSets.SearchIndexColumns.Contains(column)
             || unsupported.Contains(column)
-            || (table == RecordColumnSets.DocumentTable && EmailDocumentLinkCheck.EmailColumns.Contains(column)))];
+            || (table == RecordColumnSets.DocumentTable && (column == ContentNotMigratedColumn || MarksAnEmail(column))))];
     }
+
+    /// <summary>Whether a document that supplies <paramref name="column"/> is refused as one that comes from an email, whatever the value. The
+    /// value asked with is an option that means no email where a choice can mean one.</summary>
+    private static bool MarksAnEmail(string column) =>
+        !new EmailDocumentLinkCheck()
+            .Check(new InvariantRow(new Entity(RecordColumnSets.DocumentTable) { [column] = new OptionSetValue(-1) }, InvariantOperation.Create), null!, null!)
+            .IsAccepted;
 }

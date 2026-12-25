@@ -68,7 +68,6 @@
       "targetEntitySet": "contacts"
     }
   ],
-  "overriddenCreatedOn": false,
   "hasSourceChoice": false,
   "triggerPolicy": {
     "statusColumn": "statuscode",

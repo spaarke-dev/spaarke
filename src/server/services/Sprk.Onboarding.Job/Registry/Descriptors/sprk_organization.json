@@ -11,14 +11,33 @@
       "targetTable": "sprk_organizationtype_ref",
       "targetEntitySet": "sprk_organizationtype_refs",
       "reference": true
+    },
+    {
+      "column": "sprk_primarycontact1",
+      "navigationProperty": "sprk_PrimaryContact1",
+      "targetTable": "contact",
+      "targetEntitySet": "contacts",
+      "deferred": true
+    },
+    {
+      "column": "sprk_primarycontact2",
+      "navigationProperty": "sprk_PrimaryContact2",
+      "targetTable": "contact",
+      "targetEntitySet": "contacts",
+      "deferred": true
+    },
+    {
+      "column": "sprk_billingcontact",
+      "navigationProperty": "sprk_BillingContact",
+      "targetTable": "contact",
+      "targetEntitySet": "contacts",
+      "deferred": true
     }
   ],
-  "overriddenCreatedOn": false,
   "hasSourceChoice": false,
   "triggerPolicy": {
     "statusColumn": "statuscode",
     "codeColumns": ["sprk_organizationtype"],
-    "activeStatusCodes": [1],
-    "inactiveStatusCodes": [2]
+    "activeStatusCodes": [1]
   }
 }

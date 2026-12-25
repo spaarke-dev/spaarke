@@ -14,6 +14,7 @@
     "sprk_finalduedate",
     "sprk_completeddate",
     "sprk_approveddate",
+    "sprk_remindat",
     "sprk_meetingdate",
     "sprk_meetinglink",
     "sprk_meetingtype",
@@ -27,6 +28,8 @@
     "sprk_rescheduleddate",
     "sprk_priority",
     "sprk_highpriority",
+    "sprk_isurgent",
+    "sprk_estimatedminutes",
     "statuscode"
   ],
   "parentLookups": [
@@ -48,6 +51,20 @@
       "navigationProperty": "sprk_RegardingProject",
       "targetTable": "sprk_project",
       "targetEntitySet": "sprk_projects"
+    },
+    {
+      "column": "sprk_regardingevent",
+      "navigationProperty": "sprk_RegardingEvent",
+      "targetTable": "sprk_event",
+      "targetEntitySet": "sprk_events",
+      "deferred": true
+    },
+    {
+      "column": "sprk_regardingcommunication",
+      "navigationProperty": "sprk_RegardingCommunication",
+      "targetTable": "sprk_communication",
+      "targetEntitySet": "sprk_communications",
+      "deferred": true
     },
     {
       "column": "sprk_regardingorganization",
@@ -152,7 +169,6 @@
       "targetEntitySet": "contacts"
     }
   ],
-  "overriddenCreatedOn": false,
   "hasSourceChoice": true,
   "triggerPolicy": {
     "statusColumn": "statuscode",

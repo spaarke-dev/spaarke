@@ -12,6 +12,7 @@
     "sprk_lastreviewdate",
     "sprk_nextreviewdate",
     "sprk_highpriority",
+    "sprk_billingstatus",
     "statuscode"
   ],
   "parentLookups": [
@@ -97,7 +98,6 @@
       "targetEntitySet": "sprk_organizations"
     }
   ],
-  "overriddenCreatedOn": false,
   "hasSourceChoice": false,
   "triggerPolicy": {
     "statusColumn": "statuscode",
