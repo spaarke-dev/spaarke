@@ -62,7 +62,12 @@
 // Guide ("the native form is the supported human path"); a customer admin
 // may extend the seeded defaults (add more rules, tweak execution order),
 // and a re-run of this seeder (e.g. on an idempotency retry) must never
-// clobber that. If not found: POST a new profile bound via
+// clobber that. When no profile has the seed's name but the source/target
+// pair already has an ACTIVE profile (a renamed seed row, or the customer's
+// own), nothing is created for that pair: the BFF applies the oldest active
+// profile, so a second one's rules would do nothing (#4683). That profile is
+// left as it is — no rules, no owner — and named in the result with its
+// owner. If neither is found: POST a new profile bound via
 // sprk_SourceRecordType@odata.bind / sprk_TargetRecordType@odata.bind to
 // the resolved sprk_recordtype_ref rows, then POST each of its rules bound
 // via sprk_FieldMappingProfile@odata.bind (exact casing per the admin
@@ -101,6 +106,8 @@
 //     re-owned rather than reported. A failed re-own or read-back fails the scope (nothing is deleted: the row is not this run's);
 //     a resume re-owns it again. Every row the lookup matches is checked, not only the first; each re-owned row is named in the
 //     result.
+//   - A profile found only by its source/target pair (#4683) is NOT re-owned: it can be one the customer made. Its owner is
+//     reported when it is not the team (design §13.3a "at least reported as drift").
 //
 // AUTH: DefaultAzureCredential pinned to the L2 UAMI — same DAG-position
 // rationale as the sibling task 151 seeders (H12b runs after H10 in
@@ -375,7 +382,7 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
                         : string.Empty) +
                     (run.ReadBackFailed
                         ? string.Empty
-                        : "Every upsert is find-by-name -> create-if-missing, else re-own if another principal owns it (no other column is written), so a full retry is safe.");
+                        : "Every upsert is find-by-name (a profile also by its source and target) -> create-if-missing, else re-own a row found by name if another principal owns it (no other column is written), so a full retry is safe.");
                 return AppConfigSeederResult.Failed(diagnostic, failure.Evidence);
             }
             processed.Add($"{profile.ProfileName} ({outcome})");
@@ -395,7 +402,8 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
     /// <summary>
     /// Resolves both recordtype_ref GUIDs (the profile's source and its
     /// target entity), then finds-or-creates the profile, then finds-or-creates
-    /// each of its rules. Returns (null, "created N rule(s)"|"skipped (exists);
+    /// each of its rules; a pair that already has a profile under another name is
+    /// left alone, rules included. Returns (null, "created N rule(s)"|"skipped (exists);
     /// M rule(s) processed") on success or (Failed, "") on a classified failure.
     /// </summary>
     private async Task<(AppConfigSeederResult? Failure, string Outcome)> UpsertProfileAsync(
@@ -427,6 +435,11 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
         if (profileIdResult.Failure is not null)
         {
             return (profileIdResult.Failure, string.Empty);
+        }
+
+        if (profileIdResult.Id is null)
+        {
+            return (null, profileIdResult.Outcome);
         }
 
         var ruleOutcomes = new List<string>(profile.Rules.Count);
@@ -465,10 +478,12 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
             return (cachedId, null);
         }
 
+        // The order is the BFF's own (DataverseWebApiService.LookupRecordTypeIdsAsync): a profile bound to another row of a table
+        // listed twice would never apply (#4682).
         var filter = $"sprk_recordlogicalname eq '{logicalName.Replace("'", "''", StringComparison.Ordinal)}'";
         var getUri = new Uri(envUri,
             $"/api/data/v9.2/sprk_recordtype_refs?$filter={Uri.EscapeDataString(filter)}" +
-            "&$select=sprk_recordtype_refid,sprk_recordlogicalname");
+            "&$select=sprk_recordtype_refid,sprk_recordlogicalname&$orderby=statecode%20asc,sprk_recordtype_refid%20asc");
 
         JsonDocument getDoc;
         try
@@ -514,8 +529,9 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
     }
 
     /// <summary>
-    /// Finds an existing profile by <c>sprk_name</c>; if absent, POSTs a new
-    /// one bound to the resolved source/target recordtype_ref rows. Skip-if-
+    /// Finds an existing profile by <c>sprk_name</c>; if absent, and the pair has
+    /// no active profile under another name (then the id is null and the outcome
+    /// names it), POSTs a new one bound to the resolved source/target recordtype_ref rows. Skip-if-
     /// found (parity with the sibling WorkspaceLayout seeder's default
     /// no-refresh behavior — see file header).
     /// </summary>
@@ -580,6 +596,13 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
             return (existingProfileId, $"skipped (exists: {existingProfileId})", null);
         }
 
+        var (otherProfile, pairFailure) = await FindOtherProfileOfPairAsync(
+            envUri, bearerToken, sourceRecordTypeId, targetRecordTypeId, teamId, cancellationToken).ConfigureAwait(false);
+        if (pairFailure is not null || otherProfile is not null)
+        {
+            return (null, otherProfile ?? string.Empty, pairFailure);
+        }
+
         using var postRequest = BuildRequest(HttpMethod.Post, "sprk_fieldmappingprofiles", envUri, bearerToken);
         postRequest.Content = JsonContent.Create(ProfileCreateBody(profileName, sourceRecordTypeId, targetRecordTypeId, teamId));
         postRequest.Headers.Add("Prefer", "return=representation");
@@ -609,6 +632,63 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
         }
 
         return (createdId.ToString("D"), $"created {createdId:D}", null);
+    }
+
+    /// <summary>
+    /// #4683: the active profiles the pair already has under another name, as the outcome that names them (the first is the one
+    /// the BFF applies), or null when there is none. A lookup that fails or cannot be read is a failure, never "none".
+    /// </summary>
+    /// <remarks>Filter and order are the BFF's own (DataverseWebApiService, FieldMappingColumns.ProfileOrder). When the BFF's pair
+    /// reads take blank Purpose Keys only, this filter needs the same <c>sprk_purposekey eq null</c>.</remarks>
+    private async Task<(string? Outcome, AppConfigSeederResult? Failure)> FindOtherProfileOfPairAsync(
+        Uri envUri, string bearerToken, string sourceRecordTypeId, string targetRecordTypeId, Guid teamId, CancellationToken cancellationToken)
+    {
+        var filter = $"_sprk_sourcerecordtype_value eq {sourceRecordTypeId} and _sprk_targetrecordtype_value eq {targetRecordTypeId} and statecode eq 0";
+        var getUri = new Uri(envUri,
+            $"/api/data/v9.2/sprk_fieldmappingprofiles?$filter={Uri.EscapeDataString(filter)}" +
+            "&$select=sprk_fieldmappingprofileid,_ownerid_value&$orderby=createdon%20asc,sprk_fieldmappingprofileid%20asc");
+        try
+        {
+            using var getRequest = BuildRequest(HttpMethod.Get, getUri, bearerToken);
+            using var getResponse = await _httpClient.SendAsync(getRequest, cancellationToken).ConfigureAwait(false);
+            var text = await getResponse.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            if (!getResponse.IsSuccessStatusCode)
+            {
+                return (null, AppConfigSeederResult.Failed(
+                    $"profile lookup by source and target GET returned {(int)getResponse.StatusCode} {getResponse.StatusCode}. " +
+                    $"Body: {Truncate(text, 400)}"));
+            }
+
+            using var doc = JsonDocument.Parse(text);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object
+                || !doc.RootElement.TryGetProperty("value", out var values) || values.ValueKind != JsonValueKind.Array)
+            {
+                return (null, AppConfigSeederResult.Failed(
+                    $"profile lookup by source and target GET returned a body without rows. Body: {Truncate(text, 400)}"));
+            }
+
+            var found = values.EnumerateArray().Select(row => DescribeOtherProfile(row, teamId)).ToList();
+            return found.Count == 0 ? (null, null) : ($"skipped (the pair has another profile: {string.Join(", ", found)})", null);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException)
+        {
+            return (null, AppConfigSeederResult.Failed(
+                $"profile lookup by source and target GET infrastructure error: {ex.GetType().Name}: {ex.Message}"));
+        }
+    }
+
+    /// <summary>The profile's id, and its owner when that is not the team.</summary>
+    private static string DescribeOtherProfile(JsonElement row, Guid teamId)
+    {
+        var id = row.TryGetProperty("sprk_fieldmappingprofileid", out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : "(unreadable id)";
+        var owner = OwnerOf(row);
+        return Guid.TryParse(owner, out var ownerId) && ownerId == teamId
+            ? id!
+            : $"{id}, owned by '{owner ?? "(unreadable)"}', not by the {OwnerTeamLabel}";
     }
 
     /// <summary>
