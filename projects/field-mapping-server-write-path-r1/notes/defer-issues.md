@@ -718,3 +718,15 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **Failure** | The standard install rewrites `src/client/pcf/CommunicationConversationPanel/package-lock.json` (154 lines added, 115 removed): it records `@spaarke/ui-components` 2.3.0 (is 3.3.0) and Fluent `react-components` 9.74.4, while every standard build ships 9.68.0. An audit or `npm ci` reads other versions than the published ones. |
 | **Fix** | Commit the lock as the standard install leaves it with the panel's next version, after checking that the bundle stays the same; check the other PCF controls for the same drift. |
 | **Status** | Open. |
+
+## DI-071 — Two mapping rules on one column with the same Execution Order: which one counts is not defined
+
+| Field | Value |
+|---|---|
+| **Urgency** | next-round |
+| **Filed** | 2026-12-24 |
+| **Source** | Review of data-onboarding-r1 slice 4d-4 PR 3 |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4657 |
+| **Failure** | Create, Repair and push sort rules by the order number only and otherwise keep the order Dataverse returns, which is not defined. With two rules on one column and the same number, the value can differ between runs, and between a bulk load (which breaks the tie by rule id) and Repair. Found by reading; not seen on real data. |
+| **Fix** | Execution Order, then rule id, in `CreateTimeFieldMapping.ApplyAll`, the push and its preview, with a test each that gives the rules in both orders; one line in the maker guide. |
+| **Status** | Open. |
