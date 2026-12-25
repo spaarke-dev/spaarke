@@ -8,8 +8,8 @@
 | Field | Value |
 |---|---|
 | **Active task** | **090 project wrap-up**, reopened by the owner 2026-12-24: "we need to complete all of these items" |
-| **Current step** | PR #4649 (#4641; worktree `C:/wtm5`, branch `work/messaging-r4-conversation-access`, head ace27386de): uac-r2 asked for its one pass, CI running. #4504 part 2 PR (worktree `C:/wtm4`, branch `work/messaging-r4-message-post-send`, head 39fb5e8fd2, contains #4649's commits): reviewed, 3 findings fixed, 4,995 communication tests pass. Client PR #4643 ON HOLD for the owner's decision on #4644. Nothing uncommitted. `C:/wtm5` may sit on a detached commit: check out its branch before a fix |
-| **Next action** | (a) uac-r2's verdict on #4649 + all checks green: merge pinned to the reviewed head. (b) Then merge master into the part 2 branch, ask uac-r2 (local_94feedd9-4df1-43b0-b64b-8f530ca3626a) for its pass at that head, merge when green. (c) Dev deploy request to the release coordinator. (d) On the owner's answer: #4644, then merge #4643. (e) Remove `C:/wtm4` and `C:/wtm5` with `scripts/worktree/Remove-WorktreeSafe.ps1` after their PRs merge |
+| **Current step** | #4649 (#4641) MERGED 12eaf4b32a. PR #4653 (#4504 part 2; `C:/wtm4`, branch `work/messaging-r4-message-post-send`, head 39fb5e8fd2) and PR #4655 (#4654; `C:/wtm5`, branch `work/messaging-r4-conversation-core-record`, head 34e900bcb0): both await uac-r2's pass and CI. Client PR #4643 ON HOLD for the owner's decision on #4644. Nothing uncommitted |
+| **Next action** | (a) #4655: uac-r2 decides whether an invoice member without matter access is refused when replying; merge pinned when approved and green. (b) #4653: after uac-r2's pass, merge master in (a clean merge keeps the approval, else back to uac-r2), merge when green. (c) Dev deploy request to the release coordinator. (d) On the owner's answer: #4644, then merge #4643. (e) Remove `C:/wtm4` and `C:/wtm5` with `scripts/worktree/Remove-WorktreeSafe.ps1` after their PRs merge |
 
 ## Done
 - Server PR #4640 merged (dd5559c5e9): #4318, #4319, #4421, #4504 part 1, #4505, #4548. uac-r2 has the merge SHA.
@@ -20,7 +20,7 @@
 1. Deploy request to the release coordinator: BFF; Console (SpaarkeAi); `sprk_communicationconversationpage`; five PCF zips (the owner imports). Check on dev.
 2. #4504 part 2 and #4641: see Next action. #4652 (D25, the email half of the host-stop defect) is filed; do it after part 2 merges.
 3. uac-r2 #4646 reviewed (no objection) and merged: 8d62006b57.
-4. #4641: see Next action (a). The new-conversation screen uses the Dataverse lookup as the user, so it offers only readable records; no follow-up.
+4. #4641 merged; the new-conversation screen offers only readable records, no follow-up.
 5. #4644 (D24): confirmed in the code and filed.
 6. #3902 closes once ACME has a BFF deploy (owner's go; customer environment). Ask the owner at the end.
 
