@@ -1,35 +1,34 @@
 # Current Task State
 
-> **Last Updated**: 2026-12-25 (merge of master prepared; hand close S3 + S4 being built)
+> **Last Updated**: 2026-12-25 (hand close S1 to S4 and DEF-40 source change landed; S5/S6 and the mapping source being built)
 > **Format**: CURRENT state only. Standing directives and gotchas are in the project `CLAUDE.md`; history is in git.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
-| **Work branch** | `work/spaarke-ip-module-r1`: 405d slices 1 and 2 landed as bb53c7bdcb (their complete run: 84,922 tests, none failed), then notes only. rules-engine lands here too: **never rebase or force-push**; fetch, then `git merge --ff-only origin/work/spaarke-ip-module-r1`. The renewal switch is off by default. |
-| **Merge of master** | DONE: 3be5bbe089 (merge commit e9516a70d6 of 239054be98 and 2700b36dac, nine commits on top), uac-r2 AGREE, pushed. Complete run: 0 failures in every project; 45.073 MB (master 44.172). rules-engine-r1 may push again. |
+| **Work branch** | `work/spaarke-ip-module-r1`: 65d83d5f5b plus notes. rules-engine lands here too: **never rebase or force-push**; fetch, then `git merge --ff-only origin/work/spaarke-ip-module-r1`. The renewal switch is off by default. |
+| **Merge of master** | DONE: 3be5bbe089 (merge commit e9516a70d6 of 239054be98 and 2700b36dac, nine commits on top). Master has moved on since (421a7378f5: rules-engine script and tests); bringing it in again needs a new go. |
 | **Public repo rule** | Say what is REQUIRED, not what is missing. Detail goes in the shared notes folder `C:\Users\ralph\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_b9a9f678-1823-4647-8d9b-2711c112dbc7`. |
 | **Owner's go** | 2026-12-25 "Yes update from master": master into THIS branch, once, after 405d slices 1 and 2. Bringing the IP branch to master, deploys and live steps each still need a go. |
 
 ## In progress
 
-1. **Hand close of a renewal period, S1 to S4** (DEF-47, #4475): `C:\wt\iplint`, branch `ip-r1/close-period`, local, at a40fd914cb (the work branch 826007fa38 is merged in; a close and a statement now name their row by `createdon`). An agent is still running its last tests and reports. Plan `ip-close-period-build-plan.md`, sections 8 to 12.
-2. **Before the IP branch goes to master:** `C:\wt\ipmerge`, branch `ip-r1/before-master`, local: 57bc0167c5 (DEF-60, #4666) and d27d0f134d (DEF-59, #4663), read by me, sent to uac-r2, answer open. No complete run yet.
+1. **Hand close of a renewal period, S5 and S6** (DEF-47, #4475): `C:\wt\iplint`, branch `ip-r1/close-period-routes`, an agent builds. Brief `ip-close-period-brief-s5-s6.md`, plan `ip-close-period-build-plan.md` sections 8 to 14 (later wins).
+2. **The right as a mapping source** (held-back b582428a47): `C:\wt\ipmerge`, branch `ip-r1/right-as-mapping-source`, an agent builds. Brief `ip-right-source-brief.md`. field-mapping-r1 reviews.
+
+**Landed 2026-12-25, 65d83d5f5b:** hand close S1 to S4 (no route calls it, capabilities false), DEF-59 (#4663), DEF-60 (#4666), DEF-40's source change (stage, lifecycle, closed reason secured in SpaarkeMaster; #4405). uac-r2 AGREE for all, provisioning-r1 for DEF-40. Complete run on 0a7190eb8c clean; 45.118 MB.
 
 ## Exact next action
 
-1. Read the report on a40fd914cb. Merge `ip-r1/before-master` into `ip-r1/close-period`; one complete run on that head (`/tmp/full3.sh` for iplint; audit on, no `NuGetAudit=false`), size against the work branch.
-2. Send uac-r2 the hand close head: range from 4ad32d7b33 (without the merges), numbers by project, breaks, and the question in section 12 (two references with the same paid date). Land each part after its AGREE; send rules-engine-r1 the SHA (its 405ad is written against a40fd914cb).
-3. S5 to S7, then S9. S8 (contract 1.10.0) in the same build as 405ad.
-4. The held-back right as a mapping source (b582428a47); field-mapping-r1 reviews.
-
-Master has two more rules engine merges (421a7378f5). The owner's go to bring master in was for once and is used: ask again before the PR to master.
+1. Read each agent's report and diff. S5/S6: complete run, then uac-r2 (every new W5 caller needs its sign-off; full pass 2 comes on S1 to S8). Mapping source: field-mapping-r1, complete run, land.
+2. S7 (consumers, the `Settled` list), S9 (screens); S8 (contract 1.10.0) in the same build as the rules engine's 405ad.
+3. Before the PR to master: ask the owner for a new master merge and for the PR (it can publish the Console to DEV); tell provisioning-r1 first; PR text = `notes/release-order.md`; field-mapping-r1 gets the head and its difference from 3be5bbe089; build the six shared UI files again.
 
 ## After that
 
 - Right as a mapping source: there `RepairMappingAsync` hands back the source it used.
-- IP branch to master: `notes/release-order.md` is the PR text; tell provisioning-r1 first; say to the owner that it can publish the Console to DEV. Then at once the DEF-40 PR with the column security of stage and closed reason: no release is cut in between.
+- IP branch to master: `notes/release-order.md` is the PR text; tell provisioning-r1 first; say to the owner that it can publish the Console to DEV. The column security of stage, lifecycle and closed reason is on the branch.
 - Check what points at a `sprk_iprenewal` row and what a delete does to it (owed to rules-engine-r1 before draft 3 of lapse and reinstatement; 064f, 064g-2 and 405ah are on hold).
 - DEF-55 + DEF-56 in one task; DEF-46 A to D with the statement on an abandoned period; grant dates; links; filing types; #4260; 064c-2 to 064c-5, 064b, 064d, 064e; DEF-57 (#4658).
 - Reinstatement form: one run against a real BFF on dev; nobody uses it before 405d is in the same build.

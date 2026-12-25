@@ -892,6 +892,8 @@ Owner rule, relayed by uac-r2 and rules-engine-r1, 2026-12-25. Own task, designe
 
 ## DEF-59 (#4663) and DEF-60 (#4666): both before the IP branch goes to master
 
+**State 2026-12-25:** done on the IP branch (d27d0f134d, uac-r2 AGREE); the issue closes when the branch is on master.
+
 uac-r2, 2026-12-25. DEF-59: each of the 13 shared members is listed with its reason, and a control shows that a new external map there fails. DEF-60: every writer except the family push adds the local mark when an edited column follows the family; same helper, after the refusals; tests for a confirmed proposal, a playbook run and a column the family does not set. Diffs to uac-r2.
 
 ## SpaarkeMaster 1.6.0.0: what IP brings before it is cut (provisioning-r1, 2026-12-25)
