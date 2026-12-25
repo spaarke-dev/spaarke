@@ -73,3 +73,6 @@ scripts/seed-data/ai-content/**/*.json
 # a formatter rewrite breaks the pair (task 210 found 2027.Q1-draft at 537,484 bytes against its manifest's 371,499). Coverage files are
 # tool output (Spaarke.Rules.Cli assemble). Rebuild with the CLI, never reformat.
 content/docketing/releases/**
+
+# Stored rules plans (reader fixtures): canonical JSON bytes with the hash the writing build computed. A formatter rewrite breaks the pair.
+tests/fixtures/rules-plans/*.json
