@@ -153,6 +153,16 @@ The writer states the supplied columns, the loading identity, the mapped creator
 
 **Known limits:** two rules on one column with the same execution order: a load takes them by rule id, Repair in the order the server returns them; the validation (034) reports such a pair of rules. A Concat or Template rule that also reads an access-model column still fills from its other columns, with that part blank, and is reported as filled; 034 reports such a rule before the approval.
 
+## 0h. PR 3 part b as built (2026-12-24)
+
+`MappingPlanSource` (one per load) with `MappingPlanLoader`, `RecordTypeTableLoader` and `MappingParentLoader`; `ColumnReadProof` is the one rule for a proven field-secured column, used by the writer and the loader; `FilingParentFillSummary` adds up `PlanFor` results for 034, 037 and 061 without a value or a record id; rule warnings and the source column without a label are carried on `FilingParentFill`.
+
+- **Cost, tested:** 1,000 rows under 10 parents in two chunks: one plan read in all, one parent read per chunk.
+- **Only an answer is kept for the load;** what could not be told is asked again by the next chunk.
+- **Verify (061) asks `PlanFor` with the operation the load used.** Rows of a Secure family are refused by the load and written by the BFF's create path, which maps them itself. Proposed to uac-r2: 061 does not ask `PlanFor` about them and checks them with Repair's plan-only answer.
+- **Privileges the reads need (task 021; owner's go):** Read at GLOBAL on `sprk_recordtype_ref`, `sprk_fieldmappingprofile` and `sprk_fieldmappingrule`. At a narrower depth Dataverse leaves rows out and says nothing, so a missing profile would read as "no profile": the role's check has to prove the depth. Also Read on every source table, on `systemuser`, `fieldpermission`, the field security profiles and their user and team links, `role` only when the profiles do not suffice, and entity metadata.
+- **For 034:** a Copy rule without a source column, or with one the table does not have, gives no engine warning, only "no value" on its target; 034 finds it from the metadata.
+
 ## 0e. Conditions for PR 3 (field-mapping-r1, 2026-12-24, with its AGREE on PR #4630 at 8eeadec4b8)
 
 Both before any load runs. `FieldMappingFromFilingParentJudgment.Apply` drops two things `PlanFill` returns:

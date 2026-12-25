@@ -529,14 +529,8 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
         var unread = new HashSet<string>(secured, StringComparer.OrdinalIgnoreCase);
         try
         {
-            var grants = new SdkColumnReadPermissionSource(_entities);
-            var me = await grants.ReadOwnUserIdAsync(ct).ConfigureAwait(false)
-                ?? throw new InvalidOperationException("The writer's own Dataverse user could not be read.");
-            unread.ExceptWith(await grants.ColumnsGrantingReadAsync(me, run.Request.Table, secured, throughTeam: false, ct).ConfigureAwait(false));
-            if (unread.Count > 0)
-            {
-                unread.ExceptWith(await grants.ColumnsGrantingReadAsync(me, run.Request.Table, [.. unread], throughTeam: true, ct).ConfigureAwait(false));
-            }
+            unread.ExceptWith(await ColumnReadProof.ProvenAsync(
+                new SdkColumnReadPermissionSource(_entities), run.Request.Table, secured, orAdministrator: false, ct).ConfigureAwait(false));
         }
         catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested))
         {

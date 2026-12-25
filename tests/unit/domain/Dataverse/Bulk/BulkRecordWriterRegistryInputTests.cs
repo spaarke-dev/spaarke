@@ -54,6 +54,22 @@ public class BulkRecordWriterRegistryInputTests
         fake.StoredValue("SRC-THEIRS", "sprk_other").Should().Be("Theirs");
     }
 
+    /// <summary>The whole way once: the facts are read from Dataverse, every rule judges the row, and the value is in what is sent.</summary>
+    [Fact]
+    public async Task TheParentsValue_ReadByTheLoaders_IsInTheRowThatIsSent()
+    {
+        var (fake, world) = (Dataverse(), new MappingWorld());
+
+        var result = await WriteAsync(fake, Admitting.Over(world.Facts), Under(Row), Under("SRC-THEIRS", (ClientName, "Theirs")));
+
+        result.Rows.Should().OnlyContain(r => r.Status == BulkWriteRowStatus.Created);
+        var sent = fake.Calls.Single().Targets.ToDictionary(t => (string)t[LandingColumns.SourceId]);
+        sent[Row][ClientName].Should().Be("Acme");
+        sent[Row][Attorney].Should().Be(Ref("contact", PersonId));
+        sent["SRC-THEIRS"][ClientName].Should().Be("Theirs");
+        world.ReadsOf(Matter).Should().Be(1);
+    }
+
     [Fact]
     public async Task ARow_IsJudgedWithTheSourcesOwnColumns_AndWhatTheCallerAndTheWriterKnow()
     {

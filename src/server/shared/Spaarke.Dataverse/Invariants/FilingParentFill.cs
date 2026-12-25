@@ -50,6 +50,14 @@ public sealed record FilingParentFill(
 {
     private static readonly IReadOnlyDictionary<string, object> NoValues = new Dictionary<string, object>();
 
+    /// <summary>What the engine warned about the rules, as rule and code; empty when the rules were not applied. A rule whose target a load
+    /// never fills is not in it: its outcome in <see cref="Targets"/> says why.</summary>
+    public IReadOnlyList<MappingRuleWarning> RuleWarnings { get; init; } = [];
+
+    /// <summary>For a row refused because a rule writes a choice or a linked record as text and its label or name was not there: that column
+    /// of the source. Null otherwise.</summary>
+    public string? SourceColumnWithoutText { get; init; }
+
     /// <summary>A refusal: undecided, a Secure source, or a pair that names no filing parent.</summary>
     internal static FilingParentFill Refused(
         FilingParentFillState state, string? column, string explanation, MappingSourceRecord? source = null) =>

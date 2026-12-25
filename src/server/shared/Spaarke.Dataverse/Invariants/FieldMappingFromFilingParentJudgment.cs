@@ -376,10 +376,9 @@ internal sealed class FieldMappingFromFilingParentJudgment
         InvariantRow row, Filed filed, MappingSourceRecord source, MappingPlan plan, IReferenceSnapshot refs, out MappingParent read)
     {
         read = MappingParent.Undetermined;
-        var copyable = FilingParentMapping.PlanSource(plan.Rules, plan.SourceColumns);
-        if (copyable.Copyable is not { } columns)
+        if (ColumnsToRead(plan, out var unknown) is not { } needed)
         {
-            return Undecided(null, $"whether the column '{copyable.UnknownColumn}' of {source.Table} is field-secured is not known", source);
+            return Undecided(null, $"whether the column '{unknown}' of {source.Table} is field-secured is not known", source);
         }
 
         if (!refs.Lookup(MappingParent.Fact, SourceKey(filed, source)).TryGetValue(out var found)
@@ -395,9 +394,6 @@ internal sealed class FieldMappingFromFilingParentJudgment
             return Undecided(null, $"the {source.Table} it is filed under was not read from one version of that record", source);
         }
 
-        var needed = columns
-            .Concat(MappingSourceCopyRule.SourceColumns(SecureRoots.Contains(source.Table)))
-            .Concat(plan.SourceColumns.ContainsKey(RecordColumnSets.AccessPermissionColumn) ? [RecordColumnSets.AccessPermissionColumn] : []);
         if (needed.FirstOrDefault(column => !found.IsReadable(column)) is { } unproven)
         {
             return Undecided(null, $"the column '{unproven}' of the {source.Table} it is filed under is not proven readable", source);
@@ -405,6 +401,61 @@ internal sealed class FieldMappingFromFilingParentJudgment
 
         read = found;
         return null;
+    }
+
+    /// <summary>
+    /// The columns of the source that have to be read and proven readable before anything of it is copied: those a rule that can fill
+    /// something reads (<see cref="FilingParentMapping.PlanSource"/>), and those that decide whether it may be copied. The parent's loader
+    /// asks for exactly these, so the two never differ. Null when the metadata does not say whether <paramref name="unknown"/>, a column any
+    /// rule reads, is field-secured: then nothing is mapped, whichever rule it is.
+    /// </summary>
+    internal IReadOnlyList<string>? ColumnsToRead(MappingPlan plan, out string? unknown)
+    {
+        unknown = FilingParentMapping.PlanSource(plan.Rules, plan.SourceColumns).UnknownColumn;
+        if (unknown is not null)
+        {
+            return null;
+        }
+
+        var copied = FilingParentMapping.PlanSource([.. plan.Rules.Where(rule => CanFill(rule, plan))], plan.SourceColumns).Copyable ?? [];
+        return
+        [
+            .. copied
+                .Concat(MappingSourceCopyRule.SourceColumns(SecureRoots.Contains(plan.SourceTable!)))
+                .Concat(plan.SourceColumns.ContainsKey(RecordColumnSets.AccessPermissionColumn) ? [RecordColumnSets.AccessPermissionColumn] : [])
+                .Distinct(StringComparer.OrdinalIgnoreCase),
+        ];
+    }
+
+    /// <summary>Whether the rule fills its column on some row of this table. What it reads is not needed when it never does.</summary>
+    private bool CanFill(FieldMappingRuleEntity rule, MappingPlan plan) =>
+        !string.IsNullOrEmpty(rule.TargetField)
+        && !(rule.TargetFieldType == CreateTimeFieldMapping.FieldTypeLookup
+             && rule.MappingType is CreateTimeFieldMapping.MappingTypeConcat or CreateTimeFieldMapping.MappingTypeTemplate)
+        && !MappingFloor.Holds(_table, rule.TargetField)
+        && NeverFilledOnAnyRow(rule.TargetField, plan) is null;
+
+    /// <summary>Why a load never fills <paramref name="target"/>, whatever the row; null when it may. Beside the fixed floor, which has its
+    /// own reasons (<see cref="MappingFloor"/>).</summary>
+    private string? NeverFilledOnAnyRow(string target, MappingPlan plan)
+    {
+        if (_neverFilled.TryGetValue(target, out var reason))
+        {
+            return reason;
+        }
+
+        // The registry's own judgment of a derived column, so a rule onto one it refuses costs that column and not the row.
+        if (_refusals.GetOrAdd(target, column => RecordInvariantRegistry.RefusalOfProposing(_proposer.Value, _table, column)) is { } refused)
+        {
+            return refused == ColumnSupplyCheck.NotFromDerivationCode
+                ? LoadedMappingReason.SuppliedElsewhere
+                : LoadedMappingReason.SetBySpaarke;
+        }
+
+        return !MappingFloor.Holds(_table, target)
+               && (!plan.TargetColumns.TryGetValue(target, out var column) || column is { IsValidForCreate: false, IsValidForUpdate: false })
+            ? FieldMappingReason.ColumnNotWritable
+            : null;
     }
 
     /// <summary>Whether the level and the stamps the row takes from the source, as their own rules find them, come from
@@ -499,9 +550,10 @@ internal sealed class FieldMappingFromFilingParentJudgment
             return FilingParentFill.Nothing(FieldMappingReason.SourceRestricted, source, result.Targets);
         }
 
-        return result.FaultedTargets.Count > 0
+        var fill = result.FaultedTargets.Count > 0
             ? Undecided(result.FaultedTargets.Order(StringComparer.Ordinal).First(), "a field-mapping rule failed", source)
             : WithoutWhatChangesTheRow(row, filed, source, plan, result, target => NotTold(target, plan, read, operation, result.Misfits));
+        return fill with { RuleWarnings = result.RuleWarnings };
     }
 
     /// <summary>The rule targets a load leaves alone on this row, each with its reason. What the source supplies is first, read from the
@@ -522,12 +574,9 @@ internal sealed class FieldMappingFromFilingParentJudgment
                 continue;
             }
 
-            // The registry's own judgment of a derived column, so a rule onto one it refuses costs that column and not the row.
-            if (_refusals.GetOrAdd(target, column => RecordInvariantRegistry.RefusalOfProposing(_proposer.Value, _table, column)) is { } refused)
+            if (NeverFilledOnAnyRow(target, plan) is { } reason)
             {
-                never.TryAdd(target, refused == ColumnSupplyCheck.NotFromDerivationCode
-                    ? LoadedMappingReason.SuppliedElsewhere
-                    : LoadedMappingReason.SetBySpaarke);
+                never.TryAdd(target, reason);
             }
 
             if (!isUpdate)
@@ -566,8 +615,8 @@ internal sealed class FieldMappingFromFilingParentJudgment
     }
 
     /// <summary>Why it could not be told whether <paramref name="target"/> is filled, or with what; null when it was told. A target that is
-    /// left out whatever the missing part says was told.</summary>
-    private string? NotTold(
+    /// left out whatever the missing part says was told. With it, the source column whose label or name was not there, when that is why.</summary>
+    private (string Why, string? WithoutText)? NotTold(
         MappedTargetOutcome target,
         MappingPlan plan,
         MappingParent read,
@@ -578,7 +627,7 @@ internal sealed class FieldMappingFromFilingParentJudgment
             && plan.TargetColumns.TryGetValue(target.Column, out var metadata)
             && PartNotStated(metadata, value, operation) is { } part)
         {
-            return $"the column '{target.Column}' was loaded without {part}";
+            return ($"the column '{target.Column}' was loaded without {part}", null);
         }
 
         // Another text may fit where this one does not; no text makes a column writable or changes its type. The floor answers "no value"
@@ -590,7 +639,7 @@ internal sealed class FieldMappingFromFilingParentJudgment
             _ => false,
         };
         return dependsOnTheText && ColumnWithoutItsText(target.Column, plan, read) is { } unnamed
-            ? $"the label or name of the column '{unnamed}', which a rule writes as text, was not loaded"
+            ? ($"the label or name of the column '{unnamed}', which a rule writes as text, was not loaded", unnamed)
             : null;
     }
 
@@ -674,7 +723,7 @@ internal sealed class FieldMappingFromFilingParentJudgment
     /// <paramref name="notTold"/> says so of another target.</summary>
     private FilingParentFill WithoutWhatChangesTheRow(
         InvariantRow row, Filed filed, MappingSourceRecord source, MappingPlan plan, FilingParentMappingResult result,
-        Func<MappedTargetOutcome, string?> notTold)
+        Func<MappedTargetOutcome, (string Why, string? WithoutText)?> notTold)
     {
         var isEmail = _table != RecordColumnSets.DocumentTable || EmailDocumentLinkCheck.NamesItsCommunication(row.Operation);
         var hasPair = RegardingPair.TryReadId(filed.Row.Attributes.TryGetValue(IdColumn, out var id) ? id : null, out var paired);
@@ -697,9 +746,9 @@ internal sealed class FieldMappingFromFilingParentJudgment
                 continue;
             }
 
-            if (notTold(target) is { } why)
+            if (notTold(target) is { } untold)
             {
-                return Undecided(target.Column, why, source);
+                return Undecided(target.Column, untold.Why, source) with { SourceColumnWithoutText = untold.WithoutText };
             }
 
             targets.Add(target);

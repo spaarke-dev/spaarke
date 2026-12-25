@@ -27,6 +27,52 @@ public interface IColumnReadPermissionSource
         Guid user, string table, IReadOnlyCollection<string> columns, bool throughTeam, CancellationToken ct);
 }
 
+/// <summary>
+/// Which field-secured columns the connection's own identity is proven able to read. A field-secured column it may not read comes back
+/// absent, exactly as an empty one does, so an absent value says something only of a column named here. The bulk writer asks it of the
+/// table it writes, and a load's mapping of the record its values come from.
+/// </summary>
+/// <remarks><b>Component justification (CLAUDE.md §11).</b> Existing: the BFF's <c>SecuredColumnReadProof</c>, one lasting yes or no for a
+/// fixed set of columns. Extension: a load needs the answer per column, and cannot reference the BFF. Cost of doing nothing: the writer and
+/// the mapping would each carry the rule.</remarks>
+public static class ColumnReadProof
+{
+    /// <summary>Those of <paramref name="columns"/> a field security profile grants Read on, the identity's own or a team's, or all of them
+    /// when <paramref name="orAdministrator"/> is asked for and it holds the System Administrator role. The role is asked last and only when
+    /// a column is still not proven, so an identity whose profiles suffice needs no Read on roles.</summary>
+    /// <exception cref="InvalidOperationException">The identity's own user could not be read. Any other fault propagates too: the caller
+    /// decides what it means, and never takes it as "proven".</exception>
+    public static async Task<IReadOnlySet<string>> ProvenAsync(
+        IColumnReadPermissionSource source, string table, IReadOnlyCollection<string> columns, bool orAdministrator, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentException.ThrowIfNullOrWhiteSpace(table);
+        ArgumentNullException.ThrowIfNull(columns);
+        var open = new HashSet<string>(columns, StringComparer.OrdinalIgnoreCase);
+        if (open.Count == 0)
+        {
+            return open;
+        }
+
+        var me = await source.ReadOwnUserIdAsync(ct).ConfigureAwait(false)
+            ?? throw new InvalidOperationException("The connection's own Dataverse user could not be read.");
+        foreach (var throughTeam in new[] { false, true })
+        {
+            if (open.Count > 0)
+            {
+                open.ExceptWith(await source.ColumnsGrantingReadAsync(me, table, [.. open], throughTeam, ct).ConfigureAwait(false));
+            }
+        }
+
+        if (open.Count > 0 && orAdministrator && await source.HoldsSystemAdministratorAsync(me, ct).ConfigureAwait(false))
+        {
+            open.Clear();
+        }
+
+        return columns.Where(column => !open.Contains(column)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+}
+
 /// <summary>The reads through the SDK (<see cref="IGenericEntityService"/>), as that connection's own identity.</summary>
 public sealed class SdkColumnReadPermissionSource : IColumnReadPermissionSource
 {

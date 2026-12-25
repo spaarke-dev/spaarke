@@ -94,6 +94,9 @@ public sealed class FieldMappingFixture
         LoadingIdentityId = OwnerFixture.LoadingIdentity,
     };
 
+    /// <summary>Loaders that take the place of this world's own for the kinds they fill.</summary>
+    public IReferenceFactLoader[] Instead { get; set; } = [];
+
     /// <summary>What the mapping came to, as a later report reads it.</summary>
     public FilingParentFill? Outcome { get; private set; }
 
@@ -227,7 +230,8 @@ public sealed class FieldMappingFixture
     /// <summary>The registry over every registered entry and this world's facts. <see cref="Outcome"/> is the last row it judged.</summary>
     public RecordInvariantRegistry Registry(string table, params InvariantEntry[] extra) =>
         new(RecordInvariants.Entries.Concat(extra)
-            .Append(new InvariantEntry(table, FieldMappingFromFilingParentDerivation.Order - 1, new Reader(this, table))), Loaders());
+            .Append(new InvariantEntry(table, FieldMappingFromFilingParentDerivation.Order - 1, new Reader(this, table))),
+            Loaders().Where(own => !Instead.Any(other => other.Kind == own.Kind)).Concat(Instead));
 
     public MappedTargetOutcome Target(string column) => Outcome!.Targets.Single(t => t.Column == column);
 
