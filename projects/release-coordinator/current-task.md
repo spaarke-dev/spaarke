@@ -78,6 +78,8 @@ Keep one row per surface; add the order it needs (usually BFF first; when a serv
 
 **First build with the IP module (not on master; merges only on the owner's go):** the column `sprk_ipright.sprk_familyvalues` must exist in the environment BEFORE the build runs there, dev included; otherwise field-mapping pushes into IP rights are refused and Repair fails. Gate: `scripts/Set-IpFieldOwnershipSchema.ps1 -Verify` passes (script on `work/spaarke-ip-module-r1`, `3ad2d8f440`). On dev uac-r2 runs the live step on the owner's go. At every gate, check whether the diff brings in `sprk_familyvalues`.
 
+**Control plane on dev (provisioning-r1; waits for its request):** API and Worker, `scripts/provisioning/Deploy-ControlPlane.ps1 -Target Both -Swap`, from master `8e32dd6d35` or later WITHOUT #4559. I run it. Before: the owner has given the Worker its Graph permission (read it back), no provisioning run in progress, no BFF deploy or watch running. The Worker has no slot: note the live build and a way back first. Worker last deployed 2026-12-07.
+
 ## Steps for each BFF build
 
 Procedure: `docs/procedures/dev-bff-deploy-coordination.md`. Plus: read "Failed: 0" in every CI job log (count the logs), four switches absent by name (`Rules:IpRenewals`, `Rules:MissSweep`, `Rules:ReminderSweep`, `ContractAgents:EngineOperations`), no `sprk_processingjob` with `sprk_jobtype` 7 and `sprk_status` 0 or 1 from the last hour, "before" notices to word-add-in and intake, watch with `notes/gate-bff-dev.ps1`. Build plus deploy took 21 minutes.
