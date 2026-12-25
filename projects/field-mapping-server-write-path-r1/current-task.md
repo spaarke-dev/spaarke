@@ -34,6 +34,8 @@
 
 ## Other open issues
 
+Small, ours: add the two names #4607 put on `AccessModelSourceColumns` to `docs/architecture/SPAARKE-FIELD-MAPPING-FRAMEWORK.md` (#4607 did not touch the doc); put it in the next PR.
+
 #4638 (DI-070, panel lock file), #4343 (DI-068, design with uac-r2; details in the side-session notes folder), #2540 (needs ebilling-r1), #2485, #2479 (known limit), #2652, #2701, #2444 and #3879 (shared labels). Quality alert #2866 belongs to the triage task.
 
 ## Peers
