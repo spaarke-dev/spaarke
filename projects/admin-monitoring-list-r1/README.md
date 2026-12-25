@@ -10,11 +10,11 @@ Today Spaarke tells you about its own problems in many places: Azure e-mails, be
 
 - **One line per problem.** If a job fails 200 times, you see one line that says "200 times".
 - **It says what to do**, with a link where there is something to open.
-- **You can take a problem** ("Acknowledged"), so others see that someone is on it. The line closes by itself when the system can see that the cause is gone. A few kinds, such as a held e-mail, are closed by a person.
+- **You can take a problem** ("Acknowledged"), so others see that someone is on it. The line closes by itself when the system can see that the cause is gone. A few kinds, such as a failed rules run, are closed by a person.
 - **You get a bell message** when a new problem opens, not each time it repeats.
 - **No client names** in the list.
 
-The first version covers all scheduled jobs and inbound e-mails that are held. After that come messages that failed for good, the rules engine (failed daily checks, rights without a paralegal, failed runs) and Azure alerts.
+The first version covers all scheduled jobs. After that come messages that failed for good, held inbound e-mails (today's bell for those stays until then), the rules engine (failed daily checks, rights without a paralegal, failed runs) and Azure alerts.
 
 If the whole system is down, this list cannot tell you. The Azure e-mail stays for that.
 
@@ -24,5 +24,5 @@ If the whole system is down, this list cannot tell you. The Azure e-mail stays f
 
 ## Next steps
 
-1. The owner answers section 10; uac-r2 answers U1 to U3.
+1. The owner answers section 10. The access questions are settled.
 2. `/design-to-spec projects/admin-monitoring-list-r1`, then `/project-pipeline`, which also registers the project on the portfolio board.
