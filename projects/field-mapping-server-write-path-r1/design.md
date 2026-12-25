@@ -857,6 +857,7 @@ Filed as a known limit (#2413). Not recomputed at a move.
 - **Set the owner on the create itself** (`ownerid@odata.bind` → `/teams(<id>)`). Never create-then-assign: a row is never owned by the provisioning identity.
 - **Ordering.** The team and role setup runs **before H12b**. Without the role, Dataverse refuses the owner (0x80040299). The seeder then stops with a clear error and never retries under another owner.
 - **Re-runs and upserts.** An existing row whose owner is not the team is **reassigned** to it, at least reported as drift; never left silently.
+  - **A profile found only by its source and target pair (#4683, 2026-12-25, agreed with provisioning-r1).** When no profile has the seed's name but the pair has an active one, the seeder creates nothing for that pair and does not re-own that profile, because it can be one the customer made. The result names it, and its owner when that is not the team. The owner decision of 2026-12-01 (re-own) stays as it is for a row found by its name.
 - Whatever creates `sprk_aisearchindex` rows in a customer environment (§13.5 question 2) follows the same rules.
 
 ### 13.4 Sequencing
