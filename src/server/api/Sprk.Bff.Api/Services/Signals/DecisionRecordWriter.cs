@@ -3579,7 +3579,7 @@ public sealed class DecisionRecordWriter
     /// </remarks>
     /// <exception cref="DecisionRecordRefusedException">The only exception type besides cancellation: the request is invalid, or the same close is recorded
     /// with other content; <see cref="DecisionRecordRefusalReason.IpPeriodCloseLookupFailed"/>; the right cannot be filed under one family; the owner was
-    /// refused; or the create failed.</exception>
+    /// refused; or the create failed, and the record may be there (<see cref="DecisionRecordRefusalReason.CreateFailed"/>).</exception>
     /// <exception cref="OperationCanceledException">The caller cancelled.</exception>
     internal Task<DecisionRecordWriteResult> WriteIpPeriodCloseAsync(
         Ip.Renewals.IpPeriodCloseFacts facts, string reason, ApplicationRecordIdentities identities, CancellationToken ct)
@@ -3662,16 +3662,27 @@ public sealed class DecisionRecordWriter
             }
             catch (DerivedRecordIdTakenException taken)
             {
-                // A concurrent attempt (or the SDK's retry of this create) wrote it first: the same lookup and the same rules as above.
-                var stored = await FindIpPeriodRecordsAsync(subject, key, ct).ConfigureAwait(false);
-                var (found, _) = AlreadyRecordedOrRefuse(stored, code, () => hash, otherCodeRefusal, otherContentRefusal, unreadableRefusal);
-                if (found.Id != Guid.Empty)
+                // A concurrent attempt (or the SDK's retry of this create) wrote it first: the same lookup and the same rules as above. When that
+                // record is not read or not found it may be this very create's, so the answer is that of a create that may have been written.
+                DecisionRecordRefusedException? unread = null;
+                try
                 {
-                    await ShareIfThisCallsRecordAsync(taken, found.Id).ConfigureAwait(false);
-                    return AlreadyRecorded(found.Id, plan);
+                    var stored = await FindIpPeriodRecordsAsync(subject, key, ct).ConfigureAwait(false);
+                    var (found, _) = AlreadyRecordedOrRefuse(stored, code, () => hash, otherCodeRefusal, otherContentRefusal, unreadableRefusal);
+                    if (found.Id != Guid.Empty)
+                    {
+                        await ShareIfThisCallsRecordAsync(taken, found.Id).ConfigureAwait(false);
+                        return AlreadyRecorded(found.Id, plan);
+                    }
+                }
+                catch (DecisionRecordRefusedException ex) when (ex.Reason == DecisionRecordRefusalReason.IpPeriodCloseLookupFailed)
+                {
+                    unread = ex;
                 }
 
-                throw DerivedRecordIdNotAnswered(DecisionRecordRefusalReason.IpPeriodCloseLookupFailed, taken);
+                throw new DecisionRecordRefusedException(
+                    DecisionRecordRefusalReason.CreateFailed, "The Decision Record's id is taken and the record there was not found; it may be this entry's own.",
+                    innerException: unread ?? taken.InnerException);
             }
         }
         catch (DecisionRecordRefusedException ex)

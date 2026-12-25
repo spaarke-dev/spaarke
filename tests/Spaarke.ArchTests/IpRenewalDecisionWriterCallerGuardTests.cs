@@ -21,6 +21,8 @@ namespace Spaarke.ArchTests;
 /// (<c>IpRenewalPeriodWriter.HandOffStandingAsync</c>; uac-r2 ruling on the 064a stop point, condition 2).</item>
 /// <item><b>Standing read</b> (<c>ReadPeriodStandingAsync</c>, rules-engine task 405n under uac-r2's ruling of 2026-12-24): the confirmation of a held renewal
 /// item ONLY, through one method (<c>HeldRenewalItem.AskIpAsync</c>). It writes nothing; the answer is for the moment and is not kept.</item>
+/// <item><b>Settled</b> (<c>IpRenewalDecisionRules.IsSettled</c>): the judged uses only. It says settled also while the period is stated as closed by mistake, so a new
+/// use, of it or of the standing read, is judged for that before it is listed here (plan "close a renewal period by hand", slice S7).</item>
 /// <item><b>The standing record</b> (<c>DecisionRecordWriter.WriteIpRenewalDecisionAsync</c>): only <c>IpModule.AddIpModule</c>'s W5 factory,
 /// which hands it to W5 as a delegate; W5 reads back and checks what it writes (condition 1).</item>
 /// <item><b>Person close</b> (<c>RecordPersonCloseAsync</c>, <c>IpRenewalDecisionInput.ForPersonClose</c>): the close of a period for a person ONLY
@@ -106,6 +108,23 @@ public class IpRenewalDecisionWriterCallerGuardTests
     internal static readonly IReadOnlySet<MemberSig> AllowedStandingReadCallers = new HashSet<MemberSig>
     {
         Sig("Sprk.Bff.Api.Services.Rules.Evaluation.HeldRenewalItem", "AskIpAsync", Writer, Ct),
+    };
+
+    private static readonly MemberSig Settled = Sig(
+        "Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalDecisionRules", "IsSettled", "Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalDecisionRow",
+        "Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalRightStatus");
+
+    /// <summary>
+    /// The uses of "settled" that were judged for a period stated as closed by mistake: neither asks the statements, because neither opens the period again.
+    /// W5's classification of a period: no decision, standing instruction or new period follows from it, and only the true outcome is written. The engine's read of a
+    /// row: no Task of the period is made or kept; the Task that asks for the correction comes from the statement's own raise.
+    /// </summary>
+    private static readonly IReadOnlySet<MemberSig> AllowedSettledCallers = new HashSet<MemberSig>
+    {
+        Sig("Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalDecisionRules", "PeriodStandingOf", "Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalDecisionRow", "System.Guid",
+            "Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalRightStatus", "System.String", "System.Boolean"),
+        Sig("Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalRowReader", "StateOf", "Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalDecisionRow",
+            "System.Nullable`1<System.Int32>"),
     };
 
     /// <summary>The standing record's writer entry: the W5 factory in <c>IpModule.AddIpModule</c> (its lambdas count as that method), and nothing else.</summary>
@@ -216,6 +235,28 @@ public class IpRenewalDecisionWriterCallerGuardTests
         using var controls = Controls();
         Assert.Contains(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(References(controls).Where(r => r.Outer == Fixtures).ToList(), Look, AllowedLookCallers),
             p => p.StartsWith($"{Fixtures}::{nameof(IpRenewalDecisionGuardControlFixtures.LookLambda)}(", StringComparison.Ordinal));
+    }
+
+    [Fact(DisplayName = "IP renewal W5: whether a period is settled is asked only where a period stated as closed by mistake was judged; the controls fire")]
+    public void SettledIsAskedOnlyByTheJudgedUses()
+    {
+        using var module = Bff();
+        var problems = IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(References(module), Settled, AllowedSettledCallers, callers: module);
+        problems.AddRange(DeclarationProblems(module, Settled, "pinned target"));
+        Assert.True(problems.Count == 0, "Settled is said also while a statement says that the period was closed by mistake. Judge what that means for the new use, "
+                                         + "and whether it asks IpClosedByMistakeReader, before it is listed:\n  " + string.Join("\n  ", problems));
+
+        using var controls = Controls();
+        var references = References(controls).Where(r => r.Outer == Fixtures).ToList();
+        string[] Fired(IReadOnlySet<MemberSig> allowed) => [.. IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, Settled, allowed)
+            .Select(p => p[(Fixtures.Length + 2)..p.IndexOf('(', StringComparison.Ordinal)]).Order(StringComparer.Ordinal)];
+        // Must fire: a call, a lambda and a method group. Must not: the name only, and a use that is listed.
+        Assert.Equal(
+            new[] { nameof(IpRenewalDecisionGuardControlFixtures.SettledCall), nameof(IpRenewalDecisionGuardControlFixtures.SettledLambda),
+                nameof(IpRenewalDecisionGuardControlFixtures.SettledMethodGroup) }, Fired(AllowedSettledCallers));
+        var listed = Sig(Fixtures, nameof(IpRenewalDecisionGuardControlFixtures.SettledCall), "Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalDecisionRow",
+            "Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalRightStatus");
+        Assert.DoesNotContain(nameof(IpRenewalDecisionGuardControlFixtures.SettledCall), Fired(new HashSet<MemberSig> { listed }));
     }
 
     [Fact(DisplayName = "IP renewal W5: the payload is constructed only inside its factories")]
@@ -400,6 +441,12 @@ internal static class IpRenewalDecisionGuardControlFixtures
 
     internal static IpRenewalDecisionInput BuildStanding(Guid renewal) => IpRenewalDecisionInput.ForStanding(renewal);
 
+    internal static bool SettledCall(IpRenewalDecisionRow row, IpRenewalRightStatus right) => IpRenewalDecisionRules.IsSettled(row, right);
+
+    internal static Func<IpRenewalDecisionRow, bool> SettledLambda(IpRenewalRightStatus right) => row => IpRenewalDecisionRules.IsSettled(row, right);
+
+    internal static Func<IpRenewalDecisionRow, IpRenewalRightStatus, bool> SettledMethodGroup() => IpRenewalDecisionRules.IsSettled;
+
     internal static Task<IpRenewalStandingAnswer> StandingReadCall(IpRenewalDecisionWriter writer, Guid id) =>
         writer.ReadPeriodStandingAsync(id, id, 1, CancellationToken.None);
 
@@ -446,7 +493,7 @@ internal static class IpRenewalDecisionGuardControlFixtures
         + nameof(IpRenewalDecisionInput.ForPersonClose) + nameof(IpRenewalDecisionInput.ForCorrection)
         + nameof(IpRenewalDecisionWriter.RecordOutcomeOfUntrustedStatementAsync) + nameof(IpRenewalDecisionInput.ForUntrustedStatement)
         + nameof(IpRenewalDecisionWriter.RecordClosureDecisionAsync) + nameof(IpRenewalDecisionWriter.RecordOutcomeAsync)
-        + nameof(IpRenewalDecisionWriter.ReadPeriodStandingAsync)
+        + nameof(IpRenewalDecisionWriter.ReadPeriodStandingAsync) + nameof(IpRenewalDecisionRules.IsSettled)
         + nameof(IpRenewalDecisionWriter.RecordStandingDecisionAsync) + nameof(IpRenewalDecisionInput.ForStanding)
         + nameof(Sprk.Bff.Api.Services.Signals.DecisionRecordWriter.WriteIpRenewalDecisionAsync)
         + nameof(IpRenewalDecisionInput.ForClosure) + nameof(IpRenewalDecisionInput.ForOutcome);

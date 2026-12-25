@@ -327,12 +327,13 @@ public static class IpEndpoints
         [FromServices] IDataverseUserClient user,
         [FromServices] IGenericEntityService entities,
         [FromServices] Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe callerAccess,
+        [FromServices] IpClosedByMistakeReader mistakes,
         HttpContext httpContext,
         ILogger<Program> logger,
         CancellationToken ct) =>
         IpStageChange.PreviewReinstatementAsync(id, reinstatedOn, user, entities,
             new IpBaseDateChange.WriteAccess(callerAccess, Sprk.Bff.Api.Infrastructure.Auth.TokenHelper.ExtractBearerTokenOrNull(httpContext)),
-            logger, httpContext.TraceIdentifier, ct);
+            mistakes, logger, httpContext.TraceIdentifier, ct);
 
     internal static Task<IResult> ReinstateAsync(
         Guid id,
@@ -341,13 +342,14 @@ public static class IpEndpoints
         [FromServices] IGenericEntityService entities,
         [FromServices] Sprk.Bff.Api.Services.Signals.DecisionRecordWriter records,
         [FromServices] Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe callerAccess,
+        [FromServices] IpClosedByMistakeReader mistakes,
         [FromServices] IConfiguration configuration,
         HttpContext httpContext,
         ILogger<Program> logger,
         CancellationToken ct) =>
         IpStageChange.ReinstateAsync(id, body, user, entities,
             new IpBaseDateChange.WriteAccess(callerAccess, Sprk.Bff.Api.Infrastructure.Auth.TokenHelper.ExtractBearerTokenOrNull(httpContext)),
-            logger, httpContext.TraceIdentifier, ct, clock: null, records: records,
+            mistakes, logger, httpContext.TraceIdentifier, ct, clock: null, records: records,
             confirmed: new IpStageChange.ConfirmedRaise(
                 // Both resolved lazily, inside their hooks' try, as for the stage change: a fault building one must not change the answer.
                 () => httpContext.RequestServices.GetService<Sprk.Bff.Api.Services.Ip.Engine.IpCreatingActionRaiser>(),

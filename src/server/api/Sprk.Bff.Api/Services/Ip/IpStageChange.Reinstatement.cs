@@ -154,7 +154,7 @@ internal static partial class IpStageChange
     /// change the right: the caller's Write and Append come first, as for the reinstatement itself.</summary>
     internal static async Task<IResult> PreviewReinstatementAsync(
         Guid id, string? reinstatedOn, IDataverseUserClient user, IGenericEntityService entities, IpBaseDateChange.WriteAccess? access,
-        ILogger logger, string traceId, CancellationToken ct, TimeProvider? clock = null)
+        IpClosedByMistakeReader mistakes, ILogger logger, string traceId, CancellationToken ct, TimeProvider? clock = null)
     {
         if (!DateOnly.TryParseExact(reinstatedOn, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var on))
             return Refuse(id, StatusCodes.Status400BadRequest, IpErrorCodes.ReinstatementInvalid, "'reinstatedOn' must be a date as yyyy-MM-dd.", logger, traceId);
@@ -173,7 +173,7 @@ internal static partial class IpStageChange
         if (await BeforeTheRightRefusalAsync(id, stored!, on, user, logger, traceId, ct).ConfigureAwait(false) is { } beforeTheRight)
             return beforeTheRight;
 
-        var (lapsed, noPeriod) = await LapsedPeriodAsync(id, on, entities, logger, traceId, ct).ConfigureAwait(false);
+        var (lapsed, noPeriod) = await LapsedPeriodAsync(id, on, entities, mistakes, logger, traceId, ct).ConfigureAwait(false);
         if (noPeriod is not null)
             return noPeriod;
         return Results.Ok(new ReinstatementPreview(
@@ -190,11 +190,13 @@ internal static partial class IpStageChange
     /// the version they saw, the lapse, the move's own rules, their AppendTo on the stage, the renewal history, the lapsed period they were shown, then
     /// the one transaction, then the two raises. The HTTP result (204, or ProblemDetails with a code). Anything not wired fails closed.
     /// </summary>
+    /// <param name="mistakes">Reads which periods are stated as closed by mistake: those are not paid.</param>
     /// <param name="bffApplicationIds">The BFF's application ids from the server's configuration, for the check of a record already there
     /// (<see cref="ApplicationDecisionRecord.CheckAsync"/>).</param>
     internal static async Task<IResult> ReinstateAsync(
-        Guid id, JsonElement body, IDataverseUserClient user, IGenericEntityService entities, IpBaseDateChange.WriteAccess? access, ILogger logger,
-        string traceId, CancellationToken ct, TimeProvider? clock = null, DecisionRecordWriter? records = null, ConfirmedRaise? confirmed = null,
+        Guid id, JsonElement body, IDataverseUserClient user, IGenericEntityService entities, IpBaseDateChange.WriteAccess? access,
+        IpClosedByMistakeReader mistakes, ILogger logger, string traceId, CancellationToken ct, TimeProvider? clock = null,
+        DecisionRecordWriter? records = null, ConfirmedRaise? confirmed = null,
         Func<Engine.IIpRulesEngineGateway?>? resolveGateway = null, IReadOnlySet<Guid>? bffApplicationIds = null)
     {
         var now = (clock ?? TimeProvider.System).GetUtcNow();
@@ -229,7 +231,7 @@ internal static partial class IpStageChange
         {
             if (request.RowVersion != storedVersion)
                 return Refuse(id, StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict, ConflictDetail, logger, traceId);
-            if (await WriteReinstatementAsync(onRight, request, user, entities, records, bffIds, logger, traceId, now, ct).ConfigureAwait(false)
+            if (await WriteReinstatementAsync(onRight, request, user, entities, mistakes, records, bffIds, logger, traceId, now, ct).ConfigureAwait(false)
                 is { } notWritten)
             {
                 return notWritten;
@@ -254,8 +256,8 @@ internal static partial class IpStageChange
 
     /// <summary>The checks after a repeat is ruled out, and the write. <c>null</c>: the reinstatement is recorded.</summary>
     private static async Task<IResult?> WriteReinstatementAsync(
-        CallerOnRight onRight, Reinstatement request, IDataverseUserClient user, IGenericEntityService entities, DecisionRecordWriter records,
-        IReadOnlySet<Guid> bffApplicationIds, ILogger logger, string traceId, DateTimeOffset now, CancellationToken ct)
+        CallerOnRight onRight, Reinstatement request, IDataverseUserClient user, IGenericEntityService entities, IpClosedByMistakeReader mistakes,
+        DecisionRecordWriter records, IReadOnlySet<Guid> bffApplicationIds, ILogger logger, string traceId, DateTimeOffset now, CancellationToken ct)
     {
         var (id, stored, answers) = (onRight.RightId, onRight.Stored, request.Answers);
         if (await NotLapsedRefusalAsync(id, stored, user, entities, logger, traceId, ct).ConfigureAwait(false) is { } notLapsed)
@@ -285,7 +287,7 @@ internal static partial class IpStageChange
             return refused;
 
         // ── The lapsed period, from the right's renewal history: the one shown, or nothing is written ───────────────────────────
-        var (lapsed, noPeriod) = await LapsedPeriodAsync(id, answers.ReinstatedOn, entities, logger, traceId, ct).ConfigureAwait(false);
+        var (lapsed, noPeriod) = await LapsedPeriodAsync(id, answers.ReinstatedOn, entities, mistakes, logger, traceId, ct).ConfigureAwait(false);
         if (noPeriod is not null)
             return noPeriod;
         if (lapsed!.Period != answers.LapsedPeriod)
@@ -489,15 +491,26 @@ internal static partial class IpStageChange
             : null;
     }
 
-    /// <summary>The lapsed period for a decision of the office on <paramref name="reinstatedOn"/>, or the refusal: a renewal history that cannot be read
-    /// (retryable), or a date before the due date of the period found. A period without a due date, or none, sets no bound.</summary>
+    /// <summary>The lapsed period for a decision of the office on <paramref name="reinstatedOn"/>, or the refusal: a renewal history or the statements "closed by
+    /// mistake" about it that cannot be read (retryable; never "no statement"), or a date before the due date of the period found. A period without a due date, or none, sets no bound.</summary>
     private static async Task<(IpLapsedPeriod? Lapsed, IResult? Refusal)> LapsedPeriodAsync(
-        Guid id, DateOnly reinstatedOn, IGenericEntityService entities, ILogger logger, string traceId, CancellationToken ct)
+        Guid id, DateOnly reinstatedOn, IGenericEntityService entities, IpClosedByMistakeReader mistakes, ILogger logger, string traceId, CancellationToken ct)
     {
         var (history, unreadable) = await RenewalHistoryAsync(id, entities, logger, traceId, ct).ConfigureAwait(false);
         if (unreadable is not null)
             return (null, unreadable);
-        var lapsed = IpReinstatementRules.LapsedPeriod(history!, reinstatedOn);
+        IReadOnlyList<IpClosedByMistake> inForce;
+        try
+        {
+            inForce = await mistakes.ReadInForceAsync([id], ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            logger.LogError("{Tag} {Id}: the statements about the renewals were not read ({ExceptionType}) (traceId={TraceId})", ReinstateTag, id, ex.GetType().Name, traceId);
+            return (null, HistoryNotRead(id, logger, traceId));
+        }
+
+        var lapsed = IpReinstatementRules.LapsedPeriod(history!, reinstatedOn, inForce);
         return reinstatedOn < lapsed.DueDate
             ? (null, Refuse(id, StatusCodes.Status400BadRequest, IpErrorCodes.ReinstatementInvalid,
                 "'reinstatedOn' cannot be before the due date of the lapsed renewal period.", logger, traceId))
@@ -538,7 +551,7 @@ internal static partial class IpStageChange
         try
         {
             var me = await entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
-            var rows = (await IpRenewalHistorySource.ReadRowsAsync(entities, [id], IpRenewalDecisionWriter.RowColumns, ct).ConfigureAwait(false))
+            var rows = (await IpRenewalHistorySource.ReadRowsAsync(entities, [id], HistoryColumns, ct).ConfigureAwait(false))
                 .Select(IpRenewalDecisionWriter.RowOf).ToList();
             var creators = await IpRenewalHistorySource.CreatorKindsAsync(entities, rows, me, logger, ct).ConfigureAwait(false);
             var history = IpRenewalHistory.Judge(rows, id, me, creators, skippedThroughPeriod: null);
@@ -552,10 +565,17 @@ internal static partial class IpStageChange
             logger.LogError("{Tag} {Id}: the renewal history was not read ({ExceptionType}) (traceId={TraceId})", ReinstateTag, id, ex.GetType().Name, traceId);
         }
 
-        return (null, Refuse(id, StatusCodes.Status503ServiceUnavailable, IpErrorCodes.RenewalHistoryUnreadable,
-            "The right's renewal history could not be read, so nothing was changed. Try again in a few minutes. If this continues, ask your administrator.",
-            logger, traceId));
+        return (null, HistoryNotRead(id, logger, traceId));
     }
+
+    /// <summary>What a row is judged by, and when it was created: a statement whose record cannot be read is found by it (<see cref="IpClosedByMistakeRules.IsAbout"/>).
+    /// </summary>
+    private static readonly string[] HistoryColumns = [.. IpRenewalDecisionWriter.RowColumns, IpRenewalDecisionWriter.CreatedOnColumn];
+
+    private static IResult HistoryNotRead(Guid id, ILogger logger, string traceId) =>
+        Refuse(id, StatusCodes.Status503ServiceUnavailable, IpErrorCodes.RenewalHistoryUnreadable,
+            "The right's renewal history could not be read, so nothing was changed. Try again in a few minutes. If this continues, ask your administrator.",
+            logger, traceId);
 
     private static IResult Refuse(Guid id, int status, string code, string detail, ILogger logger, string traceId)
     {

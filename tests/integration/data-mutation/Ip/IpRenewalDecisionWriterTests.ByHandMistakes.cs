@@ -64,6 +64,34 @@ public sealed partial class IpRenewalDecisionWriterTests
         return stated.StatementId;
     }
 
+    /// <summary>The lapsed period that a reinstatement on 1 July shows, by its own route over the real reader of statements and this class's Dataverse. The right
+    /// that this request reads is closed as lapsed.</summary>
+    private async Task<int?> LapsedPeriodShown()
+    {
+        var (lapsed, filingType, stage) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var user = new IpKeyFieldChangeTests.ScriptedCaller();
+        user.Rows["WhoAmI()"] = new() { ["UserId"] = Ann.ToString("D") };
+        user.Rows[$"sprk_iprights({Right:D})"] = new()
+        {
+            ["_sprk_filingtypeid_value"] = filingType.ToString("D"),
+            ["_sprk_stageid_value"] = stage.ToString("D"),
+            ["sprk_lifecycle"] = IpStatusRules.ClosedLifecycle,
+            ["_sprk_closedreasonid_value"] = lapsed.ToString("D"),
+            ["sprk_filingdate"] = "2020-03-01",
+            ["versionnumber"] = 7L,
+        };
+        user.Rows["sprk_iprightlinks"] = new() { ["value"] = Array.Empty<object>() };
+        user.Rows[$"sprk_ipfilingtype_refs({filingType:D})"] = IpKeyFieldChangeTests.FilingTypeRow("TEST-PAT-UP", requiredFacts: null);
+        user.Rows[$"sprk_ipfilingtype_refs({filingType:D})"]["sprk_creatingactioncode"] = IpCreatingActionRaiser.FilingCode;
+        user.Rows[$"sprk_ipclosedreason_refs({lapsed:D})"] = new() { ["sprk_code"] = "LAPSED", ["sprk_nonroutine"] = false };
+        IpKeyFieldChangeTests.ApplicationReadsTheStoredStatus(_entities, user, Right);
+        TakeWhatWasRecorded();
+
+        return Answered<IpStageChange.ReinstatementPreview>(await IpStageChange.PreviewReinstatementAsync(
+            Right, "2026-07-01", user, _entities.Object, new IpBaseDateChange.WriteAccess(_caller, "caller-token"), OverTheStoredRecords().Mistakes, _handLog,
+            "t", default, new Microsoft.Extensions.Time.Testing.FakeTimeProvider(new DateTimeOffset(2026, 7, 2, 9, 0, 0, TimeSpan.Zero)))).LapsedPeriod;
+    }
+
     /// <summary>The next period of the right.</summary>
     private Entity APeriodAfterIt()
     {
@@ -78,10 +106,12 @@ public sealed partial class IpRenewalDecisionWriterTests
 
     private IpClosedByMistakeRaise LastMistakeRaise() => _engine.Raises[^1].Should().BeOfType<IpClosedByMistakeRaise>().Subject;
 
-    private async Task<IReadOnlyList<IpClosedByMistake>> StillInForce()
+    private async Task<IReadOnlyList<IpClosedByMistake>> StillInForce() => (await StatementsNow()).InForce;
+
+    private async Task<IpMistakeStatements> StatementsNow()
     {
         TakeWhatWasRecorded();
-        return await OverTheStoredRecords().Mistakes.ReadInForceAsync([Right], default);
+        return await OverTheStoredRecords().Mistakes.ReadAsync([Right], default);
     }
 
     // ── The statement ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -197,7 +227,7 @@ public sealed partial class IpRenewalDecisionWriterTests
     }
 
     [Fact]
-    public async Task AStatementThatWasWrittenAndDoesNotReadBackAsTrusted_IsNotASuccess()
+    public async Task AStatementThatWasWrittenAndDoesNotReadBackAsTrusted_IsNotConfirmed_AndTheSameRequestHearsWhy()
     {
         await AClosedPeriod();
         var records = _recordStore.Created.Count;
@@ -211,9 +241,141 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         var refusal = RefusalIn(await SendStatement());
 
-        (refusal.Status, refusal.Code).Should().Be((500, IpErrorCodes.RenewalMistakeNotTrusted));
+        IsNotConfirmed(refusal);
         _recordStore.Created.Should().HaveCount(records + 1);
         _engine.Raises.Should().HaveCount(raises);
+        await IsRefusedWithNothingWritten(() => SendStatement(), 500, IpErrorCodes.RenewalMistakeNotTrusted);
+    }
+
+    /// <summary>The statement is written; then the check of it fails, by the read of its record or by the look-up of who changed it.</summary>
+    [Theory]
+    [InlineData("its record is not read")]
+    [InlineData("it cannot be checked")]
+    public async Task AFaultAfterAStatementWasWritten_NeverSaysThatNothingWasChanged(string fault)
+    {
+        await AClosedPeriod();
+        var records = _recordStore.Created.Count;
+        _beforeRead = q =>
+        {
+            if (_recordStore.Created.Count == records || q.EntityName != "sprk_decisionrecord")
+                return;
+            if (fault == "its record is not read")
+                throw new TimeoutException("scripted");
+            TakeWhatWasRecorded();
+            _records[_recordStore.Created[^1].Id]["modifiedby"] = new EntityReference("systemuser", Me);
+            _bffLookUpFault = new TimeoutException("scripted");
+        };
+        var raises = _engine.Raises.Count;
+
+        var refusal = RefusalIn(await SendStatement());
+
+        refusal.Detail.Should().NotContain("nothing was changed").And.Contain("Send the same request again");
+        (refusal.Status, refusal.Code).Should().Be(fault == "its record is not read"
+            ? (500, IpErrorCodes.RenewalCloseNotConfirmed) : (503, IpErrorCodes.RenewalMistakeUnreadable));
+        (_recordStore.Created.Count, _engine.Raises.Count).Should().Be((records + 1, raises));
+
+        (_beforeRead, _bffLookUpFault) = (null, null);
+        TakeWhatWasRecorded();
+        _records[_recordStore.Created[^1].Id]["modifiedby"] = new EntityReference("systemuser", DecisionRecordWriterTests.WriterUser);
+        Answered<IpRenewalByHand.MistakeStated>(await SendStatement()).AlreadyRecorded.Should().BeTrue();
+        _recordStore.Created.Should().HaveCount(records + 1);
+    }
+
+    private static void IsNotConfirmed((int Status, string Code, string Detail) refusal)
+    {
+        (refusal.Status, refusal.Code).Should().Be((500, IpErrorCodes.RenewalCloseNotConfirmed), refusal.Detail);
+        refusal.Detail.Should().NotContain("nothing was changed").And.Contain("Send the same request again");
+    }
+
+    public static TheoryData<string, string> NotConfirmedRecords()
+    {
+        var data = new TheoryData<string, string>();
+        foreach (var write in new[] { "close", "statement", "true outcome", "administrator" })
+        {
+            foreach (var fault in new[] { "the create times out and the record is there", "the create times out and no record is there", "its id is taken and it is not read", "its id is taken and it is not found" })
+                data.Add(write, fault);
+        }
+
+        return data;
+    }
+
+    /// <summary>The create of each route's Decision Record was sent and its end is not known. The same request again finishes it, with one record.</summary>
+    [Theory]
+    [MemberData(nameof(NotConfirmedRecords))]
+    public async Task ARecordWhoseCreateIsNotConfirmed_NeverSaysThatNothingWasChanged_AndTheSameRequestFinishesIt(string write, string fault)
+    {
+        var send = await ReadyToSend(write);
+        var records = _recordStore.Created.Count;
+        var raises = _engine.Raises.Count;
+        string? hidden = null;
+        void HiddenFromTheLookup(Entity record)
+        {
+            hidden = record.GetAttributeValue<string>("sprk_steps");
+            record["sprk_steps"] = "[]";
+        }
+
+        _recordStore.BeforeCreate = created =>
+        {
+            _recordStore.BeforeCreate = null;
+            if (fault != "the create times out and no record is there")
+            {
+                var landed = Copy(created);
+                landed["createdby"] = new EntityReference("systemuser", DecisionRecordWriterTests.WriterUser);
+                _recordStore.Created.Add(landed);
+            }
+
+            if (fault.StartsWith("the create", StringComparison.Ordinal))
+                throw new TimeoutException("scripted");
+            if (fault == "its id is taken and it is not read")
+                _recordStore.LookupFault = new TimeoutException("scripted");
+            else
+                HiddenFromTheLookup(_recordStore.Created[^1]);
+        };
+
+        IsNotConfirmed(RefusalIn(await send()));
+        _engine.Raises.Should().HaveCount(raises);
+
+        _recordStore.LookupFault = null;
+        if (hidden is { } steps)
+            _recordStore.Created[^1]["sprk_steps"] = steps;
+        (await send()).Should().NotBeOfType<Microsoft.AspNetCore.Http.HttpResults.ProblemHttpResult>();
+        _recordStore.Created.Should().HaveCount(records + 1);
+        _engine.Raises.Should().HaveCount(raises + 1);
+    }
+
+    /// <summary>Dataverse refused the create for a missing privilege: that wrote nothing, so the answer says so.</summary>
+    [Theory]
+    [InlineData("close")]
+    [InlineData("statement")]
+    [InlineData("true outcome")]
+    [InlineData("administrator")]
+    public async Task ARecordThatDataverseRefused_ChangesNothing(string write)
+    {
+        var send = await ReadyToSend(write);
+        _recordStore.BeforeCreate = _ => throw new System.ServiceModel.FaultException<OrganizationServiceFault>(
+            new OrganizationServiceFault { ErrorCode = unchecked((int)0x80040220) }, new System.ServiceModel.FaultReason("scripted"));
+
+        (await IsRefusedWithNothingWritten(send, 500, IpErrorCodes.CheckFailed)).Should().Contain("nothing was changed");
+    }
+
+    /// <summary>The request of one route, with everything there that it needs.</summary>
+    private async Task<Func<Task<IResult>>> ReadyToSend(string write)
+    {
+        switch (write)
+        {
+            case "close":
+                ByHand();
+                return () => SendPeriodClose(seen: "1");
+            case "statement":
+                await AClosedPeriod();
+                return () => SendStatement();
+        }
+
+        var statement = await AStatedMistake();
+        if (write == "true outcome")
+            return () => SendTrueOutcome(statement, Paid);
+        SomebodyChanged(statement);
+        return () => SendAdministratorsOutcome(statement, Paid);
     }
 
     // ── Who, whether, then the row ────────────────────────────────────────────────────────────────────────────────────
@@ -316,6 +478,36 @@ public sealed partial class IpRenewalDecisionWriterTests
         _steps.Should().BeEmpty(what);
     }
 
+    /// <summary>
+    /// The whole way (slice S7): closed, stated as a mistake, the right lapses and is reinstated, and the true outcome is recorded. While the statement stands, the
+    /// period is not paid for the reinstatement; a right that closes keeps the statement, and it is still in force when the right is active again.
+    /// </summary>
+    [Theory]
+    [InlineData(OtherChannel, Paid, null)]
+    [InlineData(NotPayable, Paid, null)]
+    [InlineData(OtherChannel, OtherChannel, null)]
+    [InlineData(OtherChannel, Abandoned, 4)]
+    public async Task AReinstatement_CountsAStatedPeriodAsNotPaid_UntilItsTrueOutcomeIsRecorded(string closed, string truth, int? lapsedAfter)
+    {
+        await AClosedPeriod(closed);
+        (await LapsedPeriodShown()).Should().BeNull("the row says that nothing is owed");
+
+        var statement = Answered<IpRenewalByHand.MistakeStated>(await SendStatement()).StatementId;
+        _time.Advance(TimeSpan.FromMinutes(1));
+        (await LapsedPeriodShown()).Should().Be(4);
+
+        CloseRight("LAPSED");
+        (await StillInForce()).Should().ContainSingle("a closed right keeps its statement").Which.StatementId.Should().Be(statement);
+        await IsRefusedWithNothingWritten(() => SendTrueOutcome(statement, truth), 409, IpErrorCodes.RenewalPeriodNotOpen);
+
+        _rights[Right].Attributes.Remove(IpStatusRules.LifecycleColumn);
+        _rights[Right].Attributes.Remove(IpStatusRules.ClosedReasonColumn);
+        (await StillInForce()).Should().ContainSingle().Which.StatementId.Should().Be(statement);
+        Answered<IpRenewalByHand.TrueOutcomeRecorded>(await SendTrueOutcome(statement, truth)).Outcome.Should().Be(truth);
+
+        (await LapsedPeriodShown()).Should().Be(lapsedAfter, truth);
+    }
+
     // ── The true outcome ──────────────────────────────────────────────────────────────────────────────────────────────
 
     [Theory]
@@ -342,7 +534,10 @@ public sealed partial class IpRenewalDecisionWriterTests
         (raise.DecisionRecordId, raise.StatementId, raise.OutcomeCode, raise.DueDate, raise.LastPayableDate)
             .Should().Be((record.Id, (Guid?)statement, truth, new DateOnly(2026, 6, 1), new DateOnly(2026, 12, 1)));
         _engine.RowWhenRaised[^1].Should().Be(stored);
-        (await StillInForce()).Should().BeEmpty();
+        var statements = await StatementsNow();
+        (statements.InForce.Count, statements.SettledNotTrusted.Count).Should().Be((0, 0));
+        statements.Settled.Should().Equal(
+            new IpSettledMistake(Right, statement, Renewal, null, 4) { MistakenOutcome = closed, TrueOutcome = truth, AnswerId = record.Id });
         next?.RowVersion.Should().Be("1", "the next period stays as it is");
         _handLog.Messages.Concat(_log.Messages).Should().NotContain(m => m.Contains("secret-qwop") || m.Contains(IpPeriodCloseSamples.Reference));
     }
@@ -576,7 +771,16 @@ public sealed partial class IpRenewalDecisionWriterTests
         ((IpTrueOutcomeFacts)IpPeriodCloseRecords.StatedFactsOf(answer)!).StatementNotTrustedCode.Should().Be(why);
         answer.GetAttributeValue<EntityReference>("sprk_confirmedby").Id.Should().Be(Ben);
         _records[statement].Attributes.Should().BeEquivalentTo(before.Attributes);
-        (await StillInForce()).Should().BeEmpty();
+        // Settled, and never as a trusted statement: its own record is still the damaged one, so what it names as the mistake is not told.
+        var statements = await StatementsNow();
+        (statements.InForce.Count, statements.Settled.Count).Should().Be((0, 0));
+        statements.SettledNotTrusted.Should().Equal(new IpSettledMistake(Right, statement, Renewal, null, 4)
+        {
+            TrueOutcome = truth,
+            AnswerId = answer.Id,
+            NotTrustedCode = why,
+            NotTrustedId = statement,
+        });
         LastMistakeRaise().StatementId.Should().Be(statement);
 
         // The same request again; and somebody else's.

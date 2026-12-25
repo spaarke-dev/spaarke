@@ -2,6 +2,7 @@ using FluentAssertions;
 using Spaarke.Dataverse.Ip;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
+using Sprk.Bff.Api.Tests.Shared.Ip;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
@@ -37,7 +38,26 @@ public sealed class IpReinstatementRulesTests
         IpRenewalHistory.Judge(rows, Right, App, new Dictionary<Guid, IpRenewalCreatorKind>(), skippedThroughPeriod: null)
             .Should().BeOfType<IpRenewalJudgedHistory<IpRenewalDecisionRow>.Readable>().Subject;
 
-    private static IpLapsedPeriod Lapsed(params IpRenewalDecisionRow[] rows) => IpReinstatementRules.LapsedPeriod(History(rows), ReinstatedOn);
+    private static IpLapsedPeriod Lapsed(params IpRenewalDecisionRow[] rows) => LapsedWith([], rows);
+
+    private static IpLapsedPeriod LapsedWith(IReadOnlyList<IpClosedByMistake> inForce, params IpRenewalDecisionRow[] rows) =>
+        IpReinstatementRules.LapsedPeriod(History(rows), ReinstatedOn, inForce);
+
+    /// <summary>A period that a person closed.</summary>
+    private static IpRenewalDecisionRow Closed(int period, string? due = null, long outcome = IpFactCodes.OutcomePaidOtherChannel) => Row(period, outcome, due) with
+    {
+        CreatedOn = IpPeriodCloseSamples.RowCreatedAt.AddMilliseconds(300),
+        DecidedOn = IpPeriodCloseSamples.ClosedAt,
+    };
+
+    /// <summary>The statement in force that <paramref name="row"/> was closed by mistake, as the reader gives it.</summary>
+    private static IpClosedByMistake Stated(IpRenewalDecisionRow row, string? notTrusted = null, bool readable = true) =>
+        new(Right, IpPeriodCloseSamples.Mistake(Right, row.PeriodNumber!.Value, row.DesignItemId, IpRenewalDecisionKey.OutcomeText(row.Outcome), row.DecidedOn).RecordId, null)
+        {
+            RenewalId = readable ? row.Id : null,
+            PeriodNumber = readable ? row.PeriodNumber : null,
+            NotTrustedCode = notTrusted,
+        };
 
     private const long PipelineLapsed = IpRenewalDecisionRules.PipelineLapsed;
     private const long OutcomeAbandoned = IpFactCodes.OutcomeAbandoned;
@@ -140,6 +160,100 @@ public sealed class IpReinstatementRulesTests
     [Fact]
     public void NoRow_IsNoLapsedPeriod() => Lapsed().Should().Be(new IpLapsedPeriod(null, null, null, false));
 
+    // ── A period stated as closed by mistake (close a renewal period by hand, slice S7) ───────────────────────────────────────────
+
+    [Theory]
+    [InlineData(IpFactCodes.OutcomePaidOtherChannel)]
+    [InlineData(IpFactCodes.OutcomeNotPayable)]
+    public void AStatedMistake_IsNoPayment_AndIsTheLapsedPeriodWhenItWasDue(long outcome)
+    {
+        var closed = Closed(5, "2026-03-31", outcome);
+
+        Lapsed(closed).Period.Should().BeNull("the row alone says that nothing was owed");
+        LapsedWith([Stated(closed)], closed).Should().Be(new IpLapsedPeriod(5, new DateOnly(2026, 3, 31), StillOpen: false, HasDesignItemRows: false),
+            "the row still holds an outcome");
+        LapsedWith([Stated(closed)], closed with { DueDate = ReinstatedOn }).Period.Should().BeNull("not due before the office's decision");
+        LapsedWith([Stated(closed)], closed with { DueDate = null }).Period.Should().BeNull();
+    }
+
+    [Fact]
+    public void AStatedMistake_DoesNotHideTheLapseOfAnEarlierPeriod_AndAnotherPeriodsPaymentStillDoes()
+    {
+        var (abandoned, later) = (Row(4, OutcomeAbandoned, "2025-03-31"), Closed(5, "2027-03-31"));
+        Lapsed(abandoned, later).Period.Should().BeNull("period 5 is paid");
+        LapsedWith([Stated(later)], abandoned, later).Period.Should().Be(4);
+        LapsedWith([Stated(later)], abandoned, later, Row(6, IpFactCodes.OutcomePaid)).Period.Should().BeNull("period 6 is paid, and nobody says it is not");
+        LapsedWith([Stated(Closed(7))], abandoned, later).Period.Should().BeNull("the statement is about another period");
+    }
+
+    /// <summary>A record that cannot be read names no period; its id says which row it is about.</summary>
+    [Fact]
+    public void AStatementThatIsNotTrusted_CountsAsWell_AndOneThatCannotBeReadIsFoundByItsId()
+    {
+        var (closed, other) = (Closed(5, "2026-03-31"), Closed(6, "2026-04-30"));
+
+        foreach (var stated in new[] { Stated(closed, IpPeriodCloseRecords.ChangedCode), Stated(closed, IpPeriodCloseRecords.UnreadableFactsCode, readable: false) })
+        {
+            LapsedWith([stated], closed).Period.Should().Be(5);
+            IpClosedByMistakeRules.LapseAnswer(closed, [stated]).Should().Be(IpLapseAnswer.NotKnownYet);
+            IpClosedByMistakeRules.LapseAnswer(other, [stated]).Should().Be(IpLapseAnswer.DoNotLapse);
+        }
+
+        var unreadable = Stated(closed, IpPeriodCloseRecords.UnreadableFactsCode, readable: false);
+        foreach (var moved in new[]
+                 {
+                     closed with { DecidedOn = IpPeriodCloseSamples.ClosedAt.AddSeconds(1) }, closed with { CreatedOn = IpPeriodCloseSamples.RowCreatedAt.AddSeconds(1) },
+                     closed with { Outcome = IpFactCodes.OutcomePaid },
+                 })
+        {
+            IpClosedByMistakeRules.LapseAnswer(moved, [unreadable]).Should().Be(IpLapseAnswer.DoNotLapse, "the row is no longer what it was stated about");
+        }
+    }
+
+    /// <summary>What the lapse job of task 064f must ask, for a period whose last payable date has passed.</summary>
+    [Fact]
+    public void PastItsLastPayableDate_AStatedPeriodIsNotKnownYet_AndNeverALapse()
+    {
+        var now = new DateTime(2026, 12, 9, 0, 1, 0, DateTimeKind.Utc);
+        var closed = Closed(5, "2026-06-08") with { GraceEnd = new DateOnly(2026, 12, 8) };
+        IpRenewalDecisionRules.LapseDatePassed(closed, now).Should().BeTrue();
+
+        IpClosedByMistakeRules.LapseAnswer(closed, []).Should().Be(IpLapseAnswer.DoNotLapse);
+        IpClosedByMistakeRules.LapseAnswer(closed, [Stated(closed)]).Should().Be(IpLapseAnswer.NotKnownYet);
+        IpClosedByMistakeRules.LapseAnswer(closed, [Stated(closed, IpPeriodCloseRecords.ChangedCode)]).Should().Be(IpLapseAnswer.NotKnownYet);
+
+        // Settled: the statement is gone, and the row answers.
+        IpClosedByMistakeRules.LapseAnswer(closed with { Outcome = IpFactCodes.OutcomePaid }, []).Should().Be(IpLapseAnswer.DoNotLapse);
+        var abandoned = closed with { Outcome = OutcomeAbandoned, Decision = IpRenewalDecisionRules.DecisionAbandon };
+        IpClosedByMistakeRules.LapseAnswer(abandoned, []).Should().Be(IpLapseAnswer.Lapse);
+        IpClosedByMistakeRules.LapseAnswer(abandoned, [Stated(closed)]).Should().Be(IpLapseAnswer.NotKnownYet, "a statement in force comes first");
+    }
+
+    [Theory]
+    [InlineData(null, null, null, false)] // still open: nobody has given it up
+    [InlineData(IpFactCodes.OutcomeOnHold, null, null, false)]
+    [InlineData(IpFactCodes.OutcomePaid, IpRenewalDecisionRules.DecisionAbandon, null, false)]
+    [InlineData(IpFactCodes.OutcomePaidOtherChannel, null, null, false)]
+    [InlineData(IpFactCodes.OutcomeNotPayable, null, null, false)]
+    [InlineData(IpFactCodes.OutcomeCancelled, null, null, false)]
+    [InlineData(null, IpRenewalDecisionRules.DecisionAbandon, null, true)]
+    [InlineData(OutcomeAbandoned, null, null, true)]
+    [InlineData(null, null, PipelineLapsed, true)]
+    public void WithoutAStatement_TheRowAnswers(long? outcome, long? decision, long? pipeline, bool lapses) =>
+        IpClosedByMistakeRules.LapseAnswer(Row(5, outcome, "2026-03-31", pipeline, decision), []).Should().Be(lapses ? IpLapseAnswer.Lapse : IpLapseAnswer.DoNotLapse);
+
+    /// <summary>Whether it is stated as a mistake is not asked there: the row's own abandonment or lapse is what the stage route goes by.</summary>
+    [Theory]
+    [InlineData(IpFactCodes.OutcomePaidOtherChannel)]
+    [InlineData(IpFactCodes.OutcomeNotPayable)]
+    public void AStatedMistakeAlone_IsNotALapse(long outcome)
+    {
+        var closed = Closed(5, "2026-03-31", outcome);
+        IpClosedByMistakeRules.LapseAnswer(closed, [Stated(closed)]).Should().Be(IpLapseAnswer.NotKnownYet);
+
+        IpReinstatementRules.ShowsALapse(History(closed), new DateTime(2026, 12, 9, 0, 0, 0, DateTimeKind.Utc)).Should().BeFalse();
+    }
+
     // ── Whether the history shows a lapse at all (the stage route) ────────────────────────────────────────────────────────────────
 
     [Theory]
@@ -171,7 +285,7 @@ public sealed class IpReinstatementRulesTests
     {
         var history = History(Row(5, outcome, "2026-03-31", PipelineLapsed), Row(6, IpFactCodes.OutcomePaid));
 
-        IpReinstatementRules.LapsedPeriod(history, ReinstatedOn).Period.Should().BeNull();
+        IpReinstatementRules.LapsedPeriod(history, ReinstatedOn, []).Period.Should().BeNull();
         IpReinstatementRules.ShowsALapse(history, new DateTime(2026, 12, 9, 0, 0, 0, DateTimeKind.Utc)).Should().BeTrue();
     }
 

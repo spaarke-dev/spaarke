@@ -151,7 +151,8 @@ internal sealed partial class IpRenewalByHand
 
     /// <summary>
     /// States that period <paramref name="renewalId"/> was closed by mistake. A statement that is there already is checked before anything is answered about it:
-    /// one that cannot be trusted is never a success, and neither is one that was written a moment ago and does not read back as trusted.
+    /// one that cannot be trusted is never a success. One that was written a moment ago and does not read back as trusted is not confirmed; the same request
+    /// again then finds it, and hears what is wrong with it.
     /// </summary>
     internal Task<IResult> StateMistakeAsync(Guid renewalId, JsonElement body, string? callerToken, string traceId, CancellationToken ct) => AnswerAsync(renewalId, traceId, async () =>
     {
@@ -178,30 +179,27 @@ internal sealed partial class IpRenewalByHand
         if (stored is null && (RightClosed(look) ?? (request.RowVersion != row.RowVersion ? Changed : null)) is { } refusal)
             return (null, refusal);
 
-        DecisionRecordWriteResult written;
-        try
+        return await FromTheWriteOnAsync(renewalId, async () =>
         {
-            // It decides as well whether a statement that is there is this request's: the same person and the same reason.
-            written = await _records.WriteIpPeriodCorrectionAsync(
-                IpPeriodCorrection.Mistake(facts, caller.Person, request.Reason), _reinstatements.NewIdentities(), CancellationToken.None).ConfigureAwait(false);
-        }
-        catch (DecisionRecordRefusedException refused) when (refused.IsOtherContent)
-        {
-            return (null, AlreadyStated);
-        }
-        catch (Exception ex) when (ex is not DecisionRecordRefusedException)
-        {
-            // The create was sent, or may have been: the record is the whole change here.
-            _logger.LogError("{Tag} statement not confirmed | RenewalId: {RenewalId} | Exception: {ExceptionType}", Tag, renewalId, ex.GetType().Name);
-            return (null, RefusalOf(IpRenewalDecisionRules.UnavailableCode));
-        }
+            DecisionRecordWriteResult written;
+            try
+            {
+                // It decides as well whether a statement that is there is this request's: the same person and the same reason.
+                written = await _records.WriteIpPeriodCorrectionAsync(
+                    IpPeriodCorrection.Mistake(facts, caller.Person, request.Reason), _reinstatements.NewIdentities(), CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (DecisionRecordRefusedException refused) when (refused.IsOtherContent)
+            {
+                return (null, AlreadyStated);
+            }
 
-        if (await TrustOfAsync(facts.RecordId, caller, CancellationToken.None).ConfigureAwait(false) is not IpPeriodRecordTrust.Trusted and var kept)
-            return (null, NotUsable(kept));
+            if (await TrustOfAsync(facts.RecordId, caller, CancellationToken.None).ConfigureAwait(false) is not IpPeriodRecordTrust.Trusted and var kept)
+                return (null, kept is IpPeriodRecordTrust.NotTrusted ? NotConfirmed : NotUsable(kept));
 
-        var raised = await IpPeriodCloseRaise.AfterStatementAsync(
-            () => _gateway, facts, row.DueDate!.Value, row.GraceEnd ?? row.DueDate.Value, _time.GetUtcNow(), caller.Person, _logger).ConfigureAwait(false);
-        return (Results.Ok(new MistakeStated(renewalId, facts.RecordId, written.AlreadyRecorded, FollowsLater(raised))), null);
+            var raised = await IpPeriodCloseRaise.AfterStatementAsync(
+                () => _gateway, facts, row.DueDate!.Value, row.GraceEnd ?? row.DueDate.Value, _time.GetUtcNow(), caller.Person, _logger).ConfigureAwait(false);
+            return (Results.Ok(new MistakeStated(renewalId, facts.RecordId, written.AlreadyRecorded, FollowsLater(raised))), null);
+        }).ConfigureAwait(false);
     }, ct);
 
     /// <summary>The statement that would be about the row as it is: null unless a person can have closed it with that outcome.</summary>
@@ -293,9 +291,13 @@ internal sealed partial class IpRenewalByHand
             return (null, refusal);
         }
 
-        await _records.WriteIpPeriodCorrectionAsync(
-            IpPeriodCorrection.TrueOutcome(facts, row.DecidedOn, request.Reason, request.Reference), _reinstatements.NewIdentities(), CancellationToken.None).ConfigureAwait(false);
-        return await TrueOutcomeRecordedAsync(caller, request, facts, look, repeat: false).ConfigureAwait(false);
+        return await FromTheWriteOnAsync(caller.RenewalId, async () =>
+        {
+            await _records.WriteIpPeriodCorrectionAsync(
+                IpPeriodCorrection.TrueOutcome(facts, row.DecidedOn, request.Reason, request.Reference), _reinstatements.NewIdentities(), CancellationToken.None)
+                .ConfigureAwait(false);
+            return await TrueOutcomeRecordedAsync(caller, request, facts, look, repeat: false).ConfigureAwait(false);
+        }).ConfigureAwait(false);
     }
 
     /// <summary>W5 writes the row with the outcome that <paramref name="facts"/> record, or says that it already holds it; then the raise.</summary>
@@ -333,7 +335,7 @@ internal sealed partial class IpRenewalByHand
             switch (await TrustOfAsync(candidate.RecordId, caller, ct).ConfigureAwait(false))
             {
                 case IpPeriodRecordTrust.Trusted { Facts: IpTrueOutcomeFacts recorded } when IpRenewalDecisionRules.HoldsRecord(look.Row!, recorded, caller.Person):
-                    return await TrueOutcomeRecordedAsync(caller, request, recorded, look, repeat: true).ConfigureAwait(false);
+                    return await FromTheWriteOnAsync(caller.RenewalId, () => TrueOutcomeRecordedAsync(caller, request, recorded, look, repeat: true)).ConfigureAwait(false);
                 case IpPeriodRecordTrust.Unavailable:
                     return (null, MistakeUnreadable);
             }

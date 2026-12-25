@@ -15,7 +15,7 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// one for the renewal rows they name; one for the reinstatements of the rights with a statement in force (<see cref="IpReinstatementReader"/>). The last two
 /// are left out when no statement needs them. The rule itself is <see cref="IpClosedByMistakeRules"/>.</para>
 /// <para><b>Not trusted.</b> A statement that is not trusted is returned with its code, never left out. An answer that is not trusted ends nothing. Each is
-/// one Warning.</para>
+/// one Warning. A statement that ended is settled only when both its records are trusted; else it is listed apart, with the code.</para>
 /// <para><b>What it throws for</b>, each with one Error that carries its code: the Ontology writer's identity is not known; a query fails or fills its page;
 /// a record cannot be checked now; the right's reinstatement cannot be read. A reinstatement that is not trusted skips nothing, as for every reader of
 /// it.</para>
@@ -61,7 +61,7 @@ internal sealed class IpClosedByMistakeReader
     internal async Task<IReadOnlyList<IpClosedByMistake>> ReadInForceAsync(IReadOnlyCollection<Guid> rightIds, CancellationToken ct) =>
         (await ReadAsync(rightIds, ct).ConfigureAwait(false)).InForce;
 
-    /// <summary><see cref="ReadInForceAsync"/>, with the statements that ended with answers that do not agree.</summary>
+    /// <summary><see cref="ReadInForceAsync"/>, with the statements that ended: with a true outcome, or with answers that do not agree.</summary>
     /// <exception cref="InvalidOperationException">It could not be told (remarks).</exception>
     /// <exception cref="OperationCanceledException">The caller cancelled.</exception>
     internal async Task<IpMistakeStatements> ReadAsync(IReadOnlyCollection<Guid> rightIds, CancellationToken ct)
@@ -76,8 +76,8 @@ internal sealed class IpClosedByMistakeReader
         var statements = await JudgedAsync(records, IpPeriodRecordKind.Mistake, rights, identities, ct).ConfigureAwait(false);
         if (statements.Count == 0)
             return new IpMistakeStatements([], []);
-        var answers = (await JudgedAsync(records, IpPeriodRecordKind.TrueOutcome, rights, identities, ct).ConfigureAwait(false))
-            .Where(a => a.Code is null && a.Facts is IpTrueOutcomeFacts).Select(a => (a.Row.Id, Facts: (IpTrueOutcomeFacts)a.Facts!)).ToList();
+        var judgedAnswers = await JudgedAsync(records, IpPeriodRecordKind.TrueOutcome, rights, identities, ct).ConfigureAwait(false);
+        var answers = judgedAnswers.Where(a => a.Code is null && a.Facts is IpTrueOutcomeFacts).Select(a => (a.Row.Id, Facts: (IpTrueOutcomeFacts)a.Facts!)).ToList();
 
         var rows = await RowsAsync(rights, statements.Select(s => s.Facts?.RenewalId).OfType<Guid>().Concat(answers.Select(a => a.Facts.RenewalId)), ct)
             .ConfigureAwait(false);
@@ -86,6 +86,7 @@ internal sealed class IpClosedByMistakeReader
         var inForce = new List<(Entity Row, Guid RightId, IpPeriodRecordFacts? Facts, string? Code)>();
         var clashes = new List<IpMistakeAnswerClash>();
         var ofEarlierRows = new List<Guid>();
+        var settled = new List<IpSettledMistake>();
         foreach (var statement in statements)
         {
             var written = IpClosedByMistakeRules.AnswersWritten(
@@ -102,6 +103,11 @@ internal sealed class IpClosedByMistakeReader
                 inForce.Add(statement);
             else if (IpClosedByMistakeRules.Clash(written, DecidedOnOf) is { Count: > 0 } clash)
                 clashes.Add(new IpMistakeAnswerClash(statement.RightId, written[0].Facts.RenewalId, statement.Row.Id, clash));
+            else if (written.Count > 0)
+                settled.Add(SettledOf(statement, written, DecidedOnOf));
+            else if (row is not null && judgedAnswers.FirstOrDefault(a => a.Code is not null && a.RightId == statement.RightId
+                         && a.Facts is IpTrueOutcomeFacts facts && facts.StatementId == statement.Row.Id && facts.RenewalId == row.Id) is { Code: { } code } notTrusted)
+                settled.Add(SettledOf(statement, notTrusted.Facts!) with { NotTrustedCode = code, NotTrustedId = notTrusted.Row.Id });
         }
 
         var limits = await SkipLimitsAsync(inForce.Select(s => s.RightId).Distinct().ToList(), identities, ct).ConfigureAwait(false);
@@ -109,8 +115,31 @@ internal sealed class IpClosedByMistakeReader
             inForce.Select(s => AnswerOf(s, s.Facts is { } facts ? rows.GetValueOrDefault(facts.RenewalId) : null, limits[s.RightId]))
                 .OrderBy(s => s.StatedOn).ThenBy(s => s.StatementId).ToList(),
             clashes)
-        { OfEarlierRows = ofEarlierRows };
+        {
+            OfEarlierRows = ofEarlierRows,
+            Settled = settled.Where(s => s.NotTrustedCode is null).ToList(),
+            SettledNotTrusted = settled.Where(s => s.NotTrustedCode is not null).ToList(),
+        };
     }
+
+    /// <summary>A statement that ended with <paramref name="written"/>, which is not empty and not a clash. For a record that is not trusted the period comes from
+    /// the trusted answers alone.</summary>
+    private static IpSettledMistake SettledOf(
+        (Entity Row, Guid RightId, IpPeriodRecordFacts? Facts, string? Code) statement,
+        IReadOnlyList<(Guid RecordId, IpTrueOutcomeFacts Facts)> written, Func<Guid, DateTime?> decidedOnOf)
+    {
+        var answer = IpClosedByMistakeRules.SettledWith(written, decidedOnOf);
+        return SettledOf(statement, written[0].Facts) with
+        {
+            TrueOutcome = answer?.Facts.TrueOutcome,
+            AnswerId = answer?.RecordId,
+            NotTrustedCode = statement.Code,
+            NotTrustedId = statement.Code is null ? null : statement.Row.Id,
+        };
+    }
+
+    private static IpSettledMistake SettledOf((Entity Row, Guid RightId, IpPeriodRecordFacts? Facts, string? Code) statement, IpPeriodRecordFacts period) =>
+        new(statement.RightId, statement.Row.Id, period.RenewalId, period.DesignItemId, period.PeriodNumber) { MistakenOutcome = TrustedFactsOf(statement)?.MistakenOutcome };
 
     private static IpMistakeStatementFacts? TrustedFactsOf((Entity Row, Guid RightId, IpPeriodRecordFacts? Facts, string? Code) statement) =>
         statement.Code is null ? (IpMistakeStatementFacts)statement.Facts! : null;

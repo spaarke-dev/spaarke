@@ -50,6 +50,6 @@ internal sealed partial class IpRenewalDecisionWriter
         if (look is not { Problem: null, Row: { } row })
             return look.Problem ?? IpRenewalDecisionRules.NotFoundCode;
         var me = await _entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
-        return await LaterPeriodProblemAsync(row, look.Period, rightId, me, ct).ConfigureAwait(false);
+        return (await LaterPeriodProblemAsync(row, look.Period, rightId, me, ct).ConfigureAwait(false)).Problem;
     }
 }

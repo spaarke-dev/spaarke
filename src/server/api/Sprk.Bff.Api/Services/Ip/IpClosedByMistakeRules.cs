@@ -50,6 +50,32 @@ internal sealed record IpClosedByMistake(Guid RightId, Guid StatementId, DateTim
 /// <param name="AnswerIds">The Decision Records of the answers.</param>
 internal sealed record IpMistakeAnswerClash(Guid RightId, Guid RenewalId, Guid StatementId, IReadOnlyList<Guid> AnswerIds);
 
+/// <summary>A statement "closed by mistake" that has ended because a true outcome was recorded and the row was written with it. Ids and codes only.</summary>
+/// <param name="RightId">The right the statement is about.</param>
+/// <param name="StatementId">Its Decision Record.</param>
+/// <param name="RenewalId">The renewal row.</param>
+/// <param name="DesignItemId">The period's design item; null for a right that renews as a whole.</param>
+/// <param name="PeriodNumber">The period.</param>
+internal sealed record IpSettledMistake(Guid RightId, Guid StatementId, Guid RenewalId, Guid? DesignItemId, int PeriodNumber)
+{
+    /// <summary>The outcome the statement names as the mistake; null when its record is not trusted.</summary>
+    internal string? MistakenOutcome { get; init; }
+
+    /// <summary>The true outcome that the row was written with; null, as <see cref="AnswerId"/>, when its record is not trusted, and when the row was written
+    /// again since and its answers do not agree, so that nothing says which of them it held (<see cref="IpClosedByMistakeRules.SettledWith"/>). It is not what the
+    /// row holds now: a later decision can have changed that.</summary>
+    internal string? TrueOutcome { get; init; }
+
+    /// <summary>The Decision Record of the true outcome.</summary>
+    internal Guid? AnswerId { get; init; }
+
+    /// <summary>Why a record of this is not trusted (a code of <see cref="IpPeriodCloseRecords"/>); null when both are.</summary>
+    internal string? NotTrustedCode { get; init; }
+
+    /// <summary>The record <see cref="NotTrustedCode"/> is about: the statement's own, or that of its true outcome.</summary>
+    internal Guid? NotTrustedId { get; init; }
+}
+
 /// <summary>What <see cref="IpClosedByMistakeReader"/> says of a set of rights.</summary>
 /// <param name="InForce">The statements in force, oldest first.</param>
 /// <param name="Clashes">The statements that ended with answers that do not agree.</param>
@@ -58,6 +84,28 @@ internal sealed record IpMistakeStatements(IReadOnlyList<IpClosedByMistake> InFo
     /// <summary>The trusted statements about a row that was deleted and created again since: none is in force, and no answer to one belongs on the row that is
     /// there now.</summary>
     internal IReadOnlyList<Guid> OfEarlierRows { get; init; } = [];
+
+    /// <summary>The trusted statements that ended with a trusted true outcome, each about the row that is there now.</summary>
+    internal IReadOnlyList<IpSettledMistake> Settled { get; init; } = [];
+
+    /// <summary>The statements that ended, but not with two trusted records, so they are never among <see cref="Settled"/>. Either the statement's own record is not
+    /// trusted and the row was written with a trusted true outcome: what an administrator's true outcome leaves behind, because the damaged record stays as it is
+    /// and nothing it says is used. Or the row was written again and the only true outcome recorded is not trusted, so that whether the row held it is not known.
+    /// </summary>
+    internal IReadOnlyList<IpSettledMistake> SettledNotTrusted { get; init; } = [];
+}
+
+/// <summary>What a renewal period says about the lapse of its right (<see cref="IpClosedByMistakeRules.LapseAnswer"/>).</summary>
+internal enum IpLapseAnswer
+{
+    /// <summary>Nothing says that the right lapsed for this period: it is paid, not payable, cancelled, or still open and not abandoned.</summary>
+    DoNotLapse,
+
+    /// <summary>The period is abandoned, or already recorded as lapsed.</summary>
+    Lapse,
+
+    /// <summary>The period is stated as closed by mistake, so nobody has said yet how it ended. It is told to a person, and the right does not lapse for it.</summary>
+    NotKnownYet,
 }
 
 /// <summary>
@@ -93,6 +141,33 @@ internal static class IpClosedByMistakeRules
                && Stored(mistakenDecidedOn) == Stored(row.DecidedOn);
     }
 
+    /// <summary>Whether <paramref name="stated"/> is about <paramref name="row"/>: it names it. What a record that cannot be read names is not known; it is about
+    /// the row whose own data give its id (<see cref="IpRenewalDecisionRules.StatementIdOf"/>), so the row must be read with its <c>createdon</c>.</summary>
+    internal static bool IsAbout(IpClosedByMistake stated, IpRenewalDecisionRow row)
+    {
+        ArgumentNullException.ThrowIfNull(stated);
+        ArgumentNullException.ThrowIfNull(row);
+        return stated.RenewalId is { } renewal
+            ? renewal == row.Id
+            : row is { RightId: { } right, PeriodNumber: { } period } && IpRenewalDecisionRules.StatementIdOf(row, right, period) == stated.StatementId;
+    }
+
+    /// <summary>
+    /// THE answer to whether a right lapses for a period, for the reinstatement (<see cref="IpReinstatementRules.LapsedPeriod"/>) and for the lapse job of task
+    /// 064f. A statement in force comes before everything the row holds, and one that is not trusted counts as one that is. It answers from the row and the
+    /// statements alone: whether the period's last payable date has passed is for the caller to ask as well, before the answer counts.
+    /// </summary>
+    /// <param name="row">The period's row, read with its <c>createdon</c>.</param>
+    /// <param name="inForce">The right's statements in force, from <see cref="IpClosedByMistakeReader"/>. When it throws, there is no answer.</param>
+    internal static IpLapseAnswer LapseAnswer(IpRenewalDecisionRow row, IReadOnlyList<IpClosedByMistake> inForce)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        ArgumentNullException.ThrowIfNull(inForce);
+        return inForce.Any(s => IsAbout(s, row)) ? IpLapseAnswer.NotKnownYet
+            : row.Pipeline == IpRenewalDecisionRules.PipelineLapsed || IpReinstatementRules.IsAbandoned(row) ? IpLapseAnswer.Lapse
+            : IpLapseAnswer.DoNotLapse;
+    }
+
     /// <summary>The answers that the row was written with, or that a later write of the row follows.</summary>
     /// <param name="statementId">The statement's Decision Record.</param>
     /// <param name="statedRenewal">The renewal the statement names; null when it cannot be read. An answer about another renewal is none to it.</param>
@@ -111,6 +186,19 @@ internal static class IpClosedByMistakeRules
             rowDecidedOn is { } row && IpRenewalDecisionKey.ToStoredSecond(row) >= answer.DecidedOnToWrite;
     }
 
+    /// <summary>Which of <paramref name="written"/> (<see cref="AnswersWritten"/>) settled the statement: the one whose decided-on the row holds. After a later write
+    /// of the row it is the last of them, while they agree on the outcome and the date it was paid; null when they do not, because nothing says which the row
+    /// held.</summary>
+    internal static (Guid RecordId, IpTrueOutcomeFacts Facts)? SettledWith(
+        IReadOnlyList<(Guid RecordId, IpTrueOutcomeFacts Facts)> written, Func<Guid, DateTime?> decidedOnOf)
+    {
+        ArgumentNullException.ThrowIfNull(written);
+        ArgumentNullException.ThrowIfNull(decidedOnOf);
+        var held = Held(written, decidedOnOf);
+        var from = held.Count > 0 ? held : written;
+        return from.Count == 0 || !Agree(from) ? null : from.OrderByDescending(a => a.Facts.DecidedOnToWrite).ThenBy(a => a.RecordId).First();
+    }
+
     /// <summary>Of <paramref name="written"/> (<see cref="AnswersWritten"/>), those that state exactly the decided-on the row holds and do not agree on the
     /// outcome or the date it was paid; empty when there is no such pair.</summary>
     internal static IReadOnlyList<Guid> Clash(
@@ -118,7 +206,15 @@ internal static class IpClosedByMistakeRules
     {
         ArgumentNullException.ThrowIfNull(written);
         ArgumentNullException.ThrowIfNull(decidedOnOf);
-        var held = written.Where(a => decidedOnOf(a.Facts.RenewalId) is { } row && IpRenewalDecisionKey.ToStoredSecond(row) == a.Facts.DecidedOnToWrite).ToList();
-        return held.Select(a => (a.Facts.TrueOutcome, a.Facts.PaidOn)).Distinct().Count() > 1 ? held.Select(a => a.RecordId).Order().ToList() : [];
+        var held = Held(written, decidedOnOf);
+        return Agree(held) ? [] : held.Select(a => a.RecordId).Order().ToList();
     }
+
+    /// <summary>The answers that state exactly the decided-on the row holds.</summary>
+    private static List<(Guid RecordId, IpTrueOutcomeFacts Facts)> Held(
+        IReadOnlyList<(Guid RecordId, IpTrueOutcomeFacts Facts)> written, Func<Guid, DateTime?> decidedOnOf) =>
+        written.Where(a => decidedOnOf(a.Facts.RenewalId) is { } row && IpRenewalDecisionKey.ToStoredSecond(row) == a.Facts.DecidedOnToWrite).ToList();
+
+    private static bool Agree(IReadOnlyList<(Guid RecordId, IpTrueOutcomeFacts Facts)> answers) =>
+        answers.Select(a => (a.Facts.TrueOutcome, a.Facts.PaidOn)).Distinct().Count() <= 1;
 }
