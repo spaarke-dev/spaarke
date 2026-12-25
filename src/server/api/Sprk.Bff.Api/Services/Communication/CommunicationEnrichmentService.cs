@@ -257,7 +257,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
         // (implied follow-up work vs a field-update proposal), so it is its own step/method, independent of
         // email-propose's allow-list gating.
         await RunStepAsync("email-create-task", communicationId,
-            () => RunEmailCreateTaskAsync(communicationId, message, triageResult, ct, ownerLookups));
+            () => RunEmailCreateTaskAsync(communicationId, direction, message, triageResult, ct, ownerLookups));
 
         // Attachment-grounded action extraction (task 041, FR-13): best-effort, non-fatal (NFR-04). Runs after
         // email-create-task; extracts an action stated ONLY in an attachment (grounded per-attachment on the
@@ -1321,9 +1321,9 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
     /// grounded in the already-produced triage output (hoisted, no second classification) — and, for each
     /// surviving candidate, either creates it immediately via the SHIPPED create-task write core
     /// (<see cref="IActionSeam.CreateTaskAsync"/> → <c>TaskActionCore</c>) when it carries NO concrete
-    /// deadline, or stores it PENDING (an <c>sprk_emailreviewlog</c> <c>Proposed</c> row — reusing task 030's
+    /// deadline and the message was received, or stores it PENDING (an <c>sprk_emailreviewlog</c> <c>Proposed</c> row — reusing task 030's
     /// Decision-1 pending-store pattern, no new table) for HUMAN CONFIRM when it DOES carry a deadline
-    /// (NFR-06 / ADR-015 — nothing deadline-bearing auto-finalizes). Every created/proposed item carries a
+    /// (NFR-06 / ADR-015 — nothing deadline-bearing auto-finalizes) or the message was sent (#4448). Every created/proposed item carries a
     /// citation to the source communication (email + locator).
     /// </summary>
     /// <remarks>
@@ -1344,9 +1344,9 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
     /// <para>
     /// <b>Uniform audit trail.</b> EVERY surviving candidate is stored as a <c>Proposed</c> row FIRST
     /// (<see cref="StoreCreateTaskProposedRowAsync"/>) — this is the citation-bearing audit record task 041
-    /// and any future review surface can read. A non-deadline-bearing candidate immediately gets a SECOND
+    /// and any future review surface can read. A candidate created at once gets a SECOND
     /// <c>Applied</c> row once the create succeeds (<see cref="WriteCreateTaskAppliedRowAsync"/>); a
-    /// deadline-bearing candidate's <c>Proposed</c> row is left OPEN (no later terminal row) — the exact
+    /// waiting candidate's <c>Proposed</c> row is left OPEN (no later terminal row) — the exact
     /// "open/pending" shape task 030/031/032 already established, reusing <see cref="LoadOpenProposalFieldsAsync"/>
     /// unmodified (it is generic over any <c>sprk_targetfield</c> string, sentinel or real) rather than
     /// forking a second idempotency query.
@@ -1359,7 +1359,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
     /// </para>
     /// </remarks>
     private async Task RunEmailCreateTaskAsync(
-        Guid communicationId, NormalizedMessage message, CommunicationTriageResult? triageResult, CancellationToken ct, Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
+        Guid communicationId, CommunicationDirection direction, NormalizedMessage message, CommunicationTriageResult? triageResult, CancellationToken ct, Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
     {
         try
         {
@@ -1440,21 +1440,26 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
                     continue;
                 }
 
+                // NFR-06 / ADR-015: deadline-bearing candidates NEVER auto-finalize. #4448 (owner 2026-12-25): nor does anything
+                // found in a sent message. A reply quotes the request it answers, and Spaarke's own emails describe the task just
+                // assigned, so creating at once would duplicate work that already exists.
+                var requireConfirm = candidate.DueDate.HasValue
+                    || direction == CommunicationDirection.Outgoing
+                    || message.MayBeSentBySaver;
                 var proposedRowId = await StoreCreateTaskProposedRowAsync(
-                    communicationId, entityLogicalName, recordId, sentinelField, candidate, ct, ownerLookups).ConfigureAwait(false);
+                    communicationId, entityLogicalName, recordId, sentinelField, candidate, requireConfirm, ct, ownerLookups).ConfigureAwait(false);
 
-                if (candidate.DueDate.HasValue)
+                if (requireConfirm)
                 {
-                    // NFR-06 / ADR-015: deadline-bearing candidates NEVER auto-finalize. The Proposed row is
-                    // left OPEN for human confirm; nothing is created here.
+                    // The Proposed row is left OPEN for human confirm; nothing is created here.
                     pendingCount++;
                     _logger.LogInformation(
-                        "Enrichment[email-create-task] deadline-bearing candidate '{Subject}' stored PENDING for human confirm (DueDate: {DueDate:yyyy-MM-dd}) | CommunicationId: {CommunicationId}.",
-                        candidate.Subject, candidate.DueDate, communicationId);
+                        "Enrichment[email-create-task] candidate '{Subject}' stored PENDING for human confirm (Direction: {Direction}, DueDate: {DueDate:yyyy-MM-dd}) | CommunicationId: {CommunicationId}.",
+                        candidate.Subject, direction, candidate.DueDate, communicationId);
                     continue;
                 }
 
-                // Non-deadline-bearing: create immediately via the SHIPPED create-task write core.
+                // Received and non-deadline-bearing: create immediately via the SHIPPED create-task write core.
                 var description = BuildCreatedTaskDescription(candidate, communicationId);
                 var createResult = await _actionSeam.CreateTaskAsync(
                     new CreateTaskRequest
@@ -1532,6 +1537,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
         Guid recordId,
         string sentinelField,
         TaskCandidate candidate,
+        bool requireConfirm,
         CancellationToken ct, Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
     {
         var suggestion = new
@@ -1550,7 +1556,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
             },
             reason = candidate.Reason,
             confidence = candidate.Confidence,
-            requireConfirm = candidate.DueDate.HasValue, // NFR-06/ADR-015: deadline-bearing requires confirm
+            requireConfirm, // NFR-06/ADR-015: deadline-bearing; #4448: sent
         };
         var suggestionJson = JsonSerializer.Serialize(suggestion);
 

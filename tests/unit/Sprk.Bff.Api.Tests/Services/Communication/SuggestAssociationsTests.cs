@@ -42,7 +42,8 @@ public class SuggestAssociationsTests
         ArchiveContainerId = "drive-1"
     };
 
-    private static CommunicationService BuildService(IGenericEntityService entityService)
+    /// <summary>The real service, able to rebuild a stored email (also used by the suggestion apply tests, #4448).</summary>
+    internal static CommunicationService BuildService(IGenericEntityService entityService)
     {
         var options = Options();
         var accountService = new CommunicationAccountService(
@@ -153,6 +154,28 @@ public class SuggestAssociationsTests
         var ex = await act.Should().ThrowAsync<SdapProblemException>();
         ex.Which.StatusCode.Should().Be(404);
         ex.Which.Code.Should().Be("COMMUNICATION_NOT_FOUND");
+    }
+
+    /// <summary>#4448: every reader of a rebuilt email's text reads BodyText, so an HTML body arrives there as text too.</summary>
+    [Theory]
+    [InlineData("<style>p{color:red}</style><p>The closing&nbsp;has <b>moved</b>.</p>", true, "The closing has moved .")]
+    [InlineData("Costs are < 5 & rising <soon>.", false, "Costs are < 5 & rising <soon>.")]
+    [InlineData(null, true, null)]
+    public async Task ReconstructEnvelopeAsync_GivesTheBodyAsText_AndKeepsTheHtml(string? body, bool isHtml, string? expectedText)
+    {
+        var communicationId = Guid.NewGuid();
+        var stored = new DataverseEntity("sprk_communication", communicationId);
+        stored["sprk_body"] = body;
+        stored["sprk_bodyformat"] = new OptionSetValue((int)(isHtml ? BodyFormat.HTML : BodyFormat.PlainText));
+        var entityService = new Mock<IGenericEntityService>();
+        entityService
+            .Setup(s => s.RetrieveAsync("sprk_communication", communicationId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(stored);
+
+        var (message, _) = await BuildService(entityService.Object).ReconstructEnvelopeAsync(communicationId, CancellationToken.None);
+
+        message.BodyText.Should().Be(expectedText);
+        message.BodyHtml.Should().Be(isHtml ? body : null);
     }
 
     // =========================================================================
