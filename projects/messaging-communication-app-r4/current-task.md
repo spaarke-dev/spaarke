@@ -8,8 +8,8 @@
 | Field | Value |
 |---|---|
 | **Active task** | **090 project wrap-up**, reopened by the owner 2026-12-24: "we need to complete all of these items" |
-| **Current step** | #4649 and **#4653 merged** (f7beae0f68; #4504 closed). **PR #4655** (`C:/wtm5`): own review done, findings fixed (16521778ee), master merged and pushed (e5e7a9ecaf); full suites running. PR #4643 ON HOLD for the owner (#4644) |
-| **Next action** | (a) #4655: read the suites, publish size, PR body numbers, send uac-r2 the head with the answers below; merge pinned when it agrees and every check is green. (b) #4652 (unblocked). (c) Dev deploy request to the release coordinator. (d) On the owner's answer: #4644, then #4643. (e) Remove `C:/wtm5` with the safe script after its PR merges |
+| **Current step** | #4649 and #4653 merged. **PR #4655** (`C:/wtm5`): head e5e7a9ecaf sent to uac-r2 with the answers below; waiting for its answer. **PR #4656** (`C:/wtm6`, #4652): head 943cb1cb0a, CI running; no access change, so no uac-r2 review. PR #4643 ON HOLD for the owner (#4644) |
+| **Next action** | (a) Merge #4655 pinned when uac-r2 agrees and every check is green; merge #4656 pinned when every check is green. (b) Then the dev deploy request to the release coordinator. (c) On the owner's answer: #4644, then #4643. (d) Remove `C:/wtm5`, `C:/wtm6` with the safe script after their PRs merge |
 
 ## Done
 - Server PR #4640 merged (dd5559c5e9): #4318, #4319, #4421, #4504 part 1, #4505, #4548. uac-r2 has the merge SHA.
