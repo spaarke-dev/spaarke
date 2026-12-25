@@ -47,13 +47,15 @@ public partial class IpStageChangeTests
     }
 
     /// <summary>The write faults with no answer, and Dataverse holds what <paramref name="stored"/> leaves.</summary>
-    private void TheWriteHasNoKnownOutcome(Action stored) =>
+    private void TheWriteHasNoKnownOutcome(Action stored) => TheWriteFaults(new TimeoutException("scripted"), stored);
+
+    private void TheWriteFaults(Exception fault, Action stored) =>
         _appOnly.Setup(e => e.UpdateIfRowVersionMatchesAsync(
                 It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
             .Returns(() =>
             {
                 stored();
-                return Task.FromException(new TimeoutException("scripted"));
+                return Task.FromException(fault);
             });
 
     private void NowStoredAt(Guid stage, long lifecycle, long version)
@@ -130,7 +132,8 @@ public partial class IpStageChangeTests
                 status = StatusCodes.Status403Forbidden;
                 break;
             default:
-                _writeFault = new DBConcurrencyException("the row version moved");
+                // Someone else moved the right on: its version is not the one this write was conditional on.
+                TheWriteFaults(new DBConcurrencyException("the row version moved"), () => NowStoredAt(Granted, InForce, version: 8));
                 break;
         }
 
@@ -138,6 +141,7 @@ public partial class IpStageChangeTests
 
         _writes.Should().BeEmpty();
         _reopens.Should().BeEmpty();
+        ReopenErrors.Should().BeEmpty();
     }
 
     [Fact]
