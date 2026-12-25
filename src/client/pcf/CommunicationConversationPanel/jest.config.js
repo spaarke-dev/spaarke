@@ -50,8 +50,8 @@ module.exports = {
     '^@spaarke/ui-components/dist/utils/openInDesktopApp$':
       '<rootDir>/CommunicationConversationPanel/__tests__/openInDesktopAppShim.ts',
     '^@spaarke/auth$': '<rootDir>/CommunicationConversationPanel/__tests__/authShim.ts',
-    // Task 012: the deep dist import of the BFF public feature-flag reader maps to its REAL source (React-only, no
-    // other imports), so the attachments test exercises the actual `/api/config` read against a stubbed `fetch`.
+    // Task 012: the deep dist import of the BFF public feature-flag reader maps to its REAL source (its own
+    // import, `@spaarke/auth/publicConfigReader`, resolves to the real package and must stay unmapped), so the attachments test exercises the actual `/api/config` read against a stubbed `fetch`.
     '^@spaarke/ui-components/dist/services/publicFeatureFlags$':
       '<rootDir>/../../shared/Spaarke.UI.Components/src/services/publicFeatureFlags.ts',
     // #2908: the deep dist import of the open-request launcher maps to its REAL source (plain DOM, no React).

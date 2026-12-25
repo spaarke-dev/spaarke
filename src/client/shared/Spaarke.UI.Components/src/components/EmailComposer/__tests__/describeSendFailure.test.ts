@@ -110,6 +110,30 @@ describe('describeSendFailure — one row per status', () => {
     );
   });
 
+  // MUTATION: dropping the sendOutcome branch brings back "Email not sent ... Try again shortly" for the first two.
+  it.each([500, 504, 408])(
+    '%i with an unknown outcome → it may have been sent; never "not sent" or "try again"',
+    status => {
+      const error = toSendCommunicationError(
+        apiErrorFor(status, {
+          code: 'GRAPH_SEND_FAILED',
+          title: 'Email Send Failed',
+          detail: 'The mail service did not confirm that the email was sent. Reference: corr-1',
+          correlationId: 'corr-1',
+          sendOutcome: 'Unknown',
+        })
+      );
+      expect(describeSendFailure(error)).toEqual({
+        title: 'Email may have been sent',
+        message:
+          'The mail service did not confirm that the email was sent. Check your Sent Items before sending it again. ' +
+          'Your draft is still here.',
+        reference: 'corr-1',
+      });
+      expect(mayHaveBeenSent(error)).toBe(true);
+    }
+  );
+
   it('503 keeps a meaningful server detail', () => {
     expect(describeSendFailure(sce(503, 'Microsoft Graph is throttling this mailbox')).message).toBe(
       "The email service couldn't send this right now. Try again shortly. " +

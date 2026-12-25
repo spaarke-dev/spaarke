@@ -13,6 +13,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/) conventions.
 - It also keeps folders that a desktop session which is not archived has worked in, and folders any session was started in within 14 days. A scratch folder that denies access is now "kept", not a failure.
 - `devops-project-archive` says that the script reads the marker's exact wording. Enforced by: `tests/scripts/Clean-DevMachine.Tests.ps1` (CI `agent-guard-tests`).
 
+###### 2026-12-25 - New customer environments keep deleted records
+
+Root `CLAUDE.md` unchanged (0 bytes). Owner decision, 2026-12-25.
+
+- **`provision-environment` Step 6e** runs the new `PRQ-C-15` check a second time after the run ("Keep deleted Dataverse records", 30 days). Enforced by: the prerequisite recipe in `scripts/provisioning-prereqs/prereqs.yaml`, which stops a run for a new environment without it.
+
 ###### 2026-12-24 - Sessions remove their own merged worktrees
 
 Root `CLAUDE.md` +279 bytes (one sentence in §16).
