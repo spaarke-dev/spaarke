@@ -1630,6 +1630,22 @@ back**: both slots must carry a GUID equal to H2a's writer, and never the stamp 
 T228). It refuses a URL not named for this customer and stops `worker-not-app-user` until the L2 Worker identity is a
 System Administrator application user there. **H10** follows (before H6 — §5.1).
 
+**Deleted records are kept for 30 days** (owner decision 2026-12-25; `PRQ-C-15`). Right after creating the environment, the
+operator turns on "Keep deleted Dataverse records" with 30 days in the Power Platform admin center. The run does not do it:
+Microsoft documents only the admin center for turning it on. The prerequisite check reads the result before the run, and the
+skill repeats it after the run (Step 6e), when the Spaarke tables exist.
+- **Only for environments created from 2026-12-25.** An older one is reported as not checked; turning it on there needs its
+  own owner go.
+- **It protects from the moment it is on.** Records deleted earlier cannot be restored, and it covers deletions, not changes
+  to a record.
+- **Restoring** needs the system administrator role: admin center → the environment → Settings → Data management → Deleted
+  Records → select the records → Restore. Restore a deleted record before the ones that were deleted along with it.
+- **What comes back** (tested on dev 2026-12-25: a contact restored through the Web API `Restore` action seconds after it was
+  deleted): the record with its values, owner and creation date; the lookups on other rows that the deletion had cleared; a
+  many-to-many link; and a note deleted with the contact. Not tested: a lookup pointed at another record in between, a restore
+  days later, other tables, restoring in the admin center.
+- **Storage:** kept records count towards the environment's Dataverse storage until the 30 days are over.
+
 **H6** imports **one solution, `SpaarkeMaster`**, from the provisioning-artifacts store — managed by default, unmanaged
 only when the intake says `solutionPackageType = unmanaged` (ADR-027 §3, amended 2026-10-07). It refuses to switch an
 environment's type and refuses a downgrade; an upgrade is `StageAndUpgrade`. Package definition, release, IAM and
@@ -3721,6 +3737,7 @@ These are **module-scoped** deployment / build workflows — NOT customer-provis
 
 | Date | Change | Source |
 |---|---|---|
+| 2026-12-25 | §7.4: deleted Dataverse records are kept for 30 days in every new environment (`PRQ-C-15`) | owner decision 2026-12-25 |
 | 2026-11-06 | §10.6 upgrade step: set each field-mapping rule's Sync Mode to its class (Assigned-To and filing One-time, plain data Manual Refresh) with `Set-FieldMappingRuleSyncMode.ps1`, dry run reviewed by the owner before `-Apply` | `field-mapping-server-write-path-r1` task 040 (DI-003 / #2181) |
 | 2026-08-17 | Initial consolidation (task 001 of `customer-provisioning-orchestration-r1`) | spec.md Gap 4 + R6 doc-drift carry-over; design.md §2 (3-generation fragmentation) |
 | 2026-08-25 | §12.5 (T1 exit-134 SIGABRT symptom recognition + recovery) + §12.6 (slot-persistence BINDING — `keyVaultReferenceIdentity` not copied by `--configuration-source`) added | task 202 A40 (auth-v4 §10.1 Δ4 + §10.2 CORRECTION; FR-37, T1/T5) |
