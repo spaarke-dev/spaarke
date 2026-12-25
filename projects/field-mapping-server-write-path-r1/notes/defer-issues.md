@@ -729,4 +729,40 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4657 |
 | **Failure** | Create, Repair and push sort rules by the order number only and otherwise keep the order Dataverse returns, which is not defined. With two rules on one column and the same number, the value can differ between runs, and between a bulk load (which breaks the tie by rule id) and Repair. Found by reading; not seen on real data. |
 | **Fix** | Execution Order, then rule id, in `CreateTimeFieldMapping.ApplyAll`, the push and its preview, with a test each that gives the rules in both orders; one line in the maker guide. |
+| **Status** | In Progress: PR #4674 (2026-12-25). |
+
+## DI-072 — Push Updates preview can differ from the push when two rules fill one column
+
+| Field | Value |
+|---|---|
+| **Urgency** | next-round |
+| **Filed** | 2026-12-25 |
+| **Source** | Review of the #4657 fix (by reading the code; not seen on real data) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4671 |
+| **Failure** | When the last rule reads a column the person's own read does not return, the preview lists the earlier rule's value and the push writes the last rule's. On a lookup that can name more than one table, two rules on it send two binds and the preview lists two values. |
+| **Fix** | List no change for a column whose last rule reads a column the person cannot read; keep one bind per target column, in the push and the preview together (`FieldMappingPushFamily.Plan`, `ApplyMappingsToChildRecordsAsync`). uac-r2 reviews. |
+| **Status** | Open. |
+
+## DI-073 — Two active field-mapping profiles for one table pair: which one applies is not defined
+
+| Field | Value |
+|---|---|
+| **Urgency** | next-round |
+| **Filed** | 2026-12-25 |
+| **Source** | Review of the #4657 fix (by reading the code; not seen on real data) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4672 |
+| **Failure** | `DataverseWebApiService.GetFieldMappingProfileWithRulesAsync` takes the first row without an order, so the rules applied can change between runs. |
+| **Fix** | A fixed order and a warning when more than one matches, or refuse the second active profile on save; one line in the maker guide. |
+| **Status** | Open. |
+
+## DI-074 — The copied-value log line also names a mapping rule whose value was replaced
+
+| Field | Value |
+|---|---|
+| **Urgency** | someday |
+| **Filed** | 2026-12-25 |
+| **Source** | Review of the #4657 fix (by reading the code; not seen on real data) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4673 |
+| **Failure** | The log names a rule as having copied a value although a later rule on the same column replaced it (`FieldMappingEndpoints`, `MappingSourceCallerMask.LogCopiesPastTheMask`, `FilingParentMapping.SecuredCopiesOf`). |
+| **Fix** | Log only the last rule that wrote the column, in all three places. |
 | **Status** | Open. |
