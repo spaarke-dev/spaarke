@@ -716,6 +716,20 @@ public sealed partial class DataverseWebApiFieldMappingSeederTests
         fake.Requests.Should().NotContain(r => r.Method == HttpMethod.Post);
     }
 
+    /// <summary>#4682: a table listed twice. The seeder asks for the rows in the BFF's order, so it binds a profile to the row
+    /// the BFF reads it by.</summary>
+    [Fact]
+    public async Task SeedAsync_ReadsTheRecordTypeRowsInTheOrderTheBffUses()
+    {
+        var fake = new FakeDataverse();
+
+        await BuildSeeder(fake).SeedAsync(BuildInput(), CancellationToken.None);
+
+        var reads = fake.Requests.Where(r => r.Uri.AbsolutePath.EndsWith("/sprk_recordtype_refs", StringComparison.Ordinal)).ToList();
+        reads.Should().NotBeEmpty();
+        reads.Should().OnlyContain(r => Uri.UnescapeDataString(r.Uri.Query).Contains("&$orderby=statecode asc,sprk_recordtype_refid asc"));
+    }
+
     // ---------- T5 fail-fast on first HTTP failure ----------
 
     [Fact]
