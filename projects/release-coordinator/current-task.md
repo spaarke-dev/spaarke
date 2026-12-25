@@ -118,7 +118,7 @@ No nudge open.
 
 provisioning's #4670 (one step in `ci-router.yml`): no objection; it goes before ci-self-hosting's router changes.
 
-ci-self-hosting: cut 3 (hourly full run on master) agreed here with five conditions; it sends me each head before merging. After cut 3, gate 3 for a deploy needs a manual full run on the exact commit.
+Cut 1 is #4681 (tests unchanged; merges when green, no hold from me): after it a commit has THREE unit test shards instead of six, the nightly stays split. ci-self-hosting: cut 3 (hourly full run on master) agreed here with five conditions; it sends me each head before merging. After cut 3, gate 3 for a deploy needs a manual full run on the exact commit.
 
 When the owner approves an Acme server update: the Direct message setup must exist there first (#4646, uac-r2); the commit must contain #4462, #4488, #4515, #4569; tell word-add-in the commit and time.
 
