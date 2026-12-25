@@ -67,7 +67,9 @@ Keep one row per surface; add the order it needs (usually BFF first; when a serv
 | Surface | On dev | Waiting on master |
 |---|---|---|
 | BFF | `421a7378f5` | field-mapping #4674 `d7d73a5300` (two mapping rules on one column with the same order now apply by rule id): next regular build, not urgent; no schema, setting or role change; nothing to run after |
-| Console, conversation page, five PCFs | See above | messaging #4643 (on hold) and its new reply-notification PR: wait for its request |
+| BFF build 102 | master at or after `0a6d9c3009` | messaging #4675 `3cb72be653` (#4644, a Message notifies everyone in its conversation; uac-r2 agreed on the PR), with #4674. No setting, schema or permission change; rollback safe. **Held until intake reports the owner's NDA test.** Read the CI logs at the chosen commit and get uac-r2's word on it first |
+| Console and `sprk_communicationconversationpage` | `0a6d9c3009` or later | messaging #4643, AFTER build 102. `@spaarke/auth` changed (public config store): tell code-reuse first; build Spaarke.Auth and UI.Components first; save live bytes |
+| PCFs CommunicationActions, CommunicationConversationPanel, CommunicationMessageActions, CommunicationTimeline, SemanticSearchControl | `0a6d9c3009` or later | messaging #4643, after build 102. messaging planned that the owner imports its zips; I offered to build and import them from master instead |
 | Other pages that bundle `EntityCreationService` or the email composer (the create wizards, for one) | Before #4632 | #4632 changed both files; mcp-r3 asked only for the Console. Goes out with their next deploy |
 | `sprk_agentprofile`, `sprk_rulereviewpage` | Before #4598 | #4598 `e9ee1c1f5c`: a refactor with no behaviour change. Goes out with the next deploy of either page |
 
