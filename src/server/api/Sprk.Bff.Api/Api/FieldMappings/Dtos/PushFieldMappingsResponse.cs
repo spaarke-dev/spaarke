@@ -140,7 +140,7 @@ public record PushPreviewChange
     /// <summary>What the column holds now, as text; null when empty.</summary>
     public string? From { get; init; }
 
-    /// <summary>What the column would hold, as text; null when it would be cleared.</summary>
+    /// <summary>What the column would hold, as text; null when it would be cleared. A fixed text when it depends on a field the person may not see.</summary>
     public string? To { get; init; }
 
     /// <summary>

@@ -761,6 +761,16 @@ public static class FieldMappingEndpoints
             // Lookup-aware (2026-10-06): which rule fields are lookups — and which exist at all — is read from the
             // source's metadata, so a lookup is selected as `_x_value` and an unknown field never poisons the read.
             var sourceFields = rules.Select(r => r.SourceField).Distinct().ToArray();
+            // #4671: a preview on a Filing edge also needs each source column's IsSecured (step 2a, which reads it, is not run there).
+            if (request.Preview && sourceAttributeRows is null)
+            {
+                sourceAttributeRows = await impersonatedQuery.QueryAsync(
+                    FieldMappingPushLookups.AttributeMetadataPath(request.SourceEntity),
+                    FieldMappingPushLookups.SourceAttributeMetadataQuery,
+                    callerSystemUserId.Value,
+                    ct);
+            }
+
             var callerRead = await RetrieveSourceRecordValuesAsCallerAsync(
                 impersonatedQuery,
                 entityService,
@@ -791,6 +801,9 @@ public static class FieldMappingEndpoints
             // read did not return and the app-only read did (C7 logs them, after the write).
             var callerValues = new Dictionary<string, object?>(sourceValues, sourceValues.Comparer);
             var liftedFields = new HashSet<string>(StringComparer.Ordinal);
+            var unseenFields = request.Preview && filedUnderTheSource
+                ? FieldMappingPushFamily.UnseenSourceFields(callerValues, FieldMappingPushLookups.SecuredColumns(sourceAttributeRows!))
+                : null;
             if (filedUnderTheSource)
             {
                 var accessModelTargets = AccessModelSourceColumns.TargetsOfRulesReadingOne(selection.Rules);
@@ -902,7 +915,7 @@ public static class FieldMappingEndpoints
                 var preview = await FieldMappingPushFamily.PreviewAsync(
                     new FieldMappingPushFamily.PreviewInput(
                         request.TargetEntity, familyChildren, familyTruncated, rules, callerValues, lookupBinds,
-                        skippedRuleCount, isAssignedToColumn, sourceGate, refusedChildIds),
+                        skippedRuleCount, isAssignedToColumn, sourceGate, refusedChildIds, unseenFields),
                     TokenHelper.ExtractBearerTokenOrNull(httpContext),
                     callerSystemUserId.Value,
                     probe,
@@ -1707,7 +1720,7 @@ public static class FieldMappingEndpoints
             {
                 var updatePayload = new Dictionary<string, object?>();
                 var recordFieldResults = new List<FieldMappingResultDto>();
-                var mappedRules = new List<FieldMappingRuleDto>();
+                var mappedRules = new List<(FieldMappingRuleDto Rule, string Key)>();
 
                 foreach (var rule in rules.OrderBy(r => r.Priority).ThenBy(r => r.Id))
                 {
@@ -1810,10 +1823,24 @@ public static class FieldMappingEndpoints
                         continue;
                     }
 
-                    var fieldResult = ApplyMappingRule(rule, sourceValues, updatePayload, lookupBinds, logger);
+                    var ruleValues = new Dictionary<string, object?>();
+                    var fieldResult = ApplyMappingRule(rule, sourceValues, ruleValues, lookupBinds, logger);
                     recordFieldResults.Add(fieldResult);
                     if (fieldResult.Status == FieldMappingStatus.Mapped)
-                        mappedRules.Add(rule);
+                    {
+                        // #4671: one entry per column, the last rule's, as the preview lists it. Two rules can write one column under
+                        // two keys: a lookup that can name two tables has a bind key for each.
+                        foreach (var earlier in FieldMappingPushFamily.TakeEarlier(mappedRules, m => m.Rule, rule))
+                        {
+                            // A key that a rule on another column also wrote stays.
+                            if (!mappedRules.Any(m => m.Key == earlier.Key))
+                                updatePayload.Remove(earlier.Key);
+                        }
+
+                        var (key, value) = ruleValues.Single();
+                        updatePayload[key] = value;
+                        mappedRules.Add((rule, key));
+                    }
                 }
 
                 // Task 039 (FR-38) safety net: the bind plans (lookupBinds) are built from the target's metadata, apart from the rule's
@@ -2223,10 +2250,9 @@ public static class FieldMappingEndpoints
                     updated++;
                     if (writtenTargets is not null)
                     {
-                        foreach (var mapped in mappedRules)
+                        foreach (var (mapped, key) in mappedRules)
                         {
-                            var bindKey = lookupBinds is not null && lookupBinds.TryGetValue(mapped, out var plan) ? plan.BindKey : null;
-                            if (updatePayload.ContainsKey(mapped.TargetField) || (bindKey is not null && updatePayload.ContainsKey(bindKey)))
+                            if (updatePayload.ContainsKey(key))
                                 writtenTargets.Add(mapped.TargetField);
                         }
                     }
