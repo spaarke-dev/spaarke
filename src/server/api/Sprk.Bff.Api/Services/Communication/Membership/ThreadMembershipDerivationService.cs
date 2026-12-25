@@ -23,10 +23,10 @@ namespace Sprk.Bff.Api.Services.Communication.Membership;
 /// <para><b>Identity-type coverage (R1).</b> Direct <c>systemuser</c> + <c>contact</c> lookups are collected
 /// directly; <c>team</c> lookups are expanded to their members via <c>teammembership</c>. Coarse identity
 /// types (<c>businessunit</c> / <c>account</c> / <c>sprk_organization</c>) are NOT expanded in R1 — expanding
-/// them could balloon ACS membership far beyond the intended thread audience. Skipping them is SAFE for the
-/// projection invariant (it can only UNDER-include, never over-include); a user with only coarse-typed access
-/// simply isn't added to ACS (functional under-exposure repaired if R2 adds expansion), and the invariant
-/// "ACS ⊆ Dataverse-derived" is never violated.</para>
+/// them could balloon the granted set far beyond the intended thread audience. Skipping them is SAFE for the
+/// access invariant (it can only UNDER-include, never over-include); a user with only coarse-typed access
+/// simply isn't granted (functional under-exposure repaired if R2 adds expansion), and the invariant
+/// "granted ⊆ Dataverse-derived" is never violated.</para>
 /// </remarks>
 public sealed class ThreadMembershipDerivationService : IThreadMembershipDerivationService
 {
@@ -194,7 +194,7 @@ public sealed class ThreadMembershipDerivationService : IThreadMembershipDerivat
     /// can hold hundreds of users, each one a synchronous share on the send/ingest path. It is the message's owner, not
     /// the anchor's: the message's owner comes from its primary ownership parent's business unit
     /// (<c>RecordOwnershipResolver</c>), and a party anchor is never an ownership parent, so the anchor's owning team can
-    /// be a team whose members do NOT read the message. <c>null</c> (the ACS reconcile, or a user-owned message) expands
+    /// be a team whose members do NOT read the message. <c>null</c> (a user-owned message) expands
     /// every team.
     /// </param>
     private async Task<IReadOnlyList<ParticipantReference>> ReverseResolveAnchorMembersAsync(
@@ -219,8 +219,8 @@ public sealed class ThreadMembershipDerivationService : IThreadMembershipDerivat
 
         var fields = discovery.DiscoveredFields.Select(d => d.Field).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
 
-        // A transient anchor-read failure PROPAGATES (not swallowed) so the job retries instead of computing
-        // an under-inclusive set (which would spuriously remove authorized ACS participants).
+        // A transient anchor-read failure PROPAGATES (not swallowed): the caller decides, instead of acting on an
+        // under-inclusive set it cannot tell from a complete one.
         var anchor = await _entityService.RetrieveAsync(anchorEntityType, anchorId, fields, ct);
 
         if (anchor is null || anchor.Id == Guid.Empty)
@@ -280,8 +280,7 @@ public sealed class ThreadMembershipDerivationService : IThreadMembershipDerivat
 
     /// <summary>
     /// Expands a team lookup to its member systemusers via the <c>teammembership</c> intersect. A transient
-    /// query failure PROPAGATES so the job retries — omitting team members would spuriously remove them from
-    /// the ACS thread on this pass and re-add them on the next (membership thrashing).
+    /// query failure PROPAGATES: a set that silently omits a team's members cannot be told from a complete one.
     /// </summary>
     private async Task<IReadOnlyList<Guid>> ExpandTeamMembersAsync(Guid teamId, CancellationToken ct)
     {

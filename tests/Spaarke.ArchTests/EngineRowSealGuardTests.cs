@@ -109,7 +109,6 @@ public sealed class EngineRowSealGuardTests
         [Rules + "Execution.Outcomes.Ip.IpRenewalRowReader..cctor"] = "another table: IP's renewal row",
         [Rules + "Execution.Core.RenewalPeriodTaskGuard.MayConcern"] = "refuses only: a row the check refused keeps a second Task from being created, and is never the period's Task",
         [Rules + "Execution.Core.RenewalPeriodTaskGuard.Names"] = "display only: the id of a row the check refused is shown as a look-alike; the Task is created",
-        [Bff + "Services.Dataverse.RecordOwnershipResolver..cctor"] = "schema: which lookups file nothing (EngineRightStampGuardTests pins it)",
         [Rules + "Execution.EngineRowSeal.ForCreate"] = "the check itself: seals a row that does not exist yet",
         [Rules + "Execution.EngineRowSeal.HasSeal"] = "the check itself",
         [Rules + "Execution.EngineRowSeal.IsSealOf"] = "the check itself: compares the stored seal, as text",
@@ -156,6 +155,7 @@ public sealed class EngineRowSealGuardTests
         [Rules + "Recalculation.ChangeSetItem.IsGuardedPeriodTask"] = "compares the name of the column an item of a change set is about; reads no row",
         [Rules + "Recalculation.RecalculationService.PlannedDates"] = "names the columns of the dates a plan gives; reads no row",
         [Rules + "Sweeps.Miss.MissQuery.Page"] = "a query's filter; MissDecision.Decide verifies every row it answers",
+        [Rules + "Sweeps.Reminder.ReminderQuery.Open"] = "a query's filter; ReminderPlanner.BasisOfAsync verifies every row it answers",
         [Rules + "Sweeps.Miss.MissNotifier.NotifyAsync"] = "the sweep's row, which MissDecision.Decide verified; the key is a notice's text",
         [Rules + "Evaluation.ActionPlanEvaluator.EvaluateAsync"] = "after TrustedRightOfAsync, which checks the same row",
         [Rules + "Evaluation.EvaluateActionJobHandler.ReadActionAsync"] = "the job's read; ActionRightOfAsync checks the same row before anything is used",
@@ -318,6 +318,7 @@ public sealed class EngineRowSealGuardTests
             Rules + "Recalculation.RecalculationService.ReadTasksAsync",
             Rules + "Recalculation.RollbackService.HeldChangesOfRunAsync",
             Rules + "Sweeps.Miss.MissQuery..cctor",
+            Rules + "Sweeps.Reminder.ReminderQuery..cctor", // task 412: read as the miss sweep's rows
         ],
         [ReadLists[2]] =
         [

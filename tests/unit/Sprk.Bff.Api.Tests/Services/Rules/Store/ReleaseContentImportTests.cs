@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
+using Spaarke.Rules.Bundles;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Tests.Model;
 using Spaarke.Rules.Tests.Validation;

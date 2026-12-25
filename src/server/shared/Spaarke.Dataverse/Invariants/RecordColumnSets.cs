@@ -1,4 +1,6 @@
 using System.Collections.Frozen;
+using System.Collections.Immutable;
+using System.Collections.ObjectModel;
 
 namespace Spaarke.Dataverse.Invariants;
 
@@ -60,6 +62,10 @@ public static class RecordColumnSets
 
     /// <summary>The event's platform autonumber column (<c>EVT-{SEQNUM:6}</c>).</summary>
     public const string EventNumberColumn = "sprk_eventnumber";
+
+    /// <summary>The event's origin choice, which a field-mapping rule never writes (rules-engine-r1). The BFF's
+    /// <c>EngineEventColumns.Source</c> is this constant.</summary>
+    public const string EventSourceColumn = "sprk_source";
 
     /// <summary>
     /// A communication's access record (#4311; <c>AccessInheritance.Column</c>): the BFF binds it into the create itself, so a
@@ -137,6 +143,29 @@ public static class RecordColumnSets
         "sprk_accesspermissiongrant");
 
     /// <summary>
+    /// A user's access columns (<c>InheritedAccessPermission.AccessColumns["systemuser"]</c>, #4409): its home and directory
+    /// identity, its external flag, its linked contact, and the columns that decide its business unit, eligibility and hierarchy.
+    /// Read by the field-mapping access-model source list too. <c>SharedSetCopyPinTests</c> pins it equal to the BFF's own column
+    /// constants.
+    /// </summary>
+    public static readonly FrozenSet<string> SystemUserAccessColumns = Of([
+        "sprk_hometenantid",
+        "sprk_homeobjectid",
+        "sprk_hometenantidkey",
+        "sprk_homeobjectidkey",
+        "sprk_primarycontact",
+        "sprk_isexternal",
+        "businessunitid",
+        "azureactivedirectoryobjectid",
+        "domainname",
+        "isdisabled",
+        "accessmode",
+        "applicationid",
+        "internalemailaddress",
+        "parentsystemuserid",
+        "positionid"]);
+
+    /// <summary>
     /// An organization's access columns (<c>InheritedAccessPermission.AccessColumns["sprk_organization"]</c>): its standing
     /// grant and baseline.
     /// </summary>
@@ -211,13 +240,16 @@ public static class RecordColumnSets
         "sprk_emailmessageid",
         "sprk_isemailarchive");
 
+    /// <summary>A secure root's secure flag. The BFF's <c>AccessFollowsParent.SecureFlagColumn</c> is this constant.</summary>
+    public const string SecureFlagColumn = "sprk_issecure";
+
     /// <summary>
     /// A secure root's secure flag, access columns and SharePoint Embedded container (the value set of
     /// <c>InheritedAccessPermission.SecureRootColumns</c>, #2251): <c>RecordTableRules.SecureRootAccessColumns</c> plus
     /// <c>RecordContainerResolver.ContainerColumn</c>. Only the BFF's typed writers write them.
     /// </summary>
     public static readonly FrozenSet<string> SecureRootColumns = Of(
-        "sprk_issecure", AccessPermissionColumn, DocumentAccessRecordColumn, "sprk_securitybu", "sprk_containerid");
+        SecureFlagColumn, AccessPermissionColumn, DocumentAccessRecordColumn, "sprk_securitybu", "sprk_containerid");
 
     // ── data-onboarding task 015 step 4a: contract row 1 per R1 table ───────────────────────────────────────────
 
@@ -330,6 +362,183 @@ public static class RecordColumnSets
     /// pins it against the SpaarkeMaster solution's <c>EntityKeys</c>.
     /// </summary>
     public static readonly FrozenSet<string> R1RecordNumberTablesWithoutKey = Of("sprk_event");
+
+    // ── data-onboarding task 015 slice 4d-1: contract rows NEW-7 (type-only pair) and NEW-8 (regarding record URL) ──
+
+    /// <summary>
+    /// The regarding record URL, the ADR-024 pair's link column. Equal to the BFF's <c>RegardingPairWrite.RecordUrlColumn</c>; a BFF
+    /// test pins the two equal.
+    /// </summary>
+    public const string RegardingRecordUrlColumn = "sprk_regardingrecordurl";
+
+    /// <summary>
+    /// The R1 tables that hold the whole ADR-024 regarding pair (the BFF's <c>OwnedChildWrite.RegardingPairTables</c>, restricted to
+    /// <see cref="R1TableColumnPolicies"/>): event, communication and project. Not the matter, whose regarding type stands alone.
+    /// Contract row NEW-7 (<see cref="TypeOnlyRegardingPairCheck"/>) is registered for exactly these.
+    /// <c>TypeOnlyRegardingPairCheckTests</c> pins it.
+    /// </summary>
+    public static readonly FrozenSet<string> R1RegardingPairTables = Of("sprk_event", "sprk_communication", "sprk_project");
+
+    /// <summary>
+    /// The R1 tables whose regarding record URL must name the pair's record (those the BFF's
+    /// <c>OwnedChildWrite.RegardingRecordUrlRuleApplies</c> answers for, restricted to <see cref="R1TableColumnPolicies"/>): event,
+    /// communication and project. Contract row NEW-8 (<see cref="RegardingRecordUrlCheck"/>) is registered for exactly these. The
+    /// same members as <see cref="R1RegardingPairTables"/> today, but the BFF's two sets differ (the invoice family, the thread),
+    /// so each has its own pin; <c>RegardingRecordUrlCheckTests</c> holds this one.
+    /// </summary>
+    public static readonly FrozenSet<string> R1RegardingRecordUrlTables = Of("sprk_event", "sprk_communication", "sprk_project");
+
+    // ── data-onboarding task 015 slice 4d-2: contract row 4 (I-1, the core ancestor stamp) and the private message ────
+
+    /// <summary>
+    /// The core ancestor columns (<c>CoreAncestorTaxonomy.CoreAncestorLookups</c>) that <c>sprk_event</c> holds: all four. Source:
+    /// <c>src/dataverse/solutions/SpaarkeMaster/Entities/sprk_Event/Entity.xml</c>, and
+    /// <c>docs/data-model/sprk_event-related-tables.md</c>. <c>RecordColumnSetsTests</c> pins it against the solution file.
+    /// </summary>
+    public static readonly FrozenSet<string> EventCoreAncestorColumns = Of(
+        "sprk_regardingproject", "sprk_regardingmatter", "sprk_regardingworkassignment", "sprk_regardingservicerequest");
+
+    /// <summary>
+    /// The core ancestor columns that <c>sprk_communication</c> holds: all four. Source:
+    /// <c>src/dataverse/solutions/SpaarkeMaster/Entities/sprk_Communication/Entity.xml</c>, and
+    /// <c>docs/data-model/sprk_communication.md</c>. <c>RecordColumnSetsTests</c> pins it against the solution file.
+    /// </summary>
+    public static readonly FrozenSet<string> CommunicationCoreAncestorColumns = Of(
+        "sprk_regardingproject", "sprk_regardingmatter", "sprk_regardingworkassignment", "sprk_regardingservicerequest");
+
+    /// <summary>
+    /// The R1 tables the core ancestor stamp is judged on (contract row 4: <see cref="CoreAncestorStampCheck"/> and
+    /// <see cref="CoreAncestorStampDerivation"/>), each with the core columns it holds, keyed by table in any case. A core column a
+    /// table lacks makes a stamp unstampable, which is refused.
+    /// </summary>
+    public static readonly FrozenDictionary<string, FrozenSet<string>> R1CoreAncestorColumns =
+        new Dictionary<string, FrozenSet<string>>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["sprk_event"] = EventCoreAncestorColumns,
+            ["sprk_communication"] = CommunicationCoreAncestorColumns,
+        }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The regarding lookups of each stamped table that a load does not take, keyed by table in any case: the IP right and IP
+    /// family lookups. Spaarke's own writers file under both (<see cref="RecordFilingLookups"/>, <see cref="CoreAncestorTaxonomy"/>);
+    /// what a loaded row under one gets is a decision still to be made, and until then a row that holds one is refused
+    /// (<c>invariant.I-1.regarding_table_unsupported</c>), never read as filed under nothing. <c>RecordColumnSetsTests</c> pins that
+    /// every regarding lookup of each table's <c>Entity.xml</c> is a stamp source, a core column, a party column, the pair's type
+    /// or a member of this set.
+    /// </summary>
+    public static readonly FrozenDictionary<string, FrozenSet<string>> R1UnsupportedRegardingLookups =
+        new Dictionary<string, FrozenSet<string>>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["sprk_event"] = Of("sprk_regardingipright", "sprk_regardingipfamily"),
+            ["sprk_communication"] = Of("sprk_regardingipright", "sprk_regardingipfamily"),
+        }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The columns that file a <c>sprk_communication</c> under a record, which a private message never holds
+    /// (<see cref="PrivateMessageNeverFiledCheck"/>): every typed regarding lookup, parties included, the regarding pair, and the
+    /// pair's display columns. Not the thread lookup. Equal to the BFF's <c>DirectMessageOwnerStep.PrivateFilingColumns</c> and
+    /// <c>PrivateDisplayColumns</c> together, which the BFF derives from its own registries; a test pins the two equal.
+    /// </summary>
+    public static readonly FrozenSet<string> CommunicationFilingColumns = Of(
+        "sprk_regardingmatter", "sprk_regardingproject", "sprk_regardingworkassignment", "sprk_regardingservicerequest",
+        "sprk_regardinganalysis", "sprk_regardingbudget", "sprk_regardingevent", "sprk_regardinginvoice",
+        "sprk_regardingreportcard", "sprk_regardingipright", "sprk_regardingipfamily",
+        "sprk_regardingperson", "sprk_regardingorganization", "sprk_regardingaccount",
+        RegardingPairIdColumn, RegardingPairTypeColumn,
+        "sprk_regardingrecordname", "sprk_regardingrecordnumber", RegardingRecordUrlColumn);
+
+    // ── field-mapping-r1: display copies ────────────────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// The display copies of each table that has some, keyed by table in any case: columns that carry a value copied from the core
+    /// record at create, as display text that confers no access. Only the create maps them. The BFF's
+    /// <c>MembershipOptionsDefaults.DisplayCopyColumns</c>, which states the rule, is this map (task 032b-1).
+    /// </summary>
+    public static readonly IReadOnlyDictionary<string, IReadOnlySet<string>> DisplayCopyColumns =
+        new Dictionary<string, IReadOnlySet<string>>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["sprk_invoice"] = Of(
+                "sprk_assignedtoattorney1", "sprk_assignedtoattorney2", "sprk_assignedtoparalegal1", "sprk_assignedtoparalegal2"),
+        }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
+
+    // ── uac-r2: the columns that give access ────────────────────────────────────────────────────────────────────
+
+    private const string ContactIdentity = "Contact";
+
+    private const string OrganizationIdentity = "Organization";
+
+    /// <summary>
+    /// The access-conferring columns of each table that has some, keyed by table in any case: a contact or organization named in one
+    /// gets access to the row (ADR-034 Amendment A1, spec FR-24, unified-access-control-r2 task 041). It is the data of the BFF's
+    /// <c>MembershipOptionsDefaults.CanonicalAccessConferringRegistry</c>, which is built from it, and what
+    /// <see cref="FieldMapping.FilingParentMapping.PlanFill"/> holds its callers to. The order is part of it: a test pins tables,
+    /// columns and identity types as they are written here. Cannot be changed at run time.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Origin.</b> It reproduces the conferring set of the naming convention it replaced (<c>ConventionPrefix="sprk_assigned"</c>,
+    /// contact lookups only) exactly, PLUS the organization lookups <c>sprk_assignedlawfirm1/2</c> per ADR-034 M4. It was enumerated
+    /// against LIVE Dataverse metadata, not inherited from a document, over the core and child records of the access model: project,
+    /// matter, work assignment, service request; invoice, communication, document, event, to-do, analysis.</para>
+    /// <para><b>No entry for <c>sprk_servicerequest</c>, <c>sprk_document</c> and <c>sprk_communication</c>.</b> They had no
+    /// <c>sprk_assigned*</c> lookup when it was enumerated, so they conferred nothing and still do. That reproduces what was, and is no
+    /// judgment that it is right: <c>sprk_servicerequest</c> has plausible candidates (<c>sprk_requestedby</c>,
+    /// <c>sprk_regardingcontact</c>). They are left out on purpose, because the change to a registry had to show no change of behavior,
+    /// and are flagged for the owner in
+    /// <c>projects/unified-access-control-r2/notes/task-041-access-conferring-registry-seed.md</c>.</para>
+    /// <para><b>No <c>sprk_invoice</c> entry</b> (field-mapping-server-write-path-r1 task 032b-1; UAC-r2 U3 (c), owner-approved
+    /// 2026-11-08): its attorney and paralegal columns are display copies of the core record's (<see cref="DisplayCopyColumns"/>) and
+    /// confer no access; no membership caller resolved invoice access from them. <c>InvoiceDisplayCopyRegistryGuardTests</c> fails on a
+    /// re-added entry.</para>
+    /// <para><b><c>sprk_workassignment.sprk_assignedlawfirmattorney1</c></b> has no numbered "2" sibling. That is how the live column is
+    /// named, not a transcription error; it is a contact lookup like the others.</para>
+    /// <para><b>The canonical list only.</b> An environment can add columns in the BFF's <c>Membership</c> options; they are not
+    /// here.</para>
+    /// </remarks>
+    public static readonly IReadOnlyDictionary<string, ImmutableArray<(string Column, string IdentityType)>> AccessConferringColumns =
+        new ReadOnlyDictionary<string, ImmutableArray<(string Column, string IdentityType)>>(
+            new Dictionary<string, ImmutableArray<(string Column, string IdentityType)>>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["sprk_matter"] =
+                [
+                    ("sprk_assignedattorney1", ContactIdentity), ("sprk_assignedattorney2", ContactIdentity),
+                    ("sprk_assignedparalegal1", ContactIdentity), ("sprk_assignedparalegal2", ContactIdentity),
+                    ("sprk_assignedtoexternal", ContactIdentity), ("sprk_assignedtointernal", ContactIdentity),
+                    ("sprk_assignedlawfirm1", OrganizationIdentity), ("sprk_assignedlawfirm2", OrganizationIdentity),
+                ],
+                ["sprk_project"] =
+                [
+                    ("sprk_assignedattorney1", ContactIdentity), ("sprk_assignedattorney2", ContactIdentity),
+                    ("sprk_assignedparalegal1", ContactIdentity), ("sprk_assignedparalegal2", ContactIdentity),
+                    ("sprk_assignedtoexternal", ContactIdentity), ("sprk_assignedtointernal", ContactIdentity),
+                    ("sprk_assignedlawfirm1", OrganizationIdentity), ("sprk_assignedlawfirm2", OrganizationIdentity),
+                ],
+                ["sprk_workassignment"] =
+                [
+                    ("sprk_assignedattorney1", ContactIdentity), ("sprk_assignedattorney2", ContactIdentity),
+                    ("sprk_assignedlawfirmattorney1", ContactIdentity), ("sprk_assignedparalegal1", ContactIdentity),
+                    ("sprk_assignedparalegal2", ContactIdentity), ("sprk_assignedto", ContactIdentity),
+                    ("sprk_assignedtoexternal", ContactIdentity), ("sprk_assignedtointernal", ContactIdentity),
+                    ("sprk_assignedlawfirm1", OrganizationIdentity), ("sprk_assignedlawfirm2", OrganizationIdentity),
+                ],
+                ["sprk_event"] =
+                [
+                    ("sprk_assignedattorney1", ContactIdentity), ("sprk_assignedattorney2", ContactIdentity),
+                    ("sprk_assignedparalegal1", ContactIdentity), ("sprk_assignedparalegal2", ContactIdentity),
+                    ("sprk_assignedto", ContactIdentity), ("sprk_assignedto1", ContactIdentity),
+                    ("sprk_assignedto2", ContactIdentity), ("sprk_assignedtoexternal", ContactIdentity),
+                    ("sprk_assignedtointernal", ContactIdentity), ("sprk_assignedlawfirm1", OrganizationIdentity),
+                    ("sprk_assignedlawfirm2", OrganizationIdentity),
+                ],
+                ["sprk_todo"] =
+                [
+                    ("sprk_assignedto", ContactIdentity),
+                ],
+                ["sprk_analysis"] =
+                [
+                    ("sprk_assignedattorney1", ContactIdentity), ("sprk_assignedattorney2", ContactIdentity),
+                    ("sprk_assignedparalegal1", ContactIdentity), ("sprk_assignedparalegal2", ContactIdentity),
+                ],
+            });
 
     // ── uac-r2 pass 2 condition (a): the columns no derivation may propose ─────────────────────────────────────
 

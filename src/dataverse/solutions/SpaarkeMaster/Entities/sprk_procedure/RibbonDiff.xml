@@ -6,6 +6,11 @@
         <Button Id="sprk.sprk_procedure.Form.ManageProcedures.Button" Command="sprk.sprk_procedure.Form.ManageProcedures.Command" LabelText="$LocLabels:sprk.sprk_procedure.ManageProcedures.LabelText" Alt="$LocLabels:sprk.sprk_procedure.ManageProcedures.LabelText" ToolTipTitle="$LocLabels:sprk.sprk_procedure.ManageProcedures.LabelText" ToolTipDescription="$LocLabels:sprk.sprk_procedure.ManageProcedures.ToolTipDescription" Image16by16="$webresource:sprk_/icons/cmd/document-viewer.svg" Image32by32="$webresource:sprk_/icons/cmd/document-viewer.svg" ModernImage="$webresource:sprk_/icons/cmd/document-viewer.svg" Sequence="100" TemplateAlias="o1" />
       </CommandUIDefinition>
     </CustomAction>
+    <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_procedure.NewRecord.Hide" Location="Mscrm.Form.sprk_procedure.NewRecord" />
+    <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_procedure.SaveAndNew.Hide" Location="Mscrm.Form.sprk_procedure.SaveAndNew" />
+    <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_procedure.NewRecord.Hide" Location="Mscrm.HomepageGrid.sprk_procedure.NewRecord" />
+    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_procedure.AddNewStandard.Hide" Location="Mscrm.SubGrid.sprk_procedure.AddNewStandard" />
+    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_procedure.NewRecord.Hide" Location="Mscrm.SubGrid.sprk_procedure.NewRecord" />
   </CustomActions>
   <Templates>
     <RibbonTemplates Id="Mscrm.Templates"></RibbonTemplates>
@@ -27,7 +32,7 @@
     <TabDisplayRules />
     <DisplayRules>
       <DisplayRule Id="sprk.sprk_procedure.FormExisting.DisplayRule">
-        <FormStateRule State="Existing" />
+        <FormStateRule State="Create" InvertResult="true" />
       </DisplayRule>
     </DisplayRules>
     <EnableRules />

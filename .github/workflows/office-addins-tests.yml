@@ -227,21 +227,31 @@ jobs:
   # --------------------------------------------------------------------------
   start-delay:
     name: Start delay
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci-light' || 'ubuntu-latest' }}
     timeout-minutes: 10
     env:
-      PR_START_DELAY_SECONDS: 300
+      # Default 90 s since 2026-12-23 (300 s before; ci-self-hosting-r1 task 011). The repository variable
+      # CI_PR_START_DELAY_SECONDS overrides it with a whole number from 0 to 600; anything else gets the default.
+      PR_START_DELAY_DEFAULT: 90
+      PR_START_DELAY_SECONDS: ${{ vars.CI_PR_START_DELAY_SECONDS }}
     steps:
       - name: Wait (pull requests only)
         if: github.event_name == 'pull_request'
         shell: bash
-        run: sleep "$PR_START_DELAY_SECONDS"
+        run: |
+          delay="${PR_START_DELAY_SECONDS:-$PR_START_DELAY_DEFAULT}"
+          if [[ ! "$delay" =~ ^(0|[1-9][0-9]{0,2})$ ]] || (( delay > 600 )); then
+            echo "::warning::CI_PR_START_DELAY_SECONDS is not a whole number from 0 to 600; using $PR_START_DELAY_DEFAULT."
+            delay="$PR_START_DELAY_DEFAULT"
+          fi
+          echo "Waiting $delay seconds."
+          sleep "$delay"
 
   gated-jest:
     needs: start-delay
     if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
     name: Gated jest suites (office-addins)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci' || 'ubuntu-latest' }}
     # The gated set runs in ~16s on a cold from-scratch tree. 15 minutes is a
     # hang guard, not a budget.
     timeout-minutes: 15
@@ -256,7 +266,7 @@ jobs:
           # a scoped promotion of. Same Node in both places means the gate and
           # the baseline can never disagree about a suite for toolchain reasons.
           node-version: '20'
-          cache: 'npm'
+          cache: ${{ vars.CI_SELF_HOSTED != 'true' && 'npm' || '' }}
           cache-dependency-path: src/client/office-addins/package-lock.json
 
       - name: Install dependencies
@@ -448,7 +458,7 @@ jobs:
     needs: start-delay
     if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
     name: Production typecheck (office-addins)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci' || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - name: Checkout
@@ -460,7 +470,7 @@ jobs:
           # Node 20, matching gated-jest above and client-tests.yml, so the gate
           # and the nightly baseline can never disagree for toolchain reasons.
           node-version: '20'
-          cache: 'npm'
+          cache: ${{ vars.CI_SELF_HOSTED != 'true' && 'npm' || '' }}
           cache-dependency-path: src/client/office-addins/package-lock.json
 
       # `@spaarke/auth` MUST be built before tsc runs. It is a
@@ -482,7 +492,7 @@ jobs:
       # while this job failed. It surfaced only once the errexit defect below was
       # fixed and the classifier could finally run.
       #
-      # Mirrors deploy-office-addins.yml:47-51, the established pattern. Must stay
+      # Mirrors deploy-office-addins.yml:87-93, the established pattern. Must stay
       # AHEAD of the add-in install: npm resolves the file: link at install time.
       - name: "Build @spaarke/auth (file: dependency — dist/ is gitignored)"
         working-directory: src/client/shared/Spaarke.Auth
@@ -729,7 +739,7 @@ jobs:
     needs: start-delay
     if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
     name: Server tests (office scope) (${{ matrix.leg }})
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci' || 'ubuntu-latest' }}
     strategy:
       # Both legs report even when one fails: a red `api-office` must not hide
       # whether `rest` is also red.
@@ -937,7 +947,7 @@ jobs:
     needs: start-delay
     if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
     name: ESLint (office-addins)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci-light' || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - name: Checkout
@@ -948,7 +958,7 @@ jobs:
         with:
           # Node 20, matching every other job in this workflow.
           node-version: '20'
-          cache: 'npm'
+          cache: ${{ vars.CI_SELF_HOSTED != 'true' && 'npm' || '' }}
           cache-dependency-path: src/client/office-addins/package-lock.json
 
       - name: Install dependencies

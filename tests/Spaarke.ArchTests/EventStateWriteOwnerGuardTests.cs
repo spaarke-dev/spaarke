@@ -87,6 +87,8 @@ public sealed class EventStateWriteOwnerGuardTests
                 ["src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Notify/EmailDraftHandler.cs"] =
                     (2, "sprk_communication's Draft status and statecode at create (the rules engine's email draft, spaarke-rules-engine-r1 task 407b; "
                         + "Draft only, pinned by EmailDraftOutcomeGuardTests), not sprk_event: the file names sprk_event only as a filing table."),
+                ["src/server/api/Sprk.Bff.Api/Services/Rules/Sweeps/Reminder/ReminderStore.cs"] =
+                    (5, "sprk_docketreminder's own due date (the date a reminder was for, a key column; task 412) and its own statecode and statuscode (a snooze that ends undelivered is made inactive; a row a person sets again is made active, #4473), not sprk_event: the file names sprk_event only as the row's Task."),
                 ["src/server/api/Sprk.Bff.Api/Services/Signals/SignalWriter.cs"] =
                     (2, "sprk_signal's due date (the subject's date it last saw), not sprk_event."),
                 ["src/server/api/Sprk.Bff.Api/Services/Workspace/TodoGenerationService.cs"] =

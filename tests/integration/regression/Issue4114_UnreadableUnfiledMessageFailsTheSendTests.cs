@@ -26,6 +26,7 @@ using Sprk.Bff.Api.Services.Communication.Engine;
 using Sprk.Bff.Api.Services.Communication.Models;
 using Sprk.Bff.Api.Services.Communication.Threads;
 using Sprk.Bff.Api.Tests.Services.Communication;
+using Sprk.Bff.Api.Tests.Integration.DataMutation.Communication;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 using EA = Sprk.Bff.Api.Infrastructure.ExternalAccess;
@@ -450,7 +451,8 @@ public partial class Issue4114_UnreadableUnfiledMessageFailsTheSendTests
         return id.ToString();
     }
 
-    private CommunicationService Service(CommunicationParticipantIndexer? participantIndexer = null)
+    private CommunicationService Service(
+        CommunicationParticipantIndexer? participantIndexer = null, RecordOwnershipResolverDouble? ownership = null)
     {
         var options = new CommunicationOptions
         {
@@ -486,7 +488,7 @@ public partial class Issue4114_UnreadableUnfiledMessageFailsTheSendTests
             _enrichment.Object,
             Options.Create(options),
             CoreAncestorResolverFixtures.Inert(),
-            new RecordOwnershipResolverDouble(),
+            ownership ?? new RecordOwnershipResolverDouble(),
             _log,
             _resolver.Object,
             scopeFactory: SpeScopeFactoryStub.Create(

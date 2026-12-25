@@ -205,7 +205,8 @@ public class RecordOwnerAssignmentCensusTests
             OwnerFile: "DataverseObservationMirror.cs"),
         new CensusEntry("CommunicationService.cs", "sprk_communication", 4, Disposition.Routed,
             "Outbound email, message and shared sends, and the external thread post (spaarke-SPA-external-access-platform-r3 "
-            + "task 034, PostToRecordThreadAsync): ForChild over every parent lookup on the row (secure-if-any); an unfiled "
+            + "task 034, PostToRecordThreadAsync): ForChild over every parent lookup on the row (secure-if-any); a "
+            + "Message filed under no record is the Direct message owner team's (UnfiledOwnership.DirectMessageTeam), any other unfiled "
             + "send keeps its creator (E1); a refusal throws before the create."),
         new CensusEntry("CommunicationService.cs", "sprk_document", 3, Disposition.Routed,
             "Archived .eml and attachment documents — content of the communication (ContentOf), resolved before the SPE "
@@ -450,6 +451,14 @@ public class RecordOwnerAssignmentCensusTests
             + "own business unit), asked at write time, applied with RecordOwnerResolution.ApplyTo; a refusal writes nothing. The report is a "
             + "Stored File created through StoredFileService.CreateRulesChangeSetReportFileAsync, asked the same question for sprk_storedfile "
             + "(RulesChangeSetOwnerCallerGuardTests)."),
+        // ── spaarke-rules-engine-r1 task 412: sprk_docketreminder is a writer-only registry table, owned like a rules change set. It holds a
+        // lookup to its Task but is deliberately NOT in SecureChildLineage or ChildTables (uac-r2 ruling 2026-12-22): no person holds Read on it,
+        // so nothing needs to follow the Task when it turns Secure or is re-owned. Do not add it there; giving a person Read reopens the ruling ──
+        new UnscannedWriter("ReminderStore.cs",
+            "app-only create of one sprk_docketreminder row per (Task, offset, due date, recipient key), held to one by the table's unique key: the delivery log (task 412) and a person's snooze, suppression or override (#4473)",
+            "spaarke-rules-engine-r1 task 412 (uac-r2 ruling 2026-12-22): ResolveOwnerAsync over RecordOwnershipContext.ForRulesReminder "
+            + "(ReminderStore.OwnerQuestionOf: no parent, no caller; the customer's restricted-content owner team), asked at write time, applied "
+            + "with RecordOwnerResolution.ApplyTo; a refusal writes nothing: the delivery job retries, a person's request is a 503 (RulesChangeSetOwnerCallerGuardTests)."),
         new UnscannedWriter("InvoiceAdjustmentService.cs",
             "transaction CreateRequest of one sprk_billingevent Adjustment line built with a deterministic id",
             "ebilling-r1 task 102: ResolveOwnerAsync ForParents over the invoice's one core record (secure-if-any), applied with "
@@ -515,12 +524,14 @@ public class RecordOwnerAssignmentCensusTests
         new UnscannedWriter("RecordCreationService.cs", "app-only create-by-upsert of any registered table (task 013, FR-06)",
             "The unified create (Services/RecordCreation): the table is a parameter, so the scanner sees no create site; the "
             + "owner is the resolver's (DecideOwnerAsync) or the secure-create plan's named team, after the as-the-caller checks."),
-        new UnscannedWriter("DataverseUpdateRecordHandler.cs", "run-as-user PATCH of any table (lookups allowed)",
+        new UnscannedWriter("RecordUpdateService.cs", "run-as-user PATCH of any table (lookups allowed)",
             "A lookup change on a CHILD table is a re-file (ReparentAsync: the caller's PATCH, then the owner assigned and "
             + "read back); any other table moved under a SECURE record is refused. Since task 147 r1 through the shared "
             + "OwnedChildWrite.RefileAsync. #1616: a project's BFF-managed (field-secured) pair is written update-only by the "
             + "application after the caller's AppendTo/Write/Append checks, conditioned on the row version (task 195: ProjectMatterFiling.FileAsync); "
-            + "the owner is never written there."),
+            + "the owner is never written there. Task 041 (spaarkeai-mcp-bff-api-r3) moved this write out of "
+            + "DataverseUpdateRecordHandler into RecordUpdateService, shared with the Copilot record tools, whose versioned PATCH "
+            + "refuses every reparentable child, so it never re-files."),
 
         // ── task 147 r1 (owner round 28 item 1): the browser's child writers, through the BFF ─────────────────────────
         new UnscannedWriter("ChildRecordEndpoints.cs", "app-only create (G5) + run-as-user re-file PATCH of a child table",
@@ -916,11 +927,13 @@ public class RecordOwnerAssignmentCensusTests
             "FR-E7 category routing — a communication FILED under a record is the resolver's (r2): routing applies only to "
             + "a row filed under nothing (IsFiledOrUnreadableAsync first)."),
         new OwnerWriteEntry("DirectMessageOwnerStep.cs", "WriteDirectTeamOwnerAsync", 1, OwnerWriteKind.DirectMessageTeam,
-            "The Direct owner rule's one writer (fm 054 pieces 3a and 3b): a Direct 1:1 message filed under no record, and the content "
+            "The Direct owner rule's one writer over an existing row (fm 054 pieces 3a and 3b): a Direct message filed under no record, and the content "
             + "rows that had its owner, to the resolved Direct message owner team. Reached from the join (GrantAtJoinAsync / "
             + "OwnDirectAfterContentAsync, from CommunicationService) and from an unfile (AfterReparentAsync, behind "
-            + "UnfiledOwnershipFor on the four re-file writers). Owner only, conditional on the row version, evicted and read back; no "
-            + "other member of the server assigns a communication to the Direct team (DirectMessageOwnerStepGuardTests)."),
+            + "UnfiledOwnershipFor on the four re-file writers), and from the share job for a shared Message an application user still "
+            + "owns (MoveSharedMessageAsync). Owner only, conditional on the row version, evicted and read back; no other member of the "
+            + "server assigns an existing communication to the Direct team (DirectMessageOwnerStepGuardTests). A new Message row filed "
+            + "under no record takes that owner in its create, from the record ownership resolver's answer (ApplyTo)."),
 
         // #2300, decision D-197 (policy rows on a customer environment are owned by its Restricted Content Owners team); EB-D-168a (the
         // same team the resolver gives a row with no parent). The control plane cannot reach IRecordOwnershipResolver (no BFF reference).
@@ -3199,7 +3212,7 @@ public class RecordOwnerAssignmentCensusTests
                                           + "application writes after the caller's Write/Append/AppendTo checks; the owner is never written. "
                                           + "It only splits the body its caller built: a re-file's is OwnedChildWrite.RefileAsync's (an "
                                           + "UnscannedWriter, ReparentAsync re-derives the owner after it), and the ordinary updates of "
-                                          + "ChildRecordEndpoints and DataverseUpdateRecordHandler are PATCHes that file nothing.",
+                                          + "ChildRecordEndpoints and RecordUpdateService (task 041) are PATCHes that file nothing.",
         ["IpAdminService.cs"] = "spaarke-ip-module-r1 task 027: the caller's own version-conditional PATCHes of a filing type's three firm columns "
                                 + "(a name, a flag, a suffix) and of a family's or right's reference number, key copy and alias (text). No lookup is "
                                 + "written, so the PATCHes file the row under nothing and decide no owner.",

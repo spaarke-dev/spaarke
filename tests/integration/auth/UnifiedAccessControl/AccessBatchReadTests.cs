@@ -730,6 +730,24 @@ public sealed class AccessBatchReadTests
         narrowing.Calls.Should().Be(1, "an allowed batch goes on to the narrowing");
     }
 
+    [Theory(DisplayName = "#4489: a hidden document is a definite no; a narrowing or a caller lookup that did not answer is marked, with the same reason")]
+    [InlineData(StepZeroCallerKind.FlagTrue, false, false)]  // known external, narrowing answered: hidden
+    [InlineData(StepZeroCallerKind.FlagTrue, true, true)]    // known external, narrowing faulted
+    [InlineData(StepZeroCallerKind.LookupFault, false, true)] // caller could not be classified
+    public async Task Narrowing_AnUnansweredHiddenDenial_IsMarkedIncomplete(StepZeroCallerKind caller, bool narrowingFaults, bool incomplete)
+    {
+        var hidden = Guid.Parse(Documents[0]);
+        var narrowing = new HidingNarrowing(hidden);
+
+        var result = await InternalPlaneDocumentNarrowing.AuthorizeDocumentsAsync(
+            narrowing.Request(caller, narrowingFaults), Service(new ScriptedSource()), Oid, [hidden], "read", CallerToken, "test", null,
+            CancellationToken.None);
+
+        result.IsAllowed.Should().BeFalse();
+        result.ReasonCode.Should().Be(InternalPlaneDocumentNarrowing.HiddenReasonCode);
+        result.AnswerIncomplete.Should().Be(incomplete);
+    }
+
     [Fact]
     public async Task Narrowing_ARootDenyOnTheBatchPath_IsAnsweredAsIs_WithoutAskingTheNarrowing()
     {
@@ -874,12 +892,23 @@ public sealed class AccessBatchReadTests
 
         public int Calls => Volatile.Read(ref _calls);
 
-        public HttpContext Request()
+        /// <summary><paramref name="caller"/>: what the caller lookup finds; null = no resolver, so the caller cannot be classified.</summary>
+        public HttpContext Request(StepZeroCallerKind? caller = null, bool faults = false)
         {
             var services = new ServiceCollection();
+            if (caller is { } kind)
+            {
+                StatedCaller.Register(services, kind, normaliseOid: true);
+            }
+
             services.AddSingleton<InternalRouteDocumentNarrowing>((ids, _) =>
             {
                 Interlocked.Increment(ref _calls);
+                if (faults)
+                {
+                    throw new HttpRequestException("simulated narrowing fault");
+                }
+
                 var decided = ids.Distinct().ToDictionary(
                     id => new DocumentNarrowingRow(id, default, Guid.Empty, Guid.Empty),
                     id => id == hidden ? DocumentNarrowingReason.OwnRestricted : DocumentNarrowingReason.Visible);

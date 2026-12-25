@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Moq;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Infrastructure.Graph;
 using Sprk.Bff.Api.Models.Office;
@@ -37,9 +38,13 @@ public partial class CommunicationPostSendTests
         var dv = new Mock<IDataverseService>();
         dv.Setup(d => d.CreateCommunicationRaceProofAsync(It.IsAny<Entity>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .Returns(async (Entity e, string? _, CancellationToken ct) => (await h.Entities.Object.CreateAsync(e, ct), alreadyCaptured));
+        dv.Setup(d => d.UpdateAsync("sprk_communication", It.IsAny<Guid>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .Returns((string table, Guid id, Dictionary<string, object> fields, CancellationToken ct) => h.Entities.Object.UpdateAsync(table, id, fields, ct));
 
         var associations = new IncomingAssociationResolver(
-            new IAssociationRung[] { new ExplicitReferenceRung(dv.Object), new ThreadContinuityRung(dv.Object), new ParticipantCorrelationRung(dv.Object) },
+            new IAssociationRung[] { new ExplicitReferenceRung(dv.Object), new ThreadContinuityRung(dv.Object), new ParticipantCorrelationRung(dv.Object),
+                new AiClassificationRung(RungTestSupport.ScopeFactoryFor(h.Classifier.Object), Microsoft.Extensions.Options.Options.Create(new AiClassificationOptions()),
+                    NullLogger<AiClassificationRung>.Instance) },
             dv.Object, dv.Object, AssociationTestSupport.Mapper(), CoreAncestorResolverFixtures.Inert(), new RecordOwnershipResolverDouble(),
             NullLogger<IncomingAssociationResolver>.Instance);
 
@@ -52,6 +57,7 @@ public partial class CommunicationPostSendTests
             .AddSingleton(h.Cache)
             .AddSingleton(new NotificationService(h.Entities.Object, NullLogger<NotificationService>.Instance))
             .AddSingleton<CallerRecordAccessProbe>(h.Probe)
+            .AddSingleton(Associations(h.Entities.Object, h.Classifier.Object, h.AssociationLog))
             .AddSingleton<ILogger<CommunicationPostSendJobHandler>>(h.HandlerLog)
             .BuildServiceProvider();
 

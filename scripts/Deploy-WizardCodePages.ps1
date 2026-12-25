@@ -1,6 +1,9 @@
-# Deploy all Wizard Code Page Web Resources to Dataverse
+# Deploy all Wizard Code Page Web Resources to Dataverse.
+# -Name limits the run to the listed web resources (for example -Name sprk_agentprofile); without it every page below
+# is deployed from whatever dist/ build is on disk.
 param(
-    [string]$DataverseUrl = $env:DATAVERSE_URL
+    [string]$DataverseUrl = $env:DATAVERSE_URL,
+    [string[]]$Name
 )
 
 if (-not $DataverseUrl) {
@@ -63,6 +66,8 @@ $webResources = @(
     # See docs/architecture/LEGALWORKSPACE-RETIREMENT.md. Re-enable ONLY for emergency rollback.
     # @{ Name = 'sprk_corporateworkspace';             DisplayName = 'Corporate Workspace';            Type = 1; Path = 'src\solutions\LegalWorkspace\dist\corporateworkspace.html' }
     @{ Name = 'sprk_workspacelayoutwizard';          DisplayName = 'Workspace Layout Wizard';        Type = 1; Path = 'src\solutions\WorkspaceLayoutWizard\dist\sprk_workspacelayoutwizard.html' }
+    # specialist-legal-agents-contracts-r2 task 031 (deployed by task 042): the attorney's Agent Profile page.
+    @{ Name = 'sprk_agentprofile';                   DisplayName = 'Agent Profile';                  Type = 1; Path = 'src\solutions\AgentProfile\dist\sprk_agentprofile.html' }
     # #3691 (ISS-066), DEV ONLY (stamps get these pages from SpaarkeMaster; an unmanaged copy here would sit over the
     # managed one): MSAL sign-in redirect pages used by @spaarke/auth inside Dataverse. Deploy them, and register
     # both URLs as SPA redirect URIs on the environment's BFF app registration, BEFORE any page built with the new
@@ -75,6 +80,12 @@ $webResources = @(
 
 )
 
+if ($Name) {
+    $unknown = @($Name | Where-Object { $_ -notin $webResources.Name })
+    if ($unknown) { throw "Unknown web resource name(s): $($unknown -join ', '). Known: $($webResources.Name -join ', ')" }
+    $webResources = @($webResources | Where-Object { $_.Name -in $Name })
+}
+
 $publishIds = @()
 $step = 0
 $total = $webResources.Count
@@ -86,7 +97,8 @@ foreach ($wr in $webResources) {
     if (-not (Test-Path $filePath)) {
         # Entries pinned to a SpaarkeMaster id are committed files the environment's sign-in depends on (#3691): a
         # missing one is an error, never a skip.
-        if ($wr.Id) { throw "Required web resource file not found: $($wr.Path)" }
+        # A page named with -Name was asked for explicitly: a missing build is an error too.
+        if ($wr.Id -or $Name) { throw "Required web resource file not found: $($wr.Path)" }
         Write-Host "[$step/$total] SKIP $($wr.Name) - file not found: $($wr.Path)" -ForegroundColor Yellow
         continue
     }

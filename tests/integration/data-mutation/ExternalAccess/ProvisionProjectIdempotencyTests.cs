@@ -442,12 +442,18 @@ public class ProvisionProjectIdempotencyTests : IClassFixture<ProvisionProjectTe
         var send = () => client.PostAsJsonAsync(Route, new { projectId, projectRef = "P-2026-0001" }, disconnect.Token);
 
         await send.Should().ThrowAsync<OperationCanceledException>("the client disconnected");
-        (await heldToTheEnd.Task.WaitAsync(TimeSpan.FromSeconds(30))).Should().BeTrue(
+        (await heldToTheEnd.Task.WaitAsync(HangGuard)).Should().BeTrue(
             "the write that records an existing container must not be cancelled by the client going away");
         // The server goes on after the client left: wait for IT to finish, so nothing it does runs into the next test.
-        await _fixture.ServerRequestsCompleted.WaitAsync(TimeSpan.FromSeconds(30));
+        await _fixture.ServerRequestsCompleted.WaitAsync(HangGuard);
         _fixture.ContainerIdOf(projectId).Should().Be(ProvisionProjectTestFixture.ProvisionedContainerId);
     }
+
+    /// <summary>
+    /// How long a test waits, in real time, for something the server does in any case. It only ends a run that hangs, so it is long: a
+    /// first request to a new host took more than 30 seconds in full runs on a busy machine (#2185). A healthy run never waits for it.
+    /// </summary>
+    private static readonly TimeSpan HangGuard = TimeSpan.FromMinutes(5);
 
     /// <summary>
     /// #1755: Step 7's own bound. A record write that never answers is a failure like any other: non-2xx, and the error
@@ -474,15 +480,13 @@ public class ProvisionProjectIdempotencyTests : IClassFixture<ProvisionProjectTe
         }));
         using var client = host.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "provision-test-token");
-
-        // Only ends a run that hangs (#4512): the first request also starts this test's own host, which takes long on a busy machine.
-        var hangLimit = TimeSpan.FromMinutes(5);
-        client.Timeout = hangLimit;
+        client.Timeout = Timeout.InfiniteTimeSpan; // HangGuard is the one real-time limit here
 
         var pending = ProvisionAsync(client, projectId);
-        await holding.Task.WaitAsync(hangLimit);
+        var first = await Task.WhenAny(holding.Task, pending).WaitAsync(HangGuard);
+        first.Should().BeSameAs(holding.Task, "the request must reach the write that records the container before it is answered");
         clock.Advance(ProvisionProjectEndpoint.ContainerRecordTimeout + TimeSpan.FromSeconds(1));
-        var response = await pending.WaitAsync(hangLimit);
+        var response = await pending.WaitAsync(HangGuard);
 
         response.IsSuccessStatusCode.Should().BeFalse("a record write that timed out recorded nothing");
         (await ReasonCodeOf(response)).Should().Be(ProvisionProjectEndpoint.ReasonContainerNotRecorded);
@@ -495,7 +499,7 @@ public class ProvisionProjectIdempotencyTests : IClassFixture<ProvisionProjectTe
             && e.Message.Contains(projectId.ToString()),
             "the orphaned container's id is logged for the operator who reconciles it");
         _fixture.ContainerIdOf(projectId).Should().NotBe(ProvisionProjectTestFixture.ProvisionedContainerId);
-        await _fixture.ServerRequestsCompleted.WaitAsync(hangLimit);
+        await _fixture.ServerRequestsCompleted.WaitAsync(HangGuard);
     }
 
     /// <summary>

@@ -426,7 +426,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
     /// <c>sprk_communication.sprk_associationprovenance</c> JSON (see
     /// <see cref="PersistedClassificationSignalReader"/>) rather than re-derived, since rung 5 runs at a
     /// different call site (the Association Engine, via <c>IncomingAssociationResolver</c>) than this
-    /// enrichment step.
+    /// enrichment step. (An email saved from Outlook: the job that calls this service runs it, just before; task 167.)
     /// </summary>
     /// <remarks>
     /// <para>
@@ -733,6 +733,8 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
     /// move a secure record's email out of isolation. So a filed row — or one whose filing cannot be read — keeps its
     /// owner, and routing applies only to a row filed under nothing (which keeps its creator otherwise, E1). A row filed
     /// AFTER it was routed is re-owned by the resolver when it is filed (the reparent in IncomingAssociationResolver).
+    /// <para><b>A Message is never routed.</b> Its owner is the resolver's too: its records' team, or the Direct message owner team
+    /// when it is filed under none, and its readers are the people it is shared with. Routing is for email.</para>
     /// <para><b>No gap between the check and the write</b> (task 146 b2, verifier LOW "race"). The owner write is its own
     /// CONDITIONAL write, made only if the row is still at the version its filing was read at (<c>If-Match</c>,
     /// <see cref="IFieldMappingDataverseService.UpdateRecordFieldsIfUnchangedAsync"/>). A filing that lands in between
@@ -753,7 +755,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
             {
                 _logger.LogInformation(
                     "Enrichment[email-triage] routing: category {Category} maps to team {Team}, but the communication is "
-                    + "filed under a record (or its filing could not be read) — its owner is the record-ownership resolver's, "
+                    + "a Message, is filed under a record, or its filing could not be read — its owner is the record-ownership resolver's, "
                     + "leaving ownerid unset (task 146) | CommunicationId: {CommunicationId}.",
                     category, teamName, communicationId);
                 return;
@@ -799,7 +801,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
     }
 
     /// <summary>
-    /// True when the communication is filed under any ownership parent — every lookup it carries to a record the
+    /// True when the communication is a Message (never routed, <see cref="AssignOwningTeamAsync"/>) or is filed under any ownership parent — every lookup it carries to a record the
     /// resolver files children under (<see cref="Sprk.Bff.Api.Services.Dataverse.RecordOwnershipContext.ParentsOf"/>,
     /// the resolver's own definition, read over every column: no per-table column list) — or when the row cannot be
     /// read at all (fail closed: an unknown filing is never routed). Task 146 r2. b2: also the row's
@@ -819,7 +821,8 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
         if (row is null || VersionOf(row) is not { } version)
             return (true, 0);
 
-        return (Sprk.Bff.Api.Services.Dataverse.RecordOwnershipContext.ParentsOf(row).Count > 0, version);
+        return (Access.DirectMessageOwnerStep.WhyNotAMessage(row) is null
+            || Sprk.Bff.Api.Services.Dataverse.RecordOwnershipContext.ParentsOf(row).Count > 0, version);
     }
 
     /// <summary>

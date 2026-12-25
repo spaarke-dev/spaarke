@@ -19,7 +19,7 @@
     is the companion one-time backfill for EXISTING rows: for a child record whose DIRECT regarding
     target is ITSELF a child-class record (a "child-of-child" chain, e.g. todo -> communication -> matter)
     and whose derivable ancestor-stamp column is still null, it reads the target's OWN core-ancestor
-    columns (exactly one hop — never recursive, mirroring CoreAncestorResolver.cs /
+    columns (exactly one hop — never recursive, mirroring CoreAncestorTaxonomy.cs /
     PolymorphicResolverService.ts exactly) and writes the same stamp onto the child.
 
     WHY THIS SCRIPT DISCOVERS SCHEMA LIVE, NEVER HARD-CODES IT:
@@ -157,7 +157,7 @@ $ErrorActionPreference = 'Stop'
 $EnvironmentUrl = $EnvironmentUrl.TrimEnd('/')
 $IsDryRun = (-not $Apply.IsPresent) -or $WhatIf.IsPresent
 
-# ── Taxonomy (MUST mirror CoreAncestorResolver.cs / PolymorphicResolverService.ts — pinned by tests on
+# ── Taxonomy (MUST mirror Spaarke.Dataverse/CoreAncestorTaxonomy.cs / PolymorphicResolverService.ts — pinned by tests on
 #    both sides; if either drifts from this, this script's answer stops matching the live evaluator) ─────
 # spaarke-ip-module-r1 task 030: the IP family is a core record, and the right and the rows on it are children.
 $CoreEntities = @('sprk_project', 'sprk_matter', 'sprk_workassignment', 'sprk_servicerequest', 'sprk_ipfamily')
@@ -369,7 +369,7 @@ function Get-ChildEntitySchema {
     $childLookups = @()
     foreach ($rel in $r.Records) {
         # A citation is a plain reference, never a filing: a cited record must not become a stamp source. Mirrors
-        # RecordOwnershipResolver.CitationLookups (spaarke-ip-module-r1 task 051, uac-r2 K2).
+        # OwnershipParents.Citations (spaarke-ip-module-r1 task 051, uac-r2 K2).
         if ($CitationLookups -contains "$LogicalName|$($rel.ReferencingAttribute)") { continue }
         if ($ChildEntities -contains $rel.ReferencedEntity) {
             $childLookups += [pscustomobject]@{ Attribute = $rel.ReferencingAttribute; Target = $rel.ReferencedEntity }

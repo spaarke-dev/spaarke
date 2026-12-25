@@ -108,6 +108,42 @@ mcp-r2 reviews the MCP part. Owner's call whether to do it now or later.
 
 **Description**: the Spaarke Copilot plugin has no search skill, so after the search results widget the model writes its own grouped table and users get two presentations of one result. Fix: a `spaarke-search` skill in `src/solutions/CopilotPlugins/spaarke/skills/` (one-line summary when the widget shows; otherwise one table: document link, record, type, description, copies combined), optionally the widget as a table. Owner: mcp-r2 (plugin skills and widget); this project tracks it to closure. **Related**: #4237 (the Console side, task 054).
 
+### ISS-002 — PromptShield scan reaches its 500 ms limit and fails open
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-23 |
+| **Source** | uac-r2 read-only log check of three chat turns, dev BFF build 97 |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4528 |
+
+**Description**: one of three turns timed out, so the message reached the model without a completed injection scan (writes then need confirmation, by design). Recurrence of #4235 item C. Measure the rate first; the limit and fail-open are the owner's security decision.
+
+### ISS-003 — The Assistant's first Dataverse read query on matters is rejected with a 400
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-23 |
+| **Source** | uac-r2 read-only log check of three chat turns, dev BFF build 97 |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4529 |
+
+**Description**: three 400s on `sprk_matters` over two turns; the model repairs the query at the cost of extra tool calls, and can run out of tries. The rejected part is not known (queries not read).
+
+---
+
+### ISS-004: Web search tool calls the retired Bing Search v7 API
+
+| Field | Value |
+|---|---|
+| **Filed** | 2026-12-23 |
+| **Source** | Prior-art search research; `WebSearchHandler.cs:489` read on master |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4544 |
+
+**Description**: Microsoft retired the service on 2025-08-11, so chat web search cannot return results. Replace it or remove the tool (owner decision).
+
 ---
 
 ## In Progress

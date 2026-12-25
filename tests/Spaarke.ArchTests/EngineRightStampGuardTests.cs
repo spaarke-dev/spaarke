@@ -31,7 +31,7 @@ namespace Spaarke.ArchTests;
 /// after it) appears in <c>src/server</c> only in the reviewed rules-engine files (<see cref="NamingFiles"/>), never in
 /// <c>EngineEventWriter.cs</c> (no update path writes it) or any other Rules file (a direct update elsewhere would re-write the stamp). So
 /// no family edge, ownership map, membership allow-list or filing map names it. One exception, accepted by uac-r2 (2026-12-17): the
-/// <c>("sprk_event", "sprk_engineright")</c> entry of <c>RecordOwnershipResolver.CitationLookups</c>, exactly ONE mention in that file
+/// <c>("sprk_event", "sprk_engineright")</c> entry of <c>OwnershipParents.Citations</c>, exactly ONE mention in that file
 /// (<see cref="IsTheAllowedCitationMention"/>).</item>
 /// <item><b>What it files (runtime).</b> The bind the creator sends is no filing lookup, no family edge, no lineage or core-ancestor lookup,
 /// and, because <c>sprk_ipright</c> IS an ownership parent (spaarke-ip-module-r1 task 030), it is declared a citation lookup on
@@ -295,10 +295,10 @@ public class EngineRightStampGuardTests
     /// </summary>
     private const string SealFile = "src/server/shared/Spaarke.Rules/Plans/EventSeal.cs";
 
-    /// <summary>The ownership resolver, whose <c>CitationLookups</c> declares the engine right a citation (uac-r2, 2026-12-17: accepted).</summary>
-    private const string CitationFile = "src/server/api/Sprk.Bff.Api/Services/Dataverse/RecordOwnershipResolver.cs";
+    /// <summary>The ownership parents, whose <c>Citations</c> declares the engine right a citation (uac-r2, 2026-12-17: accepted).</summary>
+    private const string CitationFile = "src/server/shared/Spaarke.Dataverse/Invariants/OwnershipParents.cs";
 
-    /// <summary>The one allowed mention, as written: the tuple of the <c>CitationLookups</c> entry, the literal in plain sight (never behind a constant).</summary>
+    /// <summary>The one allowed mention, as written: the tuple of the <c>Citations</c> entry, the literal in plain sight (never behind a constant).</summary>
     private static readonly System.Text.RegularExpressions.Regex CitationEntry = new(
         @"\(\s*""sprk_event""\s*,\s*""sprk_engineright""\s*\)",
         System.Text.RegularExpressions.RegexOptions.CultureInvariant);
@@ -367,13 +367,14 @@ public class EngineRightStampGuardTests
                 + "    public static readonly FrozenSet<string> EventWriterOnlyColumns = Of(\"sprk_rulekey\");\n"),
             ("src/server/shared/Copy/" + SharedNamingFile, SharedFile(initializerMentions: 1)), // a path that only ENDS with the file's
             ("other/" + SharedNamingFile, SharedFile(initializerMentions: 1)),
-            // uac-r2 2026-12-17: the ownership resolver may name it exactly once, as the CitationLookups tuple, and nowhere else.
+            // uac-r2 2026-12-17: the ownership parents may name it exactly once, as the Citations tuple, and nowhere else.
             (CitationFile, CitationFileText() + "         // sprk_engineright names the right the row is about\n"), // a second mention, in a comment
             (CitationFile, CitationFileText() + "    private const string EngineRight = \"sprk_engineright\";\n"), // a second mention, behind a constant
             (CitationFile, CitationFileText() + "    (\"sprk_event\", \"sprk_engineright\"),\n"), // a second tuple
             (CitationFile, CitationFileText().Replace("(\"sprk_event\", \"sprk_engineright\")", "(\"sprk_task\", \"sprk_engineright\")")), // the one mention, on another table
             (CitationFile, "private const string EngineRight = \"sprk_engineright\";\n"), // the one mention, behind a constant
-            ("src/server/api/Sprk.Bff.Api/Services/Dataverse/RecordOwnershipResolver.cs.bak/Other.cs", CitationFileText()), // a path that only STARTS with the file's
+            (CitationFile + ".bak/Other.cs", CitationFileText()), // a path that only STARTS with the file's
+            ("src/server/api/Sprk.Bff.Api/Services/Dataverse/RecordOwnershipResolver.cs", CitationFileText()), // the resolver asks the list; it keeps no copy
             ("src/server/api/Sprk.Bff.Api/Services/Dataverse/RecordFamilyEdges.cs", CitationFileText()), // the same mention, another file
             ("other/" + CitationFile, CitationFileText()),
             ("other/" + SealFile, "public Guid? EngineRight { get; init; }"), // task 405h: the seal's own file only
@@ -387,16 +388,16 @@ public class EngineRightStampGuardTests
             ("src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventCreator.cs", "body[EngineRightBind] = right;"),
             ("src/server/api/Sprk.Bff.Api/Services/Dataverse/RecordFamilyEdges.cs", "new Edge(Event, \"sprk_regardingipright\", IpRight)"),
             (SharedNamingFile, SharedFile(initializerMentions: 1)), // the one mention, inside the initializer
-            (CitationFile, CitationFileText()), // the one mention, the CitationLookups tuple
+            (CitationFile, CitationFileText()), // the one mention, the Citations tuple
             (SealFile, "public Guid? EngineRight { get; init; }"),
         ];
         Assert.Empty(NamedOutsideTheEngine(quiet));
     }
 
-    /// <summary>A stand-in for <c>RecordOwnershipResolver.cs</c>: the citation set, naming the column once, as its tuple.</summary>
+    /// <summary>A stand-in for <c>OwnershipParents.cs</c>: the citation set, naming the column once, as its tuple.</summary>
     private static string CitationFileText() =>
-        "public sealed class RecordOwnershipResolver\n{\n    private static readonly HashSet<(string Table, string Column)> CitationLookups = new(\n"
-        + "        [(\"sprk_signal\", \"sprk_policy\"),\n         (\"sprk_event\", \"sprk_engineright\")], CitationComparer.Instance);\n";
+        "public static class OwnershipParents\n{\n    private static readonly FrozenSet<(string Table, string Column)> Citations = new[]\n        {\n"
+        + "            (\"sprk_signal\", \"sprk_policy\"),\n            (\"sprk_event\", \"sprk_engineright\"),\n        }.ToFrozenSet();\n";
 
     /// <summary>A stand-in for <c>RecordColumnSets.cs</c>: the writer-only initializer, naming the column <paramref name="initializerMentions"/> times.</summary>
     private static string SharedFile(int initializerMentions) =>
@@ -553,7 +554,7 @@ public class EngineRightStampGuardTests
         Assert.DoesNotContain(CoreAncestorResolver.CoreAncestorLookups, l => string.Equals(l.LookupAttribute, Column, StringComparison.OrdinalIgnoreCase));
         // Merge with spaarke-ip-module-r1 task 030 (2026-12-17): sprk_ipright IS an ownership parent there (a right files its links,
         // classes and the activities regarding it), so the engine right is declared a citation on sprk_event instead: it names the right
-        // the row is about and files nothing (RecordOwnershipResolver.CitationLookups). The filing check above reads that declaration.
+        // the row is about and files nothing (OwnershipParents.Citations). The filing check above reads that declaration.
         Assert.True(RecordOwnershipResolver.IsCitation(EngineEventColumns.Table, Column),
             "sprk_event.sprk_engineright must be a citation lookup while sprk_ipright is an ownership parent");
     }

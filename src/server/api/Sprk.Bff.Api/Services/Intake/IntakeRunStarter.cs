@@ -156,7 +156,7 @@ public class IntakeRunStarter
             // Dataverse committed it) must not leave a Pending run nobody sends and nobody can re-drive: hold it.
             _logger.LogWarning("{Door} submit: request {RequestId} run {RunId}: the submit faulted ({ExceptionType})",
                 pass.Label, requestId, runId, ex.GetType().Name);
-            if (createAttempted && await HoldUnsentRunAsync(pass, requestId, runId).ConfigureAwait(false))
+            if (createAttempted && await HoldUnsentRunAsync(pass, requestId, runId, isSameSubmission).ConfigureAwait(false))
             {
                 await MakeCurrentAfterFaultAsync(pass, requestId, runId).ConfigureAwait(false);
                 return IntakeRunStartResult.Accepted(runId);
@@ -177,7 +177,7 @@ public class IntakeRunStarter
         ArgumentNullException.ThrowIfNull(pass);
         ArgumentNullException.ThrowIfNull(isSameSubmission);
 
-        if (existing.RequestId != requestId || existing.JobType != (int)ProcessingJobType.IntakeRun)
+        if (!IsThisRequestsRun(existing, requestId))
         {
             _logger.LogWarning("{Door} submit: run {RunId} exists but is not request {RequestId}'s intake run", pass.Label, runId, requestId);
             return IntakeRunStartResult.Unavailable(runId);
@@ -283,13 +283,16 @@ public class IntakeRunStarter
     /// failed (or of a delivery that died), and <see cref="IntakeRunStore.TryClaimAsync"/> takes such a claim over too.
     /// </summary>
     public bool AwaitsItsFirstSend(IntakeRunPass pass, IntakeRunSnapshot run, Guid requestId) =>
-        run.RequestId == requestId
-        && run.JobType == (int)ProcessingJobType.IntakeRun
+        IsThisRequestsRun(run, requestId)
         && run.Status == (int)ProcessingJobStatus.Pending
         && run.State.Completed.Count == 0
         && run.State.Held is null
         && (run.State.Claim is null || _time.GetUtcNow() - run.State.Claim.At >= IntakeRunStore.ClaimLease)
         && !run.State.Markers.ContainsKey(pass.EnqueuedMarker);
+
+    /// <summary>The row is an intake run, and this request's.</summary>
+    private static bool IsThisRequestsRun(IntakeRunSnapshot run, Guid requestId) =>
+        run.RequestId == requestId && run.JobType == (int)ProcessingJobType.IntakeRun;
 
     /// <summary>
     /// The hold of a run whose first send failed or is unknown: through the store's own claim and fenced write, as the orchestrator holds a
@@ -297,10 +300,15 @@ public class IntakeRunStarter
     /// </summary>
     /// <returns>
     /// True when the run is accounted for: held now, or no longer waiting for its first send (a delivery claimed it or worked on it). False
-    /// when there is no run, or the hold was not written; the run then stays Pending and unclaimed, and a repeated submit sends it.
+    /// when there is no run, the run is not this submit's (another row, or a concurrent submit's other content, #4546), or the hold was
+    /// not written; the run then stays Pending and unclaimed, and a repeated submit sends it.
     /// </returns>
-    private async Task<bool> HoldUnsentRunAsync(IntakeRunPass pass, Guid requestId, Guid runId)
+    /// <param name="isSameSubmission">The door's test, where the run may be a concurrent submit's; null when the run is known to be this submit's.</param>
+    private async Task<bool> HoldUnsentRunAsync(
+        IntakeRunPass pass, Guid requestId, Guid runId, Func<IntakeRunSnapshot, bool>? isSameSubmission = null)
     {
+        bool IsThisSubmits(IntakeRunSnapshot run) => IsThisRequestsRun(run, requestId) && (isSameSubmission is null || isSameSubmission(run));
+
         using var budget = new CancellationTokenSource(HoldBudget);
         string? owner = null;
         try
@@ -308,6 +316,13 @@ public class IntakeRunStarter
             var run = await _store.ReadRunAsync(runId, budget.Token).ConfigureAwait(false);
             if (run is null)
             {
+                return false;
+            }
+
+            if (!IsThisSubmits(run))
+            {
+                // Nothing of this submit exists, so it must not be answered as accepted, nor another submit's run held (#4546).
+                _logger.LogWarning("{Door} submit: run {RunId} exists but is not this submit's run of request {RequestId}", pass.Label, runId, requestId);
                 return false;
             }
 
@@ -324,7 +339,12 @@ public class IntakeRunStarter
                 // took the run (a concurrent submit's hold may have claimed it, failed its write and released). One re-read and at most one
                 // retry, never a loop; a run that no longer awaits its first send, or that a live claim holds, is accounted for.
                 var fresh = await _store.ReadRunAsync(runId, budget.Token).ConfigureAwait(false);
-                if (fresh is not null && AwaitsItsFirstSend(pass, fresh, requestId) && !_store.IsClaimedByAnother(fresh, claimOwner))
+                if (fresh is null || !IsThisSubmits(fresh))
+                {
+                    return false;
+                }
+
+                if (AwaitsItsFirstSend(pass, fresh, requestId) && !_store.IsClaimedByAnother(fresh, claimOwner))
                 {
                     claimed = await _store.TryClaimAsync(fresh, claimOwner, budget.Token).ConfigureAwait(false);
                 }

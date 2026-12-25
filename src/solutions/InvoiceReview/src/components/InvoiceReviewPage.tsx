@@ -69,6 +69,7 @@ import {
   staysInAddLineForm,
   staysInNoteDialog,
   isRetryableRepeatFailure,
+  isRightsUnanswered,
   repeatFailureMessage,
   setFirmFailureMessage,
   writeFailureMessage,
@@ -678,7 +679,9 @@ export function InvoiceReviewPage(props: InvoiceReviewPageProps) {
         return false;
       }
       // A 403 turns the page read-only, except for a write that answers it in its field (Set firm: the 403 is about the CHOSEN firm, not the invoice).
-      if (f.status === 403 && !opts.inField) setRefused403(true);
+      // A 403 whose rights check the server could not make says nothing about the reviewer's rights: the form stays, to be sent again.
+      const refused = f.status === 403 && !isRightsUnanswered(f);
+      if (refused && !opts.inField) setRefused403(true);
       const ordinaryText = (opts.failureText ?? writeFailureMessage)(f);
       const text = opts.isRepeat ? repeatFailureMessage(f, ordinaryText) : ordinaryText;
       const incomplete = isIncomplete(f);
@@ -698,7 +701,7 @@ export function InvoiceReviewPage(props: InvoiceReviewPageProps) {
       // dialog stays open with what the reviewer typed and shows the server's sentence, and the page notice (a decision made in the pane)
       // shows it with no Reload.
       const firmFirst = isFirmFirst(f) || (opts.staysInDialog?.(f) ?? false);
-      if (opts.inDialog && !incomplete && f.status !== 403 && (f.status !== 409 || firmFirst)) {
+      if (opts.inDialog && !incomplete && !refused && (f.status !== 409 || firmFirst)) {
         setDialogError(text);
         return false;
       }

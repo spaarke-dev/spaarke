@@ -1197,8 +1197,8 @@ public sealed class CommunicationThreadReadService
     /// dropped (narrower, never wider); the count is logged once at Warning, and when every candidate faulted the call is a 503
     /// rather than an empty list. Each kept row carries <c>CounterpartName</c>, the other participant's full name, read only for
     /// the pair's ids after the membership check; a fault of that read leaves the names empty.
-    /// <para>A per-user master thread (<c>IsDefaultThread</c>) is not a 1:1 conversation and is left out, as the send path
-    /// treats it (<c>DirectMessageOwnerStep.IsOneToOneThreadAsync</c>).</para>
+    /// <para>A per-user master thread (<c>IsDefaultThread</c>) is not a 1:1 conversation and is left out, as the Direct owner step
+    /// treats it.</para>
     /// <para><b>Filling the page (review F2).</b> Rows are left out after the query, so one query page can keep few or none.
     /// The list therefore reads further pages, in the query's order, until <paramref name="pageSize"/> rows are kept, the rows
     /// run out, or <see cref="MaxDirectCandidatesPerRequest"/> candidate rows have been read. Each query asks for

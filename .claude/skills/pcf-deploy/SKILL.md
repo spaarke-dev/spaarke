@@ -1,5 +1,5 @@
 ---
-description: Build, pack, and deploy PCF controls to Dataverse via solution ZIP import — uses npm run build:prod for production mode (AP-1 fix verified 2026-05-14)
+description: The only procedure to build, pack and deploy a PCF control to Dataverse - version bump, build:prod, copy, pack.ps1, scoped solution import, verify
 tags: [deploy, pcf, dataverse, power-platform, solution]
 techStack: [pcf-framework, typescript, react, dataverse]
 appliesTo: ["**/pcf/**", "deploy pcf", "build and deploy pcf", "pcf solution import"]
@@ -13,9 +13,7 @@ last-reviewed: 2026-11-03
 > **Category**: Operations (Tier 3)
 > **Last Reviewed**: 2026-11-03
 > **Reviewed By**: ai-procedure-quality-r1 (Phase 2b Wave 2d — fixed 2 broken ADR file paths; added FAILURE-MODES.md#AP-1 cross-reference; `leave-alone-justified` on body length per dereferencing-reliability concern)
-> **Exemplar rationale**: `src/client/pcf/SemanticSearchControl/` is the canonical PCF control — named throughout this skill's body. Live, verifiable reference.
-> **AP-1 fix verified in skill** (2026-05-14): Wrong "NEVER use npm run build:prod" instruction was removed. The Bundle Size & Production Mode section now mandates the correct `pcf-scripts build --buildMode production`. See [FAILURE-MODES.md#AP-1](../../FAILURE-MODES.md#ap-1-skill-prescribes-x-but-x-is-wrong) for incident history.
-> **Primary Guide**: [`docs/guides/PCF-DEPLOYMENT-GUIDE.md`](../../../docs/guides/PCF-DEPLOYMENT-GUIDE.md)
+> **This is the only procedure for building, packing and deploying a PCF control.** No other skill or guide holds PCF deploy steps. Reference material (manifest and solution-file requirements, the `pack.ps1` template, platform libraries, build errors): [`docs/guides/PCF-DEPLOYMENT-GUIDE.md`](../../../docs/guides/PCF-DEPLOYMENT-GUIDE.md).
 
 ---
 
@@ -42,7 +40,7 @@ Build, version-bump, pack, and deploy a PCF control to Dataverse via solution ZI
 
 ---
 
-## 🚨 Critical Rules (MEMORIZE THESE)
+## Critical Rules
 
 ### PCF Solution = PCF Control ONLY
 
@@ -68,17 +66,17 @@ The XML files on disk can use any casing (`Solution.xml`, `Customizations.xml`),
 
 **The `pack.ps1` script handles this mapping.** The entry name string parameter in `CreateEntryFromFile` controls what appears in the ZIP.
 
-### Version Bump ALL 5 Locations
+### Version Bump: Every Location
 
-Every deployment MUST increment the version in ALL 5 files:
+Every deployment increments the version in these places (find each with a search for the current version string, e.g. `git grep -n "1.4.2" -- src/client/pcf/{Folder}`):
 
 | # | File | What to Update |
 |---|------|----------------|
 | 1 | `control/ControlManifest.Input.xml` | `version="X.Y.Z"` attribute + description `(vX.Y.Z)` |
-| 2 | `control/components/{Component}.tsx` | UI version footer string |
+| 2 | The source file that renders the version footer (its place differs per control; Custom Page controls use a `CONTROL_VERSION` constant in `index.ts`) | Footer text `vX.Y.Z • Built YYYY-MM-DD` |
 | 3 | `Solution/solution.xml` (or `src/Other/Solution.xml`) | `<Version>X.Y.Z</Version>` |
-| 4 | `Solution/Controls/.../ControlManifest.xml` (or `src/WebResources/.../ControlManifest.xml`) | `version="X.Y.Z"` + description |
-| 5 | `Solution/pack.ps1` | `$version = "X.Y.Z"` |
+| 4 | `Solution/Controls/.../ControlManifest.xml` | Nothing by hand: Step 3 overwrites it with the build output. Never edit it |
+| 5 | `Solution/pack.ps1` | `$version = "X.Y.Z"` (CommunicationConversationPanel and SpeDocumentViewer read it from `solution.xml`: nothing to change there) |
 
 **If you forget #1 (ControlManifest.Input.xml), Dataverse silently keeps the old control.**
 
@@ -163,7 +161,7 @@ stat -c '%y' src/components/YourChangedComponent/YourChangedComponent.tsx
 - ✅ **MUST** use unmanaged solution (ADR-022)
 - ✅ **MUST** use publisher `Spaarke` with prefix `sprk_`
 - ✅ **MUST** use `npm run build:prod` for production deploys — runs `pcf-scripts build --buildMode production` which enables tree-shaking + minification. Default `npm run build` runs **development mode** and produces a bundle 10–15× larger because tree-shaking is disabled. See [Bundle Size & Production Mode](#bundle-size--production-mode) below.
-- ❌ **NEVER** use `pac pcf push` — creates temp solutions, rebuilds in dev mode
+- ❌ **NEVER** use `pac pcf push`: it rebuilds in development mode, bypasses the Solution folder and leaves `PowerAppsToolsTemp` solutions behind. The command stops at a permission prompt (`.claude/settings.json`)
 - ❌ **NEVER** reuse old solution ZIPs
 - ❌ **NEVER** skip shared lib compilation when shared components were modified — stale `dist/` causes silent failures
 
@@ -173,7 +171,7 @@ stat -c '%y' src/components/YourChangedComponent/YourChangedComponent.tsx
 - Tree-shaking — every imported barrel pulls in everything reachable, including `@fluentui/react-icons` chunk files (~500 KB each).
 - Minification — variable names, whitespace, dead code all preserved.
 
-Result: a control that should be 400–600 KB ships as 6–10 MB.
+Result: a development build is 5 to 15 times the size of the production build of the same control.
 
 **Always invoke `npm run build:prod`** for any build that will be packed + imported to Dataverse. The script must be:
 ```json
@@ -184,47 +182,32 @@ Result: a control that should be 400–600 KB ships as 6–10 MB.
 - `"pcf-scripts build --production"` — silently ignored, falls through to dev mode
 - `"pcf-scripts build -- --mode production"` — passes `--mode production` as a webpack arg AFTER `--`, but pcf-scripts already configures webpack's mode internally; ignored
 
-**Expected bundle sizes after `build:prod`** (committed reference, May 2026):
-
-| PCF | bundle.js | ZIP |
-|---|---|---|
-| SpeDocumentViewer | 440 KB | 111 KB |
-| SemanticSearchControl | ~770 KB (539 KB in May 2026; 1.1.84 is 788 KB, Oct 2026) | ~220 KB |
-| RelatedDocumentCount | 433 KB | ~110 KB |
-
-If a fresh build comes out >1 MB, the `build:prod` script is almost certainly misconfigured or `npm run build` was used. Verify with:
+**Expected size: the committed bundle of the same control.** Production bundles in this repo run from 13 KB (SpaarkeGridCustomizer) to about 1.2 MB (SemanticSearchControl, TrackingFieldTrio); there is no single target. Compare the fresh build with the committed `Solution/Controls/.../bundle.js` before Step 3 overwrites it:
 ```bash
-stat -c '%s bytes' out/controls/{ControlName}/bundle.js
+stat -c '%s bytes' out/controls/*/bundle.js Solution/Controls/*/bundle.js
 ```
-
-The committed bundle.js sizes in `solution/Controls/.../bundle.js` are authoritative for "known good." If your fresh build dramatically exceeds them, fix the build invocation before packing.
+A fresh build more than twice the committed size means development mode or a missing platform library: fix the build before packing (guide, "Platform libraries and large bundles").
 
 ---
 
-## Path Map — SemanticSearchControl
+## Find your control's paths
 
-All paths relative to the repository root. **Claude Code MUST use these exact paths.**
+`{Folder}` is the folder under `src/client/pcf/`. Build from `{Folder}` itself, never from the inner source folder. The output folder is whatever `out/controls/` contains after the build (`control`, or the control's name); the schema folder is the one already in `Solution/Controls/`. Never rename either.
 
-| Purpose | Path |
-|---------|------|
-| **PCF project root** | `src/client/pcf/SemanticSearchControl/` |
-| **Control source dir** | `src/client/pcf/SemanticSearchControl/SemanticSearchControl/` |
-| **Source manifest** | `src/client/pcf/SemanticSearchControl/SemanticSearchControl/ControlManifest.Input.xml` |
-| **Main component** | `src/client/pcf/SemanticSearchControl/SemanticSearchControl/SemanticSearchControl.tsx` |
-| **Build output dir** | `src/client/pcf/SemanticSearchControl/out/controls/SemanticSearchControl/` |
-| **Build bundle.js** | `src/client/pcf/SemanticSearchControl/out/controls/SemanticSearchControl/bundle.js` |
-| **Build manifest** | `src/client/pcf/SemanticSearchControl/out/controls/SemanticSearchControl/ControlManifest.xml` |
-| **Solution dir** | `src/client/pcf/SemanticSearchControl/Solution/` |
-| **Solution controls** | `src/client/pcf/SemanticSearchControl/Solution/Controls/sprk_Sprk.SemanticSearchControl/` |
-| **Pack script** | `src/client/pcf/SemanticSearchControl/Solution/pack.ps1` |
-| **Solution ZIP** | `src/client/pcf/SemanticSearchControl/Solution/bin/SpaarkeSemanticSearch_v{X.Y.Z}.zip` |
+| {Folder} | Manifest in | Solution unique name |
+|---|---|---|
+| CommunicationActions, CommunicationAttachments, CommunicationConnections, CommunicationConversationPanel, CommunicationMessageActions, CommunicationTimeline, CommunicationTimelineRegarding | `{Folder}/{Folder}/` | `{Folder}Solution` |
+| DocumentRelationshipViewer | `{Folder}/{Folder}/` | `SpaarkeDocumentRelationshipViewer` |
+| FormWizardHost | `control/` | `SpaarkeFormWizardHost` |
+| RecordHeader, RecordSection | `control/` | `RecordHeaderPcf`, `RecordSectionPcf` |
+| RegardingResolver, ScopeConfigEditor | `{Folder}/{Folder}/` | `{Folder}Solution` |
+| RelatedDocumentCount | `{Folder}/{Folder}/` | `SpaarkeRelatedDocumentCount` |
+| SemanticSearchControl | `{Folder}/{Folder}/` | `SpaarkeSemanticSearch` |
+| SpaarkeGridCustomizer, TrackingFieldTrio | folder root | `{Folder}Solution` |
+| SpeDocumentViewer (its folder is `solution/`, lowercase) | `control/` | `SpaarkeSpeDocumentViewer` |
+| VisualHost | `control/` | `VisualHostSolution` |
 
-### Common Path Mistakes (NEVER)
-
-- ❌ Build from inner `SemanticSearchControl/SemanticSearchControl/` — build from the **outer** project root
-- ❌ Look for output at `SemanticSearchControl/SemanticSearchControl/out/` — output is at the **outer** level
-- ❌ Copy from `out/controls/bundle.js` — the **control name** is in the path: `out/controls/SemanticSearchControl/bundle.js`
-- ❌ Copy to `Solution/Controls/bundle.js` — the **full schema name** is in the path: `Solution/Controls/sprk_Sprk.SemanticSearchControl/`
+FormWizardHost, RecordHeader and RecordSection: `pack.ps1` copies from `out/` itself, so Step 3 is done by Step 4. A control not in this table: read its `Solution/pack.ps1` and `Solution/solution.xml` first, then add its row here.
 
 ---
 
@@ -233,20 +216,20 @@ All paths relative to the repository root. **Claude Code MUST use these exact pa
 Copy this into your working notes and tick each item as you go:
 
 ```
-- [ ] Step 1: Version Bump (ALL 5 Locations)
+- [ ] Step 1: Version Bump (every location in the table)
 - [ ] Step 1.5: Compile Shared Library (if modified)
 - [ ] Step 2: Build Fresh
 - [ ] Step 3: Copy Build Output to Solution
 - [ ] Step 4: Pack Solution ZIP
 - [ ] Step 5: Import to Dataverse
-- [ ] Step 6: Verify (solution version equals the ZIP `<Version>`, importjob `progress` is 100)
+- [ ] Step 6: Verify (solution version equals the ZIP `<Version>`, importjob `progress` is 100, live bundle sha256 equals the packed one)
 ```
 
 ## Deployment Steps
 
-### Step 1: Version Bump (ALL 5 Locations)
+### Step 1: Version Bump
 
-Before building, update the version in all 5 files. The build propagates the version from `ControlManifest.Input.xml` into the build output.
+Before building, update the version in every location of the table under "Version Bump: Every Location" (row 4 is done by Step 3). The build propagates the version from `ControlManifest.Input.xml` into the build output.
 
 ### Step 1.5: Compile Shared Library (if modified)
 
@@ -266,27 +249,26 @@ If ANY files in `src/client/shared/Spaarke.UI.Components/src/` were modified, co
 ### Step 2: Build Fresh
 
 ```bash
-cd src/client/pcf/{ControlName}   # stay here for Steps 2-5
+cd src/client/pcf/{Folder}   # stay here for Steps 2-5
 rm -rf out/ bin/                  # a failed build must leave NO bundle behind to copy
 pwsh -File ../../../../scripts/Invoke-PcfBuildProd.ps1 -PcfPath .
 # Runs `npm run build:prod` and exits 1 if the build failed. STOP on a non-zero exit:
 # do not copy, pack or import. A bare `npm run build:prod` exits 0 even when webpack fails.
 
-# Verify size (~400-600 KB field-based after build:prod; if >1 MB, build:prod is misconfigured).
-# The output folder is out/controls/control/ for most field PCFs; some use the control name (see the Path Map).
-stat -c '%s bytes' out/controls/control/bundle.js
+# Compare with the committed bundle (see "Bundle Size & Production Mode"): more than twice its size is a failed build.
+stat -c '%s bytes' out/controls/*/bundle.js Solution/Controls/*/bundle.js
 ```
 
 ### Step 3: Copy Build Output to Solution
 
 ```bash
-cp out/controls/control/bundle.js \
-   out/controls/control/ControlManifest.xml \
-   out/controls/control/styles.css \
-   Solution/Controls/sprk_Spaarke.Controls.{ControlName}/
+OUT=$(ls -d out/controls/*/ | head -1)          # control/ or the control's name
+DEST=$(ls -d Solution/Controls/*/ | head -1)    # the existing schema folder
+cp "$OUT"bundle.js "$OUT"ControlManifest.xml "$DEST"
+[ -f "$OUT"styles.css ] && cp "$OUT"styles.css "$DEST"   # Griffel-only controls produce none
 ```
 
-**Note**: Some projects use `src/WebResources/` instead of `Controls/` in the Solution folder. Copy to wherever the `pack.ps1` reads from.
+Copy every file the build produced and nothing else. The Solution copy of `ControlManifest.xml` always comes from the build; never edit it by hand.
 
 ### Step 4: Pack Solution ZIP
 
@@ -308,10 +290,10 @@ $z.Dispose()
 solution.xml                                           ← lowercase
 customizations.xml                                     ← lowercase
 [Content_Types].xml
-Controls/sprk_Spaarke.Controls.{ControlName}/bundle.js
-Controls/sprk_Spaarke.Controls.{ControlName}/ControlManifest.xml
-Controls/sprk_Spaarke.Controls.{ControlName}/styles.css
-Controls/sprk_Spaarke.Controls.{ControlName}/css/*.css  (if applicable)
+Controls/{schema folder}/bundle.js
+Controls/{schema folder}/ControlManifest.xml
+Controls/{schema folder}/styles.css
+Controls/{schema folder}/css/*.css  (if applicable)
 ```
 
 ### Step 5: Import to Dataverse
@@ -334,6 +316,22 @@ GET {org}/api/data/v9.2/importjobs?$select=solutionname,progress,data&$filter=so
 
 A `progress` below 100 means the import failed; the `data` XML holds the `result="failure"` text.
 
+Then compare the live bundle with the one you packed. Run this in the `Solution` folder, where Step 4 left you. Do not judge by `customcontrols.version`: it stays at the old value after a good import.
+
+```powershell
+$org = 'https://<org>.crm.dynamics.com'; $wr = 'cc_<Namespace>.<Control>/bundle.js'   # the name in ControlManifest.xml
+$h = @{ Authorization = "Bearer $(az account get-access-token --resource $org --query accessToken -o tsv)" }
+$row = (Invoke-RestMethod -Headers $h -Uri "$org/api/data/v9.2/webresourceset?`$select=content&`$filter=name eq '$wr'").value
+if (@($row).Count -ne 1) { throw "$wr not found" }
+# CRLF is folded to LF on both sides: a Windows checkout changes the leading license comment.
+function Get-BundleHash([byte[]]$Bytes) { $l = [Text.Encoding]::Latin1; [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($l.GetBytes($l.GetString($Bytes).Replace("`r`n", "`n")))) }
+$live = Get-BundleHash ([Convert]::FromBase64String($row[0].content))
+$local = Get-BundleHash ([IO.File]::ReadAllBytes((Resolve-Path 'Controls/*/bundle.js').Path))
+"live $live"; "local $local"; "match: $($live -eq $local)"
+```
+
+A mismatch means the old bundle is still published.
+
 ```bash
 pac solution list | grep -i "{SolutionName}"
 ```
@@ -344,92 +342,20 @@ If verification fails: fix the cause, redeploy, and re-run verification; do not 
 
 ---
 
-## Solution XML Templates
+## When the owner imports the ZIP himself
 
-### solution.xml
+Do Steps 1 to 4, then give him the exact ZIP path and name. The import still has to publish the bundle web resources (`cc_<Namespace>.<Control>/bundle.js`, `styles.css`), which `Import-SolutionScoped.ps1` does and a portal import does not: say so.
 
-```xml
-<ImportExportXml version="9.2.25124.178" SolutionPackageVersion="9.2" languagecode="1033"
-    generatedBy="CrmLive" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-    OrganizationVersion="9.2.25124.178" OrganizationSchemaType="Standard"
-    CRMServerServiceabilityVersion="9.2.25124.00180">
-  <SolutionManifest>
-    <UniqueName>{SolutionName}</UniqueName>
-    <Version>X.Y.Z</Version>
-    <Managed>0</Managed>
-    <Publisher>
-      <UniqueName>Spaarke</UniqueName>
-      <CustomizationPrefix>sprk</CustomizationPrefix>
-      <CustomizationOptionValuePrefix>65949</CustomizationOptionValuePrefix>
-      <!-- Full publisher block required - copy from working solution -->
-    </Publisher>
-    <RootComponents>
-      <!-- ONLY type 66 (PCF control). NEVER add type 61 (WebResource). -->
-      <RootComponent type="66" schemaName="sprk_Spaarke.Controls.{ControlName}" behavior="0" />
-    </RootComponents>
-    <MissingDependencies />
-  </SolutionManifest>
-</ImportExportXml>
-```
+## After the first deploy of a new control
 
-### customizations.xml
+- **Field control:** open the form in the designer, bind the control to its field, save and publish the form.
+- **Custom Page control:** create the Custom Page in the solution, add the control, bind its property, publish; add the page to the app's sitemap and publish the app.
 
-```xml
-<ImportExportXml xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-    OrganizationVersion="9.2.25124.178" OrganizationSchemaType="Standard"
-    CRMServerServiceabilityVersion="9.2.25124.00180">
-  <Entities />
-  <Roles />
-  <Workflows />
-  <FieldSecurityProfiles />
-  <Templates />
-  <EntityMaps />
-  <EntityRelationships />
-  <OrganizationSettings />
-  <optionsets />
-  <CustomControls>
-    <!-- MUST use child element format, NOT attribute format -->
-    <!-- ❌ WRONG: <CustomControl Name="..."> -->
-    <!-- ✅ CORRECT: -->
-    <CustomControl>
-      <Name>sprk_Spaarke.Controls.{ControlName}</Name>
-      <FileName>/Controls/sprk_Spaarke.Controls.{ControlName}/ControlManifest.xml</FileName>
-    </CustomControl>
-  </CustomControls>
-  <!-- NO <WebResources> section in PCF solutions -->
-  <EntityDataProviders />
-  <Languages>
-    <Language>1033</Language>
-  </Languages>
-</ImportExportXml>
-```
+## Custom Page controls: what differs
 
----
-
-## Manual Quick Deploy (User-Performed)
-
-When the user wants to deploy manually for fastest iteration:
-
-1. **Build** (from repo root):
-   ```bash
-   cd src/client/pcf/SemanticSearchControl && pwsh -File ../../../../scripts/Invoke-PcfBuildProd.ps1 -PcfPath .
-   # build:prod, and STOP on a non-zero exit (a bare npm build exits 0 even when it failed)
-   ```
-2. **Copy artifacts**:
-   ```bash
-   cp out/controls/SemanticSearchControl/bundle.js Solution/Controls/sprk_Sprk.SemanticSearchControl/
-   cp out/controls/SemanticSearchControl/ControlManifest.xml Solution/Controls/sprk_Sprk.SemanticSearchControl/
-   ```
-3. **Pack**: `cd Solution && powershell -File pack.ps1`
-4. **Import**: `pwsh scripts/Import-SolutionScoped.ps1 -EnvironmentUrl <url> -ZipPath "Solution/bin/SpaarkeSemanticSearch_v{X.Y.Z}.zip" -SolutionUniqueName SpaarkeSemanticSearch`
-   **PCF publish:** an imported PCF build is NOT served until its bundle web resources (`cc_<Namespace>.<Control>/bundle.js` and `styles.css`) are published (task 129, 2026-10-08: the import rewrote bundle.js but the published copy stayed old; a `PublishXml` of `<webresources>` served the new bundle). The script does that. `customcontrols.version` can keep reading the old version after that publish; do not treat it as a failed deploy. Always bump the `ControlManifest.Input.xml` version: model-driven apps invalidate their cache on a version bump.
-5. **Verify**: Hard refresh browser (`Ctrl+Shift+R`), check version footer
-
-### When the User Says "I'll deploy manually"
-
-- Ensure the build is complete and artifacts are copied to `Solution/Controls/`
-- Tell the user: "Run `pack.ps1` in the Solution folder, then import the ZIP from `Solution/bin/`"
-- Provide the exact ZIP filename with the current version number
+- The manifest is in the folder root and the build output is `out/controls/` with no subfolder.
+- Three copies must agree: the Dataverse registry, `Solution/Controls/`, and the copy embedded in the canvas app. Import the solution (registry) FIRST. Opening the page in Power Apps Studio before that can downgrade the control to the registry's older version.
+- No `styles.css` is usual. Bundles of 1 to 5 MB are normal for a whole workspace.
 
 ---
 
@@ -444,6 +370,11 @@ When the user wants to deploy manually for fastest iteration:
 | Bundle is 8MB | Missing platform libraries | Ensure `<platform-library>` entries in manifest, verify `featureconfig.json` has `"pcfReactPlatformLibraries": "on"` |
 | Version didn't update in browser | ControlManifest.Input.xml version not incremented | Update #1 location FIRST, rebuild, redeploy |
 | PCF shows old behavior after import | Dataverse control cache | `pac solution delete --solution-name X` then reimport |
+| Solution imports but shows 0 components | `customizations.xml` has an empty `<CustomControls />` | Add the `<CustomControl>` entry with `<Name>` and `<FileName>` (guide, "Solution File Requirements"), repack, import |
+| `Component with same name already exists`, or two versions of one control | An orphaned control from an old namespace | `GET {org}/api/data/v9.2/customcontrols?$select=name,version`, delete the orphan by id, reimport. Never change a control's namespace |
+| One browser shows the old control, another the new | Browser cache | Check in a private window before redeploying |
+| `Cannot create property '_updatedFibers'` / `createRoot is not a function` | React 18 API on the React 16 runtime | `ReactDOM.render()` from `react-dom` (ADR-022) |
+| `CustomControls Source File styles.css does not exist` | The manifest lists `styles.css` but it was not copied | Copy every build output file (Step 3) |
 | Shared component changes not appearing | Stale `dist/` in shared lib — `tsc` build failed, webpack bundled old compiled JS | **Compile shared lib `dist/` first** (see Step 1.5). Verify `dist/` timestamps are newer than source edits. |
 | Multiple rebuilds with no visible change | Same as above — shared lib `dist/` not recompiled | Check `stat -c '%y'` on dist vs src files. If dist is older, shared lib was never recompiled. |
 
@@ -453,7 +384,7 @@ When the user wants to deploy manually for fastest iteration:
 
 | Skill | Relationship |
 |-------|-------------|
-| **dataverse-deploy** | General Dataverse operations (web resources, solution export). This skill (`pcf-deploy`) is PCF-specific. |
+| **dataverse-deploy** | Solution export and import, web resources, PAC auth. It holds no PCF steps. |
 | **task-execute** | May invoke `pcf-deploy` when task tags include `pcf` + `deploy` |
 | **adr-aware** | ADR-006 (PCF over webresources), ADR-022 (React 16), ADR-021 (Fluent v9) |
 | **code-page-deploy** | For Code Page web resources (HTML). PCF solutions do NOT include code pages. |

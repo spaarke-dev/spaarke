@@ -52,6 +52,7 @@ public sealed class RateCardImportEndpointsTests
         { "GET", Template },
         { "POST", $"{Import}?procedureVersionId={VersionId}&name=Card" },
         { "POST", $"/api/finance/ratecards/{CardId}/publish" },
+        { "DELETE", $"/api/finance/ratecards/{CardId}" },
     };
 
     internal sealed class Host : IAsyncDisposable
@@ -180,17 +181,16 @@ public sealed class RateCardImportEndpointsTests
             foreach (var p in new[]
             {
                 RateCardImportEndpoints.CreateRateCardPrivilege, RateCardImportEndpoints.CreateRatePrivilege,
-                RateCardImportEndpoints.CreateTimekeeperPrivilege, RateCardImportEndpoints.WriteRateCardPrivilege,
-                RateCardImportEndpoints.WriteTimekeeperPrivilege,
+                RateCardImportEndpoints.CreateTimekeeperPrivilege, BillingAdminAuthorization.WriteRuleSetPrivilege,
             })
             {
                 Probe.Hold(p);
             }
 
-            // 116 fix round 2: an admin of the version's Procedure, with Read and Write on the version itself.
+            // 116 fix round 2: an admin of the version's Procedure, with Read on the version itself (ISS-082).
             VersionBelongsTo(VersionId, ProcedureId);
             Access.Grant("sprk_procedures", ProcedureId, AccessRights.Read | AccessRights.Write);
-            Files.Probe.Grant(StoredFileSchema.ProcedureVersionEntitySet, VersionId, AccessRights.Read | AccessRights.Write);
+            Files.GrantVersion(VersionId, ProcedureId, AccessRights.Read | AccessRights.Write);
         }
 
         public async ValueTask DisposeAsync()
@@ -299,17 +299,78 @@ public sealed class RateCardImportEndpointsTests
         host.Service.VerifyNoOtherCalls();
     }
 
-    [Theory]
-    [InlineData(RateCardImportEndpoints.WriteRateCardPrivilege)]
-    [InlineData(RateCardImportEndpoints.WriteTimekeeperPrivilege)]
-    public async Task Publish_NeedsWriteOnTheCardAndOnTheTimekeeper(string missing)
+    [Theory(DisplayName = "ISS-084 must-fire: the publish with one table privilege missing is 403 insufficient_privilege and never reaches the service")]
+    [InlineData("prvCreatesprk_ratecard")]
+    [InlineData("prvCreatesprk_Timekeeper")]
+    [InlineData("prvWritesprk_ruleset")]
+    public async Task Publish_NeedsEveryTablePrivilege(string missing)
     {
+        // Everything else a publish needs is held (the card's Procedure included), so only the missing privilege can refuse it.
         await using var host = await Host.StartAsync();
+        host.CardOfProcedure(CardId, VersionId, ProcedureId);
         host.Probe.Release(missing);
 
         var response = await host.Client.SendAsync(Req("POST", $"/api/finance/ratecards/{CardId}/publish"));
 
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await Json(response))["reasonCode"]!.GetValue<string>().Should().Be(FinanceAuthorizationFilter.InsufficientPrivilegeReasonCode);
+        host.Probe.Calls.Should().Contain(c => c.Privilege == missing && c.HasToken, "asked of Dataverse as the caller");
+        host.Service.VerifyNoOtherCalls();
+    }
+
+    [Theory(DisplayName = "ISS-083 must-fire: the delete of a draft with one table privilege missing is 403 insufficient_privilege and never reaches the service")]
+    [InlineData("prvCreatesprk_ratecard")]
+    [InlineData("prvCreatesprk_Timekeeper")]
+    [InlineData("prvWritesprk_ruleset")]
+    public async Task DeleteDraft_NeedsEveryTablePrivilege(string missing)
+    {
+        await using var host = await Host.StartAsync();
+        host.CardOfProcedure(CardId, VersionId, ProcedureId);
+        host.Probe.Release(missing);
+
+        var response = await host.Client.SendAsync(Req("DELETE", $"/api/finance/ratecards/{CardId}"));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await Json(response))["reasonCode"]!.GetValue<string>().Should().Be(FinanceAuthorizationFilter.InsufficientPrivilegeReasonCode);
+        host.Service.VerifyNoOtherCalls();
+    }
+
+    [Theory(DisplayName = "ISS-083 (uac-r2): what a delete answers by what the caller may read; only a readable card and Procedure say more than 'not found'")]
+    [InlineData(AccessRights.None, AccessRights.Read | AccessRights.Write, HttpStatusCode.NotFound)]
+    [InlineData(AccessRights.Read, AccessRights.None, HttpStatusCode.NotFound)]
+    [InlineData(AccessRights.Read, AccessRights.Read, HttpStatusCode.Forbidden)]
+    [InlineData(AccessRights.Read, AccessRights.Read | AccessRights.Write, HttpStatusCode.NoContent)]
+    public async Task DeleteDraft_ByWhatTheCallerMayRead(AccessRights onCard, AccessRights onProcedure, HttpStatusCode expected)
+    {
+        await using var host = await Host.StartAsync();
+        host.CardOfProcedure(CardId, VersionId, ProcedureId);
+        host.Access.Grant("sprk_ratecards", CardId, onCard);
+        host.Access.Grant("sprk_procedures", ProcedureId, onProcedure);
+        host.Service.Setup(s => s.DeleteDraftAsync(CardId, VersionId, ProcedureId, It.IsAny<Guid?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(RateCardOutcome<RateCardDeleted>.Done(new RateCardDeleted(CardId)));
+
+        var response = await host.Client.SendAsync(Req("DELETE", $"/api/finance/ratecards/{CardId}"));
+
+        response.StatusCode.Should().Be(expected);
+        host.Service.Verify(s => s.DeleteDraftAsync(CardId, VersionId, ProcedureId, It.IsAny<Guid?>(), It.IsAny<CancellationToken>()),
+            expected == HttpStatusCode.NoContent ? Times.Once() : Times.Never());
+    }
+
+    [Fact(DisplayName = "ISS-084 must-fire: a caller holding only the three Create markers cannot publish")]
+    public async Task Publish_WithOnlyTheCreateMarkers_Returns403_AndNeverReachesTheService()
+    {
+        await using var host = await Host.StartAsync(admin: false);
+        host.CardOfProcedure(CardId, VersionId, ProcedureId);
+        foreach (var marker in new[] { "prvCreatesprk_ratecard", "prvCreatesprk_ratecardrate", "prvCreatesprk_Timekeeper" })
+        {
+            host.Probe.Hold(marker);
+        }
+
+        var response = await host.Client.SendAsync(Req("POST", $"/api/finance/ratecards/{CardId}/publish"));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await Json(response))["reasonCode"]!.GetValue<string>().Should().Be(FinanceAuthorizationFilter.InsufficientPrivilegeReasonCode,
+            "the missing billing-admin marker refuses it, before the card's Procedure is asked about");
         host.Service.VerifyNoOtherCalls();
     }
 
@@ -462,7 +523,9 @@ public sealed class RateCardImportEndpointsTests
         var unknownVersion = Guid.NewGuid();
         var unknown = await host.Client.SendAsync(Req("POST", $"{Import}?procedureVersionId={unknownVersion}&name=Card", content: Upload(new byte[] { 1 })));
 
-        host.Files.Probe.Grant(StoredFileSchema.ProcedureVersionEntitySet, VersionId, AccessRights.None);
+        host.Files.HideVersion(VersionId, ProcedureId); // Write on its Procedure is held
+        host.VersionBelongsTo(VersionId, ProcedureId);
+        host.Entities.Invocations.Clear();
         var hidden = await host.Client.SendAsync(Req("POST", $"{Import}?procedureVersionId={VersionId}&name=Card", content: Upload(new byte[] { 1 })));
 
         unknown.StatusCode.Should().Be(HttpStatusCode.NotFound);
@@ -472,22 +535,43 @@ public sealed class RateCardImportEndpointsTests
         host.Files.Probe.Calls.Select(c => (c.Set, c.Id)).Should().Contain(
             new[] { (StoredFileSchema.ProcedureVersionEntitySet, unknownVersion), (StoredFileSchema.ProcedureVersionEntitySet, VersionId) },
             "the version rights are asked for an unknown id too");
+        host.Entities.Invocations.Should().BeEmpty("the no-Read answer is returned before the version is read");
         host.Access.Calls.Should().NotContain(c => c.Set == "sprk_procedures");
         host.Service.VerifyNoOtherCalls();
     }
 
-    [Fact(DisplayName = "116 fix 2 (item 9) must-fire: Read without Write on the version is 403 before any answer about the workbook; the service is never reached")]
-    public async Task Import_ReadWithoutWriteOnTheVersion_Is403_BeforeTheWorkbookIsChecked()
+    [Fact(DisplayName = "ISS-082 must-fire: during a rights fault a known and an unknown version answer the same 403 system_failure, before the version is read; the service is never reached")]
+    public async Task Import_DuringARightsFault_AKnownAndAnUnknownVersion_AnswerAlike()
     {
         await using var host = await Host.StartAsync();
-        host.Files.Probe.Grant(StoredFileSchema.ProcedureVersionEntitySet, VersionId, AccessRights.Read);
+        host.VersionBelongsTo(VersionId, ProcedureId);
+        host.Files.Probe.Fault = new HttpRequestException("simulated Dataverse fault");
+        host.Entities.Invocations.Clear();
+
+        foreach (var version in new[] { VersionId, Guid.NewGuid() })
+        {
+            var response = await host.Client.SendAsync(Req("POST", $"{Import}?procedureVersionId={version}&name=Card", content: Upload(new byte[] { 1 })));
+
+            response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+            (await Json(response))["reasonCode"]!.GetValue<string>().Should().Be(FinanceAuthorizationFilter.SystemFailureReasonCode);
+        }
+
+        host.Entities.Invocations.Should().BeEmpty();
+        host.Service.VerifyNoOtherCalls();
+    }
+
+    [Fact(DisplayName = "116 fix 2 (item 9) must-fire: Read on the version without Write on its Procedure is 403 before any answer about the workbook; the service is never reached")]
+    public async Task Import_ReadWithoutWriteOnTheVersionsProcedure_Is403_BeforeTheWorkbookIsChecked()
+    {
+        await using var host = await Host.StartAsync();
+        host.Files.GrantVersion(VersionId, ProcedureId, AccessRights.Read);
 
         var response = await host.Client.SendAsync(Req("POST", $"{Import}?procedureVersionId={VersionId}&name=Card", content: Upload(new byte[] { 1 })));
 
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         var problem = await Json(response);
         problem["reasonCode"]!.GetValue<string>().Should().Be(FinanceAuthorizationFilter.InsufficientRightsReasonCode);
-        problem["detail"]!.GetValue<string>().Should().Be("You need Write on this Procedure Version.");
+        problem["detail"]!.GetValue<string>().Should().Be("You need Write on this version's Procedure.");
         host.Files.Probe.Calls.Should().Contain(c => c.Set == StoredFileSchema.ProcedureVersionEntitySet && c.Id == VersionId && c.Token != null,
             "asked as the caller");
         host.Service.VerifyNoOtherCalls();
@@ -562,7 +646,7 @@ public sealed class RateCardImportEndpointsTests
 
     [Theory(DisplayName = "116 must-fire: a refused workbook write is answered as the version file route answers it, never a generic 500")]
     [InlineData(StoredFileRefusal.CallerNotInternal, 403, "reasonCode", FinanceAuthorizationFilter.SystemFailureReasonCode)]
-    [InlineData(StoredFileRefusal.NoWriteOnParent, 403, "reasonCode", FinanceAuthorizationFilter.InsufficientRightsReasonCode)]
+    [InlineData(StoredFileRefusal.NoWriteOnParent, 403, "reasonCode", FinanceAuthorizationFilter.SystemFailureReasonCode)] // ISS-082: the filter found Write first
     [InlineData(StoredFileRefusal.OwnerUnresolved, 409, "errorCode", RecordOwnerRefusal.NoOwnerSource)]
     [InlineData(StoredFileRefusal.NotConfigured, 503, "errorCode", StoredFileRefusal.NotConfigured)]
     [InlineData(StoredFileRefusal.InvalidRequest, 400, "errorCode", "ratecard.import_invalid")]
@@ -581,10 +665,6 @@ public sealed class RateCardImportEndpointsTests
         ((int)response.StatusCode).Should().Be(status);
         var body = await Json(response);
         body[field]!.GetValue<string>().Should().Be(code);
-        if (refusal == StoredFileRefusal.NoWriteOnParent)
-        {
-            body["detail"]!.GetValue<string>().Should().Be("You need Write on this Procedure Version.");
-        }
     }
 
     [Theory]
@@ -658,6 +738,8 @@ public sealed class RateCardImportEndpointsTests
         host.Access.Calls.Should().Contain(c => c.Path == FinAuth.AccessPath.Record && c.Set == "sprk_procedures" && c.Id == ProcedureId && c.HasToken,
             "the Procedure's rights are asked of Dataverse as the caller");
         host.Service.Verify(s => s.PublishAsync(CardId, VersionId, It.IsAny<CancellationToken>()), Times.Once, "the version the check named is the one handed on");
+        host.Probe.Calls.Select(c => c.Privilege).Distinct().Should().BeEquivalentTo(
+            ["prvCreatesprk_ratecard", "prvCreatesprk_Timekeeper", "prvWritesprk_ruleset"], "ISS-084: Write on the card or the timekeeper is never asked");
     }
 
     [Fact(DisplayName = "Publish must-fire: table privileges but no Write on the card's Procedure gives 403 insufficient_rights and nothing is published")]

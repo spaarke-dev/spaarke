@@ -1,3 +1,4 @@
+using Spaarke.Dataverse.Invariants;
 using Spaarke.Dataverse.Ip;
 using Sprk.Bff.Api.Services.RecordCreation;
 using Xunit;
@@ -62,12 +63,13 @@ public sealed class IpLandingColumnGuardTests
             Assert.Null(RecordTableRules.Find(table));
     }
 
-    [Fact(DisplayName = "Task 029d: only the create registry names a landing column in the BFF, and only the landing and status cores in Spaarke.Dataverse")]
+    [Fact(DisplayName = "Task 029d: only the create registry names a landing column in the BFF, and only the landing and status cores and the load's never-filled list in Spaarke.Dataverse")]
     public void NothingOnTheUserPath_ReadsALandingColumn()
     {
         Assert.Equal([typeof(RecordTableRules)], Namers(typeof(Program).Assembly.GetTypes()));
         Assert.Equal(
-            new[] { typeof(IpLanding), typeof(IpStatusDerivation) }.OrderBy(t => t.FullName, StringComparer.Ordinal),
+            // The load's field mapping names them to leave them out: the bulk writer sets them, so no mapping fills one.
+            new[] { typeof(FieldMappingFromFilingParentJudgment), typeof(IpLanding), typeof(IpStatusDerivation) }.OrderBy(t => t.FullName, StringComparer.Ordinal),
             Namers(typeof(IpLanding).Assembly.GetTypes()));
     }
 

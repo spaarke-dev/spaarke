@@ -66,6 +66,12 @@ public static class CommunicationEndpoints
     /// issue #1659): a communication classified first and filed to a matter now has that matter evaluated at once, not at the
     /// nightly pass. The trigger lives HERE, not in the shared core, which also serves events and generic child records. The
     /// response is the core's, unchanged: a refusal (400/403/404/409) enqueues nothing, and the trigger never fails the re-file.
+    /// Task 166: the route passes <paramref name="ownerLookups"/> (its request's business-unit and team configuration cache) and
+    /// <paramref name="parallelFamilyProbes"/>, both handed down the re-file explicitly. The in-process callers (the document PUT,
+    /// the invoice submission) pass neither: every read is asked, one at a time, as before. With
+    /// <paramref name="parallelFamilyProbes"/> the change also walks its families together at its end
+    /// (one by one after a row cap or a fault): a document shared with nobody
+    /// and with nothing filed under it joins the communication's own walk (<see cref="Sprk.Bff.Api.Services.Access.DeferredFamilyWalks"/>).
     /// </summary>
     internal static async Task<IResult> RefileCommunicationAsync(
         Guid id,
@@ -78,8 +84,12 @@ public static class CommunicationEndpoints
         Sprk.Bff.Api.Services.Signals.SignalEvaluationTrigger? signalTrigger,
         HttpContext httpContext,
         ILogger logger,
-        CancellationToken ct)
+        CancellationToken ct,
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null,
+        bool parallelFamilyProbes = false)
     {
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache.RequireRequestScoped(ownerLookups);
+
         // The matter BEFORE the write (a bounded app-only read, skipped without a trigger; never throws), so the trigger fires
         // only when the filing changed and also re-evaluates the matter it left. Read before UpdateAsync can refuse: a refused
         // PATCH costs one small read, and nothing else.
@@ -87,11 +97,25 @@ public static class CommunicationEndpoints
         var before = await Sprk.Bff.Api.Services.Dataverse.RefileCompletionStep
             .ReadBeforeAsync(entities, signalTrigger, id, logger).ConfigureAwait(false);
 
-        var result = await ChildRecordEndpoints.UpdateAsync(
-            "sprk_communication", id, body, user, ownership, restamper, children, httpContext, logger, ct,
-            filingOnly: true,
-            // fm task 056: the app-only reader the re-file core asks whether the message is a private message with.
-            appOnlyEntities: entities).ConfigureAwait(false);
+        var deferredWalks = parallelFamilyProbes ? new Sprk.Bff.Api.Services.Access.DeferredFamilyWalks() : null;
+        IResult result;
+        try
+        {
+            result = await ChildRecordEndpoints.UpdateAsync(
+                "sprk_communication", id, body, user, ownership, restamper, children, httpContext, logger, ct,
+                filingOnly: true,
+                // fm task 056: the app-only reader the re-file core asks whether the message is a private message with.
+                appOnlyEntities: entities,
+                ownerLookups: ownerLookups,
+                parallelFamilyProbes: parallelFamilyProbes,
+                deferredWalks: deferredWalks).ConfigureAwait(false);
+        }
+        finally
+        {
+            // Task 166: the documents no walk has taken yet (the change threw or was refused after they were re-filed, or it
+            // moved no parent of the communication, as a confirm alone). Never throws.
+            await children.WalkDeferredFamiliesAsync(deferredWalks, ownerLookups, parallelFamilyProbes).ConfigureAwait(false);
+        }
 
         // spaarkeai-word-add-in-r1 task 154: a 409 refile_unfinished re-filed the communication too (only its email documents lag
         // behind, marked for task 158's pass), so the filing changed exactly as on a 204.
@@ -122,7 +146,7 @@ public static class CommunicationEndpoints
             .AddEndpointFilter<CommunicationAuthorizationFilter>()
             .AddCommunicationRecordAuthorizationFilter(CommunicationRecordRoute.Send)
             .WithName("SendCommunication")
-            .WithDescription("Send an email communication via Microsoft Graph API. The caller must be able to read every attached document, see the target thread and the inherit-from communication, and hold AppendTo on every association and copied regarding record (403 otherwise). A private message (privateContext, task 056) is a Message into the caller's own 1:1 Direct thread: an invalid shape is a 400; a sender or recipient without the required record access is a 403 (sdap.communication.private.sender_access / recipient_access); missing reference columns are a 409 (sdap.communication.private.columns_missing); a check that cannot be answered is a 503 (sdap.communication.private.check_unavailable). Nothing is sent on any of them.")
+            .WithDescription("Send an email communication via Microsoft Graph API. The caller must be able to read every attached document, see the target thread and the inherit-from communication, and hold AppendTo on every association and copied regarding record, and on the thread's own regarding record when the send files under it; a Message always needs Read and AppendTo on the thread's regarding record and on every record it names (403 otherwise; for a Message that names no thread, 503 when those rights could not be checked). A Message whose sender cannot read it once it is filed in a record's thread is removed again and not sent (403; 503 when that could not be checked). A private message (privateContext, task 056) is a Message into the caller's own 1:1 Direct thread: an invalid shape is a 400; a sender or recipient without the required record access is a 403 (sdap.communication.private.sender_access / recipient_access); missing reference columns are a 409 (sdap.communication.private.columns_missing); a check that cannot be answered is a 503 (sdap.communication.private.check_unavailable). Nothing is sent on any of them.")
             .Produces<SendCommunicationResponse>(StatusCodes.Status200OK)
             .Produces<ProblemDetails>(StatusCodes.Status400BadRequest)
             .Produces<ProblemDetails>(StatusCodes.Status403Forbidden)
@@ -168,7 +192,11 @@ public static class CommunicationEndpoints
                 ILogger<Program> logger,
                 CancellationToken ct) =>
                 RefileCommunicationAsync(
-                    id, body, user, ownership, restamper, children, entities, signalTrigger, httpContext, logger, ct))
+                    id, body, user, ownership, restamper, children, entities, signalTrigger, httpContext, logger, ct,
+                    // Task 166 (agreed by uac-r2): the business-unit and team configuration read once for this request, and the
+                    // external-team family walk's queries of one level asked together. No other route opts in.
+                    ownerLookups: Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache.ForRequest(httpContext),
+                    parallelFamilyProbes: true))
             .AddEndpointFilter<CommunicationAuthorizationFilter>()
             .AddCommunicationRecordAuthorizationFilter(CommunicationRecordRoute.Refile)
             .WithName("RefileCommunication")
@@ -226,10 +254,11 @@ public static class CommunicationEndpoints
             .AddEndpointFilter<CommunicationAuthorizationFilter>()
             .AddCommunicationRecordAuthorizationFilter(CommunicationRecordRoute.CreateRecordThread)
             .WithName("CreateRecordThread")
-            .WithDescription("Create a new named, record-anchored thread (item 9): owner = server-resolved caller, denormalized ADR-024 regarding pointer, Record-Anchored type. 403 on unresolved caller; 400 on missing regarding.")
+            .WithDescription("Create a new named, record-anchored thread (item 9): owner = server-resolved caller, denormalized ADR-024 regarding pointer, Record-Anchored type. The caller needs Read and AppendTo on the regarding record: 403 without them or on an unresolved caller; 503 when they could not be checked; 400 on missing regarding.")
             .Produces<CreateRecordThreadResponse>(StatusCodes.Status200OK)
             .Produces<ProblemDetails>(StatusCodes.Status400BadRequest)
-            .Produces<ProblemDetails>(StatusCodes.Status403Forbidden);
+            .Produces<ProblemDetails>(StatusCodes.Status403Forbidden)
+            .Produces<ProblemDetails>(StatusCodes.Status503ServiceUnavailable);
 
         // GET /threads/{threadId}/messages — the polling timeline's thread-read (task 050 / FR-11). Returns the
         // caller's READABLE sprk_communication rows in the thread, impersonated (Dataverse row-level security) +
@@ -570,7 +599,8 @@ public static class CommunicationEndpoints
     {
         // bff-performance-r1 task 021 (FR-01): an interactive email returns once it is sent, recorded, threaded and its attachment rows
         // exist; the archive, enrichment, participant index and communication-arrived run in the CommunicationPostSend job (or inline
-        // when the job cannot be queued). A Message takes its own path and is not deferred.
+        // when the job cannot be queued). A Message (#4504) returns once it is stored, in its conversation, indexed and readable; its
+        // enrichment and communication-arrived run in the same job.
         // Task 010 (FR-06): the send's owner questions in this request read the business-unit and team configuration once each.
         if (request.CommunicationType == CommunicationType.Email)
         {
@@ -580,6 +610,10 @@ public static class CommunicationEndpoints
                 ResolveThreadInline = true,
                 OwnerConfigurationReads = Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache.ForRequest(context),
             };
+        }
+        else if (request.CommunicationType == CommunicationType.Message)
+        {
+            request = request with { DeferPostSend = true };
         }
 
         var response = await communicationService.SendAsync(request, context, ct);
@@ -1430,7 +1464,7 @@ public static class CommunicationEndpoints
                     "Failed to parse Graph notification payload, TraceId={TraceId}", traceId);
                 return Results.Problem(
                     title: "Invalid Payload",
-                    detail: $"Failed to parse notification payload: {ex.Message}",
+                    detail: "The notification payload is not valid JSON.", // the parser's text stays in the log (ADR-019)
                     statusCode: StatusCodes.Status400BadRequest);
             }
 

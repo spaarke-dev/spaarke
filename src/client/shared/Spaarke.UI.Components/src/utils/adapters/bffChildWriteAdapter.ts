@@ -481,6 +481,48 @@ export async function fileProjectUnderMatter(
   return 'filed';
 }
 
+/**
+ * Links an existing project and an existing matter — the Project ↔ Matter N:N (`sprk_Project_Matter_nn`) — through the BFF,
+ * as the caller: `PUT /api/v1/child-records/sprk_project/{projectId}/matters/{matterId}` (spaarkeai-mcp-bff-api-r3 task 028,
+ * FR-16; owner 2026-12-13, ADR-002 path C). The wizards wrote this `$ref` to Dataverse from the browser; no Create wizard writes
+ * Dataverse directly now. The server checks Read + Append on both the project and the matter before it writes; a pair
+ * that is already linked answers 204 (idempotent). The link confers nothing: {@link fileProjectUnderMatter} files the project.
+ *
+ * Resolves when the server answered 2xx; rejects with the server's words otherwise ({@link ChildRecordWriteError}, whether the
+ * injected fetch returns the non-2xx or throws it as an `ApiError`) — the caller shows them in its association warning. With no
+ * `authenticatedFetch` / `bffBaseUrl` nothing is sent (never an unauthenticated request) and it rejects.
+ */
+export async function linkProjectToMatter(
+  authenticatedFetch: ResponseFetchFn | undefined,
+  bffBaseUrl: string | undefined,
+  projectId: string,
+  matterId: string
+): Promise<void> {
+  if (!authenticatedFetch || typeof bffBaseUrl !== 'string') {
+    throw new ChildRecordWriteError(
+      'this screen is not connected to the Spaarke service, which must save the link.',
+      0,
+      'child_record.bff_not_configured'
+    );
+  }
+
+  let response: Response;
+  try {
+    response = await authenticatedFetch(
+      joinUrl(bffBaseUrl, `/api/v1/child-records/sprk_project/${cleanId(projectId)}/matters/${cleanId(matterId)}`),
+      { method: 'PUT' }
+    );
+  } catch (err) {
+    if (isApiError(err)) {
+      throw new ChildRecordWriteError(err.message, err.status, reasonCodeOf(problemOf(err)));
+    }
+    throw err;
+  }
+  if (!response.ok) {
+    throw await failureOf(response, 'The project and the matter could not be linked');
+  }
+}
+
 /** The server's code for "the project is already filed under another matter and no move was asked" (409, nothing written). */
 export const PROJECT_ALREADY_FILED_CODE = 'project_filing.already_filed';
 

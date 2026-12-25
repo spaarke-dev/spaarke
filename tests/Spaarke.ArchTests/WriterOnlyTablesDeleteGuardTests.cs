@@ -80,10 +80,10 @@ public class WriterOnlyTablesDeleteGuardTests
             "Undoes one attachment THIS Message send stored when the send fails after its materialize step: the literal "
             + "\"sprk_communicationattachment\" link row, then CompensateAsync's sprk_document (messaging-communication-app-r4, #4114)."),
         (typeof(Sprk.Bff.Api.Services.Communication.CommunicationService), "UndoUnreadableMessageAsync",
-            "Removes the sprk_communication row THIS Message send just created, when nobody could read it: filed under no record and "
+            "Removes the sprk_communication row THIS Message send just created, when its sender could not read it: filed under no record and "
             + "into no thread, or its sender cannot read it; first the sprk_communicationparticipant rows THIS send's participant "
             + "index wrote for it (a Direct pair send checked after the owner step). The tables are the literals "
-            + "\"sprk_communication\" and \"sprk_communicationparticipant\" (messaging-communication-app-r4, #4114, #4211, #4212)."),
+            + "\"sprk_communication\" and \"sprk_communicationparticipant\" (messaging-communication-app-r4, #4114, #4211, #4212, #4654)."),
         (typeof(Sprk.Bff.Api.Services.Communication.CommunicationService), "DeleteThreadIfEmptyAsync",
             "Removes the new Direct sprk_communicationthread of a sender-only Message send THIS send failed, after its message is "
             + "deleted, and only when no other message is filed into it; the table is the literal \"sprk_communicationthread\" "
@@ -104,7 +104,7 @@ public class WriterOnlyTablesDeleteGuardTests
             + "ADR-002: no plugin cleans up after a core-record delete, so the BFF's scheduled sweep does; uac-r2 core-record-delete design §14 "
             + "(projects/unified-access-control-r2/notes/core-record-delete-design.md) assigns this delete to ebilling's O-17 sweep."),
         (typeof(Sprk.Bff.Api.Services.Finance.RateCardImportService), "CompensateAsync",
-            "Rolls back rate-card rows this import just created; the tables are the import's own."),
+            "Removes the Pending sprk_timekeeper rows (TimekeeperEntity) a failed import just created; its card goes through DeleteOnRowVersion below."),
         (typeof(Sprk.Bff.Api.Services.Finance.RuleSetService), "CreateDraftRuleAsync",
             "Rolls back the rule rows it just created; fixed finance tables."),
         (typeof(Sprk.Bff.Api.Services.Finance.RuleSetService), "DeleteIfPresentAsync",
@@ -122,6 +122,22 @@ public class WriterOnlyTablesDeleteGuardTests
             "Removes the sprk_event claim row (EngineEventColumns.Table) this engine run just created, after a re-read shows it still holds this intent key and run id."),
         (typeof(Sprk.Bff.Api.Services.Workspace.WorkspaceLayoutService), "DeleteLayoutAsync",
             "Removes a workspace layout row (EntityName); a fixed table."),
+    };
+
+    /// <summary>
+    /// ISS-083 (uac-r2 2026-12-23): members that build a <c>DeleteRequest</c> for a Dataverse transaction, which the scan of
+    /// <c>DeleteAsync</c> does not see. Closed list; each table is fixed in code.
+    /// </summary>
+    private static readonly IReadOnlyList<(Type Type, string Method, string Reason)> TransactionDeletes = new[]
+    {
+        (typeof(Sprk.Bff.Api.Services.Finance.RateCardImportService), "DeleteOnRowVersion",
+            "Removes ONE Draft sprk_ratecard (RateCardEntity), on the row version it was read as a Draft with; its rates go with it. Private helper of "
+            + "DeleteDraftAsync (a card a billing administrator no longer needs; owner decision and uac-r2 2026-12-23) and of CompensateAsync (the card a "
+            + "failed import just created; uac-r2 F1 2026-12-23). Both refuse a card that is not a Draft."),
+        (typeof(Sprk.Bff.Api.Services.Finance.Procedures.ProcedureAssignmentService), "RemoveAsync",
+            "Removes one sprk_procedureassignment row (AssignmentTable): the override taken off a record, in the transaction that records the decision."),
+        (typeof(Sprk.Bff.Api.Services.Finance.Submission.SubmissionCommitGate), "CompensateAsync",
+            "Undoes a failed commit: the stored file rows (StoredFileSchema.Entity) and the sprk_invoice (InvoiceEntity) this submission created."),
     };
 
     private static readonly IReadOnlyList<(Type Type, string Method)> DeleteTools = new[]
@@ -205,6 +221,36 @@ public class WriterOnlyTablesDeleteGuardTests
         Assert.True(RecordTableRules.Get("sprk_iprightlink").GenericDeleteOnlyRefused && !RecordTableRules.Get("sprk_iprightlink").CreatedOnlyByItsWriter,
             "sprk_iprightlink refuses the generic delete only (task 025): its create (child-records) and update paths stay open.");
     }
+
+    [Fact(DisplayName = "ISS-083 (uac-r2): every BFF member that builds a DeleteRequest is listed with its fixed table; the control is found")]
+    public void EveryDeleteRequest_IsListed()
+    {
+        Assert.Equal(
+            TransactionDeletes.Select(p => $"{p.Type.FullName}.{p.Method}").Order(StringComparer.Ordinal),
+            DeleteRequestBuildersOf(BffTypes.Value).Select(m => $"{m.Type.FullName}.{m.Method}").Order(StringComparer.Ordinal));
+
+        // Must fire: a member that builds one and is not listed.
+        Assert.Equal([(typeof(WriterOnlyDeleteControlRequest), "Delete")], DeleteRequestBuildersOf([typeof(WriterOnlyDeleteControlRequest)]));
+    }
+
+    [Fact(DisplayName = "ISS-083 (uac-r2): only its rates refer to a rate card, and nothing refers to a rate, so the delete of a Draft card takes nothing else")]
+    public void OnlyTheRates_ReferToARateCard()
+    {
+        var folder = Path.Combine(SourceScan.RepoRoot, "src", "dataverse", "solutions", "SpaarkeMaster", "Other", "Relationships");
+        var toThem = Directory.EnumerateFiles(folder, "*.xml")
+            .SelectMany(path => System.Xml.Linq.XDocument.Load(path).Descendants("EntityRelationship"))
+            .Where(r => ((string?)r.Element("ReferencedEntityName"))?.ToLowerInvariant() is "sprk_ratecard" or "sprk_ratecardrate")
+            .Select(r => $"{(string?)r.Element("ReferencingEntityName")} -> {(string?)r.Element("ReferencedEntityName")}: {(string?)r.Element("CascadeDelete")}".ToLowerInvariant())
+            .ToList();
+
+        Assert.Equal(["sprk_ratecardrate -> sprk_ratecard: cascade"], toThem);
+    }
+
+    internal static IReadOnlyList<(Type Type, string Method)> DeleteRequestBuildersOf(IEnumerable<Type> types) =>
+        IlCallScan.MethodReferences(types)
+            .Where(r => r.Target.IsConstructor && r.Target.DeclaringType == typeof(Microsoft.Xrm.Sdk.Messages.DeleteRequest))
+            .Select(r => (IlCallScan.Outermost(r.Caller), CoreRecordPairUpdateCheckGuardTests.SourceMember(r.Caller, r.CallerMethod)))
+            .Distinct().ToList();
 
     [Fact(DisplayName = "418 guard split (uac-r2 2026-12-12): refused on update implies refused on delete; the delete-only tables are exactly the explicit list")]
     public void RefusedOnUpdate_IsRefusedOnDelete_AndTheDeleteOnlyTablesAreListed()
@@ -408,6 +454,13 @@ public class WriterOnlyTablesDeleteGuardTests
 internal static class WriterOnlyDeleteControlNoCheck
 {
     internal static Task Delete(IGenericEntityService entities, string table, Guid id) => entities.DeleteAsync(table, id);
+}
+
+/// <summary>MUST FIRE: builds a delete for a transaction and is not listed.</summary>
+internal static class WriterOnlyDeleteControlRequest
+{
+    internal static object Delete(string table, Guid id) =>
+        new Microsoft.Xrm.Sdk.Messages.DeleteRequest { Target = new Microsoft.Xrm.Sdk.EntityReference(table, id) };
 }
 
 /// <summary>MUST FIRE: deletes through the Web API client without the check.</summary>

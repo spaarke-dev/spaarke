@@ -13,6 +13,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Time.Testing;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using ModelContextProtocol.Protocol;
@@ -230,10 +231,23 @@ public sealed class PlaybookRunOnBehalfOfScopeTests
     {
         await using var world = World();
         var runId = SeedOnBehalfRun(world, PlaybookRunState.Failed, StoredScope("full"));
-        world.NoAccess = (_, _) => new TaskCompletionSource<NotificationRecipientDecision>().Task;
+        var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        world.NoAccess = (_, _) =>
+        {
+            asked.TrySetResult();
+            return new TaskCompletionSource<NotificationRecipientDecision>().Task;
+        };
 
         world.Request(OnBehalfOid);
-        var status = await world.Engine().GetRunStatusAsync(runId, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(15));
+        var reading = world.Engine().GetRunStatusAsync(runId, CancellationToken.None);
+        await asked.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        while (!reading.IsCompleted) // #4548: the budget runs on the world's clock; the engine's own limit ends the loop if it never does
+        {
+            world.Advance(TimeSpan.FromSeconds(3));
+            await Task.Delay(10);
+        }
+
+        var status = await reading;
         status!.ErrorMessage.Should().BeNull();
         status.ReadGrant.Should().Be(PlaybookRunReadGrant.OnBehalfOfStatus);
         world.Logs.Entries.Should().Contain(e => e.Contains(PlaybookRunRecordStore.OnBehalfOfNoAccessCheck) && e.Contains("TimeoutException"));
@@ -261,9 +275,11 @@ public sealed class PlaybookRunOnBehalfOfScopeTests
     {
         var rows = new InMemoryDataverse();
         rows.Seed(OnBehalfUser(disabled: false));
+        // #4548: the lookup "takes" 2 s on the store's own clock, so the budget is spent exactly and a busy machine changes nothing.
+        var clock = new FakeTimeProvider();
         var dataverse = Recording(rows, [], systemUserRead: async query =>
         {
-            await Task.Delay(TimeSpan.FromSeconds(2));
+            clock.Advance(TimeSpan.FromSeconds(2));
             return await rows.RetrieveMultipleAsync(query, CancellationToken.None);
         });
         var noAccess = new Mock<NotificationRecipientAccess>(MockBehavior.Loose, null!, null!, null!, null!, null!, null!, null!, null!);
@@ -279,17 +295,19 @@ public sealed class PlaybookRunOnBehalfOfScopeTests
             },
         };
         var logger = new ListLogger();
-        var store = new PlaybookRunRecordStore(dataverse.Object, httpContextAccessor: accessor, logger: logger);
+        var store = new PlaybookRunRecordStore(dataverse.Object, httpContextAccessor: accessor, logger: logger, time: clock);
         var runId = Guid.NewGuid();
         rows.Seed(RunRow(runId, PlaybookRunTriggerSource.Intake, StoredScope("full"), onBehalfOf: OnBehalfSystemUserId));
 
-        var clock = System.Diagnostics.Stopwatch.StartNew();
-        var read = await store.GetOwnedRunAsync(runId, Caller(OnBehalfOid), PlaybookRunReadScope.Status, CancellationToken.None)
-            .WaitAsync(TimeSpan.FromSeconds(15));
-        clock.Stop();
+        var reading = store.GetOwnedRunAsync(runId, Caller(OnBehalfOid), PlaybookRunReadScope.Status, CancellationToken.None);
+        noAccess.Invocations.Should().ContainSingle("every step before it answers at once, so the read now waits on the No Access check");
+        clock.Advance(TimeSpan.FromSeconds(0.9));
+        reading.IsCompleted.Should().BeFalse("0.1 s of the shared budget is left");
+        clock.Advance(TimeSpan.FromSeconds(0.1));
 
+        // A second full budget would need 2 s more on the clock, which never comes: that read never ends. The 15 s only stops the test.
+        var read = await reading.WaitAsync(TimeSpan.FromSeconds(15));
         read!.ReadGrant.Should().Be(PlaybookRunReadGrant.OnBehalfOfStatus);
-        clock.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(4.5), "2 s lookup + the ~1 s left of one shared 3 s budget, not 2 s + 3 s");
         logger.Entries.Should().Contain(e => e.Contains(PlaybookRunRecordStore.OnBehalfOfNoAccessCheck) && e.Contains("TimeoutException"));
     }
 

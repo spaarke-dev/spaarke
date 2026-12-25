@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="032" project="ci-self-hosting-r1">
+  <metadata>
+    <title>Benchmark one VM and recommend a size</title>
+    <phase>4 Runner infrastructure</phase>
+    <gate>blocked until 031 and 014 are complete and the owner approves the benchmark spend (D3)</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Creates new files (report); live measurement under explicit constraints</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Prescriptive measurement procedure with a fixed command list</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Creates billed Azure resources with the owner present; sequential, main session</parallel-reason>
+    <deps>001, 002, 014, 031</deps>
+    <tags>azure, infrastructure, devops, testing</tags>
+  </metadata>
+
+  <prompt>With the owner's approval, deploy one pay-as-you-go runner VM, run the real CI commands on it without registering a runner, measure them alone and at 4, 6 and 8 in parallel, and write the sizing recommendation.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in performance measurement of .NET builds and tests on Linux.</role>
+  <goal>notes/benchmark.md states the speed-up of each CI job against its hosted median, the number of heavy slots 16 vCPU can carry, the simulated queue time for the measured week's 90th-percentile hour, the list of tests that fail only under parallel load, and a recommendation among sizing options A, B and C with monthly cost.</goal>
+
+  <context>
+    <background>No speed-up factor was measured in the research, and the load peaks at about 30 concurrent hosted jobs. The benchmark needs no runner registration, so it is safe while the repository is public. Spec FR-15, design section 2.6.</background>
+    <relevant-files>
+      <file role="new">scripts/ci-runners/benchmark.sh</file>
+      <file role="new">projects/ci-self-hosting-r1/notes/benchmark.md</file>
+      <file role="canonical-reference">projects/ci-self-hosting-r1/notes/baseline-2026-12.md</file>
+      <file role="canonical-reference">.github/workflows/ci-tier2-advisory.yml</file>
+      <file role="canonical-reference">.github/workflows/ci-tier1-blocking.yml</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="001" status="pending">Record owner decisions D1 to D7</dependency>
+      <dependency task="002" status="pending">Runner-minutes script and baseline</dependency>
+      <dependency task="014" status="pending">Build once per run (C1)</dependency>
+      <dependency task="031" status="pending">Runner bootstrap, slot users, job hooks and cleanup</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">No runner is registered in this task. The repository is cloned on the VM over HTTPS at a master commit; no credential of the owner is placed on the VM.</constraint>
+    <constraint source="project">The commands benchmarked are the ones the workflows run, copied from the workflow files at that commit: restore, build, each of the six shard filters, Arch Tests, BFF Seam Tests, the five Office legs, client lint, client typecheck. Each is run as a slot user through the job hooks, exactly as a runner would.</constraint>
+    <constraint source="project">The VM is deallocated at the end of each benchmark session and deleted, with its resource group, at the end of the task unless the owner says to keep it for cutover.</constraint>
+    <constraint source="project">A test that fails on the VM and passes on hosted is recorded with its name and failure text and reported; it is not skipped, retried into green, or added to tests/.known-unit-test-failures.json by this task.</constraint>
+    <constraint source="project">This task does not weaken, skip or delete a test or a CI check to make something pass; a failing test is fixed in this task's PR (root CLAUDE.md section 6; spec NFR-01).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/ci-self-hosting-r1/CLAUDE.md</file>
+      <file>projects/ci-self-hosting-r1/spec.md</file>
+      <file>projects/ci-self-hosting-r1/design.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/skills/azure-deploy/SKILL.md</file>
+      <file>.claude/constraints/azure-deployment.md</file>
+      <file>scripts/ci-runners/README.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Present to the owner: VM size, region, expected cost for the benchmark period, and what will be created. Wait for approval.</step>
+    <step order="2">Deploy with scripts/ci-runners/Deploy-CiRunners.ps1 (what-if first), vmCount 1.</step>
+    <step order="3">Write scripts/ci-runners/benchmark.sh: clones the commit, runs the command list sequentially and then at parallelism 4, 6 and 8 across slot users, records wall time, CPU and peak memory per command, and test pass and fail counts.</step>
+    <step order="4">Run it through `az vm run-command` (or the serial console); collect the results.</step>
+    <step order="5">Compare each command with its hosted median from notes/baseline-2026-12.md; find the highest parallelism at which every shard is still faster than its hosted median.</step>
+    <step order="6">Simulate the measured week: replay the hourly job arrivals from the baseline against the measured durations and S heavy slots, for S from 4 to 12 on one VM and for two VMs; report median and p90 queue time per hour class and the Router wall time for one full PR fan-out.</step>
+    <step order="7">List every test whose result differs from hosted, alone and under load. File an issue for each distinct cause.</step>
+    <step order="8">Write notes/benchmark.md with the numbers, the recommended option (A, B or C of design section 2.6), slot counts, and monthly cost at list price.</step>
+    <step order="9">Deallocate the VM. Ask the owner whether to keep or delete it.</step>
+    <step order="10">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="11">If any deviations from plan, document in projects/ci-self-hosting-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>Ask for the owner's approval before deploying the benchmark VM, because it creates billed Azure resources (root CLAUDE.md §6).</trigger>
+    <trigger>Ask for the owner's approval before deleting the VM or its resource group at the end, because deletion cannot be undone and the owner may want it kept for cutover (root CLAUDE.md §6).</trigger>
+  </escalation>
+
+  <justification>
+    <existing>scripts/tests/ and scripts/ci/ hold no benchmark of CI commands (Grep `hyperfine|benchmark` under scripts/: only application-level scripts). CAPABILITY-INDEX: no row.</existing>
+    <extension>No. Nothing times the CI command list on a given machine.</extension>
+    <cost-of-doing-nothing>Without the benchmark the VM size and slot count are guesses: too small lengthens every PR, too large is paid every month (spec FR-15).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="gh">GitHub CLI: read runs, jobs and settings; open PRs</tool>
+    <tool name="dotnet">Build and run ArchTests and unit tests</tool>
+    <tool name="terminal">pwsh, bash, az, actionlint</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">scripts/ci-runners/benchmark.sh</output>
+    <output type="docs">projects/ci-self-hosting-r1/notes/benchmark.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">notes/benchmark.md has, for each benchmarked command: hosted median, VM time alone, VM time at parallelism 4, 6 and 8, and pass and fail counts equal to hosted or the differences listed by test name.</criterion>
+    <criterion testable="true">It states the number of heavy slots at which every shard is faster than its hosted median, and the simulated median and p90 queue time for the 90th-percentile hour with that slot count.</criterion>
+    <criterion testable="true">It recommends one of options A, B or C with monthly cost and the reason.</criterion>
+    <criterion testable="true">Negative: no test was skipped or added to a known-failures list to make the benchmark pass; each differing test has an issue number.</criterion>
+    <criterion testable="true">No runner registration exists (`gh api repos/{repo}/actions/runners` total_count is 0).</criterion>
+    <criterion testable="true">At the end the VM is deallocated or deleted as the owner chose.</criterion>
+  </acceptance-criteria>
+
+  <notes>D16ads_v5 pay-as-you-go is about $0.82 an hour at list price in East US: a week switched on only during sessions is well under the $150 the design names.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

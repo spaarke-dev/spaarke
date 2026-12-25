@@ -269,6 +269,10 @@ public sealed class RuleSetOutcome<T> where T : class
     public string? ErrorCode { get; private init; }
     public int StatusCode { get; private init; }
     public string? Detail { get; private init; }
+
+    /// <summary>ISS-083: a fuller <see cref="Detail"/> that names what rate cards hold; answered only to a caller who may read those cards.</summary>
+    internal RateCardDetail? CardDetail { get; init; }
+
     public RecordOwnerResolution? OwnerRefusal { get; private init; }
 
     internal static RuleSetOutcome<T> Done(T value) => new() { Kind = RuleSetOutcomeKind.Done, Value = value };
@@ -286,8 +290,8 @@ public sealed class RuleSetOutcome<T> where T : class
                 : StatusCodes.Status400BadRequest,
         };
 
-    internal static RuleSetOutcome<T> Refused(int statusCode, string errorCode, string detail) =>
-        new() { Kind = RuleSetOutcomeKind.Refused, StatusCode = statusCode, ErrorCode = errorCode, Detail = detail };
+    internal static RuleSetOutcome<T> Refused(int statusCode, string errorCode, string detail, RateCardDetail? cardDetail = null) =>
+        new() { Kind = RuleSetOutcomeKind.Refused, StatusCode = statusCode, ErrorCode = errorCode, Detail = detail, CardDetail = cardDetail };
 
     internal static RuleSetOutcome<T> OwnerRefused(RecordOwnerResolution resolution) =>
         new() { Kind = RuleSetOutcomeKind.OwnerRefused, OwnerRefusal = resolution };

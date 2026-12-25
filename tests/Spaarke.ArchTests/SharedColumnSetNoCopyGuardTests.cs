@@ -67,20 +67,16 @@ public sealed class SharedColumnSetNoCopyGuardTests
             "Platform/PersonOwnershipColumns: which ownership columns confer membership, a classification, not a refusal",
         ["src/server/api/Sprk.Bff.Api/Services/Communication/EmailDocumentWriteGate.cs | DocumentLinkColumns"] =
             "IdentityLinkColumns: the D7 links an email document write gate checks; candidate to read DocumentLinkColumns",
-        ["src/server/api/Sprk.Bff.Api/Services/Dataverse/FieldMapping/AccessModelSourceColumns.cs | BffOwnedDocumentColumns"] =
+        ["src/server/shared/Spaarke.Dataverse/FieldMapping/AccessModelSourceColumns.cs | BffOwnedDocumentColumns"] =
             "Exact: the field-mapping SOURCE refusal (access-model columns may not be mapped from), spanning several tables",
-        ["src/server/api/Sprk.Bff.Api/Services/Dataverse/FieldMapping/AccessModelSourceColumns.cs | SecureRootColumns"] =
-            "Exact: the field-mapping SOURCE refusal; it names two secure-root columns, not the set",
-        ["src/server/api/Sprk.Bff.Api/Services/Dataverse/FieldMapping/EmailDocumentMappingTargets.cs | DocumentLinkColumns"] =
-            "AlwaysRefusedColumns: the email-document mapping-target refusal; candidate to read DocumentLinkColumns",
+        ["src/server/shared/Spaarke.Dataverse/FieldMapping/AccessModelSourceColumns.cs | SecureRootColumns"] =
+            "Exact: the field-mapping SOURCE refusal; it names three secure-root columns, not the set",
         ["src/server/api/Sprk.Bff.Api/Services/Dataverse/ParentLineage.cs | BffOwnedDocumentColumns"] =
             "AccessColumns[sprk_communicationattachment]: an attachment's drive and item, another table whose columns share the names",
         ["src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordCreationService.Mapping.cs | BffOwnedDocumentColumns"] =
             "CopyInvariantColumns: the create-time mapping's copy refusal (pointer and binding), a different rule",
         ["src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordCreationService.Mapping.cs | SecureRootColumns"] =
             "AccessConferringColumns: all five secure-root columns, a literal copy; candidate to read SecureRootColumns",
-        ["src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordCreationService.Repair.cs | SecureRootColumns"] =
-            "AccessColumnsNeverMapped: all five secure-root columns, a literal copy; candidate to read SecureRootColumns",
     };
 
     /// <summary>The shared refusal sets the guard protects, by name.</summary>

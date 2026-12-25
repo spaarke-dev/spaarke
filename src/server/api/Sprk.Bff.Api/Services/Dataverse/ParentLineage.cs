@@ -501,9 +501,10 @@ internal static class InheritedAccessPermission
     /// <see cref="Spaarke.Dataverse.Invariants.RecordColumnSets.AccessPermissionColumn"/>, the one definition.</summary>
     internal const string Column = Spaarke.Dataverse.Invariants.RecordColumnSets.AccessPermissionColumn;
 
-    internal const int Standard = 100000000;
-    internal const int Limited = 100000001;
-    internal const int Restricted = 100000002;
+    // The levels and their ranking are the shared definition (data-onboarding task 015 slice 4d-3).
+    internal const int Standard = Spaarke.Dataverse.Invariants.AccessPermissionLevels.Standard;
+    internal const int Limited = Spaarke.Dataverse.Invariants.AccessPermissionLevels.Limited;
+    internal const int Restricted = Spaarke.Dataverse.Invariants.AccessPermissionLevels.Restricted;
 
     /// <summary>
     /// #3705: whether an ENFORCEMENT reader treats <paramref name="value"/> as Restricted — Restricted, or a value that is no
@@ -573,25 +574,8 @@ internal static class InheritedAccessPermission
     /// The most restrictive of <paramref name="values"/> (null counts as Standard), or <see langword="null"/> when one of
     /// them is not a known level — an unknown option is never ranked by guess.
     /// </summary>
-    internal static int? MostRestrictive(IEnumerable<int?> values)
-    {
-        var rank = 0;
-        foreach (var value in values)
-        {
-            var r = value switch
-            {
-                null or Standard => 0,
-                Limited => 1,
-                Restricted => 2,
-                _ => -1,
-            };
-            if (r < 0)
-                return null;
-            rank = Math.Max(rank, r);
-        }
-
-        return rank switch { 2 => Restricted, 1 => Limited, _ => Standard };
-    }
+    internal static int? MostRestrictive(IEnumerable<int?> values) =>
+        Spaarke.Dataverse.Invariants.AccessPermissionLevels.MostRestrictive(values);
 
     /// <summary>What a row's parents give it.</summary>
     internal sealed record Answer(ParentTopsStatus Status, int? Value, IReadOnlyList<ParentTop> Tops, string? Reason)
@@ -1307,25 +1291,9 @@ internal static class InheritedAccessPermission
                 Spaarke.Dataverse.Invariants.RecordColumnSets.ContactAccessColumns,
             [Sprk.Bff.Api.Infrastructure.ExternalAccess.SubjectStandingGrantReader.OrganizationEntity] =
                 Spaarke.Dataverse.Invariants.RecordColumnSets.OrganizationAccessColumns,
-            [Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.SystemUserEntity] = new HashSet<string>(
-                StringComparer.OrdinalIgnoreCase)
-            {
-                Sprk.Bff.Api.Infrastructure.ExternalAccess.ContactBindingDecision.HomeTenantIdColumn,
-                Sprk.Bff.Api.Infrastructure.ExternalAccess.ContactBindingDecision.HomeObjectIdColumn,
-                Sprk.Bff.Api.Infrastructure.ExternalAccess.DataverseContactIdentityStore.HomeTenantIdKeyColumn,
-                Sprk.Bff.Api.Infrastructure.ExternalAccess.DataverseContactIdentityStore.HomeObjectIdKeyColumn,
-                Sprk.Bff.Api.Services.ExternalAccess.AssignedAccessStore.PrimaryContactColumn,
-                Sprk.Bff.Api.Services.ExternalAccess.AssignedAccessStore.IsExternalColumn,
-                Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.BusinessUnitLookupColumn,
-                Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.AzureAdObjectIdColumn,
-                Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.DomainNameColumn,
-                Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.IsDisabledColumn,
-                Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.AccessModeColumn,
-                Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.ApplicationIdColumn,
-                Sprk.Bff.Api.Infrastructure.ExternalAccess.DataverseContactIdentityStore.InternalEmailColumn,
-                "parentsystemuserid",
-                "positionid",
-            },
+            // Data-onboarding task 015 slice 4d-4: a user's set lives there too, because the shared access-model list reads it.
+            [Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.SystemUserEntity] =
+                Spaarke.Dataverse.Invariants.RecordColumnSets.SystemUserAccessColumns,
             [Sprk.Bff.Api.Infrastructure.Dataverse.SecureRecordOwnerTeam.TeamEntity] = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             {
                 Sprk.Bff.Api.Infrastructure.Dataverse.SecureRecordOwnerTeam.BusinessUnitColumn,
@@ -1816,8 +1784,7 @@ internal static class InheritedAccessPermission
         var targetRank = Math.Max(SecureRootInheritance.RankOf(own), floorRank);
         var target = SecureRootInheritance.PermissionOf(targetRank);
         var next = new AccessInheritance(
-            parents.Select(p => $"{p.Table.Trim().ToLowerInvariant()}:{p.Id:D}")
-                .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(k => k, StringComparer.Ordinal).ToList(),
+            Spaarke.Dataverse.Invariants.AccessInheritanceText.ParentList(parents),
             false, SecureRootInheritance.PermissionOf(floorRank), false, own);
         if (stillProvisional && record is not null)
             next = record.KeepingProvisionalWith(next); // round 122: unreleased and untouched, so it stays provisional

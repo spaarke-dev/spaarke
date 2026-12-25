@@ -196,7 +196,12 @@ public sealed class AttachmentDocumentAssociationRung : IAssociationRung
 
         var matchFilter = new FilterExpression(LogicalOperator.Or);
         if (fileNames.Count > 0)
+        {
+            // Either name: a file whose name was taken is stored under another one, and the document keeps the user's (GitHub #4623).
             matchFilter.AddCondition("sprk_filename", ConditionOperator.In, fileNames.Cast<object>().ToArray());
+            matchFilter.AddCondition("sprk_documentname", ConditionOperator.In, fileNames.Cast<object>().ToArray());
+        }
+
         foreach (var kw in keywords)
             matchFilter.AddCondition("sprk_globalsearchextender", ConditionOperator.Like, $"%{kw}%");
         query.Criteria.AddFilter(matchFilter);

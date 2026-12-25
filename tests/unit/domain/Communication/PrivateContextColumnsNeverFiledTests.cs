@@ -46,6 +46,19 @@ public sealed class PrivateContextColumnsNeverFiledTests
                 (PrivateContextColumns.Project, new EntityReference("sprk_project", Guid.Empty))))
             .Should().BeFalse("Guid.Empty is no reference");
 
+    /// <summary>A row being written may name its reference by alternate key: it names a record, whatever its id.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void IsPrivate_AReferenceWithAnAlternateKey_IsPrivate(bool emptyId)
+    {
+        var reference = new EntityReference("sprk_matter", "sprk_matternumber", "M-1");
+        if (!emptyId)
+            reference.Id = Guid.NewGuid();
+
+        PrivateContextColumns.IsPrivate(Row((PrivateContextColumns.Matter, reference))).Should().BeTrue();
+    }
+
     [Fact]
     public void IsPrivate_AValueThatIsNotALookup_CountsAsAReference() =>
         PrivateContextColumns.IsPrivate(Row((PrivateContextColumns.Matter, "not a lookup")))

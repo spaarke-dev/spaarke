@@ -309,7 +309,27 @@ public static class ProcedureEndpoints
         }
 
         return Results.Ok(await WithCallerPermissionsAsync(
-            outcome.Value with { Versions = versions }, procedureId, files, ruleSets, authorization, http, logger, ct));
+            await WithReadableRateCardsAsync(outcome.Value with { Versions = versions }, http), procedureId, files, ruleSets, authorization, http, logger, ct));
+    }
+
+    /// <summary>
+    /// ISS-083 (uac-r2): <paramref name="view"/> with only the rate cards the caller may Read, saying whether any was left out. When that could
+    /// not be told, no card is listed (null, as when they could not be read).
+    /// </summary>
+    private static async Task<ProcedureView> WithReadableRateCardsAsync(ProcedureView view, HttpContext http)
+    {
+        var ids = view.Versions.SelectMany(v => v.RateCards ?? []).Select(c => c.Id).ToArray();
+        if (view.Versions.All(v => v.RateCards is null))
+        {
+            return view;
+        }
+
+        var readable = await RateCardImportEndpoints.ReadableCardsAsync(http, ids);
+        return view with
+        {
+            RateCardsHidden = readable is null ? null : ids.Any(id => !readable.Contains(id)),
+            Versions = view.Versions.Select(v => v with { RateCards = readable is null ? null : v.RateCards?.Where(c => readable.Contains(c.Id)).ToArray() }).ToArray(),
+        };
     }
 
     /// <summary>The write flags of a Procedure, by the name of the route each stands for (<c>WithName</c>); the guard test holds this table
@@ -362,7 +382,10 @@ public static class ProcedureEndpoints
             var publish = Declared(BillingAdminAuthorization.PublishProcedureVersion(context));
             var retire = Declared(BillingAdminAuthorization.RetireProcedure(context));
             var draft = Declared(BillingAdminAuthorization.DraftProcedureVersion(context));
-            var all = new[] { write, addVersion, publish, retire, draft };
+            var isRateCard = view.Type == nameof(ProcedureType.RateCard);
+            var importCards = isRateCard ? Declared(RateCardImportEndpoints.ResolveImportTargets(context)) : null;
+            var manageCards = isRateCard ? Declared(RateCardImportEndpoints.ResolveManageTargets(context)) : null;
+            var all = new[] { write, addVersion, publish, retire, draft, importCards, manageCards };
 
             var filterLogger = http.RequestServices.GetService<ILogger<FinanceAuthorizationFilter>>();
             var verdicts = new Dictionary<FinanceAuthorizationCheck, FinanceCheckVerdict>();
@@ -419,7 +442,9 @@ public static class ProcedureEndpoints
                 Versions = versions,
                 Permissions = new ProcedurePermissions(
                     CanEdit: Holds(write), CanChangeVersion: Holds(write), CanRetireVersion: Holds(write), CanAddVersion: Holds(addVersion),
-                    CanPublish: Holds(publish), CanRetire: Holds(retire)),
+                    CanPublish: Holds(publish), CanRetire: Holds(retire),
+                    // The card routes ask their table privileges, then Write on the Procedure (the declaration "write" starts with).
+                    CanImportRateCards: Holds(write) && Holds(importCards), CanManageRateCards: Holds(write) && Holds(manageCards)),
             };
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -719,7 +744,15 @@ public static class ProcedureEndpoints
                 return DraftingStateUnknown("Whether rules are still being drafted for this Procedure Version could not be checked. Nothing was published; try again shortly.");
             }
 
-            return Map(await service.PublishVersionAsync(procedureId, versionId, body?.EffectiveFrom, ct), http);
+            var published = await service.PublishVersionAsync(procedureId, versionId, body?.EffectiveFrom, ct);
+            if (published.CardDetail is { } fromCards)
+            {
+                return Results.Problem(
+                    statusCode: published.StatusCode, detail: await RateCardImportEndpoints.DetailForAsync(http, published.Detail!, fromCards),
+                    extensions: new Dictionary<string, object?> { ["errorCode"] = published.ErrorCode });
+            }
+
+            return Map(published, http);
         }
         finally
         {
@@ -785,7 +818,7 @@ public static class ProcedureEndpoints
             await jobs.SubmitJobAsync(
                 BillingRuleDraftJobHandler.BuildJob(jobId, versionId, CallerOid(http), http.TraceIdentifier), deactivatedAny ? CancellationToken.None : ct);
         }
-        catch (Exception ex) when (deactivatedAny || ex is not OperationCanceledException)
+        catch (Exception ex) when (deactivatedAny || ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             logger.LogError(ex, "Procedure Version {ProcedureVersionId}: the drafting job could not be queued ({ExceptionType}); earlier drafts deactivated: {Deactivated}",
                 versionId, ex.GetType().Name, deactivatedAny);
@@ -828,7 +861,7 @@ public static class ProcedureEndpoints
         {
             ruleSetId = await ruleSets.ProcedureRuleSetIdAsync(procedureId, ct);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             logger.LogError(ex, "Procedure {ProcedureId}: its rule set could not be read for the redraft's rights; denying (fail closed)", procedureId);
             return (null, ProblemDetailsHelper.Forbidden(FinanceAuthorizationFilter.SystemFailureReasonCode, traceId: http.TraceIdentifier));
@@ -853,19 +886,26 @@ public static class ProcedureEndpoints
     }
 
     /// <summary>
-    /// In this order (fix round 1): the version under this Procedure (the unknown-id 404), the caller's rights on the version (no Read is that
-    /// same 404, no Write 403), the version's state (409), then the size (Content-Length before the body is buffered, the server's cap while it
+    /// In this order: the caller's Read on the version (no Read is the unknown-id 404, no answer 403 <c>system_failure</c>, for every id alike),
+    /// the version under this Procedure (that same 404), the caller's Write on its Procedure (403; ISS-082; asked only for a version the caller
+    /// can read, whose Procedure is read first, so its no answer, also 403 <c>system_failure</c>, comes only for such a version), the version's state (409), then the size (Content-Length before the body is buffered, the server's cap while it
     /// is read, the file's own length after). A drafted version's drafted state is reset before anything is staged (owner ruling 2026-11-10:
     /// a new file makes the version draftable again); if that fails, nothing is stored. The bytes go through
-    /// <see cref="StoredFileService.ReplaceForCallerAsync"/> (step 0, the caller's Write on the version again, owner, stage, row, flip, the
+    /// <see cref="StoredFileService.ReplaceForCallerAsync"/> (step 0, the caller's right to change the version again, owner, stage, row, flip, the
     /// version re-read, then the earlier file Removed).
     /// </summary>
     internal static async Task<IResult> PutVersionFile(
         Guid procedureId, Guid versionId, ProcedureService procedures, StoredFileService files, IOptionsMonitor<EbillingOptions> ebilling,
         HttpContext http, ILogger<StoredFileService> logger, CancellationToken ct)
     {
-        // Fix round 2: the caller's rights on the version are asked for every id (an unknown one too) before the version is read.
-        var denied = await CallerVersionRefusalAsync(files, versionId, VersionNotFoundForFile, http, logger, ct);
+        // Fix round 2: the caller's rights on the version are asked for every id (an unknown one too) before the version is read. ISS-082: no
+        // Read and no answer are returned now, as /draft returns them, so a fault cannot tell a known id from an unknown one.
+        var (denied, answerNow) = await CallerVersionRightsAsync(files, versionId, VersionNotFoundForFile, http, logger, ct);
+        if (answerNow)
+        {
+            return denied!;
+        }
+
         var target = await procedures.GetDraftVersionForFileAsync(procedureId, versionId, ct);
         if (target.Kind != RuleSetOutcomeKind.Done && target.StatusCode == StatusCodes.Status404NotFound)
         {
@@ -946,7 +986,7 @@ public static class ProcedureEndpoints
         {
             early = await files.PrecheckUploadAsync(StoredFilePurpose.ProcedureSource, parent, fileName, mediaType, file.Length, ct);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             logger.LogError(ex, "Procedure Version {ProcedureVersionId}: the file store check failed; nothing changed ({ExceptionType})", versionId, ex.GetType().Name);
             return FileWriteFailed();
@@ -965,7 +1005,7 @@ public static class ProcedureEndpoints
         {
             stillDraft = await procedures.ResetDraftedStateIfDraftAsync(versionId, ct);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             logger.LogError(ex, "Procedure Version {ProcedureVersionId}: the drafted state could not be reset; no file stored ({ExceptionType})", versionId, ex.GetType().Name);
             return FileWriteFailed();
@@ -984,7 +1024,7 @@ public static class ProcedureEndpoints
                 http.User, TokenHelper.ExtractBearerTokenOrNull(http), StoredFilePurpose.ProcedureSource, parent, fileName, mediaType, content, ct,
                 parentStillAccepts: token => procedures.RecheckDraftAfterNewFileAsync(versionId, token));
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             logger.LogError(ex, "Procedure Version {ProcedureVersionId}: the source file could not be stored ({ExceptionType})", versionId, ex.GetType().Name);
             return FileWriteFailed();
@@ -1004,9 +1044,10 @@ public static class ProcedureEndpoints
     private static IResult FileRefused(StoredFileCreateResult stored, int maxMb, HttpContext http) =>
         stored.RefusalCode switch
         {
-            StoredFileRefusal.CallerNotInternal => ProblemDetailsHelper.Forbidden(FinanceAuthorizationFilter.SystemFailureReasonCode, traceId: http.TraceIdentifier),
-            StoredFileRefusal.NoWriteOnParent => ProblemDetailsHelper.Forbidden(
-                FinanceAuthorizationFilter.InsufficientRightsReasonCode, detail: "You need Write on this Procedure Version.", traceId: http.TraceIdentifier),
+            // The route found Write moments earlier, so the store's second refusal is a right that changed in between or an answer that was not
+            // had: a system failure (retry), as the invoice upload answers it (StoredFileEndpoints.UploadRefused).
+            StoredFileRefusal.CallerNotInternal or StoredFileRefusal.NoWriteOnParent =>
+                ProblemDetailsHelper.Forbidden(FinanceAuthorizationFilter.SystemFailureReasonCode, traceId: http.TraceIdentifier),
             StoredFileRefusal.OwnerUnresolved => Results.Problem(
                 statusCode: StatusCodes.Status409Conflict, detail: "The file could not be given an owner.",
                 extensions: new Dictionary<string, object?> { ["errorCode"] = stored.OwnerRefusalCode ?? StoredFileRefusal.OwnerUnresolved }),
@@ -1023,30 +1064,31 @@ public static class ProcedureEndpoints
     private const string VersionNotFoundForFile = "The version was not found in this Procedure.";
 
     /// <summary>
-    /// Fix round 1: the caller's own rights on the version, asked as the user (the file store's check, <see
+    /// Fix round 1: the caller's own right to change the version (Read on it and, ISS-082, Write on its Procedure), asked as the user (the file store's check, <see
     /// cref="StoredFileService.GetCallerRightsOnParentAsync"/>). No Read answers exactly as an unknown version does (<paramref
-    /// name="notFoundDetail"/> is the route's own unknown-id text); Read without Write is 403; a fault is 403 <c>system_failure</c>. Null: go on.
-    /// </summary>
-    internal static async Task<IResult?> CallerVersionRefusalAsync(
-        StoredFileService files, Guid versionId, string notFoundDetail, HttpContext http, ILogger logger, CancellationToken ct) =>
-        (await CallerVersionRightsAsync(files, versionId, notFoundDetail, http, logger, ct)).Refusal;
-
-    /// <summary>
-    /// <see cref="CallerVersionRefusalAsync"/>, and whether the refusal answers for every id alike (fix round 4, K1): no Read (the unknown-id 404)
-    /// and a probe fault (403 <c>system_failure</c>) do; Read without Write (403) depends on the version, so a caller may still read it first.
+    /// name="notFoundDetail"/> is the route's own unknown-id text); Read without Write on its Procedure is 403; a question with no answer, or a
+    /// fault, is 403 <c>system_failure</c>. Null: go on. <c>AnswerNow</c>: the refusal answers for every id alike (fix round 4, K1), so the
+    /// route returns it before it reads the version: no Read and no answer do; Read without Write depends on the version, so a caller may
+    /// still read it first.
     /// </summary>
     internal static async Task<(IResult? Refusal, bool AnswerNow)> CallerVersionRightsAsync(
         StoredFileService files, Guid versionId, string notFoundDetail, HttpContext http, ILogger logger, CancellationToken ct)
     {
-        AccessRights rights;
+        AccessRights? answer;
         try
         {
-            rights = await files.GetCallerRightsOnParentAsync(
+            answer = await files.GetCallerRightsOnParentAsync(
                 TokenHelper.ExtractBearerTokenOrNull(http), new StoredFileParent(StoredFileParentKind.ProcedureVersion, versionId), ct);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             logger.LogWarning(ex, "Procedure Version route: the caller's rights could not be read ({ExceptionType})", ex.GetType().Name);
+            answer = null;
+        }
+
+        if (answer is not { } rights)
+        {
+            logger.LogWarning("Procedure Version {ProcedureVersionId}: the caller's rights got no answer; denying (fail closed)", versionId);
             return (ProblemDetailsHelper.Forbidden(FinanceAuthorizationFilter.SystemFailureReasonCode, traceId: http.TraceIdentifier), true);
         }
 
@@ -1058,7 +1100,7 @@ public static class ProcedureEndpoints
         return rights.HasFlag(AccessRights.Write)
             ? (null, false)
             : (ProblemDetailsHelper.Forbidden(
-                FinanceAuthorizationFilter.InsufficientRightsReasonCode, detail: "You need Write on this Procedure Version.", traceId: http.TraceIdentifier), false);
+                FinanceAuthorizationFilter.InsufficientRightsReasonCode, detail: "You need Write on this version's Procedure.", traceId: http.TraceIdentifier), false);
     }
 
     /// <summary>The unknown-version 404 (<c>procedure.version_not_found</c>) with the route's own text; the same body as no Read on it.</summary>

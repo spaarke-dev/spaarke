@@ -5,6 +5,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
+using Spaarke.Rules.Bundles;
 using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Services.Rules.Catalog;
 using Sprk.Bff.Api.Services.Rules.Execution;

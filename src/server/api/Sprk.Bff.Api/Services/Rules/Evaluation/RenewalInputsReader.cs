@@ -2,6 +2,7 @@ using System.Globalization;
 using Microsoft.Extensions.Options;
 using NodaTime;
 using Spaarke.Dataverse;
+using Spaarke.Rules.Bundles;
 using Spaarke.Rules.Canonical;
 using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Evaluation.Cycles;

@@ -28,6 +28,7 @@
 //     │                app-settings are landed before BFF boot / F20 chain;
 //     │                T218b: AND H6, so the package lands before the BFF it serves;
 //     │                T256: AND H7b; #2429: AND H7c — see below)
+//     │             └── H9b (document-pointer settings — #4203; H13 names it directly, as H7b/H7c)
 //     └── H5 (Dataverse env ADOPT — the operator created it; T228)
 //           ↓
 //           H10 (Dataverse App Users + Graph parity — also waits for H3; T228: before H6, whose BFF-app identity it registers)
@@ -124,6 +125,9 @@ public sealed class DagAdvancer : IDagAdvancer
     /// <summary>Handler identifier for H9 BFF deploy.</summary>
     public const string HandlerH9 = HandlerIds.H9;
 
+    /// <summary>Handler identifier for H9b, the document-pointer settings.</summary>
+    public const string HandlerH9b = HandlerIds.H9b;
+
     /// <summary>Handler identifier for H10 Dataverse App User + Graph parity.</summary>
     public const string HandlerH10 = HandlerIds.H10;
 
@@ -186,6 +190,9 @@ public sealed class DagAdvancer : IDagAdvancer
             // it) as a customer unit, and reads the package's tables (H6) and H10's customer unit through it.
             [HandlerH7c] = new[] { HandlerH7b },
             [HandlerH9] = new[] { HandlerH3, HandlerH4b, HandlerH6, HandlerH7b, HandlerH7c }, // #2429: + H7c — the BFF refuses every hard-deny write (record_owner_restricted_content_team_unresolved) until the Restricted Content Owners team exists, so it serves the customer only after both teams do. EXEC-01: BFF boot needs KV refs + batched app-settings; gate on H4b (which transitively gates on H4). T218b: + H6 — on an upgrade run the new BFF must not start against the old schema (the package lands first). T256: + H7b — an environment without sprk_noaccessentry denies every BFF read, a task-150 BFF refuses a NULL sprk_issecure (H7b's S13 repairs them first), and every secure path refuses without the Secure Record anchor.
+            // #4203 (H9b): the document check needs the package's columns (H6, through H9) and the deployed BFF, which keeps the
+            // copy itself from then on; before H9 the old BFF could still write a row the check had already passed.
+            [HandlerH9b] = new[] { HandlerH9 },
             // T228: H10 needs only H3 (BffAppRegId), H2a (MiClientId / MiObjectId — upstream of H3 and H5) and H5
             // (DataverseEnvUrl); it registers the application users the later Dataverse handlers act as. H11 stays after H7:
             // T232 — it makes each B2B guest a Dataverse user holding the solution's role(s), which H6 imports (H6 → H7).
@@ -202,7 +209,7 @@ public sealed class DagAdvancer : IDagAdvancer
             [HandlerH12b] = new[] { HandlerH11, HandlerH7c },                 // Parallel with H12a. #2429 review: + H7c — H12b's policy and field-mapping seeds own their new rows by H7c's two teams (InterStepState RestrictedContentOwnerTeamId / CustomerConfigurationOwnerTeamId) and fail closed without them; named directly, like H13's edge, because a run in flight across the deploy that added H7c already has H9 and H11 completed, so the path through H9 does not hold it back.
             [HandlerH12c] = new[] { HandlerH12a, HandlerH12b, HandlerH2a },   // Join per task 072 + H14 handler code.
             [HandlerH14] = new[] { HandlerH12c },                             // ISS-019: H14b/H14c (the webhook wiring) were removed; their H9 edge (BffApiUrl) went with them. H9 still precedes H14 transitively (H12c <- H12a <- H11 <- H7 <- H9), so H13 still sees BffApiUrl.
-            [HandlerH13] = new[] { HandlerH14, HandlerH7b, HandlerH7c, HandlerH11b, HandlerH11c },      // P3: + H11c — named directly, as H11b is (a run in flight across the deploy that added H11c already has H11..H14 done). P2 B: + H11b — named directly, as H7b/H7c are: a run in flight across the deploy that added H11b already has H11..H14 done, and acceptance must not pass before the guest external flag step. T256: + H7b (INCOMING-145 §2) — no run passes acceptance without the secure anchor (also implied via H9). #2429 review: + H7c — H13's customer owner teams check (7e) must never run before H7c; named directly because a run in flight across the deploy that added H7c already has H9..H14 completed, so the path through H9 does not hold it back.
+            [HandlerH13] = new[] { HandlerH14, HandlerH7b, HandlerH7c, HandlerH9b, HandlerH11b, HandlerH11c },      // #4203: + H9b — named directly, for the same reason as H11b. P3: + H11c — named directly, as H11b is (a run in flight across the deploy that added H11c already has H11..H14 done). P2 B: + H11b — named directly, as H7b/H7c are: a run in flight across the deploy that added H11b already has H11..H14 done, and acceptance must not pass before the guest external flag step. T256: + H7b (INCOMING-145 §2) — no run passes acceptance without the secure anchor (also implied via H9). #2429 review: + H7c — H13's customer owner teams check (7e) must never run before H7c; named directly because a run in flight across the deploy that added H7c already has H9..H14 completed, so the path through H9 does not hold it back.
         };
 
     /// <summary>

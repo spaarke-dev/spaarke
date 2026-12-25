@@ -42,9 +42,6 @@ public class CoreAncestorLookupsSelectGuardTests
     /// <summary>Statements allowed to take the whole list: (file suffix, statement snippet, reason).</summary>
     private static readonly (string File, string Snippet, string Reason)[] Allowed =
     [
-        ("Services/Dataverse/CoreAncestorResolver.cs", "CoreAncestorLookups.Select(l => (l.LookupAttribute, l.EntityType)).ToArray()",
-            "StandardRootColumns: the root columns of the communication, event, to-do, analysis and memo intermediates, which carry " +
-            "every stamp column (CoreAncestorLookups remarks; the IP family stamp is live on all five, task 015). ADR-034."),
         ("Services/Signals/AssignTaskNotifier.cs", "FilingColumns",
             "The task's filing columns, read on sprk_event (TaskTable), which carries every stamp column (CoreAncestorLookups " +
             "remarks; task 015). ADR-034."),

@@ -250,7 +250,7 @@ public class IpRoleSecureRecordDepthGuardTests
 
     /// <summary>The newest SpaarkeMaster published before the IP roles held AppendTo on the closed reason. The source keeps this version until the
     /// next release is cut, so the rule starts with the version bump that would carry the roles to a customer environment.</summary>
-    internal static readonly Version LastReleaseBeforeTheGrant = new(1, 4, 0, 1);
+    internal static readonly Version LastReleaseBeforeTheGrant = new(1, 5, 0, 0);
 
     /// <summary>The close columns a package leaves unsecured while it grants AppendTo on the closed reason: a customer environment gets both from the
     /// one import, so the package that carries the roles carries the column security.</summary>
@@ -285,13 +285,13 @@ public class IpRoleSecureRecordDepthGuardTests
         string Right(int stage, int reason) =>
             $"<Entity><attribute PhysicalName=\"sprk_StageId\"><IsSecured>{stage}</IsSecured></attribute><attribute PhysicalName=\"sprk_ClosedReasonId\"><IsSecured>{reason}</IsSecured></attribute></Entity>";
 
-        Assert.Equal(2, ReleaseOrderProblems("1.4.0.2", [role], Right(0, 0)).Count);
-        Assert.StartsWith("sprk_stageid ", Assert.Single(ReleaseOrderProblems("1.4.0.2", [role], Right(0, 1))), StringComparison.Ordinal);
-        Assert.StartsWith("sprk_closedreasonid ", Assert.Single(ReleaseOrderProblems("1.5.0.0", [ungranted, role], Right(1, 0))), StringComparison.Ordinal);
-        Assert.Equal(2, ReleaseOrderProblems("1.4.0.2", [role], "<Entity />").Count);
-        Assert.Empty(ReleaseOrderProblems("1.4.0.2", [role], Right(1, 1)));
-        Assert.Empty(ReleaseOrderProblems("1.4.0.2", [ungranted], Right(0, 0)));
-        Assert.Empty(ReleaseOrderProblems("1.4.0.1", [role], Right(0, 0)));
+        Assert.Equal(2, ReleaseOrderProblems("1.5.0.1", [role], Right(0, 0)).Count);
+        Assert.StartsWith("sprk_stageid ", Assert.Single(ReleaseOrderProblems("1.5.0.1", [role], Right(0, 1))), StringComparison.Ordinal);
+        Assert.StartsWith("sprk_closedreasonid ", Assert.Single(ReleaseOrderProblems("1.6.0.0", [ungranted, role], Right(1, 0))), StringComparison.Ordinal);
+        Assert.Equal(2, ReleaseOrderProblems("1.5.0.1", [role], "<Entity />").Count);
+        Assert.Empty(ReleaseOrderProblems("1.5.0.1", [role], Right(1, 1)));
+        Assert.Empty(ReleaseOrderProblems("1.5.0.1", [ungranted], Right(0, 0)));
+        Assert.Empty(ReleaseOrderProblems("1.5.0.0", [role], Right(0, 0)));
 
         // The real entity file states the column security of both columns in the form this reads.
         var real = XDocument.Parse(SolutionSource("Entities", "sprk_ipright", "Entity.xml")).Descendants("attribute");

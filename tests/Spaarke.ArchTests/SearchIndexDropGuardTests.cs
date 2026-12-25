@@ -44,7 +44,7 @@ public class SearchIndexDropGuardTests
             "Every caller drops first (FieldMappingEndpoints push, UpdateRecordActionCore, DataverseUpdateHandler).",
         ["src/server/api/Sprk.Bff.Api/Services/Dataverse/InvoiceFamilyLockedWrite.cs"] =
             "#2799: splits a body its caller has already dropped the index from (the three above, ChildRecordEndpoints, " +
-            "DataverseUpdateRecordHandler, OwnedChildWrite's re-file); it adds no column.",
+            "RecordUpdateService (the chat update tool and the Copilot record tools), OwnedChildWrite's re-file); it adds no column.",
         ["src/server/api/Sprk.Bff.Api/Services/Finance/FinanceRollupService.cs"] =
             "Writes server-computed roll-up columns on the parent; a fixed column set.",
         ["src/server/api/Sprk.Bff.Api/Services/Finance/InvoiceTotalsService.cs"] =
@@ -99,7 +99,7 @@ public class SearchIndexDropGuardTests
                  {
                      "src/server/api/Sprk.Bff.Api/Api/ChildRecordEndpoints.cs",
                      "src/server/api/Sprk.Bff.Api/Services/Ai/Handlers/DataverseCreateRecordHandler.cs",
-                     "src/server/api/Sprk.Bff.Api/Services/Ai/Handlers/DataverseUpdateRecordHandler.cs",
+                     "src/server/api/Sprk.Bff.Api/Services/Records/RecordUpdateService.cs",
                      "src/server/api/Sprk.Bff.Api/Services/Ai/Nodes/ActionCore/UpdateRecordActionCore.cs",
                      "src/server/api/Sprk.Bff.Api/Services/Dataverse/DataverseUpdateHandler.cs",
                      "src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordCreationService.cs",

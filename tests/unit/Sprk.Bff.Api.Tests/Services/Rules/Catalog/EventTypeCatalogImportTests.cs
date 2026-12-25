@@ -1,5 +1,6 @@
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
+using Spaarke.Rules.Bundles;
 using Sprk.Bff.Api.Infrastructure.DI;
 using Sprk.Bff.Api.Services.Rules.Catalog;
 using Sprk.Bff.Api.Services.Rules.Store;

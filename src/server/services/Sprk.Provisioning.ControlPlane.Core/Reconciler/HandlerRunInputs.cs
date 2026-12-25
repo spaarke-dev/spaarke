@@ -164,6 +164,7 @@ public static class HandlerRunInputs
                 RunInput.Output(nameof(InterStepState.SignalRHostName), required: false),   // ISS-022: Notifications__SignalR__* (only when SignalR deployed)
                 // eBilling (#2232 / #1915): Ebilling__*, Finance__FileStore__*, ContentUnderstanding__Endpoint — only when deployed,
                 // and only after step (5b) set up the Content Understanding defaults + analyzers on ContentUnderstandingEndpoint.
+                RunInput.Intake(IntakeParameterCatalog.EbillingEnabled, required: false),   // an explicit "false" writes the two Ebilling__* switches as "false"
                 RunInput.Output(nameof(InterStepState.EbillingDeployed), required: false),
                 RunInput.Output(nameof(InterStepState.EbillingFileStoreBlobEndpoint), required: false),
                 RunInput.Output(nameof(InterStepState.ContentUnderstandingEndpoint), required: false),
@@ -259,6 +260,16 @@ public static class HandlerRunInputs
                 RunInput.Output(nameof(InterStepState.ResourceGroupName)),
                 RunInput.Output(nameof(InterStepState.AppServiceName)),
                 RunInput.Output(nameof(InterStepState.AppServiceStagingSlotName), required: false),
+            ],
+            [HandlerIds.H9b] =
+            [
+                Tenant, Subscription,
+                // The environment whose documents it reads, as the L2 Worker.
+                RunInput.Output(nameof(InterStepState.DataverseEnvUrl)),
+                // The stamp BFF whose two settings it reads and writes, and whose health it checks.
+                RunInput.Output(nameof(InterStepState.ResourceGroupName)),
+                RunInput.Output(nameof(InterStepState.AppServiceName)),
+                RunInput.Output(nameof(InterStepState.BffApiUrl)),
             ],
             [HandlerIds.H10] =
             [
@@ -363,6 +374,7 @@ public static class HandlerRunInputs
                 RunInput.Intake(IntakeParameterCatalog.ContainerTypeId, required: false),
                 RunInput.Output(nameof(InterStepState.BffBuildId)),   // T245b: idempotency key + sprk_bffversion
                 RunInput.Output(nameof(InterStepState.BffApiUrl)),    // T245b: health / E2E target
+                RunInput.Output(nameof(InterStepState.OwedItems), required: false),   // #4203: reported with the completion
                 RunInput.Output(nameof(InterStepState.ImportedSolutions), required: false),   // T245b: sprk_solutionversion
                 RunInput.Output(nameof(InterStepState.ResourceGroupName)),
                 RunInput.Output(nameof(InterStepState.AppServiceName)),
@@ -390,6 +402,10 @@ public static class HandlerRunInputs
                 // (absent → T7 / T3 Failed, not an H13 rejection).
                 RunInput.Output(nameof(InterStepState.OntologyWriterClientId), required: false),
                 RunInput.Output(nameof(InterStepState.OntologyWriterObjectId), required: false),
+                // #4645 step 7k: the production app-setting names from before H2a's redeploy, and the lists H4b wrote whole
+                // (absent → H2a recorded nothing to compare).
+                RunInput.Output(nameof(InterStepState.ProductionAppSettingNames), required: false),
+                RunInput.Output(nameof(InterStepState.RewrittenAppSettingLists), required: false),
                 // #2429 step 7e: the customer owner teams check refuses the writer's unit as a customer unit (absent → by name only).
                 RunInput.Output(nameof(InterStepState.OntologyWriterBusinessUnitId), required: false),
             ],

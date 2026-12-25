@@ -350,7 +350,7 @@ public sealed class GateDecisionRecordSharingDirectTests
         world.Calls.Should().Contain(Revoke(Third));
     }
 
-    [Fact(DisplayName = "198 pass 2 N3 must-not-fire: an invalid pair revokes no leftover share")]
+    [Fact(DisplayName = "198 pass 2 N3 must-not-fire: with no valid pair the message's readers are granted and no leftover share is revoked")]
     public async Task N3_Mirror_AnInvalidPair_RevokesNoLeftover()
     {
         var world = UnfiledDirectMessage().Share(GateSharingWorld.Record, RecordId, Third);
@@ -358,7 +358,7 @@ public sealed class GateDecisionRecordSharingDirectTests
 
         await world.Sharing.MirrorCommunicationSharesAsync(CommunicationId, CancellationToken.None);
 
-        world.RecordSharees(RecordId).Should().Equal(new[] { Third });
+        world.RecordSharees(RecordId).Should().Equal(new[] { Sender, Recipient, Third }.OrderBy(g => g));
         world.Calls.Should().NotContain(c => c.StartsWith("revoke:", StringComparison.Ordinal));
     }
 
@@ -705,15 +705,16 @@ public sealed class GateDecisionRecordSharingDirectTests
         world.Log.Entries.Should().Contain(e => e.Level == LogLevel.Warning);
     }
 
-    // ── Must not fire: an invalid pair ──────────────────────────────────────────────────────────────────────────
+    // ── With no valid pair, the gate record follows the message's readers ───────────────────────────────────────
 
+    /// <summary>Exactly the users the message is shared with read its gate record; nothing is revoked.</summary>
     [Theory]
     [InlineData("no-recipient", "mirror")]
     [InlineData("no-recipient", "unfile")]
     [InlineData("same-user", "mirror")]
     [InlineData("same-user", "unfile")]
     [InlineData("same-user", "filing")]
-    public async Task AnInvalidPair_GrantsNothing_AndRevokesNothing(string pair, string path)
+    public async Task WithNoValidPair_TheMessagesReadersAreGranted_NothingIsRevoked_AndAFilingKeepsNobody(string pair, string path)
     {
         var world = path switch
         {
@@ -727,20 +728,22 @@ public sealed class GateDecisionRecordSharingDirectTests
         else
             message["sprk_directrecipient"] = new EntityReference("systemuser", Sender);
         var before = world.RecordSharees(RecordId);
+        if (path != "filing")
+            world.Share(GateSharingWorld.Communication, CommunicationId, Third); // a third reader, as in a message to several people
 
         if (path == "mirror")
             await world.Sharing.MirrorCommunicationSharesAsync(CommunicationId, CancellationToken.None);
         else
             await world.Sharing.ReownAfterFilingAsync(CommunicationId);
 
-        world.Calls.Should().NotContain(c => c.StartsWith("grant:", StringComparison.Ordinal));
         if (path != "filing")
         {
-            world.Calls.Should().NotContain(c => c.StartsWith("revoke:", StringComparison.Ordinal), "an invalid pair is settled: no revoke");
-            world.RecordSharees(RecordId).Should().Equal(before);
+            world.Calls.Should().NotContain(c => c.StartsWith("revoke:", StringComparison.Ordinal), "with no valid pair nothing is revoked");
+            world.RecordSharees(RecordId).Should().Equal(before.Concat([Sender, Recipient, Third]).Distinct().OrderBy(g => g));
         }
         else
         {
+            world.Calls.Should().NotContain(c => c.StartsWith("grant:", StringComparison.Ordinal));
             // Filing is D-169's re-own: with no valid pair nobody is kept (every share goes, as for a message that is not Direct).
             world.RecordSharees(RecordId).Should().BeEmpty();
         }

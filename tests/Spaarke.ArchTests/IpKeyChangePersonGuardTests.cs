@@ -73,8 +73,6 @@ public class IpKeyChangePersonGuardTests
             "Reads the right's status and the levels above it; writes the renewal row and the standing instruction. Its stage move joins with task 064f: naming the stage fires here."),
         ["Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriodWriter"] = ("sprk_familyid, sprk_lifecycle",
             "Reads the right's family and lifecycle; writes the renewal row and the right's next renewal date, which is not watched."),
-        ["Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver"] = ("sprk_familyid",
-            "Its maps say which column names a row's parent; it writes the core-record stamps and access columns."),
         ["Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver"] = ("sprk_parentrightid",
             "A list of lookups that do not decide a row's owner; it writes the owner. Its one write of a watched column is in LaterSlices."),
     };

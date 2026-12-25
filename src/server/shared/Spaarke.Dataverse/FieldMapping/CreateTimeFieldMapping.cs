@@ -184,6 +184,8 @@ public static class CreateTimeFieldMapping
     /// field) — the explicit origin set the unified create carries from step 3 to its caller checks (task 014, FR-08): a
     /// column in it is "mapped", every other column of <paramref name="target"/> is the caller's. A supplied, guarded or
     /// skipped column is never added.</param>
+    /// <param name="faultedColumns">When given, the target column of every rule that faulted is added to it (the empty string for a
+    /// rule with no target), as <see cref="ApplyCopyOverwrite"/> does. The caller decides what a faulted rule means.</param>
     public static void ApplyFillOnly(
         IEnumerable<FieldMappingRuleEntity> rules,
         Entity target,
@@ -192,11 +194,12 @@ public static class CreateTimeFieldMapping
         List<string> warnings,
         ILogger logger,
         IReadOnlySet<string>? moneyAttributes = null,
-        ISet<string>? mappedColumns = null)
+        ISet<string>? mappedColumns = null,
+        ISet<string>? faultedColumns = null)
     {
         var ordered = rules.ToList();
         var callerSupplied = SnapshotSuppliedColumns(ordered, target, protectedAttributes);
-        ApplyAll(ordered, target, source, protectedAttributes, warnings, logger, moneyAttributes, callerSupplied, mappedColumns);
+        ApplyAll(ordered, target, source, protectedAttributes, warnings, logger, moneyAttributes, callerSupplied, mappedColumns, faultedColumns);
     }
 
     /// <summary>

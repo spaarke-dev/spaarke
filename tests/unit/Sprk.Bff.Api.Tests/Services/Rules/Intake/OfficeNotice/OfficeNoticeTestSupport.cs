@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Spaarke.Rules.Bundles;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.SignalMap;
 using Sprk.Bff.Api.Services.Communication.Engine;

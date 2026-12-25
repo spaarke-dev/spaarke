@@ -86,6 +86,8 @@ public class CreatorPersonProvenanceOnlyGuardTests
         ["api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Events/CompletionActionEnqueuer.cs"] = (3, "engine-row queries filter creator person IS NULL (a person's row is never matched); sprk_event only; the third is master's H-4 completion-regarding read (#4404)"),
         ["api/Sprk.Bff.Api/Services/Rules/Recalculation/RollbackService.cs"] = (1, "rollback's engine-row query filters creator person IS NULL; sprk_event only"),
         ["api/Sprk.Bff.Api/Services/Rules/Sweeps/Miss/MissQuery.cs"] = (1, "the miss sweep's engine-row query filters creator person IS NULL; sprk_event only"),
+        ["api/Sprk.Bff.Api/Services/Rules/Sweeps/Reminder/ReminderPlanner.cs"] = (1, "the reminder sweep's engine-row query filters creator person IS NULL, as the miss sweep's does; sprk_event only"),
+        ["api/Sprk.Bff.Api/Services/Rules/Sweeps/Reminder/ReminderStore.cs"] = (1, "the reminder request row is stamped with the person who asked; the reminder table only"),
         ["api/Sprk.Bff.Api/Services/RecordCreation/RecordCreationService.Mapping.cs"] = (1, "the server-owned columns a field mapping may never write"),
         ["api/Sprk.Bff.Api/Services/RecordCreation/RecordTableRules.cs"] = (2, "matter and project secure-root select columns (the creator person comes back with the root); roots only"),
         ["api/Sprk.Bff.Api/Services/Signals/SignalReadService.cs"] = (1, "do-lane mine filter: creator is the caller, for the rules that set CreatorIsCaller (sprk_event, sprk_workassignment); never the link table"),

@@ -360,6 +360,53 @@ public class OutcomePlanValidationTests
         Assert.Equal(PlanJson.Canonical(plan), PlanJson.Canonical(loaded));
     }
 
+    [Theory(DisplayName = "405f: standingDecision is absent or one of the four values; each round-trips, and absent is written back without the member")]
+    [InlineData(null)]
+    [InlineData("PAY_AUTO")]
+    [InlineData("DO_NOT_RENEW")]
+    [InlineData("PAID_OTHER_CHANNEL")]
+    [InlineData("NONE")]
+    public void AStandingDecisionRoundTrips(string? value)
+    {
+        var plan = PlanSamples.Plan([Renewal(value)]);
+        var json = System.Text.Encoding.UTF8.GetString(PlanJson.Serialize(plan));
+        Assert.Equal(value is not null, json.Contains("\"standingDecision\"", StringComparison.Ordinal));
+
+        var loaded = PlanJson.Parse(json);
+
+        Assert.Equal(value, Assert.IsType<RaiseRenewalIntent>(Assert.Single(loaded.Intents)).StandingDecision);
+        Assert.Equal(PlanJson.Canonical(plan), PlanJson.Canonical(loaded));
+        Assert.Equal(PlanJson.Hash(plan), PlanJson.Hash(loaded));
+        Assert.Contains("StandingDecision = " + value, Renewal(value).ToString(), StringComparison.Ordinal);
+    }
+
+    [Theory(DisplayName = "405f: an explicit null, another text or a non-string standingDecision is refused at the member")]
+    [InlineData("null")]
+    [InlineData("\"ASK\"")]
+    [InlineData("\"pay_auto\"")]
+    [InlineData("\"\"")]
+    [InlineData("1")]
+    [InlineData("true")]
+    public void AnotherStandingDecisionIsRefused(string value)
+    {
+        const string Known = "\"standingDecision\":\"NONE\"";
+        var json = System.Text.Encoding.UTF8.GetString(PlanJson.Serialize(PlanSamples.Plan([Renewal(RenewalStandingDecision.None)])));
+        Assert.Contains(Known, json, StringComparison.Ordinal);
+
+        var error = Assert.Throws<PlanModelException>(() => PlanJson.Parse(json.Replace(Known, "\"standingDecision\":" + value, StringComparison.Ordinal)));
+
+        Assert.Equal("/intents/0/standingDecision", error.Pointer);
+    }
+
+    [Theory(DisplayName = "405f: a plan with a standingDecision that is none of the four values cannot be written")]
+    [InlineData("ASK")]
+    [InlineData("")]
+    public void AnotherStandingDecisionCannotBeWritten(string value) =>
+        Assert.Equal("/intents/0/standingDecision", Refused(PlanSamples.Plan([Renewal(value)])).Pointer);
+
+    private static RaiseRenewalIntent Renewal(string? standingDecision) =>
+        (RaiseRenewalIntent)PlanSamples.Intent(IntentKind.RaiseRenewal) with { StandingDecision = standingDecision };
+
     [Fact(DisplayName = "Negative: a wrong schema version, a blank source or a blank engine version is refused")]
     public void TheHeaderIsChecked()
     {

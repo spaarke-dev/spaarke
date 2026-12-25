@@ -351,7 +351,7 @@ sequenceDiagram
   B->>B: default scheme + OfficeAuthFilter (401 without oid)
 ```
 
-- The add-in client is a **single-tenant** registration in Spaarke's tenant. The tenant, the BFF audience and the BFF URL are **baked at build** (`deploy-office-addins.yml:66-69`).
+- The add-in client is a **single-tenant** registration in Spaarke's tenant. The tenant, the BFF audience and the BFF URL are **baked at build** (`deploy-office-addins.yml:108-111`).
 - The unified manifest carries **no `webApplicationInfo`** (`mergeUnifiedManifest.js:265-269,401-408`). Sign-in is MSAL (NAA or popup), not Office SSO.
 - `AuthService` builds the provider directly, so `getAuthProvider()`, `authenticatedFetch` and `useAuth()` are unavailable in the add-in; it uses `authenticatedJsonFetch` (one 401 retry).
 - The eager first acquire can open a popup without a user gesture on Office on the web; `OfficeNaaStrategy` takes `accounts[0]` with no tenant filter (→ Gap M-3).
@@ -848,7 +848,7 @@ The **solution-shipped defaults** of all four are Spaarke dev values. An environ
 
 | Client | Baked values | Source |
 |---|---|---|
-| Office add-ins | `ADDIN_CLIENT_ID`, `TENANT_ID`, `BFF_API_CLIENT_ID`, `BFF_API_BASE_URL` (webpack refuses a build without them) | `deploy-office-addins.yml:66-69`. One tenant and one BFF per build (→ Gap H-6) |
+| Office add-ins | `ADDIN_CLIENT_ID`, `TENANT_ID`, `BFF_API_CLIENT_ID`, `BFF_API_BASE_URL` (webpack refuses a build without them) | `deploy-office-addins.yml:108-111`. One tenant and one BFF per build (→ Gap H-6) |
 | External SPA / Teams | `VITE_MSAL_AUTHORITY`, `VITE_MSAL_CLIENT_ID`, `VITE_MSAL_BFF_SCOPE`, `VITE_BFF_API_URL`, `VITE_TEAMS_MSAL_CLIENT_ID`, `VITE_TEAMS_MSAL_BFF_SCOPE`; Teams manifest `webApplicationInfo` | `deploy-external-spa.yml:44-52`; `appPackage/manifest.json:41-44` |
 | Copilot agent | Server URL and OAuth tenant in the OpenAPI plugin | `spaarke-bff-openapi.yaml` |
 

@@ -99,7 +99,7 @@ public sealed class DataverseDeleteRecordHandlerTests : TypedToolHandlerTestFixt
     public static TheoryData<string, bool> WriterOnlyTablesAndApproval()
     {
         var data = new TheoryData<string, bool>();
-        foreach (var table in new[] { "sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection", "sprk_notificationoutbox", "sprk_processingjob", "sprk_rulesimulation",
+        foreach (var table in new[] { "sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection", "sprk_notificationoutbox", "sprk_processingjob", "sprk_rulesimulation", "sprk_docketreminder",
             // spaarke-rules-engine-r1 task 418 (uac-r2 ruling A.1): registered for their columns, with the generic delete refused.
             "sprk_policy", "sprk_policyversion",
             // spaarke-ip-module-r1 task 025: a link is removed only by its typed route.

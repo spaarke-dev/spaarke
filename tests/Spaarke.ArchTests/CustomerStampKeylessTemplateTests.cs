@@ -764,7 +764,7 @@ public class CustomerStampKeylessTemplateTests
     // ---- template walking -------------------------------------------------------------------------------------
 
     /// <summary>Every resource in the template and its nested deployment templates, with the variables in scope.</summary>
-    private static IEnumerable<(JsonObject Resource, JsonObject? Variables)> Resources(JsonNode template)
+    internal static IEnumerable<(JsonObject Resource, JsonObject? Variables)> Resources(JsonNode template)
     {
         var variables = template["variables"] as JsonObject;
         var resources = template["resources"] switch
@@ -800,7 +800,7 @@ public class CustomerStampKeylessTemplateTests
     private static string CustomerTemplatePath() =>
         Path.Combine(SourceScan.RepoRoot, "infrastructure", "bicep", "customer.json");
 
-    private static JsonNode CustomerTemplate() =>
+    internal static JsonNode CustomerTemplate() =>
         JsonNode.Parse(File.ReadAllText(CustomerTemplatePath()))
         ?? throw new InvalidOperationException("customer.json did not parse.");
 

@@ -13,7 +13,7 @@ namespace Sprk.Bff.Api.Tests.Domain.Ip;
 /// <summary>
 /// spaarke-ip-module-r1 (DEF-40; data-onboarding D-ON-25): the shared base-date map (<see cref="IpBaseDateMap"/>) and the registry's
 /// <see cref="IpBaseDateRequiredCheck"/>, and the parity of that check with the BFF's <c>IpBaseDateRule</c> over one input matrix. The check is run
-/// through the REAL registry (<see cref="RecordInvariantRegistry"/>), the REAL status derivation it follows, and the REAL fact loaders
+/// in the registry's order (<see cref="IpEntriesRun"/>), after the REAL status derivation it follows, over the REAL fact loaders
 /// (<see cref="IpRuleFactLoaders"/>) over an in-memory record reader; the BFF rule through its create core over the same reader.
 /// </summary>
 public class IpBaseDateRequiredCheckTests
@@ -163,17 +163,14 @@ public class IpBaseDateRequiredCheckTests
     }
 
     /// <summary>
-    /// The registry as a bulk host builds it for rights, from the SHARED list (<see cref="IpInvariantRegistration.Entries"/>, so a check missing
+    /// The rules as a bulk host runs them for rights (<see cref="IpEntriesRun"/>), from the SHARED list (<see cref="IpInvariantRegistration.Entries"/>, so a check missing
     /// from it is missing here): the status derivation (the check follows it) and the base-date check, over the real loaders. The other IP
     /// entries need facts this world does not load (numbering), and are not what is judged here.
     /// </summary>
-    private static RecordInvariantRegistry Registry(IpRecordLookup reader) => new(
+    private static Task<InvariantRowDecision> SharedDecisionAsync(InvariantRow row, IpRecordLookup reader) => IpEntriesRun.DecideAsync(
         IpInvariantRegistration.Entries.Where(e =>
             e.TableLogicalName == IpNumbering.RightTable && e.Invariant is IpStatusDerivation or IpBaseDateRequiredCheck),
-        new IpRuleFactLoaders(reader, null).Loaders);
-
-    private static async Task<InvariantRowDecision> SharedDecisionAsync(InvariantRow row, IpRecordLookup reader) =>
-        (await Registry(reader).EvaluateAsync(IpNumbering.RightTable, [row], AsSystem, CancellationToken.None)).Single();
+        new IpRuleFactLoaders(reader, null).Loaders, row, AsSystem);
 
     private static string Verdict(InvariantRowDecision decision)
     {

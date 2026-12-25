@@ -396,6 +396,7 @@ public sealed class CoreAncestorRestamper
         }
 
         var carriable = CoreAncestorResolver.CarriableRootTypes(intermediate);
+        var listedBelow = 0;
 
         foreach (var (childTable, column) in childColumns)
         {
@@ -450,6 +451,7 @@ public sealed class CoreAncestorRestamper
                 foreach (var child in page.Entities)
                 {
                     listed++;
+                    listedBelow++;
                     report.Examined++;
 
                     var decision = CoreAncestorResolver.ClassifyStampSource(childTable, child, parties);
@@ -498,6 +500,9 @@ public sealed class CoreAncestorRestamper
                 query.PageInfo.PagingCookie = page.PagingCookie;
             }
         }
+
+        if (listedBelow == 0 && holdTables is null)
+            report.NothingListedUnder.Add((intermediate, intermediateId));
     }
 
     /// <summary>
@@ -984,6 +989,14 @@ public sealed class RestampReport
     /// <summary>Every (entity, id) whose stamp was written.</summary>
     public HashSet<(string Entity, Guid Id)> ChangedRecords { get; } = [];
 
+    /// <summary>Task 166: the records whose child tables were gone through and held no row filed under them. A record is not here
+    /// when nothing was read for it (its write moved no stamp); ask <see cref="FoundNothingUnder"/>, which also needs every read
+    /// to have succeeded.</summary>
+    internal HashSet<(string Entity, Guid Id)> NothingListedUnder { get; } = [];
+
+    /// <summary>Task 166: this re-stamp looked under the record, every read and write succeeded, and it found nothing there.</summary>
+    internal bool FoundNothingUnder(string entity, Guid id) => Complete && NothingListedUnder.Contains((entity, id));
+
     /// <summary>True when every child was seen and every write succeeded.</summary>
     public bool Complete => Failures.Count == 0 && !Truncated;
 
@@ -997,6 +1010,7 @@ public sealed class RestampReport
         Truncated |= other.Truncated;
         Failures.AddRange(other.Failures);
         ChangedRecords.UnionWith(other.ChangedRecords);
+        NothingListedUnder.UnionWith(other.NothingListedUnder);
     }
 }
 

@@ -1,5 +1,6 @@
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
+using Spaarke.Rules.Bundles;
 using Spaarke.Rules.Explanation;
 using Sprk.Bff.Api.Services.Rules.Provenance;
 using Sprk.Bff.Api.Services.Rules.Release;

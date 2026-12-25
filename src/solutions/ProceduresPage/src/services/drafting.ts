@@ -16,7 +16,7 @@
  * ({@link DRAFT_POLL_LIMIT_MS}) is the last fallback; the server's publish gate (409 `ruleset.drafting_in_progress`) stays the enforcement.
  */
 
-import type { ApiFailure, ApiResult, ProcedureVersionView, ProcedureView, RuleSetRead } from './procedureApi';
+import { isRightsUnanswered, type ApiFailure, type ApiResult, type ProcedureVersionView, type ProcedureView, type RuleSetRead } from './procedureApi';
 import type { DraftingState } from './procedureActions';
 
 /** How long the page polls before it says drafting has not finished (ontology-r1 point C: bounded, about 10 minutes). */
@@ -113,9 +113,9 @@ export interface DraftPollDeps {
   limitMs?: number;
 }
 
-/** A network or 5xx read (other than eBilling switched off) is tried again; any other refusal stops the poll. */
+/** A network or 5xx read (other than eBilling switched off), or one whose rights check got no answer, is tried again; any other refusal stops the poll. */
 const transient = (f: ApiFailure): boolean =>
-  (f.status === 0 && !f.signInFailed) || (f.status >= 500 && f.errorCode !== 'ebilling.disabled');
+  isRightsUnanswered(f) || (f.status === 0 && !f.signInFailed) || (f.status >= 500 && f.errorCode !== 'ebilling.disabled');
 
 /** Poll until the run is no longer pending (then read the marker once), the limit runs out, or the page goes away. */
 export async function pollDrafting(deps: DraftPollDeps): Promise<DraftPollResult> {

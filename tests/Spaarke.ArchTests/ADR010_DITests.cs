@@ -515,7 +515,22 @@ public class ADR010_DITests
         // ───────── Ceiling 178 / 181 → 183, 2026-12-17 (spaarke-ip-module-r1 merge of origin/master) ─────────
         // Both sides' entries are kept: the IP branch's +2 over 176 (IIpEngineTasksPreview, IEngineRunConfirmation) and master's +5 over 176
         // (rules-engine tasks 500 and 505). 176 + 2 + 5 = 183.
-        const int knownOneToOneCeiling = 183;
+        // ───────── Ceiling 181 → 182, 2026-12-06 (specialist-legal-agents-contracts-r2 task 011; applied after rules-engine 404, 500 and 505 at the 2026-12-11 and 2026-12-13 master merges) ─────────
+        // IAgentProfileToolAccess -> AgentProfileResolver. A Services/Ai/PublicContracts facade (ADR-013, CLAUDE.md §10 bullet 3): the MCP host
+        // narrows tools/list per caller and may name only PublicContracts types, so it cannot name the AI-internal resolver. Same category as
+        // IPlaybookRunAi and IAnalysisStartAi above. It carries only the compiled tool list and a refusal code, never a position or a tier.
+        // Doubled in tests (McpProfileNarrowingTests.ScriptedProfileAccess). Named further consumers: the contracts tools of tasks 020-025 read
+        // the same facade through the MCP host. Accepted. Falsifiable: if the contracts tools never consume it beyond the host's pre-filter,
+        // the host takes the concrete resolver through a PublicContracts static entry point and the ceiling drops by 1.
+        // ───────── Ceiling 182 → 183, 2026-12-11 (specialist-legal-agents-contracts-r2 task 020, counted at the 2026-12-11 master merge; renumbered 2026-12-13) ─────────
+        // IContractReviewAi -> ContractReviewService. A Services/Ai/PublicContracts facade (ADR-013, CLAUDE.md §10 bullet 3), same category as
+        // IAgentProfileToolAccess above: the MCP agreement tools may name only PublicContracts types, so they cannot name the AI-internal service.
+        // Doubled in tests (the agreement tool tests' scripted facade). Accepted. Falsifiable: when consolidation 063l moves the contract review onto
+        // the runner core and the tools reach it through a runner-owned contract instead, the ceiling drops by 1.
+        // ───────── Ceiling 183 / 183 → 185 (spaarke-ip-module-r1 merge of origin/master 104fee2e03) ─────────
+        // Both sides stood at 183 = 181 + 2, with different pairs. Union: 181 + the IP branch's 2 (IIpEngineTasksPreview,
+        // IEngineRunConfirmation) + master's 2 (IAgentProfileToolAccess, IContractReviewAi) = 185.
+        const int knownOneToOneCeiling = 185;
 
         Assert.True(
             oneToOneInterfaces.Count <= knownOneToOneCeiling,

@@ -20,6 +20,8 @@ namespace Spaarke.ArchTests;
 /// </remarks>
 public class FieldSecuredSourceRuleGuardTests
 {
+    private const string FilingParentMappingFile = "../../shared/Spaarke.Dataverse/FieldMapping/FilingParentMapping.cs";
+
     private const string Definition = "Services/Dataverse/FieldMapping/FieldSecuredSourceRule.cs";
 
     /// <summary>A private reading of a column's IsSecured answer (the predicate spelled again).</summary>
@@ -42,11 +44,13 @@ public class FieldSecuredSourceRuleGuardTests
             [".ApplyOrLiftForFilingParentAsync(sourceIsFilingParent,", "AccessModelSourceColumns.TargetsOfRulesReadingOne("],
         ["Services/Dataverse/FieldMapping/MappingSourceCallerMask.cs"] = ["mappedColumns.Where(AccessModelSourceColumns.Contains)"],
         ["Services/RecordCreation/RecordCreationService.Repair.cs"] =
-            ["copyable.Concat(answer.Secured).Where(AccessModelSourceColumns.Contains)", "AccessModelSourceColumns.NotCopiedByRepairWarning("], // #4409: secured or not,
+            ["FilingParentMapping.PlanSource(", "AccessModelSourceColumns.NotCopiedByRepairWarning("],
+        // #4409: secured or not. Moved from Repair with the mapping member (onboarding task 015 slice 4d-4).
+        [FilingParentMappingFile] = ["copyable.Concat(answer.Secured).Where(AccessModelSourceColumns.Contains)"],
     };
 
     /// <summary>Task 067 (C3): the access-model list's own definition; no other field-mapping source spells one of its columns.</summary>
-    private const string AccessModelDefinition = "Services/Dataverse/FieldMapping/AccessModelSourceColumns.cs";
+    private const string AccessModelDefinition = "../../shared/Spaarke.Dataverse/FieldMapping/AccessModelSourceColumns.cs";
 
     internal static IReadOnlyList<string> Violations(string code, IEnumerable<string> requiredCalls)
     {
@@ -81,6 +85,7 @@ public class FieldSecuredSourceRuleGuardTests
     [InlineData("Services/Dataverse/FieldMapping/SendTimeFieldMapping.cs")]
     [InlineData("Services/Dataverse/FieldMapping/MappingSourceCallerMask.cs")]
     [InlineData("Services/RecordCreation/RecordCreationService.Repair.cs")]
+    [InlineData(FilingParentMappingFile)]
     public void EachWriter_UsesTheSharedRule_AndKeepsNoPrivateCopy(string relativePath)
     {
         var violations = Violations(CodeOf(relativePath), RequiredCalls[relativePath]);
@@ -90,8 +95,8 @@ public class FieldSecuredSourceRuleGuardTests
     /// <summary>Task 067 (C3): a column of the access-model list spelled as a string literal outside its definition (a second
     /// list).</summary>
     internal static IReadOnlyList<string> PrivateAccessModelColumns(string code) =>
-        Sprk.Bff.Api.Services.Dataverse.FieldMapping.AccessModelSourceColumns.Exact
-            .Append(Sprk.Bff.Api.Services.Dataverse.FieldMapping.AccessModelSourceColumns.IdentityCollisionPrefix)
+        Spaarke.Dataverse.FieldMapping.AccessModelSourceColumns.Exact
+            .Append(Spaarke.Dataverse.FieldMapping.AccessModelSourceColumns.IdentityCollisionPrefix)
             .Where(c => code.Contains($"\"{c}", StringComparison.OrdinalIgnoreCase))
             .Order(StringComparer.Ordinal)
             .ToList();

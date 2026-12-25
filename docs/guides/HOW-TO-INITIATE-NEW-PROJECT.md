@@ -62,7 +62,7 @@
 | Component | Location | Purpose |
 |-----------|----------|---------|
 | **Skills** | `.claude/skills/` | Detailed procedures for AI to follow |
-| **Commands** | `.claude/commands/` | Slash command definitions |
+| **Commands** | `.claude/commands/` | Only `/project-status`. Every other slash command is a skill: a skill with the same name as a command file replaces it |
 | **Root Config** | `CLAUDE.md` | Repository-wide AI instructions |
 | **Skill Index** | `.claude/skills/INDEX.md` | Master list of all skills |
 
@@ -510,7 +510,7 @@ Hooks are silent on success (single `✅ Portfolio synced: #N` line) and degrade
 - The Project was created manually without using the skills. Run `/devops-project-sync` to populate fields from local state (assuming the README has the portfolio pointer block — otherwise re-register first).
 
 **Q: I want to archive a project but the worktree has uncommitted changes.**
-- Archiving does not touch the worktree, so uncommitted changes neither block it nor are lost. Remove the worktree yourself later (`git worktree remove`) once you have committed or discarded what is in it.
+- Archiving does not touch the worktree, so uncommitted changes neither block it nor are lost. Once you have committed or discarded what is in it, remove the worktree with `pwsh scripts/worktree/Remove-WorktreeSafe.ps1 -Path <worktree folder>`. Do not use plain `git worktree remove`: it deletes through junctions into other worktrees (FAILURE-MODES G-20).
 - Archiving never renames or moves `projects/{name}/`: "archived" is the `.archived` marker plus board Status. A new `projects/x-*` folder is rejected by the pre-commit hook and the `projects-layout-guard` workflow.
 
 **Q: Multiple projects on Project #2 board have the same Type=Project but no Parent issue.**

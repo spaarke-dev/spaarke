@@ -36,7 +36,12 @@ namespace Sprk.Bff.Api.Services.Ai.PlaybookRuns;
 /// <para>
 /// <b>ADR-015.</b> Only identifiers, timings, counts, tokens, a node's numeric confidence score, the redacted error text
 /// the REST run routes already return, and a summary built from counts are written. Document content, prompts, the
-/// user's instructions and node output (text, structured data, tool results, warnings, previews) are never written.
+/// user's instructions and node output (text, structured data, tool results, warnings, previews) are never written. The ONE exception is
+/// the redline summary of task 021 (<see cref="RecordRedlineSummaryAsync"/>): one <c>change:</c> row per substantive change of a counterparty's
+/// markup holds that change's clause number, the position topic, and a bounded one-line model-written summary in <c>sprk_outputjson</c> (an
+/// existing column; nothing else ever writes it). Defined here, per ADR-015: location, those rows of that run; authorization, only the starter reads
+/// them (<see cref="GetOwnedReviewRunDetailAsync"/>), and only once the run is Completed; retention and deletion, the same unresolved known limit as every
+/// run row (notes 005, limit 6). No document text, clause text, position text or removed/added text is stored.
 /// </para>
 /// <para>
 /// Every method throws on failure. The caller decides what a failure means (for a write: log it and carry on).
@@ -55,10 +60,14 @@ public sealed class PlaybookRunRecordStore
     internal const string CompletedOnColumn = "sprk_completedon";
     internal const string ErrorMessageColumn = "sprk_errormessage";
     internal const string ModifiedOnColumn = "modifiedon";
+    internal const string CreatedOnColumn = "createdon";
 
     internal const string PlaybookColumn = "sprk_playbookid";
     internal const string TriggeredByColumn = "sprk_triggeredby";
     internal const string InputContextColumn = "sprk_inputcontextjson";
+
+    /// <summary>The node-run Memo column the redline summary rows (task 021) keep their one bounded JSON object in; written by no other method of this store.</summary>
+    internal const string OutputJsonColumn = "sprk_outputjson";
     internal const string CorrelationIdColumn = "sprk_correlationid";
     internal const string ErrorCodeColumn = "sprk_errorcode";
     internal const string RegardingEntityTypeColumn = "sprk_regardingentitytype";
@@ -68,6 +77,16 @@ public sealed class PlaybookRunRecordStore
     internal const string ActionColumn = "sprk_analysisactionid";
     internal const string BindingColumn = "sprk_playbookconsumerid";
     internal const string ParentRunColumn = "sprk_parentrunid";
+
+    // specialist-legal-agents-contracts-r2 task 012 (FR-05, FR-06, FR-10, FR-13; columns confirmed by mcp-r2 2026-12-07).
+    internal const string ProfileVersionColumn = "sprk_profileversion";
+    internal const string ProfileHashColumn = "sprk_profilehash"; // owner decision 2026-12-08 (FR-15); confirmed by mcp-r2 2026-12-08
+    internal const string GateDecisionColumn = "sprk_gatedecision";
+    internal const string RouteCodeColumn = "sprk_routecode";
+    internal const string ReviewRefColumn = "sprk_reviewref";
+    internal const string ConversationHashColumn = "sprk_conversationhash";
+    internal const string AgentHashColumn = "sprk_agenthash";
+    internal const string ProfileVersionEntity = "sprk_agentprofileversion";
 
     /// <summary>FR-14 (spaarke-ai-platform-consolidation-r1 task 030, #3660): why the run started (<see cref="PlaybookRunTriggerSource"/>).</summary>
     internal const string TriggerSourceColumn = "sprk_triggersource";
@@ -101,6 +120,11 @@ public sealed class PlaybookRunRecordStore
     private const int ShortTextMaxLength = 100;
     private const int SummaryMaxLength = 4000;
     private const int ErrorMessageMaxLength = 100000;
+    private const int RouteCodeMaxLength = 50;
+    private const int HashMaxLength = 128;
+
+    /// <summary>How many rows a route-code lookup reads at most (a 4-character code can repeat across conversations).</summary>
+    private const int RouteCodeLookupTop = 10;
 
     /// <summary><c>sprk_confidence</c> is a Decimal column, precision 10, range ±1000 (Add-PlaybookRunColumns.ps1).</summary>
     private const int ConfidenceDecimals = 10;
@@ -131,6 +155,9 @@ public sealed class PlaybookRunRecordStore
 
     private readonly ILogger<PlaybookRunRecordStore>? _logger;
 
+    /// <summary>Measures and bounds the on-behalf-of person's step, so a test spends its budget without real seconds (#4548).</summary>
+    private readonly TimeProvider _time;
+
     /// <summary>Task 037a: the analysis this scope's runs are regarding (<see cref="LinkRunsToAnalysis"/>).</summary>
     private Guid? _linkedAnalysis;
 
@@ -144,16 +171,19 @@ public sealed class PlaybookRunRecordStore
     /// (<see cref="DecideReadAsync"/>). Optional: absent, a read is the starter's only.
     /// </param>
     /// <param name="logger">FR-15 (task 031): logs a faulted access check by outcome code, run id and error type only (ADR-015).</param>
+    /// <param name="time">#4548: the clock of the on-behalf-of person's step. Optional: absent, the system clock.</param>
     public PlaybookRunRecordStore(
         IGenericEntityService dataverse,
         Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Configuration.AnalysisOptions>? analysisOptions = null,
         IHttpContextAccessor? httpContextAccessor = null,
-        ILogger<PlaybookRunRecordStore>? logger = null)
+        ILogger<PlaybookRunRecordStore>? logger = null,
+        TimeProvider? time = null)
     {
         _dataverse = dataverse;
         _systemRunRecordsEnabled = analysisOptions?.Value.SystemRunRecordsEnabled ?? false;
         _httpContextAccessor = httpContextAccessor;
         _logger = logger;
+        _time = time ?? TimeProvider.System;
     }
 
     /// <summary>
@@ -236,8 +266,9 @@ public sealed class PlaybookRunRecordStore
             [TriggerSourceColumn] = new OptionSetValue(ToTriggerSourceOption(run.TriggerSource)),
             // Task 061: sprk_inputcontextjson v1 (RunInputContext). Its documentIds member is the v0 one, so this file's v0 reader reads it.
             // Task 063f: a run no person started also stores its on-behalf-of scope (StoredOnBehalfOfScope); a person's run stores none.
+            // contracts-r2 tasks 020/021: a review run also stores its review keys (type, side, operation) at the top level.
             [InputContextColumn] = DurableWorkflows.RunInputContext.Serialize(
-                run.DocumentIds, run.Arguments, review: null, onBehalfOfScope: StoredOnBehalfOfScope(run)),
+                run.DocumentIds, run.Arguments, review: ReviewKeysOf(run), onBehalfOfScope: StoredOnBehalfOfScope(run)),
         };
 
         // sprk_playbookid is optional since the run-record decision: a prompted or coded run has no playbook.
@@ -271,6 +302,11 @@ public sealed class PlaybookRunRecordStore
         if (run.TriggeredBy is { } triggeredBy && triggeredBy != Guid.Empty)
         {
             entity[TriggeredByColumn] = new EntityReference(SystemUserEntity, triggeredBy);
+        }
+
+        foreach (var (column, value) in ReviewFields(run))
+        {
+            entity[column] = value;
         }
 
         // FR-24a (task 062): the person the run acts on behalf of, written only when the server knows one (EffectiveOnBehalfOf).
@@ -377,6 +413,851 @@ public sealed class PlaybookRunRecordStore
         return _dataverse.CreateAsync(entity, cancellationToken);
     }
 
+    // ---------------------------------------------------------------------------------------------------------------------------
+    // Task 014 part B (specialist-legal-agents-contracts-r2): the engine-dispatch row of a contract review run. ADDITIVE to this store:
+    // no existing method, mapping or read changes behaviour (the stored-run reads skip these rows through ONE rule,
+    // EngineNodeRunName.IsEngineRow). Agreed with spaarkeai-mcp-bff-api-r2 (conditions A-F) and consolidation-r1, 2026-12-08.
+    // ---------------------------------------------------------------------------------------------------------------------------
+
+    /// <summary>Dataverse's row version column: the token <see cref="IGenericEntityService.UpdateIfRowVersionMatchesAsync"/> checks.</summary>
+    private const string VersionColumn = "versionnumber";
+
+    /// <summary>The error code a dispatch row is closed with when its parent run is no longer running (the engine's result is not used).</summary>
+    public const string ParentNotRunningCode = "parent_not_running";
+
+    /// <summary>
+    /// Creates the Running row of one engine dispatch (<see cref="EngineNodeRunName.Build"/>): <c>Sequence</c> is the attempt, no node, no
+    /// action, no completion time. Written BEFORE the request is sent, so a completion always finds it (consolidation-r1 condition 1). Throws
+    /// on failure: the caller must then not dispatch.
+    /// </summary>
+    /// <remarks>
+    /// One row per dispatch: its id is derived from the run id and the row name (<see cref="EngineNodeRunName.RowId"/>) and the row is looked
+    /// up by run id + name first. Running: already recorded, nothing is created (<see cref="EngineDispatchRow.AlreadyRunning"/>). Completed,
+    /// Failed or Skipped: the attempt already ended, nothing is created (<see cref="EngineDispatchRow.AlreadyEnded"/>). None: created with
+    /// the derived id; if that create fails and the row is there on a re-read (a concurrent create won), the same rules apply.
+    /// </remarks>
+    public async Task<EngineDispatchRow> CreateEngineDispatchRowAsync(Guid runId, string operation, int attempt, DateTimeOffset startedAt, CancellationToken cancellationToken)
+    {
+        if (runId == Guid.Empty)
+        {
+            throw new ArgumentException("A dispatch row needs its run.", nameof(runId));
+        }
+
+        var name = EngineNodeRunName.Build(operation, attempt);
+        if (ClassifyDispatchRow(await FindEngineRowAsync(runId, name, runningOnly: false, cancellationToken).ConfigureAwait(false)) is { } existing)
+        {
+            return existing;
+        }
+
+        var entity = new Entity(NodeRunEntity, EngineNodeRunName.RowId(runId, name))
+        {
+            [NameColumn] = name,
+            [NodeRunRunColumn] = new EntityReference(RunEntity, runId),
+            [StatusColumn] = new OptionSetValue(ToNodeOption(PlaybookNodeRunOutcome.Running)),
+            [SequenceColumn] = attempt,
+            [StartedOnColumn] = startedAt.UtcDateTime,
+        };
+
+        try
+        {
+            await _dataverse.CreateAsync(entity, cancellationToken).ConfigureAwait(false);
+            return EngineDispatchRow.Created;
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            // The id may already exist (a concurrent dispatch created the row between the lookup and the create): read it again.
+            if (ClassifyDispatchRow(await FindEngineRowAsync(runId, name, runningOnly: false, cancellationToken).ConfigureAwait(false)) is { } raced)
+            {
+                return raced;
+            }
+
+            throw;
+        }
+    }
+
+    private static EngineDispatchRow? ClassifyDispatchRow(Entity? row) =>
+        row is null
+            ? null
+            : TryFromNodeOption(row.GetAttributeValue<OptionSetValue>(StatusColumn)?.Value) == PlaybookNodeRunOutcome.Running
+                ? EngineDispatchRow.AlreadyRunning
+                : EngineDispatchRow.AlreadyEnded;
+
+    /// <summary>
+    /// The stored state of one dispatch row (by run id + name): its outcome and the closed code it was ended with, or <see langword="null"/>
+    /// when no such row exists. The handlers use it to finish a run a lost race or a failed write left Running.
+    /// </summary>
+    public async Task<EngineRowState?> GetEngineRowStateAsync(Guid runId, string operation, int attempt, CancellationToken cancellationToken)
+    {
+        var row = await FindEngineRowAsync(runId, EngineNodeRunName.Build(operation, attempt), runningOnly: false, cancellationToken).ConfigureAwait(false);
+        if (row is null || TryFromNodeOption(row.GetAttributeValue<OptionSetValue>(StatusColumn)?.Value) is not { } outcome)
+        {
+            return null;
+        }
+
+        return new EngineRowState(outcome, row.GetAttributeValue<string>(ErrorMessageColumn));
+    }
+
+    /// <summary>
+    /// Ends the Running row of one engine dispatch, once. Looks the row up by run id + name + Running (never by the name alone) in its own
+    /// query; a row that is already Completed, Failed or Skipped is <see cref="EngineNodeRunCompletion.AlreadyTerminal"/> and nothing is
+    /// written; none at all is <see cref="EngineNodeRunCompletion.NotFound"/>. The parent run must still be Running: if it is not (completed,
+    /// failed, cancelled), the row is marked Failed (<see cref="ParentNotRunningCode"/>), never Completed, and the result is
+    /// <see cref="EngineNodeRunCompletion.ParentNotRunning"/>. The write is conditional on the row version read
+    /// (<see cref="IGenericEntityService.UpdateIfRowVersionMatchesAsync"/>, <c>UpdateRequest.ConcurrencyBehavior = IfRowVersionMatches</c>), so of
+    /// two concurrent completions exactly one writes; the other gets <see cref="EngineNodeRunCompletion.AlreadyTerminal"/> with no second
+    /// write and no exception.
+    /// </summary>
+    /// <param name="outcome">Only <see cref="PlaybookNodeRunOutcome.Completed"/> or <see cref="PlaybookNodeRunOutcome.Failed"/>.</param>
+    /// <param name="errorCode">A closed code (never content) stored on a failed row; ignored for a completed one.</param>
+    public async Task<EngineNodeRunCompletion> CompleteEngineNodeRunAsync(
+        Guid runId,
+        string operation,
+        int attempt,
+        PlaybookNodeRunOutcome outcome,
+        string? errorCode,
+        DateTimeOffset completedAt,
+        CancellationToken cancellationToken)
+    {
+        if (outcome is not (PlaybookNodeRunOutcome.Completed or PlaybookNodeRunOutcome.Failed))
+        {
+            throw new ArgumentOutOfRangeException(nameof(outcome), outcome, "An engine dispatch ends Completed or Failed.");
+        }
+
+        var name = EngineNodeRunName.Build(operation, attempt);
+
+        // 1. The Running row of THIS run's dispatch, in its own query.
+        var running = await FindEngineRowAsync(runId, name, runningOnly: true, cancellationToken).ConfigureAwait(false);
+        if (running is null)
+        {
+            // 2. None is running: a terminal row means this is a duplicate or late completion; none at all means no dispatch was recorded.
+            var any = await FindEngineRowAsync(runId, name, runningOnly: false, cancellationToken).ConfigureAwait(false);
+            return any is null ? EngineNodeRunCompletion.NotFound : EngineNodeRunCompletion.AlreadyTerminal;
+        }
+
+        // 3. The parent run must still be Running, even if this row reads Running (consolidation-r1 / mcp-r2 condition C).
+        // A Running run that the read-time stale rule (#3178) reads as timed out is not running either.
+        var parent = await ReadRunRowAsync(runId, cancellationToken).ConfigureAwait(false);
+        if (EffectiveRunState(parent, completedAt) != PlaybookRunState.Running)
+        {
+            await TryEndEngineRowAsync(running, PlaybookNodeRunOutcome.Failed, ParentNotRunningCode, completedAt, cancellationToken).ConfigureAwait(false);
+            return EngineNodeRunCompletion.ParentNotRunning;
+        }
+
+        return await TryEndEngineRowAsync(running, outcome, outcome == PlaybookNodeRunOutcome.Failed ? errorCode : null, completedAt, cancellationToken).ConfigureAwait(false)
+            ? EngineNodeRunCompletion.Completed
+            : EngineNodeRunCompletion.AlreadyTerminal;
+    }
+
+    /// <summary>
+    /// What the review identity wrote for <paramref name="runId"/>: the run's state, or <see langword="null"/> when there is no such row, it
+    /// is not a review run (no <c>sprk_reviewref</c>: the marker <see cref="GetOwnedReviewRunAsync"/> uses) or its state is not one this
+    /// code knows (fail closed). An engine completion's run id is untrusted, so the completion path checks it here before it changes anything.
+    /// </summary>
+    /// <remarks>
+    /// A run still Running whose latest activity is older than <see cref="PlaybookRunLimits.StaleRunningAfter"/> before
+    /// <paramref name="now"/> (<see cref="StoredRunStaleness"/>, the rule every read applies) is reported <see cref="PlaybookRunState.Failed"/>:
+    /// it is not running, so nothing more is dispatched for it.
+    /// </remarks>
+    public async Task<ReviewRunHeader?> GetReviewRunHeaderAsync(Guid runId, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var row = await ReadRunRowAsync(runId, cancellationToken).ConfigureAwait(false);
+        if (row is null || string.IsNullOrEmpty(row.GetAttributeValue<string>(ReviewRefColumn)))
+        {
+            return null;
+        }
+
+        return EffectiveRunState(row, now) is { } state ? new ReviewRunHeader(runId, state) : null;
+    }
+
+    /// <summary>The run row's state as a read reports it: a Running run past the stale limit is Failed; an unknown state is <see langword="null"/>.</summary>
+    private static PlaybookRunState? EffectiveRunState(Entity? row, DateTimeOffset now)
+    {
+        if (row is null || TryFromRunOption(row.GetAttributeValue<OptionSetValue>(StatusColumn)?.Value) is not { } state)
+        {
+            return null;
+        }
+
+        var lastActivity = StoredRunStaleness.Latest(
+            ToOffset(row.GetAttributeValue<DateTime?>(ModifiedOnColumn)),
+            ToOffset(row.GetAttributeValue<DateTime?>(CompletedOnColumn)),
+            ToOffset(row.GetAttributeValue<DateTime?>(StartedOnColumn)));
+        return StoredRunStaleness.IsStale(state, lastActivity, now, PlaybookRunLimits.StaleRunningAfter) ? PlaybookRunState.Failed : state;
+    }
+
+    /// <summary>
+    /// Ends a run Failed with <paramref name="errorCode"/> (an existing failure code, so a read gives it its category), only while it is
+    /// still Running, conditional on the row version read: true when this call wrote it, false when the run was not Running (or changed
+    /// meanwhile) and nothing was written. Writes status, completion time and code only; the rest of the row is left as it is.
+    /// </summary>
+    /// <remarks>
+    /// A lost race (the row changed between the read and the write) is read again and retried, up to <see cref="FailRunAttempts"/> times in
+    /// all, while the run is still Running. Returns false as soon as the run is not Running (another writer ended it); throws
+    /// <see cref="InvalidOperationException"/> when every attempt lost the race and the run is still Running, so the caller retries.
+    /// </remarks>
+    public async Task<bool> FailRunIfRunningAsync(Guid runId, string errorCode, DateTimeOffset completedAt, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(errorCode);
+        for (var attempt = 0; attempt < FailRunAttempts; attempt++)
+        {
+            var row = await ReadRunRowAsync(runId, cancellationToken).ConfigureAwait(false);
+            if (row is null || TryFromRunOption(row.GetAttributeValue<OptionSetValue>(StatusColumn)?.Value) != PlaybookRunState.Running)
+            {
+                return false;
+            }
+
+            var fields = new Dictionary<string, object>
+            {
+                [StatusColumn] = new OptionSetValue(ToRunOption(PlaybookRunState.Failed)),
+                [CompletedOnColumn] = completedAt.UtcDateTime,
+                [ErrorCodeColumn] = Truncate(errorCode, ShortTextMaxLength),
+            };
+            if (await UpdateIfUnchangedAsync(RunEntity, row, fields, cancellationToken).ConfigureAwait(false))
+            {
+                return true;
+            }
+        }
+
+        throw new InvalidOperationException("The run row kept changing; it could not be ended.");
+    }
+
+    private const int FailRunAttempts = 3;
+
+    // ---------------------------------------------------------------------------------------------------------------------------
+    // Task 020 (specialist-legal-agents-contracts-r2): a general contract review's run row. ADDITIVE to this store: no existing method,
+    // mapping or read changes behaviour. Every state change of a review run after its start goes through UpdateIfUnchangedAsync (the
+    // conditional write on the row version read), so a Cancelled or ended run is never moved back to Running or Completed (K2: the identity
+    // service's own upserts are unconditional). No new column is written through it: the touch writes the status, the end writes status and
+    // completed-on.
+    // ---------------------------------------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// What a general contract review's completion needs from the run row (<see cref="ReviewRunContext"/>), or <see langword="null"/> when there is
+    /// no such row, it is not a review run (no <c>sprk_reviewref</c>) or its state is not one this code knows (fail closed). The state is the
+    /// one a read reports (<see cref="PlaybookRunLimits.StaleRunningAfter"/>). Read app-only: the completion has no caller.
+    /// </summary>
+    public async Task<ReviewRunContext?> ReadReviewRunContextAsync(Guid runId, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var query = new QueryExpression(RunEntity)
+        {
+            ColumnSet = new ColumnSet(
+                StatusColumn, ReviewRefColumn, VersionColumn, ModifiedOnColumn, StartedOnColumn, CompletedOnColumn,
+                TriggeredByColumn, ProfileHashColumn, InputContextColumn),
+            TopCount = 1,
+        };
+        query.Criteria.AddCondition(RunIdColumn, ConditionOperator.Equal, runId);
+        var rows = await _dataverse.RetrieveMultipleAsync(query, cancellationToken).ConfigureAwait(false);
+        var row = rows?.Entities?.FirstOrDefault();
+        if (row is null || string.IsNullOrEmpty(row.GetAttributeValue<string>(ReviewRefColumn)) || EffectiveRunState(row, now) is not { } state)
+        {
+            return null;
+        }
+
+        var input = ReadInputContext(row.GetAttributeValue<string>(InputContextColumn));
+        var startedBy = row.GetAttributeValue<EntityReference>(TriggeredByColumn)?.Id;
+        return new ReviewRunContext(
+            runId, state, startedBy is { } id && id != Guid.Empty ? id : null, row.GetAttributeValue<string>(ProfileHashColumn), input?.ReviewType, input?.ReviewSide, input?.ReviewOperation);
+    }
+
+    /// <summary>
+    /// Keeps a review run alive across a step: rewrites its status as Running under the row version read, so <c>modifiedon</c> moves and the
+    /// 60-minute stale rule (<see cref="PlaybookRunLimits.StaleRunningAfter"/>) counts from this step, not from the run's start. True when the
+    /// run was Running (as a read reports it, so a stale run is not) and the write landed; false when it is not Running, and nothing is written
+    /// (a Cancelled, Failed or Completed run is never moved). Only the status is written.
+    /// </summary>
+    public Task<bool> TouchRunIfRunningAsync(Guid runId, DateTimeOffset now, CancellationToken cancellationToken) =>
+        WriteIfRunningAsync(
+            runId, now, () => new Dictionary<string, object> { [StatusColumn] = new OptionSetValue(ToRunOption(PlaybookRunState.Running)) }, cancellationToken);
+
+    /// <summary>
+    /// Ends a review run Completed, only while it is Running (as a read reports it), conditional on the row version read: true when this call
+    /// wrote it, false when the run was not Running (ended, cancelled, or stale) and nothing was written. Writes status and completed-on only.
+    /// </summary>
+    public Task<bool> CompleteRunIfRunningAsync(Guid runId, DateTimeOffset completedAt, CancellationToken cancellationToken) =>
+        WriteIfRunningAsync(
+            runId,
+            completedAt,
+            () => new Dictionary<string, object>
+            {
+                [StatusColumn] = new OptionSetValue(ToRunOption(PlaybookRunState.Completed)),
+                [CompletedOnColumn] = completedAt.UtcDateTime,
+            },
+            cancellationToken);
+
+    /// <summary>
+    /// The one conditional write of the two methods above: read the row, require Running, write under the version read; a lost race is read
+    /// again (up to <see cref="FailRunAttempts"/> times in all). Throws <see cref="InvalidOperationException"/> when every attempt lost the race
+    /// and the run is still Running, so the caller retries.
+    /// </summary>
+    private async Task<bool> WriteIfRunningAsync(Guid runId, DateTimeOffset now, Func<Dictionary<string, object>> fields, CancellationToken cancellationToken)
+    {
+        for (var attempt = 0; attempt < FailRunAttempts; attempt++)
+        {
+            var row = await ReadRunRowAsync(runId, cancellationToken).ConfigureAwait(false);
+            if (EffectiveRunState(row, now) != PlaybookRunState.Running)
+            {
+                return false;
+            }
+
+            if (await UpdateIfUnchangedAsync(RunEntity, row!, fields(), cancellationToken).ConfigureAwait(false))
+            {
+                return true;
+            }
+        }
+
+        throw new InvalidOperationException("The run row kept changing; it could not be updated.");
+    }
+
+    /// <summary>
+    /// Records one outcome per position of a general contract review as <c>sprk_playbooknoderun</c> rows (<see cref="PositionOutcomeRowName"/>),
+    /// in the order given (<c>Sequence</c> 1..N). Idempotent: a topic that already has a row on this run is left as it is (the first outcome
+    /// recorded wins), so a repeated completion creates nothing and a partly written set is finished. Throws on a store fault, so the caller
+    /// retries; a row written before the fault stays.
+    /// </summary>
+    /// <remarks>
+    /// Conditional on the run still reading Running, as the touch and the end are (<see cref="TouchRunIfRunningAsync"/>,
+    /// <see cref="CompleteRunIfRunningAsync"/>; stale-aware at <paramref name="at"/>): read once, before the first row is created. A run that is
+    /// Cancelled, Failed, Completed, stale or gone gets no row and the result is <see langword="false"/>. A cancel that lands after this check and
+    /// before the end still leaves its rows, which no read of a non-Completed run shows (the end is the conditional write that matters).
+    /// </remarks>
+    /// <returns><see langword="true"/> when the outcomes are recorded (or already were); <see langword="false"/> when the run was not Running and nothing was written.</returns>
+    public async Task<bool> RecordPositionOutcomesAsync(
+        Guid runId, IReadOnlyList<StoredPositionOutcome> outcomes, DateTimeOffset at, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(outcomes);
+        if (runId == Guid.Empty)
+        {
+            throw new ArgumentException("Position outcomes need their run.", nameof(runId));
+        }
+
+        var rows = outcomes.Select((o, index) => (Outcome: o, Name: PositionOutcomeRowName.Build(o.TopicId, o.Outcome), Sequence: index + 1)).ToList();
+        if (rows.Select(r => r.Outcome.TopicId).Distinct(StringComparer.Ordinal).Count() != rows.Count)
+        {
+            throw new ArgumentException("Two outcomes name the same topic.", nameof(outcomes));
+        }
+
+        // Nothing is created for a run that is not Running (a cancel that landed during the model call, an end by another delivery, a stale run).
+        if (EffectiveRunState(await ReadRunRowAsync(runId, cancellationToken).ConfigureAwait(false), at) != PlaybookRunState.Running)
+        {
+            return false;
+        }
+
+        var existing = await ReadPositionOutcomeRowsAsync(runId, cancellationToken).ConfigureAwait(false);
+        var recorded = existing.Select(e => e.TopicId).ToHashSet(StringComparer.Ordinal);
+        foreach (var (outcome, name, sequence) in rows)
+        {
+            if (recorded.Contains(outcome.TopicId))
+            {
+                continue;
+            }
+
+            // The id derives from the run and the topic only (not the outcome), so two deliveries that each saw "no row" and then wrote
+            // different outcomes for one topic collide on the primary key: the second create fails and the first outcome stays.
+            var entity = new Entity(NodeRunEntity, PositionOutcomeRowName.RowId(runId, outcome.TopicId))
+            {
+                [NameColumn] = name,
+                [NodeRunRunColumn] = new EntityReference(RunEntity, runId),
+                [StatusColumn] = new OptionSetValue(ToNodeOption(PlaybookNodeRunOutcome.Completed)),
+                [SequenceColumn] = sequence,
+                [StartedOnColumn] = at.UtcDateTime,
+                [CompletedOnColumn] = at.UtcDateTime,
+            };
+            try
+            {
+                await _dataverse.CreateAsync(entity, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception) when (!cancellationToken.IsCancellationRequested)
+            {
+                // A concurrent delivery created this topic's row between the pre-read and this create: it is recorded (the first outcome
+                // wins), so go on. Any other fault leaves the topic with no row, and it is thrown so the caller retries.
+                var now = await ReadPositionOutcomeRowsAsync(runId, cancellationToken).ConfigureAwait(false);
+                if (now.Any(e => string.Equals(e.TopicId, outcome.TopicId, StringComparison.Ordinal)))
+                {
+                    continue;
+                }
+
+                throw;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// The position-outcome rows of a run, in sequence order (a row whose name is not a position outcome is ignored). One outcome per topic:
+    /// when a topic has more than one row (a writer older than the topic-keyed row id), the one created first is kept (the lower
+    /// row id breaks a tie), so every reader sees the same single outcome.
+    /// </summary>
+    private async Task<IReadOnlyList<StoredPositionOutcome>> ReadPositionOutcomeRowsAsync(Guid runId, CancellationToken cancellationToken)
+    {
+        var query = new QueryExpression(NodeRunEntity) { ColumnSet = new ColumnSet(NameColumn, SequenceColumn, CreatedOnColumn) };
+        query.Criteria.AddCondition(NodeRunRunColumn, ConditionOperator.Equal, runId);
+        query.Criteria.AddCondition(NameColumn, ConditionOperator.BeginsWith, PositionOutcomeRowName.Prefix);
+        query.AddOrder(SequenceColumn, OrderType.Ascending);
+        var rows = await _dataverse.RetrieveMultipleAsync(query, cancellationToken).ConfigureAwait(false);
+        var found = new List<(int Sequence, DateTime CreatedOn, Guid Id, StoredPositionOutcome Outcome)>();
+        foreach (var row in rows?.Entities ?? Enumerable.Empty<Entity>())
+        {
+            if (PositionOutcomeRowName.TryParse(row.GetAttributeValue<string>(NameColumn), out var topicId, out var outcome))
+            {
+                found.Add((
+                    row.GetAttributeValue<int?>(SequenceColumn) ?? 0,
+                    row.GetAttributeValue<DateTime?>(CreatedOnColumn) ?? DateTime.MaxValue,
+                    row.Id,
+                    new StoredPositionOutcome(topicId, outcome)));
+            }
+        }
+
+        // First created wins per topic (a row id breaks a tie, so every read agrees); the survivors are then in sequence order.
+        return found
+            .OrderBy(f => f.CreatedOn).ThenBy(f => f.Id)
+            .DistinctBy(f => f.Outcome.TopicId, StringComparer.Ordinal)
+            .OrderBy(f => f.Sequence)
+            .Select(f => f.Outcome)
+            .ToList();
+    }
+
+    /// <summary>
+    /// Task 021: records the summary of a counterparty's markup as <c>sprk_playbooknoderun</c> rows, through the same create path as the position outcomes:
+    /// one <c>change:{changeId}@{rating}</c> row per substantive change (<see cref="RedlineChangeRowName"/>; the clause, topic and summary in
+    /// <c>sprk_outputjson</c>, <c>Sequence</c> 1..N in the order given), then ONE closing row <c>change:end@{N}</c> holding the format-only changes (their
+    /// count and the first <see cref="RedlineChangeRowName.MaxFormatOnlyListed"/> ids and clauses), the reader's warning codes, the Action version that wrote the
+    /// summary and the number of model calls (batches) it took, and the commit: a summary is read back only when the
+    /// closing row exists and its N equals the number of change rows, so a write that faulted part way is invisible until a retry finishes it. No column is
+    /// added and nothing is written through <c>UpdateIfUnchangedAsync</c>.
+    /// </summary>
+    /// <remarks>
+    /// Idempotent and Running-only, exactly as <see cref="RecordPositionOutcomesAsync"/>: every row id derives from the run and the change id (a repeated or
+    /// concurrent delivery creates one row per change and the first answer stays); the run is read once before the first create and a run that is not Running
+    /// (cancelled, ended, stale, gone) gets nothing and <see langword="false"/>. Throws on a store fault so the caller retries; a row written before the fault stays.
+    /// </remarks>
+    /// <returns><see langword="true"/> when the summary is recorded (or already was); <see langword="false"/> when the run was not Running and nothing was written.</returns>
+    public async Task<bool> RecordRedlineSummaryAsync(Guid runId, StoredRedlineSummary summary, DateTimeOffset at, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(summary);
+        if (runId == Guid.Empty)
+        {
+            throw new ArgumentException("A redline summary needs its run.", nameof(runId));
+        }
+
+        var rows = summary.Items.Select((item, index) => (Item: item, Name: RedlineChangeRowName.Build(item.ChangeId, item.Rating), Sequence: index + 1)).ToList();
+        if (rows.Select(r => r.Item.ChangeId).Distinct(StringComparer.Ordinal).Count() != rows.Count)
+        {
+            throw new ArgumentException("Two items name the same change.", nameof(summary));
+        }
+
+        var closingName = RedlineChangeRowName.BuildEnd(rows.Count);
+        var closing = RedlineChangeRowName.SerializeEnd(summary);
+
+        // Nothing is created for a run that is not Running (a cancel that landed during the model call, an end by another delivery, a stale run).
+        if (EffectiveRunState(await ReadRunRowAsync(runId, cancellationToken).ConfigureAwait(false), at) != PlaybookRunState.Running)
+        {
+            return false;
+        }
+
+        var existing = await ReadRedlineRowsAsync(runId, cancellationToken).ConfigureAwait(false);
+        var recorded = existing.Changes.Select(c => c.ChangeId).ToHashSet(StringComparer.Ordinal);
+        foreach (var (item, name, sequence) in rows)
+        {
+            if (recorded.Contains(item.ChangeId))
+            {
+                continue;
+            }
+
+            var entity = RedlineRow(runId, RedlineChangeRowName.RowId(runId, item.ChangeId), name, sequence, at);
+            entity[OutputJsonColumn] = RedlineChangeRowName.SerializeChange(item);
+            await CreateRedlineRowAsync(entity, runId, cancellationToken, async () =>
+                (await ReadRedlineRowsAsync(runId, cancellationToken).ConfigureAwait(false)).Changes.Any(c => string.Equals(c.ChangeId, item.ChangeId, StringComparison.Ordinal)))
+                .ConfigureAwait(false);
+        }
+
+        // The closing row last: it is what makes the summary readable, so it is written only once every change row is.
+        if (!existing.HasEnd)
+        {
+            var entity = RedlineRow(runId, RedlineChangeRowName.EndRowId(runId), closingName, rows.Count + 1, at);
+            entity[OutputJsonColumn] = closing;
+            await CreateRedlineRowAsync(entity, runId, cancellationToken, async () =>
+                (await ReadRedlineRowsAsync(runId, cancellationToken).ConfigureAwait(false)).HasEnd)
+                .ConfigureAwait(false);
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Whether the run's redline summary is committed: its closing row exists and counts exactly the change rows stored (the same test the
+    /// read uses, <see cref="RedlineRows.IsCommitted"/>). A run is completed only after this reads true, so a Completed redline run always
+    /// has a readable summary, even when an earlier delivery left a closing row that counts a different set.
+    /// </summary>
+    public async Task<bool> IsRedlineSummaryCommittedAsync(Guid runId, CancellationToken cancellationToken) =>
+        (await ReadRedlineRowsAsync(runId, cancellationToken).ConfigureAwait(false)).IsCommitted;
+
+    private static Entity RedlineRow(Guid runId, Guid rowId, string name, int sequence, DateTimeOffset at) =>
+        new(NodeRunEntity, rowId)
+        {
+            [NameColumn] = name,
+            [NodeRunRunColumn] = new EntityReference(RunEntity, runId),
+            [StatusColumn] = new OptionSetValue(ToNodeOption(PlaybookNodeRunOutcome.Completed)),
+            [SequenceColumn] = sequence,
+            [StartedOnColumn] = at.UtcDateTime,
+            [CompletedOnColumn] = at.UtcDateTime,
+        };
+
+    /// <summary>Creates one redline row; a create that fails because a concurrent delivery created the same row first (checked by <paramref name="nowRecorded"/>) is a success, any other fault is thrown.</summary>
+    private async Task CreateRedlineRowAsync(Entity entity, Guid runId, CancellationToken cancellationToken, Func<Task<bool>> nowRecorded)
+    {
+        try
+        {
+            await _dataverse.CreateAsync(entity, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            if (!await nowRecorded().ConfigureAwait(false))
+            {
+                throw;
+            }
+        }
+    }
+
+    /// <summary>
+    /// The redline summary of a run: its change rows and its closing row, parsed (a row whose name or content is not what <see cref="RedlineChangeRowName"/>
+    /// writes is ignored). One entry per change id (the row created first wins; a row id breaks a tie), in sequence order. The summary is
+    /// <see cref="RedlineRows.IsCommitted"/> only when the closing row exists and counts exactly these changes.
+    /// </summary>
+    private async Task<RedlineRows> ReadRedlineRowsAsync(Guid runId, CancellationToken cancellationToken)
+    {
+        var query = new QueryExpression(NodeRunEntity) { ColumnSet = new ColumnSet(NameColumn, SequenceColumn, CreatedOnColumn, OutputJsonColumn) };
+        query.Criteria.AddCondition(NodeRunRunColumn, ConditionOperator.Equal, runId);
+        query.Criteria.AddCondition(NameColumn, ConditionOperator.BeginsWith, RedlineChangeRowName.Prefix);
+        query.AddOrder(SequenceColumn, OrderType.Ascending);
+        var rows = await _dataverse.RetrieveMultipleAsync(query, cancellationToken).ConfigureAwait(false);
+        var changes = new List<(int Sequence, DateTime CreatedOn, Guid Id, StoredRedlineItem Item)>();
+        (DateTime CreatedOn, Guid Id, int Count, StoredRedlineSummary Content)? end = null;
+        foreach (var row in rows?.Entities ?? Enumerable.Empty<Entity>())
+        {
+            var name = row.GetAttributeValue<string>(NameColumn);
+            var created = row.GetAttributeValue<DateTime?>(CreatedOnColumn) ?? DateTime.MaxValue;
+            var content = row.GetAttributeValue<string>(OutputJsonColumn);
+            if (RedlineChangeRowName.TryParseEnd(name, out var count))
+            {
+                if (RedlineChangeRowName.TryReadEnd(content, out var endContent)
+                    && (end is null || (created, row.Id).CompareTo((end.Value.CreatedOn, end.Value.Id)) < 0))
+                {
+                    end = (created, row.Id, count, endContent);
+                }
+            }
+            else if (RedlineChangeRowName.TryParse(name, out var changeId, out var rating) && RedlineChangeRowName.TryReadChange(content, changeId, rating, out var item))
+            {
+                changes.Add((row.GetAttributeValue<int?>(SequenceColumn) ?? 0, created, row.Id, item));
+            }
+        }
+
+        var distinct = changes
+            .OrderBy(c => c.CreatedOn).ThenBy(c => c.Id)
+            .DistinctBy(c => c.Item.ChangeId, StringComparer.Ordinal)
+            .OrderBy(c => c.Sequence)
+            .Select(c => c.Item)
+            .ToList();
+        return new RedlineRows(distinct, end is { } e ? e.Count : null, end?.Content);
+    }
+
+    /// <summary>The committed redline summary of a run, or <see langword="null"/> when none is (no closing row, or one that counts other than the change rows).</summary>
+    private async Task<StoredRedlineSummary?> ReadRedlineSummaryAsync(Guid runId, CancellationToken cancellationToken)
+    {
+        var rows = await ReadRedlineRowsAsync(runId, cancellationToken).ConfigureAwait(false);
+        return rows.IsCommitted && rows.End is { } end ? end with { Items = rows.Changes } : null;
+    }
+
+    /// <summary>The rows of a redline summary: the change items, and the closing row's count and content (its <c>Items</c> empty: the changes are the rows').</summary>
+    private sealed record RedlineRows(IReadOnlyList<StoredRedlineItem> Changes, int? EndCount, StoredRedlineSummary? End)
+    {
+        public bool HasEnd => EndCount is not null;
+
+        public bool IsCommitted => EndCount is { } count && count == Changes.Count;
+    }
+
+    /// <summary>
+    /// Task 022 part B: records a key-term run's table as <c>sprk_playbooknoderun</c> rows, the way <see cref="RecordRedlineSummaryAsync"/> records a redline summary: one
+    /// <c>cell:{documentId:N}@{columnId}</c> row per cell (<see cref="KeyTermCellRowName"/>; the bounded cell in <c>sprk_outputjson</c>, <c>Sequence</c> 1..N agreement by agreement,
+    /// each agreement's cells in column order), then ONE closing row <c>cell:end@{N}</c> holding the columns in order, the agreements and the Action version, and the commit: a table
+    /// is read back only when the closing row exists and its N equals the number of cell rows and every agreement has a cell for every column, so a write that faulted part way is
+    /// invisible until a retry finishes it. No column is added and nothing is written through <c>UpdateIfUnchangedAsync</c>.
+    /// </summary>
+    /// <remarks>
+    /// Idempotent and Running-only, exactly as <see cref="RecordRedlineSummaryAsync"/>: every row id derives from the run, the agreement and the column (a repeated or concurrent
+    /// delivery creates one row per cell and the first answer stays); the run is read once before the first create and a run that is not Running (cancelled, ended, stale, gone) gets
+    /// nothing and <see langword="false"/>. A table over the store's bounds (<see cref="KeyTermCellRowName.MaxAgreements"/>, <see cref="KeyTermCellRowName.MaxColumns"/>, the facade's
+    /// <see cref="AgreementKeyTermsLimits"/>), with a value outside a closed set, or that is not a full agreements x columns grid, is an <see cref="ArgumentException"/> and nothing is
+    /// written. Throws on a store fault so the caller retries; a row written before the fault stays. ADR-015: nothing here is logged.
+    /// <para><b>The WHOLE table, in ONE call.</b> The closing row counts every cell of the run and names all its columns and agreements, and the first closing row written stays. A writer that
+    /// calls this once per agreement is wrong: its second call describes a different shape from the closing row the first one wrote, and is answered <see langword="false"/>. A caller
+    /// with several agreements gathers all their cells first.</para>
+    /// </remarks>
+    /// <returns>
+    /// <see langword="true"/> when the table is recorded (or already was); <see langword="false"/> when the run was not Running, or when a closing row already exists that describes a
+    /// different shape (columns, agreements or count) from this table: nothing is written then, and the stored table is the one that closing row describes.
+    /// </returns>
+    public async Task<bool> RecordKeyTermCellsAsync(Guid runId, StoredKeyTermCells table, DateTimeOffset at, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(table);
+        if (runId == Guid.Empty)
+        {
+            throw new ArgumentException("A key-term table needs its run.", nameof(runId));
+        }
+
+        var ordered = KeyTermCellRowName.Validate(table);
+        var rows = ordered.Select((cell, index) => (Cell: cell, Name: KeyTermCellRowName.Build(cell.DocumentId, cell.Cell.ColumnId), Content: KeyTermCellRowName.SerializeCell(cell.Cell), Sequence: index + 1)).ToList();
+        var closingName = KeyTermCellRowName.BuildEnd(rows.Count);
+        var closing = KeyTermCellRowName.SerializeEnd(table);
+
+        // Nothing is created for a run that is not Running (a cancel that landed during the model call, an end by another delivery, a stale run).
+        if (EffectiveRunState(await ReadRunRowAsync(runId, cancellationToken).ConfigureAwait(false), at) != PlaybookRunState.Running)
+        {
+            return false;
+        }
+
+        var existing = await ReadKeyTermRowsAsync(runId, cancellationToken).ConfigureAwait(false);
+
+        // A closing row that already exists decides the shape of the run's table; a request of another shape is not "recorded" (it would be answered true and then never be read).
+        if (existing is { HasEnd: true, End: { } stored, Agreements: { } storedAgreements }
+            && (existing.EndCount != rows.Count
+                || !stored.Columns.SequenceEqual(table.Columns)
+                || !storedAgreements.SequenceEqual(table.Agreements)))
+        {
+            return false;
+        }
+
+        var recorded = existing.Cells.Select(c => (c.DocumentId, c.Cell.ColumnId)).ToHashSet();
+        foreach (var (cell, name, content, sequence) in rows)
+        {
+            if (recorded.Contains((cell.DocumentId, cell.Cell.ColumnId)))
+            {
+                continue;
+            }
+
+            var entity = RedlineRow(runId, KeyTermCellRowName.RowId(runId, cell.DocumentId, cell.Cell.ColumnId), name, sequence, at);
+            entity[OutputJsonColumn] = content;
+            await CreateRedlineRowAsync(entity, runId, cancellationToken, async () =>
+                (await ReadKeyTermRowsAsync(runId, cancellationToken).ConfigureAwait(false)).Cells.Any(c => c.DocumentId == cell.DocumentId && string.Equals(c.Cell.ColumnId, cell.Cell.ColumnId, StringComparison.Ordinal)))
+                .ConfigureAwait(false);
+        }
+
+        // The closing row last: it is what makes the table readable, so it is written only once every cell row is.
+        if (!existing.HasEnd)
+        {
+            var entity = RedlineRow(runId, KeyTermCellRowName.EndRowId(runId), closingName, rows.Count + 1, at);
+            entity[OutputJsonColumn] = closing;
+            await CreateRedlineRowAsync(entity, runId, cancellationToken, async () =>
+                (await ReadKeyTermRowsAsync(runId, cancellationToken).ConfigureAwait(false)).HasEnd)
+                .ConfigureAwait(false);
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Whether the run's key-term table is committed: its closing row exists, counts exactly the cell rows stored and every agreement has a cell for every column (the same test the
+    /// read uses). A run is completed only after this reads true, so a Completed key-term run always has a readable table.
+    /// </summary>
+    public async Task<bool> IsKeyTermCellsCommittedAsync(Guid runId, CancellationToken cancellationToken) =>
+        (await ReadKeyTermRowsAsync(runId, cancellationToken).ConfigureAwait(false)).IsCommitted;
+
+    /// <summary>
+    /// The key-term rows of a run: its cell rows and its closing row, parsed (a row whose name or content is not what <see cref="KeyTermCellRowName"/> writes is ignored). One entry per
+    /// agreement and column (the row created first wins; a row id breaks a tie). The table is <see cref="KeyTermRows.IsCommitted"/> only when the closing row exists, counts exactly the
+    /// cells stored and the cells are the full agreements x columns grid the closing row names.
+    /// </summary>
+    private async Task<KeyTermRows> ReadKeyTermRowsAsync(Guid runId, CancellationToken cancellationToken)
+    {
+        var query = new QueryExpression(NodeRunEntity) { ColumnSet = new ColumnSet(NameColumn, SequenceColumn, CreatedOnColumn, OutputJsonColumn) };
+        query.Criteria.AddCondition(NodeRunRunColumn, ConditionOperator.Equal, runId);
+        query.Criteria.AddCondition(NameColumn, ConditionOperator.BeginsWith, KeyTermCellRowName.Prefix);
+        query.AddOrder(SequenceColumn, OrderType.Ascending);
+        var rows = await _dataverse.RetrieveMultipleAsync(query, cancellationToken).ConfigureAwait(false);
+        var cells = new List<(int Sequence, DateTime CreatedOn, Guid Id, StoredKeyTermCell Cell)>();
+        (DateTime CreatedOn, Guid Id, int Count, StoredKeyTermCells Content, IReadOnlyList<Guid> Agreements)? end = null;
+        foreach (var row in rows?.Entities ?? Enumerable.Empty<Entity>())
+        {
+            var name = row.GetAttributeValue<string>(NameColumn);
+            var created = row.GetAttributeValue<DateTime?>(CreatedOnColumn) ?? DateTime.MaxValue;
+            var content = row.GetAttributeValue<string>(OutputJsonColumn);
+            if (KeyTermCellRowName.TryParseEnd(name, out var count))
+            {
+                if (KeyTermCellRowName.TryReadEnd(content, out var endContent, out var agreements)
+                    && (end is null || (created, row.Id).CompareTo((end.Value.CreatedOn, end.Value.Id)) < 0))
+                {
+                    end = (created, row.Id, count, endContent, agreements);
+                }
+            }
+            else if (KeyTermCellRowName.TryParse(name, out var documentId, out var columnId) && KeyTermCellRowName.TryReadCell(content, columnId, out var cell))
+            {
+                cells.Add((row.GetAttributeValue<int?>(SequenceColumn) ?? 0, created, row.Id, new StoredKeyTermCell(documentId, cell)));
+            }
+        }
+
+        var distinct = cells
+            .OrderBy(c => c.CreatedOn).ThenBy(c => c.Id)
+            .DistinctBy(c => (c.Cell.DocumentId, c.Cell.Cell.ColumnId))
+            .OrderBy(c => c.Sequence)
+            .Select(c => c.Cell)
+            .ToList();
+        return new KeyTermRows(distinct, end is { } e ? e.Count : null, end?.Content, end?.Agreements);
+    }
+
+    /// <summary>The committed key-term table of a run, or <see langword="null"/> when none is (no closing row, one that counts other than the cell rows, or a grid with a cell missing). Agreement by agreement, columns in the closing row's order.</summary>
+    private async Task<StoredKeyTermCells?> ReadKeyTermCellsAsync(Guid runId, CancellationToken cancellationToken)
+    {
+        var rows = await ReadKeyTermRowsAsync(runId, cancellationToken).ConfigureAwait(false);
+        if (!rows.IsCommitted || rows.End is not { } end || rows.Agreements is not { } agreements)
+        {
+            return null;
+        }
+
+        var ordered = agreements
+            .SelectMany(document => end.Columns.Select(column => rows.Cells.First(c => c.DocumentId == document && string.Equals(c.Cell.ColumnId, column.ColumnId, StringComparison.Ordinal))))
+            .ToList();
+        return end with { Cells = ordered };
+    }
+
+    /// <summary>The rows of a key-term table: the cells, and the closing row's count, content and agreements (its <c>Cells</c> empty: the cells are the rows').</summary>
+    private sealed record KeyTermRows(IReadOnlyList<StoredKeyTermCell> Cells, int? EndCount, StoredKeyTermCells? End, IReadOnlyList<Guid>? Agreements)
+    {
+        public bool HasEnd => EndCount is not null;
+
+        public bool IsCommitted =>
+            EndCount is { } count && End is { } end && Agreements is { } agreements
+            && count == Cells.Count && count == agreements.Count * end.Columns.Count
+            && agreements.All(document => end.Columns.All(column => Cells.Any(c => c.DocumentId == document && string.Equals(c.Cell.ColumnId, column.ColumnId, StringComparison.Ordinal))));
+    }
+
+    /// <summary>
+    /// A general contract review for the caller who started it (the same owner rule as <see cref="GetOwnedReviewRunAsync"/>, inside the
+    /// query), or <see langword="null"/> when there is no such row, it is not a review run, it is another caller's, or its state is not one
+    /// this code knows. The state is the one a read reports (a Running run past <see cref="PlaybookRunLimits.StaleRunningAfter"/> is Failed
+    /// with <see cref="PlaybookRunReasonCodes.TimedOut"/>). A Completed run carries its recorded outcomes; any other state carries none.
+    /// </summary>
+    public async Task<StoredReviewRunDetail?> GetOwnedReviewRunDetailAsync(
+        Guid runId, string callerOid, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        if (ReviewRunQuery(callerOid, top: 1) is not { } query)
+        {
+            return null;
+        }
+
+        query.ColumnSet.AddColumns(StatusColumn, ErrorCodeColumn, ModifiedOnColumn, InputContextColumn);
+        query.Criteria.AddCondition(RunIdColumn, ConditionOperator.Equal, runId);
+        query.Criteria.AddCondition(ReviewRefColumn, ConditionOperator.NotNull);
+        var rows = await _dataverse.RetrieveMultipleAsync(query, cancellationToken).ConfigureAwait(false);
+        var row = rows?.Entities?.FirstOrDefault();
+        if (row is null || ToOwnedReviewRun(row, callerOid) is not { } run || EffectiveRunState(row, now) is not { } state)
+        {
+            return null;
+        }
+
+        var stored = TryFromRunOption(row.GetAttributeValue<OptionSetValue>(StatusColumn)?.Value);
+        var code = row.GetAttributeValue<string>(ErrorCodeColumn);
+        if (stored == PlaybookRunState.Running && state == PlaybookRunState.Failed)
+        {
+            code = PlaybookRunReasonCodes.TimedOut;
+        }
+
+        var input = ReadInputContext(row.GetAttributeValue<string>(InputContextColumn));
+        // A redline summary run (task 021) has no position outcomes: its Completed read carries the committed redline summary instead.
+        var isRedline = string.Equals(input?.ReviewOperation, ReviewRunContext.MarkupOperation, StringComparison.Ordinal);
+        // A key-term run (task 022 part B) has no position outcomes either: its Completed read carries the committed key-term table.
+        var isKeyTerms = string.Equals(input?.ReviewOperation, KeyTermCellRowName.RunOperation, StringComparison.Ordinal);
+        var outcomes = state == PlaybookRunState.Completed && !isRedline && !isKeyTerms
+            ? await ReadPositionOutcomeRowsAsync(runId, cancellationToken).ConfigureAwait(false)
+            : [];
+        var redline = state == PlaybookRunState.Completed && isRedline
+            ? await ReadRedlineSummaryAsync(runId, cancellationToken).ConfigureAwait(false)
+            : null;
+        var keyTerms = state == PlaybookRunState.Completed && isKeyTerms
+            ? await ReadKeyTermCellsAsync(runId, cancellationToken).ConfigureAwait(false)
+            : null;
+        return new StoredReviewRunDetail(
+            run, state, state == PlaybookRunState.Failed ? code : null, input?.ReviewType, input?.ReviewSide, outcomes, input?.ReviewOperation, redline, keyTerms);
+    }
+
+    private async Task<Entity?> ReadRunRowAsync(Guid runId, CancellationToken cancellationToken)
+    {
+        var query = new QueryExpression(RunEntity)
+        {
+            ColumnSet = new ColumnSet(StatusColumn, ReviewRefColumn, VersionColumn, ModifiedOnColumn, StartedOnColumn, CompletedOnColumn),
+            TopCount = 1,
+        };
+        query.Criteria.AddCondition(RunIdColumn, ConditionOperator.Equal, runId);
+        var rows = await _dataverse.RetrieveMultipleAsync(query, cancellationToken).ConfigureAwait(false);
+        return rows?.Entities?.FirstOrDefault();
+    }
+
+    /// <summary>One dispatch row of this run by its name: the Running one (<paramref name="runningOnly"/>) or any state. Always run id + name.</summary>
+    private async Task<Entity?> FindEngineRowAsync(Guid runId, string name, bool runningOnly, CancellationToken cancellationToken)
+    {
+        var query = new QueryExpression(NodeRunEntity)
+        {
+            ColumnSet = new ColumnSet(NameColumn, StatusColumn, StartedOnColumn, ErrorMessageColumn, VersionColumn),
+            TopCount = 1,
+        };
+        query.Criteria.AddCondition(NodeRunRunColumn, ConditionOperator.Equal, runId);
+        query.Criteria.AddCondition(NameColumn, ConditionOperator.Equal, name);
+        if (runningOnly)
+        {
+            query.Criteria.AddCondition(StatusColumn, ConditionOperator.Equal, ToNodeOption(PlaybookNodeRunOutcome.Running));
+        }
+
+        var rows = await _dataverse.RetrieveMultipleAsync(query, cancellationToken).ConfigureAwait(false);
+        return rows?.Entities?.FirstOrDefault();
+    }
+
+    /// <summary>Ends one Running dispatch row conditionally: true when this call wrote it, false when it lost a race.</summary>
+    private async Task<bool> TryEndEngineRowAsync(
+        Entity row, PlaybookNodeRunOutcome outcome, string? errorCode, DateTimeOffset completedAt, CancellationToken cancellationToken)
+    {
+        var fields = new Dictionary<string, object>
+        {
+            [StatusColumn] = new OptionSetValue(ToNodeOption(outcome)),
+            [CompletedOnColumn] = completedAt.UtcDateTime,
+        };
+
+        if (row.GetAttributeValue<DateTime?>(StartedOnColumn) is { } startedOn)
+        {
+            fields[DurationColumn] = (int)Math.Clamp((completedAt.UtcDateTime - startedOn).TotalMilliseconds, 0, int.MaxValue);
+        }
+
+        if (!string.IsNullOrEmpty(errorCode))
+        {
+            fields[ErrorMessageColumn] = Truncate(errorCode, ShortTextMaxLength);
+        }
+
+        return await UpdateIfUnchangedAsync(NodeRunEntity, row, fields, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// <see cref="IGenericEntityService.UpdateIfRowVersionMatchesAsync"/> on the version <paramref name="row"/> was read at: true when written,
+    /// false when the row changed since (Dataverse <c>ConcurrencyVersionMismatch</c>, surfaced as <see cref="System.Data.DBConcurrencyException"/>).
+    /// A row read without a version is a programming error, never an unconditional write.
+    /// </summary>
+    private async Task<bool> UpdateIfUnchangedAsync(string entity, Entity row, Dictionary<string, object> fields, CancellationToken cancellationToken)
+    {
+        var version = row.GetAttributeValue<long?>(VersionColumn)
+            ?? (long.TryParse(row.RowVersion, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var parsed) ? parsed : null);
+        if (version is null)
+        {
+            throw new InvalidOperationException($"The {entity} row was read without a row version; a conditional update is not possible.");
+        }
+
+        try
+        {
+            await _dataverse.UpdateIfRowVersionMatchesAsync(
+                entity, row.Id, version.Value.ToString(System.Globalization.CultureInfo.InvariantCulture), fields, cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+        catch (System.Data.DBConcurrencyException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>
     /// Reads a stored run and its node rows for its starter, the person it acts on behalf of (<c>sprk_onbehalfofuser</c>, task 062) or an
     /// administrator (<see cref="PlaybookRunReadScope.Full"/>): the detail read.
@@ -445,7 +1326,18 @@ public sealed class PlaybookRunRecordStore
         var nodes = new List<StoredPlaybookNodeRun>(nodeRows.Entities.Count);
         foreach (var nodeRow in nodeRows.Entities)
         {
-            if (TryFromNodeOption(nodeRow.GetAttributeValue<OptionSetValue>(StatusColumn)?.Value) is not { } outcome)
+            // Task 014 part B: an engine-dispatch row (any state) is the contract agents' record of an engine job, never a node of the
+            // run: the one exclusion rule (EngineNodeRunName.IsEngineRow) keeps the node view, the metrics, CurrentNodeId and every MCP
+            // run tool byte-identical to a run with no such row. Task 020: the same rule covers a position-outcome row and the review's
+            // continuation marker.
+            if (EngineNodeRunName.IsEngineRow(
+                    nodeRow.GetAttributeValue<string>(NameColumn), nodeRow.GetAttributeValue<EntityReference>(NodeRunNodeColumn) is not null))
+            {
+                continue;
+            }
+
+            if (TryFromNodeOption(nodeRow.GetAttributeValue<OptionSetValue>(StatusColumn)?.Value) is not { } outcome
+                || outcome == PlaybookNodeRunOutcome.Running)
             {
                 continue; // Pending / Running are never written by the orchestrator; ignore a foreign row.
             }
@@ -587,6 +1479,144 @@ public sealed class PlaybookRunRecordStore
         };
     }
 
+    /// <summary>
+    /// specialist-legal-agents-contracts-r2 task 012 (FR-06): a stored review run (one that carries a review ref) by its run id, for
+    /// the caller who started it, or <see langword="null"/> when there is no such row, it is not a review run, or it is another
+    /// caller's. Identifiers, hashes and times only (ADR-015).
+    /// </summary>
+    /// <remarks>
+    /// Starter-only, and outside the scope of any widening of run reads to admins or document readers (consolidation-r1 task 031):
+    /// nobody but the starter may resolve a review ref or route code. The owner rule runs inside the query (<see cref="ReviewRunQuery"/>).
+    /// </remarks>
+    public async Task<StoredReviewRun?> GetOwnedReviewRunAsync(Guid runId, string callerOid, CancellationToken cancellationToken)
+    {
+        if (ReviewRunQuery(callerOid, top: 1) is not { } query)
+        {
+            return null;
+        }
+
+        query.Criteria.AddCondition(RunIdColumn, ConditionOperator.Equal, runId);
+        query.Criteria.AddCondition(ReviewRefColumn, ConditionOperator.NotNull);
+        return (await ReadReviewRunsAsync(query, callerOid, cancellationToken).ConfigureAwait(false)).FirstOrDefault();
+    }
+
+    /// <summary>
+    /// specialist-legal-agents-contracts-r2 task 012 (FR-13): the caller's newest stored runs (up to 10) that carry
+    /// <paramref name="routeCode"/> (the canonical form). A short code can repeat across runs, so the caller of this method decides
+    /// which row, if any, the code stands for.
+    /// </summary>
+    /// <remarks>
+    /// Starter-only, and outside the scope of any widening of run reads to admins or document readers (consolidation-r1 task 031).
+    /// The owner rule runs inside the query, so other callers' rows with the same code never push the caller's row out of the top 10.
+    /// </remarks>
+    public async Task<IReadOnlyList<StoredReviewRun>> FindOwnedReviewRunsByRouteCodeAsync(
+        string routeCode, string callerOid, CancellationToken cancellationToken)
+    {
+        if (ReviewRunQuery(callerOid, top: RouteCodeLookupTop) is not { } query)
+        {
+            return [];
+        }
+
+        query.Criteria.AddCondition(RouteCodeColumn, ConditionOperator.Equal, routeCode);
+        query.AddOrder(StartedOnColumn, OrderType.Descending);
+        return await ReadReviewRunsAsync(query, callerOid, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// specialist-legal-agents-contracts-r2 task 012 (FR-13): the caller's newest review runs (up to 10) in one conversation (by its
+    /// keyed hash) that started no later than <paramref name="notAfter"/>. Used to tell the run a reply belongs to from an older run of
+    /// the same chat.
+    /// </summary>
+    /// <remarks>
+    /// Starter-only, and outside the scope of any widening of run reads to admins or document readers (consolidation-r1 task 031).
+    /// The owner rule runs inside the query.
+    /// </remarks>
+    public async Task<IReadOnlyList<StoredReviewRun>> FindOwnedReviewRunsInConversationAsync(
+        string conversationHash, string callerOid, DateTimeOffset notAfter, CancellationToken cancellationToken)
+    {
+        if (ReviewRunQuery(callerOid, top: RouteCodeLookupTop) is not { } query)
+        {
+            return [];
+        }
+
+        query.Criteria.AddCondition(ConversationHashColumn, ConditionOperator.Equal, conversationHash);
+        query.Criteria.AddCondition(StartedOnColumn, ConditionOperator.LessEqual, notAfter.UtcDateTime);
+        query.Criteria.AddCondition(ReviewRefColumn, ConditionOperator.NotNull);
+        query.AddOrder(StartedOnColumn, OrderType.Descending);
+        return await ReadReviewRunsAsync(query, callerOid, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>The link alias that carries the starter's Entra object id back on each review row.</summary>
+    internal const string StarterAlias = "starter";
+
+    /// <summary>
+    /// A review-run query restricted to rows the caller started: an inner join from <c>sprk_triggeredby</c> to <c>systemuser</c> on the
+    /// caller's Entra object id, so the filter runs in Dataverse and the whole read is one call. <see langword="null"/> when the caller's
+    /// oid is not a GUID (no row can match).
+    /// </summary>
+    private static QueryExpression? ReviewRunQuery(string callerOid, int top)
+    {
+        if (!Guid.TryParse(callerOid, out var oid) || oid == Guid.Empty)
+        {
+            return null;
+        }
+
+        var query = new QueryExpression(RunEntity)
+        {
+            ColumnSet = new ColumnSet(
+                RouteCodeColumn, ReviewRefColumn, ConversationHashColumn, StartedOnColumn, CompletedOnColumn, TriggeredByColumn),
+            TopCount = top,
+        };
+        var starter = query.AddLink(SystemUserEntity, TriggeredByColumn, "systemuserid", JoinOperator.Inner);
+        starter.EntityAlias = StarterAlias;
+        starter.Columns = new ColumnSet(SystemUserOidColumn);
+        starter.LinkCriteria.AddCondition(SystemUserOidColumn, ConditionOperator.Equal, oid);
+
+        // Issue #1576: a disabled systemuser keeps its oid. Its runs are not the caller's to read back (fail closed).
+        starter.LinkCriteria.AddCondition("isdisabled", ConditionOperator.Equal, false);
+        return query;
+    }
+
+    private async Task<IReadOnlyList<StoredReviewRun>> ReadReviewRunsAsync(
+        QueryExpression query, string callerOid, CancellationToken cancellationToken)
+    {
+        var rows = await _dataverse.RetrieveMultipleAsync(query, cancellationToken).ConfigureAwait(false);
+        var owned = new List<StoredReviewRun>();
+        foreach (var row in rows?.Entities ?? Enumerable.Empty<Entity>())
+        {
+            if (ToOwnedReviewRun(row, callerOid) is { } run)
+            {
+                owned.Add(run);
+            }
+        }
+
+        return owned;
+    }
+
+    /// <summary>The row as a review run, after a second owner check on the joined starter oid (the query already filtered on it).</summary>
+    private static StoredReviewRun? ToOwnedReviewRun(Entity row, string callerOid)
+    {
+        var joined = row.GetAttributeValue<AliasedValue>($"{StarterAlias}.{SystemUserOidColumn}")?.Value;
+        var startedByOid = joined switch
+        {
+            Guid id when id != Guid.Empty => id.ToString("D"),
+            string text => text,
+            _ => null,
+        };
+        if (!IsSameOid(startedByOid, callerOid))
+        {
+            return null;
+        }
+
+        return new StoredReviewRun(
+            row.Id,
+            row.GetAttributeValue<string>(RouteCodeColumn),
+            row.GetAttributeValue<string>(ReviewRefColumn),
+            row.GetAttributeValue<string>(ConversationHashColumn),
+            ToOffset(row.GetAttributeValue<DateTime?>(StartedOnColumn)),
+            ToOffset(row.GetAttributeValue<DateTime?>(CompletedOnColumn)));
+    }
+
     /// <summary>Same Entra object id: both parse as GUIDs and are equal (case and format insensitive).</summary>
     internal static bool IsSameOid(string? storedOid, string callerOid) =>
         Guid.TryParse(storedOid, out var stored) && Guid.TryParse(callerOid, out var caller) && stored == caller;
@@ -690,7 +1720,7 @@ public sealed class PlaybookRunRecordStore
 
             // Task 063f (uac-r2, second pass): the person's lookup and the read-time No Access step share ONE ReadAccessCheckBudget, so the
             // person's step never runs past it (the engine bounds the whole store call at 5 s).
-            var personStepStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+            var personStepStarted = _time.GetTimestamp();
             if (!await IsOnBehalfOfCallerAsync(runId, reader, callerOid, cancellationToken).ConfigureAwait(false))
             {
                 continue;
@@ -703,7 +1733,7 @@ public sealed class PlaybookRunRecordStore
             if (OnBehalfOfScopeOf(row) == RunOnBehalfOfScope.Full
                 && (ReadTriggerSource(row) == PlaybookRunTriggerSource.Person
                     || await IsNotWalledOffSubjectAsync(
-                        runId, row, reader.Id, ReadAccessCheckBudget - System.Diagnostics.Stopwatch.GetElapsedTime(personStepStarted),
+                        runId, row, reader.Id, ReadAccessCheckBudget - _time.GetElapsedTime(personStepStarted),
                         cancellationToken).ConfigureAwait(false)))
             {
                 return (PlaybookRunReadGrant.OnBehalfOf, startedByOid);
@@ -1009,7 +2039,7 @@ public sealed class PlaybookRunRecordStore
             }
 
             return await AllNotWalledAsync(access, personId, targets, bound.Token)
-                .WaitAsync(remaining, cancellationToken).ConfigureAwait(false);
+                .WaitAsync(remaining, _time, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
@@ -1061,7 +2091,7 @@ public sealed class PlaybookRunRecordStore
             query.Criteria.AddCondition("systemuserid", ConditionOperator.Equal, person.Id);
 
             var users = await _dataverse.RetrieveMultipleAsync(query, bound.Token)
-                .WaitAsync(ReadAccessCheckBudget, cancellationToken).ConfigureAwait(false);
+                .WaitAsync(ReadAccessCheckBudget, _time, cancellationToken).ConfigureAwait(false);
             var user = users?.Entities?.FirstOrDefault();
             if (user?.GetAttributeValue<bool?>(SystemUserDisabledColumn) is not false)
             {
@@ -1102,6 +2132,53 @@ public sealed class PlaybookRunRecordStore
             yield return (SummaryColumn, Truncate(run.Summary, SummaryMaxLength));
         }
     }
+
+    /// <summary>Task 012: the review columns a run carries. Each is written only when set, so another writer's rows are unchanged.</summary>
+    private static IEnumerable<(string Column, object Value)> ReviewFields(PlaybookRunRecord run)
+    {
+        if (run.ProfileVersionId is { } profileVersionId && profileVersionId != Guid.Empty)
+        {
+            yield return (ProfileVersionColumn, new EntityReference(ProfileVersionEntity, profileVersionId));
+        }
+
+        if (!string.IsNullOrEmpty(run.GateDecision))
+        {
+            yield return (GateDecisionColumn, Truncate(run.GateDecision, ShortTextMaxLength));
+        }
+
+        // Identity values are compared for equality (on read, or against a recomputed profile hash), so a shortened value would never
+        // match again: refuse, never truncate.
+        if (!string.IsNullOrEmpty(run.ProfileHash))
+        {
+            yield return (ProfileHashColumn, Whole(run.ProfileHash, ProfileHashColumn, HashMaxLength));
+        }
+
+        if (!string.IsNullOrEmpty(run.RouteCode))
+        {
+            yield return (RouteCodeColumn, Whole(run.RouteCode, RouteCodeColumn, RouteCodeMaxLength));
+        }
+
+        if (!string.IsNullOrEmpty(run.ReviewRef))
+        {
+            yield return (ReviewRefColumn, Whole(run.ReviewRef, ReviewRefColumn, ShortTextMaxLength));
+        }
+
+        if (!string.IsNullOrEmpty(run.ConversationHash))
+        {
+            yield return (ConversationHashColumn, Whole(run.ConversationHash, ConversationHashColumn, HashMaxLength));
+        }
+
+        if (!string.IsNullOrEmpty(run.AgentHash))
+        {
+            yield return (AgentHashColumn, Whole(run.AgentHash, AgentHashColumn, HashMaxLength));
+        }
+    }
+
+    /// <summary>The value unchanged, or an <see cref="ArgumentException"/> naming the column (never the value) when it is too long.</summary>
+    private static string Whole(string value, string column, int maxLength) =>
+        value.Length <= maxLength
+            ? value
+            : throw new ArgumentException($"The value for {column} is longer than {maxLength} characters; it is not written.", nameof(value));
 
     private static string RunNamePrefix(PlaybookRunKind kind) => kind switch
     {
@@ -1150,17 +2227,23 @@ public sealed class PlaybookRunRecordStore
         _ => null,
     };
 
-    /// <summary><c>sprk_noderunstatus</c>: 2 Completed, 3 Failed, 4 Skipped (0 Pending and 1 Running are not written).</summary>
+    /// <summary>
+    /// <c>sprk_noderunstatus</c>: 0 Pending, 1 Running, 2 Completed, 3 Failed, 4 Skipped. The orchestrator writes 2, 3 and 4; 1 is the
+    /// engine-dispatch row of a contract review run while its engine job runs (task 014 part B). 0 is never written. Every outcome is
+    /// mapped explicitly: a new member must be added here, never reach a default branch.
+    /// </summary>
     internal static int ToNodeOption(PlaybookNodeRunOutcome outcome) => outcome switch
     {
+        PlaybookNodeRunOutcome.Running => 1,
         PlaybookNodeRunOutcome.Completed => 2,
         PlaybookNodeRunOutcome.Failed => 3,
         PlaybookNodeRunOutcome.Skipped => 4,
         _ => throw new ArgumentOutOfRangeException(nameof(outcome), outcome, "Unknown node outcome."),
     };
 
-    private static PlaybookNodeRunOutcome? TryFromNodeOption(int? value) => value switch
+    internal static PlaybookNodeRunOutcome? TryFromNodeOption(int? value) => value switch
     {
+        1 => PlaybookNodeRunOutcome.Running,
         2 => PlaybookNodeRunOutcome.Completed,
         3 => PlaybookNodeRunOutcome.Failed,
         4 => PlaybookNodeRunOutcome.Skipped,
@@ -1190,8 +2273,20 @@ public sealed class PlaybookRunRecordStore
     private static string Truncate(string value, int maxLength) =>
         value.Length <= maxLength ? value : value[..maxLength];
 
-    /// <summary>The identifiers-only content of <c>sprk_inputcontextjson</c>.</summary>
+    /// <summary>The identifiers-only document ids of <c>sprk_inputcontextjson</c> (the v0 member every version keeps); the review keys are read by <see cref="DurableWorkflows.RunInputContext"/>.</summary>
     private sealed record InputContext(IReadOnlyList<Guid> DocumentIds);
+
+    /// <summary>
+    /// Task 020/021: the review keys (type, side, operation) a run carries, for <see cref="DurableWorkflows.RunInputContext.Serialize"/>
+    /// (top-level members, written only when set); null when the run is not a review run.
+    /// </summary>
+    private static DurableWorkflows.StoredReviewKeys? ReviewKeysOf(PlaybookRunRecord run) =>
+        run.ReviewType is null && run.ReviewSide is null && run.ReviewOperation is null
+            ? null
+            : new DurableWorkflows.StoredReviewKeys(run.ReviewType, run.ReviewSide, run.ReviewOperation);
+
+    /// <summary>The review keys of a stored row, read through <see cref="DurableWorkflows.RunInputContext.Read"/> (any version); null when it has none.</summary>
+    private static DurableWorkflows.StoredReviewKeys? ReadInputContext(string? inputContextJson) => DurableWorkflows.RunInputContext.Read(inputContextJson).Review;
 }
 
 /// <summary>Outcome of a node as stored on its <c>sprk_playbooknoderun</c> row.</summary>
@@ -1205,6 +2300,12 @@ public enum PlaybookNodeRunOutcome
 
     /// <summary>The node was skipped before it produced an output (branch not selected, dependency skip).</summary>
     Skipped,
+
+    /// <summary>
+    /// Task 014 part B: an engine-dispatch row (<see cref="EngineNodeRunName"/>) whose engine job has not completed. Never a playbook
+    /// node's outcome and never part of a stored run's node view (<see cref="EngineNodeRunName.IsEngineRow"/>).
+    /// </summary>
+    Running,
 }
 
 /// <summary>The record subject of a run: a Dataverse table logical name and a row id.</summary>
@@ -1327,6 +2428,483 @@ public sealed record PlaybookRunRecord
 
     /// <summary>The <c>sprk_playbookrun</c> that started this run (a nested run).</summary>
     public Guid? ParentRunId { get; init; }
+
+    // ---- specialist-legal-agents-contracts-r2 task 012: review runs (ReviewIdentityService sets these; other writers leave them null). ----
+
+    /// <summary>The most specific <c>sprk_agentprofileversion</c> the run compiled (FR-15); <see cref="ProfileHash"/> names the whole set.</summary>
+    public Guid? ProfileVersionId { get; init; }
+
+    /// <summary>
+    /// The compiled profile's version hash (<c>sha256:</c> + 64 hex over every compiled layer and the compiler version, FR-15): the one
+    /// value that identifies exactly which firm, role, person and matter versions the run used.
+    /// </summary>
+    public string? ProfileHash { get; init; }
+
+    /// <summary>The <c>GateOutcome</c> name the one confirmation gate decided (FR-04).</summary>
+    public string? GateDecision { get; init; }
+
+    /// <summary>The canonical route code, for example <c>SPK-C-7F2K</c> (FR-13).</summary>
+    public string? RouteCode { get; init; }
+
+    /// <summary>The server-issued review id (FR-06).</summary>
+    public string? ReviewRef { get; init; }
+
+    /// <summary>Keyed hash of <c>X-Microsoft-AI-ConversationId</c>; never the raw value (FR-10, NFR-02).</summary>
+    public string? ConversationHash { get; init; }
+
+    /// <summary>Keyed hash of <c>X-Microsoft-AI-AgentId</c>; null when the caller sent none (FR-10, NFR-02).</summary>
+    public string? AgentHash { get; init; }
+
+    /// <summary>
+    /// Task 020: the agreement type key of a general contract review, kept in <c>sprk_inputcontextjson</c> (no new column) with
+    /// <see cref="ReviewSide"/>. Null for every other run, whose stored input context is then byte-identical to before.
+    /// </summary>
+    public string? ReviewType { get; init; }
+
+    /// <summary>Task 020: the side of a general contract review (see <see cref="ReviewType"/>).</summary>
+    public string? ReviewSide { get; init; }
+
+    /// <summary>
+    /// Task 021: the engine operation a review run continues from, kept in <c>sprk_inputcontextjson</c> (no new column) next to the type and side: <c>markup</c>
+    /// for a redline summary. Null for a general contract review (whose one dispatch is <c>review-segment</c>), and then the stored input context is
+    /// byte-identical to before.
+    /// </summary>
+    public string? ReviewOperation { get; init; }
+}
+
+/// <summary>
+/// Task 020: what a general contract review's completion needs from the run row: its state as a read reports it, its starter, the profile
+/// hash recorded at start and the review's type and side. Read app-only (the completion has no caller); ids, hashes and keys only (ADR-015).
+/// </summary>
+/// <param name="RunId">The run.</param>
+/// <param name="State">The state as a read reports it (a Running run past the stale limit is Failed).</param>
+/// <param name="StartedBy">The starter's <c>systemuserid</c> (<c>sprk_triggeredby</c>), or null when the row has none.</param>
+/// <param name="ProfileHash">The compiled profile's version hash recorded at start, or null.</param>
+/// <param name="ReviewType">The agreement type key, or null when the run is not a general contract review.</param>
+/// <param name="ReviewSide">The side, or null when the run is not a general contract review.</param>
+/// <param name="ReviewOperation">Task 021: <c>markup</c> for a redline summary run; null for a general contract review (<see cref="ContinuesFrom"/>).</param>
+public sealed record ReviewRunContext(
+    Guid RunId, PlaybookRunState State, Guid? StartedBy, string? ProfileHash, string? ReviewType, string? ReviewSide, string? ReviewOperation = null)
+{
+    /// <summary>
+    /// The engine operation whose completion this run's follow-up job continues: <c>review-segment</c> for a general contract review (no
+    /// <see cref="ReviewOperation"/>), the recorded operation for a redline summary. The completion handler and the job both compare the dispatch they hold
+    /// with this, so a dispatch of the other function never continues the run.
+    /// </summary>
+    public string ContinuesFrom => ReviewOperation ?? ReviewSegmentOperation;
+
+    /// <summary>The engine operation of a general contract review. Intake's <c>ContractEngineOperations.ReviewSegment</c>, copied because
+    /// the run-record writer may not name intake's namespace (consolidation 063a, RunnerCoreDependencyDirectionTests); a unit test
+    /// pins the two equal.</summary>
+    public const string ReviewSegmentOperation = "review-segment";
+
+    /// <summary>The engine operation of a redline summary (task 021). Intake's <c>ContractEngineOperations.Markup</c>; same rule as
+    /// <see cref="ReviewSegmentOperation"/>.</summary>
+    public const string MarkupOperation = "markup";
+}
+
+/// <summary>One recorded position outcome of a general contract review: the topic and one of the position outcome codes.</summary>
+public sealed record StoredPositionOutcome(string TopicId, string Outcome);
+
+/// <summary>
+/// Task 020: a general contract review read back for its starter (<see cref="PlaybookRunRecordStore.GetOwnedReviewRunDetailAsync"/>): the
+/// identity, the state as a read reports it, the closed failure code and, for a Completed run, one outcome per position in force.
+/// </summary>
+public sealed record StoredReviewRunDetail(
+    StoredReviewRun Run,
+    PlaybookRunState State,
+    string? ErrorCode,
+    string? ReviewType,
+    string? ReviewSide,
+    IReadOnlyList<StoredPositionOutcome> Outcomes,
+    string? ReviewOperation = null,
+    StoredRedlineSummary? Redline = null,
+    StoredKeyTermCells? KeyTerms = null);
+
+/// <summary>One recorded change of a redline summary: the change's id, its clause (null when it has none), the position topic (null when no position covers it), a rating code and one line.</summary>
+public sealed record StoredRedlineItem(string ChangeId, string? Clause, string? Topic, string Rating, string Summary);
+
+/// <summary>One format-only change of a counterparty's markup: its id and clause. No text: a format-only change is only listed.</summary>
+public sealed record StoredFormatOnlyChange(string ChangeId, string? Clause);
+
+/// <summary>
+/// A redline summary as stored (<see cref="PlaybookRunRecordStore.RecordRedlineSummaryAsync"/>): the items in document order, the count of format-only changes and the first few of
+/// them, the reader's warning codes, the Action version that wrote the summary and the number of model calls it took. The last three live on the closing row.
+/// </summary>
+public sealed record StoredRedlineSummary(IReadOnlyList<StoredRedlineItem> Items, int FormatOnlyCount, IReadOnlyList<StoredFormatOnlyChange> FormatOnly)
+{
+    /// <summary>The distinct warning codes of the markup reader (<see cref="AgreementRedlineWarnings"/>: the closed set, in its order); empty when it raised none. Codes only, never a message.</summary>
+    public IReadOnlyList<string> Warnings { get; init; } = [];
+
+    /// <summary>The Action name and version that wrote the summary (<see cref="AgreementRedlineSummaryAction.Version"/>); null on a summary written before it was recorded.</summary>
+    public string? ActionVersion { get; init; }
+
+    /// <summary>How many model calls (batches of <see cref="AgreementRedlineLimits.SummaryBatchSize"/> changes) the summary took; 0 when no call was made or it was not recorded.</summary>
+    public int Batches { get; init; }
+}
+
+/// <summary>
+/// Task 021: the names, ids and content of the node-run rows of a redline summary: <c>change:{changeId}@{rating}</c> per change and the closing row
+/// <c>change:end@{count}</c>, for example <c>change:c3@deviates</c> and <c>change:end@12</c>. A <c>change:</c> row belongs to the review run it was written to
+/// and, like the engine and position rows, is hidden from every playbook run read by the one exclusion rule (<see cref="EngineNodeRunName.IsEngineRow"/>).
+/// The id of each row derives from the run and the change id (<see cref="RowId"/>; the rating is not part of it), so a repeated or concurrent delivery creates one
+/// row per change and the first answer stays. ADR-015: the NAME carries a change id and a rating code (and a count) only; the content is the bounded JSON of
+/// <see cref="SerializeChange"/>, written to <c>sprk_outputjson</c> by that one store method and read by that one store method.
+/// </summary>
+public static class RedlineChangeRowName
+{
+    /// <summary>The prefix of every redline row name.</summary>
+    public const string Prefix = "change:";
+
+    /// <summary>The most format-only changes listed in the closing row (the rest are counted): the bound the facade's limits state.</summary>
+    internal const int MaxFormatOnlyListed = 50;
+
+    private const string EndToken = "end";
+
+    private const char Separator = '@';
+
+    /// <summary>The longest stored summary line, clause, topic and change id the store accepts (the facade's limits are tighter; these only keep a row bounded whoever writes it).</summary>
+    private const int MaxSummaryChars = 400;
+
+    private const int MaxLabelChars = 100;
+
+    /// <summary>The id of the row that records a change on a run: a name-based id over the run and the change id ONLY (never the rating).</summary>
+    public static Guid RowId(Guid runId, string changeId)
+    {
+        if (changeId is null || !ChangeIdPattern.IsMatch(changeId))
+        {
+            throw new ArgumentException("A redline row names a change id.", nameof(changeId));
+        }
+
+        return EngineNodeRunName.RowId(runId, string.Concat(Prefix, changeId));
+    }
+
+    /// <summary>The id of the closing row of a run.</summary>
+    public static Guid EndRowId(Guid runId) => EngineNodeRunName.RowId(runId, string.Concat(Prefix, EndToken));
+
+    /// <summary>The row name of a change and a rating code. Anything that is not a change id and a lower-case rating code is an <see cref="ArgumentException"/>.</summary>
+    public static string Build(string changeId, string rating)
+    {
+        if (changeId is null || !ChangeIdPattern.IsMatch(changeId) || rating is null || !RatingPattern.IsMatch(rating))
+        {
+            throw new ArgumentException("A redline row names a change id and a rating code.");
+        }
+
+        return string.Concat(Prefix, changeId, Separator.ToString(), rating);
+    }
+
+    /// <summary>Reads a name written by <see cref="Build"/>; anything else (including the closing row) is false.</summary>
+    public static bool TryParse(string? name, out string changeId, out string rating)
+    {
+        changeId = string.Empty;
+        rating = string.Empty;
+        if (name is null || !name.StartsWith(Prefix, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var separator = name.LastIndexOf(Separator);
+        if (separator <= Prefix.Length)
+        {
+            return false;
+        }
+
+        var id = name[Prefix.Length..separator];
+        var code = name[(separator + 1)..];
+        if (!ChangeIdPattern.IsMatch(id) || !RatingPattern.IsMatch(code))
+        {
+            return false;
+        }
+
+        changeId = id;
+        rating = code;
+        return true;
+    }
+
+    /// <summary>The closing row's name: <c>change:end@{count}</c>.</summary>
+    public static string BuildEnd(int count)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(count);
+        return string.Concat(Prefix, EndToken, Separator.ToString(), count.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    /// <summary>Reads a name written by <see cref="BuildEnd"/>; anything else is false.</summary>
+    public static bool TryParseEnd(string? name, out int count)
+    {
+        count = 0;
+        var head = string.Concat(Prefix, EndToken, Separator.ToString());
+        return name is not null && name.StartsWith(head, StringComparison.Ordinal)
+            && int.TryParse(name.AsSpan(head.Length), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out count)
+            && BuildEnd(count) == name;
+    }
+
+    /// <summary>The bounded JSON a change row keeps: <c>{"clause","topic","summary"}</c> (null members omitted). Throws when a value is over the store's own bounds.</summary>
+    internal static string SerializeChange(StoredRedlineItem item)
+    {
+        if (item.Summary is null || item.Summary.Length == 0 || item.Summary.Length > MaxSummaryChars
+            || (item.Clause is not null && (item.Clause.Length == 0 || item.Clause.Length > MaxLabelChars))
+            || (item.Topic is not null && !TopicPattern.IsMatch(item.Topic)) || (item.Topic is not null && item.Topic.Length > MaxLabelChars))
+        {
+            throw new ArgumentException("A redline item is over the store's bounds.", nameof(item));
+        }
+
+        return System.Text.Json.JsonSerializer.Serialize(new ChangeContent(item.Clause, item.Topic, item.Summary), ContentJson);
+    }
+
+    /// <summary>Reads a change row's content; false (the row is ignored) when it is not what <see cref="SerializeChange"/> writes.</summary>
+    internal static bool TryReadChange(string? content, string changeId, string rating, out StoredRedlineItem item)
+    {
+        item = new StoredRedlineItem(changeId, null, null, rating, string.Empty);
+        if (string.IsNullOrWhiteSpace(content))
+        {
+            return false;
+        }
+
+        try
+        {
+            var read = System.Text.Json.JsonSerializer.Deserialize<ChangeContent>(content, ContentJson);
+            if (read?.Summary is not { Length: > 0 } summary || summary.Length > MaxSummaryChars
+                || (read.Topic is not null && !TopicPattern.IsMatch(read.Topic)))
+            {
+                return false;
+            }
+
+            item = new StoredRedlineItem(changeId, read.Clause, read.Topic, rating, summary);
+            return true;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// The closing row's JSON: <c>{"formatOnlyCount","formatOnly":[{"changeId","clause"}],"warnings":[code],"actionVersion","batches"}</c>, the list cut at
+    /// <see cref="MaxFormatOnlyListed"/>. <c>warnings</c> are the reader's closed codes (<see cref="AgreementRedlineWarnings"/>); <c>actionVersion</c> and <c>batches</c> say which
+    /// prompt wrote the summary and in how many calls (omitted when not set). Throws when a value is over the store's own bounds or a warning is not a code of the set.
+    /// </summary>
+    internal static string SerializeEnd(StoredRedlineSummary summary)
+    {
+        ArgumentNullException.ThrowIfNull(summary);
+        ArgumentOutOfRangeException.ThrowIfNegative(summary.FormatOnlyCount);
+        ArgumentNullException.ThrowIfNull(summary.FormatOnly);
+        ArgumentNullException.ThrowIfNull(summary.Warnings);
+        var listed = summary.FormatOnly.Take(MaxFormatOnlyListed).ToList();
+        if (listed.Any(f => f is null || !ChangeIdPattern.IsMatch(f.ChangeId) || (f.Clause is not null && (f.Clause.Length == 0 || f.Clause.Length > MaxLabelChars))))
+        {
+            throw new ArgumentException("A format-only change is over the store's bounds.", nameof(summary));
+        }
+
+        if (summary.Warnings.Any(w => !AgreementRedlineWarnings.IsKnown(w))
+            || (summary.ActionVersion is not null && !ActionVersionPattern.IsMatch(summary.ActionVersion))
+            || summary.Batches < 0 || summary.Batches > MaxBatches)
+        {
+            throw new ArgumentException("A redline summary's warnings, action version or batch count is over the store's bounds.", nameof(summary));
+        }
+
+        return System.Text.Json.JsonSerializer.Serialize(
+            new EndContent(
+                Math.Max(summary.FormatOnlyCount, listed.Count), listed, AgreementRedlineWarnings.Distinct(summary.Warnings), summary.ActionVersion,
+                summary.Batches > 0 ? summary.Batches : null),
+            ContentJson);
+    }
+
+    /// <summary>
+    /// Reads the closing row's content into a summary with no items (the change rows are the items); false (the row is ignored, so the summary is not committed) when it is
+    /// not what <see cref="SerializeEnd"/> writes. The optional members are read leniently: a warning code outside the set reads as <c>other</c>, an action version or a batch
+    /// count that is not well formed reads as not recorded.
+    /// </summary>
+    internal static bool TryReadEnd(string? content, out StoredRedlineSummary end)
+    {
+        end = new StoredRedlineSummary([], 0, []);
+        if (string.IsNullOrWhiteSpace(content))
+        {
+            return false;
+        }
+
+        try
+        {
+            var read = System.Text.Json.JsonSerializer.Deserialize<EndContent>(content, ContentJson);
+            if (read?.FormatOnly is null || read.FormatOnlyCount < read.FormatOnly.Count || read.FormatOnly.Count > MaxFormatOnlyListed
+                || read.FormatOnly.Any(f => f is null || f.ChangeId is null || !ChangeIdPattern.IsMatch(f.ChangeId)))
+            {
+                return false;
+            }
+
+            end = new StoredRedlineSummary([], read.FormatOnlyCount, read.FormatOnly)
+            {
+                Warnings = AgreementRedlineWarnings.Distinct(read.Warnings ?? []),
+                ActionVersion = read.ActionVersion is { } version && ActionVersionPattern.IsMatch(version) ? version : null,
+                Batches = read.Batches is { } batches and > 0 and <= MaxBatches ? batches : 0,
+            };
+            return true;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return false;
+        }
+    }
+
+    private sealed record ChangeContent(string? Clause, string? Topic, string? Summary);
+
+    private sealed record EndContent(
+        int FormatOnlyCount, IReadOnlyList<StoredFormatOnlyChange> FormatOnly, IReadOnlyList<string>? Warnings = null, string? ActionVersion = null, int? Batches = null);
+
+    /// <summary>The most model calls a summary can take: one per change at the very most.</summary>
+    private const int MaxBatches = AgreementRedlineLimits.MaxSubstantiveChanges;
+
+    private static readonly System.Text.Json.JsonSerializerOptions ContentJson = new(System.Text.Json.JsonSerializerDefaults.Web)
+    {
+        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
+    // The change id the markup reader writes (c1, c2, ...), bounded; the rating and topic shapes the position rows use. \z so a trailing newline fails.
+    private static readonly System.Text.RegularExpressions.Regex ChangeIdPattern = new(
+        @"^c[1-9][0-9]{0,5}\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.Compiled,
+        TimeSpan.FromMilliseconds(100));
+
+    // The Action name and version (AGREEMENT-REDLINE-SUMMARY@v1), bounded.
+    private static readonly System.Text.RegularExpressions.Regex ActionVersionPattern = new(
+        @"^[A-Z][A-Z0-9-]{0,62}@v[1-9][0-9]{0,2}\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.Compiled,
+        TimeSpan.FromMilliseconds(100));
+
+    private static readonly System.Text.RegularExpressions.Regex RatingPattern = new(
+        @"^[a-z][a-z_]{0,39}\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.Compiled,
+        TimeSpan.FromMilliseconds(100));
+
+    private static readonly System.Text.RegularExpressions.Regex TopicPattern = new(
+        @"^[a-z]+\.[a-z0-9-]+\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.Compiled,
+        TimeSpan.FromMilliseconds(100));
+}
+
+/// <summary>
+/// Task 020: the name of the node-run row that records one position's outcome on a general contract review run:
+/// <c>position:{topicId}@{outcome}</c>, for example <c>position:msa.term@deviates_edited</c>. A review run has no playbook, so no
+/// playbook run read returns its node rows (<see cref="PlaybookRunRecordStore.GetOwnedRunAsync"/> refuses a run with no playbook); the
+/// review read here is the only reader, and the one exclusion rule (<see cref="EngineNodeRunName.IsEngineRow"/>) hides these rows from a
+/// playbook run's node view all the same, so a row written to a run that has a playbook can never show as one of its nodes. The id of each row derives from the run id and the topic (<see cref="RowId"/>; the outcome is not part of it),
+/// so a repeated or a concurrent completion creates one row per topic and the first outcome stays. ADR-015: the name carries a topic id and an outcome code only.
+/// </summary>
+public static class PositionOutcomeRowName
+{
+    /// <summary>The prefix of every position-outcome row name.</summary>
+    public const string Prefix = "position:";
+
+    private const char OutcomeSeparator = '@';
+
+    /// <summary>The longest row name (the store's <c>sprk_name</c> bound): a longer one is refused, never shortened.</summary>
+    internal const int MaxNameLength = 200;
+
+    /// <summary>
+    /// The id of the row that records a topic's outcome on a run: a name-based id over the run and the topic ONLY (never the outcome), so a
+    /// second create for the same topic fails on the primary key whatever outcome it carries, and the first outcome recorded is the one that stays.
+    /// </summary>
+    public static Guid RowId(Guid runId, string topicId)
+    {
+        if (topicId is null || !TopicPattern.IsMatch(topicId))
+        {
+            throw new ArgumentException("A position outcome row names a topic id.", nameof(topicId));
+        }
+
+        return EngineNodeRunName.RowId(runId, string.Concat(Prefix, topicId));
+    }
+
+    /// <summary>The row name for a topic and an outcome code. Anything that is not a topic id and a lower-case outcome code is an <see cref="ArgumentException"/>.</summary>
+    public static string Build(string topicId, string outcome)
+    {
+        if (topicId is null || !TopicPattern.IsMatch(topicId) || outcome is null || !OutcomePattern.IsMatch(outcome)
+            || Prefix.Length + topicId.Length + 1 + outcome.Length > MaxNameLength)
+        {
+            throw new ArgumentException("A position outcome row names a topic id and an outcome code.");
+        }
+
+        return string.Concat(Prefix, topicId, OutcomeSeparator.ToString(), outcome);
+    }
+
+    /// <summary>Reads a name written by <see cref="Build"/>; anything else is false.</summary>
+    public static bool TryParse(string? name, out string topicId, out string outcome)
+    {
+        topicId = string.Empty;
+        outcome = string.Empty;
+        if (name is null || !name.StartsWith(Prefix, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var separator = name.LastIndexOf(OutcomeSeparator);
+        if (separator <= Prefix.Length)
+        {
+            return false;
+        }
+
+        var topic = name[Prefix.Length..separator];
+        var code = name[(separator + 1)..];
+        if (!TopicPattern.IsMatch(topic) || !OutcomePattern.IsMatch(code))
+        {
+            return false;
+        }
+
+        topicId = topic;
+        outcome = code;
+        return true;
+    }
+
+    // The same shapes the agent-positions schema and the position-plan facade enforce (topic ids and outcome codes), with \z so a trailing newline fails.
+    private static readonly System.Text.RegularExpressions.Regex TopicPattern = new(
+        @"^[a-z]+\.[a-z0-9-]+\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.Compiled,
+        TimeSpan.FromMilliseconds(100));
+
+    private static readonly System.Text.RegularExpressions.Regex OutcomePattern = new(
+        @"^[a-z][a-z_]{0,39}\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.Compiled,
+        TimeSpan.FromMilliseconds(100));
+}
+
+/// <summary>
+/// Task 012: a stored review run read back for its starter (<see cref="PlaybookRunRecordStore.GetOwnedReviewRunAsync"/>): identifiers,
+/// the conversation hash and the start time only.
+/// </summary>
+public sealed record StoredReviewRun(
+    Guid RunId,
+    string? RouteCode,
+    string? ReviewRef,
+    string? ConversationHash,
+    DateTimeOffset? StartedAt,
+    DateTimeOffset? CompletedAt = null);
+
+/// <summary>Task 014 part B: a review run's id and state (<see cref="PlaybookRunRecordStore.GetReviewRunHeaderAsync"/>).</summary>
+public sealed record ReviewRunHeader(Guid RunId, PlaybookRunState State);
+
+/// <summary>The closed result of <see cref="PlaybookRunRecordStore.CreateEngineDispatchRowAsync"/>.</summary>
+public enum EngineDispatchRow
+{
+    /// <summary>The Running row was created by this call.</summary>
+    Created,
+
+    /// <summary>A Running row of this dispatch already exists: nothing was created.</summary>
+    AlreadyRunning,
+
+    /// <summary>The row of this dispatch is already Completed, Failed or Skipped: nothing was created; the attempt cannot be dispatched again.</summary>
+    AlreadyEnded,
+}
+
+/// <summary>An engine-dispatch row's outcome and the closed code it was ended with (<see cref="PlaybookRunRecordStore.GetEngineRowStateAsync"/>).</summary>
+public sealed record EngineRowState(PlaybookNodeRunOutcome Outcome, string? ErrorCode);
+
+/// <summary>The closed result of <see cref="PlaybookRunRecordStore.CompleteEngineNodeRunAsync"/>.</summary>
+public enum EngineNodeRunCompletion
+{
+    /// <summary>This call moved the dispatch row from Running to Completed or Failed.</summary>
+    Completed,
+
+    /// <summary>The row was already Completed, Failed or Skipped, or another completion won the race: nothing was written by this call.</summary>
+    AlreadyTerminal,
+
+    /// <summary>No dispatch row of this name exists on this run: this dispatch was never recorded.</summary>
+    NotFound,
+
+    /// <summary>The parent run is no longer Running: the row was marked Failed (never Completed) and the engine's result is not to be used.</summary>
+    ParentNotRunning,
 }
 
 /// <summary>The node-level values written to <c>sprk_playbooknoderun</c>.</summary>
@@ -1622,7 +3200,7 @@ public sealed record StoredPlaybookRun(
             DocumentIds = DocumentIds,
             UserContext = null,
             NodeDetails = Nodes
-                .Where(n => n.Outcome != PlaybookNodeRunOutcome.Skipped)
+                .Where(n => n.Outcome is PlaybookNodeRunOutcome.Completed or PlaybookNodeRunOutcome.Failed) // Skipped and Running are not detail rows
                 .Select(n => new NodeRunDetail
                 {
                     NodeId = n.NodeId,

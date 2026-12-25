@@ -34,6 +34,15 @@ public static class RegardingFieldMap
         All.Select(x => x.RegardingField).ToArray();
 
     /// <summary>
+    /// Every regarding lookup that files a <c>sprk_communication</c> under a record: <see cref="AllRegardingFields"/> and the IP right
+    /// and IP family lookups. Whether a Message is filed (never a Direct message) is asked over this list. The IP lookups are not in
+    /// <see cref="All"/>, whose readers also address the thread, which has neither column; when they join it (#4023), this list is
+    /// <see cref="AllRegardingFields"/> again.
+    /// </summary>
+    public static readonly IReadOnlyList<string> FilingRegardingFields =
+        [.. All.Select(x => x.RegardingField), "sprk_regardingipright", "sprk_regardingipfamily"];
+
+    /// <summary>
     /// The one regarding family member <c>sprk_communication</c> carries and <c>sprk_communicationthread</c> does not
     /// (verified against the thread's metadata 2026-08-03; pinned to the SpaarkeMaster entity sources by
     /// <c>CommunicationThreadRegardingColumnsSchemaAgreementTests</c>). Selecting it from the thread faults the whole read.
@@ -52,6 +61,21 @@ public static class RegardingFieldMap
     /// <summary>The field names of <see cref="ThreadRegardingFields"/>, for a column projection.</summary>
     public static readonly IReadOnlyList<string> ThreadRegardingColumns =
         ThreadRegardingFields.Select(x => x.RegardingField).ToArray();
+
+    /// <summary>
+    /// #4654: whether a row that carries both records is regarding <paramref name="entityType"/> rather than
+    /// <paramref name="other"/>: the first in the priority order of <see cref="All"/>, whose default thread a Message that names no
+    /// thread joins (<c>ThreadResolver</c>). <c>false</c> for an unmapped type.
+    /// </summary>
+    public static bool ComesBefore(string entityType, string other)
+    {
+        var order = All.Select(x => x.EntityLogicalName).ToList();
+        var (mine, theirs) = (IndexIn(order, entityType), IndexIn(order, other));
+        return mine >= 0 && theirs >= 0 && mine < theirs;
+
+        static int IndexIn(List<string> names, string name) =>
+            names.FindIndex(x => string.Equals(x, name.Trim(), StringComparison.OrdinalIgnoreCase));
+    }
 
     /// <summary>Resolve the regarding lookup field for an entity logical name; null when unmapped.</summary>
     public static string? FieldFor(string entityLogicalName) =>

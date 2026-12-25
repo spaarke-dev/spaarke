@@ -54,7 +54,7 @@ Copy the real file rather than this sketch: `SemanticSearchControl/SemanticSearc
 ## Build and deploy
 
 - **Production build: `npm run build:prod`** in the control's folder — not `npm run build`, not `npm run build -- --mode production` (FAILURE-MODES AP-1). `npm run start` runs the test harness.
-- **Deploy: `/pcf-deploy`** (build:prod → version bump → pack → solution-ZIP import). `pac pcf push` is a dev-loop convenience only, never a release path. The version-bump file list, Custom Page republish and cache-refresh steps are in the skill and [`docs/guides/PCF-DEPLOYMENT-GUIDE.md`](../../../docs/guides/PCF-DEPLOYMENT-GUIDE.md).
+- **Deploy: `/pcf-deploy`** (build:prod → version bump → pack → solution-ZIP import). It is the only PCF deploy procedure; never `pac pcf push` (it asks for confirmation). The version-bump file list, Custom Page republish and cache-refresh steps are in the skill and [`docs/guides/PCF-DEPLOYMENT-GUIDE.md`](../../../docs/guides/PCF-DEPLOYMENT-GUIDE.md).
 
 ## Version footer (MANDATORY)
 

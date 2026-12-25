@@ -9,9 +9,9 @@ using DataverseEntity = Microsoft.Xrm.Sdk.Entity;
 namespace Sprk.Bff.Api.Services.Communication;
 
 /// <summary>
-/// Materializes a messaging (ACS Chat) file attachment into Spaarke's channel-agnostic storage model
+/// Materializes a Message's file attachment into Spaarke's channel-agnostic storage model
 /// (design §6.4, FR-14):
-/// <c>ACS/file → SPE (SpeFileStore) → sprk_document → sprk_document.sprk_relatedcommunication lookup +
+/// <c>file → SPE (SpeFileStore) → sprk_document → sprk_document.sprk_relatedcommunication lookup +
 /// sprk_communicationattachment intersection</c>.
 /// </summary>
 /// <remarks>
@@ -153,7 +153,7 @@ public sealed class MessageAttachmentMaterializer
     /// <summary>
     /// Materializes one chat attachment. Enforces <c>CHAT-ATTACHMENT-POLICY.md</c> FIRST; on pass, uploads the
     /// binary to SPE and creates the governed <c>sprk_document</c> + <c>sprk_communicationattachment</c> links,
-    /// returning the reference the ACS message carries. On a policy violation returns a rejected result carrying
+    /// returning the reference to the stored copy. On a policy violation returns a rejected result carrying
     /// RFC 7807 <see cref="ProblemDetails"/> (ADR-019) — nothing is uploaded and no record is created.
     /// </summary>
     public async Task<MaterializeAttachmentResult> MaterializeAsync(
@@ -366,7 +366,7 @@ public sealed class MessageAttachmentMaterializer
             "{DocumentId}, CommunicationAttachmentId: {AttachmentId}, GraphItemId: {GraphItemId}, CorrelationId: {CorrelationId}",
             request.FileName, request.CommunicationId, documentId.Value, attachmentId, fileHandle.Id, request.CorrelationId);
 
-        // The reference the ACS message carries — SPE is the store; the binary is NEVER placed on the ACS message.
+        // The reference to the stored copy — SPE is the store; the binary is never placed on the message row.
         var reference = new MessageAttachmentReference
         {
             DocumentId = documentId.Value,
@@ -395,7 +395,7 @@ public sealed class MessageAttachmentMaterializer
     }
 
     /// <summary>The columns of the message <see cref="DecideFilingAsync"/> reads: its typed regarding lookups, type, status and thread.</summary>
-    private static readonly string[] FilingDecisionColumns = Engine.RegardingFieldMap.AllRegardingFields
+    private static readonly string[] FilingDecisionColumns = Engine.RegardingFieldMap.FilingRegardingFields
         .Append("sprk_communicationtype")
         .Append("sprk_associationstatus")
         .Append(Sprk.Bff.Api.Services.Access.DirectMessageParticipantShares.ThreadLookup)
@@ -788,7 +788,7 @@ public sealed record MaterializeAttachmentRequest
 }
 
 /// <summary>
-/// The reference the ACS message carries after a successful materialization — SPE is the store, so this
+/// The reference to the stored copy after a successful materialization — SPE is the store, so this
 /// points at the governed <c>sprk_document</c> + its SPE drive-item, never the binary itself.
 /// </summary>
 public sealed record MessageAttachmentReference
@@ -822,7 +822,7 @@ public sealed record MessageAttachmentReference
 /// </summary>
 public sealed record MaterializeAttachmentResult
 {
-    /// <summary>The reference the ACS message carries; non-null on success.</summary>
+    /// <summary>The reference to the stored copy; non-null on success.</summary>
     public MessageAttachmentReference? Reference { get; init; }
 
     /// <summary>The RFC 7807 problem describing a rejection; non-null on failure.</summary>

@@ -207,9 +207,9 @@ public sealed partial class RecordRepairModeTests
         _world.Directory.Row("sprk_ipright", id).Attributes.Should().NotContainKeys("sprk_title", IpFamilyValues.Column);
     }
 
-    // This case is settled in the mapping code; the test holds what Repair does with it today.
+    // The parent right counts for the Secure decision only (RecordOwnershipContext.FilingParentsOf), so the right's own family is the source.
     [Fact]
-    public async Task ARightUnderItsFamily_WithAParentRightOfAnotherFamily()
+    public async Task ARightWithAParentRightOfAnotherFamily_IsFilledFromItsOwnFamily_WithTheEntriesInTheSameWrite()
     {
         var (otherFamily, parentRight) = (Guid.NewGuid(), Guid.NewGuid());
         var id = RightUnderItsFamily(values: new() { ["sprk_parentrightid"] = new EntityReference("sprk_ipright", parentRight) });
@@ -221,10 +221,11 @@ public sealed partial class RecordRepairModeTests
 
         var outcome = await _world.RepairAsync("sprk_ipright", id);
 
-        _world.Writes.Should().BeEmpty();
-        outcome.Status.Should().Be(RecordRepairStatus.NothingToRepair);
-        outcome.Fields.Should().ContainSingle(f => f.Part == RecordRepairPart.Mapping)
-            .Which.ReasonCode.Should().Be("record_repair.mapping_source_undetermined");
+        outcome.Status.Should().Be(RecordRepairStatus.Repaired);
+        var write = OnlyWrite();
+        write["sprk_title"].Should().Be("The family's");
+        write["sprk_goodsnotes"].Should().Be("Bolts");
+        write[IpFamilyValues.Column].Should().Be($"1;{Entry(id, "sprk_goodsnotes", "Bolts")};{Entry(id, "sprk_title", "The family's")}");
     }
 
     [Fact]

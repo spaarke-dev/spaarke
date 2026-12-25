@@ -10,7 +10,7 @@
  * @see ADR-012 — Shared Component Library
  */
 import type * as React from 'react';
-import type { IUploadedFile } from '../FileUpload/fileUploadTypes';
+import type { IUploadedFile, IHostStagedFile } from '../FileUpload/fileUploadTypes';
 import type { ILookupItem } from '../../types/LookupTypes';
 import type { IWizardSuccessConfig } from '../Wizard/wizardShellTypes';
 import type { AssociationResult, EntityTypeOption } from '../AssociateToStep/types';
@@ -277,15 +277,38 @@ export interface ICreateRecordWizardConfig {
    */
   hideFilesStep?: boolean;
   /**
-   * When `true`, the "Next Steps" follow-on step is omitted entirely, so the entity's info step is the last one and carries
-   * Finish. For a wizard that offers no follow-on actions.
+   * When `true`, the "Next Steps" step is omitted entirely from the wizard's
+   * step sequence — not merely skippable, but never built — so none of its
+   * follow-on actions (Send Email, Assign Work, Create Event, or a custom
+   * `followOnCards` set) can be chosen, and Finish completes from the
+   * entity-info step with `selectedActions` empty.
    *
-   * Added by spaarke-ip-module-r1 task 042 for `CreateIpRightWizard` (an IP right has no follow-on card set; FR-25 names none).
-   * Opt-in, like `hideFilesStep`: every other consumer omits it and keeps its `Next Steps` step exactly as before.
+   * Added by spaarkeai-mcp-bff-api-r3 task 027 (FR-16, FR-04d) for the
+   * Microsoft 365 Copilot record-create widget (owner decision: no Next Steps
+   * in Copilot), and used by `CreateIpRightWizard` (spaarke-ip-module-r1 task
+   * 042: an IP right has no follow-on actions). Every other consumer omits this field, preserving the exact
+   * pre-existing step sequence (`[Associate To?] → Add file(s) → Entity info
+   * → Next Steps`) — fully backward compatible, opt-in only.
    *
    * Defaults to `false`/undefined (Next Steps step present, as before).
    */
   hideNextSteps?: boolean;
+  /**
+   * Files the HOST already holds, shown in "Add file(s)" as added and read-only
+   * (spaarkeai-mcp-bff-api-r3 task 030, FR-04, FR-16).
+   *
+   * Added for the Microsoft 365 Copilot record-create widget, where the files
+   * are staged on the server and saved with the record by the host (owner
+   * decision: notes/decisions.md "Task 029 — host-staged files"). When set —
+   * even to an empty array — the step has no drop zone, no remove button, no
+   * existing-record picker and ignores `initialFiles`, so the wizard's own file
+   * list (`IFinishContext.uploadedFiles`) stays empty and nothing is uploaded at
+   * Finish. The entity wizard passes the same files to its AI pre-fill
+   * (`useAiPrefill`'s `hostStagedFiles`). Plain data only (ADR-012).
+   *
+   * Every other consumer omits this field — the step behaves exactly as before.
+   */
+  hostStagedFiles?: ReadonlyArray<IHostStagedFile>;
   /**
    * When `true`, the "Add file(s)" step is REQUIRED: the Skip button is hidden and
    * Next stays disabled until the user uploads at least one file OR picks an existing

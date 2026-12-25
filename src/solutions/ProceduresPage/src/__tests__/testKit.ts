@@ -30,6 +30,7 @@ export function version(overrides: Partial<ProcedureVersionView> = {}): Procedur
 /** Every write permitted: the state tests start from these and the permission tests take flags away. */
 export const ALL_PERMITTED: Required<ProcedurePermissions> = {
   canEdit: true, canAddVersion: true, canChangeVersion: true, canPublish: true, canRetireVersion: true, canRetire: true,
+  canImportRateCards: true, canManageRateCards: true,
 };
 export const VERSION_PERMITTED: Required<Pick<ProcedureVersionView, VersionPermissionFlag>> = { canUploadFile: true, canDraft: true };
 

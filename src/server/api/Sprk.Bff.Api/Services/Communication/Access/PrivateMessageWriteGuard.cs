@@ -146,10 +146,10 @@ internal static class PrivateMessageWriteGuard
         logger.LogWarning(
             "Refusing the update of {Entity} {RecordId}: it is a private message, which is never filed or moved to another thread " +
             "({Code}; columns {Columns}). The change was NOT written.",
-            CommunicationTable, recordId, RecordOwnerRefusal.PrivateMessageNotFileable,
+            CommunicationTable, recordId, PrivateContextReference.NotFileableCode,
             string.Join(",", written.Where(c => TriggerSet.Contains(SecureRootInheritance.NormalizeColumn(c)))));
         return RecordOwnerResolution.Refused(
-            RecordOwnerRefusal.PrivateMessageNotFileable,
+            PrivateContextReference.NotFileableCode,
             "a private message stays between its two participants: it is never filed to a record and never moved to another thread");
     }
 }

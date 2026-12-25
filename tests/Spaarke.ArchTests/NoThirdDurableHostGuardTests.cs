@@ -62,7 +62,8 @@ namespace Spaarke.ArchTests;
 /// <c>IEngineCompletionHandler</c> that intake's completion job reaches through the interface, and the follow-up handler resolves
 /// <c>PlaybookRunRecordStore</c> from its scope. By the limits above this guard reports nothing for it, so it has no Baseline entry.
 /// The owner approved the shape as a one-shot hand-off, not a runner; contracts-r2's own source-scan guard proves the follow-up
-/// handler sends nothing. Task 063 folds it into the runner core's run kinds.</para>
+/// handler sends nothing. Until task 063l (raised straight after contracts-r2's first master merge) folds it into the runner core's
+/// run kinds, <c>ContractReviewJobHandler</c> is the one allowed exception to this census; 063l removes this paragraph.</para>
 /// </summary>
 public sealed class NoThirdDurableHostGuardTests
 {

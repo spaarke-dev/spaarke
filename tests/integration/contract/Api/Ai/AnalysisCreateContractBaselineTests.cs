@@ -100,6 +100,10 @@ public sealed class AnalysisCreateContractBaselineTests
 
     private static string Forbidden403(string reasonCode) => Forbidden403Prefix + "\"" + reasonCode + "\"}";
 
+    /// <summary>#4489: a check that could not be made says so and asks for a retry; every other 403 keeps "Access denied".</summary>
+    private const string SystemFailure403 =
+        """{"type":"https://tools.ietf.org/html/rfc9110#section-15.5.4","title":"Forbidden","status":403,"detail":"Your permission to do this could not be checked. Try again.","reasonCode":"sdap.access.error.system_failure"}""";
+
     // ---- 400 ----------------------------------------------------------------------------------------------------------
 
     [Fact(DisplayName = "031 baseline 400: a body with no document")]
@@ -179,7 +183,7 @@ public sealed class AnalysisCreateContractBaselineTests
 
         var response = await host.SendAsync(Create(new { name = "A", documentId, playbookId }));
 
-        await AssertFrozenAsync(response, HttpStatusCode.Forbidden, ProblemJson, Forbidden403("sdap.access.error.system_failure"));
+        await AssertFrozenAsync(response, HttpStatusCode.Forbidden, ProblemJson, SystemFailure403);
         (await response.Content.ReadAsStringAsync()).Should().NotContain("secret detail");
     }
 
