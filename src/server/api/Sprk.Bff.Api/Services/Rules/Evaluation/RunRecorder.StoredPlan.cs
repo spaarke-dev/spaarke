@@ -43,9 +43,17 @@ public partial class RunRecorder
         return await ReadPlanAsync(item.Row.GetAttributeValue<string>(EngineEventColumns.RunId), rightId,
             run => run == source ? Task.FromResult(true) : IsAboutAsync(run), ct).ConfigureAwait(false);
 
-        async Task<bool> IsAboutAsync(Guid action) => action == checkedAction
-            || (await EvaluateActionJobHandler.ReadActionAsync(_entities, action, ct).ConfigureAwait(false) is { } row
-                && (await EvaluateActionJobHandler.ActionRightOfAsync(_entities, row.Row, ct).ConfigureAwait(false)).RightId == rightId);
+        async Task<bool> IsAboutAsync(Guid action)
+        {
+            if (action == checkedAction)
+                return true;
+            if (await EvaluateActionJobHandler.ReadActionAsync(_entities, action, ct).ConfigureAwait(false) is not { } row)
+                return false;
+            var right = await EvaluateActionJobHandler.ActionRightOfAsync(_entities, row.Row, ct).ConfigureAwait(false);
+            if (right.SealReason is { } reason)
+                EngineRowSeal.LogRefused(_logger, action, reason, "Action of a stored plan");
+            return right.RightId == rightId;
+        }
     }
 
     /// <summary>The one reading of a stored plan: a trusted run row of the right, of an Action <paramref name="isOfAction"/> accepts.</summary>

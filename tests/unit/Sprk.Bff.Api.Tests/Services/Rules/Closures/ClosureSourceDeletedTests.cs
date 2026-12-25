@@ -1,5 +1,6 @@
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Closures;
@@ -233,7 +234,7 @@ public sealed class ClosureSourceDeletedTests
         task.Attributes.Remove(EngineEventColumns.EngineRight);
         task.Sealed();
 
-        (await ClosureRight.Over(_rig.Dataverse.Object)(task, ClosureTestRig.SourceAction, ClosureTestRig.Right, ClosureTestRig.Engine, CancellationToken.None))
+        (await ClosureRight.Over(_rig.Dataverse.Object, NullLogger.Instance)(task, ClosureTestRig.SourceAction, ClosureTestRig.Right, ClosureTestRig.Engine, CancellationToken.None))
             .Should().Be(ClosureRightCheck.NoTrustedRight);
         (await SendAsync(confirm: false)).Should().NotBeNull();
         NothingWritten();

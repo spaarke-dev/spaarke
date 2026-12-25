@@ -185,7 +185,7 @@ internal sealed partial class ClosureService
 
             // Task 405h: the Task is not verified, so nothing is closed, its group included.
             if (EngineTaskOrigin.Reasons.IsSeal(stampRefusal))
-                return ClosureResult.Refused(SealRefusal(taskId, stampRefusal, "close", "The Task's rules marking could not be verified, so it cannot be closed here. Ask an administrator to check the Task."));
+                return ClosureResult.Refused(SealRefusal(taskId, stampRefusal, "close", CloseNotVerifiedText));
 
             _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: its link to its source Action is not the engine's ({Reason}); nothing written.", taskId, stampRefusal);
             return ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.StampMismatch,
@@ -530,7 +530,8 @@ internal sealed partial class ClosureService
                 return ClosureResult.Refused(StatusCodes.Status409Conflict, ClosureCodes.AlreadyClosed, "The Task or a task of its group was closed meanwhile. Try again.");
             default:
                 _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: the close was refused ({ReasonCode}); nothing written.", taskId, written.ReasonCode);
-                return ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.WriteRefused, "The Task cannot be closed.", written.ReasonCode);
+                return ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.WriteRefused,
+                    written.ReasonCode == ExecutorCodes.SealRefused ? CloseNotVerifiedText : "The Task cannot be closed.", written.ReasonCode);
         }
 
         if (openRecord is not null && openRecord.Closure != renewal.Close!.Closure)
@@ -556,6 +557,8 @@ internal sealed partial class ClosureService
                 renewalAlreadyPaid: finished.Close?.AlreadyPaid == true, renewalRecordNeedsCorrection: renewal.RowProblem is not null, closing.Token)
             .ConfigureAwait(false);
     }
+
+    private const string CloseNotVerifiedText = "The Task's rules marking could not be verified, so it cannot be closed here. Ask an administrator to check the Task.";
 
     /// <summary>
     /// Task 405h: the one refusal of a row whose seal is missing or different, by a close and by a confirmation: 422

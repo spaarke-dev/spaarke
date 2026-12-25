@@ -7,6 +7,7 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Admin;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Notify;
 
@@ -300,7 +301,12 @@ internal sealed class MissSweepService
         if (!verdict.Missed)
         {
             Count(counts, verdict.ReasonCode!);
-            if (verdict.ReasonCode != MissDecision.NotYetDueCode)
+            if (verdict.ReasonCode == ExecutorCodes.SealRefused)
+            {
+                // Task 405h: the event of a refused row. An overdue one has its review item and that item's own warning (above).
+                EngineRowSeal.VerifyAndLog(row, app, _logger, "miss sweep");
+            }
+            else if (verdict.ReasonCode != MissDecision.NotYetDueCode)
             {
                 _logger.LogInformation("[RULES-MISS] Task {TaskId} not marked missed ({Code}): correlation {CorrelationId}.",
                     row.Id, verdict.ReasonCode, correlationId);

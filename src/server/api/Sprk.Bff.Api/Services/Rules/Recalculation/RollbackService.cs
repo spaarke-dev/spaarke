@@ -236,7 +236,11 @@ internal sealed class RollbackService
         var held = new List<HeldByTheRun>();
         foreach (var row in rows)
         {
-            if (EngineRowSeal.VerifyAndLog(row, app, _logger, "rollback").Verified is { } own && HeldFieldChange.TryParseKey(own.IntentKey) is { } key)
+            // The event of a refused row only after the K3 answer, as compute gives it.
+            var verdict = EngineRowSeal.Verify(row, app);
+            if (verdict.IsSealReason && (await _fields.HeldSecureAsync(row.Id, ct).ConfigureAwait(false)).Reason is null)
+                EngineRowSeal.LogRefused(_logger, row.Id, verdict.Reason, "rollback");
+            if (verdict.Verified is { } own && HeldFieldChange.TryParseKey(own.IntentKey) is { } key)
                 held.Add(new HeldByTheRun(row.Id, key.TargetId, key.Column, key.ProposedValue,
                     row.GetAttributeValue<OptionSetValue>(EventStateColumns.StatusCode) is not { } status || EventStatusCode.IsOpenWork(status.Value)));
         }

@@ -221,7 +221,11 @@ internal static class EngineEventColumns
         ArgumentNullException.ThrowIfNull(row);
         var verdict = EngineRowSeal.Verify(row, app);
         if (verdict.Verified is not { } verified)
-            return new EngineRightRead(null, verdict.IsSealReason ? Core.ExecutorCodes.SealRefused : EngineRightNotEngineRowCode);
+        {
+            return verdict.IsSealReason
+                ? new EngineRightRead(null, Core.ExecutorCodes.SealRefused, verdict.Reason)
+                : new EngineRightRead(null, EngineRightNotEngineRowCode);
+        }
 
         return verified.RightId is { } right && right != Guid.Empty
             ? new EngineRightRead(right, null)
@@ -272,6 +276,7 @@ internal sealed record OfficeZoneRead(DateTimeZone? Zone, string? ReasonCode);
 
 /// <summary>
 /// Task 411c R3: what <see cref="EngineEventColumns.ReadEngineRight"/> read. Exactly one of <paramref name="RightId"/> and
-/// <paramref name="ReasonCode"/> is set: the right, or the stable code of why there is none.
+/// <paramref name="ReasonCode"/> is set: the right, or the stable code of why there is none. <paramref name="SealReason"/> is the check's own reason, with
+/// <see cref="Core.ExecutorCodes.SealRefused"/> only: the caller that refuses the row logs it (<see cref="EngineRowSeal.LogRefused"/>).
 /// </summary>
-internal sealed record EngineRightRead(Guid? RightId, string? ReasonCode);
+internal sealed record EngineRightRead(Guid? RightId, string? ReasonCode, string? SealReason = null);

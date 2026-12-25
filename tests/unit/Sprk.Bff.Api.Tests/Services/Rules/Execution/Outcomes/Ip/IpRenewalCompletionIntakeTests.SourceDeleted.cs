@@ -44,7 +44,11 @@ public sealed partial class IpRenewalCompletionIntakeTests
         _world.Writes.SelectMany(w => w).Should().NotContain(w => w.Id == MissWorld.SourceAction);
         Copy(_world.Rows[MissWorld.SourceAction]).Should().BeEquivalentTo(before);
         ReadsOfTheSource.Should().Be(1);
+        SealLines.Should().Be(0, "the claim's Action is verified");
     }
+
+    /// <summary>The refusals of the claim's Action the intake logged.</summary>
+    private int SealLines => _log.Entries.Count(e => e.Text.StartsWith("[RULES-SEAL]", StringComparison.Ordinal) && e.Text.Contains(MissWorld.SourceAction.ToString()));
 
     public static TheoryData<string> RefusedClaimActions() => new(SourceDeletedTestData.Refused.Keys);
 
@@ -59,6 +63,7 @@ public sealed partial class IpRenewalCompletionIntakeTests
 
         NothingWritten(task);
         ReadsOfTheSource.Should().Be(0);
+        SealLines.Should().Be(EngineRowSeal.Verify(_world.Rows[MissWorld.SourceAction], MissWorld.App).IsSealReason ? 1 : 0);
     }
 
     [Fact(DisplayName = "405h must-fire: an empty link is refused while the source Action exists, also when that Action came back after it was deleted; whether it exists is read on each raise")]

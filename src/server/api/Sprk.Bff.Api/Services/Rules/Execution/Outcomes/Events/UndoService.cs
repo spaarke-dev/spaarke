@@ -34,6 +34,10 @@ internal static class UndoCodes
         "The earlier Action this one came from was deleted, or its link was removed, so this can't be undone here. " +
         "You can still open the Tasks it created and change them, or close those that can be closed, one by one.";
 
+    /// <summary>What a person is told when the completion Action is not verified (<see cref="Core.ExecutorCodes.SealRefused"/>, task 405h).</summary>
+    internal const string NotVerifiedDetail =
+        "This can't be undone here: the rules engine cannot use the Action, because its record is not verified. Ask the rules administrator.";
+
     /// <summary>Every code, for the length test.</summary>
     internal static readonly IReadOnlyList<string> All = [NotEngineAction, Touched, EvaluationPending, RunTampered, SourceActionDeleted];
 }
@@ -126,7 +130,11 @@ internal sealed class UndoService
         if (verdict.Reason == EngineRowSeal.SealMismatch && action[0].GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction) is null)
             return new UndoDecision(UndoState.Refused, [], [], UndoCodes.SourceActionDeleted, UndoCodes.SourceActionDeletedDetail);
         if (verdict.Verified is null)
-            return new UndoDecision(UndoState.Refused, [], [], verdict.IsSealReason ? Core.ExecutorCodes.SealRefused : UndoCodes.NotEngineAction);
+        {
+            return verdict.IsSealReason
+                ? new UndoDecision(UndoState.Refused, [], [], Core.ExecutorCodes.SealRefused, UndoCodes.NotVerifiedDetail)
+                : new UndoDecision(UndoState.Refused, [], [], UndoCodes.NotEngineAction);
+        }
 
         // The completion's evaluation (the run CompletionActionEnqueuer enqueued: default pass) must be complete first. Its status is
         // believed only from a row this application alone wrote and that is this completion's run (uac-r2 access review F1).
@@ -158,6 +166,8 @@ internal sealed class UndoService
         // it says it is.
         var rows = await ReadAsync(EngineEventColumns.SourceAction, completionActionId, MaxRows + 1, ct).ConfigureAwait(false);
         var created = rows.Where(r => r.Id != completionActionId && !IsUntouchedClaimOnlyRow(r, app) && !IsTaskMissedRecord(r, app)).ToList();
+        foreach (var row in created)
+            EngineRowSeal.VerifyAndLog(row, app, _logger, "undo, a row the completion created");
         var touched = created.Count > MaxRows ? created.Select(r => r.Id).ToList() : created.Where(r => !IsUntouched(r, app)).Select(r => r.Id).ToList();
         if (touched.Count > 0)
         {

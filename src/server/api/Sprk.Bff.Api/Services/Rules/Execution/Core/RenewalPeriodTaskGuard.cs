@@ -215,6 +215,9 @@ internal sealed class RenewalPeriodTaskGuard
     {
         if (row.SourceActionId is not { } source || source == request.ActionEventId || await EvaluateActionJobHandler.ReadActionAsync(_entities, source, ct).ConfigureAwait(false) is not { } action)
             return true;
-        return (await EvaluateActionJobHandler.ActionRightOfAsync(_entities, action.Row, ct).ConfigureAwait(false)).RightId is not { } right || right == request.RightId;
+        var own = await EvaluateActionJobHandler.ActionRightOfAsync(_entities, action.Row, ct).ConfigureAwait(false);
+        if (own.SealReason is { } reason)
+            EngineRowSeal.LogRefused(_logger, source, reason, "Action of a period Task");
+        return own.RightId is not { } right || right == request.RightId;
     }
 }

@@ -684,6 +684,20 @@ public sealed class TaskMissedTests
         entry.Message.Should().Contain(task.Id.ToString()).And.Contain(MissWorld.SourceAction.ToString());
     }
 
+    [Fact(DisplayName = "405h must-fire: a source Action that is not verified is logged once with its id and the reason when a miss asks for its right")]
+    public async Task ASourceActionThatIsNotVerified_IsLogged()
+    {
+        var logger = new CapturingLogger<CompletionActionEnqueuer>();
+        _world.ActionsLogger = logger;
+        EngineSourceAction(MissWorld.Right);
+        _world.Rows[MissWorld.SourceAction][EngineEventColumns.RuleVersion] = "9";
+
+        await RecordDeadlineMissAsync(DeadlineTask());
+
+        logger.Entries.Where(e => e.Event == Sprk.Bff.Api.Services.Rules.Execution.Core.RulesExecutionEvents.EngineSealRefused).Should().ContainSingle()
+            .Which.Message.Should().Contain(MissWorld.SourceAction.ToString()).And.Contain(EngineRowSeal.SealMismatch);
+    }
+
     [Fact(DisplayName = "411c-3 K-1 (must fire): through the sweep, the refusal is counted and the miss is still marked (toward alerting)")]
     public async Task AnEngineSourceAction_OnAnotherRight_IsCounted_AndTheMissMarked()
     {

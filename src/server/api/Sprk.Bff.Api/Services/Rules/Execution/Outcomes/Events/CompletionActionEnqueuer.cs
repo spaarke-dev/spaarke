@@ -1397,13 +1397,22 @@ internal sealed class CompletionActionEnqueuer
     /// link alone, so a re-filed link confirms nothing. Reads app-only; a fault is thrown (the caller retries). Task 405b part 2: IP's completion intake
     /// asks it for the Action of a period's claim.
     /// </summary>
-    internal async Task<Guid?> ConfirmedRightOfAsync(Guid actionId, Guid app, CancellationToken ct)
+    /// <param name="actionId">The Action.</param>
+    /// <param name="app">This application's identity.</param>
+    /// <param name="ct">The caller's cancellation.</param>
+    /// <param name="refusalIsTheCallers">True when the caller asks a further question of an Action that is not verified, and logs the refusal itself (task 405h).</param>
+    internal async Task<Guid?> ConfirmedRightOfAsync(Guid actionId, Guid app, CancellationToken ct, bool refusalIsTheCallers = false)
     {
         var action = await ReadRowAsync(actionId, SourceActionColumns, ct).ConfigureAwait(false);
         if (action is null)
             return null;
         if (EvaluateActionJobHandler.ClaimsEngine(action))
-            return EngineEventColumns.ReadEngineRight(action, app).RightId;
+        {
+            var own = EngineEventColumns.ReadEngineRight(action, app);
+            if (own.SealReason is { } reason && !refusalIsTheCallers)
+                EngineRowSeal.LogRefused(_logger, actionId, reason, "source Action of a missed Task");
+            return own.RightId;
+        }
 
         var trusted = await (TrustedRightSource ?? _rights.TrustedRightAsync)(actionId, ct).ConfigureAwait(false);
         return trusted.RightId;

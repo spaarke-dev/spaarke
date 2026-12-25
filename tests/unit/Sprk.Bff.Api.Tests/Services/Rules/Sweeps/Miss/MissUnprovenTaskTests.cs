@@ -77,6 +77,20 @@ public sealed class MissUnprovenTaskTests
         line.Should().Contain(task.Id.ToString()).And.Contain("miss.task_unproven").And.Contain(EngineRowSeal.SealMismatch);
     }
 
+    [Fact(DisplayName = "405h must-fire: a Task that is not verified and not overdue is counted under rules.exec.seal_refused and logged once; no item and no notice")]
+    public async Task ATaskNotOverdueThatIsNotVerified_IsCountedAndLogged()
+    {
+        var task = Unproven(Today);
+
+        var run = await SweepAsync();
+
+        run.Counts.Should().Equal(new Dictionary<string, int> { ["rules.exec.seal_refused"] = 1 });
+        _log.Entries.Where(e => e.Event == Sprk.Bff.Api.Services.Rules.Execution.Core.RulesExecutionEvents.EngineSealRefused).Should().ContainSingle()
+            .Which.Message.Should().Contain(task.Id.ToString()).And.Contain(EngineRowSeal.SealMismatch);
+        _world.Runs.Runs.Should().BeEmpty();
+        _world.Outbox.Should().BeEmpty();
+    }
+
     [Theory(DisplayName = "405h must-fire: whatever changes on the Task afterwards, every later sweep finds the one item and writes nothing")]
     [InlineData("nothing")]
     [InlineData("the due date")]

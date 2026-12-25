@@ -357,6 +357,7 @@ public class EngineOpenBlockReaderTests
 
         read.Blocks.Single().BaseDate.Should().BeNull("an untrusted base date is never used; the remedy that needs it reports the missing fact");
         read.Excluded.Should().Equal(new Dictionary<string, int> { [EngineOpenBlockCodes.BaseDateUntrusted] = 1 });
+        store.LoggedText().Count(l => l.StartsWith("[RULES-SEAL]", StringComparison.Ordinal) && l.Contains(creating.ToString())).Should().Be(shape == "notverified" ? 1 : 0);
     }
 
     [Fact(DisplayName = "411c S3: a listed block whose creating Action is not found by id has no base date, counted; a closed block's creating Action is not read")]

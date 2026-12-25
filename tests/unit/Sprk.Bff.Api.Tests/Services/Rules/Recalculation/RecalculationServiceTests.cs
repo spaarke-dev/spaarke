@@ -139,6 +139,48 @@ public class RecalculationServiceTests
         var gone = await world.ComputeAsync(RecalcRun2, W.Plan(W.Release1, W.TaskIntent("m2", 1, Due, Final)), W.Release1);
         gone.NotSelectedCount.Should().Be(1);
         gone.Items.Should().BeEmpty("a Task that is not verified is not superseded either");
+        (set.ErrorCount, gone.ErrorCount).Should().Be((1, 1));
+        SealLines(world).Should().HaveCount(2).And.OnlyContain(l => l.Contains(row.Id.ToString()), "one event of the row in each recalculation");
+    }
+
+    private static IEnumerable<string> SealLines(W world) => world.Log.Text.Split('\n').Where(l => l.StartsWith("[RULES-SEAL]", StringComparison.Ordinal));
+
+    [Fact(DisplayName = "405h must-fire: a secure Task that is not verified is only counted as waiting; it is in no error count, no item, no report and no log line")]
+    public async Task ASecureTaskThatIsNotVerified_IsOnlyCountedAsWaiting()
+    {
+        var world = await DocketAsync("m1", "m2");
+        var row = world.Rows[world.TaskOf("m1").Id];
+        row[EngineEventColumns.BlockId] = "another-block";
+        row["sprk_regardingmatter"] = new EntityReference("sprk_matter", W.SecureMatter);
+
+        var set = await world.ComputeAsync(RecalcRun, W.Plan(W.Release1, W.TaskIntent("m2", 1, NewDue, NewFinal)), W.Release1);
+
+        (set.ErrorCount, set.NotSelectedCount, set.SecureWaiting).Should().Be((0, 0, new SecureWaiting(1, 1)));
+        System.Text.Encoding.UTF8.GetString(ChangeSetReport.Write(set)).Should().NotContain(row.Id.ToString());
+        world.Log.Text.Should().NotContain(row.Id.ToString());
+    }
+
+    [Theory(DisplayName = "405h must-fire: a rollback logs a held change of the run that is not verified once; one that is secure is in no log line")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARollback_LogsAHeldChangeThatIsNotVerified(bool secure)
+    {
+        var world = await DocketAsync("m1");
+        world.PersonEdits(world.TaskOf("m1").Id, EventStateColumns.DueDate, new DateOnly(2027, 3, 3));
+        var set = await world.ComputeAsync(RecalcRun, V2("m1"), W.Release2);
+        await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
+        var held = world.EngineRows.First(r => r.GetAttributeValue<string>("sprk_eventtypecode") == HeldFieldChange.TypeCode);
+        world.Rows[held.Id][EngineEventColumns.ReleaseId] = "another-release";
+        if (secure)
+            world.Rows[held.Id]["sprk_regardingmatter"] = new EntityReference("sprk_matter", W.SecureMatter);
+        var before = world.Log.Text.Length;
+
+        await world.Rollback().RollbackAsync(set, RollbackRun, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
+
+        world.Log.Text[before..].Split('\n').Count(l => l.Contains("[RULES-SEAL] rollback:", StringComparison.Ordinal) && l.Contains(held.Id.ToString()))
+            .Should().Be(secure ? 0 : 1);
+        if (secure)
+            world.Log.Text[before..].Should().NotContain(held.Id.ToString());
     }
 
     /// <summary>Task 405c: a do-not-renew period plans two alternatives. The one that did not happen is no missing Task; with neither, both are possible.</summary>
@@ -625,6 +667,7 @@ public class RecalculationServiceTests
             : (await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None)).Items;
 
         items.Should().NotBeEmpty().And.OnlyContain(i => i.State == RecalculationItemState.Refused && i.Code == ExecutorCodes.SealRefused);
+        SealLines(world).Should().NotBeEmpty().And.OnlyContain(l => l.Contains(row.Id.ToString()) && !l.Contains("another-block"));
         world.Updates.Should().HaveCount(updates);
         world.Creator.Creates.Should().HaveCount(creates);
         row[EngineEventColumns.EngineSeal].Should().Be(seal);

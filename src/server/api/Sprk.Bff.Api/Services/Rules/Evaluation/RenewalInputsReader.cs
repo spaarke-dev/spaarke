@@ -217,6 +217,8 @@ internal class RenewalInputsReader
         var right = await EvaluateActionJobHandler.ActionRightInRunAsync(_entities, action.Row, request.RightId, ct).ConfigureAwait(false);
         if (right.SourceDeleted?.Reason == Execution.SourceDeletedAction.Unreadable)
             throw new InvalidOperationException("Whether the Action's source Action exists cannot be read.");
+        if (right.Right.SealReason is { } sealReason)
+            Execution.EngineRowSeal.LogRefused(_logger, request.ActionEventId, sealReason, "renewal inputs");
         if (right.Right.RightId is not { } actionRight)
             return null;
 

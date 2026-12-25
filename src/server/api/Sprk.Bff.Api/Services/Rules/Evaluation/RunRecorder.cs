@@ -8,6 +8,7 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Rules.Execution;
 
 namespace Sprk.Bff.Api.Services.Rules.Evaluation;
 
@@ -304,6 +305,7 @@ public partial class RunRecorder
             throw new ArgumentException("A finished run is Completed, CompletedWithDiagnostics or Failed.", nameof(state));
         }
 
+        await EngineSealRefusals.CountAsync(state, _logger, ct).ConfigureAwait(false);
         return await WriteGuardedAsync(
             state.RunId,
             stored => !IsComplete(stored.Status) && MayOverwriteBegunRun(stored.State!, state),
@@ -351,6 +353,7 @@ public partial class RunRecorder
     {
         ArgumentNullException.ThrowIfNull(state);
         state.ErrorCode = errorCode;
+        await EngineSealRefusals.CountAsync(state, _logger, ct).ConfigureAwait(false);
         return await WriteGuardedAsync(
             state.RunId,
             stored => stored.Status == RulesRunStatus.InProgress && MayOverwriteBegunRun(stored.State!, state),
@@ -386,6 +389,7 @@ public partial class RunRecorder
     public virtual async Task<RunWriteOutcome> NoteExecutionStartedAsync(RulesRunState state, bool resumesStoredPlan, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(state);
+        await EngineSealRefusals.CountAsync(state, _logger, ct).ConfigureAwait(false);
         return await WriteGuardedAsync(
             state.RunId,
             stored => stored.Status == RulesRunStatus.InProgress && MayStartExecution(stored.State!, state, resumesStoredPlan),

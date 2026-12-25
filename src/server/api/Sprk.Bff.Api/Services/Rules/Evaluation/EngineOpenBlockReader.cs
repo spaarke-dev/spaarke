@@ -439,9 +439,10 @@ internal sealed class EngineOpenBlockReader
                          ?? throw new InvalidOperationException("The creating Actions read answered no result.");
             foreach (var action in result.Entities.Where(a => chunk.Contains(a.Id)))
             {
-                var right = EvaluateActionJobHandler.ClaimsEngine(action)
-                    ? EngineEventColumns.ReadEngineRight(action, app).RightId
-                    : action.GetAttributeValue<EntityReference>(EngineEventRegardingLock.RightColumn)?.Id;
+                var engine = EvaluateActionJobHandler.ClaimsEngine(action) ? EngineEventColumns.ReadEngineRight(action, app) : null;
+                if (engine?.SealReason is { } sealReason)
+                    EngineRowSeal.LogRefused(_logger, action.Id, sealReason, "open blocks, creating Action");
+                var right = engine is not null ? engine.RightId : action.GetAttributeValue<EntityReference>(EngineEventRegardingLock.RightColumn)?.Id;
                 var trusted = right is { } r && rights.Contains(r);
                 if (!trusted)
                     excluded[EngineOpenBlockCodes.BaseDateUntrusted] = excluded.GetValueOrDefault(EngineOpenBlockCodes.BaseDateUntrusted) + 1;

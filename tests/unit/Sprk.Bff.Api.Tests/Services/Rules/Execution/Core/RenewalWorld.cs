@@ -208,7 +208,7 @@ internal sealed class RenewalWorld : IEngineEventCreator
         new ServiceCollection().AddSingleton(Guard()).AddSingleton(new RenewalPeriodTaskGuard(Entities.Object, NullLogger<RenewalPeriodTaskGuard>.Instance))
             .AddSingleton(Decisions()).BuildServiceProvider(),
         ClosureLog.For<ClosureService>())
-    { RightSource = ClosureRight.Over(Entities.Object) };
+    { RightSource = ClosureRight.Over(Entities.Object, NullLogger.Instance) };
 
     private CompletionActionEnqueuer Completions() => new(Entities.Object, this, RenewalReleaseTestData.Jobs([], () => false),
         new ReleaseRulesReader(null!, null!, NullLogger<ReleaseRulesReader>.Instance), Evaluation.TrustedRightTestSupport.Over(Entities.Object),

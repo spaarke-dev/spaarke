@@ -84,6 +84,8 @@ internal sealed partial class ClosureService
         }
     }
 
+    private const string ConfirmNotVerifiedText = "The item's rules marking could not be verified, so it cannot be confirmed here. Ask an administrator to check the item.";
+
     private const string RowChangedText = "The item changed while it was confirmed. Try again.";
 
     /// <summary>One try of <see cref="ConfirmAsync"/>. Null: the item changed after its version was checked, nothing was written, and another try says what it is now.</summary>
@@ -126,7 +128,7 @@ internal sealed partial class ClosureService
         {
             // Task 405h: the item is not verified, so nothing is confirmed.
             if (EngineTaskOrigin.Reasons.IsSeal(stampRefusal))
-                return ConfirmResult.Refused(SealRefusal(itemId, stampRefusal, "confirm", "The item's rules marking could not be verified, so it cannot be confirmed here. Ask an administrator to check the item."));
+                return ConfirmResult.Refused(SealRefusal(itemId, stampRefusal, "confirm", ConfirmNotVerifiedText));
 
             _logger.LogWarning("[RULES-CONFIRM] Item {ItemId}: its link to its source Action is not the engine's ({Reason}); nothing written.", itemId, stampRefusal);
             return ConfirmResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.StampMismatch,
@@ -321,7 +323,8 @@ internal sealed partial class ClosureService
                 return ConfirmResult.Refused(StatusCodes.Status409Conflict, ClosureCodes.NotPending, "The item is no longer awaiting a confirmation. Try again.");
             default:
                 _logger.LogWarning("[RULES-CONFIRM] Item {ItemId}: the confirmation was refused ({ReasonCode}); nothing written.", itemId, written.ReasonCode);
-                return ConfirmResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.WriteRefused, "The item cannot be confirmed.", written.ReasonCode);
+                return ConfirmResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.WriteRefused,
+                    written.ReasonCode == ExecutorCodes.SealRefused ? ConfirmNotVerifiedText : "The item cannot be confirmed.", written.ReasonCode);
         }
     }
 

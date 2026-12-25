@@ -13,7 +13,9 @@ using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Rules.Admin;
 using Sprk.Bff.Api.Services.Rules.Evaluation.Ip;
+using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Release;
 using Sprk.Bff.Api.Services.Rules.Store;
@@ -300,6 +302,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
 
         var runId = RunRecorder.RunIdFor(payload.ActionEventId, payload.RightId, passKey);
         var scope = new RunScope();
+        using var refusals = EngineSealRefusals.Begin((row, token) => _services.GetRequiredService<UpdateFieldHandler>().HeldSecureAsync(row, token));
         try
         {
             return await RunAsync(job, payload, passKey, asOfDate, runId, scope, stopwatch, ct).ConfigureAwait(false);
@@ -419,6 +422,8 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         //     Task 405h: a completion Action whose source Action was deleted has its own answer (EvaluateActionJobHandler.SourceDeleted.cs).
         var correlationId = string.IsNullOrWhiteSpace(job.CorrelationId) ? job.JobId.ToString("N", CultureInfo.InvariantCulture) : job.CorrelationId;
         var (right, sourceDeleted) = await ActionRightInRunAsync(entities, action.Row, payload.RightId, ct).ConfigureAwait(false);
+        if (right.SealReason is { } sealReason && sourceDeleted?.Reason != SourceDeletedAction.Unreadable) // a read that faulted is retried, and refuses nothing yet
+            EngineRowSeal.LogRefused(_logger, payload.ActionEventId, sealReason, "evaluated Action");
         if (sourceDeleted is { Action: null })
         {
             return await SourceDeletedRefusedAsync(
@@ -480,6 +485,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
 
         // Task 405h: this delivery has the Action verified, so an earlier delivery's item that it was not is no longer true.
         state.Diagnostics = state.Diagnostics?.Where(d => d.Kind != RunDiagnostics.CompletionActionUnprovenKind).ToList() is { Count: > 0 } others ? others : null;
+        state.RefusedRows = state.RefusedRows?.Without(payload.ActionEventId);
         scope.Recorder = recorder;
         scope.State = state;
 
@@ -932,7 +938,8 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
 
         state.Execution = new RunExecution(ExecutionStarted);
 
-        // Serialize drops the plan (PlanStored false) when the document does not fit the column: such a plan is not executed.
+        // Serialize drops the plan (PlanStored false) when the document does not fit the column: such a plan is not executed. Task 405h: with what is written.
+        await EngineSealRefusals.CountAsync(state, _logger, ct).ConfigureAwait(false);
         _ = state.Serialize();
         if (!state.PlanStored)
         {
@@ -1188,8 +1195,11 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
 
     internal sealed record ActionRow(string? TypeCode, LocalDate? BaseDate, Entity Row);
 
-    /// <summary>The Action's own right (task 411c R3), or the code of why it has none to trust. Exactly one is set.</summary>
-    internal sealed record ActionRight(Guid? RightId, string? Code);
+    /// <summary>
+    /// The Action's own right (task 411c R3), or the code of why it has none to trust. Exactly one is set. <paramref name="SealReason"/> is the check's reason,
+    /// with <see cref="Execution.Core.ExecutorCodes.SealRefused"/> only: the caller that refuses the Action logs it (task 405h).
+    /// </summary>
+    internal sealed record ActionRight(Guid? RightId, string? Code, string? SealReason = null);
 
     /// <summary>
     /// Task 411c R3 (uac-r2 ruling A, 2026-12-15): the right <paramref name="action"/> is about, from the Action itself, never the queue.
@@ -1223,7 +1233,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
                 Execution.EngineEventColumns.EngineRightMissingCode => EngineRightMissingCode,
                 Execution.Core.ExecutorCodes.SealRefused => Execution.Core.ExecutorCodes.SealRefused,
                 _ => EngineActionUntrustedCode,
-            });
+            }, read.SealReason);
     }
 
     /// <summary>

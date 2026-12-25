@@ -1,6 +1,7 @@
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Sprk.Bff.Api.Infrastructure.DI;
 using Sprk.Bff.Api.Services.Rules.Closures;
@@ -139,7 +140,7 @@ public sealed class ClosureRightTests
         row.Attributes.Remove(EngineEventColumns.EngineRight);
         row[EngineEventRegardingLock.RightColumn] = new EntityReference(EngineEventColumns.EngineRightTable, ClosureTestRig.Right);
 
-        (await ClosureRight.Over(_rig.Dataverse.Object)(row, ClosureTestRig.SourceAction, ClosureTestRig.Right, ClosureTestRig.Engine, CancellationToken.None))
+        (await ClosureRight.Over(_rig.Dataverse.Object, NullLogger.Instance)(row, ClosureTestRig.SourceAction, ClosureTestRig.Right, ClosureTestRig.Engine, CancellationToken.None))
             .Should().Be(ClosureRightCheck.NoTrustedRight);
     }
 
@@ -150,7 +151,7 @@ public sealed class ClosureRightTests
         row[ClosureService.CreatedByColumn] = new EntityReference("systemuser", ClosureTestRig.Forger);
         _rig.FaultingReads.Add(ClosureTestRig.SourceAction); // would throw if it were read
 
-        (await ClosureRight.Over(_rig.Dataverse.Object)(row, ClosureTestRig.SourceAction, ClosureTestRig.Right, ClosureTestRig.Engine, CancellationToken.None))
+        (await ClosureRight.Over(_rig.Dataverse.Object, NullLogger.Instance)(row, ClosureTestRig.SourceAction, ClosureTestRig.Right, ClosureTestRig.Engine, CancellationToken.None))
             .Should().Be(ClosureRightCheck.NoTrustedRight);
     }
 
@@ -159,7 +160,7 @@ public sealed class ClosureRightTests
     [InlineData("gone")]
     public async Task ActionNotRead_Is503(string how)
     {
-        var production = ClosureRight.Over(_rig.Dataverse.Object);
+        var production = ClosureRight.Over(_rig.Dataverse.Object, NullLogger.Instance);
 
         var result = await CloseAsync(source: (row, action, right, app, ct) =>
         {

@@ -10,7 +10,9 @@ using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Admin;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Store;
 
@@ -116,6 +118,7 @@ internal sealed class InteractiveRulesService
     private readonly TimeProvider _time;
     private readonly ILogger<InteractiveRulesService> _logger;
     private readonly DocketingRunSettingsLoader? _settings;
+    private readonly UpdateFieldHandler? _fields;
 
     public InteractiveRulesService(
         IGenericEntityService entities,
@@ -125,7 +128,8 @@ internal sealed class InteractiveRulesService
         RunRecorder runs,
         TimeProvider time,
         ILogger<InteractiveRulesService> logger,
-        DocketingRunSettingsLoader? settings = null)
+        DocketingRunSettingsLoader? settings = null,
+        UpdateFieldHandler? fields = null)
     {
         _entities = entities ?? throw new ArgumentNullException(nameof(entities));
         _facts = facts ?? throw new ArgumentNullException(nameof(facts));
@@ -135,6 +139,7 @@ internal sealed class InteractiveRulesService
         _time = time ?? throw new ArgumentNullException(nameof(time));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _settings = settings;
+        _fields = fields;
     }
 
     /// <summary>Evaluates the Action and explains every intent. Writes nothing.</summary>
@@ -196,6 +201,10 @@ internal sealed class InteractiveRulesService
             return InteractiveResult<InteractiveCommitResponse>.Refused(Refusal(
                 StatusCodes.Status400BadRequest, InteractiveCodes.InvalidRequest, "The request needs a rightId (and, if given, a familyId)."));
         }
+
+        // Task 405h: the rows this commit meets and does not use, counted in its run.
+        using var refusals = EngineSealRefusals.Begin((row, token) =>
+            (_fields ?? throw new InvalidOperationException("No field-write path is registered here.")).HeldSecureAsync(row, token));
 
         // Review F1: the right named in the body drives the facts read and the run id, so it must be the Action's own right. Asked before anything
         // is read, evaluated or written; the route filter (the caller's Write on the Action) has already answered 403 or the uniform 404.
@@ -408,6 +417,7 @@ internal sealed class InteractiveRulesService
 
             state.ErrorCode = null;
             state.Execution = new RunExecution(EvaluateActionJobHandler.ExecutionStarted);
+            await EngineSealRefusals.CountAsync(state, _logger, ct).ConfigureAwait(false);
             _ = state.Serialize();
             if (!state.PlanStored)
             {

@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
+using Moq;
 using Spaarke.Dataverse;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
@@ -365,6 +366,34 @@ public sealed class InteractiveRulesServiceTests(Xunit.Abstractions.ITestOutputH
         }
 
         h.Executor.Requests.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "405h must-fire: a row that is not verified, met while a commit executes, is counted once in the commit's run")]
+    public async Task ACommit_CountsARowThatIsNotVerified()
+    {
+        var h = await WithIntentsAsync();
+        var row = Guid.Parse("405a0000-0000-4000-8000-0000000005c1");
+        var records = new Sprk.Bff.Api.Tests.Services.Rules.Recalculation.RecalculationWorld();
+        records.Rows[row] = new Entity("sprk_event", row);
+        var preview = (await h.Service().PreviewAsync(EvaluationRig.ActionId, h.Preview(), Caller, CancellationToken.None)).Value!;
+        var executor = new Mock<IPlanExecutor>();
+        executor.Setup(e => e.ExecuteAsync(It.IsAny<PlanExecutionRequest>(), It.IsAny<CancellationToken>())).ReturnsAsync(() =>
+        {
+            Sprk.Bff.Api.Services.Rules.Execution.EngineRowSeal.LogRefused(NullLogger.Instance, row, "seal_mismatch", "period Task");
+            Sprk.Bff.Api.Services.Rules.Execution.EngineRowSeal.LogRefused(NullLogger.Instance, row, "seal_mismatch", "renewal inputs");
+            return new PlanExecutionResult(PlanExecutionState.Executed);
+        });
+        var service = new InteractiveRulesService(h.Rig.Rows.Service, h.Facts, h.Rig.Store.Store, executor.Object, h.Rig.Recorder, h.Rig.Time,
+            NullLogger<InteractiveRulesService>.Instance, fields: records.Fields())
+        {
+            RightSource = KnownRight,
+        };
+
+        var result = await service.CommitAsync(EvaluationRig.ActionId, h.Commit(preview.PlanHash, preview.AsOfDate), Caller, "corr", CancellationToken.None);
+
+        result.Refusal.Should().BeNull();
+        RulesRunState.TryParse(h.Rig.Rows.Runs.Single().GetAttributeValue<string>(RunRecorder.ResultColumn))!.RefusedRows
+            .Should().BeEquivalentTo(new RunRefusedRows(ExecutorCodes.SealRefused, 1, [row]));
     }
 
     [Theory(DisplayName = "408: a request that names no right, an empty id or a bad date is a 400 and reads nothing")]

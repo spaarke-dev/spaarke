@@ -388,7 +388,7 @@ With the two right checks:
 
 ## Open for uac-r2
 
-1. Slice 5 counts the refusals. The codes and the event id are here.
+1. Slice 5 counts the refusals: see "Slice 5, server part".
 2. No surface shows words for a review item yet. `source_link_empty` has its text (`SourceDeletedAction.SourceLinkEmptyDetail`); `miss.task_unproven` has a code only.
 3. A "Task date passed" Action keeps no source id, so a close of a Task raised by it answers `source_action_unproven` when its source Action was deleted.
 4. A K that is refused for another reason than a missing id still answers `right_link_mismatch`.
@@ -398,3 +398,154 @@ With the two right checks:
 - **data-onboarding-r1:** `RecordColumnSets.EventWriterOnlyColumns` (and `NeverDerivedColumns` with it) gained `sprk_engineseal`.
 - **Whoever shows run diagnostics:** two kinds hold an engine row that is not verified, `CompletionActionUnproven` (the reasons of `SourceDeletedAction`) and `OverdueTaskUnproven` (`miss.task_unproven`). Both have `rightUnproven`.
 - **405l and 405m:** a refusal is `rules.exec.seal_refused` with the reason `seal_missing` or `seal_mismatch`.
+
+## Slice 5, server part: counting, codes and texts
+
+Base `d84e0af163`. Nothing here ran against any environment. The base date in the forms (slice 5a) has its own note.
+
+### What is required
+
+1. One refusal by one check gives one log event `EngineSealRefused` (50534): the row's id, the reason, the code `rules.exec.seal_refused` and the check's name; no stamp, no seal, no other value. `EngineRowSeal.LogRefused` is the one place that writes it.
+2. A rules run (the evaluation job, an interactive commit) counts each refused row once in its stored result, `RulesRunState.RefusedRows` (`refusedRows`: code, count and at most 50 row ids), whatever checks met the row.
+3. A later delivery of the same run compares with the stored ids and adds only a row that is not there. An attempt that evaluates again starts its own count. An evaluated Action that is verified in a later delivery is taken out.
+4. The secure-row rule stays. A row is counted only after `UpdateFieldHandler.HeldSecureAsync` answered that it is an ordinary one. Otherwise the stored result has nothing about it. When the answer cannot be read the row is not counted, the run ends as it would, and the next write of the run asks again.
+5. In a recalculation and a rollback the event is logged after that same answer. The change set's error count takes an ordinary row once; a secure row is only counted as waiting.
+6. The count changes no run status. When the result is too long, the row ids go first, then the plan, then the diagnostics.
+7. A person's close, confirm, accept or undo is refused with a 4xx, the existing code and a fixed text.
+
+### Inventory: where a seal's refusal is met
+
+"Run" in the third column is `RefusedRows`. "Was" says what slice 5 changed.
+
+| Place | Event logged | Counted | What the caller or person gets |
+|---|---|---|---|
+| Close, its own Task (`ClosureService`) | yes, `close` | no run | 422 `rules.closure.stamp_mismatch`, reason code `rules.exec.seal_refused`, fixed text |
+| Group close, a sibling | yes, `group close` | the answer's `siblingsNotClosed` | the close goes on; `siblingsNotClosedCode` is `rules.exec.seal_refused` |
+| Confirm (`ClosureService.Confirm`) | yes, `confirm` | no run | as the close, with its own text |
+| Close or confirm, the seal no longer fits at the write | yes, by the writer | no run | 422 `ClosureCodes.WriteRefused` with the reason code. Was a general text; now the same text as above |
+| Close or confirm, the source Action (`ClosureRightSource`) | yes. Was no event | no run | 422 `right_link_mismatch` or `source_action_unproven`, 503 when not readable (unchanged) |
+| Bulk close | as the close, for each Task | no run | each item has its status and code |
+| Accept a held change (`AcceptHeldChangeService`) | yes | no run | 422 `rules.exec.seal_refused`. Was a general text; now one of its own. The route is not mapped today |
+| Undo, the completion Action (`UndoService`) | yes, `undo` | no run | refused with the code; now with a text. No route calls it today |
+| Undo, a row the completion created | yes. Was no event | in the decision's rows left as touched | nothing is undone |
+| Interactive preview and commit, the Action | yes, `interactive evaluation` | no run is started | 422 `rules.exec.seal_refused`, fixed text |
+| The evaluated Action (`EvaluateActionJobHandler`) | yes, `evaluated Action`. Was an error line of its own only | the run an earlier delivery left open; without one there is no run | the job is refused; a source-deleted completion Action keeps its review item |
+| Open blocks, a member (`EngineOpenBlockReader`) | yes, `open blocks` | run | the block is left out |
+| Open blocks, the creating Action | yes. Was no event | run | the base date is not used |
+| Renewal inputs, the Action (`RenewalInputsReader`) | yes. Was no event | run | the comparison says "changed" |
+| A stored plan's Action (`RunRecorder.StoredPlan`) | yes. Was no event | run, when a run asks | the plan is not used |
+| A period's Task (`RenewalPeriodTaskGuard`) | yes, `period Task` | run | `PeriodTaskUnproven`; no second Task |
+| The source Action of a period's Task | yes. Was no event | run | the answer is unchanged |
+| A claim's holder (`EngineEventCreator`), a write (`EngineEventWriter`), a field (`UpdateFieldHandler`) | yes | run | the intent is refused with the code |
+| Completion Actions (`CompletionActionEnqueuer`) | yes | run, when a run asks | the record is refused with the code |
+| The source Action of a missed Task (`ConfirmedRightOfAsync`) | yes. Was no event | the sweep's own counts | the miss is recorded as before |
+| IP's completion intake, the claim's Action | yes, after the source-deleted question. Was no event | the raise's own line | `ClaimRightUnconfirmed` |
+| IP's completion intake, a Task | yes, `renewal completion` | the `left` counts of the raise's line | the Task stays open |
+| Recalculation, a row under the Action | yes, after the secure answer | the change set's error and not-selected counts, once | not in the change set |
+| Recalculation or rollback, a write | yes. Was a warning without the event | the item | refused with the code |
+| Rollback, a held change | yes, after the secure answer | no | the held change is left |
+| Miss sweep, a Task that is not overdue | yes. Was an information line | the sweep's counts, `rules.exec.seal_refused` | nothing |
+| Miss sweep, an overdue Task | its own warning `miss.task_unproven`, once with its review item | the sweep's counts | a review item and the notice to its assignees |
+| `RenewalPeriodTaskGuard.FindHeldAsync` | no: `FindAsync` reads the same rows and logs them | by `FindAsync` | as `FindAsync` |
+
+One row that two different checks refuse gives one event for each check, under its own name, and one in the count.
+
+There is no snooze in the repository, so there is no such route to check.
+
+### Texts
+
+- Accept: "This held change cannot be applied: the rules engine cannot use the Task, because its record is not verified. Ask the rules administrator."
+- Undo: "This can't be undone here: the rules engine cannot use the Action, because its record is not verified. Ask the rules administrator."
+- Close and confirm keep their texts of slice 4.
+
+### Component justification (CLAUDE.md section 11)
+
+`EngineSealRefusals` (one internal class, no registration) and the member `RulesRunState.RefusedRows`. No new service, interface, registration, endpoint, column, table or package.
+
+1. **Existing:** the log event, and the run's diagnostics.
+2. **Extension:** the rows are met by seven components with a result type each; the log call is the one thing they share, so that call is extended. A diagnostic can be cut by the cap, and each of the seven results would have to carry the row.
+3. **Cost of doing nothing:** a run's result does not say that rows were left out, and criterion 331 (one count in the run result) is not met.
+
+`InteractiveRulesService` takes the registered `UpdateFieldHandler` as an optional parameter, for the secure answer.
+
+### Client
+
+No client file changed. `TaskReconcileTab.tsx` shows the server's text when it refuses a base date (tests "405h: a proposal the BFF refuses" and "405h: a new task the BFF refuses" in `TaskReconcileTab.test.tsx`).
+
+### Start of sealing
+
+Built before this slice, on master (PRs #4513, #4521, #4558): `-RecordSealStart` and the second part of `-Verify` in `scripts/rules/Deploy-RulesEventSchema.ps1`, the definition `sprk_RulesSealStartedOn` in `src/dataverse/solutions/SpaarkeMaster/environmentvariabledefinitions/`, tests in `tests/scripts/Deploy-RulesEventSchema.Tests.ps1`. This branch gets them when it takes master.
+
+### Hand-off to 405l and 405m
+
+The daily renewal check:
+
+1. Reads the seal's result for each engine row: `EngineRowSeal.Verify`, and `EngineSealStart` for why a row has none (`MissingSealKind`).
+2. Raises "this Task was changed outside the system" for `seal_mismatch` only.
+3. Raises `made_before_seal` and `has_no_seal` each under its own code and wording. `has_no_seal` is a fault.
+4. Above a set number of rows without a seal, gives one alert instead of a Task for each row. Periods due within 30 days keep their own lines.
+5. Takes the right from the run record, never from the row. Without a run record it raises the row to the rules administrator.
+6. Lists completions made outside the system.
+7. Reads renewal Tasks only.
+
+These are only in a run's result, a count or the log today, and have to reach a person:
+
+| Answer | Where it is today |
+|---|---|
+| `RefusedRows` (`rules.exec.seal_refused`) | the run's result |
+| `CompletionActionUnproven` | a review item in a Failed run's diagnostics |
+| `RenewalPeriodReview` with `PeriodTaskUnproven` | the run's diagnostics and intent outcome; a person sees it only as the 409 of a confirm |
+| `OverdueTaskUnproven` (`miss.task_unproven`) | a review item in the run's diagnostics; the assignees get a notice |
+| Open blocks left out | the log's counts, and `RefusedRows` |
+| Tasks IP's completion intake left open | the raise's log line |
+| Not selected in a recalculation | the change set's counts |
+
+### For uac-r2
+
+1. For engine rows other than renewal Tasks a refusal is counted and logged and raises no finding (the brief's last bullet of slice 5).
+2. A secure row that a run refuses is in no stored count, and the result does not say so.
+
+### Proofs
+
+Each row is one change of the production code in a scratch copy, run, and restored byte for byte.
+
+The scratch copy is no git checkout, so two tests that look for the repository root fail there without any change too (828 tests, 2 failed); they pass in the worktree. The table leaves those two out.
+
+| Seed | The one change | Tests that fail |
+|---|---|---|
+| S1 | a refused row is not collected | 6 |
+| S2 | one check logs a row each time | 1 |
+| S3 | the secure answer is not used | 2 |
+| S4 | a fault of the secure read ends the run | 19 |
+| S5 | a delivery adds its count to the stored one | 2 |
+| S6 | the finished run is written without the count | 5 |
+| S7 | the evaluated Action is not logged | 1 |
+| S8 | the ids are kept when the result is too long | 1 |
+| S9 | an attempt keeps the earlier count | 1 |
+| S10 | a commit collects nothing | 1 |
+| S11 | recalculation logs before the secure answer | 3 |
+| S12 | rollback logs without the secure answer | 1 |
+| S13 | a write of recalculation logs no event | 2 |
+| S14 | the source Action of a close is not logged | 2 |
+| S15 | the writer refusal of a confirm has the general text | 1 |
+| S16 | the accept has the general text | 1 |
+| S17 | undo has no text | 1 |
+| S18 | undo does not log a created row | 1 |
+| S19 | the creating Action of an open block is not logged | 1 |
+| S20 | the renewal inputs log nothing | 4 |
+| S21 | a miss does not log the source Action | 1 |
+| S22 | the intake logs an Action before its last question | 1 |
+| S23 | the intake does not log a refused Action | 2 |
+| S24 | the sweep logs no event for a Task that is not overdue | 1 |
+| S25 | a stored-plan Action is not logged | 1 |
+| S26 | the Action of a period Task is not logged | 1 |
+| S27 | a verified Action stays in the count | 1 |
+
+No seed: the count is taken before the check that the plan fits the column, so that the check measures what is written.
+
+### Runs
+
+On the final code, built with `-warnaserror`:
+
+- `Sprk.Bff.Api.Tests`, the rules filter (`Services.Rules`, `Api.Rules`, `Auth.Rules`, `Seam.Rules`, `Domain.Rules`, `DataMutation.Ip`, `DataMutation.Rules`, `Mcp.Rules`): 7,626 passed, 0 failed.
+- `Spaarke.ArchTests`, the 25 guard classes that name a changed type or the log templates: 509 passed, 0 failed. No guard list changed.
