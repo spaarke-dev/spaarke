@@ -27,9 +27,9 @@ This file is maintained **atomically by two skills** — no cron, no nightly job
 |---|---|---|
 | New project starts | `project-pipeline` (Step 4 — worktree setup) | Append the new project's row with its declared hot-path touches |
 | Task touches a previously-undeclared hot-path | `task-execute` (Step 9 — pre-PR check) | Update the project's row to flip the relevant column to `Y` |
-| Project completes / worktree archived | `devops-project-archive` skill | Remove the project's row OR move it to a `## Archived` section (TBD by tracking project) |
+| Project completes / worktree archived | `devops-project-archive` skill | Remove the project's row. Any mention of its worktree or branch in this file keeps that worktree on disk (`scripts/worktree/Clean-DevMachine.ps1`) |
 
-**Scoping rule**: Only worktrees with **last commit ≥ 30 days ago** are listed here. Worktrees with older last-touch are considered dormant and require manual re-introduction via `worktree-sync` + `project-continue` before reappearing in this index. This is the binding scope per user clarification 2026-06-25.
+**Scoping rule**: Only worktrees with **last commit ≥ 30 days ago** are listed here. Worktrees with older last-touch are considered dormant and require manual re-introduction via `worktree-sync` + `project-continue` before reappearing in this index. This is the binding scope per user clarification 2026-06-25. **Exception (2026-12-25):** never drop the row of an open project whose worktree folder is not `spaarke-wt-*` and whose branch is not `work/*`: this row is all that tells the machine cleanup the project is open.
 
 **No CI script enforces this.** The contract is enforced by the two skills above + reviewer judgment at PR time, per `ci-cd-unit-test-remediation-r1` spec FR-C02 + design.md §6 ("the registry is editorial, not gated").
 
