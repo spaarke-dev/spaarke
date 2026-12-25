@@ -872,3 +872,7 @@ Known limits:
 - `renewal.reinstatement.recordedOn` in the next contract version, with `lastNotPayablePeriod` and `NOT_PAYABLE` (#4475).
 - A person's statement on an abandoned period past its last payable date: paid, or renewals go on after it. IP designs it next to corrections B and D (#4474).
 - A calculated reinstatement Task with a due date on a lapsed right: the rules engine's shape comes first. The reinstatement form's fee date stays as it is until then.
+
+## Import of renewal rows: `sprk_engineruleref` stays empty (rules-engine-r1, 2026-12-25)
+
+An import that creates `sprk_iprenewal` rows must leave `sprk_engineruleref` empty: only W3 writes it. The rules engine uses it to tell a period it planned from one that came in by an import. Belongs to renewal history slice 4 and #4260.
