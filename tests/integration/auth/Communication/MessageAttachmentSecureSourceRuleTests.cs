@@ -182,6 +182,11 @@ public class MessageAttachmentSecureSourceRuleTests
                 _threadShares = new() { UserShare(other) };
                 return DirectThread;
             });
+        // The join's grant decides who reads a message with no pair, as the Direct thread access service does.
+        _directAccess
+            .Setup(d => d.GrantMessageAccessAsync(It.IsAny<Guid>(), It.IsAny<ThreadAssignment>(), It.IsAny<CancellationToken>()))
+            .Callback<Guid, ThreadAssignment, CancellationToken>((_, assignment, _) => assignment.JoinReaders?.Decide([Sender]))
+            .Returns(Task.CompletedTask);
 
         _uploads
             .Setup(u => u.UploadSmallAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<CancellationToken>()))

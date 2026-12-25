@@ -98,6 +98,28 @@ public sealed class Issue2919_EnrichmentRoutingRowVersionTests
             It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    [Theory]
+    [InlineData(CommunicationType.Message, 0)]
+    [InlineData(CommunicationType.Email, 1)]
+    public async Task AnUnfiledMessageIsNeverRouted_AnUnfiledEmailIs(CommunicationType type, int writes)
+    {
+        var routed = RoutedWrites();
+
+        await Enrich(
+            Guid.NewGuid(),
+            id => new Entity(CommunicationEntity, id)
+            {
+                ["sprk_name"] = "unfiled",
+                ["sprk_communicationtype"] = new OptionSetValue((int)type),
+                RowVersion = "12345",
+            },
+            routed);
+
+        routed.Verify(f => f.UpdateRecordFieldsIfUnchangedAsync(
+            It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Dictionary<string, object?>>(), It.IsAny<long>(),
+            It.IsAny<CancellationToken>()), Times.Exactly(writes));
+    }
+
     /// <summary>Runs the real enrichment with routing ON for "Court / Filing", the triage facade returning that category, and
     /// <paramref name="communicationRow"/> as the row the filing read returns.</summary>
     private static async Task Enrich(Guid communicationId, Func<Guid, Entity> communicationRow, Mock<IFieldMappingDataverseService> routed)

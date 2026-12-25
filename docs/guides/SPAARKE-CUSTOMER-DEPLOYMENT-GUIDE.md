@@ -1710,10 +1710,9 @@ it; while it is set the BFF hides that communication's email documents from ever
   all be re-filed. On a stamp the column exists after the SpaarkeMaster 1.3.7.0 import; on dev, after
   `scripts/Set-DocumentFilingMarkerSchema.ps1 -Apply` and `-Verify` and then `Set-ThreadFlagFieldSecurity.ps1 -Apply` and
   `-Verify`. The order in which the release, the Worker and the BFF artifact are published is in §7.6.
-  The columns being present does **not** turn the Direct-message feature on: that stays governed by the `DirectMessage:*`
-  settings (binding rule below). On a stamp provisioning sets them: the Direct message setup is a required part of every
-  environment. H7b S28 checks the nine columns and their lock, H7c creates the unit, team and role, and H9 then writes both
-  settings on both slots; H13 checks the unit, team, role and settings.
+  The columns being present is **not** the Direct message setup: that is the `DirectMessage:*` settings and the team they name
+  (binding rule below), a required part of every environment. On a stamp the run does it; H13 checks the unit, team, role and
+  settings.
 - **After every SpaarkeMaster import** (an H6 run or a manual import) on an environment outside provisioning: run
   `Set-ThreadFlagFieldSecurity.ps1 -Verify`. A non-zero exit is a gap: run `-Apply`, then `-Verify` again. On a stamp,
   H7b S28 is the check; the script is the remedy there only where H7b has completed before (on a stamp's first H7b run
@@ -1721,13 +1720,28 @@ it; while it is set the BFF hides that communication's email documents from ever
   `SpaarkeCore`) pass `-SolutionUniqueName SpaarkeMaster`.
 - **A new business unit:** its default team joins the reader profile through `Set-RecordCreatorPersonSchema.ps1 -Apply`;
   then run `-Verify`.
-- **Binding rule, an environment outside provisioning:** the BFF settings `DirectMessage:BusinessUnitName` and
-  `DirectMessage:OwnerTeamName` stay **unset** until `Set-ThreadFlagFieldSecurity.ps1 -Verify` exits 0 there. Never set or
-  remove one of them alone.
-- **On a stamp** only H9 writes the two settings first, after H7b and H7c completed in the same run. H7b S28 covers the columns
-  and their lock; it runs before H7c creates the unit, so it says nothing about the unit. After the H7c that creates the unit,
-  `Set-ThreadFlagFieldSecurity.ps1 -Verify` names that unit's default team as not on the reader profile until H7b runs again
-  (the next run), or until `Set-RecordCreatorPersonSchema.ps1 -Apply` adds it, as for any new business unit.
+- **Binding rule: the Direct message setup is a required part of every environment.** The BFF creates a Message filed under
+  no record owned by the Direct message owner team, and its readers are the people it is shared with. While the settings are
+  missing, incomplete or name a team that cannot be used, a send of such a Message is refused with 409 and nothing is written.
+  Everything else works: messages filed under a record, and emails, do not depend on the setup.
+- **On a stamp the run does the setup.** H7b checks the columns and their lock (S28), H7c creates the unit, team and role, and
+  only then H9 writes the two settings on both slots, before it deploys the BFF. Nobody sets them by hand. H7b S28 runs before H7c
+  creates the unit, so it says nothing about the unit: after the H7c that creates it, `Set-ThreadFlagFieldSecurity.ps1 -Verify`
+  names that unit's default team as not on the reader profile until H7b runs again (the next run), or until
+  `Set-RecordCreatorPersonSchema.ps1 -Apply` adds it, as for any new business unit.
+- **On an environment outside provisioning**, or a stamp that needs the setup before its next run, in this order (owner's go):
+  1. `scripts/Set-ThreadFlagFieldSecurity.ps1 -Verify` exits 0. Until then `DirectMessage:BusinessUnitName` and
+     `DirectMessage:OwnerTeamName` stay **unset**.
+  2. Create the Direct message business unit (`Spaarke Direct Messages`), a direct child of the root unit with no users. The
+     script of step 3 does not create it.
+  3. Run `scripts/Set-CustomerOwnerTeams.ps1 -EnvironmentUrl "<dv-org-url>" -DirectMessageBusinessUnitName "Spaarke Direct Messages"`
+     (dry run), then the same with `-Apply`, then with `-Verify` (must exit 0). It creates the owner team `Spaarke Direct Message
+     Owners`, without members, and its role `Direct Message Owner`.
+  4. Set `DirectMessage__BusinessUnitName` and `DirectMessage__OwnerTeamName` on the BFF, both together, on both slots. Never set
+     or remove one of them alone.
+     Check that both are still set after every redeploy of the App Service's settings that is not a provisioning run.
+
+  **On an environment that is already in use**, complete the setup before a BFF build with this rule goes there.
 - **A stamp provisioned before this step:** a new (upgrade) run adds the setup and the settings. H7c uses a unit, team and role
   made with `Set-CustomerOwnerTeams.ps1 -DirectMessageBusinessUnitName` when they match the file; a role that differs is
   refused until that script's `-Apply` corrects it (owner's go). An upgrade keeps the existing app settings (§10.2 H2a):
@@ -2234,7 +2248,7 @@ evidence (ids and counts only, never a name or a person's role holdings).
 | 2 | The unit's default team holds no field-security profile | Nothing to write: H7b (procedure 16) and S24 keep that team off every profile (owner decision OQ-1 (a)) | `Set-ExternalCollaboratorRole.ps1 -Verify` shows the default team with 0 roles and 0 profiles |
 | 3 | The External-team share, report only | Watch the heartbeat across one full sweep (it runs at instance start and then hourly) | Stable `examined` / `teamGrants` / `undecided` counts between sweeps. Undecided rows get no share (fail closed). |
 | 4 | Share writes on (**owner go**) | `ExternalAccess__ExternalTeamShare__WritesEnabled = true` | The next full sweep's `teamGrants` matches step 3's plan, with `failures=0` |
-| 5 | Access-marker field security (**owner go**) | `scripts/Set-AccessMarkerFieldSecurity.ps1`: dry run, then `-Apply`, then `-Verify`. **Run `-Verify` again after every SpaarkeMaster import:** the solution source carries these columns unsecured, so an import can clear the lock. | `-Verify` exit 0 |
+| 5 | Access-marker field security (**owner go**) | `scripts/Set-AccessMarkerFieldSecurity.ps1`: dry run, then `-Apply`, then `-Verify`. **Run `-Verify` again after every SpaarkeMaster import.** From 1.5.0.0 the package carries the columns and their profile rows; the profile members are only ever added here, so on a new environment run this before users work there. | `-Verify` exit 0 |
 | 6 | Placement writes on (**owner go**) | `ExternalAccess__FlaggedUserPlacement__WritesEnabled = true`. The job writes only when there is exactly one unit named `External Collaborators`, it is not `ExternalAccess:CustomerBusinessUnitId`, and it has one default owner team; otherwise it fails closed. | Within 2 min plus a run: placement `moved` = the flagged count, and the External unit holds 0 unflagged users. The next secure census shows 0 Placement findings. |
 | 7 | Re-own writes on (**owner go**) | `ExternalAccess__ExternalTeamShare__ReownWritesEnabled = true`: rows a flagged user owns are re-owned through the ownership resolver | The heartbeat's `reowns` settles to 0 |
 | 8 | Office edit for flagged users, and the sweep of their container roles (**owner go**) | `ExternalAccess__FlaggedOfficeEdit__Enabled` turns on two things: the flagged Office edit AND the membership sync's removal of every role a flagged user holds on a secure container (#3943 will separate them). **An environment that existed before this checklist:** turn it ON after step 6. A user flagged after receiving an Office-edit container role keeps that role while the setting is off, and the role reaches every file in the container. With it on, the flagged Office edit still fails closed until #3861 is fixed (no grant, no container role). **A fresh stamp** (no Office-edit grant ever made): it may stay off until #3861 is fixed, and then a flagged user's Office open is view-only. | Existing environments: the `[SPE-MEMBERSHIP-SYNC]` run reports the sweep ran, and the flagged users' container roles on secure containers reach 0 (read back) |
@@ -3756,6 +3770,7 @@ These are **module-scoped** deployment / build workflows — NOT customer-provis
 | 2026-12-23 | §5 H9b row (new), §5.1 order (also adds H11c), §6.5 both `DocumentPointer__*` settings: provisioning step H9b checks the documents on every run, sets each setting when its check holds, and reports what is owed. | #4203 item 2 |
 | 2026-12-23 | §6.0 (new): the one list of what a new environment contains and does not contain, secrets first, held equal to the code by `NewEnvironmentContentsTests`. PRQ-E-09 no longer requires the two retired client secrets. §3.2 no longer lists a Power BI workspace, which provisioning never created. | owner directive 2026-12-23 |
 | 2026-12-23 | §6.0: the rules engine job (`deployRulesJob`) is listed as not included, next to the intake engine. | `spaarke-rules-engine-r1` task 414b |
+| 2026-12-24 | §6.0, §7.4 and §7.11: the Direct message setup (unit, owner team, two settings) is required on every environment and is still done after the run; §7.4 gives its order and commands. | `unified-access-control-r2` |
 | 2026-12-24 | §5 H2a and H13 rows, §7.4, §7.6 (release order) and §10.2: an upgrade keeps the existing app settings. H2a passes production's current settings through the redeploy as a secure parameter; H13 compares the names. The run stops when an existing App Service is not found or a setting carries a key; an explicit `ebillingEnabled: false` turns eBilling off (§3.2c). §7.6: the control plane's API goes to production before or together with its Worker. | #4645 |
 | 2026-12-24 | §5 H7c, H9 and H13 rows, §7.4 and §7.11 S28: the Direct message setup is a required part of every environment. H7c (procedure 3) creates the `Spaarke Direct Messages` unit, its memberless owner team and its role when missing, and refuses anything it finds in another state; H9 writes `DirectMessage__BusinessUnitName` and `DirectMessage__OwnerTeamName` together on both slots before the deploy, and only when H7b and H7c completed in the run; H13 checks the unit, team, role and both settings on both slots. A resume finishes the parts the same run created. A Worker with procedure 3 re-runs H7c on every existing stamp's next run; release order in §7.6. §6.0 lists the setup. | `customer-provisioning-orchestration-r1` |
 

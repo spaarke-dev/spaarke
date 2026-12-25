@@ -25,6 +25,7 @@ using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Ai.Delivery;
 using Sprk.Bff.Api.Services.Communication;
+using Sprk.Bff.Api.Services.Communication.Access;
 using Sprk.Bff.Api.Services.Communication.Channels;
 using Sprk.Bff.Api.Services.Communication.Engine;
 using Sprk.Bff.Api.Services.Communication.Models;
@@ -334,6 +335,11 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
             services.AddSingleton<CallerRecordAccessProbe>(Probe);
             services.RemoveAll<Sprk.Bff.Api.Services.Access.IDataverseRecordShareService>();
             services.AddSingleton(Shares.Object);
+            // The message row this host answers names no owner and no pair, so the real grant cannot learn who reads it: as with the
+            // sender's rights above, the join's readers read back by default (the caller).
+            services.RemoveAll<IDirectThreadAccessService>();
+            services.AddSingleton<IDirectThreadAccessService>(sp =>
+                new KnownJoinReaders(ActivatorUtilities.CreateInstance<DirectThreadAccessService>(sp)));
             services.RemoveAll<IAccessDataSource>();
             services.AddSingleton<IAccessDataSource>(Access);
             services.RemoveAll<InternalRouteDocumentNarrowing>();
@@ -662,6 +668,25 @@ public sealed class ScriptedRung : IAssociationRung
         Evaluations++;
         return Task.FromResult<IReadOnlyList<RungMatch>>(Matches.ToArray());
     }
+}
+
+/// <summary>The REAL Direct thread access service, whose grant at a join also answers that the message's readers were read.</summary>
+internal sealed class KnownJoinReaders(IDirectThreadAccessService inner) : IDirectThreadAccessService
+{
+    public Task<Guid> FindOrCreateDirectThreadAsync(Guid callerSystemUserId, Guid otherSystemUserId, CancellationToken ct = default) =>
+        inner.FindOrCreateDirectThreadAsync(callerSystemUserId, otherSystemUserId, ct);
+
+    public Task<IReadOnlyList<Guid>> GetParticipantSystemUserIdsAsync(Guid threadId, CancellationToken ct = default) =>
+        inner.GetParticipantSystemUserIdsAsync(threadId, ct);
+
+    public Task GrantMessageAccessAsync(Guid communicationId, ThreadAssignment assignment, CancellationToken ct = default)
+    {
+        assignment.JoinReaders?.Decide([CommunicationRecordAuthorizationHost.CallerSystemUserId]);
+        return inner.GrantMessageAccessAsync(communicationId, assignment, ct);
+    }
+
+    public Task GrantMessageAttachmentAccessAsync(Guid communicationId, ThreadAssignment assignment, CancellationToken ct = default) =>
+        inner.GrantMessageAttachmentAccessAsync(communicationId, assignment, ct);
 }
 
 /// <summary>SPE facade with the download replaced (the metadata read is served from the seeded Graph metadata cache).</summary>
