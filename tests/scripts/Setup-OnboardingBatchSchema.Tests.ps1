@@ -6,7 +6,7 @@
 #   - section D (task 036a), the Decision Record subject lookup;
 #   - the D-ON-23 amendment: the Baselining status, the policy / count / time columns and the four field-secured person lookups are
 #     created on the first run and nothing is left to do on the second; a dry run writes nothing; every conflicting existing item
-#     (another label at 100000010, a column of another type, a lookup to another table, a profile holding the migration identity,
+#     (another label at 100000010, a column of another type, a lookup to another table, the migration identity in a profile by a refused route,
 #     a processingjob person column that is missing) exits 2 before any write;
 #   - -VerifyOnly (D-242, the customer stamp after the SpaarkeMaster export): read calls only; passes on a complete world, fails loudly
 #     (exit 1, every missing item listed) on any missing column, option, secured lookup or permission row, and works on a non-DEV URL.
@@ -292,18 +292,53 @@ Describe 'D-ON-23 amendment: conflicts exit 2 before any write' {
         $r.Text | Should Match 'Spaarke BFF-Managed Field Readers on sprk_importbatch\.sprk_releasedby is read=4 create=4 update=4; expected read=4 create=0 update=0'
     }
 
-    It 'refuses when the migration identity is a member of the writer profile' {
-        $r = Invoke-AgainstFake 'MigrationOnWriter' -MigrationClientId
+    It 'refuses on the writer profile, whatever page shows it: <Scenario>' -TestCases @(
+        @{ Scenario = 'WriterHumanLater'; Why = "'Spaarke BFF-Managed Field Writers' has a HUMAN member 'A person'" }
+        @{ Scenario = 'WriterMembersCut'; Why = "the members of 'Spaarke BFF-Managed Field Writers' could not be read completely .*FAKE: 403 members, page 2" }
+        @{ Scenario = 'WriterMembersNoList'; Why = "the members of 'Spaarke BFF-Managed Field Writers' could not be read completely .*it holds no list" }
+        @{ Scenario = 'WriterTeamsCut'; Why = "the members of 'Spaarke BFF-Managed Field Writers' could not be read completely .*it holds no list" }
+    ) {
+        param($Scenario, $Why)
+        $r = Invoke-AgainstFake $Scenario
         $r.Exit | Should Be '2'
         $r.Writes | Should Be '0'
-        $r.Text | Should Match "the migration identity \('Spaarke Migration'.*\) is a member of 'Spaarke BFF-Managed Field Writers'"
+        $r.Text | Should Match $Why
     }
 
-    It 'refuses when the migration identity is a member of the reader profile' {
-        $r = Invoke-AgainstFake 'MigrationOnReader' -MigrationClientId
+    # The rule is scripts/dataverse/OnboardingFieldSecurity.psm1's, shared with Setup-OnboardingBatchSecurity.ps1.
+    $routes = @(
+        @{ Scenario = 'MigrationOnWriter'; Why = "holds 'Spaarke BFF-Managed Field Writers' as a direct member" }
+        @{ Scenario = 'MigrationByWriterTeam'; Why = "holds 'Spaarke BFF-Managed Field Writers' through the team 'Main unit'" }
+        @{ Scenario = 'MigrationOnReader'; Why = "holds 'Spaarke BFF-Managed Field Readers' as a direct member" }
+        @{ Scenario = 'MigrationByOtherUnit'; Why = "holds 'Spaarke BFF-Managed Field Readers' through 'Other unit', the default team of another business unit" }
+        @{ Scenario = 'MigrationByPlainTeam'; Why = "holds 'Spaarke BFF-Managed Field Readers' through the team 'Plain team', which is no default Owner team" }
+        @{ Scenario = 'MigrationByTwoTeams'; Why = "holds 'Spaarke BFF-Managed Field Readers' through 2 teams" }
+        @{ Scenario = 'MigrationReaderWrites'; Why = 'the profile gives more than read on sprk_matter\.sprk_elsewhere \(create=0 update=4\)' }
+        @{ Scenario = 'MigrationReaderEmpty'; Why = "the profile's permissions were not read" }
+        @{ Scenario = 'MigrationTeamsUnread'; Why = 'how the migration identity reaches the profiles could not be read' }
+    )
+    It 'refuses the migration identity in <Scenario>' -TestCases $routes {
+        param($Scenario, $Why)
+        $r = Invoke-AgainstFake $Scenario -MigrationClientId
         $r.Exit | Should Be '2'
         $r.Writes | Should Be '0'
-        $r.Text | Should Match "the migration identity \('Spaarke Migration'.*\) is a member of 'Spaarke BFF-Managed Field Readers'"
+        $r.Text | Should Match "the migration identity"
+        $r.Text | Should Match $Why
+    }
+
+    It 'accepts the reader profile through the default team of its own business unit (must-not-fire)' {
+        $r = Invoke-AgainstFake 'MigrationByTeam' -MigrationClientId
+        $r.Exit | Should Be '0'
+        $r.Writes | Should Be '0'
+        $r.Text | Should Match "only as a member of its own business unit's default team"
+    }
+
+    It 'accepts the read of sprk_stagedby that Setup-OnboardingBatchSecurity.ps1 gives, and leaves it (must-not-fire)' {
+        $r = Invoke-AgainstFake 'MigrationReaderRow' -MigrationClientId
+        $r.Exit | Should Be '0'
+        $r.Writes | Should Be '0'
+        $r.Text | Should Match 'RUNNER-PERM: Spaarke Onboarding Migration Field Readers sprk_importbatch\.sprk_stagedby 4/0/0'
+        (Invoke-AgainstFake 'MigrationReaderRow' -VerifyOnly).Exit | Should Be '0'
     }
 
     It 'does not refuse when the migration identity holds neither profile (must-not-fire)' {

@@ -38,6 +38,19 @@
     WrongPermission       Ok, but the reader profile holds read/create/update 4/4/4 on sprk_releasedby (expected 4/0/0): exit 2.
     MigrationOnWriter     Ok, but the migration application user is a member of the writer profile.
     MigrationOnReader     Ok, but the migration application user is a member of the reader profile.
+    WriterHumanLater      Ok, but the writer profile's SECOND member, on the second page of the answer, is a person.
+    WriterMembersCut      Ok, but the second page of the writer profile's members cannot be read.
+    WriterMembersNoList   Ok, but the second page of the writer profile's members holds no list.
+    WriterTeamsCut        Ok, but the answer about the writer profile's teams holds no list.
+    MigrationByWriterTeam Ok, but the default team of the migration user's business unit holds the writer profile.
+    MigrationByTeam       Ok, and that team holds the reader profile: the one accepted route.
+    MigrationByOtherUnit  Ok, but the reader profile comes through the default team of another business unit.
+    MigrationByPlainTeam  Ok, but it comes through an owner team that is not a default team.
+    MigrationByTwoTeams   MigrationByTeam, and the plain team holds the profile too.
+    MigrationReaderWrites MigrationByTeam, but the reader profile gives update on a column elsewhere (the last permission row, on its own page).
+    MigrationReaderEmpty  MigrationByTeam, but the reader profile's permission list comes back empty.
+    MigrationTeamsUnread  MigrationByTeam, but the migration user's teams cannot be read.
+    MigrationReaderRow    Ok, and the profile "Spaarke Onboarding Migration Field Readers" reads sprk_stagedby (task 049's script gives that).
     MissingColumn         Ok, but sprk_willraisecount does not exist.
     NoBaselining          Ok, but the status choice has only the ten original values.
     DerivedEntitySet      Ok, but the batch table's entity set is the derived 'sprk_importbatchs' (the 2026-12-08 DEV apply): a live run
@@ -80,7 +93,8 @@ param(
     [Parameter(Mandatory)][string]$ScriptPath,
     [ValidateSet('Ok', 'BadCascade', 'WrongTypeAfterCreate', 'BadDecisionArchive', 'Legacy', 'BaseliningTaken', 'BaseliningElsewhere', 'ExistingTypeWrong',
         'PersonWrongTarget', 'JobPersonMissing', 'JobPersonWrongType', 'UnsecuredPerson', 'MissingPermission', 'WrongPermission',
-        'MigrationOnWriter', 'MigrationOnReader', 'MissingColumn', 'NoBaselining', 'DerivedEntitySet', 'RulesPurposes', 'RulesPurposeRelabelled', 'UnknownPurpose')][string]$Scenario = 'Ok',
+        'WriterHumanLater', 'WriterMembersCut', 'WriterMembersNoList', 'WriterTeamsCut', 'MigrationOnWriter', 'MigrationOnReader', 'MigrationByWriterTeam', 'MigrationByTeam', 'MigrationByOtherUnit', 'MigrationByPlainTeam', 'MigrationByTwoTeams',
+        'MigrationReaderWrites', 'MigrationReaderEmpty', 'MigrationTeamsUnread', 'MigrationReaderRow', 'MissingColumn', 'NoBaselining', 'DerivedEntitySet', 'RulesPurposes', 'RulesPurposeRelabelled', 'UnknownPurpose')][string]$Scenario = 'Ok',
     [switch]$IncludeDecisionRecordLookup,
     [switch]$IncludeStoredFile,
     [switch]$Audited,
@@ -185,8 +199,32 @@ if ($Scenario -eq 'MissingPermission') { [void]$global:FakePerms.RemoveAll([Pred
 if ($Scenario -eq 'WrongPermission') {
     foreach ($p in $global:FakePerms) { if ($p.Column -eq 'sprk_releasedby' -and $p.Profile -eq 'prof-reader') { $p.cancreate = 4; $p.canupdate = 4 } }
 }
+if ($Scenario -eq 'WriterHumanLater') { $global:FakeMembers['prof-writer'] += [pscustomobject]@{ systemuserid = 'u-person'; fullname = 'A person'; applicationid = $null } }
+if ($Scenario -in 'WriterMembersCut', 'WriterMembersNoList') { $global:FakeMembers['prof-writer'] += [pscustomobject]@{ systemuserid = 'u-bff2'; fullname = 'Spaarke BFF 2'; applicationid = '0bff0000-0000-4000-8000-000000000002' } }
 if ($Scenario -eq 'MigrationOnWriter') { $global:FakeMembers['prof-writer'] += [pscustomobject]@{ systemuserid = 'u-mig'; fullname = 'Spaarke Migration'; applicationid = $MigrationAppId } }
 if ($Scenario -eq 'MigrationOnReader') { $global:FakeMembers['prof-reader'] += [pscustomobject]@{ systemuserid = 'u-mig'; fullname = 'Spaarke Migration'; applicationid = $MigrationAppId } }
+# The migration user's teams (its own unit's default team, another unit's, a plain one) and which of them hold which profile.
+$global:FakeTeams = @(
+    [pscustomobject]@{ teamid = 'team-main'; name = 'Main unit'; isdefault = $true; teamtype = 0; _businessunitid_value = 'bu-main' }
+    [pscustomobject]@{ teamid = 'team-other'; name = 'Other unit'; isdefault = $true; teamtype = 0; _businessunitid_value = 'bu-other' }
+    [pscustomobject]@{ teamid = 'team-plain'; name = 'Plain team'; isdefault = $false; teamtype = 0; _businessunitid_value = 'bu-main' }
+)
+$global:FakeProfileTeams = @{ 'prof-writer' = @(); 'prof-reader' = @() }
+if ($Scenario -eq 'MigrationByWriterTeam') { $global:FakeProfileTeams['prof-writer'] = @('team-main') }
+if ($Scenario -in 'MigrationByTeam', 'MigrationReaderWrites', 'MigrationReaderEmpty', 'MigrationTeamsUnread') { $global:FakeProfileTeams['prof-reader'] = @('team-main') }
+if ($Scenario -eq 'MigrationByOtherUnit') { $global:FakeProfileTeams['prof-reader'] = @('team-other') }
+if ($Scenario -eq 'MigrationByPlainTeam') { $global:FakeProfileTeams['prof-reader'] = @('team-plain') }
+if ($Scenario -eq 'MigrationByTwoTeams') { $global:FakeProfileTeams['prof-reader'] = @('team-main', 'team-plain') }
+if ($Scenario -eq 'MigrationReaderWrites') { Add-FakePerm 'prof-reader' 'sprk_matter' 'sprk_elsewhere' 4 0 4 }
+if ($Scenario -eq 'MigrationReaderRow') { $global:FakeProfiles['prof-mig'] = 'Spaarke Onboarding Migration Field Readers'; Add-FakePerm 'prof-mig' $b 'sprk_stagedby' 4 0 0 }
+# One row per page.
+function global:New-FakePage($Items, [string]$Uri) {
+    $n = if ($Uri -match '&page=(\d+)$') { [int]$Matches[1] } else { 0 }
+    $all = @($Items | Where-Object { $null -ne $_ })
+    $r = [pscustomobject]@{ value = @(if ($n -lt $all.Count) { $all[$n] }) }
+    if ($n + 1 -lt $all.Count) { $r | Add-Member -NotePropertyName '@odata.nextLink' -NotePropertyValue "$($Uri -replace '&page=\d+$', '')&page=$($n + 1)" }
+    return $r
+}
 if ($Scenario -eq 'MissingColumn') { $global:FakeAttrs.Remove("$b.sprk_willraisecount") }
 # The batch table's Web API entity set: what the C# pins, or (DerivedEntitySet) what Dataverse derives when the create sets none.
 $global:FakeBatchEntitySet = if ($Scenario -eq 'DerivedEntitySet') { 'sprk_importbatchs' } else { 'sprk_importbatches' }
@@ -316,12 +354,32 @@ function global:Invoke-RestMethod {
         return [pscustomobject]@{ value = @($global:FakeProfiles.Keys | Where-Object { $global:FakeProfiles[$_] -eq $name } | ForEach-Object { [pscustomobject]@{ fieldsecurityprofileid = $_; name = $global:FakeProfiles[$_] } }) }
     }
     if ($p -match '^fieldsecurityprofiles\(([\w-]+)\)/(systemuserprofiles_association|teamprofiles_association)') {
-        if ($Matches[2] -eq 'teamprofiles_association') { return [pscustomobject]@{ value = @() } }
-        return [pscustomobject]@{ value = @($global:FakeMembers[$Matches[1]]) }
+        $prof = $Matches[1]
+        if ($Matches[2] -eq 'teamprofiles_association') {
+            if ($Scenario -eq 'WriterTeamsCut' -and $prof -eq 'prof-writer') { return [pscustomobject]@{} }
+            return New-FakePage ($global:FakeTeams | Where-Object { $_.teamid -in $global:FakeProfileTeams[$prof] }) $Uri
+        }
+        if ($prof -eq 'prof-writer' -and $p -match '&page=1$') {
+            if ($Scenario -eq 'WriterMembersCut') { throw 'FAKE: 403 members, page 2' }
+            if ($Scenario -eq 'WriterMembersNoList') { return [pscustomobject]@{} }
+        }
+        return New-FakePage $global:FakeMembers[$prof] $Uri
     }
     if ($p -match "^fieldpermissions\?.*_fieldsecurityprofileid_value eq ([\w-]+) and entityname eq '(\w+)' and attributelogicalname eq '(\w+)'") {
         $prof = $Matches[1]; $t = $Matches[2]; $c = $Matches[3]
         return [pscustomobject]@{ value = @($global:FakePerms | Where-Object { $_.Profile -eq $prof -and $_.Table -eq $t -and $_.Column -eq $c }) }
+    }
+    # The migration identity: its user, its teams, and every permission of one profile.
+    if ($p -match '^systemusers\?.*applicationid eq ([\w-]+)$') {
+        return [pscustomobject]@{ value = @(if ($Matches[1] -eq $MigrationAppId) { [pscustomobject]@{ systemuserid = 'u-mig'; fullname = 'Spaarke Migration'; applicationid = $MigrationAppId; _businessunitid_value = 'bu-main' } }) }
+    }
+    if ($p -match '^systemusers\(u-mig\)/teammembership_association\?') {
+        if ($Scenario -eq 'MigrationTeamsUnread') { throw 'FAKE: 403 teams' }
+        return New-FakePage $global:FakeTeams $Uri
+    }
+    if ($p -match '^fieldpermissions\?\$select=entityname,attributelogicalname,cancreate,canupdate&\$filter=_fieldsecurityprofileid_value eq ([\w-]+)(&page=\d+)?$') {
+        $prof = $Matches[1]
+        return New-FakePage $(if ($Scenario -ne 'MigrationReaderEmpty') { $global:FakePerms | Where-Object { $_.Profile -eq $prof } | ForEach-Object { [pscustomobject]@{ entityname = $_.Table; attributelogicalname = $_.Column; cancreate = $_.cancreate; canupdate = $_.canupdate } } }) $Uri
     }
     throw "FAKE: unexpected GET $p"
 }

@@ -20,7 +20,10 @@
          policy / policy hash, the flagged / baselined / will-raise counts and the baseline-pass-completed time, and the five person
          lookups to systemuser (sprk_createdbyperson, sprk_stagedby, sprk_releasedby, sprk_rolledbackby, sprk_triggerpolicyrequestedby), each field-secured: the
          writer profile (Read, Create, Update) holds the BFF application user only, the reader profile (Read) is the approver side;
-         with -MigrationClientId the run refuses when the migration identity holds either profile. There is NO four-eyes column:
+         with -MigrationClientId the run refuses when the migration identity holds the writer profile, or holds the reader profile by any
+         route but its own business unit's default team (the rule: OnboardingFieldSecurity.psm1). A third profile, "Spaarke Onboarding
+         Migration Field Readers", reads sprk_stagedby: Setup-OnboardingBatchSecurity.ps1 (task 049) gives that permission and this
+         script leaves it as it is. There is NO four-eyes column:
          four-eyes is the per-environment server config OnboardingAdminOptions.RequireFourEyes.
       B  sprk_processingjob: the sprk_jobtype option 8 "Onboarding stage" (refused with exit 2 if 8 exists with another label or the
          label exists at another value; options 0-7 are never touched) and the lookup sprk_importbatch (RemoveLink). The person
@@ -69,14 +72,16 @@
     export brings sprk_importbatch, its columns, the processingjob and stored-file additions and the Decision Record lookup into
     SpaarkeMaster, so a customer stamp imports the solution and then runs THIS switch, never the create path. Read calls only (like
     -DryRun); checks that every item exists with the right type, choice values, lookup target and delete behaviour, that the person
-    lookups are field-secured with their profile rows, that each audited lookup has column auditing on, and (with -MigrationClientId) that the migration identity holds no profile.
+    lookups are field-secured with their profile rows, that each audited lookup has column auditing on, and (with -MigrationClientId) the migration identity against the same profile rule.
     Anything missing or different fails loudly: exit 1 for a missing item (every one is listed), exit 2 for a conflicting one; nothing is
     created, changed or published. Pass the same section switches (-IncludeStoredFile, -IncludeDecisionRecordLookup) the DEV apply used.
     Unlike the create path, it may target a customer environment (it writes nothing): pass that environment's -DataverseUrl.
 
 .PARAMETER MigrationClientId
-    Optional. The application (client) id of the migration identity. When given, the run refuses (exit 2) if that application user is a
-    member of the field security profiles the person lookups use: the migration identity gets neither the writer nor the reader profile.
+    Optional. The application (client) id of the migration identity. When given, the run refuses (exit 2) if that application user holds the
+    writer profile by any route, directly or through a team, or the reader profile by any route but one: through one team only, which is the
+    default (Owner) team of the identity's own business unit, while the profile gives no create and no update on any column. What cannot be
+    read is refused. The rule is OnboardingFieldSecurity.psm1's, shared with Setup-OnboardingBatchSecurity.ps1.
 
 .PARAMETER IncludeStoredFile
     Also run section C (sprk_storedfile). Needs ebilling-r1's agreement (given in writing 2026-12-07; see
@@ -115,6 +120,7 @@
 #>
 
 using module ../ebilling/EbillingSchema.psm1
+using module ./OnboardingFieldSecurity.psm1
 
 [CmdletBinding()]
 param(
@@ -330,19 +336,28 @@ function Test-ProfilePreconditions {
     if ($writers.Count -ne 1) { $problems.Add("$($writers.Count) profiles are named '$WriterProfileName' - exactly one is required (uac-r2 creates it)") }
     else {
         $script:WriterId = $writers[0].fieldsecurityprofileid
-        $members = @((Invoke-Dv "fieldsecurityprofiles($($script:WriterId))/systemuserprofiles_association?`$select=systemuserid,fullname,applicationid").value)
-        if (@($members | Where-Object { $_.applicationid }).Count -eq 0) { $problems.Add("'$WriterProfileName' holds no BFF application user: the BFF could not write the secured lookup") }
-        foreach ($h in @($members | Where-Object { -not $_.applicationid })) { $problems.Add("'$WriterProfileName' has a HUMAN member '$($h.fullname)' - only the BFF may write these columns") }
-        foreach ($t in @((Invoke-Dv "fieldsecurityprofiles($($script:WriterId))/teamprofiles_association?`$select=teamid,name").value)) { $problems.Add("'$WriterProfileName' has TEAM '$($t.name)' as a member") }
+        try {
+            $members = Get-ProfileMembers $script:WriterId   # every page; an incomplete answer is refused
+            if (@($members.Users | Where-Object { $_.applicationid }).Count -eq 0) { $problems.Add("'$WriterProfileName' holds no BFF application user: the BFF could not write the secured lookup") }
+            foreach ($h in @($members.Users | Where-Object { -not $_.applicationid })) { $problems.Add("'$WriterProfileName' has a HUMAN member '$($h.fullname)' - only the BFF may write these columns") }
+            foreach ($t in $members.Teams) { $problems.Add("'$WriterProfileName' has TEAM '$($t.name)' as a member") }
+        }
+        catch { $problems.Add("the members of '$WriterProfileName' could not be read completely ($($_.Exception.Message))") }
     }
-    # The migration identity gets neither profile on the person lookups (D-ON-23): it must not write them, and it has no need to read them.
+    # The migration identity (D-ON-23; uac-r2, 2026-12-25): the writer profile never, the reader profile by the one accepted route only.
     if ($MigrationClientId) {
-        foreach ($p in @(@{ Id = $script:WriterId; Name = $WriterProfileName }, @{ Id = $script:ReaderId; Name = $ReaderProfileName })) {
-            if (-not $p.Id) { continue }
-            $direct = @((Invoke-Dv "fieldsecurityprofiles($($p.Id))/systemuserprofiles_association?`$select=systemuserid,fullname,applicationid").value)
-            foreach ($m in @($direct | Where-Object { $_.applicationid -and "$($_.applicationid)" -ieq $MigrationClientId })) {
-                $problems.Add("the migration identity ('$($m.fullname)', applicationid $MigrationClientId) is a member of '$($p.Name)': it gets neither the writer nor the reader profile")
+        $user = Get-ApplicationUser $MigrationClientId
+        if (-not $user) { Write-Host "  NOTE     no application user carries applicationid $MigrationClientId in this environment, so it holds no profile" -ForegroundColor Yellow }
+        else {
+            try {
+                $teams = Get-UserTeams $user.systemuserid
+                foreach ($p in @(@{ Id = $script:WriterId; Name = $WriterProfileName; Reader = $false }, @{ Id = $script:ReaderId; Name = $ReaderProfileName; Reader = $true })) {
+                    if (-not $p.Id) { continue }
+                    $why = Get-MigrationProblem $p.Name $p.Id (Get-ProfileMembers $p.Id) $user $teams -IsReader:$p.Reader
+                    if ($why) { $problems.Add($why) }
+                }
             }
+            catch { $problems.Add("how the migration identity reaches the profiles could not be read ($($_.Exception.Message))") }
         }
     }
     if ($problems.Count -gt 0) {

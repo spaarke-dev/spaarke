@@ -8,7 +8,8 @@
     or write the fake does not know throws, so a new call in the script fails the test loudly instead of being answered with a guess.
     Every write is recorded AND applied. The fake keeps the platform's own rules: a field permission on an unsecured column is refused
     (0x8004f508); securing a column gives the platform's System Administrator profile its own row; RetrievePrincipalAttributePrivileges is
-    COMPUTED from the world (the user's profiles, direct and through teams, on secured columns), never scripted.
+    COMPUTED from the world (the user's profiles, direct and through teams, on secured columns), never scripted. EVERY collection comes one
+    row per page, so a script that reads only the first page misses the second row.
 
     Prints the script's output, then per run "RUNNER-RUN-n-EXIT: code" and "RUNNER-RUN-n-NONGET: count", every write of all runs as
     "RUNNER-WRITE: ..." in order, and the final world: "RUNNER-ATTR: column [secured] [delete=X audit=on|off]", "RUNNER-PERM: profile column r/c/u",
@@ -17,6 +18,7 @@
 .PARAMETER World
     Done     the world after a complete -Apply. Fresh   before the first one: neither new profile, no sprk_loadedby, nothing secured.
     Members  Fresh, plus the two new profiles with their exact members: ready to secure.
+    In all three the schema script has run: the person columns are secured, with the BFF profiles' permissions.
 
 .PARAMETER With
     Changes to that world, separated by commas (see the switch below). -After applies the same names after the first run.
@@ -25,7 +27,7 @@
     Regexes separated by ';;'. A write whose RUNNER-WRITE text matches one is refused (HTTP 400). -FailTimes limits how often.
 
 .PARAMETER FailRead
-    A regex: a GET whose path matches is refused (HTTP 403).
+    A regex: a GET whose path matches is refused (HTTP 403), once -FailReadAfterWrites writes were made (default 0: always).
 
 .PARAMETER LoadingAfterWrites
     A batch becomes Loading once this many writes were made.
@@ -38,10 +40,11 @@ param(
     [string]$FailWrite = '',
     [int]$FailTimes = 1000,
     [string]$FailRead = '',
+    [int]$FailReadAfterWrites = 0,
     [int]$LoadingAfterWrites = 0,
     [int]$Runs = 1,
     [switch]$Apply, [switch]$Verify, [switch]$Rollback,
-    [switch]$NoIds, [switch]$SameIds, [switch]$NoOrdinary,
+    [switch]$NoIds, [switch]$SameIds, [switch]$NoOrdinary, [switch]$NoConfirm,
     [string]$Url = 'https://spaarkedev1.crm.dynamics.com'
 )
 
@@ -54,29 +57,35 @@ function global:az { $global:LASTEXITCODE = 0; 'fake-token' }
 function global:Start-Sleep { }
 
 $global:W = @{
-    Writes = [System.Collections.Generic.List[string]]::new(); FailWrite = @($FailWrite -split ';;' | Where-Object { $_ }); FailLeft = $FailTimes; FailRead = $FailRead
-    LoadingAfter = $LoadingAfterWrites; Drift = @{}; NextPerm = 0; NoAnswer = $false; ReadDenied = $false
+    Writes = [System.Collections.Generic.List[string]]::new(); FailWrite = @($FailWrite -split ';;' | Where-Object { $_ }); FailLeft = $FailTimes; FailRead = $FailRead; FailReadAfter = $FailReadAfterWrites
+    LoadingAfter = $LoadingAfterWrites; Drift = @{}; NextPerm = 0; NoAnswer = $false; AbsentFor = @(); UnknownFor = @(); EmptyReader = $false; NoShareList = $false
+    Shares = [System.Collections.Generic.List[string]]::new(); Page = 0; Uri = ''
     Attrs = [ordered]@{
         sprk_approval = @{ Type = 'Lookup'; Target = 'sprk_decisionrecord'; Delete = 'RemoveLink' }
         sprk_approvedmappingversion = @{ Type = 'Integer' }; sprk_approvedreporthash = @{ Type = 'String' }; sprk_triggerpolicyhash = @{ Type = 'String' }
+        sprk_triggerpolicyrequest = @{ Type = 'Memo' }
         sprk_batchstatus = @{ Type = 'Picklist' }; sprk_reporthash = @{ Type = 'String' }; sprk_mappingversion = @{ Type = 'Integer' }; sprk_triggerpolicy = @{ Type = 'Memo' }
         sprk_statuschangedon = @{ Type = 'DateTime' }
+        sprk_stagedby = @{ Type = 'Lookup'; Target = 'systemuser'; Delete = 'RemoveLink' }; sprk_releasedby = @{ Type = 'Lookup'; Target = 'systemuser'; Delete = 'RemoveLink' }
+        sprk_rolledbackby = @{ Type = 'Lookup'; Target = 'systemuser'; Delete = 'RemoveLink' }; sprk_createdbyperson = @{ Type = 'Lookup'; Target = 'systemuser'; Delete = 'RemoveLink' }
+        sprk_triggerpolicyrequestedby = @{ Type = 'Lookup'; Target = 'systemuser'; Delete = 'RemoveLink' }
     }
     StatusOptions = 11
     Users = @{
         'u-bff1' = @{ App = $BffApp1; Name = 'BFF one'; Bu = 'bu-root' }; 'u-bff2' = @{ App = $BffApp2; Name = 'BFF two'; Bu = 'bu-root' }
         'u-mig' = @{ App = $MigApp; Name = 'Migration'; Bu = 'bu-main' }; $OrdinaryId = @{ App = $null; Name = 'Ordinary'; Bu = 'bu-main' }
+        'u-admin' = @{ App = $null; Name = 'Administrator'; Bu = 'bu-root' }
     }
-    Teams = @{
+    Teams = [ordered]@{
         'team-main' = @{ Name = 'Main unit'; Default = $true; Type = 0; Bu = 'bu-main'; Users = @('u-mig', $OrdinaryId); Roles = @() }
         'team-other' = @{ Name = 'Other unit'; Default = $true; Type = 0; Bu = 'bu-other'; Users = @(); Roles = @() }
         'team-extra' = @{ Name = 'Extra team'; Default = $false; Type = 0; Bu = 'bu-main'; Users = @(); Roles = @() }
     }
-    Roles = @{ $OrdinaryId = @() }
+    Roles = @{ $OrdinaryId = @(); 'u-admin' = @('other-role', '627090ff-40a3-4053-8790-584edc5be201') }
     Profiles = [ordered]@{
         'prof-writer' = @{ Name = 'Spaarke BFF-Managed Field Writers'; Users = @('u-bff1', 'u-bff2'); Teams = @() }
         'prof-reader' = @{ Name = 'Spaarke BFF-Managed Field Readers'; Users = @(); Teams = @('team-main', 'team-other') }
-        '572329c1-a042-4e22-be47-367c6374ea45' = @{ Name = 'System Administrator'; Users = @(); Teams = @() }
+        '572329c1-a042-4e22-be47-367c6374ea45' = @{ Name = 'System Administrator'; Users = @('u-admin'); Teams = @() }
     }
     Perms = [System.Collections.Generic.List[object]]::new()
     Batches = @(@{ Id = 'batch-1'; Status = 100000003 }, @{ Id = 'batch-2'; Status = 100000007 })
@@ -97,16 +106,18 @@ function global:Get-Perm([string]$Prof, [string]$Column) { return @($global:W.Pe
 
 # The reader profile already holds a row on a column of another project (read only).
 $global:W.Perms.Add([pscustomobject]@{ Id = 'perm-0'; Prof = 'prof-reader'; Table = 'sprk_matter'; Column = 'sprk_other'; R = 4; C = 0; U = 0 })
+foreach ($c in 'sprk_stagedby', 'sprk_releasedby', 'sprk_rolledbackby', 'sprk_createdbyperson', 'sprk_triggerpolicyrequestedby') { Set-Secured $c $true; Add-Perm 'prof-writer' $c 4 4 4; Add-Perm 'prof-reader' $c 4 0 0 }
 if ($World -in 'Done', 'Members') {
     $global:W.Profiles['prof-shared'] = @{ Name = 'Spaarke Import Batch Shared Field Writers'; Users = @('u-bff1', 'u-bff2', 'u-mig'); Teams = @() }
     $global:W.Profiles['prof-mig'] = @{ Name = 'Spaarke Onboarding Migration Field Readers'; Users = @('u-mig'); Teams = @() }
 }
 if ($World -eq 'Done') {
     $global:W.Attrs['sprk_loadedby'] = @{ Type = 'Lookup'; Target = 'systemuser'; Delete = 'Restrict'; Audit = $true }
-    foreach ($c in 'sprk_approval', 'sprk_approvedmappingversion', 'sprk_approvedreporthash', 'sprk_triggerpolicyhash', 'sprk_loadedby') {
+    foreach ($c in 'sprk_approval', 'sprk_approvedmappingversion', 'sprk_approvedreporthash', 'sprk_triggerpolicyhash', 'sprk_triggerpolicyrequest', 'sprk_loadedby') {
         Set-Secured $c $true; Add-Perm 'prof-writer' $c 4 4 4; Add-Perm 'prof-reader' $c 4 0 0; Add-Perm 'prof-mig' $c 4 0 0
     }
     foreach ($c in 'sprk_batchstatus', 'sprk_reporthash', 'sprk_mappingversion', 'sprk_triggerpolicy', 'sprk_statuschangedon') { Set-Secured $c $true; Add-Perm 'prof-shared' $c 4 4 4; Add-Perm 'prof-reader' $c 4 0 0 }
+    Add-Perm 'prof-mig' 'sprk_stagedby' 4 0 0
 }
 
 function Edit-World([string]$Names) {
@@ -143,11 +154,20 @@ function Edit-World([string]$Names) {
             '^OrdinaryDisabled$' { $w.Users[$OrdinaryId].Disabled = $true; continue }
             '^OrdinaryIsApp$' { $w.Users[$OrdinaryId].App = '0aaa0000-0000-4000-8000-000000000001'; continue }
             '^NoAnswer$' { $w.NoAnswer = $true; continue }
+            '^NoAnswerFor:(\w+)$' { $w.AbsentFor += $Matches[1]; continue }          # the platform's answer leaves the column out
+            '^UnknownAnswerFor:(\w+)$' { $w.UnknownFor += $Matches[1]; continue }    # the platform's answer holds it without values
+            '^EmptyReaderPermissions$' { $w.EmptyReader = $true; continue }          # the reader profile's permission list comes back empty
+            '^AdminRole:([\w-]+)$' { $w.Roles[$Matches[1]] = @('other-role', '627090ff-40a3-4053-8790-584edc5be201'); continue }
+            '^NoRole:([\w-]+)$' { $w.Roles[$Matches[1]] = @('other-role'); continue }
+            '^Share:(\w+)$' { $w.Shares.Add($Matches[1]); continue }
+            '^NoShareList$' { $w.NoShareList = $true; continue }                     # the answer about shares holds no list
+            '^NoMetadataId:(\w+)$' { $w.Attrs[$Matches[1]].NoId = $true; continue }
             # What a write does beyond what was asked: Stored:<profile>:<rcu> = that profile's next rows are stored with other rights;
             # Extra = a row of another profile appears with a grant; LoseOption = the status choice loses an option when it is secured;
-            # SecureNotKept / AuditNotKept = the definition update is accepted and that property is not stored.
+            # SecureNotKept / AuditNotKept = the definition update is accepted and that property is not stored; UnsecureNotKept = the same for
+            # an update that unsecures; SecuredReadsStale = it is stored, and the column goes on reading as not secured.
             '^Stored:([\w-]+):(\d\d\d)$' { $w.Drift[$Matches[1]] = $Matches[2]; continue }
-            '^(Extra|LoseOption|SecureNotKept|AuditNotKept)$' { $w.Drift[$Matches[1]] = $true; continue }
+            '^(Extra|LoseOption|SecureNotKept|UnsecureNotKept|SecuredReadsStale|AuditNotKept)$' { $w.Drift[$Matches[1]] = $true; continue }
             default { throw "FIXTURE: unknown change '$n'" }
         }
     }
@@ -159,7 +179,13 @@ function global:Stop-Fake([int]$Status, [string]$Text) {
     $ex | Add-Member -NotePropertyName Response -NotePropertyValue ([pscustomobject]@{ StatusCode = $Status })
     throw $ex
 }
-function global:New-Page($Items) { return [pscustomobject]@{ value = @($Items) } }
+# One row per page, for every collection.
+function global:New-Page($Items) {
+    $all = @($Items | Where-Object { $null -ne $_ }); $n = $global:W.Page
+    $r = [pscustomobject]@{ value = @(if ($n -lt $all.Count) { $all[$n] }) }
+    if ($n + 1 -lt $all.Count) { $r | Add-Member -NotePropertyName '@odata.nextLink' -NotePropertyValue "$($global:W.Uri)&page=$($n + 1)" }
+    return $r
+}
 
 function global:Invoke-RestMethod {
     [CmdletBinding()]
@@ -187,7 +213,8 @@ function global:Invoke-RestMethod {
                 if ($p -notmatch "\.$($w.Attrs[$col].Type)AttributeMetadata$") { Stop-Fake 400 "FAKE: $col is not of the type in $p" }
                 if ($w.Attrs[$col].Type -eq 'DateTime' -and $json.DateTimeBehavior.Value -ne 'UserLocal') { throw 'FAKE: a date column PUT that lost its DateTimeBehavior' }
                 if ($Headers['MSCRM.MergeLabels'] -ne 'true') { throw 'FAKE: a column PUT without MSCRM.MergeLabels would drop labels' }
-                if (-not ($w.Drift.SecureNotKept -and $json.IsSecured)) { Set-Secured $col ([bool]$json.IsSecured) }
+                if (-not ($w.Drift.SecureNotKept -and $json.IsSecured) -and -not ($w.Drift.UnsecureNotKept -and -not $json.IsSecured)) { Set-Secured $col ([bool]$json.IsSecured) }
+                if ($w.Drift.SecuredReadsStale) { $w.Attrs[$col].Stale = $true }
                 if (-not $w.Drift.AuditNotKept) { $w.Attrs[$col].Audit = [bool]$json.IsAuditEnabled.Value }
                 if ($w.Drift.LoseOption -and $col -eq 'sprk_batchstatus' -and $json.IsSecured) { $w.StatusOptions = 10 }
             }
@@ -209,11 +236,13 @@ function global:Invoke-RestMethod {
         return $null
     }
 
-    if ($w.FailRead -and $p -match $w.FailRead) { Stop-Fake 403 "FAKE: read refused $p" }
+    $w.Page = if ($p -match '&page=(\d+)$') { [int]$Matches[1] } else { 0 }
+    $w.Uri = $Uri -replace '&page=\d+$', ''; $p = $p -replace '&page=\d+$', ''
+    if ($w.FailRead -and $w.Writes.Count -ge $w.FailReadAfter -and $p -match $w.FailRead) { Stop-Fake 403 "FAKE: read refused $p" }
     if ($p -match "^EntityDefinitions\(LogicalName='sprk_importbatch'\)/Attributes\(LogicalName='(\w+)'\)(?:/Microsoft\.Dynamics\.CRM\.(\w+)AttributeMetadata)?(\?.*)?$") {
         $c = $Matches[1]; $a = $w.Attrs[$c]
         if (-not $a -or ($Matches[2] -and $Matches[2] -ne $a.Type)) { Stop-Fake 404 'Not Found' }
-        $o = [pscustomobject]@{ LogicalName = $c; AttributeType = $a.Type; MetadataId = "META-$c"; Targets = @($a.Target); IsSecured = [bool]$a.Secured; IsAuditEnabled = [pscustomobject]@{ Value = [bool]$a.Audit }; CanBeSecuredForRead = $true; CanBeSecuredForCreate = $true; CanBeSecuredForUpdate = $true }
+        $o = [pscustomobject]@{ LogicalName = $c; AttributeType = $a.Type; MetadataId = $(if (-not $a.NoId) { "META-$c" }); Targets = @($a.Target); IsSecured = ([bool]$a.Secured -and -not $a.Stale); IsAuditEnabled = [pscustomobject]@{ Value = [bool]$a.Audit }; CanBeSecuredForRead = $true; CanBeSecuredForCreate = $true; CanBeSecuredForUpdate = $true }
         if ($a.Type -eq 'DateTime') { $o | Add-Member -NotePropertyName DateTimeBehavior -NotePropertyValue ([pscustomobject]@{ Value = 'UserLocal' }) }
         if ($a.Type -eq 'Picklist') { $o | Add-Member -NotePropertyName OptionSet -NotePropertyValue ([pscustomobject]@{ Options = @(0..($w.StatusOptions - 1) | ForEach-Object { [pscustomobject]@{ Value = 100000000 + $_ } }) }) }
         return $o
@@ -245,7 +274,9 @@ function global:Invoke-RestMethod {
         $id = $Matches[1]
         $mine = @($w.Profiles.Keys | Where-Object { $x = $w.Profiles[$_]; $x.Users -contains $id -or @($x.Teams | Where-Object { $w.Teams[$_].Users -contains $id }).Count -gt 0 })
         return [pscustomobject]@{ AttributePrivileges = @($w.Attrs.Keys | Where-Object { $w.Attrs[$_].Secured } | ForEach-Object {
-                    $c = $_; $rows = @($w.Perms | Where-Object { $_.Column -eq $c -and $_.Prof -in $mine })
+                    $c = $_; if ($c -in $w.AbsentFor) { return }
+                    if ($c -in $w.UnknownFor) { return [pscustomobject]@{ AttributeId = "meta-$c"; CanRead = $null; CanCreate = $null; CanUpdate = $null } }
+                    $rows = @($w.Perms | Where-Object { $_.Column -eq $c -and $_.Prof -in $mine })
                     if ($rows.Count -gt 0) { [pscustomobject]@{ AttributeId = "meta-$c"; CanRead = ($rows.R | Measure-Object -Maximum).Maximum; CanCreate = ($rows.C | Measure-Object -Maximum).Maximum; CanUpdate = ($rows.U | Measure-Object -Maximum).Maximum } }
                 }) }
     }
@@ -253,23 +284,16 @@ function global:Invoke-RestMethod {
         $name = $Matches[1]
         return New-Page (@($w.Profiles.Keys | Where-Object { $w.Profiles[$_].Name -eq $name }) | ForEach-Object { [pscustomobject]@{ fieldsecurityprofileid = $_; name = $name } })
     }
-    # Members come one per page, so a script that reads only the first page misses an extra one.
-    if ($p -match '^fieldsecurityprofiles\(([\w-]+)\)/(systemuserprofiles|teamprofiles)_association\?(.*?)(?:&page=(\d+))?$') {
-        $x = $w.Profiles[$Matches[1]]; $users = $Matches[2] -eq 'systemuserprofiles'; $page = if ($Matches[4]) { [int]$Matches[4] } else { 0 }
-        $ids = @(if ($users) { $x.Users } else { $x.Teams })
-        if ($page -ge $ids.Count) { return New-Page @() }
-        $id = $ids[$page]
-        $row = if ($users) { [pscustomobject]@{ systemuserid = $id; fullname = $w.Users[$id].Name; applicationid = $w.Users[$id].App } } else { [pscustomobject]@{ teamid = $id; name = $w.Teams[$id].Name } }
-        $r = New-Page $row
-        if ($page + 1 -lt $ids.Count) { $r | Add-Member -NotePropertyName '@odata.nextLink' -NotePropertyValue "$($Uri -replace '&page=\d+$', '')&page=$($page + 1)" }
-        return $r
-    }
+    if ($p -match '^fieldsecurityprofiles\(([\w-]+)\)/systemuserprofiles_association\?') { return New-Page ($w.Profiles[$Matches[1]].Users | ForEach-Object { [pscustomobject]@{ systemuserid = $_; fullname = $w.Users[$_].Name; applicationid = $w.Users[$_].App } }) }
+    if ($p -match '^fieldsecurityprofiles\(([\w-]+)\)/teamprofiles_association\?') { return New-Page ($w.Profiles[$Matches[1]].Teams | ForEach-Object { [pscustomobject]@{ teamid = $_; name = $w.Teams[$_].Name } }) }
+    if ($p -match '^principalobjectattributeaccessset\?.*attributeid eq meta-(\w+)$') { $c = $Matches[1]; if ($w.NoShareList) { return [pscustomobject]@{} }; return New-Page ($w.Shares | Where-Object { $_ -eq $c } | ForEach-Object { [pscustomobject]@{ principalobjectattributeaccessid = "share-$c" } }) }
     if ($p -match "^fieldpermissions\?.*\`$expand=.*entityname eq '(\w+)' and attributelogicalname eq '(\w+)'$") {
         $t = $Matches[1]; $c = $Matches[2]
         return New-Page (@($w.Perms | Where-Object { $_.Table -eq $t -and $_.Column -eq $c }) | ForEach-Object { [pscustomobject]@{ fieldpermissionid = $_.Id; canread = $_.R; cancreate = $_.C; canupdate = $_.U; fieldsecurityprofileid = [pscustomobject]@{ fieldsecurityprofileid = $_.Prof; name = $w.Profiles[$_.Prof].Name } } })
     }
     if ($p -match '^fieldpermissions\?.*_fieldsecurityprofileid_value eq ([\w-]+)$') {
         $prof = $Matches[1]
+        if ($w.EmptyReader -and $prof -eq 'prof-reader') { return New-Page @() }
         return New-Page (@($w.Perms | Where-Object { $_.Prof -eq $prof }) | ForEach-Object { [pscustomobject]@{ entityname = $_.Table; attributelogicalname = $_.Column; cancreate = $_.C; canupdate = $_.U } })
     }
     if ($p -match "^privileges\?.*prvWritesprk_importbatch'$") { return New-Page ([pscustomobject]@{ privilegeid = 'priv-w'; name = 'prvWritesprk_importbatch' }) }
@@ -282,7 +306,7 @@ function global:Invoke-RestMethod {
 }
 
 $call = @{ DataverseUrl = $Url }
-if ($Apply) { $call.Apply = $true }
+if ($Apply) { $call.Apply = $true; if (-not $NoConfirm) { $call.ConfirmBffAndJobLive = $true } }
 if ($Verify) { $call.Verify = $true }
 if ($Rollback) { $call.Rollback = $true }
 if (-not $NoIds) { $call.BffApplicationIds = "$BffApp1,$BffApp2"; $call.MigrationClientId = $(if ($SameIds) { $BffApp1 } else { $MigApp }) }

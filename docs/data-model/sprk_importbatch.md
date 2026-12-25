@@ -1,9 +1,9 @@
 # sprk_importbatch (Import Batch)
 
 > **Project**: spaarke-data-onboarding-r1, task 011 (FR-02, FR-03, FR-09, FR-22, NFR-09)
-> **Last Updated**: 2026-12-08
+> **Last Updated**: 2026-12-25
 > **Status**: Current. Applied on DEV (spaarkedev1) on 2026-12-08 with the owner's OK. `-VerifyOnly` passes and a second run changes nothing. The table, its columns and relationships ship in SpaarkeMaster from the DEV export: they first appear in the first release after 1.3.8.0. Customer environments import the solution, then run the script with `-VerifyOnly`.
-> **Script**: [`scripts/dataverse/Setup-OnboardingBatchSchema.ps1`](../../scripts/dataverse/Setup-OnboardingBatchSchema.ps1) (idempotent, `-DryRun`, DEV only; `-IncludeStoredFile` adds the `sprk_storedfile` section).
+> **Script**: [`scripts/dataverse/Setup-OnboardingBatchSchema.ps1`](../../scripts/dataverse/Setup-OnboardingBatchSchema.ps1) (idempotent, `-DryRun`, DEV only; `-IncludeStoredFile` adds the `sprk_storedfile` section). [`scripts/dataverse/Setup-OnboardingBatchSecurity.ps1`](../../scripts/dataverse/Setup-OnboardingBatchSecurity.ps1) (task 049) creates `sprk_loadedby` and secures the status and approval columns, per environment and on the owner's OK; see [Field security](#field-security).
 > **Spec**: `projects/spaarke-data-onboarding-r1/spec.md`. Design: `design.md`.
 
 ## Purpose
@@ -14,7 +14,7 @@ One row per onboarding batch for one customer: a pre-load, a main load, a delta 
 - **The validation report is a `sprk_storedfile` row** (purpose "Import report", 100000004) whose parent lookup `sprk_importbatch` names the batch (FR-09). See [`sprk_storedfile.md`](sprk_storedfile.md).
 - Every row the batch loads carries `sprk_importbatch` on its own table (landing columns, task 012). Rollback and suppression work from that.
 
-User-owned (like `sprk_processingjob`), primary name `sprk_name` (text 200), auditing on for the table and every column, the nine lookups included. Expected entity set `sprk_importbatches`; the script's verify step fails if the live name differs, because the C# `StoredFileSchema.ImportBatchEntitySet` pins it. The script creates no form, view, plugin, business rule, workflow or calculated column (ADR-002); the Dataverse default forms and views ship as exported. The BFF treats the table as writer-only (`RecordTableRules`, `CreatedOnlyByItsWriter`): generic create, update and delete paths, playbook nodes included, refuse it.
+User-owned (like `sprk_processingjob`), primary name `sprk_name` (text 200), auditing on for the table and every column, every lookup included. Expected entity set `sprk_importbatches`; the script's verify step fails if the live name differs, because the C# `StoredFileSchema.ImportBatchEntitySet` pins it. The script creates no form, view, plugin, business rule, workflow or calculated column (ADR-002); the Dataverse default forms and views ship as exported. The BFF treats the table as writer-only (`RecordTableRules`, `CreatedOnlyByItsWriter`): generic create, update and delete paths, playbook nodes included, refuse it.
 
 ## Fields
 
@@ -55,8 +55,37 @@ Standard audit fields (`createdon`, `createdby`, `modifiedon`, `modifiedby`, `ow
 | Trigger Policy Requested By | `sprk_triggerpolicyrequestedby` | Lookup -> `systemuser`, field-secured | BFF only: the batch create and `PUT .../trigger-policy` (task 048), with the request in one write | The person who wrote the trigger policy request in force. No stage start writes it, so a later validate start cannot hide the request's author; four-eyes at approval bars this person (uac-r2 ruling F1(A), 2026-12-09). Only the last writer is kept, which is sound because each request replaces the stored one whole. Never taken from a request body. RemoveLink. |
 | Released By | `sprk_releasedby` | Lookup -> `systemuser`, field-secured | BFF at release (task 062) | RemoveLink. |
 | Rolled Back By | `sprk_rolledbackby` | Lookup -> `systemuser`, field-secured | BFF at rollback (task 062) | RemoveLink. |
+| Loaded By | `sprk_loadedby` | Lookup -> `systemuser`, field-secured, audited | BFF at load start (task 042), once; no route changes it | The identity that loads the batch. The job compares it with its own identity before the first write and on every resume. Restrict on delete (RemoveLink where Dataverse refuses Restrict; the user record is then never deleted). Created by `Setup-OnboardingBatchSecurity.ps1`. |
 
-**Field security (D-ON-23).** The five person lookups are secured and use the stored-file parent's profile pair: the writer profile ("Spaarke BFF-Managed Field Writers", read, create and update) holds the BFF application user only; the reader profile ("Spaarke BFF-Managed Field Readers", read) is the approver side. The migration identity holds neither (the script refuses with `-MigrationClientId` when it does). There is no four-eyes column: four-eyes is per-environment server config.
+### Field security
+
+| Columns | Read, create and update | Read only | Secured by |
+|---|---|---|---|
+| Approval columns: `sprk_approval`, `sprk_approvedmappingversion`, `sprk_approvedreporthash`, `sprk_triggerpolicyhash`, `sprk_triggerpolicyrequest`; and `sprk_loadedby` | BFF writers | Readers; migration readers | `Setup-OnboardingBatchSecurity.ps1` |
+| Shared columns: `sprk_batchstatus`, `sprk_statuschangedon`, `sprk_reporthash`, `sprk_mappingversion`, `sprk_triggerpolicy` | Shared writers | Readers | `Setup-OnboardingBatchSecurity.ps1` |
+| `sprk_stagedby` | BFF writers | Readers; migration readers (that permission is given by `Setup-OnboardingBatchSecurity.ps1`) | `Setup-OnboardingBatchSchema.ps1` |
+| `sprk_createdbyperson`, `sprk_triggerpolicyrequestedby`, `sprk_releasedby`, `sprk_rolledbackby` | BFF writers | Readers | `Setup-OnboardingBatchSchema.ps1` |
+
+`sprk_triggerpolicyrequest` is in the approval group because it must have the same single writer as `sprk_triggerpolicyrequestedby`, which names its author.
+
+| Profile | Members |
+|---|---|
+| BFF writers: "Spaarke BFF-Managed Field Writers" | The BFF application users only |
+| Readers: "Spaarke BFF-Managed Field Readers" | The people who use the screens, through their teams (the approver side) |
+| Shared writers: "Spaarke Import Batch Shared Field Writers" | The BFF application users and the migration identity only |
+| Migration readers: "Spaarke Onboarding Migration Field Readers" | The migration identity only |
+
+**The migration identity and the two BFF profiles** (uac-r2, 2026-12-25). One rule, in `scripts/dataverse/OnboardingFieldSecurity.psm1`, used by both scripts:
+
+- The writer profile is refused on every path.
+- The reader profile is refused, with one exception: the identity holds it through one team only, that team is the default (Owner) team of the business unit the identity is in now, and the profile, read live, gives no create and no update on any column.
+- Whatever cannot be read is refused.
+
+`Setup-OnboardingBatchSecurity.ps1` also refuses the migration identity in the platform's System Administrator field security profile and in the System Administrator role. Its `-Verify` requires that no single column of the approval group, the shared group, `sprk_loadedby` or the five person columns is shared on a record, and asks the platform what the migration identity and one ordinary user may write.
+
+**Order in every environment, DEV included:** first the BFF whose stage-start route voids an approval (task 042), then the job that refuses to extract a batch with an approval (task 031), then `Setup-OnboardingBatchSecurity.ps1 -Apply`.
+
+There is no four-eyes column: four-eyes is per-environment server config.
 
 Whole-number columns have no schema default (Dataverse allows none): the BFF reads null as "not set", never as 0.
 
@@ -100,7 +129,7 @@ Every text and multiline column on this table holds **ids, codes, hashes, counts
 1. Run the script live, then run it again: the second run must report "Nothing to create or change" and exit 0.
 2. The script's own verify step reads back every column type, both choice value sets, the 0 to 7 job type options plus 8, `RemoveLink` on each new lookup, auditing, the entity set name, and (with `-IncludeStoredFile`) the five purpose values and `IsSecured` on `sprk_storedfile.sprk_importbatch`.
 3. Dry run against DEV (no write call): `pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -DryRun -IncludeStoredFile`.
-4. **After the SpaarkeMaster export merges (D-242)**, a customer stamp imports the solution and runs `pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -VerifyOnly -DataverseUrl https://<env>.crm.dynamics.com -IncludeStoredFile -IncludeDecisionRecordLookup`: read calls only, exit 0 when every item exists as planned, exit 1 with every missing item listed, exit 2 for a conflicting one. It also checks that the five person lookups are secured with their profile rows, and (with `-MigrationClientId`) that the migration identity holds neither profile. The create path is for DEV only.
+4. **After the SpaarkeMaster export merges (D-242)**, a customer stamp imports the solution and runs `pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -VerifyOnly -DataverseUrl https://<env>.crm.dynamics.com -IncludeStoredFile -IncludeDecisionRecordLookup`: read calls only, exit 0 when every item exists as planned, exit 1 with every missing item listed, exit 2 for a conflicting one. It also checks that the five person lookups are secured with their profile rows, and (with `-MigrationClientId`) the migration identity against the rule in [Field security](#field-security). The create path is for DEV only.
 
 ## Related
 
