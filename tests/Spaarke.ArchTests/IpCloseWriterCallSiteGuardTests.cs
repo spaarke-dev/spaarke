@@ -143,7 +143,8 @@ public class IpCloseWriterCallSiteGuardTests
         ApplicationIdsType);
 
     internal static readonly MemberSig PreviewReinstatement = Sig(StageChange, "PreviewReinstatementAsync",
-        "System.Guid", "System.String", UserClientType, EntitiesType, WriteAccessType, LoggerType, "System.String", Ct, "System.TimeProvider");
+        "System.Guid", "System.String", UserClientType, EntitiesType, WriteAccessType, LoggerType, "System.String", Ct, "System.TimeProvider",
+        "System.Func`1<Sprk.Bff.Api.Services.Ip.Engine.IIpRulesEngineGateway>");
 
     internal static readonly MemberSig ReinstateEndpoint = Sig("Sprk.Bff.Api.Api.Ip.IpEndpoints", "ReinstateAsync",
         "System.Guid", "System.Text.Json.JsonElement", UserClientType, EntitiesType, RecordsWriter,

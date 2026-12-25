@@ -14,6 +14,7 @@
  *   5. A stage change refused because the right is closed as lapsed offers the reinstatement, when the right read again is that.
  *   6. An ordinary reopen shows the note about an abandoned period.
  *   7. Nothing is written through the data service.
+ *   8. No way to reinstate is offered unless the server's preview says that it is available; the closed reason can still be corrected.
  *
  * ADR-038 class: MAINTAIN - the only way a lapsed right goes back to an active stage.
  */
@@ -22,7 +23,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 
 import { renderWithProviders } from '../../../__mocks__/pcfMocks';
 import { IpRightActionsDialog } from '../IpRightActionsDialog';
-import { REINSTATEMENT_NOT_AVAILABLE } from '../ipReinstatementService';
+import { REINSTATEMENT_NOT_AVAILABLE, REINSTATEMENT_NOT_YET } from '../ipReinstatementService';
 import type { IDataService } from '../../../types/serviceInterfaces';
 
 const G = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -88,6 +89,8 @@ interface ICall {
 }
 
 interface ISetup {
+  /** Answers to the question asked with each read of a lapsed right, whether it can be reinstated; the last one stays. */
+  available?: Array<() => Promise<Response>>;
   /** The right's rows, one per read; the last one stays. */
   rows?: Record<string, unknown>[];
   reasons?: () => Promise<{ entities: Record<string, unknown>[] }>;
@@ -98,12 +101,20 @@ interface ISetup {
   embedded?: boolean;
 }
 
-function renderDialog({ rows = [row()], reasons, previews, changes, embedded }: ISetup = {}) {
+function renderDialog({ rows = [row()], reasons, previews, changes, embedded, available }: ISetup = {}) {
   const calls: ICall[] = [];
+  // The first request for a preview after a read of the right is the dialog's own question; the form's come after it.
+  const questions: string[] = [];
+  let asksFirst = false;
   const next = <T,>(list: T[], done: number): T => list[Math.min(done, list.length - 1)];
   const of = (method: string, part = '') => calls.filter(c => c.method === method && c.url.includes(part));
   const fetch = jest.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET';
+    if (asksFirst && url.includes('/reinstatement?')) {
+      asksFirst = false;
+      questions.push(url);
+      return next(available ?? [async () => response(PREVIEW)], questions.length - 1)();
+    }
     const done = url.includes('/reinstatement?')
       ? of('GET', '/reinstatement?').length
       : of('POST').length + of('PATCH').length;
@@ -116,7 +127,10 @@ function renderDialog({ rows = [row()], reasons, previews, changes, embedded }: 
 
   const write = jest.fn();
   let reads = 0;
-  const retrieveRecord = jest.fn(async () => next(rows, reads++));
+  const retrieveRecord = jest.fn(async () => {
+    asksFirst = true;
+    return next(rows, reads++);
+  });
   const dataService = {
     retrieveRecord,
     retrieveMultipleRecords: jest.fn(async (entity: string) => {
@@ -148,6 +162,7 @@ function renderDialog({ rows = [row()], reasons, previews, changes, embedded }: 
     onChanged,
     write,
     retrieveRecord,
+    questions,
     previews: () => of('GET', '/reinstatement?'),
     posts: () => of('POST'),
     patches: () => of('PATCH'),
@@ -280,6 +295,108 @@ describe('which rights are reinstated', () => {
     ]);
     expect(posts()).toHaveLength(0);
   });
+});
+
+describe('whether reinstating is offered', () => {
+  const notAvailable = async () =>
+    refusal(409, 'ip_reinstatement.not_available', 'Reinstating a right is not available yet.', 'Conflict');
+
+  /** The section of a lapsed right with nothing in it that reinstates. */
+  const expectNoOffer = () => {
+    expect(screen.getByRole('tab', { name: 'Change stage', selected: true })).toBeInTheDocument();
+    expect(screen.queryByText(/reinstat/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(DECISION)).not.toBeInTheDocument();
+  };
+
+  test.each<[string, () => Promise<Response>]>([
+    ['the server says it is not available yet', notAvailable],
+    ['the server does not have the route', async () => response(undefined, 404)],
+    ['the answer cannot be read', async () => response('<html>')],
+    ['the caller may not change the right', async () => refusal(403, 'record_creation.denied', 'No.')],
+    ['the check failed', async () => refusal(500, 'ip_check_failed', 'No.')],
+    [
+      'no answer came',
+      async () => {
+        throw new TypeError('Failed to fetch');
+      },
+    ],
+  ])('hidden when %s; the closed reason is corrected all the same', async (_name, answer) => {
+    const { patches, posts, previews, questions, onClose } = renderDialog({ available: [answer] });
+    await ready();
+    expectNoOffer();
+    expect(questions).toEqual([`https://bff.test/api/ip/rights/${RIGHT}/reinstatement?reinstatedOn=2026-12-23`]);
+    expect(optionsOf(stageSelect(/^Stage/))).toEqual(['Choose a stage', 'Ended (Closed)']);
+    const reasons = stageSelect(/^Closed reason/);
+    expect(optionsOf(reasons)).toEqual(['Choose a reason', 'Lapsed at full term', 'Given up']);
+    fireEvent.change(reasons, { target: { value: G(41) } });
+    fireEvent.click(button('Save closed reason'));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(patches().map(c => JSON.parse(c.raw as string))).toEqual([
+      { sprk_stageid: G(29), sprk_closedreasonid: G(41) },
+    ]);
+    expect([posts().length, previews().length]).toEqual([0, 0]);
+  });
+
+  test.each([
+    ['ip_reinstatement.invalid', 400],
+    ['ip_reinstatement.history_unreadable', 503],
+  ])(
+    "offered when the reinstatement's own rules answer (%s): that comes only when it is available",
+    async (code, http) => {
+      renderDialog({ available: [async () => refusal(http, code, 'No.')] });
+      await ready();
+      expect(screen.getByRole('tab', { name: 'Reinstate', selected: true })).toBeInTheDocument();
+      expect(radio('Reinstate this right')).toBeChecked();
+    }
+  );
+
+  test('must not fire: a right that is not closed as lapsed is not asked about', async () => {
+    const { questions } = renderDialog({ rows: [closedAs(41)] });
+    await ready();
+    expect(questions).toHaveLength(0);
+  });
+
+  test('a stage change refused because the right is closed as lapsed: the words of the server, and no offer', async () => {
+    const detail = 'This right is closed as lapsed, so nothing was changed. Reinstating a right is not available yet.';
+    const { questions } = renderDialog({
+      rows: [IN_FORCE_ROW, row()],
+      available: [notAvailable],
+      changes: [async () => refusal(400, 'ip_stage.reinstatement_required', detail)],
+    });
+    await ready();
+    fireEvent.change(stageSelect(/^Stage/), { target: { value: G(23) } });
+    fireEvent.click(button('Change stage'));
+    await screen.findByText(detail);
+    await waitFor(() => expect(questions).toHaveLength(1));
+    await settle();
+    expect(screen.queryByRole('button', { name: 'Reinstate this right' })).not.toBeInTheDocument();
+  });
+
+  test.each(['the preview', 'the request'])(
+    'a page that is already open says it plainly when %s finds it not available, and Reload takes the offer away',
+    async where => {
+      const { posts } = renderDialog({
+        available: [async () => response(PREVIEW), notAvailable],
+        previews: [where === 'the preview' ? notAvailable : async () => response(PREVIEW)],
+        changes: [notAvailable],
+      });
+      await ready();
+      setDate(DECISION, '2026-12-01');
+      answerTheRest();
+      if (where === 'the request') {
+        await within(status()).findByText(/Lapsed period: 5/);
+        fireEvent.click(button('Reinstate'));
+      }
+      await screen.findByText(REINSTATEMENT_NOT_YET);
+      expect(screen.queryByText('Conflict')).not.toBeInTheDocument();
+      expect(posts()).toHaveLength(where === 'the request' ? 1 : 0);
+      if (where === 'the preview') expect(button('Reinstate')).toBeDisabled();
+
+      fireEvent.click(button('Reload'));
+      await screen.findByRole('tab', { name: 'Change stage' });
+      expectNoOffer();
+    }
+  );
 });
 
 describe('the form', () => {
@@ -624,6 +741,8 @@ describe('a lost answer', () => {
   test.each([
     ['ip_reinstatement.record_unreadable', 503],
     ['ip_check_failed', 500],
+    // The server answers this without looking for the first request.
+    ['ip_reinstatement.not_available', 409],
   ])('a repeat answered %s stays unknown, and does not say that nothing was changed', async (code, httpStatus) => {
     const { posts } = renderDialog({
       changes: [noConnection, async () => refusal(httpStatus, code, 'It failed, so nothing was changed.')],

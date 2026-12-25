@@ -231,7 +231,7 @@ public sealed class RulesEngineIpGatewayTests
         foreach (var gateway in new IIpRulesEngineGateway[] { new RulesEngineIpGateway(entry.Object), new NoEngineGateway(NullLogger<NoEngineGateway>.Instance) })
         {
             IpRaiseOutcome NotTaken(string code) => gateway is NoEngineGateway ? IpRaiseOutcome.NoEngine : new IpRaiseOutcome(IpRaiseOutcomeKind.NoEngine, code);
-            gateway.Capabilities.Should().Be(new IpRulesEngineCapabilities(false, false, false));
+            gateway.Capabilities.Should().Be(new IpRulesEngineCapabilities(false, false, false, TakesReinstatement: false));
             (await gateway.RaisePeriodCompletedAsync(closed, ActingUser, CancellationToken.None))
                 .Should().Be(NotTaken(RulesEngineIpGateway.PeriodCompletedNotTakenCode));
             (await gateway.RaisePeriodNotPayableAsync(closed, ActingUser, CancellationToken.None))

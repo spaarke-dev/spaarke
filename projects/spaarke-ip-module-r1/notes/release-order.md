@@ -60,4 +60,8 @@ Notes:
 - **Field mapping from an IP right.** Before an environment gets the first BFF build with this branch: a read-only look that no active field-mapping profile runs from `sprk_ipright` there. Profiles from a right are added only once the build with `AccessModelSourceColumns.NeverCopied` for `sprk_ipright` is live in that environment. (DEV, 2026-12-25: none.)
 - **Closing a renewal period by hand.** `Set-IpFieldSecurity.ps1 -Verify` passes in an environment before the routes for it open there.
 - **Contract 1.10.0** is a condition for `Rules:IpRenewals:Enabled`.
-- **Reinstatement and rules task 405d belong in one build.** The branch holds slices 1 and 2 of 405d. Before the IP branch goes to master, it is settled with uac-r2 and rules-engine-r1 how builds from master meet this until 405d is complete (proposed: the reinstatement route answers "not available" until then).
+- **Reinstatement and rules task 405d.** The reinstatement routes answer "not available" until 405d is complete in the same build. Until then a right closed as lapsed by mistake is not reopened in the app, while its closed reason can be corrected when its renewals show no lapse.
+- **Before an environment's first build with the IP branch:**
+  - The count of reinstatement Decision Records there is 0 (DEV: 0 on 2026-12-25). Another count stops that build, and it is settled with uac-r2 first.
+  - The Ontology writer's identity resolves.
+  - The held renewal items made by planner 2 are counted, and counted again after they have been calculated again (DEV: 0 on 2026-12-25).

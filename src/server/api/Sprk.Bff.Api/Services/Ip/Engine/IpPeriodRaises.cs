@@ -10,7 +10,10 @@ namespace Sprk.Bff.Api.Services.Ip.Engine;
 /// <param name="TakesClosedByMistake">The engine takes a period closed by a person, the statement that it was closed by mistake, and its true outcome.</param>
 /// <param name="TakesNotPayable">The engine takes a period closed as Not payable.</param>
 /// <param name="EndsLaterPeriod">The engine ends a later period when an earlier one is settled as Abandoned.</param>
-internal readonly record struct IpRulesEngineCapabilities(bool TakesClosedByMistake, bool TakesNotPayable, bool EndsLaterPeriod);
+/// <param name="TakesReinstatement">The engine takes a right that was reinstated (rules-engine task 405d, all of it). The two reinstatement routes ask this first
+/// (<c>IpStageChange.Reinstatement.cs</c>). A gateway that does not name it says no.</param>
+internal readonly record struct IpRulesEngineCapabilities(
+    bool TakesClosedByMistake, bool TakesNotPayable, bool EndsLaterPeriod, bool TakesReinstatement = false);
 
 /// <summary>
 /// A renewal period a person closed, for the raise <c>COMPLETED</c> (Paid by another channel) or <c>NOT_PAYABLE</c> (contract
