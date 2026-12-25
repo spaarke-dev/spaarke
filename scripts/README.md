@@ -95,6 +95,16 @@ pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -IncludeStoredFile       
 pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -VerifyOnly -IncludeStoredFile -DataverseUrl https://<env>.crm.dynamics.com   # after the SpaarkeMaster export (customer stamps)
 ```
 
+### `dataverse/Setup-OnboardingBatchSecurity.ps1`
+**Purpose:** Field security of the ten `sprk_importbatch` columns that decide whether a batch may load (spaarke-data-onboarding-r1 task 049): the approval columns and `sprk_loadedby` (created here, an audited lookup to `systemuser`) are written by the BFF only and read by the migration identity; the status and its date, report hash, mapping version and trigger policy are written by both. Creates two field security profiles, empty, and never changes a member: it prints the exact members to add and secures nothing until they are there. Secures and grants one column at a time and puts a column back when a grant fails.
+**Switches:** none (dry run, the default: read calls only, WOULD lines, and the roles that hold Write on the batch; keep that output out of git); `-Apply` (refused while a batch is Loading or a stage run is active; a second run only publishes); `-Verify -OrdinaryUserId <systemuserid>` (read calls only, any `-DataverseUrl`: exact permissions and members, and the platform's own answer that this user may not write the columns; exit 1 lists every gap); `-Rollback` (unsecures these columns, removes nothing; the same refusal). All but `-Rollback` need `-BffApplicationIds` and `-MigrationClientId`. Exit 2 = refused, with every reason.
+**Usage:** 🟡 Dry-run only until the owner approves the DEV apply. Deploy the BFF build that refuses these columns on its generic write paths first. Test: `tests/scripts/Setup-OnboardingBatchSecurity.Tests.ps1`.
+```powershell
+pwsh scripts/dataverse/Setup-OnboardingBatchSecurity.ps1 -BffApplicationIds <id1>,<id2> -MigrationClientId <id>          # preview
+pwsh scripts/dataverse/Setup-OnboardingBatchSecurity.ps1 -BffApplicationIds <id1>,<id2> -MigrationClientId <id> -Apply   # live (owner OK)
+pwsh scripts/dataverse/Setup-OnboardingBatchSecurity.ps1 -BffApplicationIds <id1>,<id2> -MigrationClientId <id> -Verify -OrdinaryUserId <systemuserid>
+```
+
 ### `dataverse/Setup-OnboardingLandingSchema.ps1`
 **Purpose:** Idempotent landing-contract schema for data onboarding (spaarke-data-onboarding-r1 task 012). On each of the eight R1 target tables (`sprk_organization`, `contact`, `sprk_matter`, `sprk_project`, `sprk_externalidentifier`, `sprk_event`, `sprk_communication`, `sprk_document`) adds `sprk_sourcesystem`, `sprk_sourceid`, `sprk_sourceetag`, `sprk_sourceasof` (DateTimeBehavior set explicitly), an `sprk_importbatch` lookup (RemoveLink) and the alternate key `sprk_{table}_sourcekey`; adds option 4 "Migration" to `sprk_event.sprk_source`, `sprk_event.sprk_legacytypelabel` and `sprk_document.sprk_contentnotmigrated`. Waits until every key is Active (`-KeyWaitMinutes`, default 180) and checks that rows with both key columns empty do not collide. Needs task 011 applied first. DEV only; exit 2 conflicting item, 3 key Failed, 4 key wait exceeded.
 **Usage:** 🟡 Dry-run only until the owner approves the DEV apply (`-DryRun` makes read calls only). See `docs/data-model/onboarding-landing-contract.md`.
