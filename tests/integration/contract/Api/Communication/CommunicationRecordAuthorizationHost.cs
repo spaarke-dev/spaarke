@@ -604,6 +604,9 @@ public sealed class ScriptedCoreRecords
     /// <summary>Record id → the matter it belongs to. A record that is not here belongs to none.</summary>
     public Dictionary<Guid, Guid> MatterOf { get; } = new();
 
+    /// <summary>Record id → the work assignment it belongs to.</summary>
+    public Dictionary<Guid, Guid> WorkAssignmentOf { get; } = new();
+
     /// <summary>Thrown by every read when set.</summary>
     public Exception? Fault { get; set; }
 
@@ -612,6 +615,7 @@ public sealed class ScriptedCoreRecords
     public void Reset()
     {
         MatterOf.Clear();
+        WorkAssignmentOf.Clear();
         Reads.Clear();
         Fault = null;
     }
@@ -625,11 +629,13 @@ public sealed class ScriptedCoreRecords
                 Reads.Add(id);
                 if (Fault is not null) throw Fault;
                 var row = new DataverseEntity(table, id);
-                if (MatterOf.TryGetValue(id, out var matter))
+                foreach (var (root, rootOf) in new[] { ("sprk_matter", MatterOf), ("sprk_workassignment", WorkAssignmentOf) })
                 {
+                    if (!rootOf.TryGetValue(id, out var rootId))
+                        continue;
                     var column = Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver.IntermediateRootColumns[table]
-                        .First(c => c.RootEntity == "sprk_matter").Column;
-                    row[column] = new EntityReference("sprk_matter", matter);
+                        .First(c => c.RootEntity == root).Column;
+                    row[column] = new EntityReference(root, rootId);
                 }
 
                 return row;
