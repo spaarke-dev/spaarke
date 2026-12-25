@@ -77,7 +77,7 @@ Keep one row per surface; add the order it needs (usually BFF first; when a serv
 
 **Second IP condition (rules-engine, 2026-12-25), every environment:** the IP branch stores rules plans that older builds cannot read. Before a build with the IP branch goes to an environment, a master build with `c76d5cd3de` (#4487), `4e04483487` (#4490) and `2700b36dac` (#4660) must already have been live there. After an IP build has run, roll back there only to a build that contains all three. On dev this is met by build 101 (2026-12-25). A brand-new environment may start directly on an IP build, according to IP reading the code (reported by provisioning ~12:50Z); rules-engine has still to confirm it.
 
-**Control plane:** live, see the table. provisioning-r1 tells me before its first run; its after-checks are clean (16:29Z). #4559 is no longer held by me.
+**Control plane:** live, see the table. provisioning-r1 tells me before its first run; its after-checks are clean (16:29Z). #4559 (H7b version 19) is not held by me; it merges when green and uac-r2 agrees at its head. **From that merge on, a control plane built from master needs SpaarkeMaster 1.5.0.0 on the stamp when a run reaches H7b** (H6 imports it earlier in the run); asked provisioning whether that package is already where H6 takes it from. `8e32dd6d35` does not have #4559. A new control plane deploy needs the owner's go.
 
 ## Steps for each BFF build
 
@@ -116,7 +116,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 
 Answered since the last survey: uac-r2's shared contacts ("Keep as is"), retiring the control. data-onboarding's import columns: "Yes add columns" (dev only), given in and relayed by the owner's session `local_2f77890e…`; not confirmed that data-onboarding has read it or run the step.
 
-Nudged ~17:50Z: provisioning (#4670 green, merge) and the cleanup-rule session (#4677 green, merge; must be in before Sunday 2026-12-27 06:00). If either stops again on this, it goes on the list.
+provisioning merged #4670 (`a1e584d708`). Nudged ~17:50Z: the cleanup-rule session (#4677 green, merge; must be in before Sunday 2026-12-27 06:00). If it stops again on this, it goes on the list.
 
 provisioning's #4670 (one step in `ci-router.yml`): no objection; it goes before ci-self-hosting's router changes.
 
