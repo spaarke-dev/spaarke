@@ -280,7 +280,9 @@ internal class IpWizardMemberWriter
                     new RecordCreationRequest(RightTable, new RecordCreationPayload.WebApi(BodyOf(run, spec, factColumns)))
                     {
                         CorrelationId = traceId,
-                        Mapping = RecordCreationMapping.ForCaller(_probe, caller.BearerToken, RightTable, run.BasisRightId, purpose: spec.Purpose),
+                        // The basis right is the source. Only this create may map from a right; its routes admit internal users only.
+                        Mapping = RecordCreationMapping.ForCaller(
+                            _probe, caller.BearerToken, RightTable, run.BasisRightId, purpose: spec.Purpose, includeIpRight: true),
                         IpWizardRunKey = new IpWizardRunKeyRoute(run.RunId, spec.MemberKey),
                     },
                     caller, ct)

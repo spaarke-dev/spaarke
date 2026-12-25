@@ -1513,13 +1513,18 @@ public static class FieldMappingEndpoints
     /// keeps the 409. <c>Matches</c> stays the number of lookups found, so the 409's wording is unchanged.</para>
     /// <para>fm task 056: lookups that cite (<see cref="Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver.IsCitation"/>) are
     /// left out before counting; they never file a row, so they never name its parent. <c>Matches</c> counts the rest.</para>
+    /// <para>spaarke-ip-module-r1: lookups that count for the Secure decision only
+    /// (<see cref="Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver.IsSecureOnlyParent"/>) are left out before counting too, as
+    /// <see cref="Sprk.Bff.Api.Services.Dataverse.RecordOwnershipContext.FilingParentsOf"/> leaves them out. A document source is answered
+    /// first, over all its lookups: Document to Analysis is its only rule, and a document target with several is refused, with
+    /// <c>Matches</c> naming them all.</para>
     /// </remarks>
     internal static (string? Attribute, int Matches) ResolveParentLookup(
         IEnumerable<Dictionary<string, System.Text.Json.JsonElement>> relationships,
         string sourceEntity,
         string targetEntity)
     {
-        var matches = relationships
+        var lookups = relationships
             .Where(r => r.TryGetValue("ReferencedEntity", out var referenced)
                         && referenced.ValueKind == System.Text.Json.JsonValueKind.String
                         && string.Equals(referenced.GetString(), sourceEntity, StringComparison.OrdinalIgnoreCase))
@@ -1535,14 +1540,17 @@ public static class FieldMappingEndpoints
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
 
-        if (matches.Length == 1)
-            return (matches[0], 1);
+        // A document source with several lookups: only the analysis is resolved; every other target, a document's own lookups
+        // included, is refused here, before a lookup is left out of the count below.
+        if (lookups.Length > 1 && MappingSourceReadProbe.IsDocumentSource(sourceEntity))
+            return (DocumentOwnershipParentColumn(targetEntity, lookups), lookups.Length);
 
-        return matches.Length > 1
-               && MappingSourceReadProbe.IsDocumentSource(sourceEntity)
-               && DocumentOwnershipParentColumn(targetEntity, matches) is { } documentParent
-            ? (documentParent, matches.Length)
-            : (null, matches.Length);
+        // A lookup that counts for the Secure decision only files nothing, so it is never the parent lookup.
+        var matches = lookups
+            .Where(a => !Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver.IsSecureOnlyParent(targetEntity, a))
+            .ToArray();
+
+        return (matches.Length == 1 ? matches[0] : null, matches.Length);
     }
 
     /// <summary>

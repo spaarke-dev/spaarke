@@ -4,9 +4,11 @@ using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
+using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.RecordCreation;
 using Xunit;
+using Directory = Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory;
 
 namespace Sprk.Bff.Api.Tests.Seam.RecordCreation;
 
@@ -31,10 +33,11 @@ public sealed partial class RecordCreationServiceMappingSeamTests
     }
 
     /// <summary>A member created from <see cref="BasisRight"/>, which the caller may read and which holds <paramref name="basis"/>.</summary>
-    private async Task<(RecordCreationOutcome Outcome, CreatedRight Right)> CreateAMember(Dictionary<string, object?> basis)
+    private async Task<(RecordCreationOutcome Outcome, CreatedRight Right)> CreateAMember(
+        Dictionary<string, object?> basis, Guid? parentRight = null, bool mayRead = true, FieldMappingRuleEntity[]? rules = null)
     {
         var (_, right) = ARightUnderItsFamily([], []);
-        _scripted.Held.UnionWith(["prvAppendTosprk_ipstage_ref", "prvAppendTosprk_countryregion_ref", "prvAppendTosprk_ipfilingtype_ref"]);
+        _scripted.Held.UnionWith(["prvAppendTosprk_ipstage_ref", "prvAppendTosprk_countryregion_ref", "prvAppendTosprk_ipfilingtype_ref", "prvAppendTosprk_ipright"]);
         _scripted.RowValues[MappedStage] = new Dictionary<string, object?>
         {
             ["sprk_code"] = "PLANNED",
@@ -50,7 +53,7 @@ public sealed partial class RecordCreationServiceMappingSeamTests
             ["sprk_iptype"] = 659490000,
             ["sprk_officecodes"] = null,
             ["sprk_treatygroup"] = 659490005,
-            ["sprk_parentrule"] = 659490000,
+            ["sprk_parentrule"] = parentRight is null ? 659490000 : 659490001, // none, or optional
             ["sprk_parentsameoffice"] = false,
             [IpIdentity.FilingTypeDiscriminatorColumn] = "UP",
         });
@@ -58,8 +61,11 @@ public sealed partial class RecordCreationServiceMappingSeamTests
         foreach (var (column, value) in basis)
             row[column] = value;
         _sources[(RightTable, BasisRight)] = row;
-        _readable.Add(BasisRight);
-        Profile(RightTable, RightTable, Rule("sprk_title", "sprk_title", Text), Rule("sprk_goods", "sprk_goodsnotes", Memo));
+        if (mayRead)
+            _readable.Add(BasisRight);
+        if (parentRight is { } parent)
+            _world.WithRecord(RightTable, parent, Directory.ChildBu, isSecure: false, owningTeam: Directory.IpOwnerTeam);
+        Profile(RightTable, RightTable, rules ?? [Rule("sprk_title", "sprk_title", Text), Rule("sprk_goods", "sprk_goodsnotes", Memo)]);
         PurposeProfile("paris-filing"); // the read of a purpose's profiles
         _purposeProfiles[(RightTable, RightTable)] = [_profiles[(RightTable, RightTable)]!];
 
@@ -68,13 +74,13 @@ public sealed partial class RecordCreationServiceMappingSeamTests
             Guid.NewGuid(), RightsFamily, BasisRight, "paris-filing",
             IpWizardRunInputs.InputsHash.Canonical.Of(RightsFamily, BasisRight, "paris-filing", request, []).Hash, CallerOid, rowExists: true);
         var member = new IpWizardMemberSpec(
-            "TT:APP:1", MemberOffice, 659490000, MemberFilingType, ParentRightId: null, MappedStage, "paris-filing", MatterId: null,
+            "TT:APP:1", MemberOffice, 659490000, MemberFilingType, parentRight, MappedStage, "paris-filing", MatterId: null,
             ApprovedByUserId: null, ApprovedOn: null, TargetFilingDate: null, new Dictionary<string, string>(StringComparer.Ordinal), "Widget TT");
         var writer = new RecordingMemberWriter(Service(), _user, _probe);
 
         var result = await writer.CreateAsync(run, member, new IpWizardCommitCaller(CallerToken, CallerOid), FixedCorrelation, CancellationToken.None);
 
-        result.Outcome.Should().Be(IpWizardMemberCreateOutcome.Created, "{0}", result.RefusalCode ?? writer.Outcome?.Refusal?.Detail);
+        result.Outcome.Should().Be(IpWizardMemberCreateOutcome.Created, "{0}", writer.Outcome?.Refusal?.Detail ?? result.RefusalCode);
         return (writer.Outcome!, right);
 
         // A reference row, as the caller and the application read it.
@@ -89,13 +95,77 @@ public sealed partial class RecordCreationServiceMappingSeamTests
     }
 
     [Fact]
-    public async Task WizardMember_ItsBasisRightIsNoMappingSource_AndIsNeverAskedAboutOrRead()
+    public async Task WizardMember_TakesTheMappedValuesOfItsBasisRight_ThatTheCallerCanRead()
     {
-        var (outcome, right) = await CreateAMember(new() { ["sprk_title"] = "The basis right's" });
+        _callerRead.Secured.Add("sprk_goods");
+
+        var (outcome, right) = await CreateAMember(new() { ["sprk_title"] = "The basis right's", ["sprk_goods"] = "Bolts" });
+
+        outcome.MappingWarnings.Should().BeEmpty();
+        right.Values.Should().ContainSingle().Which.Should().Be(new KeyValuePair<string, object>("sprk_title", "The basis right's"));
+        right.Record.Should().BeNull("the record is of the family's values");
+        _probe.Asked.Should().ContainSingle(a => a.Id == BasisRight).Which.Should().Be((CallerToken, "sprk_iprights", BasisRight));
+        _callerRead.Paths.Should().Equal($"sprk_iprights({BasisRight:D})");
+    }
+
+    [Fact]
+    public async Task WizardMember_WhoseBasisRightIsAlsoItsProceduralParent_TakesOnlyWhatTheCallerCanRead()
+    {
+        _callerRead.Secured.Add("sprk_goods");
+
+        var (_, right) = await CreateAMember(new() { ["sprk_title"] = "The basis right's", ["sprk_goods"] = "Bolts" }, BasisRight);
+
+        right.Values.Should().ContainSingle().Which.Should().Be(new KeyValuePair<string, object>("sprk_title", "The basis right's"));
+    }
+
+    [Theory]
+    [InlineData("sprk_stageid", false)]
+    [InlineData("sprk_stageid", true)]
+    [InlineData("sprk_keychangebyid", false)]
+    public async Task WizardMember_AFieldSecuredColumnOfTheBasisRight_ThatTheCallerCanRead_IsNotCopied(string column, bool basisIsParent)
+    {
+        _scripted.SecuredColumns.Add(column);
+
+        var (outcome, right) = await CreateAMember(
+            new()
+            {
+                ["sprk_title"] = "The basis right's",
+                [column] = new EntityReference(column == "sprk_stageid" ? "sprk_ipstage_ref" : "systemuser", Guid.NewGuid()) { Name = "Secured value" },
+            },
+            basisIsParent ? BasisRight : null,
+            rules: [Rule("sprk_title", "sprk_title", Text), Rule(column, "sprk_goodsnotes", Memo)]);
+
+        right.Values.Should().ContainSingle().Which.Should().Be(new KeyValuePair<string, object>("sprk_title", "The basis right's"));
+        var warning = outcome.MappingWarnings.Should().ContainSingle().Subject;
+        warning.Code.Should().Be(RecordCreationWarning.MappedValueDroppedCode);
+        warning.Column.Should().Be("sprk_goodsnotes");
+        warning.Detail.Should().Contain(RecordCreationService.SourceColumnFieldSecured).And.NotContain("Secured value");
+    }
+
+    [Fact]
+    public async Task WizardMember_WithoutReadOnTheBasisRight_TakesNothing_AndTheRightIsNotRead()
+    {
+        var (outcome, right) = await CreateAMember(new() { ["sprk_title"] = "The basis right's" }, mayRead: false);
 
         right.Values.Should().BeEmpty();
         outcome.MappingWarnings.Should().ContainSingle().Which.Code.Should().Be(RecordCreationWarning.MappingSourceUnavailableCode);
-        _probe.Asked.Should().NotContain(a => a.Id == BasisRight);
         _sourceReads.Should().NotContain(r => r.Id == BasisRight);
+    }
+
+    [Theory]
+    [InlineData("secure", RecordCreationWarning.MappingSourceSecureCode)]
+    [InlineData("restricted", RecordCreationWarning.MappingSourceRestrictedCode)]
+    public async Task WizardMember_OfAnIsolatedOrRestrictedBasisRight_ThatIsNotItself_TakesNothing(string what, string code)
+    {
+        var basis = new Dictionary<string, object?> { ["sprk_title"] = "The basis right's" };
+        if (what == "secure")
+            basis["ownerid"] = new EntityReference("team", Directory.SecureNamedTeam);
+        else
+            basis[InheritedAccessPermission.Column] = new OptionSetValue(InheritedAccessPermission.Restricted);
+
+        var (outcome, right) = await CreateAMember(basis);
+
+        right.Values.Should().BeEmpty();
+        outcome.MappingWarnings.Should().ContainSingle().Which.Code.Should().Be(code);
     }
 }
