@@ -18,6 +18,7 @@
            - says "Final status: Completed" or "Cancelled",
            - names this very folder and the branch checked out in it,
            - carries the skill's own "PRESERVED" remark, not an instruction to keep the worktree,
+           - gives an archive date, and the worktree was not used more than three days after it,
          and INDEX.md must no longer list it. Anything missing, different or unreadable keeps it. When INDEX.md or
          origin/master cannot be read, every worktree is kept and the run exits 1;
       4. idle at least -MinIdleDays, or -ProjectMinIdleDays for a project worktree: newest of the HEAD commit and the
@@ -53,13 +54,14 @@
       - processes of other users or elevated processes cannot be inspected; a process that only holds an open file
         (current folder and command line elsewhere) is not seen, so its delete fails and is reported;
       - files hidden with `git update-index --assume-unchanged / --skip-worktree` are not seen;
-      - session folders come from files of the Claude desktop app whose format is not documented. If the app stops
-        recording the folders a session worked in, only its home stays protected;
+      - session folders come from files of the Claude desktop app whose format is not documented. A folder
+        entry of an unknown shape, or no worked-in folder in any record, keeps every worktree;
       - a session started in a terminal has no record that says whether it is still wanted. Its folder is protected
         while its process runs and for -ProjectMinIdleDays after its last transcript entry; a temporary worktree it
         only worked in, without starting there, has the process, idle and merge rules alone;
       - a temporary worktree on a work/* branch counts as a project worktree, and no marker names it: it stays until
         the session that made it removes it;
+      - an open project in a folder and on a branch with other names is known only by its row in projects/INDEX.md;
       - -WhatIf does not fetch origin/master, so a real run can remove a few more worktrees than the preview listed.
 
 .PARAMETER RepoRoot
@@ -308,6 +310,7 @@ function Get-SessionFolder([string]$root) {
         ForEach-Object { [IO.Directory]::EnumerateFiles($_, 'local_*.json', [IO.SearchOption]::AllDirectories) })
     if (-not $records) { throw 'no session records found' }
     $homes = 0
+    $workedSeen = 0
     foreach ($file in $records) {
         $session = $null
         foreach ($attempt in 1..3) {                                                # the app may be rewriting the file
@@ -315,19 +318,29 @@ function Get-SessionFolder([string]$root) {
             catch { if ($attempt -eq 3) { throw "cannot read $(Split-Path -Leaf $file)" }; Start-Sleep -Milliseconds 200 }
         }
         if ($session -isnot [Collections.IDictionary]) { throw "unexpected content in $(Split-Path -Leaf $file)" }
-        $folders = @($session['cwd'], $session['originCwd'], $session['worktreePath'] | Where-Object { $_ -is [string] -and $_ })
+        $folders = @($session['cwd'], $session['originCwd'], $session['worktreePath'], $session['gitAnchorsFolderRealpath'],
+            $(if ($session['folderPlace'] -is [Collections.IDictionary]) { $session['folderPlace']['cwd'], $session['folderPlace']['realPath'] }) |
+            Where-Object { $_ -is [string] -and $_ })
         $homes += $folders.Count
         if ($session['isArchived'] -is [bool] -and $session['isArchived']) { continue }
         # a session record without a folder: its home would go unprotected (other files here have no isArchived)
         if (-not $folders -and $session.ContainsKey('isArchived')) { throw "no folder in $(Split-Path -Leaf $file) (has the format changed?)" }
         foreach ($folder in $folders) { @{ Path = ConvertTo-NormalPath $folder; Home = $true } }
-        $worked = @($session['shellFolders']) + @($session['cwdMoves'] | ForEach-Object { if ($_) { $_['directory'] } }) +
-            @($session['gitAnchors'] | ForEach-Object { if ($_) { $_['gitRoot'] } }) +
-            @($session['writtenBranches'] | ForEach-Object { "$_".Split([char]0)[0] })              # "<folder>\0<branch>"
+        # Folders it worked in. An entry in a shape not known here stops the run, like an unreadable record.
+        $worked = @(
+            foreach ($e in $session['shellFolders']) { , $e }
+            foreach ($e in $session['cwdMoves']) { , ($e -is [Collections.IDictionary] ? $e['directory'] : $null) }
+            foreach ($e in $session['gitAnchors']) { , ($e -is [Collections.IDictionary] ? $e['gitRoot'] : $null) }
+            foreach ($e in $session['writtenBranches']) { , ($e -is [string] ? $e.Split([char]0)[0] : $null) }        # "<folder>\0<branch>"
+        )
         foreach ($folder in $worked) {
-            if ($folder -is [string] -and $folder -match '^[A-Za-z]:[\\/]') { @{ Path = ConvertTo-NormalPath $folder; Home = $false } }
+            if ($folder -isnot [string] -or $folder -notmatch '^(?:[A-Za-z]:[\\/]|[\\/])') { throw "unexpected folder entry in $(Split-Path -Leaf $file) (has the format changed?)" }
+            $workedSeen++
+            $folder = $folder -replace '^/([A-Za-z])/', '$1:/'                                # Git Bash form
+            if ($folder -match '^[A-Za-z]:') { @{ Path = ConvertTo-NormalPath $folder; Home = $false } }        # else not on this PC's drives
         }
     }
+    if (-not $workedSeen) { throw 'no session record names a folder it worked in (has the format changed?)' }
     if (-not $homes) { throw 'no session record names a folder (has the format changed?)' }
 }
 
@@ -358,7 +371,7 @@ function Get-ProjectRegister([string]$main) {
     }
     if (-not $register.Names.Count -or -not $register.Folders.Count) { throw 'projects/INDEX.md lists no project with a folder (has the format changed?)' }
 
-    $lines = @(& git -C $main grep -iE '^(Final status|Worktree|Remote branch):' refs/remotes/origin/master -- 'projects/*/.archived' 2>$null)
+    $lines = @(& git -C $main grep -iE '^(Archived|Final status|Worktree|Remote branch):' refs/remotes/origin/master -- 'projects/*/.archived' 2>$null)
     if ($LASTEXITCODE -gt 1) { throw 'cannot read the projects/*/.archived files on origin/master' }           # 1: none
     foreach ($line in $lines) {
         if ($line -notmatch '^refs/remotes/origin/master:projects/([^/]+)/\.archived:([^:]+):\s*(.*?)\s*$') { continue }
@@ -389,6 +402,10 @@ function Get-OpenProjectReason([hashtable]$wt) {
     # (\S{1,3}: the dash, which the console may decode as up to three characters)
     if ($found[0].Remark -notmatch '^\(PRESERVED \S{1,3} not removed by (?:this skill|archive); clean up separately if desired\)$') { return "$name/.archived has its own instruction for the worktree: $($found[0].Remark)" }
     if (-not $branch -or "$($found[0].Marker['Remote branch'])" -notmatch "^``?$([regex]::Escape($branch))``?(?:\s|$)") { return "$name is archived, but this folder is on another branch than its .archived names" }
+    # used again after the close-out (a follow-up project in the same folder): three days cover the close-out itself
+    if ("$($found[0].Marker['Archived'])" -notmatch '^(\d{4}-\d{2}-\d{2})(?:\s|$)') { return "$name/.archived gives no archive date" }
+    $archived = [DateTimeOffset]::ParseExact($Matches[1], 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture, 'AssumeUniversal')
+    if ((Get-ReflogTime $wt.Path) -gt $archived.AddDays(4).ToUnixTimeSeconds()) { return "$name was archived on $($Matches[1]), but this folder was used after that" }
     return $null
 }
 

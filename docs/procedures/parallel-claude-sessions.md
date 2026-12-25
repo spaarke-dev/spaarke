@@ -496,7 +496,8 @@ Two things back this up:
 - **An open project's worktree is never removed, however long it is quiet.** That covers folders named `spaarke-wt-*`,
   `work/*` branches, and every folder or branch in `projects/INDEX.md`. It becomes removable, after 14 idle days, only when
   its project is archived: `projects/<name>/.archived` on master says `Completed` or `Cancelled`, names that folder and
-  branch, and carries the standard "PRESERVED" remark, and `INDEX.md` no longer lists the project. To keep an archived
+  branch, and carries the standard "PRESERVED" remark, the folder was not used again after that, and `INDEX.md` no longer lists
+  the project. To keep an archived
   project's worktree, leave its row in `INDEX.md` or write your own remark in the marker. A temporary worktree on a
   `work/*` branch has no marker, so only the session that made it removes it.
 
