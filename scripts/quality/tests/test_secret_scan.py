@@ -26,7 +26,8 @@ NO_BINARY = "no-such-gitleaks-binary"
 
 
 def fake_line():
-    key = "AKIA" + "".join(secrets.choice("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567") for _ in range(16))
+    # 16 different characters: gitleaks ignores a key whose entropy is 3 or less, which about 1 in 7,500 random keys has.
+    key = "AKIA" + "".join(secrets.SystemRandom().sample("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", 16))
     return key, f'aws_key = "{key}"\n'
 
 
