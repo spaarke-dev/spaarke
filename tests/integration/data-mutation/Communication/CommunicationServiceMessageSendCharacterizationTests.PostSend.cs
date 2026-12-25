@@ -98,7 +98,8 @@ public partial class CommunicationServiceMessageSendCharacterizationTests
 
         response.CommunicationId.Should().Be(MessageId);
         response.Status.Should().Be(CommunicationStatus.Send);
-        _events.Should().Equal("prepare", "send", "create:sprk_communication", "file:thread", "grant", "ownDirect");
+        _events.Should().Equal("prepare", "send", "create:sprk_communication", "file:thread", "grant", "ownDirect",
+            "grant"); // the Direct team does not own it here, so its own grant is repeated before the answer
         var job = _jobs.Should().ContainSingle().Which;
         job.JobType.Should().Be(CommunicationPostSendJobHandler.JobTypeName);
 
@@ -112,6 +113,8 @@ public partial class CommunicationServiceMessageSendCharacterizationTests
         grant.Should().Be(ThreadAssignment.Direct(DirectThread));
         grant.JoinReaders!.Decided.Should().BeTrue();
         grant.JoinReaders.Users.Should().Equal(Sender, Other);
+        grant.ReadersSettled.Should().BeTrue("the job adds no reader");
+        _grants.SkipLast(1).Should().OnlyContain(g => !g.ReadersSettled, "the request's grants decide them");
         var (message, direction) = _jobEnrichments.Should().ContainSingle().Which;
         direction.Should().Be(CommunicationDirection.Outgoing);
         message.Subject.Should().BeNull("the send's own envelope had no subject; the row holds a placeholder");
@@ -251,7 +254,7 @@ public partial class CommunicationServiceMessageSendCharacterizationTests
 
         response.CommunicationId.Should().Be(MessageId);
         _jobs.Should().BeEmpty();
-        _events.Should().EndWith(new[] { "ownDirect", "enrich", "grant", "arrived" });
+        _events.Should().EndWith(new[] { "ownDirect", "grant", "enrich", "grant", "arrived" });
 
         TheRowIsAsCreated();
         _events.Clear();

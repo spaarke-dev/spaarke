@@ -1218,7 +1218,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             // BEFORE enrichment, so the pair recheck below comes before anything a failed send cannot take back (the gate's
             // Decision Record and signal jobs, and the notifications an authorized rule sends). Enrichment's rows written after a
             // move are owned by the Direct team (the record ownership resolver's Direct rule) and granted after enrichment.
-            await OwnDirectAfterContentAsync(directJoin, correlationId, afterSendCt);
+            var grantedAfterContent = await OwnDirectAfterContentAsync(directJoin, correlationId, afterSendCt);
             if (recheckAfterOwnerStep)
             {
                 await FailUnlessPairSenderCanReadAsync(
@@ -1233,13 +1233,13 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             string? inlinePostSendOwner = null;
             if (request.DeferPostSend)
             {
-                // The files before the answer, so a reader who opens the message can open them. The message's own grant once more before
-                // that: the files go to the people who hold the message, and this repairs a share that failed at the join.
-                if (storedAttachments.Count > 0)
-                {
+                // A message the owner step did not grant again (the Direct team does not own it) gets its own grant once more here: it
+                // repairs a share that failed at the join, and the job adds no reader to such a message. Then its files, which go to
+                // the people who hold the message, so a reader who opens it can open them.
+                if (!grantedAfterContent)
                     await GrantDirectContentAfterEnrichmentAsync(directJoin?.CommunicationId, directJoin?.Assignment, correlationId, afterSendCt);
+                if (storedAttachments.Count > 0)
                     await GrantMessageAttachmentsAsync(directJoin, correlationId, afterSendCt);
-                }
 
                 var readers = directJoin?.Assignment.JoinReaders;
                 deferred = await TryEnqueuePostSendAsync(
@@ -2106,16 +2106,16 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// fm task 054 (F1): the owner part of the step for a Message send's Direct join (<see cref="Access.DirectMessageOwnerStep.OwnDirectAfterContentAsync"/>),
     /// once the send has written its attachment rows and its participant index, so they move with the message and its second grant
     /// covers them. It runs BEFORE enrichment (#4211), whose rows <see cref="GrantDirectContentAfterEnrichmentAsync"/> grants.
-    /// Best-effort, non-fatal (NFR-02): the message is already sent and persisted.
+    /// Best-effort, non-fatal (NFR-02): the message is already sent and persisted. <c>true</c> when that second grant ran.
     /// </summary>
-    private async Task OwnDirectAfterContentAsync(Access.DirectOwnerJoin? join, string correlationId, CancellationToken ct)
+    private async Task<bool> OwnDirectAfterContentAsync(Access.DirectOwnerJoin? join, string correlationId, CancellationToken ct)
     {
         if (join is null || _directMessageOwnerStep is null)
-            return;
+            return false;
 
         try
         {
-            await _directMessageOwnerStep.OwnDirectAfterContentAsync(join, ct);
+            return await _directMessageOwnerStep.OwnDirectAfterContentAsync(join, ct);
         }
         catch (Exception ex)
         {
@@ -2123,6 +2123,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 ex,
                 "Direct owner step failed (non-fatal) | CorrelationId: {CorrelationId}, CommunicationId: {CommunicationId}",
                 correlationId, join.CommunicationId);
+            return false;
         }
     }
 
@@ -2151,7 +2152,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     }
 
     /// <summary>#4504: <see cref="GrantDirectContentAfterEnrichmentAsync"/> for the post-send job, on the join the request made: its
-    /// thread and the readers it decided. A message with no Direct join has no grant here.</summary>
+    /// thread and the readers it decided. It adds no reader to a message (<see cref="ThreadAssignment.ReadersSettled"/>). A message
+    /// with no Direct join has no grant here.</summary>
     internal Task GrantSentMessageAfterEnrichmentAsync(
         Guid communicationId, CommunicationPostSendMessage sent, string correlationId, CancellationToken ct) =>
         GrantDirectContentAfterEnrichmentAsync(
