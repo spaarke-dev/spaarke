@@ -454,7 +454,7 @@ public class IpFactReadModelTests
     public void AReinstatementThatIsNotTrusted_IsNamedUnavailable_AndTheRestOfTheRenewalStays()
     {
         var doc = Fixtures.Build("patent-family.json", "pat-ep-up", renewals: [(4, null, null)],
-            reinstatement: new IpLastingReinstatement.NotTrusted(IpReinstatementRecord.ChangedCode));
+            reinstatement: new IpLastingReinstatement.NotTrusted(Guid.NewGuid(), IpReinstatementRecord.ChangedCode));
 
         doc["unavailableFacts"]!.AsArray().Select(f => f!.GetValue<string>()).Should().Equal(IpFactReadModel.ReinstatementPath);
         doc["renewal"]!.AsObject().ContainsKey("reinstatement").Should().BeFalse();

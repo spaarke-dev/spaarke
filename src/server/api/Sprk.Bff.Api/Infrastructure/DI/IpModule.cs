@@ -116,6 +116,7 @@ public static class IpModule
                 records.WriterUserIdAsync,
                 (request, ct) => records.WriteIpRenewalDecisionAsync(request, ct),
                 sp.GetService<TimeProvider>() ?? TimeProvider.System,
+                sp.GetRequiredService<Sprk.Bff.Api.Services.Ip.IpReinstatementReader>(),
                 sp.GetRequiredService<ILogger<Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalDecisionWriter>>(),
                 Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.BffApplicationIdsFrom(sp.GetRequiredService<IConfiguration>()));
         });

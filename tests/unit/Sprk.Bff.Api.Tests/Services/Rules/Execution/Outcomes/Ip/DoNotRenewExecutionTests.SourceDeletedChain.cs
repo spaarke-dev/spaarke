@@ -150,7 +150,7 @@ public sealed partial class DoNotRenewExecutionTests
             new EngineRenewalTaskConfirmation(close.Dataverse.Object, close.Runs(), options, NullLogger<EngineRenewalTaskConfirmation>.Instance),
             _ => throw new InvalidOperationException("the outcome entry reads no decision record"),
             (_, _) => throw new InvalidOperationException("the outcome entry writes no decision record"),
-            path.Rig.Time, NullLogger<IpRenewalDecisionWriter>.Instance));
+            path.Rig.Time, Shared.Ip.IpReinstatementSamples.NoneReader(), NullLogger<IpRenewalDecisionWriter>.Instance));
         return close;
     }
 

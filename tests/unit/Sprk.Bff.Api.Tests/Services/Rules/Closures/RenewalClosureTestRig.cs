@@ -207,7 +207,7 @@ internal sealed class RenewalClosureTestRig
     public IpRenewalDecisionWriter Writer() => new(_ip.Object, _lease, Confirmation(),
         _ => throw new InvalidOperationException("the outcome entry reads no decision record"),
         (_, _) => throw new InvalidOperationException("the outcome entry writes no decision record"),
-        Clock, NullLogger<IpRenewalDecisionWriter>.Instance);
+        Clock, Shared.Ip.IpReinstatementSamples.NoneReader(), NullLogger<IpRenewalDecisionWriter>.Instance);
 
     /// <summary>
     /// Closes <paramref name="task"/>. A first close as Completed names a date, as it must (<see cref="CloseWithoutADateAsync"/> names none); today unless the

@@ -108,11 +108,12 @@ internal static class IpRenewalWriterConstructionFixtures
 
     internal static IpRenewalDecisionWriter ForgedW5(Spaarke.Dataverse.IGenericEntityService entities, Spaarke.Scheduling.IScheduledJobLease lease) =>
         new(entities, lease, new NoEngineRenewalTaskConfirmation(), _ => Task.FromResult(Forged), (_, _) => Task.CompletedTask, TimeProvider.System,
-            Microsoft.Extensions.Logging.Abstractions.NullLogger<IpRenewalDecisionWriter>.Instance);
+            ForgedReinstatementReader(entities), Microsoft.Extensions.Logging.Abstractions.NullLogger<IpRenewalDecisionWriter>.Instance);
 
     internal static Func<IpRenewalDecisionWriter> ForgedW5Lambda(Spaarke.Dataverse.IGenericEntityService entities, Spaarke.Scheduling.IScheduledJobLease lease) =>
         () => new IpRenewalDecisionWriter(entities, lease, new NoEngineRenewalTaskConfirmation(), _ => Task.FromResult(Forged),
-            (_, _) => Task.CompletedTask, TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLogger<IpRenewalDecisionWriter>.Instance);
+            (_, _) => Task.CompletedTask, TimeProvider.System, ForgedReinstatementReader(entities),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<IpRenewalDecisionWriter>.Instance);
 
     internal static IpRenewalPeriodWriter SecondW3(
         Spaarke.Dataverse.IGenericEntityService entities, Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver ownership,

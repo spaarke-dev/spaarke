@@ -439,6 +439,65 @@ public class IpEndpointsContractTests
         gateway.VerifyNoOtherCalls();
     }
 
+    /// <summary>A reopen over HTTP: the application's write, and the rules engine is told which right, which version it left and which person.</summary>
+    [Fact]
+    public async Task ChangeIpStage_FromClosedToAnActiveStage_Returns204_AndTellsTheEngineOfTheReopen()
+    {
+        const long patent = 100000000;
+        Guid closed = Guid.NewGuid(), granted = Guid.NewGuid(), notFiled = Guid.NewGuid(), office = Guid.NewGuid(), type = Guid.NewGuid();
+        Guid person = Guid.NewGuid();
+        var caller = new IpKeyFieldChangeTests.ScriptedCaller();
+        caller.Rows[$"sprk_iprights({Right:D})"] = new()
+        {
+            ["_sprk_officeid_value"] = office.ToString("D"),
+            ["sprk_iptype"] = patent,
+            ["_sprk_filingtypeid_value"] = type.ToString("D"),
+            ["_sprk_familyid_value"] = Guid.NewGuid().ToString("D"),
+            ["_sprk_stageid_value"] = closed.ToString("D"),
+            ["sprk_lifecycle"] = 659490003L,
+            ["_sprk_closedreasonid_value"] = notFiled.ToString("D"),
+            ["sprk_filingdate"] = "2010-03-01",
+            ["versionnumber"] = 7L,
+        };
+        caller.Rows["WhoAmI()"] = new() { ["UserId"] = person.ToString("D") };
+        caller.Rows["sprk_iprightlinks"] = new() { ["value"] = Array.Empty<object>() };
+        caller.Rows[$"sprk_ipfilingtype_refs({type:D})"] = IpKeyFieldChangeTests.FilingTypeRow("TEST-PAT-UP", requiredFacts: null);
+        caller.Rows[$"sprk_ipfilingtype_refs({type:D})"]["sprk_creatingactioncode"] = IpCreatingActionRaiser.FilingCode;
+        caller.Rows[$"sprk_countryregion_refs({office:D})"] = IpKeyFieldChangeTests.OfficeRow("TT");
+        caller.Rows[$"sprk_ipstage_refs({granted:D})"] = new()
+        {
+            ["sprk_code"] = "GRANTED",
+            ["sprk_iptype"] = patent,
+            ["sprk_lifecycle"] = 659490002L,
+            ["sprk_st27state"] = 659490000L,
+            ["sprk_st27stage"] = 659490003L,
+        };
+        caller.Rows[$"sprk_ipclosedreason_refs({notFiled:D})"] = new() { ["sprk_code"] = "NOT_FILED", ["sprk_nonroutine"] = false, ["sprk_st27state"] = 659490003L };
+        var probe = new Mock<CallerRecordAccessProbe>(MockBehavior.Strict, new HttpClient(), new ConfigurationBuilder().Build(),
+            NullLogger<CallerRecordAccessProbe>.Instance, null!, null!);
+        probe.Setup(p => p.GetCallerRightsForRecordsOrUnknownAsync(It.IsAny<string?>(), It.IsAny<IReadOnlyList<(string, Guid)>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([AccessRights.Read | AccessRights.Write | AccessRights.Append]);
+        var application = new Mock<IGenericEntityService>(MockBehavior.Strict);
+        IpKeyFieldChangeTests.ApplicationReadsTheStoredStatus(application, caller, Right);
+        application.Setup(a => a.UpdateIfRowVersionMatchesAsync("sprk_ipright", Right, "7", It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+        var gateway = new Mock<IIpRulesEngineGateway>(MockBehavior.Strict);
+        gateway.Setup(g => g.RaiseReopenedAsync(It.IsAny<Guid>(), It.IsAny<long>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(IpRaiseOutcome.NoEngine);
+        _factory.CallerSlot.Set(caller);
+        _factory.ProbeSlot.Set(probe.Object);
+        _factory.AppSlot.Set(application.Object);
+        _factory.GatewaySlot.Set(gateway.Object);
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "test-token");
+
+        var response = await client.PatchAsJsonAsync($"/api/ip/rights/{Right:D}/stage", new { sprk_stageid = granted });
+
+        response.StatusCode.Should().Be(HttpStatusCode.NoContent, await response.Content.ReadAsStringAsync());
+        gateway.Verify(g => g.RaiseReopenedAsync(Right, 7, person, It.IsAny<CancellationToken>()), Times.Once);
+        gateway.VerifyNoOtherCalls();
+    }
+
     [Fact]
     public async Task ChangeIpStage_WithoutAuthentication_Returns401()
     {
