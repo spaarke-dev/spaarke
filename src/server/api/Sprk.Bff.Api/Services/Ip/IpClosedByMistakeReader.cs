@@ -91,8 +91,13 @@ internal sealed class IpClosedByMistakeReader
             var written = IpClosedByMistakeRules.AnswersWritten(
                 statement.Row.Id, statement.Facts?.RenewalId, answers.Where(a => a.Facts.RightId == statement.RightId), DecidedOnOf);
             var row = statement.Facts is { } stated ? rows.GetValueOrDefault(stated.RenewalId) : null;
+            // A statement of an earlier row says nothing about the row that is there now: neither in force on it, nor a clash of it.
             if (row is not null && TrustedFactsOf(statement) is { } trusted && !IpRenewalDecisionRules.IsOfThisRow(trusted.RowCreatedOn, row))
+            {
                 ofEarlierRows.Add(statement.Row.Id);
+                continue;
+            }
+
             if (IpClosedByMistakeRules.IsInForce(TrustedFactsOf(statement), row, written))
                 inForce.Add(statement);
             else if (IpClosedByMistakeRules.Clash(written, DecidedOnOf) is { Count: > 0 } clash)

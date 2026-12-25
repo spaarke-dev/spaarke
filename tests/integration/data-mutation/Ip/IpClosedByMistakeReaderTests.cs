@@ -262,6 +262,23 @@ public sealed class IpClosedByMistakeReaderTests
         (await ReadAsync()).Clashes.Should().BeEmpty("an answer that is not trusted says nothing");
     }
 
+    /// <summary>The row created again holds, by chance, the very second that both answers to the earlier row's statement wrote.</summary>
+    [Fact]
+    public async Task AnswersToAStatementOfAnEarlierRow_AreNoClashOfTheRowThatIsThereNow()
+    {
+        var row = Row(decidedOn: Answered);
+        Store(Record(Mistake()));
+        Store(Record(TrueOutcome(toWrite: Answered)));
+        Store(Record(TrueOutcome(person: OtherPerson, outcome: IpRenewalDecisionKey.OutcomeAbandoned, toWrite: Answered)));
+        (await ReadAsync()).Clashes.Should().ContainSingle("on the row that the statement is about, they are one");
+
+        row["createdon"] = RowCreatedAt.AddSeconds(1);
+        var read = await ReadAsync();
+
+        read.Clashes.Should().BeEmpty();
+        read.OfEarlierRows.Should().Equal(Mistake().RecordId);
+    }
+
     [Fact]
     public async Task TwoAnswersThatAgree_OrOfWhichTheRowHoldsOne_AreNoClash()
     {
