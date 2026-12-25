@@ -23,4 +23,8 @@ internal sealed class NoEngineGateway : IIpRulesEngineGateway
     /// <inheritdoc />
     public Task<IpRaiseOutcome> RaiseReinstatementAsync(Guid recordId, Guid rightId, Guid actingUserId, CancellationToken ct) =>
         Task.FromResult(IpRaiseOutcome.NoEngine);
+
+    /// <inheritdoc />
+    public Task<IpRaiseOutcome> RaiseReopenedAsync(Guid rightId, long movedFromVersion, Guid actingUserId, CancellationToken ct) =>
+        Task.FromResult(IpRaiseOutcome.NoEngine);
 }

@@ -74,4 +74,12 @@ internal interface IIpRulesEngineGateway
     /// <c>IpReinstatementRecord.ReadAsync</c>. Neither implementation acts on it yet.
     /// </summary>
     Task<IpRaiseOutcome> RaiseReinstatementAsync(Guid recordId, Guid rightId, Guid actingUserId, CancellationToken ct);
+
+    /// <summary>
+    /// Rules-engine task 405d: says that a routine stage change moved right <paramref name="rightId"/> from Closed to an active stage.
+    /// <paramref name="movedFromVersion"/> is the version of the right the move's write was conditional on, so each reopen has its own. The one caller is
+    /// <see cref="IpReopenRaise"/>, after the write. An implementation reads the right itself: the reopen may have been followed by another change, and
+    /// after a write whose outcome is not known it may not have been saved. Neither implementation acts on it yet.
+    /// </summary>
+    Task<IpRaiseOutcome> RaiseReopenedAsync(Guid rightId, long movedFromVersion, Guid actingUserId, CancellationToken ct);
 }

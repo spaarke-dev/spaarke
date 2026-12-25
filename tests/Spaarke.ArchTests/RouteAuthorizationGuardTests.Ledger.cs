@@ -3052,7 +3052,10 @@ public partial class RouteAuthorizationGuardTests
             + "takes a CheckedWrite, which only the check can construct (IpStageChangeAppWriteGuardTests). A NON-ROUTINE close (:260) passes the same check and takes the same result; approval columns "
             + "in its body are refused, and the writer identity (Spaarke Ontology Service, DecisionRecordWriter.CommitIpCloseAsync, :795) sends the right's version-conditional update (the fixed "
             + "NonRoutineCloseColumns, built server-side, BuildCloseUpdate :860) and the Decision Record's create in ONE ExecuteTransaction. Known limit: rights checked before the write can change in between. "
-            + "Task 062: after the committed move out of Planned, the creating Action (CONFIRMED) is written app-only as an sprk_event (a fixed body; AppendTo on the right is checked as the caller first, IpCreatingActionRaiser) and handed to the rules engine; a failure never changes this answer."),
+            + "Task 062: after the committed move out of Planned, the creating Action (CONFIRMED) is written app-only as an sprk_event (a fixed body; AppendTo on the right is checked as the caller first, IpCreatingActionRaiser) and handed to the rules engine; a failure never changes this answer. "
+            + "Rules-engine task 405d: a move from Closed to an active stage is signalled to the rules engine (IpReopenRaise: the right's id, the version the write was conditional on and the acting person; no write). "
+            + "When such a write has no known outcome, the right's version, stage and lifecycle are read again app-only by primary key (IpKeyFieldChange.StoredStatusAsApplicationAsync), only to decide "
+            + "whether to signal: the answer is the same 500 whatever it finds."),
         new HandlerDecision("GET /api/ip/rights/{id:guid}/reinstatement", "PreviewReinstatementAsync", "IDataverseUserClient",
             new[] { "IpStageChange.PreviewReinstatementAsync" },
             "spaarke-ip-module-r1 task 064 slice R1a: internal users only (RequireInternalCallerAsync); the date's shape is refused before any I/O; the stored right is read AS THE CALLER through IDataverseUserClient "

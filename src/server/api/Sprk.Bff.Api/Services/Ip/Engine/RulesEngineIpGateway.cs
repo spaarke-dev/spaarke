@@ -56,6 +56,13 @@ internal sealed class RulesEngineIpGateway : IIpRulesEngineGateway
     public Task<IpRaiseOutcome> RaiseReinstatementAsync(Guid recordId, Guid rightId, Guid actingUserId, CancellationToken ct) =>
         Task.FromResult(new IpRaiseOutcome(IpRaiseOutcomeKind.NoEngine, ReinstatementNotTakenCode));
 
+    /// <summary>The answer to a reopen until the engine takes one: nothing is raised.</summary>
+    internal const string ReopenNotTakenCode = "ip_engine.reopen_not_taken";
+
+    /// <inheritdoc />
+    public Task<IpRaiseOutcome> RaiseReopenedAsync(Guid rightId, long movedFromVersion, Guid actingUserId, CancellationToken ct) =>
+        Task.FromResult(new IpRaiseOutcome(IpRaiseOutcomeKind.NoEngine, ReopenNotTakenCode));
+
     /// <summary>IP's trigger as the engine's (same two members; an undefined value throws, and the raiser logs a fault code).</summary>
     internal static IpActionTrigger MapTrigger(IpCreatingTrigger trigger) => trigger switch
     {

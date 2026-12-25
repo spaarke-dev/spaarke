@@ -555,7 +555,7 @@ internal static class IpKeyFieldChange
     /// <see cref="IpErrorCodes.ChangeConflict"/>. The same version with a different value is 500 <see cref="IpErrorCodes.CheckFailed"/>: the caller is
     /// told only to ask an administrator to check the record, and the log names the right and the columns, never a value. A read that fails, returns no
     /// row or returns no version is 500 <see cref="IpErrorCodes.CheckFailed"/> too. Nothing has been written when this answers.</para>
-    /// <para>The application's read is used here only: it reaches no rule and no answer. It requires the application to hold Read on all
+    /// <para>The application's read reaches no rule and no answer. It requires the application to hold Read on all
     /// three columns (its field-security profile; proved by the live step's <c>-Verify</c>).</para>
     /// </remarks>
     internal static async Task<IResult?> StoredStatusRefusalAsync(
@@ -597,6 +597,20 @@ internal static class IpKeyFieldChange
             logTag, id, string.Join(",", different), traceId);
         return Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
             "The record could not be checked, so nothing was changed. Ask your administrator to check the record.", traceId);
+    }
+
+    /// <summary>
+    /// The right's version, stage and lifecycle now, by the application's read of <see cref="StoredStatusRefusalAsync"/>, for the one question whether a
+    /// stage change whose write has no known outcome was saved (<see cref="IpStageChange"/>). <c>null</c>: no row or no version. A fault is thrown. It
+    /// reaches no answer to the caller.
+    /// </summary>
+    internal static async Task<(long Version, Guid? Stage, long? Lifecycle)?> StoredStatusAsApplicationAsync(
+        Guid id, IGenericEntityService entities, CancellationToken ct)
+    {
+        var row = await entities.RetrieveAsync(IpFamilyInvariant.RightTable, id, [.. StoredStatusColumns, VersionColumn], ct).ConfigureAwait(false);
+        return row is not null && ApplicationVersionOf(row) is { } version
+            ? (version, ApplicationValue(row, IpClassificationRules.StageColumn) as Guid?, ApplicationValue(row, IpStatusRules.LifecycleColumn) as long?)
+            : null;
     }
 
     /// <summary>An application-read status column in the shape <see cref="StoredRow.Values"/> holds it: a lookup's id, a choice as <see cref="long"/>,

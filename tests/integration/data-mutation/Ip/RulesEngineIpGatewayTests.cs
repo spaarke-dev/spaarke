@@ -205,6 +205,19 @@ public sealed class RulesEngineIpGatewayTests
         scope.ServiceProvider.GetRequiredService<IIpRulesEngineGateway>().Should().BeSameAs(own);
     }
 
+    /// <summary>A reopen is answered by its own code until the engine takes one, and by the seam's one answer with no engine: neither is a refusal.</summary>
+    [Fact]
+    public async Task RaiseReopened_IsNotTakenYet_AndNoEngineAnswersNoEngine()
+    {
+        var entry = Entry(IpActionEntryResult.Enqueued(RunId));
+
+        (await new RulesEngineIpGateway(entry.Object).RaiseReopenedAsync(Guid.NewGuid(), 7, Guid.NewGuid(), CancellationToken.None))
+            .Should().Be(new IpRaiseOutcome(IpRaiseOutcomeKind.NoEngine, RulesEngineIpGateway.ReopenNotTakenCode));
+        (await new NoEngineGateway(NullLogger<NoEngineGateway>.Instance).RaiseReopenedAsync(Guid.NewGuid(), 7, Guid.NewGuid(), CancellationToken.None))
+            .Should().Be(IpRaiseOutcome.NoEngine);
+        entry.Invocations.Should().BeEmpty("the creating Action's entry takes no reopen");
+    }
+
     private sealed class RecordingGateway : IIpRulesEngineGateway
     {
         public Task<IpRaiseOutcome> RaiseCreatingActionAsync(
@@ -212,6 +225,9 @@ public sealed class RulesEngineIpGatewayTests
             Task.FromResult(IpRaiseOutcome.NoEngine);
 
         public Task<IpRaiseOutcome> RaiseReinstatementAsync(Guid recordId, Guid rightId, Guid actingUserId, CancellationToken ct) =>
+            Task.FromResult(IpRaiseOutcome.NoEngine);
+
+        public Task<IpRaiseOutcome> RaiseReopenedAsync(Guid rightId, long movedFromVersion, Guid actingUserId, CancellationToken ct) =>
             Task.FromResult(IpRaiseOutcome.NoEngine);
     }
 }

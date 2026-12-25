@@ -226,7 +226,8 @@ public static class IpEndpoints
             confirmed: new IpStageChange.ConfirmedRaise(
                 // Resolved lazily, inside the hook's try (like the create hook): a fault building the raiser must not 500 the stage move.
                 () => httpContext.RequestServices.GetService<Sprk.Bff.Api.Services.Ip.Engine.IpCreatingActionRaiser>(),
-                Sprk.Bff.Api.Infrastructure.Auth.TokenHelper.ExtractBearerTokenOrNull(httpContext)));
+                Sprk.Bff.Api.Infrastructure.Auth.TokenHelper.ExtractBearerTokenOrNull(httpContext)),
+            resolveGateway: () => httpContext.RequestServices.GetService<Sprk.Bff.Api.Services.Ip.Engine.IIpRulesEngineGateway>());
 
     internal static Task<IResult> PreviewReinstatementAsync(
         Guid id,

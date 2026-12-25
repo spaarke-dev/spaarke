@@ -169,10 +169,12 @@ internal static partial class IpStageChange
     /// Moves right <paramref name="id"/> to the stage the body names: shape, the caller's read, the caller's Write and Append, the checks on the
     /// right as it will be, the caller's AppendTo on every row the write binds, then one version-conditional application write. The HTTP result
     /// (204, or ProblemDetails with an <c>ip_</c> code). <paramref name="access"/> or <paramref name="closeRecords"/> not wired fails closed.
+    /// <paramref name="resolveGateway"/> takes the signal of a reopen (<see cref="Engine.IpReopenRaise"/>); not wired is logged as an Error.
     /// </summary>
     internal static async Task<IResult> ApplyAsync(
         Guid id, JsonElement body, IDataverseUserClient user, IGenericEntityService entities, IpBaseDateChange.WriteAccess? access, ILogger logger,
-        string traceId, CancellationToken ct, TimeProvider? clock = null, DecisionRecordWriter? closeRecords = null, ConfirmedRaise? confirmed = null)
+        string traceId, CancellationToken ct, TimeProvider? clock = null, DecisionRecordWriter? closeRecords = null, ConfirmedRaise? confirmed = null,
+        Func<Engine.IIpRulesEngineGateway?>? resolveGateway = null)
     {
         var (change, shapeRefusal) = ParseChange(body);
         if (shapeRefusal is not null)
@@ -264,8 +266,15 @@ internal static partial class IpStageChange
         }
 
         // The checks are done: a caller who disconnects stops neither the write nor what follows it (the log of who did it, the raise).
-        if (await WriteStageAsync(write!, entities, logger, traceId, CancellationToken.None).ConfigureAwait(false) is { } notWritten)
+        var reopens = Reopens(stored, derived);
+        var (notWritten, outcomeUnknown) = await WriteStageAsync(write!, entities, logger, traceId, CancellationToken.None).ConfigureAwait(false);
+        if (notWritten is not null)
+        {
+            // Rules-engine task 405d: a reopen that may have been saved is signalled all the same; the answer stays what it is.
+            if (outcomeUnknown && reopens && await ReopenMayBeSavedAsync(id, stored.Version, stage.Id, derived, entities, logger, traceId).ConfigureAwait(false))
+                await Engine.IpReopenRaise.AfterReopenAsync(resolveGateway, id, stored.Version, onRight.ActingUser, logger).ConfigureAwait(false);
             return notWritten;
+        }
 
         // DEF-40 (c): the row's Modified By is the application, so this line is the record of who moved it (their systemuserid).
         logger.LogInformation("[IP-STAGE-CHANGE] {Id}: moved to stage {Stage}, lifecycle {Lifecycle} by {ActingUserId} (traceId={TraceId})",
@@ -282,7 +291,47 @@ internal static partial class IpStageChange
                 confirmed?.ResolveRaiser, id, onRight.ActingUser, user, confirmed?.CallerBearerToken, logger).ConfigureAwait(false);
         }
 
+        // Rules-engine task 405d: the engine is told of a reopen itself, whatever the creating Action's raise did. After the commit; never throws.
+        if (reopens)
+            await Engine.IpReopenRaise.AfterReopenAsync(resolveGateway, id, stored.Version, onRight.ActingUser, logger).ConfigureAwait(false);
+
         return Results.NoContent();
+    }
+
+    /// <summary>The code of an unknown write outcome of a reopen that a second read could not settle: the reopen is signalled.</summary>
+    internal const string ReopenOutcomeUnknownCode = "ip_reopen.outcome_unknown";
+
+    /// <summary>Whether a routine move is a reopen: from Closed, by the stored lifecycle (<see cref="StoredIsNotActive"/>'s own), to an active stage. A right
+    /// in Planned or with no stage is not reopened.</summary>
+    private static bool Reopens(IpKeyFieldChange.StoredRow stored, IpStatusRules.Derived moved) => IsClosed(stored) && IpBaseDateRule.IsActive(moved);
+
+    /// <summary>
+    /// Rules-engine task 405d: after a reopen's write whose outcome is not known, the right read again as the application. <c>false</c> only when it is
+    /// still at <paramref name="movedFromVersion"/>: the write was not saved (its Error is logged). A right that shows this move is <c>true</c>. Anything
+    /// else, and a read that fails, is <c>true</c> with an Error, because a signal too many is checked by the engine and one too few is not found.
+    /// </summary>
+    private static async Task<bool> ReopenMayBeSavedAsync(
+        Guid id, long movedFromVersion, Guid stageId, IpStatusRules.Derived moved, IGenericEntityService entities, ILogger logger, string traceId)
+    {
+        var fault = "none";
+        try
+        {
+            if (await IpKeyFieldChange.StoredStatusAsApplicationAsync(id, entities, CancellationToken.None).ConfigureAwait(false) is { } now)
+            {
+                if (now.Version == movedFromVersion)
+                    return false;
+                if (now.Stage == stageId && now.Lifecycle == moved.Lifecycle)
+                    return true;
+            }
+        }
+        catch (Exception ex)
+        {
+            fault = ex.GetType().Name;
+        }
+
+        logger.LogError("[IP-STAGE-CHANGE] {Id}: whether the reopen was saved is not known; it is signalled | Code: {Code} | ExceptionType: {ExceptionType} (traceId={TraceId})",
+            id, ReopenOutcomeUnknownCode, fault, traceId);
+        return true;
     }
 
     /// <summary>
@@ -508,9 +557,10 @@ internal static partial class IpStageChange
     /// <summary>
     /// The ONE application write of a routine stage change: exactly the checked columns, in one update, conditional on the version read before the
     /// check. <c>null</c> when it committed; a version that moved is 409 <see cref="IpErrorCodes.ChangeConflict"/>; any other failure (the right
-    /// deleted in between, Dataverse throttling) is 500 <see cref="IpErrorCodes.CheckFailed"/>, which cannot say whether it was saved.
+    /// deleted in between, Dataverse throttling) is 500 <see cref="IpErrorCodes.CheckFailed"/>, which cannot say whether it was saved
+    /// (<c>OutcomeUnknown</c>).
     /// </summary>
-    private static async Task<IResult?> WriteStageAsync(
+    private static async Task<(IResult? NotWritten, bool OutcomeUnknown)> WriteStageAsync(
         CheckedWrite write, IGenericEntityService entities, ILogger logger, string traceId, CancellationToken ct)
     {
         var id = write.Right.RightId;
@@ -518,19 +568,19 @@ internal static partial class IpStageChange
         {
             await entities.UpdateIfRowVersionMatchesAsync(IpFamilyInvariant.RightTable, id, write.RowVersion,
                 new Dictionary<string, object>(write.Fields, StringComparer.Ordinal), ct).ConfigureAwait(false);
-            return null;
+            return (null, false);
         }
         catch (Exception ex) when (ex is DBConcurrencyException || SignalWriter.IsConcurrencyVersionMismatch(ex))
         {
             logger.LogWarning("[IP-STAGE-CHANGE] {Id} refused at the write: {Code} (traceId={TraceId})", id, IpErrorCodes.ChangeConflict, traceId);
-            return IpKeyFieldChange.Problem(StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict,
-                "The record changed while this change was being checked, so nothing was changed. Reload it and try again.", traceId);
+            return (IpKeyFieldChange.Problem(StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict,
+                "The record changed while this change was being checked, so nothing was changed. Reload it and try again.", traceId), false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             logger.LogError("[IP-STAGE-CHANGE] {Id}: the write faulted ({ExceptionType}) (traceId={TraceId})", id, ex.GetType().Name, traceId);
-            return IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
-                "The change could not be confirmed. Reload the record to see whether it was saved before trying again.", traceId);
+            return (IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
+                "The change could not be confirmed. Reload the record to see whether it was saved before trying again.", traceId), true);
         }
     }
 
