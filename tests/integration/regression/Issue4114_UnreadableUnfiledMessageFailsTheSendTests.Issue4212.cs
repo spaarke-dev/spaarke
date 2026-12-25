@@ -60,7 +60,13 @@ public partial class Issue4114_UnreadableUnfiledMessageFailsTheSendTests
                 {
                     ["sprk_regardingmatter"] = new EntityReference("sprk_matter", Matter),
                 }));
-        return new RecordOwnershipResolverDouble { TeamId = null, RefusalCode = refusalCode };
+        // The create, which names no record, gets its owner; the join, which would file the message under the matter, is refused.
+        return new RecordOwnershipResolverDouble
+        {
+            TeamId = null,
+            RefusalCode = refusalCode,
+            AnswerFor = question => question.HasParent ? null : RecordOwnerResolution.Owned(RecordOwnershipResolverDouble.DefaultTeamId),
+        };
     }
 
     /// <summary>#4318: a refusal every retry would get again has its own answer, one sentence for each, naming nothing; the undo is the 503's.</summary>

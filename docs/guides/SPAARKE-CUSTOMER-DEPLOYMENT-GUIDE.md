@@ -822,6 +822,17 @@ The operator creates the subscription and the Dataverse environment before the r
 the customer's BFF app registration (H3), the `SpaarkeMaster` solution (H6), one SharePoint Embedded container (H8), users (H11),
 seed data (H12a, H12b) and mailbox access (H14). §5 describes each step. No business records are copied from another environment.
 
+#### Still needed after the run: the Direct message setup
+
+A run does not create these three things yet, and every environment needs them (§7.4, "the Direct message setup is a required part
+of every environment", gives the order and the commands; provisioning is taking this setup into its run):
+
+- the Direct message business unit (`Spaarke Direct Messages`): a direct child of the root unit, with no users in it;
+- its owner team without members (`Spaarke Direct Message Owners`) and that team's role (`Direct Message Owner`);
+- the two BFF settings that name them, `DirectMessage__BusinessUnitName` and `DirectMessage__OwnerTeamName`.
+
+Until they are in place the BFF refuses to send a Message filed under no record (409). Everything else works.
+
 ### 6.1 KV secret + resource naming (Phase G binding rules)
 
 Per FR-35 (BINDING, per r3 task 063):
@@ -1704,9 +1715,9 @@ it; while it is set the BFF hides that communication's email documents from ever
   all be re-filed. On a stamp the column exists after the SpaarkeMaster 1.3.7.0 import; on dev, after
   `scripts/Set-DocumentFilingMarkerSchema.ps1 -Apply` and `-Verify` and then `Set-ThreadFlagFieldSecurity.ps1 -Apply` and
   `-Verify`. The order in which the release, the Worker and the BFF artifact are published is in §7.6.
-  The columns being present does **not** turn the Direct-message feature on: that stays governed by the `DirectMessage:*`
-  settings (binding rule below), which provisioning does not set. To turn the feature on for a stamp: this script's
-  `-Verify` must exit 0 there first, then the owner's Direct setup.
+  The columns being present is **not** the Direct message setup: that is the `DirectMessage:*` settings and the team they
+  name (binding rule below), which provisioning does not set. The setup is a required part of every environment. On a
+  stamp: this script's `-Verify` must exit 0 there first, then the owner's Direct setup.
 - **After every SpaarkeMaster import** (an H6 run or a manual import) on an environment outside provisioning: run
   `Set-ThreadFlagFieldSecurity.ps1 -Verify`. A non-zero exit is a gap: run `-Apply`, then `-Verify` again. On a stamp,
   H7b S28 is the check; the script is the remedy there only where H7b has completed before (on a stamp's first H7b run
@@ -1717,6 +1728,21 @@ it; while it is set the BFF hides that communication's email documents from ever
 - **Binding rule:** the BFF settings `DirectMessage:BusinessUnitName` and `DirectMessage:OwnerTeamName` stay **unset** on an
   environment until `Set-ThreadFlagFieldSecurity.ps1 -Verify` exits 0 there. While they are unset, no message is owned by
   the Direct team and nothing grants access from `sprk_sentby` / `sprk_directrecipient`.
+- **Binding rule: the Direct message setup is a required part of every environment.** The BFF creates a Message filed under
+  no record owned by the Direct message owner team, and its readers are the people it is shared with. The setup, in this order:
+  1. `scripts/Set-ThreadFlagFieldSecurity.ps1 -Verify` exits 0.
+  2. Create the Direct message business unit (`Spaarke Direct Messages`), a direct child of the root unit with no users. The
+     script of step 3 does not create it.
+  3. Run `scripts/Set-CustomerOwnerTeams.ps1 -EnvironmentUrl "<dv-org-url>" -DirectMessageBusinessUnitName "Spaarke Direct Messages"`
+     (dry run), then the same with `-Apply`, then with `-Verify` (must exit 0). It creates the owner team `Spaarke Direct Message
+     Owners`, without members, and its role `Direct Message Owner`.
+  4. Set `DirectMessage__BusinessUnitName` and `DirectMessage__OwnerTeamName` on the BFF, both together.
+     Check that both are still set after every redeploy of the App Service's settings.
+
+  **On an environment that is already in use**, complete the setup before a BFF build with this rule goes there. **On a stamp**
+  the provisioning run deploys the BFF first, and the setup follows it; provisioning is taking the setup into its run. While the
+  settings are missing, incomplete or name a team that cannot be used, a send of a Message filed under no record is refused
+  with 409 and nothing is written. Everything else works: messages filed under a record, and emails, do not depend on the setup.
 
 **Invoice-family links: field security on every environment** (unified-access-control-r2 #2799). The 24 lookups that file an
 invoice, invoice line, submission, approval, correction or external identifier under its matter, project or work assignment
@@ -2606,8 +2632,9 @@ no solution import can create. Since T256, **H7b creates it on every run**, afte
   writer `secure_setup.message_access_lock_other_writer` (QuarantineRequired). The remedy is in §7.4: resume the same
   run after a by-hand import of 1.3.7.0 or later with the owner's OK (a resume never re-runs a completed H6; where the Worker
   with procedure 15 was deployed before that release is published, instead roll the Worker back below procedure 15 until it
-  is), or after removing an unmanaged layer — never a new run for a half-built customer. Whether the Direct-message feature is on stays a matter of the
-  `DirectMessage:*` settings (§7.4), which provisioning does not set. **Release ordering:** do not deploy an L2 Worker
+  is), or after removing an unmanaged layer — never a new run for a half-built customer.
+  This check is not the Direct message setup, which every environment requires and which follows the run (§7.4): provisioning does
+  not do it yet. **Release ordering:** do not deploy an L2 Worker
   with procedure version 15 anywhere before the SpaarkeMaster release containing the retry marker (1.3.7.0) is published
   as `dataverse-solutions-latest.json` (the manifest H6 imports from), or every new run, and every re-run of an existing
   stamp, stops at H7b. The same holds in reverse: rolling `dataverse-solutions-latest.json` back below 1.3.7.0 requires
@@ -3715,6 +3742,7 @@ These are **module-scoped** deployment / build workflows — NOT customer-provis
 | 2026-12-23 | §5 H9b row (new), §5.1 order (also adds H11c), §6.5 both `DocumentPointer__*` settings: provisioning step H9b checks the documents on every run, sets each setting when its check holds, and reports what is owed. | #4203 item 2 |
 | 2026-12-23 | §6.0 (new): the one list of what a new environment contains and does not contain, secrets first, held equal to the code by `NewEnvironmentContentsTests`. PRQ-E-09 no longer requires the two retired client secrets. §3.2 no longer lists a Power BI workspace, which provisioning never created. | owner directive 2026-12-23 |
 | 2026-12-23 | §6.0: the rules engine job (`deployRulesJob`) is listed as not included, next to the intake engine. | `spaarke-rules-engine-r1` task 414b |
+| 2026-12-24 | §6.0, §7.4 and §7.11: the Direct message setup (unit, owner team, two settings) is required on every environment and is still done after the run; §7.4 gives its order and commands. | `unified-access-control-r2` |
 
 ---
 

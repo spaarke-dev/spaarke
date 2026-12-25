@@ -174,8 +174,8 @@ public sealed class DirectThreadAccessService : IDirectThreadAccessService
     /// <summary>
     /// A Direct thread's two-party list: its user owner ∪ the systemusers holding Read on it through a POA share. No
     /// topology check: the caller has decided the thread is Direct (the gate above, or the join for a grant, #1629).
-    /// <paramref name="shareFaultIsNoShares"/>: true only for the grant, where a fault grants fewer (fail closed); false
-    /// makes a fault throw.
+    /// <paramref name="shareFaultIsNoShares"/>: true only for the grant of a message the Direct team does not own, where a fault
+    /// grants fewer (fail closed); false makes a fault throw.
     /// </summary>
     private async Task<IReadOnlyList<Guid>> ReadOwnerAndSharesAsync(
         Guid threadId, Entity thread, bool shareFaultIsNoShares, CancellationToken ct)
@@ -263,8 +263,8 @@ public sealed class DirectThreadAccessService : IDirectThreadAccessService
                     case null when assignment.Audience == ThreadGrantAudience.DirectParticipants:
                         _logger.LogWarning(
                             "Message {CommunicationId} is team-owned and whether that team is the Direct-message owner team " +
-                            "cannot be determined; no participant is granted now, and the share reconciliation retries it " +
-                            "(ThreadId={ThreadId}).", communicationId, threadId);
+                            "cannot be determined; no participant is granted now. The share reconciliation retries a message that " +
+                            "names its two participants, and no other (ThreadId={ThreadId}).", communicationId, threadId);
                         return;
                     case true:
                         await GrantDirectTeamMessageAsync(communicationId, assignment, owningTeam, ct);
@@ -300,6 +300,11 @@ public sealed class DirectThreadAccessService : IDirectThreadAccessService
                 ex,
                 "Message access grant lookup failed (non-fatal) | CommunicationId={CommunicationId}, ThreadId={ThreadId}",
                 communicationId, threadId);
+        }
+        finally
+        {
+            // The join's grant decides the readers of a message with no pair, or nobody does: a later grant never reads the thread.
+            assignment.JoinReaders?.Decide(null);
         }
     }
 
@@ -618,8 +623,9 @@ public sealed class DirectThreadAccessService : IDirectThreadAccessService
     /// <summary>
     /// A Direct-team-owned message: Read to exactly its participants — the message's BFF-stamped sender and recipient (fix
     /// round 1 R2; the sender included: the sender no longer owns the row) — on the message and on its content rows the same
-    /// team owns. Never the anchor record's grantees, never the thread's owner or sharees as such, and never a team: a join
-    /// that is not Direct grants nothing here.
+    /// team owns. For a message with a pair, never the thread's owner or sharees as such; a message with no pair is
+    /// <see cref="GrantUnpairedDirectMessageAsync"/>'s. Never the anchor record's grantees and never a team: a join that is not
+    /// Direct grants nothing here.
     /// </summary>
     private async Task GrantDirectTeamMessageAsync(
         Guid communicationId, ThreadAssignment assignment, Guid directTeam, CancellationToken ct)
@@ -634,15 +640,12 @@ public sealed class DirectThreadAccessService : IDirectThreadAccessService
         }
 
         // Fix round 1 R2: the ONE participant rule the re-file step and the share job also apply — the message's BFF-stamped
-        // sender and recipient (sprk_sentby, sprk_directrecipient), never the thread's owner or shares. An invalid pair grants
-        // nobody and is settled (fm 054a logs a missing recipient at create); a read that faults grants nobody and the share job
-        // retries the message.
+        // sender and recipient (sprk_sentby, sprk_directrecipient), never the thread's owner or shares. A message with no pair is
+        // read by its thread's participants, fixed at the join; a read that faults grants nobody and the share job retries a pair.
         var derived = await DirectMessageParticipantShares.DeriveParticipantsAsync(_entityService, communicationId, _logger, ct);
         if (derived.NoPair is { } noPair)
         {
-            _logger.LogInformation(
-                "Message {CommunicationId} is owned by the Direct-message owner team, but {Reason}; no participant is granted " +
-                "(ThreadId={ThreadId}).", communicationId, noPair, threadId);
+            await GrantUnpairedDirectMessageAsync(communicationId, assignment, directTeam, noPair, ct);
             return;
         }
 
@@ -654,6 +657,7 @@ public sealed class DirectThreadAccessService : IDirectThreadAccessService
             return;
         }
 
+        assignment.JoinReaders?.Decide(null, pair: true);
         IReadOnlyList<Guid> participants = derivedParticipants.ToList();
 
         // Task 198 Part C (ruling 6): every Direct grant applies the Restricted bar — the message's own or inherited Access
@@ -720,6 +724,216 @@ public sealed class DirectThreadAccessService : IDirectThreadAccessService
     }
 
     /// <summary>
+    /// A Direct-team-owned message with no stamped pair (sent to several people, to oneself, or to an address that is no user): its
+    /// readers are the people it is shared with. They are decided once, by the join's grant (<see cref="DecideUnpairedReadersAsync"/>),
+    /// and carried by <paramref name="assignment"/> (<see cref="ThreadAssignment.JoinReaders"/>) for the rest of that send: each later
+    /// grant of it gives Read to whoever of them still lacks it, and never reads the thread again. A grant with nothing carried (the
+    /// share job's), or whose join could not read them, adds nobody to the message. The message's content rows are then granted to the
+    /// people who hold Read on it (<see cref="DirectMessageParticipantShares.GrantContentToMessageReadersAsync"/>). No job repeats the
+    /// message grant, so what is left undone after the join is logged as an Error; the send checks its sender, and that its readers
+    /// were read, itself.
+    /// </summary>
+    /// <remarks>Component Justification (CLAUDE.md §11): (1) Existing — <see cref="GrantDirectTeamMessageAsync"/>, whose audience is the
+    /// stamped pair. (2) Extension — its branch for a message with no pair, over the same thread list, bars and row grant.
+    /// (3) Cost of doing nothing — nobody, the sender included, reads such a message.</remarks>
+    private async Task GrantUnpairedDirectMessageAsync(
+        Guid communicationId, ThreadAssignment assignment, Guid directTeam, string noPair, CancellationToken ct)
+    {
+        var threadId = assignment.ThreadId;
+        var atJoin = assignment.JoinReaders is { Decided: false };
+        if (atJoin)
+            assignment.JoinReaders!.Decide(await DecideUnpairedReadersAsync(communicationId, threadId, noPair, ct));
+
+        if (assignment.JoinReaders?.Users is { } readers
+            && !await GrantMissingReadersAsync(communicationId, threadId, directTeam, noPair, readers, atJoin, ct))
+        {
+            return;
+        }
+
+        await using var scope = _scopes?.CreateAsyncScope();
+        var content = await new DirectMessageParticipantShares(
+                _entityService, _accessGrant, _directMessageOwnerTeam, _configuration,
+                _coreAncestors is { } resolver ? resolver.ProbeColumnsAsync : null, _webApi, _logger,
+                VisibilityIn(scope?.ServiceProvider, communicationId))
+            .GrantContentToMessageReadersAsync(communicationId, directTeam, noPair, ct);
+        if (!content.Complete)
+        {
+            _logger.LogWarning(
+                "Message {CommunicationId}: not every content row was granted to its readers; the share reconciliation retries it " +
+                "(ThreadId={ThreadId}).", communicationId, threadId);
+        }
+    }
+
+    /// <summary>
+    /// The readers of a message with no pair, asked once per send, at its join: the thread's owner and the users its shares name,
+    /// read strictly (<see cref="AttachmentGrantAttempts"/> tries), less the bars every Direct grant applies
+    /// (<see cref="ClearUnpairedParticipantsAsync"/>). <c>null</c>, logged as an Error: they are not known (the thread or its shares
+    /// could not be read, it names nobody, or nobody could be cleared because the bars gave no answer); never a part of the list.
+    /// </summary>
+    private async Task<IReadOnlyList<Guid>?> DecideUnpairedReadersAsync(
+        Guid communicationId, Guid threadId, string noPair, CancellationToken ct)
+    {
+        IReadOnlyList<Guid> participants;
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                participants = await ReadDirectParticipantsForGrantAsync(threadId, ct, shareFaultIsNoShares: false);
+                break;
+            }
+            catch (Exception ex) when (attempt < AttachmentGrantAttempts && (ex is not OperationCanceledException || !ct.IsCancellationRequested))
+            {
+                _logger.LogWarning(
+                    ex, "Message {CommunicationId} ({Reason}): its thread's participants could not be read (attempt {Attempt}); trying again " +
+                    "(ThreadId={ThreadId}).", communicationId, noPair, attempt, threadId);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                _logger.LogError(
+                    ex, "Message {CommunicationId} ({Reason}): its thread's participants could not be read, so its readers are not known and " +
+                    "nobody is granted Read on it (ThreadId={ThreadId}).", communicationId, noPair, threadId);
+                return null;
+            }
+        }
+
+        if (participants.Count == 0)
+        {
+            _logger.LogError(
+                "Message {CommunicationId} ({Reason}): its thread was not found or names nobody, so its readers are not known " +
+                "(ThreadId={ThreadId}).", communicationId, noPair, threadId);
+            return null;
+        }
+
+        var readers = await ClearUnpairedParticipantsAsync(communicationId, threadId, participants, ct);
+        if (readers is { Count: 0 })
+        {
+            _logger.LogError(
+                "Message {CommunicationId} ({Reason}) is shared with nobody: none of its {Participants} thread participant(s) may be " +
+                "granted Read (ThreadId={ThreadId}).", communicationId, noPair, participants.Count, threadId);
+        }
+
+        return readers;
+    }
+
+    /// <summary>
+    /// Read on a message with no pair to each of <paramref name="readers"/> who does not hold it, the owner checked before and after
+    /// each try. After the join they pass the bars again first (<see cref="ClearUnpairedParticipantsAsync"/>). One person who cannot be granted never stops the others: after the join it is an Error naming them; at the join a
+    /// Warning, because the same send grants again. <c>false</c>: the message's shares could not be read or its owner changed, and the
+    /// caller grants nothing more.
+    /// </summary>
+    private async Task<bool> GrantMissingReadersAsync(
+        Guid communicationId, Guid threadId, Guid directTeam, string noPair, IReadOnlyList<Guid> readers, bool atJoin, CancellationToken ct)
+    {
+        var level = atJoin ? LogLevel.Warning : LogLevel.Error;
+        var missing = readers;
+        try
+        {
+            for (var attempt = 1; attempt <= AttachmentGrantAttempts; attempt++)
+            {
+                var existing = await _accessGrant.GetPrincipalAccessOrThrowAsync(MessageEntity, communicationId, ct);
+                missing = readers.Where(u => !existing.Any(s =>
+                    s.Principal == DataversePrincipalRef.User(u) && (s.AccessRightsMask & ReadAccessMask) != 0)).ToList();
+                if (missing.Count == 0)
+                    return true;
+
+                // After the join, whoever still lacks Read is cleared again: a bar that applies by now holds. This only ever narrows the
+                // set the join decided.
+                if (!atJoin)
+                {
+                    var cleared = await ClearUnpairedParticipantsAsync(communicationId, threadId, missing, ct) ?? [];
+                    if (cleared.Count < missing.Count)
+                    {
+                        _logger.LogWarning(
+                            "Message {CommunicationId} ({Reason}): {NotGranted} were readers at its join and are not cleared now, so they are " +
+                            "not granted Read on it (ThreadId={ThreadId}).",
+                            communicationId, noPair, string.Join(",", missing.Except(cleared)), threadId);
+                    }
+
+                    missing = cleared;
+                    if (missing.Count == 0)
+                        return true;
+                }
+
+                if (!await DirectMessageParticipantShares.OwnerUnchangedAsync(_entityService, communicationId, directTeam, "grant", _logger, ct))
+                {
+                    _logger.LogError(
+                        "Message {CommunicationId} ({Reason}): its owner changed before its grant, so {Missing} are not granted Read on it " +
+                        "(ThreadId={ThreadId}).", communicationId, noPair, string.Join(",", missing), threadId);
+                    return false;
+                }
+
+                var (granted, _) = await DirectMessageParticipantShares.GrantContentRowAndConfirmAsync(
+                    _entityService, _accessGrant, MessageEntity, communicationId, directTeam, missing, existing, communicationId, _logger, ct);
+                missing = missing.Except(granted).ToList();
+                if (missing.Count == 0)
+                    return true;
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.Log(
+                level, ex, "Message {CommunicationId} ({Reason}): granting Read to its readers {Missing} failed (ThreadId={ThreadId}).",
+                communicationId, noPair, string.Join(",", missing), threadId);
+            return false;
+        }
+
+        _logger.Log(
+            level, "Message {CommunicationId} ({Reason}): {Missing} of its {Readers} reader(s) could not be granted Read on it " +
+            "(ThreadId={ThreadId}).", communicationId, noPair, string.Join(",", missing), readers.Count, threadId);
+        return true;
+    }
+
+    /// <summary>THE external visibility predicate (the 191h seam) of <paramref name="services"/>, the caller's scope. <c>null</c> without
+    /// one, or when it could not be built (logged): no flagged participant is granted then (every row defers), and the grant goes
+    /// on.</summary>
+    private AppOnlyExternalVisibility? VisibilityIn(IServiceProvider? services, Guid communicationId)
+    {
+        try
+        {
+            return services?.GetService<AppOnlyExternalVisibility>();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Message {CommunicationId}: the external visibility decision could not be created.", communicationId);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The thread participants of a Direct-team-owned message with no pair who may be granted Read on it: not barred by the Restricted
+    /// bar, not disabled (<see cref="RestrictedFilingShareBar.EligibilityForGrantAsync"/>, asked twice when it is incomplete, then
+    /// logged as an Error), and, when flagged external, only when THE predicate shows them the message with no exemption (that is a
+    /// pair's). <c>null</c>: nobody was cleared and the bars could not answer for everyone.
+    /// </summary>
+    private async Task<IReadOnlyList<Guid>?> ClearUnpairedParticipantsAsync(
+        Guid communicationId, Guid threadId, IReadOnlyList<Guid> participants, CancellationToken ct)
+    {
+        var bar = new RestrictedFilingShareBar(
+            _entityService, _coreAncestors is { } resolver ? resolver.ProbeColumnsAsync : null, _accessGrant, _webApi, _logger);
+        var eligibility = await bar.EligibilityForGrantAsync(communicationId, participants, excludeDisabled: true, ct);
+        for (var attempt = 1; !eligibility.Complete && attempt < AttachmentGrantAttempts; attempt++)
+            eligibility = await bar.EligibilityForGrantAsync(communicationId, participants, excludeDisabled: true, ct);
+        if (!eligibility.Complete)
+        {
+            _logger.LogError(
+                "Message {CommunicationId}: {NotCleared} of its {Participants} thread participant(s) could not be cleared by the " +
+                "Restricted bar; they are NOT granted Read on it (ThreadId={ThreadId}).",
+                communicationId, participants.Count - eligibility.Eligible.Count, participants.Count, threadId);
+            if (eligibility.Eligible.Count == 0)
+                return null;
+        }
+
+        if (!eligibility.Eligible.Any(eligibility.FlaggedExternal.Contains))
+            return eligibility.Eligible;
+
+        var answers = await DecideForFlaggedParticipantsAsync(
+            communicationId, [(MessageEntity, communicationId)], directPairRecognized: false, ct);
+        return answers.TryGetValue((MessageEntity, communicationId), out var answer) && answer == DirectMessageParticipantShares.FlaggedAnswer.Grant
+            ? eligibility.Eligible
+            : eligibility.Eligible.Where(u => !eligibility.FlaggedExternal.Contains(u)).ToList();
+    }
+
+    /// <summary>
     /// 197b review F1 (bound i'): the message is still owned by <paramref name="directTeam"/> and, when the NoRoot exemption was
     /// in play (<paramref name="recognition"/> not null), still the same unfiled Direct message on the same thread and pair.
     /// Either changed (or unreadable): <c>false</c>, logged, and the caller grants nothing more.
@@ -766,20 +980,8 @@ public sealed class DirectThreadAccessService : IDirectThreadAccessService
         }
 
         await using var scope = _scopes.CreateAsyncScope();
-        AppOnlyExternalVisibility? seam;
-        try
-        {
-            seam = scope.ServiceProvider.GetService<AppOnlyExternalVisibility>();
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-        {
-            // The seam could not be built: no flagged participant is granted here (every row defers), and the grant goes on.
-            _logger.LogWarning(ex, "Message {CommunicationId}: the external visibility decision could not be created.", communicationId);
-            seam = null;
-        }
-
         return await DirectMessageParticipantShares.DecideForDirectParticipantsAsync(
-            seam, communicationId, rows, directPairRecognized, _logger, ct);
+            VisibilityIn(scope.ServiceProvider, communicationId), communicationId, rows, directPairRecognized, _logger, ct);
     }
 
     /// <summary>
@@ -972,13 +1174,15 @@ public sealed class DirectThreadAccessService : IDirectThreadAccessService
         }
     }
 
-    /// <summary>The Direct two-party list of a thread the join found Direct (#1629: its type is not re-read).</summary>
-    private async Task<IReadOnlyList<Guid>> ReadDirectParticipantsForGrantAsync(Guid threadId, CancellationToken ct)
+    /// <summary>The Direct two-party list of a thread the join found Direct (#1629: its type is not re-read).
+    /// <paramref name="shareFaultIsNoShares"/>: see <see cref="ReadOwnerAndSharesAsync"/>.</summary>
+    private async Task<IReadOnlyList<Guid>> ReadDirectParticipantsForGrantAsync(
+        Guid threadId, CancellationToken ct, bool shareFaultIsNoShares = true)
     {
         var thread = await _entityService.RetrieveAsync(ThreadEntity, threadId, new[] { "ownerid" }, ct);
         if (thread is null || thread.Id == Guid.Empty)
             return Array.Empty<Guid>();
-        return await ReadOwnerAndSharesAsync(threadId, thread, shareFaultIsNoShares: true, ct); // a fault grants fewer
+        return await ReadOwnerAndSharesAsync(threadId, thread, shareFaultIsNoShares, ct); // the default: a fault grants fewer
     }
 
     /// <summary>
@@ -1186,9 +1390,8 @@ public sealed class DirectThreadAccessService : IDirectThreadAccessService
     /// <see cref="DirectMessageRecipient.ReadStrictPairShapeAsync"/>) of exactly the pair {<paramref name="first"/>,
     /// <paramref name="second"/>}. A thread that is not a strict pair is logged and skipped; a read fault is logged as a
     /// Warning and skipped. A strict pair of other people is skipped silently (an ordinary other conversation). A per-user
-    /// master thread (<c>IsDefaultThread</c>) is never reused even when it has a strict-pair shape: the send path
-    /// (<c>DirectMessageOwnerStep.IsOneToOneThreadAsync</c>) and the Messages list (fm task 055) do not treat it as 1:1, so
-    /// all three share one rule.
+    /// master thread (<c>IsDefaultThread</c>) is never reused even when it has a strict-pair shape: the Direct owner step and the
+    /// Messages list (fm task 055) do not treat it as 1:1, so all three share one rule.
     /// </summary>
     private async Task<bool> IsThePairsStrictThreadAsync(Guid threadId, Guid first, Guid second, CancellationToken ct)
     {
