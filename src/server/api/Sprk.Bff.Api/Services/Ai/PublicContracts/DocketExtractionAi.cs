@@ -83,7 +83,7 @@ public sealed class DocketExtractionAi : IDocketExtractionAi
 
         var stopwatch = Stopwatch.StartNew();
         var call = await DocketActionCall.RunAsync(
-            _actionResolver, _actionRunner, ConsumerType, _options.PinnedModelTier, BuildInput(request), request.TenantId, request.CorrelationId, cancellationToken)
+            _actionResolver, _actionRunner, ConsumerType, _options.PinnedModelTier, () => BuildInput(request), request.TenantId, request.CorrelationId, cancellationToken)
             .ConfigureAwait(false);
         if (call.Failure != DocketActionFailure.None)
         {

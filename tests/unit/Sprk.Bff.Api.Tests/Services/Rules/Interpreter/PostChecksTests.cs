@@ -49,8 +49,8 @@ public class PostChecksTests
     public void AFactQuoteThatIsNotInTheSource_IsRed_EvenWhenTheFactIsOptional()
     {
         var answer = Answer(("facts", new System.Text.Json.Nodes.JsonArray(
-            Facts("responsePeriod", "P3M", "within three (3) months of January 19, 2026")[0]!.DeepClone(),
-            Facts("statutoryMax", "P6M", "six months, as amended")[0]!.DeepClone())));
+            FactList("responsePeriod", "P3M", "within three (3) months of January 19, 2026")[0]!.DeepClone(),
+            FactList("statutoryMax", "P6M", "six months, as amended")[0]!.DeepClone())));
 
         FailsOnly(Decide(answer), PostCheckCodes.QuoteNotInSource);
     }
@@ -126,7 +126,7 @@ public class PostChecksTests
         var request = Item(null, new DocketFactDeclaration("priorityDate", DocketFactType.Date, Required: false));
         request = request with { Parts = [.. request.Parts, new DocketSourcePart("attachment.0", "Priority date: May 4, 1926")] };
 
-        FailsOnly(Decide(Answer(("facts", Facts("priorityDate", "1926-05-04", "Priority date: May 4, 1926"))), request), PostCheckCodes.DateImplausible);
+        FailsOnly(Decide(Answer(("facts", FactList("priorityDate", "1926-05-04", "Priority date: May 4, 1926"))), request), PostCheckCodes.DateImplausible);
     }
 
     [Theory]
@@ -138,10 +138,10 @@ public class PostChecksTests
     [Fact]
     public void ANumberOfAnotherKind_IsRed()
     {
-        // The right holds the same digits, but as a patent number; the notice prints an application number.
-        var right = Right() with { Numbers = [new DocketRightNumber("patentNumber", "17755427")] };
+        // The right holds the same digits, but as a patent number; the notice prints them as an application number.
+        var right = Right() with { Numbers = [new DocketRightNumber("applicationNumber", "18/400,777"), new DocketRightNumber("patentNumber", "17755427")] };
 
-        Decide(Answer(), Item(right)).FailedChecks.Should().Contain(PostCheckCodes.NumberNotOfRight);
+        FailsOnly(Decide(Answer(), Item(right)), PostCheckCodes.NumberNotOfRight);
     }
 
     [Fact]
@@ -156,7 +156,7 @@ public class PostChecksTests
     public void AnUndeclaredFact_IsRed()
     {
         var facts = JsonSerializer.SerializeToNode(Answer().GetProperty("facts"))!.AsArray();
-        facts.Add(Facts("claims", "1-6", "Claims 1-6")[0]!.DeepClone());
+        facts.Add(FactList("claims", "1-6", "Claims 1-6")[0]!.DeepClone());
 
         FailsOnly(Decide(Answer(("facts", facts))), PostCheckCodes.ValueInvalid);
     }

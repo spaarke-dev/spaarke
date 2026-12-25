@@ -306,7 +306,15 @@ public class DocketSignalInterpreterTests
         var request = Item();
         var result = await Sut().InterpretAsync(request);
 
-        result.Band.Should().Be(ConfidenceBand.Red);
+        result.FailureCode.Should().Be(path switch
+        {
+            "answered" => null,
+            "invented" => DocketSignalInterpreter.FailureCodes.CodeNotCandidate,
+            "malformed" => DocketSignalInterpreter.FailureCodes.MalformedOutput,
+            "resolver-throws" => DocketSignalInterpreter.FailureCodes.ActionUnavailable,
+            "runner-throws" => DocketSignalInterpreter.FailureCodes.CompletionFailed,
+            _ => DocketSignalInterpreter.FailureCodes.AiDisabled,
+        });
         _sink.Lines.Should().ContainSingle().Which.Should().Contain(request.SourceId.ToString("D")).And.NotContainAny(leaks);
     }
 }

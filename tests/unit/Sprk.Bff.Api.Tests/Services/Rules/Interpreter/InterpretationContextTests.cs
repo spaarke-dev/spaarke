@@ -55,6 +55,28 @@ public class InterpretationContextTests
         Codes(SignalResolution.Unresolved([]), "OTHER").Should().NotContain("US.PCT");
     }
 
+    [Theory]
+    [InlineData("us", ContentIpType.Patent, null)]
+    [InlineData("US", ContentIpType.Patent, "PCT-NP")]
+    [InlineData("US", ContentIpType.Trademark, null)]
+    [InlineData("EP", ContentIpType.Patent, "OTHER")]
+    [InlineData("JP", ContentIpType.Design, " ")]
+    public void TheCandidates_AreWhatTheResolverItselfWouldAcceptForTheRight(string office, ContentIpType ipType, string? filingType)
+    {
+        var resolver = new SignalMapResolver([Map]);
+        resolver.BuildDiagnostics.Should().BeEmpty();
+
+        // Each entry's own value, put to the real resolver.
+        var accepted = Map.Entries
+            .Where(e => resolver.Resolve(new SignalInput(office, AsOf, IpType: ipType, FilingTypeCode: filingType, Code: e.Id)).IsResolved)
+            .Select(e => e.ActionTypeCode)
+            .Where(c => Catalog.FindActionType(c) is not null)
+            .Distinct();
+
+        InterpretationContext.Candidates([Map], Catalog, SignalResolution.Unresolved([]), office, ipType, filingType, AsOf)
+            .Select(c => c.Code).Should().BeEquivalentTo(accepted);
+    }
+
     [Fact]
     public void AnAmbiguousSignal_OffersOnlyTheTiedEntries_IncludingTheOneReturned() =>
         Codes(new SignalResolution(Map.Entries[0], SignalConfidence.Exact, SignalMapTrust.Red, true, ["E8"], [])).Should().Equal("US.B", "US.PCT");
@@ -109,6 +131,17 @@ public class InterpretationContextTests
         right.ExpectedNextCodes.Should().Equal("EXPECTED", "OVERDUE", "PERIOD", "STEP");
         right.HasProjectedPlan.Should().BeTrue();
         right.IpType.Should().Be("PATENT");
+    }
+
+    [Fact]
+    public void AnOverdueExpectation_IsAPlan_EvenWhenNothingElseIsProjected()
+    {
+        var overdue = new ProjectionDiagnostic { Kind = ProjectionDiagnosticKind.ExpectedDateElapsed, Message = "m", ActionTypeCode = "OVERDUE" };
+
+        var right = InterpretationContext.Right("US", ContentIpType.Patent, [], Projection(diagnostics: [overdue]));
+
+        right.ExpectedNextCodes.Should().Equal("OVERDUE");
+        right.HasProjectedPlan.Should().BeTrue();
     }
 
     [Fact]

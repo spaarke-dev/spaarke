@@ -63,17 +63,23 @@ internal static class InterpretationContext
     }
 
     /// <summary>The right as the interpreter sees it, with what its projection expects next. No projection means no plan, so every result stays red.</summary>
-    internal static DocketRightContext Right(string office, ContentIpType ipType, IReadOnlyList<DocketRightNumber> numbers, TimelineProjection? projection) => new()
+    internal static DocketRightContext Right(string office, ContentIpType ipType, IReadOnlyList<DocketRightNumber> numbers, TimelineProjection? projection)
     {
-        Office = office,
-        IpType = ContentEnumNames.ToSchemaName(ipType),
-        Numbers = numbers,
-        ExpectedNextCodes = projection is null ? [] : ExpectedCodes(projection),
-        HasProjectedPlan = projection is not null && (projection.Items.Count > 0 || projection.NextSteps.Count > 0),
-    };
+        IReadOnlyList<string> expected = projection is null ? [] : ExpectedCodes(projection);
+        return new()
+        {
+            Office = office,
+            IpType = ContentEnumNames.ToSchemaName(ipType),
+            Numbers = numbers,
+            ExpectedNextCodes = expected,
+
+            // An overdue Action may be all the projection holds: it expects something, so it is a plan.
+            HasProjectedPlan = expected.Count > 0 || projection is { Items.Count: > 0 } or { NextSteps.Count: > 0 },
+        };
+    }
 
     /// <summary>
-    /// The Action types that may come next: every next step's Action, what triggers each projected item (not an Action already recorded), and an
+    /// The Action types that may come next: every next step's Action, what triggers each projected item (unless that trigger is a recorded Action), and an
     /// expected Action whose estimated date has passed without a record, which is the likeliest of all to arrive now.
     /// </summary>
     private static IReadOnlyList<string> ExpectedCodes(TimelineProjection projection) =>

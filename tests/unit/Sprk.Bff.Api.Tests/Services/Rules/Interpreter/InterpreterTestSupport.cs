@@ -48,7 +48,7 @@ internal static class InterpreterTestSupport
         return ParseJson(node.ToJsonString());
     }
 
-    public static JsonArray Facts(string name, string value, string quote) =>
+    public static JsonArray FactList(string name, string value, string quote) =>
         [new JsonObject { ["name"] = name, ["values"] = new JsonArray(value), ["quote"] = quote }];
 
     public static DocketInterpreterOptions Options(double? threshold = 0.999)

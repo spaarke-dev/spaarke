@@ -35,13 +35,16 @@ internal readonly record struct DocketActionOutput(DocketActionFailure Failure, 
 /// </summary>
 internal static class DocketActionCall
 {
-    /// <summary>Runs the Action. Every runtime failure is a result; only the caller's own cancellation throws.</summary>
+    /// <summary>
+    /// Runs the Action. Every runtime failure is a result; only the caller's own cancellation throws. <paramref name="input"/> is built only once
+    /// the Action is resolved and its tier accepted.
+    /// </summary>
     internal static async Task<DocketActionOutput> RunAsync(
         IActionResolver resolver,
         IActionRunner runner,
         string consumerType,
         AiModelTier pinnedTier,
-        JsonElement input,
+        Func<JsonElement> input,
         string? tenantId,
         string? correlationId,
         CancellationToken ct)
@@ -76,7 +79,7 @@ internal static class DocketActionCall
             {
                 Channel = OperandChannel.Input,
                 Kind = OperandKind.PreResolved,
-                Input = input,
+                Input = input(),
             },
         };
         var runContext = new LinearRunContext
