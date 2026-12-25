@@ -212,7 +212,9 @@ public sealed record CommunicationSendAccess
 /// body id gets ONE 403 reasonCode per route, identical for unknown, denied and unparseable ids.
 /// <c>confirm-affinity</c> keeps its never-fails contract: every deny is the 200 <c>RecordedSignals: 0</c> no-op.</para>
 /// <para><b>Fail closed (ADR-003).</b> A missing token, an unresolved caller, a failed OBO exchange, a probe or query
-/// fault, or any exception in a check denies with the route's deny answer. There is no app-only path.</para>
+/// fault, or any exception in a check denies with the route's deny answer. There is no app-only path. One exception to the answer, not
+/// to the denial (#4641): when Dataverse does not answer the rights question for a new conversation on a record, or for a Message that
+/// names no thread, the caller gets a 503 to try again, because they may well hold the rights.</para>
 /// <para><b>Check as the user, write as the app (owner G5).</b> Where a handler then writes app-only because a
 /// server invariant needs it, this filter has already established that the caller holds the right themselves. It
 /// does not change who owns the rows the handlers create (task 146) or who a task is for (task 152).</para>
@@ -364,7 +366,8 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
     /// from the inherit-from communication.</para>
     /// <para>Fails closed, as the caller (ADR-028 A10): a null context or one with no request services is
     /// <see cref="CommunicationSendAccess.UserContextRequired"/> before any Dataverse call; a missing token, an unresolved caller or
-    /// any fault in a check is the route's 403 <see cref="SendDenyReasonCode"/>. There is no app-only path. Pass the request's own
+    /// any fault in a check is the route's 403 <see cref="SendDenyReasonCode"/> (a 503 for a Message that names no thread whose rights
+    /// Dataverse did not answer, #4641). There is no app-only path. Pass the request's own
     /// context (<c>IHttpContextAccessor.HttpContext</c>) only: the principal and the bearer token are read from it, never passed in,
     /// and never logged.</para>
     /// <para><paramref name="request"/> <c>null</c> means the route bound no body (REST answers its binding 400 before any filter):
@@ -938,9 +941,48 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
             //     AppendTo on every one of them, named or inherited (the same lists the send files it under). With no record there is
             //     nothing to ask. An email, a bulk send and a Message into a thread (#4319) keep the rule below.
             if (isMessage && threadId is null)
-                return await ReadAndAppendToDenialAsync(targets, reasonCode);
+            {
+                return await ReadAndAppendToDenialAsync(targets, reasonCode)
+                    ?? await CoreRecordDenialAsync(associations, reasonCode);
+            }
 
             return await HaveRightsOnAllAsync(targets, AccessRights.AppendTo, readTarget) ? null : Forbidden(reasonCode);
+        }
+
+        /// <summary>
+        /// #4641: the send also files a Message under the core record of its FIRST association (an invoice's matter;
+        /// <c>CommunicationService.MapAssociationFieldsAsync</c>), so its sender needs Read and AppendTo there too. The same derivation
+        /// answers here (<see cref="Services.Dataverse.CoreAncestorResolver"/>), asked only once the named records are allowed, so a
+        /// record that does not exist and one the caller may not use stay one answer. A record copied from another communication needs
+        /// no such step: that row already carries its core record. A derivation that was not answered is the 503; one that can never be
+        /// answered (no such record, or more than one core record) is the route's 403.
+        /// </summary>
+        private async Task<Denial?> CoreRecordDenialAsync(CommunicationAssociation[]? associations, string reasonCode)
+        {
+            if (associations is not { Length: > 0 } || associations[0] is not { } primary)
+                return null;
+
+            Services.Dataverse.CoreAncestorResult? derived = null;
+            await Safely("core record of the first association", async () =>
+            {
+                derived = await Required<Services.Dataverse.CoreAncestorResolver>().ResolveStampsAsync(
+                    primary.EntityType.Trim().ToLowerInvariant(), primary.EntityId, Ct, Services.Dataverse.CoreAncestorIntent.ReadOnly);
+                return derived.Succeeded;
+            });
+
+            if (derived is not { Succeeded: true })
+                return derived is { IsPermanent: true } ? Forbidden(reasonCode) : NotAnswered();
+
+            var targets = new List<(string EntitySet, Guid RecordId)>();
+            foreach (var stamp in derived.Stamps)
+            {
+                var set = RegardingNameFields.EntitySetName(stamp.EntityType);
+                if (set is null)
+                    return Forbidden(reasonCode); // a core record we cannot address is never guessed
+                targets.Add((set, stamp.RecordId));
+            }
+
+            return await ReadAndAppendToDenialAsync(targets, reasonCode);
         }
 
         /// <summary>
@@ -974,9 +1016,12 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
                     return Forbidden(reasonCode);
             }
 
-            if (!unanswered)
-                return null;
+            return unanswered ? NotAnswered() : null;
+        }
 
+        /// <summary>#4641: the 503 for a rights question Dataverse did not answer, logged without the record.</summary>
+        private Denial NotAnswered()
+        {
             _logger.LogWarning(
                 "Communication record authorization on {Route} for caller {UserId} was not answered; nothing is written (503)",
                 _route, CallerResolution.ResolveObjectId(User));
