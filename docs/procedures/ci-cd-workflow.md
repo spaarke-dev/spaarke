@@ -743,6 +743,8 @@ The checks from `sdap-ci.yml` that have no Router or nightly equivalent, run in 
 - `ontology-script-tests` — Pester controls for `scripts/Apply-DoLanePolicies.ps1` (policy lint, apply order, drift) `scripts/Invoke-OntologyStampBackfill.ps1` and the worklist-configuration phase (2b) of `scripts/Deploy-Release.ps1`; no Dataverse.
 - `trivy-fs` — the legacy per-change repository scan: Trivy `fs`. Findings are listed in the job summary and the SARIF report is kept as a run artifact; nothing is sent to the Security tab. Reports only; it never fails on findings (the backlog is known), and raises `ci-standalone/trivy-fs` only if the scan, or keeping its report, errors.
 
+On a pull request, `agent-guard-tests`, `accelerator-tests`, `ontology-script-tests` and `owner-teams-script-tests` run their tests only when the pull request changes a path listed in the job's `changes` step; otherwise the job reports success and its step summary says the tests were not run. On every other event they run. Add a new dependency of those tests to that list (`WorkflowPathGateGuardTests`).
+
 `Summary` writes one results table to the run's summary. On a push to master, `alerts` raises or clears one quality alert per job (`ci-standalone/<job>`). No job uses `continue-on-error`: a failure must show as a failure, and a `continue-on-error` job reads as `success` to the alerts job.
 
 #### `master-ci-alert.yml` — Master CI Alert
