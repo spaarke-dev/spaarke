@@ -9,6 +9,7 @@ using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Identity;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
 
 namespace Sprk.Bff.Api.Api.Rules;
@@ -70,6 +71,13 @@ public static partial class RulesEndpoints
 
     /// <summary>The 500 errorCode for an outcome the acceptance never returns (a hold).</summary>
     internal const string HeldChangeAcceptFailedCode = "rules.field.held_change_accept_failed";
+
+    /// <summary>
+    /// Task 405h: what a person is told when the held change or the Task it is for is not verified (422 <see cref="ExecutorCodes.SealRefused"/>). One text
+    /// for both.
+    /// </summary>
+    internal const string HeldChangeNotVerifiedText =
+        "This held change cannot be applied: the rules engine cannot use the Task, because its record is not verified. Ask the rules administrator.";
 
     /// <summary>The 503 errorCode when the acceptance cannot be built in this environment.</summary>
     internal const string HeldChangeNotConfiguredCode = "rules.field.not_configured";
@@ -271,6 +279,8 @@ public static partial class RulesEndpoints
                 }),
             FieldWriteOutcome.Refused when result.Code is RenewalItemCodes.Unavailable =>
                 HeldChangeProblem(StatusCodes.Status503ServiceUnavailable, result.Code, RenewalItemCodes.UnavailableText, http),
+            FieldWriteOutcome.Refused when result.Code is ExecutorCodes.SealRefused =>
+                HeldChangeProblem(StatusCodes.Status422UnprocessableEntity, result.Code, HeldChangeNotVerifiedText, http),
             FieldWriteOutcome.Conflict =>
                 HeldChangeProblem(StatusCodes.Status409Conflict, result.Code ?? HeldChangeRowChangedCode, "The record changed while the held change was applied. Try again.", http),
             FieldWriteOutcome.Refused =>

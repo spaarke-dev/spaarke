@@ -167,6 +167,19 @@ public sealed class RulesFieldOutcomesEndpointsTests
         body["detail"]!.GetValue<string>().Should().Be(RenewalItemCodes.UnavailableText).And.NotContain("out of date");
     }
 
+    [Fact(DisplayName = "405h must-fire: a held change that is not verified is a 422 with its code and a text that says so and whom to ask; no reason, field or value")]
+    public async Task NotVerified_Is422_InPlainWords()
+    {
+        var answer = await BodyOf(new FieldWriteResult(FieldWriteOutcome.Refused, "rules.exec.seal_refused", "sprk_finalduedate"));
+
+        answer.Status.Should().Be(StatusCodes.Status422UnprocessableEntity);
+        var body = JsonNode.Parse(answer.Body)!;
+        body["errorCode"]!.GetValue<string>().Should().Be("rules.exec.seal_refused");
+        body["detail"]!.GetValue<string>().Should().Be(
+            "This held change cannot be applied: the rules engine cannot use the Task, because its record is not verified. Ask the rules administrator.");
+        answer.Body.Should().NotContain("sprk_finalduedate").And.NotContain("mismatch").And.NotContainEquivalentOf("missed");
+    }
+
     private void Resolves(Guid systemUserId) =>
         _callers.Setup(c => c.ResolveAsync(It.IsAny<ClaimsPrincipal?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(CallerSystemUserResolution.Resolved(systemUserId.ToString("D")));

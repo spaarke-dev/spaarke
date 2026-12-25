@@ -130,6 +130,36 @@ public sealed class ClosureSealTests
         NothingWritten();
     }
 
+    [Theory(DisplayName = "405h must-fire: a source Action that is not verified is logged once with its id and the reason when it stops a close or a confirm")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ASourceActionThatIsNotVerified_IsLogged(bool confirm)
+    {
+        var log = new Sprk.Bff.Api.Tests.Services.Rules.Admin.CapturingLogger<ClosureService>();
+        _rig.ServiceLogger = log;
+        _rig.Rows[ClosureTestRig.SourceAction][EngineEventColumns.RuleVersion] = "9";
+
+        if (confirm)
+            await _rig.Service().ConfirmAsync(ClosureTestRig.HeldItem, new TaskConfirmRequest(ClosureTestRig.Right), _rig.Caller(), CancellationToken.None);
+        else
+            await CloseAsync();
+
+        log.Entries.Where(e => e.Event == RulesExecutionEvents.EngineSealRefused).Should().ContainSingle()
+            .Which.Message.Should().Contain(ClosureTestRig.SourceAction.ToString()).And.Contain(EngineRowSeal.SealMismatch);
+    }
+
+    [Fact(DisplayName = "405h: a held item that stops being verified between the check and the write is refused with 4xx and nothing is written")]
+    public async Task AHeldItemThatStopsBeingVerified_IsRefused()
+    {
+        _rig.OnWriterReadOfHeldItem = () => _rig.Rows[ClosureTestRig.HeldItem][EngineEventColumns.ReleaseId] = "another-release";
+
+        var refusal = (await _rig.Service().ConfirmAsync(ClosureTestRig.HeldItem, new TaskConfirmRequest(ClosureTestRig.Right), _rig.Caller(), CancellationToken.None)).Refusal!;
+
+        (refusal.Status, refusal.ErrorCode, refusal.ReasonCode).Should().Be((StatusCodes.Status422UnprocessableEntity, ClosureCodes.WriteRefused, ExecutorCodes.SealRefused));
+        refusal.Detail.Should().Be("The item's rules marking could not be verified, so it cannot be confirmed here. Ask an administrator to check the item.");
+        _rig.Writes.Should().BeEmpty();
+    }
+
     // ── The group close ──
 
     [Theory(DisplayName = "405h: a group close with one sibling it cannot close closes the rest and reports that one: not verified, or no longer among the block's rows (deleted, or it names another block)")]

@@ -313,6 +313,34 @@ public sealed class RenewalGuardTests
         answer.Should().Be(new PeriodTaskLookup(found ? row : null, null));
     }
 
+    [Fact(DisplayName = "405h must-fire: a source Action that is not verified is logged once with its id and the reason, by the look-up of a period's Task and by the reading of an item's stored plan")]
+    public async Task ASourceActionThatIsNotVerified_IsLogged()
+    {
+        var app = await _world.Entities.Object.GetCurrentIdentityIdAsync(CancellationToken.None);
+        var action = Outcomes.Events.EventOutcomeTestData.EngineRow(RenewalWorld.OtherAction, ("createdby", new EntityReference("systemuser", app)));
+        action[EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, RenewalWorld.RightId);
+        _world.Events[RenewalWorld.OtherAction] = action.Sealed();
+        action[EngineEventColumns.ReleaseId] = "another-release";
+        var trace = new DerivationTrace { Rule = RenewalWorld.RuleOf(RenewalWorld.RuleKey, 3), EffectiveDate = new LocalDate(2022, 6, 1), Steps = [], Facts = [], Authorities = [] };
+        var task = await SeedAsync(RenewalWorld.TaskOf(RenewalWorld.OtherAction, trace, "period:4/due", "PAT.RENEWAL", new LocalDate(2026, 6, 1)), "open");
+        _world.Events[task][EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, RenewalWorld.OtherAction);
+        _world.Events[task][CreateTaskHandler.TypeCodeColumn] = TaskOf("due", version: 4).TypeCode;
+        var item = EngineRowSeal.Verify(_world.Events[task].Sealed(), app).Verified!;
+        var guardLog = new Admin.CapturingLogger<RenewalPeriodTaskGuard>();
+        var recorderLog = new Admin.CapturingLogger<RunRecorder>();
+
+        await new RenewalPeriodTaskGuard(_world.Entities.Object, guardLog).FindAsync(_world.RequestOf(_world.Make(), NewRun), TaskOf("due", version: 4), null, CancellationToken.None);
+        (await new RunRecorder(_world.Entities.Object, new RecordOwnershipResolverDouble(), TimeProvider.System, recorderLog)
+            .ReadPlanOfItemAsync(item, RenewalWorld.RightId, RenewalWorld.ActionId, CancellationToken.None)).Trusted.Should().BeFalse();
+
+        foreach (var entries in new[] { guardLog.Entries, recorderLog.Entries })
+        {
+            // The look-up reads the Action itself too, as a row of the right, and logs that check under its own path.
+            entries.Where(e => e.Event == RulesExecutionEvents.EngineSealRefused && e.Message.Contains("] Action of", StringComparison.Ordinal)).Should().ContainSingle()
+                .Which.Message.Should().Contain(RenewalWorld.OtherAction.ToString()).And.Contain(EngineRowSeal.SealMismatch).And.NotContain("another-release");
+        }
+    }
+
     [Fact(DisplayName = "405n G1: an answer that is not whole is a fault, never 'none'")]
     public async Task APartialAnswer_IsAFault()
     {

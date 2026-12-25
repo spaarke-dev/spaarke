@@ -1,5 +1,6 @@
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Moq;
@@ -610,7 +611,7 @@ public sealed class RenewalClosureTests
     [Fact(DisplayName = "408b B1 must-fire: a renewal Task whose right is rewritten between the check and the write is 409 row_changed; the Task, its closure record and IP are left as they were")]
     public async Task RightChangedBeforeTheWrite_Is409()
     {
-        var production = ClosureRight.Over(_r.Rig.Dataverse.Object);
+        var production = ClosureRight.Over(_r.Rig.Dataverse.Object, NullLogger.Instance);
         var service = _r.Rig.Service(async (row, action, right, app, ct) =>
         {
             var answer = await production(row, action, right, app, ct);

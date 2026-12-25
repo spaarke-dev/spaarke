@@ -62,15 +62,16 @@ internal static class ClosureRight
     /// <summary>No source: Unavailable. What a <see cref="ClosureService"/> built without one answers.</summary>
     internal static ClosureRightSource None { get; } = (_, _, _, _, _) => Task.FromResult(ClosureRightCheck.Unavailable);
 
-    /// <summary>The production source over <paramref name="dataverse"/>. Set in one place: <c>RulesModule.AddClosures</c>.</summary>
-    internal static ClosureRightSource Over(IGenericEntityService dataverse)
+    /// <summary>The production source over <paramref name="dataverse"/>; a source Action that is not verified is logged. Set in one place: <c>RulesModule.AddClosures</c>.</summary>
+    internal static ClosureRightSource Over(IGenericEntityService dataverse, ILogger logger)
     {
         ArgumentNullException.ThrowIfNull(dataverse);
-        return (row, sourceAction, requestedRight, app, ct) => CheckAsync(dataverse, row, sourceAction, requestedRight, app, ct);
+        ArgumentNullException.ThrowIfNull(logger);
+        return (row, sourceAction, requestedRight, app, ct) => CheckAsync(dataverse, logger, row, sourceAction, requestedRight, app, ct);
     }
 
     private static async Task<ClosureRightCheck> CheckAsync(
-        IGenericEntityService dataverse, Entity row, Guid sourceAction, Guid requestedRight, Guid app, CancellationToken ct)
+        IGenericEntityService dataverse, ILogger logger, Entity row, Guid sourceAction, Guid requestedRight, Guid app, CancellationToken ct)
     {
         if (EngineEventColumns.ReadEngineRight(row, app).RightId is not { } own)
             return ClosureRightCheck.NoTrustedRight;
@@ -85,7 +86,10 @@ internal static class ClosureRight
         if (actionRight.Code == ExecutorCodes.SealRefused)
         {
             if (await SourceDeletedProblemAsync(dataverse, action, own, ct).ConfigureAwait(false) is { } problem)
+            {
+                EngineRowSeal.LogRefused(logger, action.Id, actionRight.SealReason, "source Action of a close or confirm");
                 return problem;
+            }
         }
         else if (actionRight.RightId != own)
         {

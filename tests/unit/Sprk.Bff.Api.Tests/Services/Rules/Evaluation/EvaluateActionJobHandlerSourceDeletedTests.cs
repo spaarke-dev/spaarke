@@ -100,6 +100,7 @@ public sealed class EvaluateActionJobHandlerSourceDeletedTests
 
         var entry = log.Entries.Where(e => e.Id == RulesExecutionEvents.SourceActionDeleted).Should().ContainSingle().Subject;
         entry.Id.Id.Should().Be(50535);
+        log.Entries.Should().NotContain(e => e.Id == RulesExecutionEvents.EngineSealRefused, "the Action is verified");
         entry.Text.Should().Contain(EvaluationRig.ActionId.ToString()).And.Contain(Right.ToString()).And.NotContain((string)action[EngineEventColumns.EngineSeal]);
     }
 
@@ -194,8 +195,8 @@ public sealed class EvaluateActionJobHandlerSourceDeletedTests
         var rig = await EvaluationRig.CreateAsync();
         rows.Rows[EvaluationRig.ActionId] = CompletionAction(rig);
         rows.Versions[EvaluationRig.ActionId] = 1;
-        var reader = new RenewalInputsReader(rows.Service, new ServiceCollection().BuildServiceProvider(), TimeProvider.System, RenewalGuards.Switch(true),
-            NullLogger<RenewalInputsReader>.Instance);
+        var log = new Admin.CapturingLogger<RenewalInputsReader>();
+        var reader = new RenewalInputsReader(rows.Service, new ServiceCollection().BuildServiceProvider(), TimeProvider.System, RenewalGuards.Switch(true), log);
         var request = new PlanExecutionRequest(RunId, EvaluationRig.ActionId, Right, null, null!, "settings-1", "corr-1", null!, Caller: FactCaller.ForBackgroundRun());
         Func<Task<Entity>> answer = () => Task.FromResult(new Entity("sprk_event", Source));
         rows.Mock.Setup(e => e.RetrieveAsync("sprk_event", Source, It.IsAny<string[]>(), It.IsAny<CancellationToken>())).Returns(() => answer());
@@ -205,6 +206,8 @@ public sealed class EvaluateActionJobHandlerSourceDeletedTests
         answer = Unreadable[why];
         await FluentActions.Awaiting(() => reader.ReadAsync(request, CancellationToken.None)).Should().ThrowAsync<InvalidOperationException>()
             .WithMessage("Whether the Action's source Action exists cannot be read.");
+        log.Entries.Should().ContainSingle(e => e.Event == RulesExecutionEvents.EngineSealRefused, "the first answer refuses the Action; a fault refuses nothing")
+            .Which.Message.Should().Contain(EvaluationRig.ActionId.ToString()).And.Contain(EngineRowSeal.SealMismatch);
     }
 
     [Theory(DisplayName = "405h must-fire: a source Action that cannot be read is never taken for deleted: retried with nothing written; the last delivery leaves the review item; once it is read as deleted the Action is evaluated and the item is gone")]
@@ -397,7 +400,7 @@ public sealed class EvaluateActionJobHandlerSourceDeletedTests
         (await SourceDeletedAction.AskOfPeriodActionAsync(rig.Rows.Service, row, CancellationToken.None)).Action.Should().NotBeNull("the test's premise");
 
         EngineRowSeal.Verify(row, app).Should().Be(new EngineSealVerdict(null, EngineRowSeal.SealMismatch));
-        (await EvaluateActionJobHandler.ActionRightOfAsync(rig.Rows.Service, row, CancellationToken.None)).Should().Be(new EvaluateActionJobHandler.ActionRight(null, ExecutorCodes.SealRefused));
+        (await EvaluateActionJobHandler.ActionRightOfAsync(rig.Rows.Service, row, CancellationToken.None)).Should().Be(new EvaluateActionJobHandler.ActionRight(null, ExecutorCodes.SealRefused, EngineRowSeal.SealMismatch));
         (await EvaluateActionJobHandler.EngineActionRefusalAsync(rig.Rows.Service, row, NullLogger.Instance, "test", CancellationToken.None)).Should().Be(ExecutorCodes.SealRefused);
         EngineEventColumns.ReadEngineRight(row, app).RightId.Should().BeNull();
         UndoService.IsUntouched(row, app).Should().BeFalse();
@@ -409,7 +412,7 @@ public sealed class EvaluateActionJobHandlerSourceDeletedTests
         task[EngineEventColumns.SourceAction] = new EntityReference("sprk_event", row.Id);
         task.Sealed();
         rig.Rows.Mock.Setup(e => e.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), It.IsAny<CancellationToken>())).ReturnsAsync(new EntityCollection([row]));
-        (await ClosureRight.Over(rig.Rows.Service)(task, row.Id, Right, app, CancellationToken.None)).Should().Be(ClosureRightCheck.Matches);
+        (await ClosureRight.Over(rig.Rows.Service, NullLogger.Instance)(task, row.Id, Right, app, CancellationToken.None)).Should().Be(ClosureRightCheck.Matches);
     }
 
     [Fact(DisplayName = "405h: the reasons and the code fit their columns, and the job's read of the Action selects its provenance")]

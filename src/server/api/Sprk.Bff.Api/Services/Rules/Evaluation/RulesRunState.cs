@@ -65,6 +65,34 @@ public sealed record RunDiagnostic(
 /// <param name="IntentsTruncated">True when <see cref="Intents"/> was cut to fit the run record (the applied ones are dropped first).</param>
 public sealed record RunExecution(string State, string? Code = null, IReadOnlyList<IntentOutcome>? Intents = null, bool IntentsTruncated = false);
 
+/// <summary>
+/// Task 405h (slice 5): the engine rows a run met and did not use because they are not verified. A row that is secure, or of which that cannot be told, is not
+/// in it, so it never says that there is one. <see cref="RowIds"/> stays on the server (uac-r2, 2026-12-24): an endpoint, an export or a screen shows the
+/// code and the count at most, and one that returned the stored state as it is would have to leave the ids out.
+/// </summary>
+/// <param name="Code"><c>rules.exec.seal_refused</c>.</param>
+/// <param name="Count">How many rows, each once.</param>
+/// <param name="RowIds">Their ids, <see cref="MaxRowIds"/> at most: what a later delivery of the run compares its own with. Left out when the result would be too long.</param>
+public sealed record RunRefusedRows(string Code, int Count, IReadOnlyList<Guid>? RowIds = null)
+{
+    /// <summary>The most ids a run keeps. Above it a later delivery cannot tell every row, so the count then stays at the larger of the two: never a row twice.</summary>
+    public const int MaxRowIds = 50;
+
+    /// <summary><paramref name="stored"/> with the rows of <paramref name="met"/> it does not have yet; null when there are none.</summary>
+    internal static RunRefusedRows? Of(RunRefusedRows? stored, IEnumerable<Guid> met)
+    {
+        var ids = (stored?.RowIds ?? []).Union(met.Order()).ToList();
+        var count = stored is null || stored.Count == (stored.RowIds?.Count ?? 0) ? ids.Count : Math.Max(stored.Count, ids.Count);
+        return count == 0 ? null : new RunRefusedRows(Execution.Core.ExecutorCodes.SealRefused, count, ids.Count == 0 ? null : ids.Take(MaxRowIds).ToList());
+    }
+
+    /// <summary>These without <paramref name="row"/>, a row that is verified now; null when none is left.</summary>
+    internal RunRefusedRows? Without(Guid row) =>
+        RowIds is null || !RowIds.Contains(row) ? this
+        : Count == 1 ? null
+        : this with { Count = Count - 1, RowIds = RowIds.Where(id => id != row).ToList() };
+}
+
 /// <summary>Task 409b: the confirmation a confirmation row records: who (the authenticated caller's systemuser), which intent and Task, and the intent's version and plan at that moment.</summary>
 public sealed record RunConfirmation(Guid ConfirmedBy, string IntentId, Guid TaskId, string RuleKey, string RuleVersion, string? PlanHash)
 {
@@ -95,7 +123,8 @@ public sealed record RunClosure(Guid TaskId, string MemberKey, string Outcome, s
 /// <remarks>
 /// <para><b>One run is about one right.</b> Its row is owned through the owner resolver over the source Action (uac-r2 absent-record
 /// rule 2), so the plan is as walled as the Action is. It stores no total over other rights (rule 1: counts are computed per reader at
-/// read time); the diagnostic and intent counts are those of this run's own plan and are not stored: read them from the plan.</para>
+/// read time); the diagnostic and intent counts are those of this run's own plan and are not stored: read them from the plan.
+/// <see cref="RefusedRows"/> counts the rows this run met itself, and never a secure one.</para>
 /// <para><b>Size.</b> The column holds 50,000 characters. A plan that does not fit is left out (<see cref="PlanStored"/> false) and the hash
 /// and the compact diagnostics stay, so a run is never lost for being large; the executor still received the whole plan.</para>
 /// </remarks>
@@ -191,6 +220,9 @@ public sealed class RulesRunState
     /// <summary>What the executor did with the plan.</summary>
     public RunExecution? Execution { get; set; }
 
+    /// <summary>Task 405h: the engine rows the run did not use because they are not verified. Null when there are none.</summary>
+    public RunRefusedRows? RefusedRows { get; set; }
+
     /// <summary>
     /// Task 409b (binding for 406, ip-contract-alignment 19.1): who confirmed a held intent. Present only on a confirmation row written by
     /// <see cref="RunRecorder.BeginConfirmationAsync"/>; an evaluation run never holds one.
@@ -226,16 +258,27 @@ public sealed class RulesRunState
         DiagnosticsTruncated = false;
         RenewalInputs = null;
         Execution = null;
+        RefusedRows = null;
         ErrorCode = null;
     }
 
-    /// <summary>The JSON stored in <c>sprk_result</c>. Drops the plan, then trims diagnostics, until it fits <see cref="MaxLength"/>.</summary>
+    /// <summary>The JSON stored in <c>sprk_result</c>. Drops the ids of the refused rows, then the plan, then trims diagnostics, until it fits <see cref="MaxLength"/>.</summary>
     public string Serialize()
     {
         var json = JsonSerializer.Serialize(this, Options);
         if (json.Length <= MaxLength)
         {
             return json;
+        }
+
+        if (RefusedRows is { RowIds: not null } refused)
+        {
+            RefusedRows = refused with { RowIds = null };
+            json = JsonSerializer.Serialize(this, Options);
+            if (json.Length <= MaxLength)
+            {
+                return json;
+            }
         }
 
         PlanStored = false;

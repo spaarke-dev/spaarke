@@ -185,10 +185,18 @@ internal static class EngineRowSeal
         return row.GetAttributeValue<object>(EngineEventColumns.EngineSeal) is string stored && string.Equals(stored, Seal(values), StringComparison.Ordinal);
     }
 
-    /// <summary>Logs one refused row under <see cref="ExecutorCodes.SealRefused"/>: the row's id, the reason and what was refused; never a stamp or a seal.</summary>
-    internal static void LogRefused(ILogger logger, Guid eventId, string? reason, string path) =>
-        logger.LogWarning(RulesExecutionEvents.EngineSealRefused, "[RULES-SEAL] {Path}: event {EventId} refused ({Code}, {Reason}); nothing is done with it.",
-            path, eventId, ExecutorCodes.SealRefused, reason);
+    /// <summary>
+    /// Logs one refused row under <see cref="ExecutorCodes.SealRefused"/>: the row's id, the reason and what was refused; never a stamp or a seal. In a rules
+    /// run it is also counted in the run's result, and logged once for each <paramref name="path"/> (<see cref="EngineSealRefusals"/>).
+    /// </summary>
+    internal static void LogRefused(ILogger logger, Guid eventId, string? reason, string path)
+    {
+        if (EngineSealRefusals.Met(eventId, path))
+        {
+            logger.LogWarning(RulesExecutionEvents.EngineSealRefused, "[RULES-SEAL] {Path}: event {EventId} refused ({Code}, {Reason}); nothing is done with it.",
+                path, eventId, ExecutorCodes.SealRefused, reason);
+        }
+    }
 
     /// <summary>The seal of <paramref name="values"/>, or null when one of them has no stable form.</summary>
     internal static string? Seal(EventSealValues values)

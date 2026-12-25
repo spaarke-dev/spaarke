@@ -428,7 +428,7 @@ internal sealed class ClosureTestRig
     public ClosureService Service(ClosureRightSource? rightSource = null, ClosureRelease? release = null, IEngineEventCreator? creator = null) =>
         new(Dataverse.Object, Writer(), Enqueuer(creator), Runs(), Services(), ServiceLogger)
         {
-            RightSource = rightSource ?? ClosureRight.Over(Dataverse.Object),
+            RightSource = rightSource ?? ClosureRight.Over(Dataverse.Object, ServiceLogger),
             ReleaseSource = _ => Task.FromResult<ClosureRelease?>(release ?? Release()),
             AfterWriteLimit = AfterWriteLimit,
         };

@@ -28,7 +28,7 @@ public static partial class RulesModule
                 dataverse, sp.GetRequiredService<EngineEventWriter>(), sp.GetRequiredService<CompletionActionEnqueuer>(), sp.GetRequiredService<RunRecorder>(), sp,
                 sp.GetRequiredService<ILogger<ClosureService>>())
             {
-                RightSource = ClosureRight.Over(dataverse),
+                RightSource = ClosureRight.Over(dataverse, sp.GetRequiredService<ILogger<ClosureService>>()),
             };
         });
     }

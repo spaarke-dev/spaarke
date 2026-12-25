@@ -381,7 +381,7 @@ internal sealed class RecalculationService
             // uac-r2 K3 ruling: a row that is not selected is counted under rules.recalc.row_not_selected (in the stored error count, with the
             // same F4-1 rule: a secure one only as waiting) and never written.
             var unselectedHere = 0;
-            foreach (var row in action.Unselected)
+            foreach (var (row, sealReason) in action.Unselected)
             {
                 var answer = await _fields.HeldSecureAsync(row, ct).ConfigureAwait(false);
                 if (answer.Reason is not null)
@@ -391,6 +391,9 @@ internal sealed class RecalculationService
                     continue;
                 }
 
+                // Task 405h: the event of a refused row, only after that answer.
+                if (sealReason is not null)
+                    EngineRowSeal.LogRefused(_logger, row, sealReason, "recalculation");
                 errors++;
                 notSelected++;
                 unselectedHere++;
@@ -654,8 +657,16 @@ internal sealed class RecalculationService
             : read.ReasonCode != EngineEventColumns.EngineRightNotEngineRowCode ? RecalculationCodes.TaskEngineRightUntrusted
             : !EngineEventColumns.IsEngineStamped(row) ? EngineEventWriter.NotEngineEventCode
             : EngineEventWriter.NotEngineTaskCode;
-        logger.LogWarning("[RULES-RECALC] run {RunId}: Task {TaskId} has no trusted engine right ({Code}: {Reason}); nothing is written or created for it.",
-            route.RunId, taskId, code, read.ReasonCode);
+        if (read.SealReason is { } sealReason)
+        {
+            EngineRowSeal.LogRefused(logger, taskId, sealReason, "recalculation, a write");
+        }
+        else
+        {
+            logger.LogWarning("[RULES-RECALC] run {RunId}: Task {TaskId} has no trusted engine right ({Code}: {Reason}); nothing is written or created for it.",
+                route.RunId, taskId, code, read.ReasonCode);
+        }
+
         return new TaskEngineRight(Guid.Empty, RecalculationItemState.Refused, code);
     }
 
@@ -822,9 +833,10 @@ internal sealed class RecalculationService
     /// One Action's items, its matched unchanged Tasks and its errors, before the secure check. <see cref="Errors"/> names no Task (the Action's
     /// read, the plan); each entry of <see cref="ErrorTasks"/> is one error, with its code, about the Tasks it names, K3-checked by the caller (F4-1).
     /// </summary>
-    /// <remarks><see cref="Unselected"/>: typed engine rows under the Action that are not a plan's Task this application created (uac-r2 K3 ruling).</remarks>
+    /// <remarks><see cref="Unselected"/>: typed engine rows under the Action that are not a plan's Task this application created (uac-r2 K3 ruling),
+    /// each with the check's reason when its seal is why (task 405h).</remarks>
     private sealed record ActionDiff(
-        List<ChangeSetItem> Items, HashSet<Guid> Unchanged, int Errors, List<TaskError> ErrorTasks, List<Guid> Unselected, List<Guid> RightMismatch)
+        List<ChangeSetItem> Items, HashSet<Guid> Unchanged, int Errors, List<TaskError> ErrorTasks, List<(Guid Row, string? SealReason)> Unselected, List<Guid> RightMismatch)
     {
         /// <summary>
         /// Whether a secure Task's <paramref name="item"/> is counted as waiting: a date that stands waits for nothing, and a Task that is in
@@ -846,7 +858,7 @@ internal sealed class RecalculationService
             return diff with { Errors = 1 };
 
         // Task 405h: only verified rows are matched, counted as claims or moved.
-        var verdicts = rows.Select(r => (Row: r, Verdict: EngineRowSeal.VerifyAndLog(r, app, _logger, "recalculation"))).ToList();
+        var verdicts = rows.Select(r => (Row: r, Verdict: EngineRowSeal.Verify(r, app))).ToList();
         var verified = verdicts.Select(v => v.Verdict.Verified).OfType<VerifiedEngineRow>().ToList();
 
         // The intent ids already claimed under the Action (a Task's own key, an earlier D7 claim-only row): D10 claims only what is not.
@@ -877,7 +889,7 @@ internal sealed class RecalculationService
         bool Selected(VerifiedEngineRow r) => EngineTaskRow.IsCreateTaskRowOf(r, input.ActionId);
         diff.Unselected.AddRange(verdicts
             .Where(v => v.Verdict.IsSealReason || IsTypedEngineRow(v.Row) && !(v.Verdict.Verified is { } own && Selected(own)))
-            .Select(v => v.Row.Id));
+            .Select(v => (v.Row.Id, v.Verdict.IsSealReason ? v.Verdict.Reason : null)));
         var matched = verified.Where(Selected).GroupBy(r => (r.RuleKey, MemberKey: r.MemberKey!)).ToDictionary(g => g.Key, g => g.ToList());
 
         var planned = input.Plan.Intents.OfType<CreateTaskIntent>().Where(i => i.Kind == IntentKind.CreateTask).ToList();

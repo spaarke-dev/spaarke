@@ -200,7 +200,23 @@ public sealed class UndoServiceTests
         _created.Add(Untouched(NextRenewal));
 
         (await Service().DecideAsync(Completion, Right, CancellationToken.None))
-            .Should().BeEquivalentTo(new UndoDecision(UndoState.Refused, [], [], Sprk.Bff.Api.Services.Rules.Execution.Core.ExecutorCodes.SealRefused));
+            .Should().BeEquivalentTo(new UndoDecision(UndoState.Refused, [], [], Sprk.Bff.Api.Services.Rules.Execution.Core.ExecutorCodes.SealRefused,
+                "This can't be undone here: the rules engine cannot use the Action, because its record is not verified. Ask the rules administrator."));
+    }
+
+    [Fact(DisplayName = "405h must-fire: a row the completion created that is not verified is named as touched, and logged once with its id and the reason")]
+    public async Task ACreatedRowThatIsNotVerified_IsLogged()
+    {
+        var row = Untouched(NextRenewal);
+        row[EngineEventColumns.MemberKey] = "another-member";
+        _created.Add(row);
+        var log = new Sprk.Bff.Api.Tests.Services.Rules.Admin.CapturingLogger<UndoService>();
+
+        var decision = await Service(log).DecideAsync(Completion, Right, CancellationToken.None);
+
+        decision.State.Should().NotBe(UndoState.Ready);
+        log.Entries.Where(e => e.Event == Sprk.Bff.Api.Services.Rules.Execution.Core.RulesExecutionEvents.EngineSealRefused).Should().ContainSingle()
+            .Which.Message.Should().Contain(row.Id.ToString()).And.Contain(EngineRowSeal.SealMismatch).And.NotContain("another-member");
     }
 
     [Fact(DisplayName = "405h must-fire: a completion Action whose source link is empty is refused with a code and a text of its own, and no source Action is asked for")]
@@ -281,9 +297,9 @@ public sealed class UndoServiceTests
         decision.Rows.Should().BeEmpty("nothing is cancelled on the word of a run row the job did not write");
     }
 
-    private UndoService Service() =>
+    private UndoService Service(Microsoft.Extensions.Logging.ILogger<UndoService>? log = null) =>
         new(_dataverse.Object, new RunRecorder(_runRows.Object, Mock.Of<IRecordOwnershipResolver>(), TimeProvider.System, NullLogger<RunRecorder>.Instance),
-            NullLogger<UndoService>.Instance);
+            log ?? NullLogger<UndoService>.Instance);
 
     /// <summary>The completion's run row as the job writes it (job type 9, the run document, the application as creator and modifier).</summary>
     private static Entity RunRow(RulesRunStatus status, Guid? createdBy = null, Guid? modifiedBy = null, Guid? stateRunId = null, string? errorCode = null)

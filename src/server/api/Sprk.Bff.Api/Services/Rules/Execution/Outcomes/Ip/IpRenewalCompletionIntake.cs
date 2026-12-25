@@ -268,10 +268,10 @@ internal class IpRenewalCompletionIntake
                 return Ended(raise, IpRenewalCompletionResult.Refused(IpRenewalCompletionCodes.NoPeriodClaim));
 
             // uac-r2 (2026-12-23): the claim's own right and its Action's must agree, as for a Task close; a read that faults is the catch below.
-            var actionRight = await _actions.ConfirmedRightOfAsync(claim.SourceAction, app, ct).ConfigureAwait(false);
+            var actionRight = await _actions.ConfirmedRightOfAsync(claim.SourceAction, app, ct, refusalIsTheCallers: true).ConfigureAwait(false);
             if (actionRight is null)
             {
-                if (await SourceDeletedProblemAsync(claim.SourceAction, raise.RightId, ct).ConfigureAwait(false) is { } unconfirmed)
+                if (await SourceDeletedProblemAsync(claim.SourceAction, raise.RightId, app, ct).ConfigureAwait(false) is { } unconfirmed)
                     return Ended(raise, unconfirmed);
             }
             else if (actionRight != raise.RightId)
@@ -447,15 +447,22 @@ internal class IpRenewalCompletionIntake
     /// Task 405h (uac-r2, 2026-12-23): null when the claim's Action, whose right was not confirmed, is a renewal period's completion Action whose source Action
     /// was deleted and is about <paramref name="rightId"/>, the claim's own right. Otherwise how the raise ends. The Action is left as it is.
     /// </summary>
-    private async Task<IpRenewalCompletionResult?> SourceDeletedProblemAsync(Guid actionId, Guid rightId, CancellationToken ct)
+    private async Task<IpRenewalCompletionResult?> SourceDeletedProblemAsync(Guid actionId, Guid rightId, Guid app, CancellationToken ct)
     {
         var query = new QueryExpression(EngineEventColumns.Table) { ColumnSet = new ColumnSet(ActionColumns), TopCount = 1 };
         query.Criteria.AddCondition(EventIdColumn, ConditionOperator.Equal, actionId);
         var action = (await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.FirstOrDefault();
-        if (action is null || !SourceDeletedAction.IsAbout(action, rightId))
+        if (action is null)
             return IpRenewalCompletionResult.Unavailable(IpRenewalCompletionCodes.ClaimRightUnconfirmed);
+        if (!SourceDeletedAction.IsAbout(action, rightId))
+        {
+            Verified(action, app);
+            return IpRenewalCompletionResult.Unavailable(IpRenewalCompletionCodes.ClaimRightUnconfirmed);
+        }
 
         var answer = await SourceDeletedAction.AskOfPeriodActionAsync(_dataverse, action, ct).ConfigureAwait(false);
+        if (answer.Action is null && answer.Reason != SourceDeletedAction.Unreadable)
+            Verified(action, app);
         if (answer.Reason == SourceDeletedAction.Unreadable)
         {
             _logger.LogWarning("[RULES-IP-COMPLETION] right={RightId}: whether the source Action of Action {ActionEventId} exists could not be read ({ExceptionType}).",
