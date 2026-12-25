@@ -60,3 +60,4 @@ Notes:
 - **Field mapping from an IP right.** Before an environment gets the first BFF build with this branch: a read-only look that no active field-mapping profile runs from `sprk_ipright` there. Profiles from a right are added only once the build with `AccessModelSourceColumns.NeverCopied` for `sprk_ipright` is live in that environment. (DEV, 2026-12-25: none.)
 - **Closing a renewal period by hand.** `Set-IpFieldSecurity.ps1 -Verify` passes in an environment before the routes for it open there.
 - **Contract 1.10.0** is a condition for `Rules:IpRenewals:Enabled`.
+- **Reinstatement and rules task 405d belong in one build.** The branch holds slices 1 and 2 of 405d. Before the IP branch goes to master, it is settled with uac-r2 and rules-engine-r1 how builds from master meet this until 405d is complete (proposed: the reinstatement route answers "not available" until then).
