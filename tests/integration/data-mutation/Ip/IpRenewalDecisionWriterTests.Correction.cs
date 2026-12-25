@@ -123,6 +123,32 @@ public sealed partial class IpRenewalDecisionWriterTests
         }
     }
 
+    /// <summary>The right was reinstated after that period, so its true outcome Abandoned is recorded and says nothing about the right now.</summary>
+    [Theory]
+    [InlineData(null, null, true)]
+    [InlineData(3, null, true)]
+    [InlineData(4, null, false)]
+    [InlineData(5, null, false)]
+    [InlineData(4, 2, true)] // the row covers periods 4 and 5
+    [InlineData(5, 2, false)]
+    public void Abandoned_ForAPeriodAReinstatementLeftBehind_IsWritten_AndNeverMovesTheRightToWillLapse(int? skippedThrough, int? covers, bool willLapse)
+    {
+        var facts = Answer(IpPeriodCloseSamples.Mistake(Right), Abandoned);
+        var row = new IpRenewalDecisionRow { Id = Renewal, PeriodNumber = 4, PeriodsCovered = covers, Outcome = IpFactCodes.OutcomePaidOtherChannel };
+
+        foreach (var input in new[]
+                 {
+                     IpRenewalDecisionInput.ForCorrection(Renewal, Abandoned, facts.StatementId, facts.RecordId, Why, "1"),
+                     IpRenewalDecisionInput.ForUntrustedStatement(Renewal, Abandoned, facts.StatementId, facts.RecordId, Why, "1"),
+                 })
+        {
+            var verdict = IpRenewalDecisionRules.Decide(input, row, Ben, At.UtcDateTime, skippedThrough, facts);
+
+            (verdict.Kind, verdict.WillLapse).Should().Be((IpRenewalDecisionVerdictKind.Write, willLapse));
+            verdict.Columns["sprk_outcome"].Should().Be(new OptionSetValue((int)IpFactCodes.OutcomeAbandoned));
+        }
+    }
+
     [Fact]
     public async Task OnePerson_Pay_Close_Mistake_SettledAbandoned_PayAgain_ThePeriodIsOpenAndTheInstructionStands()
     {

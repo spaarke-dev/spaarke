@@ -95,6 +95,19 @@ internal sealed record IpMistakeStatements(IReadOnlyList<IpClosedByMistake> InFo
     internal IReadOnlyList<IpSettledMistake> SettledNotTrusted { get; init; } = [];
 }
 
+/// <summary>What a renewal period says about the lapse of its right (<see cref="IpClosedByMistakeRules.LapseAnswer"/>).</summary>
+internal enum IpLapseAnswer
+{
+    /// <summary>Nothing says that the right lapsed for this period: it is paid, not payable, cancelled, or still open and not abandoned.</summary>
+    DoNotLapse,
+
+    /// <summary>The period is abandoned, or already recorded as lapsed.</summary>
+    Lapse,
+
+    /// <summary>The period is stated as closed by mistake, so nobody has said yet how it ended. It is told to a person, and the right does not lapse for it.</summary>
+    NotKnownYet,
+}
+
 /// <summary>
 /// spaarke-ip-module-r1, close a renewal period by hand (slice S2): when a statement "closed by mistake" is in force. Pure. It is while the row that
 /// the statement is about still holds what it names as the mistake: that outcome and that decided-on. A true outcome always writes a later decided-on, so it
@@ -126,6 +139,33 @@ internal static class IpClosedByMistakeRules
 
         return row is not null && IpRenewalDecisionRules.IsOfThisRow(rowCreatedOn, row) && mistakenOutcome == IpRenewalDecisionKey.OutcomeText(row.Outcome)
                && Stored(mistakenDecidedOn) == Stored(row.DecidedOn);
+    }
+
+    /// <summary>Whether <paramref name="stated"/> is about <paramref name="row"/>: it names it. What a record that cannot be read names is not known; it is about
+    /// the row whose own data give its id (<see cref="IpRenewalDecisionRules.StatementIdOf"/>), so the row must be read with its <c>createdon</c>.</summary>
+    internal static bool IsAbout(IpClosedByMistake stated, IpRenewalDecisionRow row)
+    {
+        ArgumentNullException.ThrowIfNull(stated);
+        ArgumentNullException.ThrowIfNull(row);
+        return stated.RenewalId is { } renewal
+            ? renewal == row.Id
+            : row is { RightId: { } right, PeriodNumber: { } period } && IpRenewalDecisionRules.StatementIdOf(row, right, period) == stated.StatementId;
+    }
+
+    /// <summary>
+    /// THE answer to whether a right lapses for a period, for the reinstatement (<see cref="IpReinstatementRules.LapsedPeriod"/>) and for the lapse job of task
+    /// 064f. A statement in force comes before everything the row holds, and one that is not trusted counts as one that is. It answers from the row and the
+    /// statements alone: whether the period's last payable date has passed is for the caller to ask as well, before the answer counts.
+    /// </summary>
+    /// <param name="row">The period's row, read with its <c>createdon</c>.</param>
+    /// <param name="inForce">The right's statements in force, from <see cref="IpClosedByMistakeReader"/>. When it throws, there is no answer.</param>
+    internal static IpLapseAnswer LapseAnswer(IpRenewalDecisionRow row, IReadOnlyList<IpClosedByMistake> inForce)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        ArgumentNullException.ThrowIfNull(inForce);
+        return inForce.Any(s => IsAbout(s, row)) ? IpLapseAnswer.NotKnownYet
+            : row.Pipeline == IpRenewalDecisionRules.PipelineLapsed || IpReinstatementRules.IsAbandoned(row) ? IpLapseAnswer.Lapse
+            : IpLapseAnswer.DoNotLapse;
     }
 
     /// <summary>The answers that the row was written with, or that a later write of the row follows.</summary>

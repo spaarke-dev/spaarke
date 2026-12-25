@@ -384,7 +384,10 @@ public partial class IpEndpointsContractTests
         var application = new Mock<IGenericEntityService>(MockBehavior.Strict);
         IpKeyFieldChangeTests.ApplicationReadsTheStoredStatus(application, caller, Right);
         application.Setup(a => a.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(app);
-        application.Setup(a => a.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), It.IsAny<CancellationToken>()))
+        // The right has no statement that a period was closed by mistake.
+        application.Setup(a => a.RetrieveMultipleAsync(It.Is<Microsoft.Xrm.Sdk.Query.QueryExpression>(q => q.EntityName == "sprk_decisionrecord"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Microsoft.Xrm.Sdk.EntityCollection());
+        application.Setup(a => a.RetrieveMultipleAsync(It.Is<Microsoft.Xrm.Sdk.Query.QueryExpression>(q => q.EntityName == "sprk_iprenewal"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new Microsoft.Xrm.Sdk.EntityCollection(
             [
                 new Microsoft.Xrm.Sdk.Entity("sprk_iprenewal", Spaarke.Dataverse.Ip.IpRenewalRowId.RowIdOf(Right, null, 5))
@@ -398,6 +401,7 @@ public partial class IpEndpointsContractTests
         _factory.CallerSlot.Set(caller);
         _factory.ProbeSlot.Set(probe.Object);
         _factory.AppSlot.Set(application.Object);
+        _factory.RecordsSlot.Set(IpReinstatementTests.WriterOver(new DecisionRecordWriterTests.Harness()));
         var client = _factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "test-token");
 

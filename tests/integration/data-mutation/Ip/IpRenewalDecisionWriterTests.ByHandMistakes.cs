@@ -64,6 +64,34 @@ public sealed partial class IpRenewalDecisionWriterTests
         return stated.StatementId;
     }
 
+    /// <summary>The lapsed period that a reinstatement on 1 July shows, by its own route over the real reader of statements and this class's Dataverse. The right
+    /// that this request reads is closed as lapsed.</summary>
+    private async Task<int?> LapsedPeriodShown()
+    {
+        var (lapsed, filingType, stage) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var user = new IpKeyFieldChangeTests.ScriptedCaller();
+        user.Rows["WhoAmI()"] = new() { ["UserId"] = Ann.ToString("D") };
+        user.Rows[$"sprk_iprights({Right:D})"] = new()
+        {
+            ["_sprk_filingtypeid_value"] = filingType.ToString("D"),
+            ["_sprk_stageid_value"] = stage.ToString("D"),
+            ["sprk_lifecycle"] = IpStatusRules.ClosedLifecycle,
+            ["_sprk_closedreasonid_value"] = lapsed.ToString("D"),
+            ["sprk_filingdate"] = "2020-03-01",
+            ["versionnumber"] = 7L,
+        };
+        user.Rows["sprk_iprightlinks"] = new() { ["value"] = Array.Empty<object>() };
+        user.Rows[$"sprk_ipfilingtype_refs({filingType:D})"] = IpKeyFieldChangeTests.FilingTypeRow("TEST-PAT-UP", requiredFacts: null);
+        user.Rows[$"sprk_ipfilingtype_refs({filingType:D})"]["sprk_creatingactioncode"] = IpCreatingActionRaiser.FilingCode;
+        user.Rows[$"sprk_ipclosedreason_refs({lapsed:D})"] = new() { ["sprk_code"] = "LAPSED", ["sprk_nonroutine"] = false };
+        IpKeyFieldChangeTests.ApplicationReadsTheStoredStatus(_entities, user, Right);
+        TakeWhatWasRecorded();
+
+        return Answered<IpStageChange.ReinstatementPreview>(await IpStageChange.PreviewReinstatementAsync(
+            Right, "2026-07-01", user, _entities.Object, new IpBaseDateChange.WriteAccess(_caller, "caller-token"), OverTheStoredRecords().Mistakes, _handLog,
+            "t", default, new Microsoft.Extensions.Time.Testing.FakeTimeProvider(new DateTimeOffset(2026, 7, 2, 9, 0, 0, TimeSpan.Zero)))).LapsedPeriod;
+    }
+
     /// <summary>The next period of the right.</summary>
     private Entity APeriodAfterIt()
     {
@@ -316,6 +344,36 @@ public sealed partial class IpRenewalDecisionWriterTests
         await IsRefusedWithNothingWritten(() => ByHand().RecordTrueOutcomeOfUntrustedStatementAsync(Renewal, Body(body), "caller-token", "t", default), 400, code);
         await IsRefusedWithNothingWritten(() => ByHand().StateMistakeAsync(Renewal, Body(body), "caller-token", "t", default), 400, IpErrorCodes.RenewalCorrectionInvalid);
         _steps.Should().BeEmpty(what);
+    }
+
+    /// <summary>
+    /// The whole way (slice S7): closed, stated as a mistake, the right lapses and is reinstated, and the true outcome is recorded. While the statement stands, the
+    /// period is not paid for the reinstatement; a right that closes keeps the statement, and it is still in force when the right is active again.
+    /// </summary>
+    [Theory]
+    [InlineData(OtherChannel, Paid, null)]
+    [InlineData(NotPayable, Paid, null)]
+    [InlineData(OtherChannel, OtherChannel, null)]
+    [InlineData(OtherChannel, Abandoned, 4)]
+    public async Task AReinstatement_CountsAStatedPeriodAsNotPaid_UntilItsTrueOutcomeIsRecorded(string closed, string truth, int? lapsedAfter)
+    {
+        await AClosedPeriod(closed);
+        (await LapsedPeriodShown()).Should().BeNull("the row says that nothing is owed");
+
+        var statement = Answered<IpRenewalByHand.MistakeStated>(await SendStatement()).StatementId;
+        _time.Advance(TimeSpan.FromMinutes(1));
+        (await LapsedPeriodShown()).Should().Be(4);
+
+        CloseRight("LAPSED");
+        (await StillInForce()).Should().ContainSingle("a closed right keeps its statement").Which.StatementId.Should().Be(statement);
+        await IsRefusedWithNothingWritten(() => SendTrueOutcome(statement, truth), 409, IpErrorCodes.RenewalPeriodNotOpen);
+
+        _rights[Right].Attributes.Remove(IpStatusRules.LifecycleColumn);
+        _rights[Right].Attributes.Remove(IpStatusRules.ClosedReasonColumn);
+        (await StillInForce()).Should().ContainSingle().Which.StatementId.Should().Be(statement);
+        Answered<IpRenewalByHand.TrueOutcomeRecorded>(await SendTrueOutcome(statement, truth)).Outcome.Should().Be(truth);
+
+        (await LapsedPeriodShown()).Should().Be(lapsedAfter, truth);
     }
 
     // ── The true outcome ──────────────────────────────────────────────────────────────────────────────────────────────

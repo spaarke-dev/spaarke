@@ -75,6 +75,7 @@ public sealed partial class IpReinstatementTests
     private readonly List<Entity> _records = [];
     private readonly List<string> _applicationQueries = [];
     private string? _faultedTable;
+    private bool _statementsFail;
 
     /// <summary>The BFF's two application users, by application id.</summary>
     private readonly Dictionary<Guid, Guid> _bffUsers = new() { [Guid.NewGuid()] = App, [Guid.NewGuid()] = Guid.NewGuid() };
@@ -215,6 +216,10 @@ public sealed partial class IpReinstatementTests
             "systemuser" => QueriedColumns.Of(query, new EntityCollection(
                 _bffUsers.Where(u => u.Key.Equals(query.Criteria.Conditions.Single(c => c.AttributeName == "applicationid").Values.Single()))
                     .Select(u => new Entity("systemuser", u.Value)).ToList())),
+            // The statements "closed by mistake" about a right's periods, and its lasting reinstatement: a search by the right.
+            "sprk_decisionrecord" when query.Criteria.Conditions.Count > 1 => _statementsFail
+                ? throw new HttpRequestException("scripted: the read failed")
+                : QueriedColumns.Of(query, new EntityCollection(_records.Where(r => InMemoryEntityWorld.Matches(r, query.Criteria)).ToList())),
             "sprk_decisionrecord" => QueriedColumns.Of(query,
                 new EntityCollection(_records.Where(r => r.Id.Equals(query.Criteria.Conditions.Single().Values.Single())).ToList())),
             _ => throw new InvalidOperationException($"No read of {query.EntityName} was expected."),
@@ -304,9 +309,13 @@ public sealed partial class IpReinstatementTests
         return body;
     }
 
+    /// <summary>The real reader of statements, over the same application Dataverse.</summary>
+    private IpClosedByMistakeReader Mistakes => IpPeriodCloseSamples.MistakeReader(_appOnly.Object, new IpReinstatementReader(
+        _appOnly.Object, _ => Task.FromResult(DecisionRecordWriterTests.WriterUser), _bffUsers.Keys.ToHashSet(), NullLogger<IpReinstatementReader>.Instance));
+
     private Task<IResult> Reinstate(Dictionary<string, object?>? body = null, bool wired = true, CancellationToken ct = default, DecisionRecordWriter? writer = null) =>
         IpStageChange.ReinstateAsync(RightId, JsonSerializer.SerializeToElement(body ?? Body()), _caller, _appOnly.Object,
-            new IpBaseDateChange.WriteAccess(_probe.Object, "caller-token"), _log, "trace-064", ct,
+            new IpBaseDateChange.WriteAccess(_probe.Object, "caller-token"), Mistakes, _log, "trace-064", ct,
             new FakeTimeProvider(Now), wired ? writer ?? _writer : null, Confirmed, () => _gateway.Object,
             _bffUsers.Keys.ToHashSet());
 
@@ -320,7 +329,8 @@ public sealed partial class IpReinstatementTests
 
     private Task<IResult> Preview(string? reinstatedOn = "2026-12-01") =>
         IpStageChange.PreviewReinstatementAsync(RightId, reinstatedOn, _caller, _appOnly.Object,
-            new IpBaseDateChange.WriteAccess(_probe.Object, "caller-token"), NullLogger.Instance, "trace-064", CancellationToken.None, new FakeTimeProvider(Now));
+            new IpBaseDateChange.WriteAccess(_probe.Object, "caller-token"), Mistakes, NullLogger.Instance, "trace-064", CancellationToken.None,
+            new FakeTimeProvider(Now));
 
     private Task<IResult> ChangeStage(Guid stage, Guid? closedReason = null) =>
         IpStageChange.ApplyAsync(RightId,
@@ -444,6 +454,87 @@ public sealed partial class IpReinstatementTests
     {
         _faultedTable = "sprk_iprenewal";
         Problem(await Preview(), StatusCodes.Status503ServiceUnavailable, IpErrorCodes.RenewalHistoryUnreadable);
+    }
+
+    // =====================================================================================
+    // A period stated as closed by mistake (close a renewal period by hand, slice S7)
+    // =====================================================================================
+
+    /// <summary>Period 5, closed by a person as paid by another channel, and the trusted statement that this was a mistake.</summary>
+    private Entity AStatedMistake(bool stated = true)
+    {
+        var row = Renewal(5, IpFactCodes.OutcomePaidOtherChannel);
+        (row["createdon"], row["sprk_decidedon"]) = (IpPeriodCloseSamples.RowCreatedAt, IpPeriodCloseSamples.ClosedAt);
+        var record = IpPeriodCloseSamples.Record(IpPeriodCloseSamples.Mistake(RightId, 5), writer: DecisionRecordWriterTests.WriterUser);
+        if (stated)
+            _records.Add(record);
+        return record;
+    }
+
+    private async Task<(int? Period, string? Due, bool? Open)> Shown()
+    {
+        var shown = (await Preview()).Should().BeOfType<Ok<IpStageChange.ReinstatementPreview>>().Subject.Value!;
+        return (shown.LapsedPeriod, shown.LapsedPeriodDueDate, shown.LapsedPeriodOpen);
+    }
+
+    [Fact]
+    public async Task APeriodClosedByHand_IsNotTheLapsedOne_UntilItIsStatedAsAMistake()
+    {
+        var statement = AStatedMistake(stated: false);
+        (await Shown()).Should().Be((null, null, null));
+
+        _records.Add(statement);
+        (await Shown()).Should().Be((5, "2026-03-31", false));
+
+        Done(await Reinstate());
+        (RecordedFacts().Answers.LapsedPeriod, RecordedFacts().LapsedPeriodOpen).Should().Be((5, false));
+    }
+
+    /// <summary>What the reinstatement was shown before the statement no longer holds after it.</summary>
+    [Fact]
+    public async Task AStatementMadeInBetween_IsAnotherLapsedPeriod_AndTheRequestIsAConflict()
+    {
+        AStatedMistake();
+
+        Problem(await Reinstate(Body(("shownLapsedPeriod", null))), StatusCodes.Status409Conflict, IpErrorCodes.ReinstatementPeriodChanged);
+        NothingWrittenOrRaised();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // its facts cannot be read, so it names no period
+    public async Task AStatementThatIsNotTrusted_CountsAsOneThatIs(bool unreadable)
+    {
+        var statement = AStatedMistake();
+        if (unreadable)
+            statement["sprk_factsnapshot"] = "{}";
+        else
+            IpReinstatementSamples.ChangedForAPerson(statement);
+
+        (await Shown()).Should().Be((5, "2026-03-31", false));
+    }
+
+    [Fact]
+    public async Task StatementsThatCannotBeRead_AreARetryableRefusal_AndNeverNoStatement()
+    {
+        AStatedMistake();
+        _statementsFail = true;
+
+        foreach (var refused in new[] { await Preview(), await Reinstate(), await Reinstate(Body(("shownLapsedPeriod", null))) })
+            Problem(refused, StatusCodes.Status503ServiceUnavailable, IpErrorCodes.RenewalHistoryUnreadable);
+        NothingWrittenOrRaised();
+    }
+
+    /// <summary>The stage route goes by the row's own lapse: a stated mistake alone is none, so the closed reason can be corrected.</summary>
+    [Fact]
+    public async Task AStatedMistakeAlone_AsksForNoReinstatement_WhenTheClosedReasonIsCorrected()
+    {
+        AStatedMistake();
+        Done(await ChangeStage(ClosedStage, NotFiled));
+
+        StoreRight(ClosedStage, Closed, Lapsed, version: 7);
+        Renewal(4, pipeline: IpRenewalDecisionRules.PipelineLapsed);
+        Problem(await ChangeStage(ClosedStage, NotFiled), StatusCodes.Status400BadRequest, IpErrorCodes.ReinstatementRequired);
     }
 
     // =====================================================================================

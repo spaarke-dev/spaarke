@@ -316,7 +316,8 @@ internal sealed partial class IpRenewalDecisionWriter
     /// <remarks>
     /// The caller names the row, the right and the period it asks about, so the right's lease is taken before any read (one try; held: busy), and a row that names
     /// another right or period is <c>changed</c>, never an answer. The lease is renewed once before the answer and given back in every case. Nothing is written,
-    /// no counter is sent, and the log has ids and codes only.
+    /// no counter is sent, and the log has ids and codes only. Settled is said also while the period is stated as closed by mistake (remarks of
+    /// <see cref="IpRenewalDecisionRules.IsSettled"/>).
     /// </remarks>
     internal async Task<IpRenewalStandingAnswer> ReadPeriodStandingAsync(Guid renewalId, Guid rightId, int period, CancellationToken ct)
     {
@@ -770,7 +771,7 @@ internal sealed partial class IpRenewalDecisionWriter
                     return statementProblem == IpRenewalDecisionRules.ChangedCode ? Retry(statementProblem) : No(statementProblem);
                 if (input.Outcome == IpRenewalDecisionKey.OutcomeAbandoned)
                 {
-                    var later = await LaterPeriodProblemAsync(row, period, rightId, me, ct).ConfigureAwait(false);
+                    (var later, skippedThrough) = await LaterPeriodProblemAsync(row, period, rightId, me, ct).ConfigureAwait(false);
                     if (later is not null)
                         return later == IpRenewalPeriodRules.ReinstatementUnavailableCode ? Retry(later) : No(later);
                 }
@@ -790,24 +791,23 @@ internal sealed partial class IpRenewalDecisionWriter
         }
     }
 
-    /// <summary>Why the row cannot become Abandoned: its series has a later period, or the right's rows cannot be judged. Null when neither holds. Read under
-    /// the lease that every create of a period takes.</summary>
-    private async Task<string?> LaterPeriodProblemAsync(IpRenewalDecisionRow row, int period, Guid rightId, Guid me, CancellationToken ct)
+    /// <summary>Why the row cannot become Abandoned: its series has a later period, or the right's rows cannot be judged. Null when neither holds; the skip limit
+    /// of the right's reinstatements comes with it. Read under the lease that every create of a period takes.</summary>
+    private async Task<(string? Problem, int? SkippedThroughPeriod)> LaterPeriodProblemAsync(IpRenewalDecisionRow row, int period, Guid rightId, Guid me, CancellationToken ct)
     {
         var reinstatement = await ReinstatementAsync(rightId, ct).ConfigureAwait(false);
         if (reinstatement is IpLastingReinstatement.Unavailable)
-            return IpRenewalPeriodRules.ReinstatementUnavailableCode;
+            return (IpRenewalPeriodRules.ReinstatementUnavailableCode, null);
         var rows = (await IpRenewalHistorySource.ReadRowsAsync(_entities, [rightId], RowColumns, ct).ConfigureAwait(false)).Select(RowOf).ToList();
         var creators = await IpRenewalHistorySource.CreatorKindsAsync(_entities, rows, me, _logger, ct).ConfigureAwait(false);
         switch (IpRenewalHistory.Judge(rows, rightId, me, creators, reinstatement.SkippedThroughPeriod))
         {
             case IpRenewalJudgedHistory<IpRenewalDecisionRow>.Readable history:
-                return IpRenewalDecisionRules.HasLaterPeriod(history.Series(row.DesignItemId), row.Id, period)
-                    ? IpRenewalDecisionRules.LaterPeriodExistsCode
-                    : null;
+                return (IpRenewalDecisionRules.HasLaterPeriod(history.Series(row.DesignItemId), row.Id, period) ? IpRenewalDecisionRules.LaterPeriodExistsCode : null,
+                    reinstatement.SkippedThroughPeriod);
             case var unreadable:
                 IpRenewalHistorySource.LogUnreadable(_logger, rightId, (IpRenewalJudgedHistory<IpRenewalDecisionRow>.Unreadable)unreadable);
-                return IpRenewalPeriodRules.HistoryUnreadableCode;
+                return (IpRenewalPeriodRules.HistoryUnreadableCode, null);
         }
     }
 
