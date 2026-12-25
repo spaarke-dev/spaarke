@@ -849,7 +849,7 @@ The server returns `confirmItems` for fields changed on a right; `RecordFamilyMo
 ## Family values: conditions before master (field-mapping-r1 and uac-r2, 2026-12-24)
 
 Merged into this branch as 3ad2d8f440. Before the merge to master:
-- `sprk_familyvalues` exists in each environment before a BFF build with this code runs there (`scripts/Set-IpFieldOwnershipSchema.ps1 -Verify` passes). Told in writing to the Release coordinator and provisioning-r1, 2026-12-24. On DEV the live step needs the owner's go (uac-r2's session).
+- `sprk_familyvalues` exists in each environment before a BFF build with this code runs there (`scripts/Set-IpFieldOwnershipSchema.ps1 -Verify` passes). Told in writing to the Release coordinator and provisioning-r1, 2026-12-24. **DEV: done 2026-12-24** by uac-r2 on the owner's go (script at 3ad2d8f440, `-Verify` PASS); every other environment still needs it. Its field security waits with the other `-Apply` steps until this branch is on master and live on DEV.
 - A test of the count rule on the apply for a table other than a right.
 - After the merge of master: a test that an emptied column of a right stays empty through `PlanFill`; field-mapping-r1 looks at Repair on that head (PR 4630 changed `PlanFill`: an access-giving column must be in `AlsoNeverFill`).
 
