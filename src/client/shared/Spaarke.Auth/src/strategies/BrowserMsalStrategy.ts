@@ -135,7 +135,7 @@ async function within<T>(work: Promise<T>, ms: number): Promise<T | undefined> {
  *   1. `acquireTokenSilent` with a cached MSAL account (refresh-token-backed)
  *   2. `ssoSilent` with a UPN login hint (uses AAD session cookie)
  *   3. `acquireTokenPopup` (interactive — last resort, expected NOT to fire in steady state). Skipped with
- *      `requireSilentOnly`, during `holdAutomaticPopups()` (with `allowFirst`: only after the first one of this
+ *      `requireSilentOnly`, inside Dataverse when the signed-in user cannot be read (#1656), during `holdAutomaticPopups()` (with `allowFirst`: only after the first one of this
  *      instance, or a sign-in click), and while a sign-in popup is still pending
  *
  * The cached account is chosen, not taken by position (#1453) — see _pickAccount.
@@ -271,6 +271,14 @@ export class BrowserMsalStrategy implements AuthStrategy {
     if (this._requireSilentOnly) {
       console.info(
         '[BrowserMsalStrategy] silent acquisition exhausted; acquireTokenPopup suppressed (requireSilentOnly=true)'
+      );
+      return none;
+    }
+    if (expectedOid === null) {
+      // Whoever signs in in the popup could not be checked against the Dataverse user, so none opens (#1656), as for a
+      // click. The failed read is retried after a short back-off, so a later acquire() can still get here with an id.
+      console.warn(
+        '[BrowserMsalStrategy] silent acquisition exhausted; the signed-in Dataverse user could not be read, so no popup opens (fails closed, #1656)'
       );
       return none;
     }
