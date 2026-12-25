@@ -154,6 +154,9 @@ public sealed partial class IpRenewalDecisionWriterTests
                 _records.Remove(statement.RecordId);
                 statement = statement with { RenewalId = IpRenewalRowId.RowIdOf(Right, null, 5), PeriodNumber = 5 };
                 Recorded(statement, Ben);
+                var other = _renewals[statement.RenewalId] = RowAt(statement.RenewalId, Right, Me);
+                (other["sprk_periodnumber"], other["sprk_outcome"], other["sprk_decidedon"]) = (5, Row["sprk_outcome"], Row["sprk_decidedon"]);
+                (await InForce()).Should().ContainSingle();
                 break;
             case "it was answered already": (await Settle(Answer(statement, Paid))).Outcome.Should().Be(IpRenewalWriteOutcome.Written); break;
             case "it is not trusted": IpReinstatementSamples.ChangedForAPerson(_records[statement.RecordId]); break;
@@ -163,6 +166,69 @@ public sealed partial class IpRenewalDecisionWriterTests
         Recorded(answer);
 
         await IsRefused(() => SendAnswer(answer), code);
+    }
+
+    /// <summary>Rows are created again under the same computed id: what an earlier row was closed with is not the new one's.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARowCreatedAgain_HasNoStatementInForce_AndTheOldAnswerClosesNothing(bool answered)
+    {
+        var statement = await ClosedByMistake();
+        var answer = Answer(statement, NotPayable);
+        Recorded(answer);
+        if (answered)
+            (await SendAnswer(answer)).Outcome.Should().Be(IpRenewalWriteOutcome.Written);
+
+        _renewals.Remove(Renewal);
+        (await InForce()).Should().BeEmpty();
+        _renewals[Renewal] = RowAt(Renewal, Right, Me);
+
+        (await InForce()).Should().BeEmpty();
+        await IsRefused(() => SendAnswer(answer), IpRenewalDecisionRules.StatementNotInForceCode);
+
+        (await Decide(IpRenewalDecisionKey.Pay)).Outcome.Should().Be(IpRenewalWriteOutcome.Written);
+        (Option(Row, "sprk_decision"), Option(Row, "sprk_pipeline"), Row.Contains("sprk_outcome")).Should().Be(
+            (IpRenewalDecisionRules.DecisionPay, IpRenewalDecisionRules.PipelineInstructedToPay, false));
+        await IsRefused(() => SendAnswer(answer), IpRenewalDecisionRules.StatementNotInForceCode);
+    }
+
+    /// <summary>The reader reads the rows itself; the write is conditional on the version of the row the entry read.</summary>
+    [Fact]
+    public void AStatementInForce_IsCheckedAgainstTheRowThatIsWritten()
+    {
+        var statement = IpPeriodCloseSamples.Mistake(Right);
+        var read = new IpMistakeStatements(
+            [new IpClosedByMistake(Right, statement.RecordId, null)
+            {
+                RenewalId = Renewal, MistakenOutcome = statement.MistakenOutcome, MistakenDecidedOn = statement.MistakenDecidedOn,
+            }], []);
+        var row = new IpRenewalDecisionRow { Id = Renewal, Outcome = IpFactCodes.OutcomePaidOtherChannel, DecidedOn = statement.MistakenDecidedOn };
+        string? For(IpRenewalDecisionRow of) => IpRenewalDecisionRules.StatementProblem(read, statement.RecordId, of);
+
+        For(row).Should().BeNull();
+        For(row with { Outcome = null }).Should().Be(IpRenewalDecisionRules.StatementNotInForceCode);
+        For(row with { DecidedOn = At.UtcDateTime }).Should().Be(IpRenewalDecisionRules.StatementNotInForceCode);
+        For(row with { Id = Guid.NewGuid() }).Should().Be(IpRenewalDecisionRules.StatementNotInForceCode);
+    }
+
+    [Theory]
+    [InlineData(2000, true)]
+    [InlineData(2001, false)]
+    public async Task TheReasonOfAnAbandoned_IsWrittenWithoutTheSpaceAroundIt_AndTakesTwoThousandCharacters(int length, bool taken)
+    {
+        var reason = new string('r', length);
+        var answer = Answer(await ClosedByMistake(), Abandoned, reason: reason);
+        Recorded(answer);
+
+        if (!taken)
+        {
+            await IsRefused(() => SendAnswer(answer, reason: reason), IpRenewalDecisionRules.PayloadInvalidCode);
+            return;
+        }
+
+        (await SendAnswer(answer, reason: " " + reason + "\n")).Outcome.Should().Be(IpRenewalWriteOutcome.Written);
+        Row.GetAttributeValue<string>("sprk_decisionreason").Should().Be(reason);
     }
 
     [Fact]

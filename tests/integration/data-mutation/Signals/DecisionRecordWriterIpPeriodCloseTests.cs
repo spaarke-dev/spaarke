@@ -29,14 +29,16 @@ public sealed class DecisionRecordWriterIpPeriodCloseTests
     private static readonly DateTime Now = new(2026, 12, 20, 9, 30, 0, 700, DateTimeKind.Utc);
     private static readonly DateTime NowStored = new(2026, 12, 20, 9, 30, 0, DateTimeKind.Utc);
 
-    private static (DecisionRecordWriterTests.Harness H, DecisionRecordWriter Writer) World(DateTime? now = null)
+    /// <summary>The writer over the harness's Dataverse, with <paramref name="right"/> filed under a family.</summary>
+    internal static (DecisionRecordWriterTests.Harness H, DecisionRecordWriter Writer) World(DateTime? now = null, Guid? right = null, TimeProvider? clock = null)
     {
+        var filed = right ?? Right;
         var h = DecisionRecordWriterTests.WithBillingLookups(new DecisionRecordWriterTests.Harness());
         h.Ownership.Setup(r => r.ResolveOwnerAsync(It.IsAny<RecordOwnershipContext>(), It.IsAny<CancellationToken>()))
             .Callback<RecordOwnershipContext, CancellationToken>((c, _) => h.OwnerAsks.Add(c))
             .ReturnsAsync((RecordOwnershipContext c, CancellationToken _) =>
                 RecordOwnerResolution.Owned(Guid.NewGuid()) with { CreatedByPerson = c.RequestedBy?.SystemUserId });
-        h.Rows[("sprk_ipright", Right)] = new Entity("sprk_ipright", Right)
+        h.Rows[("sprk_ipright", filed)] = new Entity("sprk_ipright", filed)
         {
             ["sprk_familyid"] = new EntityReference("sprk_ipfamily", FamilyId),
             ["sprk_regardingipfamily"] = new EntityReference("sprk_ipfamily", FamilyId),
@@ -56,7 +58,7 @@ public sealed class DecisionRecordWriterIpPeriodCloseTests
         var writer = new DecisionRecordWriter(
             new OntologyWriterDataverseClient(() => h.Org.Object, NullLogger<OntologyWriterDataverseClient>.Instance),
             h.Ownership.Object, coreAncestors, h.Entities.Object, new RecordTypeCatalogStub(catalog),
-            new FakeTimeProvider(new DateTimeOffset(now ?? Now, TimeSpan.Zero)), h.Log, new GateSharingWorld().Sharing);
+            clock ?? new FakeTimeProvider(new DateTimeOffset(now ?? Now, TimeSpan.Zero)), h.Log, new GateSharingWorld().Sharing);
         return (h, writer);
     }
 

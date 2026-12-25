@@ -91,27 +91,28 @@ public sealed class IpPeriodCloseRaiseTests
         Raise(first, At).RaiseKey.Should().Be(Raise(first, At.AddDays(3)).RaiseKey).And.NotBe(Raise(again, At).RaiseKey);
     }
 
-    public static TheoryData<string, string, string, bool> Answers => new()
+    public static TheoryData<string, string, string, bool, bool> Answers => new()
     {
-        { "Enqueued", "test.enqueued", "test.enqueued", false },
-        { "AlreadyEnqueued", "test.already", "test.already", false },
-        { "NoEngine", IpRaiseOutcome.NoEngineCode, IpRaiseOutcome.NoEngineCode, false },
-        { "NoEngine", RulesEngineIpGateway.PeriodCompletedNotTakenCode, RulesEngineIpGateway.PeriodCompletedNotTakenCode, false },
-        { "Refused", "rules.ip_completion.period_never_raised", "rules.ip_completion.period_never_raised", false },
-        { "Refused", "rules.ip_completion.no_period_claim", "rules.ip_completion.no_period_claim", true },
-        { "Refused", "rules.ip_completion.renewal_untrusted", "rules.ip_completion.renewal_untrusted", true },
-        { "Unavailable", "rules.ip_completion.period_never_raised", "rules.ip_completion.period_never_raised", true },
-        { "Unavailable", "rules.ip_completion.switched_off", "rules.ip_completion.switched_off", true },
-        { "it throws", "", IpPeriodCloseRaise.FaultCode, true },
-        { "it is canceled", "", IpPeriodCloseRaise.FaultCode, true },
-        { "it answers nothing", "", IpPeriodCloseRaise.FaultCode, true },
-        { "it cannot be built", "", IpPeriodCloseRaise.FaultCode, true },
-        { "it is not registered", "", IpPeriodCloseRaise.NotWiredCode, true },
+        { "Enqueued", "test.enqueued", "test.enqueued", false, false },
+        { "AlreadyEnqueued", "test.already", "test.already", false, false },
+        { "NoEngine", IpRaiseOutcome.NoEngineCode, IpRaiseOutcome.NoEngineCode, false, false },
+        { "NoEngine", RulesEngineIpGateway.PeriodCompletedNotTakenCode, RulesEngineIpGateway.PeriodCompletedNotTakenCode, false, false },
+        { "Refused", "rules.ip_completion.period_never_raised", "rules.ip_completion.period_never_raised", false, true },
+        { "Refused", "rules.ip_completion.no_period_claim", "rules.ip_completion.no_period_claim", true, true },
+        { "Refused", "rules.ip_completion.renewal_untrusted", "rules.ip_completion.renewal_untrusted", true, true },
+        { "Unavailable", "rules.ip_completion.period_never_raised", "rules.ip_completion.period_never_raised", true, true },
+        { "Unavailable", "rules.ip_completion.switched_off", "rules.ip_completion.switched_off", true, true },
+        { "it throws", "", IpPeriodCloseRaise.FaultCode, true, true },
+        { "it is canceled", "", IpPeriodCloseRaise.FaultCode, true, true },
+        { "it answers nothing", "", IpPeriodCloseRaise.FaultCode, true, true },
+        { "it cannot be built", "", IpPeriodCloseRaise.FaultCode, true, true },
+        { "it is not registered", "", IpPeriodCloseRaise.NotWiredCode, true, true },
     };
 
     [Theory]
     [MemberData(nameof(Answers))]
-    public async Task EveryAnswer_KeepsItsCode_NeverFailsTheCaller_AndOnlyALostRaiseIsAnError(string answer, string code, string expected, bool lost)
+    public async Task EveryAnswer_KeepsItsCode_NeverFailsTheCaller_AndOnlyALostRaiseIsAnError(
+        string answer, string code, string expected, bool closeIsLost, bool statementIsLost)
     {
         _answer = answer switch
         {
@@ -137,17 +138,17 @@ public sealed class IpPeriodCloseRaiseTests
             await IpPeriodCloseRaise.AfterTrueOutcomeAsync(resolve, settled, Due, LastPayable, At, _log),
         ];
 
-        outcomes.Should().AllSatisfy(o =>
-        {
-            o.Code.Should().Be(expected);
-            IpPeriodCloseRaise.IsLost(o).Should().Be(lost);
-        });
-        _log.Entries.Select(e => e.Level).Should().Equal(Enumerable.Repeat(lost ? LogLevel.Error : LogLevel.Information, 3));
-        foreach (var (entry, facts) in _log.Entries.Zip(new IpPeriodRecordFacts[] { close, statement, settled }))
+        bool[] lost = [closeIsLost, statementIsLost, statementIsLost];
+        string[] kinds = [IpPeriodClosedRaise.CompletedKind, IpClosedByMistakeRaise.StatedKind, IpClosedByMistakeRaise.SettledKind];
+        outcomes.Should().OnlyContain(o => o.Code == expected);
+        outcomes.Zip(kinds, (o, kind) => IpPeriodCloseRaise.IsLost(kind, o)).Should().Equal(lost);
+        IpPeriodCloseRaise.IsLost(IpPeriodClosedRaise.NotPayableKind, outcomes[0]).Should().Be(closeIsLost, "both closes are judged alike");
+        _log.Entries.Select(e => e.Level).Should().Equal(lost.Select(l => l ? LogLevel.Error : LogLevel.Information));
+        foreach (var ((entry, facts), isLost) in _log.Entries.Zip(new IpPeriodRecordFacts[] { close, statement, settled }).Zip(lost))
         {
             entry.Message.Should().Contain(expected).And.Contain(facts.RenewalId.ToString("D")).And.Contain(facts.RightId.ToString("D"))
                 .And.Contain(facts.RecordId.ToString("D")).And.NotContain("scripted fault text");
-            entry.Message.Contains(IpPeriodCloseRaise.FailedCode).Should().Be(lost);
+            entry.Message.Contains(IpPeriodCloseRaise.FailedCode).Should().Be(isLost);
         }
     }
 

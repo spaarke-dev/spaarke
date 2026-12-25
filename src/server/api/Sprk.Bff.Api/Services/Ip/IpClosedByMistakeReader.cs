@@ -89,7 +89,8 @@ internal sealed class IpClosedByMistakeReader
         {
             var written = IpClosedByMistakeRules.AnswersWritten(
                 statement.Row.Id, statement.Facts?.RenewalId, answers.Where(a => a.Facts.RightId == statement.RightId), DecidedOnOf);
-            if (written.Count == 0)
+            var row = statement.Facts is { } stated ? rows.GetValueOrDefault(stated.RenewalId) : null;
+            if (IpClosedByMistakeRules.IsInForce(TrustedFactsOf(statement), row, written))
                 inForce.Add(statement);
             else if (IpClosedByMistakeRules.Clash(written, DecidedOnOf) is { Count: > 0 } clash)
                 clashes.Add(new IpMistakeAnswerClash(statement.RightId, written[0].Facts.RenewalId, statement.Row.Id, clash));
@@ -102,6 +103,9 @@ internal sealed class IpClosedByMistakeReader
             clashes);
     }
 
+    private static IpMistakeStatementFacts? TrustedFactsOf((Entity Row, Guid RightId, IpPeriodRecordFacts? Facts, string? Code) statement) =>
+        statement.Code is null ? (IpMistakeStatementFacts)statement.Facts! : null;
+
     private static IpClosedByMistake AnswerOf(
         (Entity Row, Guid RightId, IpPeriodRecordFacts? Facts, string? Code) statement, IpRenewalDecisionRow? renewal, int? skippedThroughPeriod) =>
         new(statement.RightId, statement.Row.Id, statement.Row.GetAttributeValue<DateTime?>(IpPeriodCloseRecords.CreatedOnColumn))
@@ -109,6 +113,8 @@ internal sealed class IpClosedByMistakeReader
             RenewalId = statement.Facts?.RenewalId,
             DesignItemId = statement.Facts?.DesignItemId,
             PeriodNumber = statement.Facts?.PeriodNumber,
+            MistakenOutcome = TrustedFactsOf(statement)?.MistakenOutcome,
+            MistakenDecidedOn = TrustedFactsOf(statement)?.MistakenDecidedOn,
             DueDate = renewal?.DueDate,
             LastPayableDate = renewal?.GraceEnd ?? renewal?.DueDate,
             SkippedByReinstatement = renewal is null ? null : IpRenewalHistory.IsSkipped(renewal, skippedThroughPeriod),

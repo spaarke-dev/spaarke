@@ -179,7 +179,8 @@ internal sealed class IpRenewalDecisionInput
             Outcome = outcome,
             DecisionRecordId = decisionRecordId,
             StatementId = statementId,
-            Reason = string.IsNullOrWhiteSpace(reason) ? null : reason,
+            // Without the space around it, as the record keeps it.
+            Reason = string.IsNullOrWhiteSpace(reason) ? null : reason.Trim(),
             SeenVersion = seenVersion,
         };
     }

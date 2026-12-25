@@ -721,7 +721,7 @@ internal sealed class IpRenewalDecisionWriter
             int? skippedThrough = null;
             if (statements is not null)
             {
-                if (IpRenewalDecisionRules.StatementProblem(statements, input.StatementId, input.RenewalId) is { } statementProblem)
+                if (IpRenewalDecisionRules.StatementProblem(statements, input.StatementId, row) is { } statementProblem)
                     return No(statementProblem);
                 if (input.Outcome == IpRenewalDecisionKey.OutcomeAbandoned)
                 {

@@ -16,6 +16,12 @@ internal sealed record IpClosedByMistake(Guid RightId, Guid StatementId, DateTim
 
     internal int? PeriodNumber { get; init; }
 
+    /// <summary>The outcome the statement names as the mistake, as its trusted record states it; null when the record is not trusted.</summary>
+    internal string? MistakenOutcome { get; init; }
+
+    /// <summary>The decided-on the statement names as the mistake; null when the row had none, or the record is not trusted.</summary>
+    internal DateTime? MistakenDecidedOn { get; init; }
+
     /// <summary>The row's due date as it is now; null when there is no such row. A date that has passed changes nothing here.</summary>
     internal DateOnly? DueDate { get; init; }
 
@@ -47,16 +53,37 @@ internal sealed record IpMistakeAnswerClash(Guid RightId, Guid RenewalId, Guid S
 internal sealed record IpMistakeStatements(IReadOnlyList<IpClosedByMistake> InForce, IReadOnlyList<IpMistakeAnswerClash> Clashes);
 
 /// <summary>
-/// spaarke-ip-module-r1, close a renewal period by hand (slice S2): when a statement "closed by mistake" stops being in force. Pure. A trusted answer that
-/// names the statement must exist, and the row must have been written with it: the row's decided-on is at or after the one the answer states for it. An
-/// answer whose row write did not follow therefore ends nothing, and nothing that happens to the row afterwards brings the statement back. The time an answer
-/// was recorded is never used: it says nothing about the row.
+/// spaarke-ip-module-r1, close a renewal period by hand (slice S2): when a statement "closed by mistake" is in force. Pure. It is while the row still
+/// holds what the statement names as the mistake: that outcome and that decided-on. A true outcome always writes a later decided-on, so it ends the statement;
+/// an answer whose row write did not follow ends nothing; and a row created again under the same id does not hold the mistake. The time an answer was recorded
+/// is never used: it says nothing about the row.
 /// </summary>
-/// <remarks><b>Component justification (CLAUDE.md section 11).</b> Existing: <see cref="IpRenewalHistory"/>, which judges a right's rows. Extension: it knows no
+/// <remarks><para><b>Not trusted.</b> What such a statement names is not used, so a changed record cannot take the statement away: it stays, shown as not trusted,
+/// until the row was written with a trusted answer to it (<see cref="AnswersWritten"/>).</para>
+/// <para><b>Component justification (CLAUDE.md section 11).</b> Existing: <see cref="IpRenewalHistory"/>, which judges a right's rows. Extension: it knows no
 /// Decision Record, and its judgement of open and closed rows stays as it is. Cost of doing nothing: the rule would be written once in the reader and once in
-/// the writer that has to refuse an answer to a statement that has ended.</remarks>
+/// the writer that has to refuse an answer to a statement that has ended.</para></remarks>
 internal static class IpClosedByMistakeRules
 {
+    /// <summary>Whether a statement is in force.</summary>
+    /// <param name="trusted">What its trusted record states; null when the record is not trusted.</param>
+    /// <param name="row">The renewal row it names as it is now; null when there is none.</param>
+    /// <param name="written">Its answers that the row was written with (<see cref="AnswersWritten"/>).</param>
+    internal static bool IsInForce(
+        IpMistakeStatementFacts? trusted, IpRenewalDecisionRow? row, IReadOnlyList<(Guid RecordId, IpTrueOutcomeFacts Facts)> written)
+    {
+        ArgumentNullException.ThrowIfNull(written);
+        return trusted is null ? written.Count == 0 : HoldsMistake(row, trusted.MistakenOutcome, trusted.MistakenDecidedOn);
+    }
+
+    /// <summary>Whether <paramref name="row"/> still holds the outcome and the decided-on that a statement names as the mistake.</summary>
+    internal static bool HoldsMistake(IpRenewalDecisionRow? row, string? mistakenOutcome, DateTime? mistakenDecidedOn)
+    {
+        static DateTime? Stored(DateTime? on) => on is { } value ? IpRenewalDecisionKey.ToStoredSecond(value) : null;
+
+        return row is not null && mistakenOutcome == IpRenewalDecisionKey.OutcomeText(row.Outcome) && Stored(mistakenDecidedOn) == Stored(row.DecidedOn);
+    }
+
     /// <summary>The answers that the row was written with, or that a later write of the row follows.</summary>
     /// <param name="statementId">The statement's Decision Record.</param>
     /// <param name="statedRenewal">The renewal the statement names; null when it cannot be read. An answer about another renewal is none to it.</param>

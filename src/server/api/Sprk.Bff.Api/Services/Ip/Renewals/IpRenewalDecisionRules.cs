@@ -722,17 +722,18 @@ internal static class IpRenewalDecisionRules
     }
 
     /// <summary>
-    /// Why a true outcome cannot answer <paramref name="statementId"/> about <paramref name="renewalId"/>; null when that statement is in force for that row
-    /// and trusted.
+    /// Why a true outcome cannot answer <paramref name="statementId"/> about <paramref name="row"/>; null when that statement is trusted and in force for this
+    /// row as it was read here, whose version the write is conditional on.
     /// </summary>
-    internal static string? StatementProblem(IpMistakeStatements statements, Guid? statementId, Guid renewalId)
+    internal static string? StatementProblem(IpMistakeStatements statements, Guid? statementId, IpRenewalDecisionRow row)
     {
         ArgumentNullException.ThrowIfNull(statements);
+        ArgumentNullException.ThrowIfNull(row);
         return statements.InForce.FirstOrDefault(s => s.StatementId == statementId) switch
         {
             null => StatementNotInForceCode,
             { Trusted: false } => StatementNotTrustedCode,
-            { RenewalId: { } stated } when stated == renewalId => null,
+            var stated when stated.RenewalId == row.Id && IpClosedByMistakeRules.HoldsMistake(row, stated.MistakenOutcome, stated.MistakenDecidedOn) => null,
             _ => StatementNotInForceCode,
         };
     }
@@ -905,6 +906,8 @@ internal static class IpRenewalDecisionRules
     /// </summary>
     private static IpRenewalDecisionVerdict DecideCorrection(IpRenewalDecisionInput input, IpTrueOutcomeFacts answer, IpRenewalDecisionRow row, Guid by)
     {
+        if (input.Reason is { Length: > IpRenewalDecisionInput.ReasonMaxLength })
+            return IpRenewalDecisionVerdict.Refuse(PayloadInvalidCode);
         if (!IsAfterRow(answer.DecidedOnToWrite, row))
             return IpRenewalDecisionVerdict.Refuse(ChangedCode);
 

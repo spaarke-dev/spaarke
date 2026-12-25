@@ -9,8 +9,8 @@ namespace Sprk.Bff.Api.Services.Ip.Engine;
 /// <remarks>
 /// <para><b>What is lost.</b> A raise the engine did not take is an Error (<see cref="FailedCode"/>): the next period, or the statement's Task, waits until the
 /// request is sent again, which raises under the same key, or the engine's daily check finds it. Two answers are not lost: <see cref="IpRaiseOutcomeKind.NoEngine"/>
-/// (no engine, or one that does not take this raise yet) and the refusal <see cref="PeriodNeverRaisedCode"/>, which is final. Every other refusal counts as lost,
-/// whatever its code.</para>
+/// (no engine, or one that does not take this raise yet) and, for a close only, the refusal <see cref="PeriodNeverRaisedCode"/>, which is final. Every other
+/// refusal counts as lost, whatever its code.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> Existing: <see cref="IpReopenRaise"/>, <see cref="IpReinstatementRaise"/> and
 /// <see cref="IpCreatingActionRaiser"/>. Extension: each is about the right and names no period; the gateway they share is the one extended. Cost of doing
 /// nothing: the next period never starts after a person's close.</para>
@@ -23,7 +23,8 @@ internal static class IpPeriodCloseRaise
     internal const string NotWiredCode = "ip_engine.period_close_no_gateway";
     internal const string FaultCode = "ip_engine.period_close_fault";
 
-    /// <summary>The engine's one final refusal: it never raised this period, so it has nothing to complete and a repeat changes nothing.</summary>
+    /// <summary>The engine's one final refusal of a close: it never raised this period, so it has nothing to complete and a repeat changes nothing. A statement
+    /// or a true outcome asks for more than a completion, so for them it is a refusal as any other.</summary>
     internal const string PeriodNeverRaisedCode = "rules.ip_completion.period_never_raised";
 
     /// <summary>Raises the close that <paramref name="facts"/> record: Paid by another channel completes the period, Not payable has a raise of its own.</summary>
@@ -68,11 +69,12 @@ internal static class IpPeriodCloseRaise
             facts.RecordedBy, logger);
     }
 
-    /// <summary>Whether the engine still has to be told: anything but taken, no engine, or the one final refusal.</summary>
-    internal static bool IsLost(IpRaiseOutcome outcome) => outcome.Kind switch
+    /// <summary>Whether the engine still has to be told: anything but taken, no engine, or the one final refusal of a close.</summary>
+    /// <param name="kind">The raise's kind (<see cref="IpPeriodClosedRaise.Kind"/>, <see cref="IpClosedByMistakeRaise.Kind"/>).</param>
+    internal static bool IsLost(string kind, IpRaiseOutcome outcome) => outcome.Kind switch
     {
         IpRaiseOutcomeKind.Enqueued or IpRaiseOutcomeKind.AlreadyEnqueued or IpRaiseOutcomeKind.NoEngine => false,
-        IpRaiseOutcomeKind.Refused => outcome.Code != PeriodNeverRaisedCode,
+        IpRaiseOutcomeKind.Refused => outcome.Code != PeriodNeverRaisedCode || kind is not (IpPeriodClosedRaise.CompletedKind or IpPeriodClosedRaise.NotPayableKind),
         _ => true,
     };
 
@@ -100,7 +102,7 @@ internal static class IpPeriodCloseRaise
         }
 
         outcome ??= new IpRaiseOutcome(IpRaiseOutcomeKind.Unavailable, FaultCode);
-        if (IsLost(outcome))
+        if (IsLost(kind, outcome))
         {
             logger.LogError(
                 "[IP-ENGINE] period raise not taken | Kind: {Kind} | RenewalId: {RenewalId} | RightId: {RightId} | RecordId: {RecordId} | Code: {Code} | Reason: {Reason}",

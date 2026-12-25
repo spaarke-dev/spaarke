@@ -58,6 +58,8 @@ public sealed class IpClosedByMistakeReaderTests
         {
             RenewalId = RenewalOf(Right),
             PeriodNumber = 4,
+            MistakenOutcome = IpRenewalDecisionKey.OutcomePaidOtherChannel,
+            MistakenDecidedOn = ClosedAt,
             DueDate = new(2026, 6, 1),
             LastPayableDate = new(2026, 12, 1),
             SkippedByReinstatement = false,
@@ -67,9 +69,6 @@ public sealed class IpClosedByMistakeReaderTests
         Store(Record(TrueOutcome(toWrite: Answered)));
         (await ReadAsync()).InForce.Should().ContainSingle("the answer is recorded and the row is not written yet");
 
-        row["sprk_decidedon"] = Answered.AddSeconds(-1);
-        (await ReadAsync()).InForce.Should().ContainSingle("the row was written without the answer");
-
         row["sprk_decidedon"] = Answered;
         (await ReadAsync()).Should().BeEquivalentTo(new IpMistakeStatements([], []));
 
@@ -78,18 +77,63 @@ public sealed class IpClosedByMistakeReaderTests
         (await ReadAsync()).InForce.Should().BeEmpty("a later write of the row does not bring it back");
     }
 
-    [Fact]
-    public async Task ARowWithoutADecidedOn_OrNoRow_LeavesTheStatementInForce()
+    /// <summary>A row can be created again under the same id: the statement was about what the earlier one held.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AStatement_IsInForceOnlyWhileTheRowHoldsTheOutcomeAndTheDecidedOnItNames(bool answered)
     {
         Store(Record(Mistake()));
+        if (answered)
+            Store(Record(TrueOutcome(toWrite: Answered)));
+        (await ReadAsync()).InForce.Should().BeEmpty("there is no row");
+
+        var row = Row(grace: false);
+        var held = (await ReadAsync()).InForce.Should().ContainSingle().Subject;
+        held.LastPayableDate.Should().Be(new DateOnly(2026, 6, 1), "without a grace end the due date is the last day");
+
+        void Holds(long? outcome, DateTime? decidedOn) =>
+            (row["sprk_outcome"], row["sprk_decidedon"]) = (outcome is { } value ? new OptionSetValue((int)value) : null, decidedOn);
+        foreach (var (outcome, decidedOn) in new (long?, DateTime?)[]
+                 {
+                     (null, null), (null, ClosedAt), (IpFactCodes.OutcomeOnHold, ClosedAt), (IpFactCodes.OutcomeNotPayable, ClosedAt),
+                     (IpFactCodes.OutcomePaidOtherChannel, null), (IpFactCodes.OutcomePaidOtherChannel, ClosedAt.AddSeconds(1)),
+                     (IpFactCodes.OutcomePaidOtherChannel, ClosedAt.AddSeconds(-1)),
+                 })
+        {
+            Holds(outcome, decidedOn);
+            (await ReadAsync()).Should().BeEquivalentTo(new IpMistakeStatements([], []), $"{outcome} at {decidedOn}");
+        }
+
+        Holds(IpFactCodes.OutcomePaidOtherChannel, ClosedAt.AddMilliseconds(300));
+        (await ReadAsync()).InForce.Should().ContainSingle("a time is compared to the second");
+    }
+
+    [Fact]
+    public async Task AStatementAboutARowWithoutADecidedOn_IsInForceWhileTheRowHasNone()
+    {
+        var row = Row();
+        row["sprk_decidedon"] = null;
+        Store(Record(Mistake() with { MistakenDecidedOn = null }));
+        (await ReadAsync()).InForce.Should().ContainSingle().Which.MistakenDecidedOn.Should().BeNull();
+
+        row["sprk_decidedon"] = Answered;
+        (await ReadAsync()).InForce.Should().BeEmpty();
+    }
+
+    /// <summary>A changed record cannot take its statement away: what it names is not used.</summary>
+    [Fact]
+    public async Task AStatementThatIsNotTrusted_StaysUntilTheRowWasWrittenWithATrustedAnswer()
+    {
+        var row = Row(decidedOn: ClosedAt.AddMinutes(5));
+        ChangedForAPerson(Store(Record(Mistake())));
         Store(Record(TrueOutcome(toWrite: Answered)));
 
-        var withoutRow = (await ReadAsync()).InForce.Should().ContainSingle().Subject;
-        (withoutRow.RenewalId, withoutRow.DueDate, withoutRow.LastPayableDate, withoutRow.SkippedByReinstatement).Should().Be((RenewalOf(Right), null, null, null));
+        var statement = (await ReadAsync()).InForce.Should().ContainSingle().Subject;
+        (statement.Trusted, statement.MistakenOutcome, statement.MistakenDecidedOn).Should().Be((false, null, null));
 
-        Row(grace: false)["sprk_decidedon"] = null;
-        var withoutTime = (await ReadAsync()).InForce.Should().ContainSingle().Subject;
-        withoutTime.LastPayableDate.Should().Be(new DateOnly(2026, 6, 1), "without a grace end the due date is the last day");
+        row["sprk_decidedon"] = Answered;
+        (await ReadAsync()).InForce.Should().BeEmpty();
     }
 
     /// <summary>The record of the answer is older or newer than the row's decided-on: only what it states for the row counts.</summary>
@@ -112,11 +156,11 @@ public sealed class IpClosedByMistakeReaderTests
     {
         Row(decidedOn: Answered);
         Row(period: 5, decidedOn: Answered);
-        Store(Record(Mistake()));
+        ChangedForAPerson(Store(Record(Mistake())));
         Store(Record(TrueOutcome(Mistake(decidedOn: ClosedAt.AddSeconds(3)), toWrite: Answered)));
         Store(Record(TrueOutcome(toWrite: Answered) with { RenewalId = RenewalOf(Right, 5), PeriodNumber = 5 }));
 
-        (await ReadAsync()).InForce.Should().ContainSingle();
+        (await ReadAsync()).InForce.Should().ContainSingle("only an answer to it ends a statement that is not trusted");
     }
 
     [Theory]
@@ -146,11 +190,12 @@ public sealed class IpClosedByMistakeReaderTests
     public async Task AnAnswerThatIsNotTrusted_EndsNothing()
     {
         Row(decidedOn: Answered);
-        Store(Record(Mistake()));
+        var statement = ChangedForAPerson(Store(Record(Mistake())));
         var answer = ChangedForAPerson(Store(Record(TrueOutcome(toWrite: Answered))));
 
         (await ReadAsync()).InForce.Should().ContainSingle();
-        Lines().Should().ContainSingle().Which.Text.Should().Contain(answer.Id.ToString()).And.Contain(IpPeriodCloseRecords.ChangedCode);
+        Lines().Should().HaveCount(2).And.ContainSingle(l => l.Text.Contains(statement.Id.ToString())).And.ContainSingle(l => l.Text.Contains(answer.Id.ToString()))
+            .Which.Text.Should().Contain(answer.Id.ToString()).And.Contain(IpPeriodCloseRecords.ChangedCode);
 
         answer.Attributes.Remove("modifiedonbehalfby");
         (await ReadAsync()).InForce.Should().BeEmpty("the same answer, trusted, ends it");

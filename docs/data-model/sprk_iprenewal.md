@@ -103,7 +103,7 @@ Display names are the form labels. "Written by" is who sets the column in normal
 | The true outcome of a period stated as closed by mistake (Paid, Paid by another channel, Not payable) | A trusted statement for exactly this row is in force | Outcome, Decided By, Decided On (also when the outcome stays the same); Paid On for Paid, cleared otherwise; Pipeline is Paid awaiting receipt for Paid, cleared otherwise |
 | The true outcome Abandoned | As above, and the right or design item has no later period, a block counted to its last period | All eight columns, as a person's Abandon does; Paid On is cleared |
 
-While a statement "closed by mistake" is in force, only its true outcome writes Decided On: a later Decided On is what ends the statement. The reason and the reference of a close or a true outcome are in the Decision Record; only Abandoned also writes Decision Reason.
+A trusted statement "closed by mistake" is in force while the row holds the Outcome and the Decided On that the statement names. Until then only its true outcome writes the row: a later Decided On is what ends the statement. A row created again under the same id starts without it. The reason and the reference of a close or a true outcome are in the Decision Record; only Abandoned also writes Decision Reason.
 
 ### Agent confirmation and payer
 
