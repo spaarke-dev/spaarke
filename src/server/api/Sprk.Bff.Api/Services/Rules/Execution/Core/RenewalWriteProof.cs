@@ -73,9 +73,15 @@ internal sealed class RenewalWriteProof
 /// </summary>
 internal sealed class RenewalGuardUnavailableException : Exception
 {
-    public RenewalGuardUnavailableException(string code)
-        : base(code) => Code = code;
+    public RenewalGuardUnavailableException(string code, bool reinstatementUnread = false)
+        : base(code) => (Code, ReinstatementUnread) = (code, reinstatementUnread);
 
     /// <summary>The stable code (<see cref="ExecutorCodes"/>).</summary>
     public string Code { get; }
+
+    /// <summary>
+    /// Task 405d: true when what the right's reinstatements leave of the period cannot be said (<see cref="IpReinstatementUnreadException"/>). What the renewal
+    /// switch says about a period's row that cannot be read is never said of it: the run is retried in both positions of the switch.
+    /// </summary>
+    public bool ReinstatementUnread { get; }
 }

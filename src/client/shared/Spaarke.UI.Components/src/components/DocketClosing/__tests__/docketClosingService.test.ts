@@ -381,6 +381,17 @@ describe('documented codes', () => {
     expect([...defined].sort()).toEqual([...renewalCodes].sort());
   });
 
+  it.each([
+    ['item_out_of_date', 'OutOfDateText'],
+    ['held_item_not_needed', 'ReinstatedText'],
+  ])("the refusal %s reads as the server's %s", (code, constant) => {
+    if (!hasServerSource) return;
+    const source = fs.readFileSync(path.join(closuresDir, '../Evaluation/HeldRenewalItem.cs'), 'utf8');
+    const text = new RegExp(`internal const string ${constant} =\\s*"([^"]+)"`).exec(source)?.[1];
+    expect(text).toBeTruthy();
+    expect(messageForFailure(409, `rules.renewal.${code}`, null)).toBe(text);
+  });
+
   it("a confirmation's note says it was confirmed and to check the dates, never that nothing was written", () => {
     expect(messageForConfirmNote('rules.renewal.item_out_of_date')).toBe(
       'This item was confirmed, but what it was planned from has changed. Check its dates.'

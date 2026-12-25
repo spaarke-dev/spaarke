@@ -82,6 +82,10 @@ internal static class RunDiagnostics
             [PlanDiagnosticKind.OutsideCalendarCoverage] = RunDiagnosticSeverity.Review,
             [PlanDiagnosticKind.ContentDefect] = RunDiagnosticSeverity.Review,
 
+            // A reinstated right that a renewal rule cannot plan for (task 405d): a person must look.
+            [PlanDiagnosticKind.ReinstatementNotTrusted] = RunDiagnosticSeverity.Review,
+            [PlanDiagnosticKind.ReinstatementDesignItems] = RunDiagnosticSeverity.Review,
+
             // Informational: a cycle did not start because the right was at a stage outside its start stages. Never a review item, never blocking.
             [PlanDiagnosticKind.NotStarted] = RunDiagnosticSeverity.Info,
 

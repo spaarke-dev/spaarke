@@ -1,5 +1,6 @@
 using NodaTime;
 using Spaarke.Rules.Plans;
+using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
@@ -27,12 +28,18 @@ internal readonly record struct RenewalTurn(RecalculationItemOutcome? Left, stri
 /// <remarks>
 /// <para><b>Which Tasks.</b> Any whose member key names a renewal period (<see cref="RenewalTaskMember.AnyPeriodOf"/>). <see cref="Begin"/> answers null for
 /// every other Task, whose write is what it was.</para>
-/// <para><b>Order of one turn.</b> A rollback's change set and the release in force; the lease; the Task's version; the facts; the comparison; the lease again;
-/// for a rollback the period's own row; then the caller's write, conditional on that version. A date that conflicts takes a new turn.</para>
+/// <para><b>Order of one turn.</b> A rollback's change set and the release in force; the right's reinstatement; the lease; the Task's version; the facts; the
+/// comparison; the lease again; for a rollback the period's own row; the right's reinstatement once more, last of all; then the caller's write, conditional on that
+/// version. A date that conflicts takes a new turn.</para>
+/// <para><b>A right with a reinstatement (task 405d).</b> A renewal date of a right that has a reinstatement, trusted or not, is written only when it was planned
+/// from the right as it is now, by this planner. When the comparison does not answer "equal", or another planner made the change set, or it does not say which one
+/// did, the date is left as it is with <see cref="ExecutorCodes.RenewalSuperseded"/>. So is any date when the two reads around the facts do not say the same of the
+/// reinstatement (<see cref="RenewalRightGuard.Session.AreSame"/>): the facts were then not compared with the right as it is now. For a right with none at both reads
+/// the comparison and the renewal switch alone decide.</para>
 /// <para><b>Answers.</b> "Not the same" and the rollback's limits leave the date as it is, with the code that says why (Refused). A lease or a read that is not
 /// available is <see cref="RecalculationItemState.Unavailable"/> with its code: nothing is written, the other items go on, and the run is tried again.</para>
 /// <para><b>The renewal switch</b> is asked in <see cref="RenewalInputsReader.DecidesRecalculation"/> only. While it is off the comparison's answer goes to the log
-/// and beside the outcome; the lease, the versions and the rollback's limits stay.</para>
+/// and beside the outcome; the lease, the versions, the questions about the right's reinstatement and the rollback's limits stay.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <see cref="RenewalRightGuard"/>, and the field write both services share. (2)
 /// Extension: the guard knows no change set and no rollback, and the field write serves every rule. (3) Cost of doing nothing: an apply could put a date on
 /// a renewal Task that a newer plan has replaced.</para>
@@ -108,6 +115,7 @@ internal sealed class RenewalTaskWrites : IAsyncDisposable
 
             var ruleKey = item.Key.RuleKey;
             var taskId = item.TaskId!.Value;
+            var reinstatement = await _guard.ReadReinstatementAsync(_period, ct).ConfigureAwait(false); // before the facts, to compare with at the end
             RenewalInputsNow now;
             string? version = null;
             if (_rollback is { LookOnly: true })
@@ -126,8 +134,16 @@ internal sealed class RenewalTaskWrites : IAsyncDisposable
                 await proof.SpendAsync(_request.RightId, _request.RunId, ruleKey, _period, ct).ConfigureAwait(false);
             }
 
-            // Last before the write: an outcome that arrived since the facts were read is seen here.
-            if (_rollback is not null && PlanExecutor.CodeOf(await _guard.ReadPeriodRowAsync(_period, ct).ConfigureAwait(false)) is { } ended)
+            if (reinstatement is not IpLastingReinstatement.None && (now.Inputs != RenewalInputsAnswer.Equal || MadeByAnotherPlanner(_request.RenewalInputs)))
+                return Left(item, ExecutorCodes.RenewalSuperseded);
+
+            // The last two reads before the write. An outcome that arrived since the facts were read is seen in the period's row; only a rollback asks for it. The
+            // reinstatement is read last of all, for an apply and a rollback alike: it changes no Task, so the version the write is conditional on would not show it.
+            // One that arrived since the first read answers before the row does, because the row was judged with it.
+            var ended = _rollback is null ? null : PlanExecutor.CodeOf(await _guard.ReadPeriodRowAsync(_period, ct).ConfigureAwait(false));
+            if (!RenewalRightGuard.Session.AreSame(reinstatement, await _guard.ReadReinstatementAsync(_period, ct).ConfigureAwait(false)))
+                return Left(item, ExecutorCodes.RenewalSuperseded);
+            if (ended is not null)
                 return Left(item, ended);
 
             return new RenewalTurn(null, version, NoteOf(taskId, now.Inputs));
@@ -137,6 +153,9 @@ internal sealed class RenewalTaskWrites : IAsyncDisposable
             return new RenewalTurn(new RecalculationItemOutcome(item.TaskId!.Value, item.Column!, RecalculationItemState.Unavailable, ex.Code), null, null);
         }
     }
+
+    private static bool MadeByAnotherPlanner(RenewalInputs? recorded) =>
+        recorded is null || RenewalInputsReader.PlannerOf(recorded) != RenewalPlannerAnswer.Same;
 
     /// <summary>Why a rollback restores no renewal date of this change set, or not this one, whatever the facts are; null when it may.</summary>
     private async Task<string?> RollbackLimitOfAsync(ChangeSetItem item, RuleStore releases, CancellationToken ct)

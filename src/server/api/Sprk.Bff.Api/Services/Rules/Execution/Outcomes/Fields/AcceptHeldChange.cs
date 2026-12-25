@@ -39,7 +39,7 @@ namespace Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
 /// <c>Services/Rules/Execution</c> calls it).</para>
 /// <para><b>A renewal period's date</b> (task 405n, slice 2c). When the target is a Task of a renewal period, the request must name the version of the held
 /// change the person looked at (<see cref="RenewalItemCodes.VersionRequired"/>, <see cref="RenewalItemCodes.Updated"/>), and what the date was planned from
-/// must still be so (<see cref="HeldRenewalItem"/>). That is what the change set of the recalculation that raised it recorded
+/// must still be so, and the period must not lie before a reinstatement of the right (<see cref="HeldRenewalItem"/>). The first is what the change set of the recalculation that raised it recorded
 /// (<see cref="InputsOfAsync"/>): the set must hold this Action, this Task and field and exactly this date. The write is for the version the target had before
 /// the facts were read, under the right's lease. For any other target nothing changes, except that a version, when given, is checked.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <c>EventDueAssigneeWrite</c> (the person's due date; never the
@@ -169,11 +169,7 @@ internal sealed class AcceptHeldChangeService
         if (held.GoesOn)
             await held.ReadyAsync(ct).ConfigureAwait(false);
         if (!held.GoesOn)
-        {
-            return held.Answer == HeldRenewalAnswer.OutOfDate
-                ? Refused(heldChangeId, key.Column, RenewalItemCodes.OutOfDate, now)
-                : Refused(heldChangeId, key.Column, RenewalItemCodes.Unavailable, null);
-        }
+            return Refused(heldChangeId, key.Column, RenewalItemCodes.CodeOf(held.Answer), held.Answer == HeldRenewalAnswer.NotAvailable ? null : now);
 
         return Accepted(await _fields.WriteFieldAsync(write with { ExpectedRowVersion = held.VersionOf(targetId) }, ct).ConfigureAwait(false)) with { Note = held.Note };
 

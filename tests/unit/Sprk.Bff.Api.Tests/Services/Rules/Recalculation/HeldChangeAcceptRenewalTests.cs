@@ -9,8 +9,10 @@ using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Recalculation;
+using Sprk.Bff.Api.Tests.Shared.Ip;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 using W = Sprk.Bff.Api.Tests.Services.Rules.Recalculation.RecalculationWorld;
@@ -238,6 +240,242 @@ public sealed class HeldChangeAcceptRenewalTests
         result.Code.Should().Be("rules.renewal.unavailable");
         world.Updates.Should().BeEmpty();
         world.Steps.Should().NotContain("facts");
+    }
+
+    // ── A right with a reinstatement (task 405d): the held date is of period 4 ──
+
+    private static void Reinstate(W world, int limit, bool trusted = true)
+    {
+        var record = IpReinstatementSamples.Record(IpReinstatementSamples.Facts(W.Right, limit));
+        world.Reinstatements.Add(trusted ? record : IpReinstatementSamples.ChangedForAPerson(record));
+    }
+
+    private static void Refused(W world, Guid held, FieldWriteResult result, string answer)
+    {
+        NothingWritten(world, result, answer switch
+        {
+            "not needed" => "rules.renewal.held_item_not_needed",
+            "out of date" => "rules.renewal.item_out_of_date",
+            _ => "rules.renewal.unavailable",
+        });
+        IsOpen(world, held).Should().BeTrue();
+        (result.Now?.Id).Should().Be(answer == "not available" ? null : held);
+    }
+
+    public static TheoryData<string, string, string, bool> Reinstated()
+    {
+        var data = new TheoryData<string, string, string, bool>();
+        foreach (var switchedOn in new[] { true, false })
+        {
+            foreach (var inputs in new[] { "equal", "another fact", "planned before the reinstatement", "not readable", "none recorded", "another planner" })
+            {
+                data.Add("not readable", inputs, "not available", switchedOn);
+                data.Add("not trusted, limit 4", inputs, "out of date", switchedOn);
+                data.Add("not trusted, limit 3", inputs, "out of date", switchedOn);
+                data.Add("limit 4", inputs, "not needed", switchedOn);
+                data.Add("limit 5", inputs, "not needed", switchedOn);
+                data.Add("limit 3", inputs, inputs switch { "equal" => "accepted", "not readable" => "not available", _ => "out of date" }, switchedOn);
+            }
+        }
+
+        return data;
+    }
+
+    [Theory(DisplayName = "405d must-fire: a held date of a right with a reinstatement, in both positions of the switch, in this order: not readable now is unavailable; not trusted is out of date; a period at or below the limit is not needed, whatever the inputs say; above it only equal inputs are accepted")]
+    [MemberData(nameof(Reinstated))]
+    public async Task OfAReinstatedRight(string reinstatement, string inputs, string answer, bool switchedOn)
+    {
+        var limit = reinstatement[^1] switch { '3' => 3, '5' => 5, _ => 4 };
+        var trusted = !reinstatement.StartsWith("not trusted", StringComparison.Ordinal);
+        // The date is held before the reinstatement is recorded; for inputs that know of it, the stored set carries what a calculation after it records.
+        var (world, held) = await HeldAsync(switchedOn, stored: set => inputs switch
+        {
+            "none recorded" => set with { Origin = null, Renewals = [] },
+            "planned before the reinstatement" => set,
+            "another planner" => set with { Renewals = Knowing(limit).Select(r => r with { Inputs = r.Inputs! with { PlannerNumber = r.Inputs.PlannerNumber - 1 } }).ToList() },
+            _ => set with { Renewals = Knowing(limit) },
+        });
+        Reinstate(world, limit, trusted);
+        if (reinstatement == "not readable")
+            world.ReinstatementsFault = new TimeoutException("records");
+        if (inputs == "another fact")
+            world.Grant = new LocalDate(2022, 9, 1);
+        else if (inputs == "not readable")
+            world.BeforeFacts = () => throw new TimeoutException("throttled");
+
+        var result = await AcceptAsync(world, held);
+
+        if (answer == "accepted")
+            Accepted(world, result, NewDue);
+        else
+            Refused(world, held, result, answer);
+    }
+
+    /// <summary>What a calculation after a reinstatement with <paramref name="limit"/> records of the held date.</summary>
+    private static IReadOnlyList<ActionRenewalInputs> Knowing(int limit)
+    {
+        var knowing = new W();
+        knowing.AddPeriod(4);
+        Reinstate(knowing, limit); // no calculation records one that is not trusted: it plans nothing then
+        return [knowing.RenewalOf(W.Plan(W.Release2, W.TaskIntent(Member, 2, NewDue), W.TaskIntent("m1", 2, NewDue)))!];
+    }
+
+    [Theory(DisplayName = "405d must-fire: the right's reinstatement is read first as none and then cannot be read among the facts: a held date is unavailable, never accepted with a note, in both positions of the switch; the next try accepts it")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AReinstatementTheFactsCannotRead_IsUnavailable(bool switchedOn)
+    {
+        var (world, held) = await HeldAsync(switchedOn);
+        world.BeforeFacts = () => throw new InvalidOperationException("facts", new IpReinstatementUnreadException());
+
+        Refused(world, held, await AcceptAsync(world, held), "not available");
+
+        world.BeforeFacts = null;
+        Accepted(world, await AcceptAsync(world, held), NewDue);
+    }
+
+    [Theory(DisplayName = "405d must-fire: a reinstatement recorded, changed, gone or not readable any more between the comparison and the write is seen by the last read, in both positions of the switch")]
+    [InlineData("recorded, limit 4", "not needed", true)]
+    [InlineData("recorded, limit 4", "not needed", false)]
+    [InlineData("recorded, limit 3", "out of date", true)]
+    [InlineData("recorded, limit 3", "out of date", false)]
+    [InlineData("recorded, not trusted", "out of date", true)]
+    [InlineData("recorded, not trusted", "out of date", false)]
+    [InlineData("another one, limit 2", "out of date", true)]
+    [InlineData("another one, limit 2", "out of date", false)]
+    [InlineData("another one, another day", "out of date", true)]
+    [InlineData("another one, another day", "out of date", false)]
+    [InlineData("another one, none any more", "out of date", true)]
+    [InlineData("another one, none any more", "out of date", false)]
+    [InlineData("not readable", "not available", true)]
+    [InlineData("not readable", "not available", false)]
+    public async Task AReinstatementBeforeTheWrite_IsSeen(string kind, string answer, bool switchedOn)
+    {
+        var another = kind.StartsWith("another", StringComparison.Ordinal);
+        var (world, held) = await HeldAsync(switchedOn, stored: set => another ? set with { Renewals = Knowing(3) } : set);
+        if (another)
+            Reinstate(world, 3);
+        world.Lease.Renewed = _ =>
+        {
+            if (kind == "not readable")
+                world.ReinstatementsFault = new TimeoutException("records");
+            else if (another)
+            {
+                world.Reinstatements.Clear();
+                if (kind.EndsWith("limit 2", StringComparison.Ordinal))
+                    Reinstate(world, 2);
+                else if (kind.EndsWith("another day", StringComparison.Ordinal))
+                    world.Reinstatements.Add(IpReinstatementSamples.Record(IpReinstatementSamples.Facts(W.Right, 3, "2026-12-02")));
+            }
+            else if (world.Reinstatements.Count == 0)
+                Reinstate(world, kind.EndsWith('4') ? 4 : 3, trusted: !kind.EndsWith("not trusted", StringComparison.Ordinal));
+        };
+
+        Refused(world, held, await AcceptAsync(world, held), answer);
+    }
+
+    [Theory(DisplayName = "405d must-fire: above the limit the next recalculation replaces an out-of-date held date; the new one is accepted")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AboveTheLimit_TheNextRecalculationReplacesTheItem(bool switchedOn)
+    {
+        var (world, first) = await HeldAsync(switchedOn);
+        Reinstate(world, 3);
+        Refused(world, first, await AcceptAsync(world, first), "out of date");
+
+        var second = await RecalculateAsync(world, Run2, LaterDue);
+
+        OpenHeldChanges(world).Should().Equal(second);
+        Accepted(world, await AcceptAsync(world, second), LaterDue);
+    }
+
+    /// <summary>A person ends the held date on its own form, or deletes it.</summary>
+    private static void ByHand(W world, Guid held, string how)
+    {
+        if (how == "deleted")
+        {
+            world.Rows.Remove(held);
+            return;
+        }
+
+        world.Edit(held, EventStateColumns.StatusCode, new OptionSetValue(how == "closed" ? EventStatusCode.Closed : EventStatusCode.Cancelled));
+        world.Edit(held, "modifiedby", new EntityReference("systemuser", W.Person));
+    }
+
+    [Theory(DisplayName = "405d: a person closes the held date and enters the date by hand: the next recalculation leaves that date and holds another one as a new held change, never written over it, with no second Task")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ADateEnteredByHand_IsFoundAndLeft(bool switchedOn)
+    {
+        var (world, first) = await HeldAsync(switchedOn);
+        Reinstate(world, 3);
+        ByHand(world, first, "closed");
+        var byHand = new DateOnly(2026, 6, 25);
+        world.PersonEdits(world.TaskOf(Member).Id, DueDate, byHand);
+
+        var second = await RecalculateAsync(world, Run2, LaterDue);
+
+        second.Should().NotBe(first);
+        OpenHeldChanges(world).Should().Equal(second);
+        W.DateOf(world.TaskOf(Member), DueDate).Should().Be(byHand);
+        world.EngineRows.Count(r => r.GetAttributeValue<string>(EngineEventColumns.MemberKey) == Member
+                && HeldFieldChange.TryParseKey(r.GetAttributeValue<string>(EngineEventColumns.IntentKey)) is null)
+            .Should().Be(1, "no second Task beside it");
+    }
+
+    [Theory(DisplayName = "405d: closing, cancelling or deleting a held date by hand says nothing about its period: the period's row keeps no outcome and the Task stays open with its date, also after the next recalculation")]
+    [InlineData("closed", true)]
+    [InlineData("closed", false)]
+    [InlineData("cancelled", true)]
+    [InlineData("cancelled", false)]
+    [InlineData("deleted", true)]
+    [InlineData("deleted", false)]
+    public async Task AHeldDateEndedByHand_RecordsNothing(string how, bool switchedOn)
+    {
+        var (world, first) = await HeldAsync(switchedOn);
+        Reinstate(world, 3);
+        var before = world.Renewals.Values.Single().Attributes.ToDictionary(a => a.Key, a => a.Value);
+
+        ByHand(world, first, how);
+        await RecalculateAsync(world, Run2, LaterDue);
+
+        world.Renewals.Values.Should().ContainSingle().Which.Attributes.ToDictionary(a => a.Key, a => a.Value).Should().Equal(before);
+        var task = world.TaskOf(Member);
+        IsOpen(world, task.Id).Should().BeTrue();
+        task.GetAttributeValue<OptionSetValue>(EngineEventColumns.CompletionOutcome).Should().BeNull();
+        W.DateOf(task, DueDate).Should().Be(Persons);
+    }
+
+    [Theory(DisplayName = "405d: a held date closed by hand while its period was at the limit; the reinstatement is then no longer there: the same date is not held again and is shown with that item, until a person has entered it on the Task; a different date is held anew")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ClosedAtTheLimit_ThenAboveIt_IsShown_UntilTheDateIsEntered(bool switchedOn)
+    {
+        var (world, first) = await HeldAsync(switchedOn);
+        Reinstate(world, 4);
+        Refused(world, first, await AcceptAsync(world, first), "not needed");
+        ByHand(world, first, "closed");
+        world.Reinstatements.Clear();
+
+        var shown = await AgainAsync(Run2, NewDue);
+
+        (shown.State, shown.Code, shown.HeldChangeId).Should().Be((RecalculationItemState.HeldChangeClosed, "rules.field.held_closed_before", first));
+        shown.Text.Should().Contain("changed by hand").And.Contain("no longer shown").And.Contain("ask someone who may");
+        OpenHeldChanges(world).Should().BeEmpty();
+        W.DateOf(world.TaskOf(Member), DueDate).Should().Be(Persons);
+
+        world.PersonEdits(world.TaskOf(Member).Id, DueDate, NewDue.ToDateOnly());
+        (await AgainAsync(Run3, NewDue)).Should().Match<RecalculationItemOutcome>(i => i.State == RecalculationItemState.Unchanged && i.Code == null && i.HeldChangeId == null);
+
+        (await AgainAsync(Guid.Parse("405e2c01-0000-4000-8000-0000000f0004"), LaterDue)).State.Should().Be(RecalculationItemState.Held);
+
+        async Task<RecalculationItemOutcome> AgainAsync(Guid run, LocalDate due)
+        {
+            var set = await world.ComputeAsync(run, W.Plan(W.Release2, W.TaskIntent(Member, 2, due), W.TaskIntent("m1", 2, due)), W.Release2);
+            var applied = await world.Service().ApplyAsync(set, FactCaller.ForBackgroundRun(), null, CancellationToken.None);
+            return applied.Items.SingleOrDefault(i => i.TaskId == world.TaskOf(Member).Id && i.Column == DueDate)
+                ?? new RecalculationItemOutcome(world.TaskOf(Member).Id, DueDate, RecalculationItemState.Unchanged);
+        }
     }
 
     // ── The version the person looked at, and the version of the Task ──

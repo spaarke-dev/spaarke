@@ -550,6 +550,9 @@ internal sealed class ClosureTestRig
         };
     }
 
+    /// <summary>The last term the plan's renewal period covers; null: the period itself.</summary>
+    public int? RenewalThrough { get; set; }
+
     private IEnumerable<PlanIntent> RenewalIntents(PlanRuleReference rule, string? standingDecision) => !PlanRaisesRenewal ? [] :
     [
         new RaiseRenewalIntent
@@ -566,6 +569,7 @@ internal sealed class ClosureTestRig
                 Authorities = [],
             },
             PeriodNumber = 3,
+            ThroughPeriodNumber = RenewalThrough,
             BasisDate = new LocalDate(2017, 3, 1),
             DueDate = LocalDate.FromDateOnly(HeldDue),
             StandingDecision = standingDecision,

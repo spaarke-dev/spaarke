@@ -167,6 +167,23 @@ public sealed class RulesFieldOutcomesEndpointsTests
         body["detail"]!.GetValue<string>().Should().Be(RenewalItemCodes.UnavailableText).And.NotContain("out of date");
     }
 
+    [Theory(DisplayName = "405d: a renewal date that is out of date, or whose right was reinstated after its period, is a 409 with its own code and text, and names the item with its version now")]
+    [InlineData("rules.renewal.item_out_of_date", "enter the date by hand")]
+    [InlineData("rules.renewal.held_item_not_needed", "was reinstated after this renewal period")]
+    public async Task RenewalNotTaken_Is409(string code, string says)
+    {
+        var answer = await BodyOf(new FieldWriteResult(FieldWriteOutcome.Refused, code, "sprk_duedate")
+        {
+            Now = new HeldChangeNow(HeldChange, "Annuity 4", "12", new DateOnly(2027, 3, 1)),
+        });
+
+        answer.Status.Should().Be(StatusCodes.Status409Conflict);
+        var body = JsonNode.Parse(answer.Body)!;
+        body["errorCode"]!.GetValue<string>().Should().Be(code);
+        body["detail"]!.GetValue<string>().Should().Contain(says).And.NotContain("settled");
+        answer.Body.Should().Contain("Annuity 4").And.Contain(HeldChange.ToString("D"));
+    }
+
     [Fact(DisplayName = "405h must-fire: a held change that is not verified is a 422 with its code and a text that says so and whom to ask; no reason, field or value")]
     public async Task NotVerified_Is422_InPlainWords()
     {

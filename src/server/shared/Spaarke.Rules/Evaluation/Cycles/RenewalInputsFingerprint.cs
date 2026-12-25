@@ -215,6 +215,8 @@ public sealed class RenewalFactNotCounted(string ruleKey, string fact)
 /// facts: the slot, the release content hash, the period, the outcome of the row at the period's own id (a row corrected to not payable or
 /// cancelled changes the plan and no history fact shows it), and the trusted rows of the OTHER periods: their last recorded, last paid and lowest open
 /// period (the planner plans an open period before any later one).</para>
+/// <para><b>What counts only when it is there.</b> <see cref="WhenPresent"/>: the facts of the right's reinstatement that decide its plan (contract 1.9.0; task
+/// 405d). The contract leaves them out for a right that was never reinstated; its text then has no line for them, so its value is the one it always was.</para>
 /// <para><b>What never counts.</b> Today's date, and a run's own effects. Raising a period opens its row, so "no row" equals "an open row with no
 /// outcome", and <c>asset.renewal.openPeriodNumber</c>, which would name that row, is replaced by the lowest open period of the other rows. The writer may record that period as paid by another channel, or as abandoned
 /// under the standing instruction, so both equal "no outcome", and the two history facts, which would include that row, are replaced by the
@@ -229,7 +231,8 @@ public sealed class RenewalFactNotCounted(string ruleKey, string fact)
 /// <para><b>History that cannot be relied on.</b> The reader states it (<see cref="RenewalHistory.Unreadable"/>, and
 /// <see cref="RenewalFingerprintInput.ParentHistoryUnreadable"/> for the parent's). It is a value of its own: not "no history", and not "not
 /// computed".</para>
-/// <para><b>Not computed.</b> A missing or unreadable input gives no value and names the input. The value is never made from part of the
+/// <para><b>Not computed.</b> A missing or unreadable input gives no value and names the input. So does a reinstatement the document names in
+/// <c>unavailableFacts</c>: a right whose reinstatement is not trusted never gets the value of one without. The value is never made from part of the
 /// inputs.</para>
 /// </remarks>
 public static class RenewalInputsFingerprint
@@ -247,7 +250,7 @@ public static class RenewalInputsFingerprint
     /// the planner that none of those cases shows is not caught; whoever makes one adds a case and raises the number.</para>
     /// <para><b>Not the engine version</b> of a plan (<c>OutcomePlan.EngineVersion</c>): that stamp is the same in every build and does not identify one.</para>
     /// </remarks>
-    public const int PlannerNumber = 2;
+    public const int PlannerNumber = 3;
 
     /// <summary>
     /// The number of the canonical text a fingerprint is made from; it heads the text. Raised when the text changes, which changes every fingerprint: two
@@ -262,12 +265,25 @@ public static class RenewalInputsFingerprint
 
     private static readonly Regex FactName = new(@"^(asset|derived|action)\.[A-Za-z0-9_.]+\z", RegexOptions.CultureInvariant);
 
+    private const string Reinstatement = "asset.renewal.reinstatement";
     private const string NotRead = "no renewal rule reads it";
+    private const string OnlyWhenPresent = "it counts, but only for a reinstated right (WhenPresent): a right without one has no such fact";
     private const string OwnHistory = "it includes the period's own row, which a run may write; the history of the other periods counts instead";
     private const string Holder = "an object that may be null: its members are decided one by one";
 
     /// <summary>The decision for every fact of the IP fact contract, by engine fact name.</summary>
     public static IReadOnlyDictionary<string, RenewalFactDecision> Facts { get; } = Decisions();
+
+    /// <summary>
+    /// The facts that count only for a right that has them, with the kind of value each holds when it is not null. A document has all of them or none: one
+    /// without the others is a missing input. No rule may read one, so <see cref="Facts"/> does not say "input" for them.
+    /// </summary>
+    public static IReadOnlyDictionary<string, FactKind> WhenPresent { get; } = new SortedDictionary<string, FactKind>(StringComparer.Ordinal)
+    {
+        [CyclePlanner.DesignItemRowsFact] = FactKind.Boolean,
+        [CyclePlanner.ReinstatedOnFact] = FactKind.Date,
+        [CyclePlanner.SkippedThroughFact] = FactKind.Integer,
+    };
 
     /// <summary>The fingerprint of <paramref name="input"/>, or the input that could not be read.</summary>
     public static RenewalFingerprint Compute(RenewalFingerprintInput input)
@@ -311,6 +327,11 @@ public static class RenewalInputsFingerprint
             return RenewalFingerprint.NotComputed(recorded.Fact);
         }
 
+        if (input.Facts.TryGet(CyclePlanner.UnavailableFact, out var named) && named.Codes is { } codes && codes.Contains(CyclePlanner.ReinstatementUnavailable, StringComparer.Ordinal))
+        {
+            return RenewalFingerprint.NotComputed(Reinstatement);
+        }
+
         var text = new StringBuilder("renewal-inputs/").Append(TextFormat.ToString(CultureInfo.InvariantCulture)).Append('\n');
         Line(text, "slot", FactValue.OfText(input.Slot));
         Line(text, "releaseContentHash", FactValue.OfText(input.ReleaseContentHash));
@@ -347,6 +368,19 @@ public static class RenewalInputsFingerprint
             }
 
             Line(text, name, value);
+        }
+
+        if (WhenPresent.Keys.Any(name => input.Facts.TryGet(name, out _)))
+        {
+            foreach (var (name, kind) in WhenPresent)
+            {
+                if (!input.Facts.TryGet(name, out var value) || (value.Kind != FactKind.Null && value.Kind != kind))
+                {
+                    return RenewalFingerprint.NotComputed(name);
+                }
+
+                Line(text, name, value);
+            }
         }
 
         return RenewalFingerprint.Of(Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text.ToString())))[..Length]);
@@ -528,8 +562,18 @@ public static class RenewalInputsFingerprint
             ["asset.renewal.openPeriodNumber"] = RenewalFactDecision.NotAnInput("raising a period opens its row, so it is a run's own effect; the lowest open period of the other rows counts instead", plannerMayRead: true),
             ["asset.dates.nextRenewal"] = RenewalFactDecision.NotAnInput("raising a period sets it, so it is a run's own effect; this holds only while nothing plans from it"),
 
-            // It names what the document leaves out: the reader states an unreadable history from it, and any other missing input is not computed.
-            ["asset.unavailableFacts"] = RenewalFactDecision.NotAnInput("a counted fact it names is missing, or its history is stated unreadable by the reader"),
+            // The right's reinstatement (contract 1.9.0; task 405d): what decides the plan counts when it is there, the rest of the record does not.
+            [CyclePlanner.SkippedThroughFact] = RenewalFactDecision.NotAnInput(OnlyWhenPresent, plannerMayRead: true),
+            [CyclePlanner.ReinstatedOnFact] = RenewalFactDecision.NotAnInput(OnlyWhenPresent, plannerMayRead: true),
+            [CyclePlanner.DesignItemRowsFact] = RenewalFactDecision.NotAnInput(OnlyWhenPresent, plannerMayRead: true),
+            [Reinstatement + ".recordId"] = RenewalFactDecision.NotAnInput("it names the record; the limit and the day say what the record changes"),
+            [Reinstatement + ".lapsedPeriod"] = RenewalFactDecision.NotAnInput("the limit counts instead: it covers the lapsed periods of every reinstatement of the right"),
+            [Reinstatement + ".lapsedPeriodOpen"] = RenewalFactDecision.NotAnInput("no plan is made for a period at or below the limit, open or not"),
+            [Reinstatement] = RenewalFactDecision.NotAnInput(Holder),
+
+            // It names what the document leaves out: the reader states an unreadable history from it, a reinstatement it names gives no value, and any other
+            // missing input is not computed.
+            [CyclePlanner.UnavailableFact] = RenewalFactDecision.NotAnInput("a counted fact it names is missing, its history is stated unreadable by the reader, or nothing is computed", plannerMayRead: true),
 
             // The planner asks whether these objects are null.
             ["asset.parent"] = RenewalFactDecision.NotAnInput(Holder, plannerMayRead: true),

@@ -257,12 +257,13 @@ internal static class ExecutorCodes
     /// <summary>
     /// Task 405n (uac-r2, 2026-12-24): the period is planned and has no Task, because the held item that has the Task's key was closed without being confirmed. The key
     /// cannot be used twice, so nothing is made, and the plan's Task never counts as applied. What to do: delete the closed item; the next evaluation makes the
-    /// period's Task again.
+    /// period's Task again. The review item beside the text names the closed item (<see cref="Evaluation.RunDiagnostic.RowIds"/>) and the period
+    /// (<see cref="Evaluation.RunDiagnostic.MemberKey"/>).
     /// </summary>
     internal const string PeriodBlockedByClosedItem = "rules.exec.period_blocked_by_closed_item";
 
     internal const string PeriodBlockedByClosedItemText =
-        "This renewal period is planned again, and its Task was closed without being confirmed, so the period has no Task. Delete the closed Task; it is created again the next time the renewal period is planned.";
+        "This renewal period is planned again, and its Task was closed without being confirmed, so the period has no Task. Delete the closed Task; it is created again the next time the renewal period is planned. If you may not delete it, ask someone who may.";
 
     /// <summary>
     /// Task 405n: the period's held item is of a later version of its rule than the one in force, so it is not updated and no second item is made. What to do: put
@@ -357,7 +358,9 @@ internal enum IntentState
 /// own row is read once more (<see cref="NoTaskCodeOf"/> says what it means). A lease or
 /// read that is not available stops the plan as a fault; on the final delivery the period is still owed (below). A plan with no renewal part reads nothing more and takes no lease.</para>
 /// <para><b>A check pass (task 405n; <see cref="PlanExecutionRequest.CheckPeriod"/>).</b> It is for one period: every intent that is not of it is
-/// <see cref="IntentState.NotChosen"/> with <see cref="ExecutorCodes.NotInThisPass"/>, before anything is read for it. The period's claim may be another run's and
+/// <see cref="IntentState.NotChosen"/> with <see cref="ExecutorCodes.NotInThisPass"/>, before anything is read for it. A period that the right's reinstatements leave
+/// behind is refused as a whole, also when the plan holds nothing of it (task 405d; <see cref="RenewalRightGuard.Session.CheckPassRefusalAsync"/>, asked once before
+/// the intents): nothing of it is read, written or shown, and the code is on its intents or, without one, in the run's diagnostics. The period's claim may be another run's and
 /// stand without the period's row, so IP is asked again before any Task of the period (<see cref="AsksStandingAgain"/>). A held Task the
 /// period no longer needs is shown (<see cref="ShowItemsNotNeededAsync"/>).</para>
 /// <para><b>A Task of a period that is still held for a person (task 405n).</b> Every evaluation plans it again in place, when its plan is the one of now, and never
@@ -459,6 +462,30 @@ internal sealed partial class PlanExecutor : IPlanExecutor
 
         // Task 405n: one use of the renewal guard for the whole plan; it holds the right's lease from the first renewal part to the end.
         await using var renewals = _renewals.Begin(request);
+
+        // Task 405d: asked once, for the check pass's own period, whether or not the plan holds an intent of it. The period's last term is known from the plan
+        // only; without its RaiseRenewal intent the period itself is asked for.
+        string? checkRefusal = null, checkUnread = null;
+        if (request.CheckPeriod is { } asked && RenewalTaskMember.AnyPeriodOf(asked.Period) is { } checkedPeriod)
+        {
+            try
+            {
+                checkRefusal = await renewals.CheckPassRefusalAsync(
+                    checkedPeriod, intents.OfType<RaiseRenewalIntent>().FirstOrDefault(asked.Covers)?.ThroughPeriodNumber ?? checkedPeriod, ct).ConfigureAwait(false);
+            }
+            catch (RenewalGuardUnavailableException unavailable)
+            {
+                checkUnread = unavailable.Code;
+            }
+
+            if (checkRefusal is not null && !intents.Any(asked.Covers))
+            {
+                // No intent carries the code, so the run says it of the period. As for an intent, only a period that cannot be told asks for a person.
+                reviews = [new RunDiagnostic(RunDiagnostics.RenewalPeriodReviewKind,
+                    checkRefusal == ExecutorCodes.PeriodOutcomeUnknown ? RunDiagnosticSeverity.Review : RunDiagnosticSeverity.Info, MemberKey: asked.Period, Code: checkRefusal)];
+            }
+        }
+
         for (var index = 0; index < intents.Count; index++)
         {
             ct.ThrowIfCancellationRequested();
@@ -470,6 +497,19 @@ internal sealed partial class PlanExecutor : IPlanExecutor
             if (request.CheckPeriod is { } only && !only.Covers(intent))
             {
                 outcomes.Add(Outcome(intent, gate, IntentState.NotChosen, ExecutorCodes.NotInThisPass));
+                continue;
+            }
+
+            // Task 405d: and never for a period the right's reinstatements leave behind. Nothing of it is read, written or shown.
+            if (checkUnread is not null)
+            {
+                outcomes.Add(Outcome(intent, gate, IntentState.Failed, checkUnread));
+                return Stop(intents, index, outcomes, checkUnread, reviews);
+            }
+
+            if (checkRefusal is not null)
+            {
+                outcomes.Add(Outcome(intent, gate, IntentState.Refused, checkRefusal));
                 continue;
             }
 
@@ -573,7 +613,8 @@ internal sealed partial class PlanExecutor : IPlanExecutor
                 return Stop(intents, index, outcomes, owedCode ?? outcome.Code ?? ExecutorCodes.HandlerFault, reviews);
         }
 
-        if (request.CheckPeriod is not null && owedCode is null)
+        owedCode ??= checkUnread;
+        if (request.CheckPeriod is not null && checkRefusal is null && owedCode is null)
             owedCode = await ShowItemsNotNeededAsync(request, renewals, choices, outcomes, reviews ??= [], ct).ConfigureAwait(false);
 
         if (reviews is { Count: 0 })

@@ -172,7 +172,8 @@ internal sealed class RecalculationWorld
     private RenewalInputsRead InputsNow(RenewalInputsRead read, string releaseHash) => read with
     {
         ReleaseContentHash = releaseHash,
-        Facts = RenewalInputsDouble.Facts(("asset.dates.grant", Spaarke.Rules.Evaluation.FactValue.OfDate(Grant))),
+        Facts = RenewalGuards.WithReinstatement(
+            RenewalInputsDouble.Facts(("asset.dates.grant", Spaarke.Rules.Evaluation.FactValue.OfDate(Grant))), Right, Reinstatements),
         Rows = IpRenewalRowReader.ReadRightAsync(_dataverse.Object, Right, CancellationToken.None).GetAwaiter().GetResult(),
     };
 
@@ -190,7 +191,16 @@ internal sealed class RecalculationWorld
         };
     }
 
-    private RenewalRightGuard Guard() => RenewalGuards.Guard(_dataverse.Object, new WorldInputs(this), Lease);
+    /// <summary>The records of the right's reinstatements (task 405d), as IP's reader gets them at every read, and what the facts say of them; none unless a test
+    /// adds one.</summary>
+    public List<Entity> Reinstatements { get; } = [];
+
+    /// <summary>The fault of the guard's own read of <see cref="Reinstatements"/>; the facts are read without it.</summary>
+    public Exception? ReinstatementsFault { get; set; }
+
+    private IpReinstatementReader ReinstatementReader() => RenewalGuards.Reinstatements(() => ReinstatementsFault is { } fault ? throw fault : Reinstatements);
+
+    private RenewalRightGuard Guard() => RenewalGuards.Guard(_dataverse.Object, new WorldInputs(this), Lease, ReinstatementReader());
 
     /// <summary>The inputs of now, from the world: the release in force, the grant date and the renewal rows.</summary>
     private sealed class WorldInputs(RecalculationWorld world) : RenewalInputsReader(
@@ -285,7 +295,7 @@ internal sealed class RecalculationWorld
     /// <paramref name="check"/>. <see cref="EvaluateAsync"/>'s guards see an empty environment.
     /// </summary>
     public Task<PlanExecutionResult> RunAsync(OutcomePlan plan, Guid run, RenewalCheckPeriod? check = null) =>
-        RenewalGuards.Executor(new OutcomeHandlerRegistry([new CreateTaskHandler()]), Creator, entities: _dataverse.Object, inputs: new WorldInputs(this), lease: Lease, tasks: _dataverse.Object)
+        RenewalGuards.Executor(new OutcomeHandlerRegistry([new CreateTaskHandler()]), Creator, entities: _dataverse.Object, inputs: new WorldInputs(this), lease: Lease, tasks: _dataverse.Object, reinstatements: ReinstatementReader())
             .ExecuteAsync(new PlanExecutionRequest(run, Action, Right, Family, plan.Release!, "settings-1", "corr-405n", plan,
                 RenewalInputs: RenewalOf(plan)?.Inputs, Caller: FactCaller.ForBackgroundRun(), CheckPeriod: check), CancellationToken.None);
 

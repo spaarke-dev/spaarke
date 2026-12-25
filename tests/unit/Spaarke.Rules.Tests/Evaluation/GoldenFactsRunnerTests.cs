@@ -63,10 +63,10 @@ public sealed class GoldenFactsRunnerTests
         return data;
     }
 
-    [Fact(DisplayName = "Golden: the runner sees the eleven fixtures and the eight DeadlineFamily drafts")]
+    [Fact(DisplayName = "Golden: the runner sees the twelve fixtures and the eight DeadlineFamily drafts")]
     public void Runner_SeesTheCorpus()
     {
-        Assert.Equal(11, GoldenFactFiles().Count);
+        Assert.Equal(12, GoldenFactFiles().Count);
         Assert.Equal(8, DeadlineDrafts.Count);
         Assert.Equal(["US-TM-MADRID-S71", "US-TM-RENEWAL-S8-S9"], CycleDrafts.Select(rule => rule.Document.RuleKey));
     }

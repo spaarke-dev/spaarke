@@ -25,7 +25,8 @@ public sealed class HeldChangeSettlementTests
     private const string Member = "period:4/due";
     private const string OtherRule = "m1";
     private const string DueDate = EventStateColumns.DueDate;
-    private const string ByHand = "The Task's date can still be changed by hand.";
+    private const string ByHand =
+        "The Task's date can still be changed by hand; once it is the date the plan gives, this is no longer shown. If you may not change the Task, ask someone who may.";
 
     private static readonly Guid Evaluation = Guid.Parse("405e2c02-0000-4000-8000-0000000e0001");
     private static readonly Guid Run1 = Guid.Parse("405e2c02-0000-4000-8000-0000000f0001");

@@ -54,7 +54,7 @@ internal sealed partial class ClosureService
     /// (<see cref="ClosureCodes.IntentNotInPlan"/>); (8a) task 405n, <see cref="VersionRefusal"/>: the item is at the version the person looked at (409
     /// <see cref="RenewalItemCodes.Updated"/>), which an item of a renewal period must name (400 <see cref="RenewalItemCodes.VersionRequired"/>, before the plan is read); (8c) task 405n,
     /// only for an item of a renewal period: the right's lease, and what the item was planned from is still so (<see cref="HeldRenewalItem"/>: 409
-    /// <see cref="RenewalItemCodes.OutOfDate"/>, or 503), then the Task the period already has
+    /// <see cref="RenewalItemCodes.OutOfDate"/>, 409 <see cref="RenewalItemCodes.NotNeeded"/> when the right was reinstated after the period (task 405d), or 503), then the Task the period already has
     /// (409 <see cref="RenewalItemCodes.PeriodTaskExists"/> or <see cref="RenewalItemCodes.PeriodTaskUnproven"/>); (9) ONE conditional write (<see cref="ClosureCodes.RowChanged"/> on a conflict, <see cref="ClosureCodes.NotPending"/>
     /// when it stopped being a held item meanwhile). The values written are the intent's own (<see cref="CreateTaskHandler.EffectOf"/>), never a
     /// body's: the interactive commit's run binding is respected, confirm acts on runs the engine recorded.</para>
@@ -354,9 +354,14 @@ internal sealed partial class ClosureService
         return new ClosureRefusal(StatusCodes.Status409Conflict, RenewalItemCodes.Updated, RenewalItemCodes.UpdatedConfirmText) { Extensions = extensions };
     }
 
-    private static ClosureRefusal RenewalRefusal(HeldRenewalAnswer answer) => answer == HeldRenewalAnswer.OutOfDate
-        ? new ClosureRefusal(StatusCodes.Status409Conflict, RenewalItemCodes.OutOfDate, RenewalItemCodes.OutOfDateText)
-        : new ClosureRefusal(StatusCodes.Status503ServiceUnavailable, ClosureCodes.Unavailable, RenewalItemCodes.UnavailableText);
+    private static ClosureRefusal RenewalRefusal(HeldRenewalAnswer answer)
+    {
+        var code = RenewalItemCodes.CodeOf(answer);
+        var text = RenewalItemCodes.RefusalTextOf(code, heldDate: false);
+        return code == RenewalItemCodes.Unavailable
+            ? new ClosureRefusal(StatusCodes.Status503ServiceUnavailable, ClosureCodes.Unavailable, text)
+            : new ClosureRefusal(StatusCodes.Status409Conflict, code, text);
+    }
 
     /// <summary>
     /// Step (8c), last part (task 405n; both positions of the renewal switch): null when the period has no other Task for this member. The Task found is named only

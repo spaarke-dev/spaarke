@@ -46,7 +46,8 @@ internal sealed partial class PlanExecutor
     /// <param name="Verdict">What the evaluation does with it.</param>
     /// <param name="Old">Its dates now, for one that is planned again.</param>
     /// <param name="Code">Why it is shown, for <see cref="HeldItemVerdict.AnotherActions"/>.</param>
-    private readonly record struct JudgedItem(HeldPeriodItem Item, HeldItemVerdict Verdict, TaskEffect? Old, string? Code = null);
+    /// <param name="Row">What the period's row was at the read of now that judged an item of another Action; null: there was no such read.</param>
+    private readonly record struct JudgedItem(HeldPeriodItem Item, HeldItemVerdict Verdict, TaskEffect? Old, string? Code = null, IpRenewalPeriodRowState? Row = null);
 
     /// <summary>The held item that <see cref="BeforePeriodTaskAsync"/> is asked for, and the side chosen for its period (null: the plan has no alternatives).</summary>
     private readonly record struct HeldUpdate(Guid ItemId, PeriodChoice? Choice);
@@ -113,7 +114,9 @@ internal sealed partial class PlanExecutor
         moved.ForEach(i => ShowMoved(request, i, reviews));
         if (open.Count == 0 && closed is null)
             return null;
-        if (EndedForHeldItem(request, task.Rule.RuleKey, PeriodOf(task.MemberKey)!, choice, now.Row) is { } ended)
+        // The pass's row, then the one of each later read that judged an item: a period that ended in between is ended for its items too.
+        if (open.Select(i => i.Row).OfType<IpRenewalPeriodRowState>().Prepend(now.Row)
+                .Select(row => EndedForHeldItem(request, task.Rule.RuleKey, PeriodOf(task.MemberKey)!, choice, row)).FirstOrDefault(code => code is not null) is { } ended)
             return (false, Outcome(task, gate, IntentState.NotChosen, ended));
         if (open.Count == 0)
             return EndOf(request, task, gate, (null, null, there)) ?? Left(request, task, gate, closed!.Value, ExecutorCodes.PeriodBlockedByClosedItem, reviews);
@@ -226,7 +229,8 @@ internal sealed partial class PlanExecutor
     /// <para><b>An item of another Action</b> (uac-r2, 2026-12-24) is never written, and gets the first of these codes that holds. This run's plan is not of now: the code
     /// an update would have (<see cref="NotOfNow"/>). The item is not (<see cref="ItemNotOfNowAsync"/>): <see cref="ExecutorCodes.HeldItemNotUpdated"/>, whatever its
     /// dates are, because its own Action's next evaluation plans it again. Both are, and they give other dates or are of other types:
-    /// <see cref="ExecutorCodes.HeldItemOtherAction"/>. None: the item answers for the Task. The same in both positions of the renewal switch.</para>
+    /// <see cref="ExecutorCodes.HeldItemOtherAction"/>. None: the item answers for the Task. The same in both positions of the renewal switch. When the read that compares
+    /// the item says that the period has ended, or cannot be told, that comes before the code (<see cref="JudgedItem.Row"/>, <see cref="EndedForHeldItem"/>).</para>
     /// </remarks>
     /// <param name="request">The run.</param>
     /// <param name="renewals">The run's use of the renewal guard, which holds the lease of the right.</param>
@@ -263,10 +267,11 @@ internal sealed partial class PlanExecutor
 
         var agrees = sameType && string.Equals(plan.Source?.ActionTypeCode, request.Plan.Source?.ActionTypeCode, StringComparison.Ordinal)
                      && HeldItemDates.LinesOf(effect, CreateTaskHandler.EffectOf(task), default).Count == 0;
-        var code = NotOfNow(request, now.Inputs)
-                   ?? await ItemNotOfNowAsync(renewals, run, task.Rule.RuleKey, period, ct).ConfigureAwait(false)
-                   ?? (agrees ? null : ExecutorCodes.HeldItemOtherAction);
-        return new JudgedItem(item, code is null ? HeldItemVerdict.Current : HeldItemVerdict.AnotherActions, null, code);
+        var (code, row) = NotOfNow(request, now.Inputs) is { } notOfNow
+            ? (notOfNow, null)
+            : await ItemNotOfNowAsync(renewals, run, task.Rule.RuleKey, period, ct).ConfigureAwait(false);
+        code ??= agrees ? null : ExecutorCodes.HeldItemOtherAction;
+        return new JudgedItem(item, code is null ? HeldItemVerdict.Current : HeldItemVerdict.AnotherActions, null, code, row);
     }
 
     /// <summary>
@@ -281,18 +286,20 @@ internal sealed partial class PlanExecutor
     /// <summary>
     /// Whether an item that another Action's evaluation planned last (<paramref name="run"/>) still is what its own run would plan now: null, or the code it is shown
     /// with. As a confirmation of it asks: what that run recorded, with its own Action, against what is so now, and the planner. While the renewal switch is on a read
-    /// that faults is thrown (<see cref="RenewalGuardUnavailableException"/>); while it is off it delays nothing, and the code says that it could not be read.
+    /// that faults is thrown (<see cref="RenewalGuardUnavailableException"/>); while it is off it delays nothing, and the code says that it could not be read. Only
+    /// the right's reinstatements that cannot be read are thrown in both positions (task 405d). With the code comes what the period's row was at that read; null: nothing was read.
     /// </summary>
-    private static async Task<string?> ItemNotOfNowAsync(RenewalRightGuard.Session renewals, RulesRunState run, string ruleKey, int period, CancellationToken ct)
+    private static async Task<(string? Code, IpRenewalPeriodRowState? Row)> ItemNotOfNowAsync(RenewalRightGuard.Session renewals, RulesRunState run, string ruleKey, int period, CancellationToken ct)
     {
         if (run.RenewalInputs is not { } recorded || RenewalInputsReader.PlannerOf(recorded) != RenewalPlannerAnswer.Same)
-            return ExecutorCodes.HeldItemNotUpdated;
-        return await renewals.LookAtRunAsync(run.ActionEventId, run.FamilyId, recorded, ruleKey, period, ct).ConfigureAwait(false) switch
+            return (ExecutorCodes.HeldItemNotUpdated, null);
+        var now = await renewals.LookAtRunAsync(run.ActionEventId, run.FamilyId, recorded, ruleKey, period, ct).ConfigureAwait(false);
+        return (now.Inputs switch
         {
             RenewalInputsAnswer.Equal => null,
             RenewalInputsAnswer.NotComputable => ExecutorCodes.RenewalInputsUnavailable,
             _ => ExecutorCodes.HeldItemNotUpdated,
-        };
+        }, now.Row);
     }
 
     /// <summary>
@@ -303,7 +310,7 @@ internal sealed partial class PlanExecutor
     /// <b>Only from a plan of now, in both positions of the renewal switch</b> (uac-r2, 2026-12-24). The write replaces dates that another plan gave, so the facts
     /// read in this pass, under the lease, must equal what this run's plan was made from; else an older plan that is delivered again would put its dates over newer
     /// ones. Anything but "equal" leaves the item and shows it with its code, and nothing is created beside it. A read that faulted is retried while the switch is on;
-    /// while it is off it delays nothing, as everywhere, so the item is shown and the next evaluation looks again. A Task with no open item is created as before.
+    /// while it is off it delays nothing, as everywhere (but for the right's reinstatements, task 405d), so the item is shown and the next evaluation looks again. A Task with no open item is created as before.
     /// And only from a plan of the running planner (<see cref="RenewalInputsReader.PlannerOf"/>): equal facts under another planner are not an equal plan, so another
     /// planner's run, delivered again, leaves the item and shows it.
     /// </remarks>
@@ -360,7 +367,8 @@ internal sealed partial class PlanExecutor
     /// planning (a diagnostic a person must look at), or whose period's row does not say what became of it, is shown as not updated, because then nobody can say
     /// either. An item whose own Action is about another right now is shown with <see cref="ExecutorCodes.HeldItemActionMoved"/>, whatever became of the period.
     /// Returns the code when the items or that row could not be read: the run is retried. While the renewal switch is off a row that cannot be read says nothing
-    /// about the period.
+    /// about the period. In both positions (task 405d) a period the right's reinstatements leave behind has an outcome without its row, and reinstatements that
+    /// cannot be read are a retry.
     /// </summary>
     private async Task<string?> ShowItemsNotNeededAsync(
         PlanExecutionRequest request, RenewalRightGuard.Session renewals, IReadOnlyDictionary<(string RuleKey, string Period), PeriodChoice> choices,
@@ -400,7 +408,7 @@ internal sealed partial class PlanExecutor
             }
             catch (RenewalGuardUnavailableException unavailable)
             {
-                if (renewals.Decides)
+                if (renewals.Decides || unavailable.ReinstatementUnread)
                     return unavailable.Code;
                 row = IpRenewalPeriodRowState.NoRow;
             }

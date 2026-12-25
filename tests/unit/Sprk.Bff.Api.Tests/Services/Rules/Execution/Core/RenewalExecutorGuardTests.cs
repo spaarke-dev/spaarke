@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using NodaTime;
+using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Services.Dataverse;
 using Spaarke.Dataverse;
@@ -12,6 +13,7 @@ using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
@@ -217,6 +219,70 @@ public sealed class RenewalExecutorGuardTests
         _world.Changed = n => n;
         (await _world.RunAsync(plan, Run)).State.Should().Be(PlanExecutionState.Executed);
         _world.Members.Should().BeEquivalentTo([Instruction, Due, Grace, Reminder]);
+    }
+
+    private static Exception UnreadReinstatement() => new InvalidOperationException("facts", new IpReinstatementUnreadException());
+
+    [Theory(DisplayName = "405d must-fire: the right's reinstatement cannot be read among the facts: the period's Tasks wait and the run is retried, in both positions of the renewal switch; the final delivery ends the execution Failed with the rest of the plan done, never executed, and a repeat makes what is left once")]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task AReinstatementThatCannotBeRead_IsRetried(bool switchedOn, bool finalDelivery)
+    {
+        _world.SwitchedOn = switchedOn;
+        var plan = _world.Make(other: true).Only(Instruction, Due, Reminder);
+        _world.InputsFault = UnreadReinstatement();
+
+        var result = await _world.RunAsync(plan, Run, finalDelivery);
+
+        (result.State, result.Code).Should().Be((PlanExecutionState.Failed, ExecutorCodes.RenewalInputsUnavailable));
+        result.Intents![0].Should().Match<IntentOutcome>(i => i.State == nameof(IntentState.Failed) && i.Code == ExecutorCodes.RenewalInputsUnavailable);
+        result.Reviews.Should().BeNull();
+        _world.Members.Should().Equal(finalDelivery ? [Reminder] : Array.Empty<string>());
+
+        _world.InputsFault = null;
+        (await _world.RunAsync(plan, Run)).State.Should().Be(PlanExecutionState.Executed);
+        _world.Members.Should().BeEquivalentTo([Instruction, Due, Reminder]);
+    }
+
+    [Theory(DisplayName = "405d must-fire: a run that wrote a Task, or an item that waits for a person, and then cannot read the right's reinstatement is repeated: what it wrote is there once, and the rest is made. In both positions of the renewal switch")]
+    [InlineData(true, ContentGate.Auto)]
+    [InlineData(true, ContentGate.Confirm)]
+    [InlineData(false, ContentGate.Auto)]
+    [InlineData(false, ContentGate.Confirm)]
+    public async Task AReinstatementThatCannotBeReadHalfway_LeadsToNoSecondRow(bool switchedOn, ContentGate gate)
+    {
+        _world.SwitchedOn = switchedOn;
+        var plan = _world.Make(other: true).Only(Instruction, Due, Reminder);
+        // Another rule's Task first, then the period's two.
+        plan = plan with { Plan = plan.Plan with { Intents = plan.Plan.Intents.OrderBy(i => i.MemberKey == Reminder ? 0 : 1).Select(i => i is CreateTaskIntent task ? task with { Gate = gate } : i).ToList() } };
+        var run = _world.Store(plan, "first");
+        var there = MadeRows().Count;
+        var creates = 0;
+        _world.BeforeCreate = _ =>
+        {
+            if (++creates == 2) // the instruction Task's; the due Task's pass reads next
+                _world.InputsFault = UnreadReinstatement();
+            return Task.CompletedTask;
+        };
+
+        var first = await _world.RunAsync(plan, run);
+
+        (first.State, first.Code).Should().Be((PlanExecutionState.Failed, ExecutorCodes.RenewalInputsUnavailable));
+        var made = MadeRows();
+        made.Should().HaveCount(there + 2, "the test's premise: two of the three were made");
+
+        _world.BeforeCreate = null;
+        _world.InputsFault = null;
+        (await _world.RunAsync(plan, run)).State.Should().Be(PlanExecutionState.Executed);
+        MadeRows().Should().HaveCount(there + 3).And.Contain(made);
+        MadeRows().Select(r => r.GetAttributeValue<string>(EngineEventColumns.MemberKey)).Where(m => m is not null).Should().BeEquivalentTo([Reminder, Instruction, Due]);
+
+        (await _world.RunAsync(plan, run)).State.Should().Be(PlanExecutionState.Executed);
+        MadeRows().Should().HaveCount(there + 3);
+
+        List<Entity> MadeRows() => _world.Events.Values.Where(r => r.Contains(EngineEventColumns.IntentKey)).ToList();
     }
 
     // ── A finished period ──

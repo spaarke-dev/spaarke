@@ -8,7 +8,8 @@ Rule (uac-r2, 2026-12-24, as corrected after the review). Only the Action a held
 | The plan is of now, the item is not | nothing, whatever the dates are; the item's own Action's next evaluation plans it again | `rules.exec.held_item_not_updated` |
 | Both are, other dates or types | nothing | `rules.exec.held_item_other_action` |
 | Both are, the same dates and types | nothing; the item answers for the Task (`AlreadyApplied`) and is confirmed into the one Task, which keeps the Action it was made from | nothing |
-| Whether the item is of now can't be read | switch on: `Failed`, `rules.exec.renewal_inputs_unavailable`, retried; off: nothing is delayed | off: `rules.exec.renewal_inputs_unavailable` |
+| Whether the item is of now can't be read | switch on: `Failed`, `rules.exec.renewal_inputs_unavailable`, retried; off: nothing is delayed, except that the right's reinstatement (task 405d) can't be read: retried in both positions | off: `rules.exec.renewal_inputs_unavailable` |
+| The read that compares the item finds the period ended, or its outcome unknown | nothing; the Task has the period's own code (`EndedForHeldItem`), as for the item's own Action | a check pass, for an ended period: `rules.renewal.held_item_not_needed` |
 | The item's own Action is about another right now | the other Action makes its own item | `rules.exec.held_item_action_moved`, in every run that reads the item, once a run |
 | The item's own Action was deleted | nothing, and no second item | the Task has `rules.exec.period_task_unproven` with the item's id |
 

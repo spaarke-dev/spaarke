@@ -48,6 +48,30 @@ internal enum IpRenewalPeriodRowState
     Untrusted,
 }
 
+/// <summary>
+/// What the right's reinstatements leave of a period cannot be said now (task 405d): they cannot be read, or the period starts at or below their limit, covers
+/// terms above it, and its row cannot be read. A type of its own, so that no caller takes it for "no row".
+/// </summary>
+internal sealed class IpReinstatementUnreadException : Exception
+{
+    public IpReinstatementUnreadException(Exception? cause = null)
+        : base("What the right's reinstatements leave of the period cannot be read now.", cause)
+    {
+    }
+
+    /// <summary>Whether <paramref name="fault"/> is this one, or was caused by it: the read of a right's facts gives it as the cause of its own fault.</summary>
+    internal static bool IsCauseOf(Exception fault)
+    {
+        for (var each = fault; each is not null; each = each.InnerException)
+        {
+            if (each is IpReinstatementUnreadException)
+                return true;
+        }
+
+        return false;
+    }
+}
+
 /// <summary>IP's own row of one renewal period. Every stored value is set only when <paramref name="State"/> is Found.</summary>
 /// <param name="State">What was found.</param>
 /// <param name="Outcome">The stored outcome (null: none yet).</param>
@@ -145,18 +169,72 @@ internal static class IpRenewalRowReader
 
     /// <summary>
     /// What the period's own row says now, read by its id, for a Task about to be created (task 405n). By id and not by right, so a row at that id that is
-    /// about another right is seen too. A fault is thrown, and so is an unknown application identity: neither is an answer.
+    /// about another right is seen too. A fault is thrown, and so is an unknown application identity: neither is an answer. Task 405d: the right's
+    /// reinstatements are read first of all and the row last. A reinstatement that is not trusted leaves the period unknown, whatever its row says, so the row is
+    /// not read. For a period that starts at or below the limit the row still says more than the limit when it can be read (it may cover terms above it, or not be
+    /// this application's own). When it cannot be read, the limit alone answers: finished, and never "no row"; but a period the plan extends above the limit is
+    /// neither, and is asked again.
     /// </summary>
-    internal static async Task<IpRenewalPeriodRowState> ReadPeriodStateAsync(IGenericEntityService dataverse, Guid rightId, int period, CancellationToken ct)
+    /// <param name="dataverse">Reads as the application.</param>
+    /// <param name="reinstatements">IP's reader of the right's reinstatements.</param>
+    /// <param name="rightId">The right.</param>
+    /// <param name="period">The period, by its first term.</param>
+    /// <param name="throughPeriod">The last term it covers, where the caller's plan says it; else the period itself.</param>
+    /// <param name="logger">The caller's log.</param>
+    /// <param name="ct">The caller's cancellation.</param>
+    /// <exception cref="IpReinstatementUnreadException">The reinstatements cannot be read, or the row of a period that ends above their limit cannot.</exception>
+    internal static async Task<IpRenewalPeriodRowState> ReadPeriodStateAsync(
+        IGenericEntityService dataverse, IpReinstatementReader reinstatements, Guid rightId, int period, int throughPeriod, ILogger logger, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(dataverse);
+        var reinstatement = await ReadReinstatementAsync(reinstatements, rightId, logger, ct).ConfigureAwait(false);
+        if (reinstatement is IpLastingReinstatement.NotTrusted)
+            return IpRenewalPeriodRowState.UnknownOutcome;
+
+        var limit = reinstatement.SkippedThroughPeriod;
+        try
+        {
+            return await ReadRowStateAsync(dataverse, rightId, period, limit, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (IsPeriodSkipped(period, period, limit) && (ex is not OperationCanceledException || !ct.IsCancellationRequested))
+        {
+            if (!IsPeriodSkipped(period, throughPeriod, limit))
+                throw new IpReinstatementUnreadException(ex);
+            logger.LogWarning("[RULES-RENEWAL] right {RightId}, period {Period}: the period's row could not be read ({ExceptionType}); the right's reinstatement leaves the period behind.",
+                rightId, period, ex.GetType().Name);
+            return IpRenewalPeriodRowState.Finished;
+        }
+    }
+
+    private static async Task<IpRenewalPeriodRowState> ReadRowStateAsync(IGenericEntityService dataverse, Guid rightId, int period, int? limit, CancellationToken ct)
+    {
         var app = await ApplicationIdAsync(dataverse, ct).ConfigureAwait(false);
         if (await IpRenewalHistorySource.ReadRowAsync(dataverse, IpRenewalRowId.RowIdOf(rightId, designItemId: null, period), RowColumns, ct)
                 .ConfigureAwait(false) is not { } found)
-            return IpRenewalPeriodRowState.NoRow;
+            return StateWithoutRow(period, limit);
 
         var row = RowOf(found);
-        return OwnPeriodOf(row, rightId, app) == period ? StateOf(row) : IpRenewalPeriodRowState.Untrusted;
+        return OwnPeriodOf(row, rightId, app) == period ? StateOf(row, limit) : IpRenewalPeriodRowState.Untrusted;
+    }
+
+    /// <summary>The right's lasting reinstatement, logged when it is not used (task 405d). One that is not available now is a fault, never "none".</summary>
+    /// <exception cref="IpReinstatementUnreadException">It cannot be read now.</exception>
+    internal static async Task<IpLastingReinstatement> ReadReinstatementAsync(
+        IpReinstatementReader reinstatements, Guid rightId, ILogger logger, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(reinstatements);
+        IpLastingReinstatement answer;
+        try
+        {
+            answer = (await reinstatements.ReadAsync([rightId], reinstatements.NewIdentities(), ct).ConfigureAwait(false))[rightId];
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            throw new IpReinstatementUnreadException(ex);
+        }
+
+        IpReinstatementReader.LogNotUsed(logger, rightId, answer);
+        return answer is IpLastingReinstatement.Unavailable ? throw new IpReinstatementUnreadException() : answer;
     }
 
     /// <summary>
@@ -208,18 +286,31 @@ internal static class IpRenewalRowReader
     /// <summary>
     /// What a TRUSTED row says of its period. Finished is IP's own <see cref="IpRenewalDecisionRules.IsSettled"/>, or any other known outcome than open or on
     /// hold. An abandonment under the standing instruction has a value of its own, and so has an outcome this build does not know, whatever else the row says.
+    /// A row that the right's reinstatements leave behind (<see cref="IpRenewalHistory.IsSkipped"/>) is finished, also when it is open.
     /// </summary>
-    internal static IpRenewalPeriodRowState StateOf(IpRenewalDecisionRow row)
+    /// <param name="row">The row.</param>
+    /// <param name="skippedThroughPeriod">The skip limit of the right's reinstatements, from the same read; null when there is none.</param>
+    internal static IpRenewalPeriodRowState StateOf(IpRenewalDecisionRow row, int? skippedThroughPeriod)
     {
         ArgumentNullException.ThrowIfNull(row);
         if (OutcomeOf(row) is null)
             return IpRenewalPeriodRowState.UnknownOutcome;
+        if (IpRenewalHistory.IsSkipped(row, skippedThroughPeriod))
+            return IpRenewalPeriodRowState.Finished;
         if (IpRenewalDecisionRules.IsSettled(row, new IpRenewalRightStatus(Active: true, Lifecycle: null, ClosedReasonCode: null)))
             return IpRenewalPeriodRowState.Finished;
         if (HoldsStandingAbandon(row))
             return IpRenewalPeriodRowState.StandingAbandoned;
         return IpFactCodes.IsOpenOutcome(row.Outcome) ? IpRenewalPeriodRowState.Open : IpRenewalPeriodRowState.Finished;
     }
+
+    /// <summary>What a period with no row is: W3 makes no new row at or below the skip limit, so such a period is finished.</summary>
+    internal static IpRenewalPeriodRowState StateWithoutRow(int period, int? skippedThroughPeriod) =>
+        IsPeriodSkipped(period, period, skippedThroughPeriod) ? IpRenewalPeriodRowState.Finished : IpRenewalPeriodRowState.NoRow;
+
+    /// <summary><see cref="IpRenewalHistory.IsSkipped"/> for a period that a plan names, through the last period it covers, whether or not it has a row.</summary>
+    internal static bool IsPeriodSkipped(int period, int throughPeriod, int? skippedThroughPeriod) =>
+        IpRenewalHistory.IsSkipped(new IpRenewalDecisionRow { Id = Guid.Empty, PeriodNumber = period, PeriodsCovered = throughPeriod - period + 1 }, skippedThroughPeriod);
 
     private static bool HoldsStandingAbandon(IpRenewalDecisionRow row) => row is
     {

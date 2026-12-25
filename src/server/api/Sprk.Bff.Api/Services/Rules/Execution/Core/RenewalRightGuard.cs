@@ -1,5 +1,7 @@
 using Spaarke.Dataverse;
+using Spaarke.Rules.Plans;
 using Spaarke.Scheduling;
+using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
@@ -33,11 +35,14 @@ internal readonly record struct RenewalPass(RenewalWriteProof? Proof, RenewalInp
 /// <see cref="RenewalGuardUnavailableException"/>, and the run is retried.</para>
 /// <para><b>While the renewal switch is off</b> (<see cref="RenewalInputsReader.Decides"/>; uac-r2 2026-12-23) the comparison withholds and delays nothing: a pass
 /// gives a proof whatever the answer is, the answer goes with it for a person to look at, and a read of the inputs or of the period's row that faults is an
-/// answer, not a retry. The lease and the versions of named Tasks stay as they are. W3's state is not read: no period is raised.</para>
+/// answer, not a retry; a read of the right's reinstatements that faults is a retry. The lease and the versions of named Tasks stay as they are. W3's state is not read: no period is raised.</para>
 /// <para><b>Accepted.</b> A fact that changes after the comparison and before the write, when no newer plan has written yet: that change starts its own
 /// evaluation, or the next daily check finds it. An outcome that lands after the last read of the period's row (<see cref="RenewalWriteProof.ReadPeriodRowAsync"/>) and before the
 /// Task is stored, while the create does its own reads: the daily check shows the Task. A create has no
 /// version to expect: two creates under different keys at one moment can both succeed, and the daily check shows the second.</para>
+/// <para><b>A reinstated right (task 405d).</b> Every read of the period's own row also reads the right's reinstatements, through IP's one reader
+/// (<see cref="IpRenewalRowReader.ReadPeriodStateAsync"/>). A period they leave behind is finished, also when its row cannot be read. When they cannot be read now, or
+/// the row of a period that ends above their limit cannot, nothing is known of the period and the run is retried (<see cref="RenewalGuardUnavailableException.ReinstatementUnread"/>). Both hold in both positions of the switch.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <see cref="IScheduledJobLease"/> gives leases, and W3 has its own per call.
 /// (2) Extension: W3's lease covers one call and knows no plan; this one covers a plan's renewal writes, Tasks included. (3) Cost of doing nothing: an older
 /// plan could put an older date on a period.</para>
@@ -51,15 +56,18 @@ internal sealed class RenewalRightGuard
     private readonly IpRenewalPeriodWriter _periods;
     private readonly RenewalInputsReader _inputs;
     private readonly IGenericEntityService _entities;
+    private readonly IpReinstatementReader _reinstatements;
     private readonly ILogger<RenewalRightGuard> _logger;
 
     public RenewalRightGuard(
-        IScheduledJobLease lease, IpRenewalPeriodWriter periods, RenewalInputsReader inputs, IGenericEntityService entities, ILogger<RenewalRightGuard> logger)
+        IScheduledJobLease lease, IpRenewalPeriodWriter periods, RenewalInputsReader inputs, IGenericEntityService entities,
+        IpReinstatementReader reinstatements, ILogger<RenewalRightGuard> logger)
     {
         _lease = lease ?? throw new ArgumentNullException(nameof(lease));
         _periods = periods ?? throw new ArgumentNullException(nameof(periods));
         _inputs = inputs ?? throw new ArgumentNullException(nameof(inputs));
         _entities = entities ?? throw new ArgumentNullException(nameof(entities));
+        _reinstatements = reinstatements ?? throw new ArgumentNullException(nameof(reinstatements));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -91,10 +99,11 @@ internal sealed class RenewalRightGuard
     /// <see cref="RenewalInputsReader.DecidesHeldItem"/> as the switch's one place. Its caller is <see cref="HeldRenewalItem"/>.
     /// </summary>
     /// <param name="request">The item's own run, source Action and right, the inputs recorded for it, and no intents.</param>
-    public Session BeginHeldItem(PlanExecutionRequest request)
+    /// <param name="throughPeriod">The last term the item's period covers, where its own plan says it; else the period itself.</param>
+    public Session BeginHeldItem(PlanExecutionRequest request, int throughPeriod)
     {
         ArgumentNullException.ThrowIfNull(request);
-        return new Session(this, request, RenewalWriteKind.HeldItem, underRelease: null);
+        return new Session(this, request, RenewalWriteKind.HeldItem, underRelease: null, throughPeriod);
     }
 
     /// <summary>Which kind of write a session guards: each asks its own place whether the comparison decides.</summary>
@@ -117,10 +126,11 @@ internal sealed class RenewalRightGuard
         private readonly PlanExecutionRequest _request;
         private readonly RenewalWriteKind _kind;
         private readonly string? _underRelease;
+        private readonly int? _throughPeriod;
         private string? _token;
 
-        internal Session(RenewalRightGuard guard, PlanExecutionRequest request, RenewalWriteKind kind, string? underRelease) =>
-            (_guard, _request, _kind, _underRelease) = (guard, request, kind, underRelease);
+        internal Session(RenewalRightGuard guard, PlanExecutionRequest request, RenewalWriteKind kind, string? underRelease, int? throughPeriod = null) =>
+            (_guard, _request, _kind, _underRelease, _throughPeriod) = (guard, request, kind, underRelease, throughPeriod);
 
         /// <summary>Whether the comparison decides, asked at every use: each kind of write has its one place in <see cref="RenewalInputsReader"/>.</summary>
         internal bool Decides => _kind switch
@@ -191,14 +201,14 @@ internal sealed class RenewalRightGuard
 
         /// <summary>
         /// What the comparison says now about what another run of this right recorded (task 405ae): that run's own Action and family, the same reads, the same decision and
-        /// no proof, so no write. For a held item of another Action, which this session's run only shows.
+        /// no proof, so no write. For a held item of another Action, which this session's run only shows. The answer says what the period's row is at that read, too.
         /// </summary>
         /// <exception cref="RenewalGuardUnavailableException">A read is not available now.</exception>
-        public async Task<RenewalInputsAnswer> LookAtRunAsync(Guid action, Guid? family, RenewalInputs recorded, string ruleKey, int period, CancellationToken ct)
+        public async Task<RenewalInputsNow> LookAtRunAsync(Guid action, Guid? family, RenewalInputs recorded, string ruleKey, int period, CancellationToken ct)
         {
             ArgumentNullException.ThrowIfNull(recorded);
             await using var other = new Session(_guard, _request with { ActionEventId = action, FamilyId = family, RenewalInputs = recorded }, _kind, _underRelease);
-            return (await other.LookAsync(ruleKey, period, ct).ConfigureAwait(false)).Now.Inputs;
+            return (await other.LookAsync(ruleKey, period, ct).ConfigureAwait(false)).Now;
         }
 
         /// <summary>The comparison, and whether a write may follow it. "Cannot be computed" is thrown while the comparison decides: it is retried.</summary>
@@ -216,10 +226,13 @@ internal sealed class RenewalRightGuard
         {
             _guard._logger.LogWarning("[RULES-RENEWAL] run {RunId}: right {RightId}, period {Period}: a read before the write faulted ({ExceptionType}).",
                 _request.RunId, _request.RightId, period, ex.GetType().Name);
-            return new RenewalGuardUnavailableException(ExecutorCodes.RenewalInputsUnavailable);
+            return new RenewalGuardUnavailableException(ExecutorCodes.RenewalInputsUnavailable, IpReinstatementUnreadException.IsCauseOf(ex));
         }
 
-        /// <summary>The comparison for a person to look at, while it decides nothing: a read that faults, or a run that recorded nothing, is "cannot be computed".</summary>
+        /// <summary>
+        /// The comparison for a person to look at, while it decides nothing: a read that faults, or a run that recorded nothing, is "cannot be computed". The one
+        /// fault that is thrown, as while it decides, is that the right's reinstatements cannot be read: that is never an answer (task 405d).
+        /// </summary>
         private async Task<RenewalInputsNow> AskForReviewAsync(string ruleKey, int period, CancellationToken ct)
         {
             try
@@ -227,7 +240,7 @@ internal sealed class RenewalRightGuard
                 var now = await _guard._inputs.AskAsync(_request, ruleKey, period, _underRelease, ct).ConfigureAwait(false);
                 return _request.RenewalInputs is null ? now with { Inputs = RenewalInputsAnswer.NotComputable } : now;
             }
-            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            catch (Exception ex) when (!IpReinstatementUnreadException.IsCauseOf(ex) && (ex is not OperationCanceledException || !ct.IsCancellationRequested))
             {
                 _guard._logger.LogWarning("[RULES-RENEWAL] run {RunId}: right {RightId}, period {Period}: the plan's inputs could not be read ({ExceptionType}); its Tasks are not held back.",
                     _request.RunId, _request.RightId, period, ex.GetType().Name);
@@ -235,14 +248,17 @@ internal sealed class RenewalRightGuard
             }
         }
 
-        /// <summary>The proof's last read of the period's row. While the comparison decides nothing, a read that faults says nothing about the period.</summary>
+        /// <summary>
+        /// The proof's last read of the period's row. While the comparison decides nothing, a row that cannot be read says nothing about the period, unless the
+        /// right's reinstatements leave the period behind (<see cref="IpRenewalRowReader.ReadPeriodStateAsync"/>); reinstatements that cannot be read are never an answer.
+        /// </summary>
         private async Task<IpRenewalPeriodRowState> ReadLastAsync(int period, bool decides, CancellationToken ct)
         {
             try
             {
                 return await ReadPeriodRowAsync(period, ct).ConfigureAwait(false);
             }
-            catch (RenewalGuardUnavailableException) when (!decides)
+            catch (RenewalGuardUnavailableException ex) when (!decides && !ex.ReinstatementUnread)
             {
                 return IpRenewalPeriodRowState.NoRow;
             }
@@ -256,19 +272,76 @@ internal sealed class RenewalRightGuard
             return new RenewalPass(null, now);
         }
 
-        /// <summary>What the period's own row says now, whichever way the switch stands. A read that faults is not an answer.</summary>
-        /// <exception cref="RenewalGuardUnavailableException">The row could not be read.</exception>
+        /// <summary>
+        /// What the period's own row says now, whichever way the switch stands. A read that faults is not an answer, except of the row of a period that the right's
+        /// reinstatements leave behind: that period is finished without it.
+        /// </summary>
+        /// <exception cref="RenewalGuardUnavailableException">The row, or the right's reinstatements, could not be read.</exception>
         public async Task<IpRenewalPeriodRowState> ReadPeriodRowAsync(int period, CancellationToken ct)
         {
             try
             {
-                return await IpRenewalRowReader.ReadPeriodStateAsync(_guard._entities, _request.RightId, period, ct).ConfigureAwait(false);
+                return await IpRenewalRowReader.ReadPeriodStateAsync(
+                    _guard._entities, _guard._reinstatements, _request.RightId, period, ThroughOf(period), _guard._logger, ct).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
                 _guard._logger.LogWarning("[RULES-RENEWAL] run {RunId}: right {RightId}, period {Period}: the period's row could not be read ({ExceptionType}).",
                     _request.RunId, _request.RightId, period, ex.GetType().Name);
-                throw new RenewalGuardUnavailableException(ExecutorCodes.RenewalInputsUnavailable);
+                throw new RenewalGuardUnavailableException(ExecutorCodes.RenewalInputsUnavailable, IpReinstatementUnreadException.IsCauseOf(ex));
+            }
+        }
+
+        /// <summary>The last term <paramref name="period"/> covers: as the plan's raise says, or as the caller did for a held item; else the period itself.</summary>
+        private int ThroughOf(int period) =>
+            _request.Plan.Intents.OfType<RaiseRenewalIntent>().Where(r => r.PeriodNumber == period).Max(r => r.ThroughPeriodNumber) ?? _throughPeriod ?? period;
+
+        /// <summary>
+        /// Whether a check pass may not be made for one period, and with which code; null: it may (task 405d). A period at or below the skip limit of the right's
+        /// reinstatements is finished; while a reinstatement of the right is not trusted, no period of it can be told. The same in both positions of the switch.
+        /// </summary>
+        /// <param name="period">The period.</param>
+        /// <param name="throughPeriod">The last period it covers.</param>
+        /// <param name="ct">The caller's cancellation.</param>
+        /// <exception cref="RenewalGuardUnavailableException">The right's reinstatements cannot be read now.</exception>
+        public async Task<string?> CheckPassRefusalAsync(int period, int throughPeriod, CancellationToken ct) =>
+            RefusalOf(await ReadReinstatementAsync(period, ct).ConfigureAwait(false), period, throughPeriod);
+
+        /// <summary>
+        /// THE one place that says what the right's reinstatement leaves of one period (task 405d), for a check pass and for a held item: the period cannot be told
+        /// while it is not trusted (<see cref="ExecutorCodes.PeriodOutcomeUnknown"/>), or it is at or below the skip limit (<see cref="ExecutorCodes.PeriodSettled"/>);
+        /// null: neither.
+        /// </summary>
+        internal static string? RefusalOf(IpLastingReinstatement reinstatement, int period, int throughPeriod) =>
+            reinstatement is IpLastingReinstatement.NotTrusted ? ExecutorCodes.PeriodOutcomeUnknown
+            : IpRenewalRowReader.IsPeriodSkipped(period, throughPeriod, reinstatement.SkippedThroughPeriod) ? ExecutorCodes.PeriodSettled
+            : null;
+
+        /// <summary>
+        /// THE one comparison of two reads of the right's reinstatement around the read of the facts (task 405d), for a held item and for a recalculation's date: both
+        /// found none, or both found one with the same three values a plan is made from. One that is not trusted is never the same as another.
+        /// </summary>
+        internal static bool AreSame(IpLastingReinstatement? first, IpLastingReinstatement last) => (first, last) switch
+        {
+            (IpLastingReinstatement.None, IpLastingReinstatement.None) => true,
+            (IpLastingReinstatement.Found a, IpLastingReinstatement.Found b) =>
+                a.Limit == b.Limit && a.Facts.Answers.ReinstatedOn == b.Facts.Answers.ReinstatedOn && a.Facts.HasDesignItemRows == b.Facts.HasDesignItemRows,
+            _ => false,
+        };
+
+        /// <summary>The right's lasting reinstatement, read now (task 405d).</summary>
+        /// <param name="period">The period it is asked for (for the log).</param>
+        /// <param name="ct">The caller's cancellation.</param>
+        /// <exception cref="RenewalGuardUnavailableException">It cannot be read now. Never answered as "none".</exception>
+        public async Task<IpLastingReinstatement> ReadReinstatementAsync(int period, CancellationToken ct)
+        {
+            try
+            {
+                return await IpRenewalRowReader.ReadReinstatementAsync(_guard._reinstatements, _request.RightId, _guard._logger, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                throw Faulted(period, ex);
             }
         }
 

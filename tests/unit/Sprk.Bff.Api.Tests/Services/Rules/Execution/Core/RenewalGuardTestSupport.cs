@@ -86,6 +86,36 @@ internal static class RenewalGuards
         return entities.Object;
     }
 
+    /// <summary>IP's reader of the reinstatements <paramref name="records"/> gives at each read; a fault it throws is a query that failed.</summary>
+    public static IpReinstatementReader Reinstatements(Func<IReadOnlyList<Entity>> records)
+    {
+        var entities = new Mock<IGenericEntityService>(MockBehavior.Strict);
+        entities.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => Shared.Ip.IpReinstatementSamples.IsSearch(q)), It.IsAny<CancellationToken>()))
+            .Returns(() => Task.FromResult(new EntityCollection([.. records()])));
+        return Shared.Ip.IpReinstatementSamples.Reader(entities.Object);
+    }
+
+    /// <summary><paramref name="facts"/> with what the fact document says of the right's reinstatements in <paramref name="records"/>, by IP's own reader: nothing
+    /// without one (task 405d).</summary>
+    public static Spaarke.Rules.Evaluation.FactSnapshot WithReinstatement(
+        Spaarke.Rules.Evaluation.FactSnapshot facts, Guid rightId, IReadOnlyList<Entity> records)
+    {
+        var reader = Reinstatements(() => records);
+        IReadOnlyList<KeyValuePair<string, FactValue>> said = reader.ReadAsync([rightId], reader.NewIdentities(), CancellationToken.None).GetAwaiter().GetResult()[rightId] switch
+        {
+            IpLastingReinstatement.Found found =>
+            [
+                new("asset.renewal.reinstatement.skippedThroughPeriod", found.Limit is { } limit ? FactValue.OfInteger(limit) : FactValue.Null),
+                new("asset.renewal.reinstatement.reinstatedOn", FactValue.OfDate(LocalDate.FromDateOnly(found.Facts.Answers.ReinstatedOn))),
+                new("asset.renewal.reinstatement.hasDesignItemRows", FactValue.OfBoolean(found.Facts.HasDesignItemRows)),
+            ],
+            IpLastingReinstatement.NotTrusted => [new("asset.unavailableFacts", FactValue.OfCodes(["renewal.reinstatement"]))],
+            _ => [],
+        };
+        return Spaarke.Rules.Evaluation.FactSnapshot.Create(
+            facts.Names.Select(n => KeyValuePair.Create(n, facts.TryGet(n, out var value) ? value : FactValue.Null)).Concat(said));
+    }
+
     /// <summary>The real W3 over <paramref name="entities"/>, for its state read only.</summary>
     public static IpRenewalPeriodWriter StateReader(IGenericEntityService entities)
     {
@@ -96,17 +126,19 @@ internal static class RenewalGuards
             Shared.Ip.IpReinstatementSamples.NoneReader(), NullLogger<IpRenewalPeriodWriter>.Instance);
     }
 
-    public static RenewalRightGuard Guard(IGenericEntityService? entities = null, RenewalInputsReader? inputs = null, IScheduledJobLease? lease = null)
+    public static RenewalRightGuard Guard(IGenericEntityService? entities = null, RenewalInputsReader? inputs = null, IScheduledJobLease? lease = null, IpReinstatementReader? reinstatements = null)
     {
         var rows = entities ?? NoRows();
-        return new RenewalRightGuard(lease ?? new ProcessLocalScheduledJobLease(), StateReader(rows), inputs ?? new RenewalInputsDouble(rows), rows, NullLogger<RenewalRightGuard>.Instance);
+        return new RenewalRightGuard(lease ?? new ProcessLocalScheduledJobLease(), StateReader(rows), inputs ?? new RenewalInputsDouble(rows), rows,
+            reinstatements ?? Shared.Ip.IpReinstatementSamples.NoneReader(), NullLogger<RenewalRightGuard>.Instance);
     }
 
     /// <summary>A plan executor with the guards over <paramref name="entities"/> (none: an environment with no rows).</summary>
     public static PlanExecutor Executor(
         OutcomeHandlerRegistry handlers, IEngineEventCreator creator, GateSettings? settings = null, ILogger<PlanExecutor>? logger = null,
-        IGenericEntityService? entities = null, RenewalInputsReader? inputs = null, IScheduledJobLease? lease = null, IGenericEntityService? tasks = null) =>
-        new(handlers, creator, settings ?? GateSettings.None, Guard(entities, inputs, lease), new RenewalPeriodTaskGuard(tasks ?? NoRows(), NullLogger<RenewalPeriodTaskGuard>.Instance),
+        IGenericEntityService? entities = null, RenewalInputsReader? inputs = null, IScheduledJobLease? lease = null, IGenericEntityService? tasks = null,
+        IpReinstatementReader? reinstatements = null) =>
+        new(handlers, creator, settings ?? GateSettings.None, Guard(entities, inputs, lease, reinstatements), new RenewalPeriodTaskGuard(tasks ?? NoRows(), NullLogger<RenewalPeriodTaskGuard>.Instance),
             Events(tasks ?? NoRows()), new RunRecorder(tasks ?? NoRows(), new RecordOwnershipResolverDouble(), TimeProvider.System, NullLogger<RunRecorder>.Instance),
             logger ?? NullLogger<PlanExecutor>.Instance);
 

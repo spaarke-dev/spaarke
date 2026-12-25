@@ -24,7 +24,7 @@ namespace Spaarke.Rules.Tests.Evaluation.Cycles;
 /// <para><b>When this fails after a change of the planner.</b> Add a line at the end of <see cref="History"/> and raise the number; never correct a line.
 /// A line stands for a planner that stored plans were made with, so its number cannot get another meaning.</para>
 /// <para><b>What the text has.</b> Every stated value of the plan's intents and diagnostics: dates, period, slot, member Tasks, standing decision and the
-/// kinds of refusal. Not what explains or names a run: <see cref="NotDeciding"/>. The inputs are <c>tests/fixtures/renewal-planner</c>, not the released
+/// kinds of refusal; and the periods it passed over, when there are any. Not what explains or names a run: <see cref="NotDeciding"/>. The inputs are <c>tests/fixtures/renewal-planner</c>, not the released
 /// content, so a content change is not a planner change. A new case, or a change of an input, changes the hash too and needs a new line.</para>
 /// <para><b>What this cannot catch.</b> A change that no case shows: whoever makes one adds a case. And somebody who edits an old line and
 /// <see cref="Pin"/> with it: the pin makes that a second, deliberate edit that a review sees, not an impossible one.</para>
@@ -39,10 +39,11 @@ public sealed class RenewalPlannerPairTests
     [
         new(1, "31ebe5759f980b43db007166760fffa7", "The first number: the planner with the standing instruction by period and both sides of a period that is not renewed."),
         new(2, "754b1fb04b2329aa238d83d5f1467f19", "Two more cases, no other plan: a rule's range that is the cycle date alone, and an open period that is not the first term of its payment."),
+        new(3, "9099d888fdce99b85f46a8538a35f32b", "A reinstated right: its limit, its day and the periods passed over, and the two states that stop its plan. No other plan of the cases before."),
     ];
 
     /// <summary>How many lines are closed, and the hash chained over them (<see cref="Chain"/>). Every line of <see cref="History"/> is closed once it is merged.</summary>
-    private static readonly (int Lines, string Chain) Pin = (2, "270d7e5557975355b0109ab8fec74b0d");
+    private static readonly (int Lines, string Chain) Pin = (3, "d7e9898d21d52420edbb8db8bac37cee");
 
     private static readonly Lazy<IReadOnlyDictionary<string, JsonObject>> Rules = new(() =>
         JsonNode.Parse(File.ReadAllText(RepoPath("tests", "fixtures", "renewal-planner", "rules.json")))!.AsArray()
@@ -219,6 +220,12 @@ public sealed class RenewalPlannerPairTests
                 Members(text.Append("  said"), diagnostic);
                 text.Append('\n');
             }
+
+            foreach (var passed in plan.PassedOver)
+            {
+                Members(text.Append("  passed over"), passed);
+                text.Append('\n');
+            }
         }
 
         return text.ToString();
@@ -357,7 +364,51 @@ public sealed class RenewalPlannerPairTests
         yield return ("paid elsewhere before the service start is refused", Case(Patent("2023-08-15"), edit: c => c["paidOtherChannelBeforeServiceStart"] = true));
         yield return ("a series per class is refused", Case(Patent("2023-08-15"), edit: c => c["granularity"] = "class"));
         yield return ("outside the calendar", Case(Trademark("2022-03-01"), Registered));
+
+        // A reinstated right (task 405d). Its first fee is due on 2026-06-13 and payable through Monday 2026-12-14, the second one through 2030-12-13.
+        var lapsed = Patent("2022-12-13");
+        yield return ("reinstated, the lapsed period is at the limit", Case(Reinstated(lapsed.Recorded(1, null), 1)));
+        yield return ("reinstated, no period had lapsed, on the last payable day", Case(Reinstated(lapsed, null, "2026-12-14")));
+        yield return ("reinstated, no period had lapsed, after the last payable day", Case(Reinstated(lapsed, null, "2026-12-15")));
+        yield return ("reinstated, seen after the last payable day", Case(Reinstated(lapsed, null, "2026-12-14"), asOf: new(2027, 6, 1)));
+        yield return ("reinstated, nothing recorded above the limit, the next period passed since", Case(Reinstated(Patent("2015-06-16").Recorded(1, null), 1, "2023-06-01")));
+        yield return ("reinstated, a period recorded above the limit, seen after the next one's last payable day", Case(Reinstated(lapsed.Recorded(1, 1), null, "2026-12-14"), asOf: new(2030, 12, 20)));
+        yield return ("reinstated reissue, only the parent's period above the limit, the next one passed since", Case(
+            Reinstated(Reissue("2024-06-04", "2015-06-16").With("asset.parent.lastPaidPeriod", Whole(1)), null, "2023-06-01")));
+        yield return ("reinstated, without grace, after the due date", Case(Reinstated(lapsed, null, "2026-06-16"), edit: c => Remove(c, "grace", "windowOpenBefore")));
+        yield return ("reinstated, the limit is above what is recorded", Case(Reinstated(Patent("2019-08-13").Recorded(1, 1), 2)));
+        yield return ("reinstated, a later period paid", Case(Reinstated(Patent("2019-08-13").Recorded(2, 2), 1)));
+        yield return ("reinstated reissue, the parent paid above the limit", Case(Reinstated(Reissue("2024-06-04", "2016-02-16").With("asset.parent.lastPaidPeriod", Whole(2)), 1)));
+        yield return ("reinstated, abandoned just above the limit", Case(Reinstated(lapsed.Recorded(2, 1), 1)));
+        yield return ("reinstated, the Action says the period at the limit was abandoned", Case(Reinstated(lapsed, 1), regarding: AbandonedTask("period:1/due")));
+        yield return ("reinstated, the Action says the period above the limit was abandoned", Case(Reinstated(lapsed, 1), regarding: AbandonedTask("period:2/due")));
+        yield return ("reinstated, two terms in one payment abandoned, the limit is the first", Case(
+            Reinstated(Trademark("2017-03-01"), 1), Registered, c => c["termsPerBlock"] = 2, regarding: AbandonedTask("period:1/due")));
+        yield return ("reinstated, an open period above the limit", Case(Reinstated(lapsed.Recorded(1, null), 1, "2030-12-16").With("asset.renewal.openPeriodNumber", Whole(2))));
+        yield return ("reinstated, no period left", Case(Reinstated(Patent("2015-06-16"), 2, "2027-07-01")));
+        yield return ("reinstated, a last payable day outside the calendar", Case(Reinstated(Patent("2019-08-13"), null)));
+        yield return ("reinstated, a last payable day outside the calendar, 31 days before", Case(Reinstated(Patent("2019-08-13"), null, "2023-09-13"), asOf: new(2023, 9, 13)));
+        yield return ("reinstated, a last payable day outside the calendar, 32 days before", Case(Reinstated(Patent("2019-08-13"), null, "2023-09-14"), asOf: new(2023, 9, 14)));
+        yield return ("reinstated, a last payable day outside the calendar, 31 days before the as-of date", Case(Reinstated(Patent("2019-08-13"), null, "2023-08-20"), asOf: new(2023, 9, 13)));
+        yield return ("reinstated, a last payable day outside the calendar, 32 days before the as-of date", Case(Reinstated(Patent("2019-08-13"), null, "2023-08-20"), asOf: new(2023, 9, 14)));
+        yield return ("reinstated, an open period after one that has passed", Case(Reinstated(lapsed, null, "2026-12-15").With("asset.renewal.openPeriodNumber", Whole(2))));
+        yield return ("reinstated, an open period after one whose last payable day is not known", Case(
+            Reinstated(Patent("2019-08-13"), null, "2023-09-13").With("asset.renewal.openPeriodNumber", Whole(2))));
+        yield return ("reinstated, outside the rule's range after a period that has passed", Case(
+            Reinstated(lapsed, null, "2026-12-15"), edit: c => c["appliesWhenCycleDate"] = new JsonObject { ["to"] = "2026-12-31" }));
+        yield return ("reinstated, with renewal rows of a design item", Case(Reinstated(lapsed, 1).With(ReinstatementFact + "hasDesignItemRows", FactValue.OfBoolean(true))));
+        yield return ("reinstated, the day of it missing", Case(Reinstated(lapsed, 1).Without(ReinstatementFact + "reinstatedOn")));
+        yield return ("the reinstatement is not trusted", Case(lapsed.With("asset.renewal.openPeriodNumber", Whole(1)).With("asset.unavailableFacts", FactValue.OfCodes(["renewal.reinstatement"]))));
     }
+
+    private const string ReinstatementFact = "asset.renewal.reinstatement.";
+
+    /// <summary>The right with a reinstatement on <paramref name="on"/> that leaves the periods through <paramref name="limit"/> behind.</summary>
+    private static Dictionary<string, FactValue> Reinstated(Dictionary<string, FactValue> facts, long? limit, string on = "2026-12-01") => facts
+        .With(ReinstatementFact + "skippedThroughPeriod", Whole(limit)).With(ReinstatementFact + "reinstatedOn", Day(on))
+        .With(ReinstatementFact + "hasDesignItemRows", FactValue.OfBoolean(false));
+
+    private static ActionRegarding AbandonedTask(string member) => new() { BlockId = "period", MemberKey = member, Outcome = ContentCompletionOutcome.Abandoned };
 
     private static void Remove(JsonObject cycle, params string[] names)
     {

@@ -79,7 +79,7 @@ public sealed class RenewalComparisonTests
     private static readonly RenewalTaskRow DueTask = Task("due", Due, 1);
     private static readonly RenewalTaskRow GraceTask = Task("grace", GraceEnd, 2);
     private static readonly RenewalTaskRow InstructionTask = Task("instruction", Instruct, 3);
-    private static readonly RenewalRowState Row = new() { Id = Id(100), Period = N, Trusted = true, Outcome = RenewalPeriodOutcome.NoOutcome, DueDate = Due };
+    private static readonly RenewalRowState Row = new() { Id = Id(100), Period = N, PeriodsCovered = null, Trusted = true, Outcome = RenewalPeriodOutcome.NoOutcome, DueDate = Due };
 
     /// <summary>The usual period, wholly there and agreeing.</summary>
     private static readonly RenewalComparisonInput Whole = new()
@@ -89,6 +89,7 @@ public sealed class RenewalComparisonTests
         Tasks = [DueTask, GraceTask, InstructionTask],
         Rows = [Row],
         LastRecordedPeriod = 1,
+        SkippedThroughPeriod = null,
         UnreadableHistory = null,
         UnreadableParentHistory = null,
         Run = null,
@@ -1175,4 +1176,94 @@ public sealed class RenewalComparisonTests
         Assert.Equal(RememberedN, Compare(input).Remember);
         Assert.DoesNotContain(RenewalCheckCodes.CouldNotPlan, Codes(Whole with { Rows = [Row, unknown with { Period = N - 1, Trusted = false }] }));
     }
+
+    // ── a reinstated right (task 405d): N is planned, and N - 1 is at the skip limit ─────────────────────────────────
+
+    private static readonly RenewalRowState LeftBehind = Row with { Id = Id(101), Period = N - 1 };
+    private static readonly RenewalTaskRow LeftBehindDue = Task("due", Due.PlusYears(-4), 11, N - 1);
+    private static readonly RenewalComparisonInput Reinstated = Whole with { Rows = [LeftBehind, Row], LastRecordedPeriod = null, SkippedThroughPeriod = N - 1 };
+
+    [Fact(DisplayName = "405d: the open row of a period at the skip limit is no second open period; without the limit it is one")]
+    public void ASkippedRow_IsNotOpen()
+    {
+        Only(RenewalCheckCodes.Equal, Reinstated);
+        Assert.Contains(RenewalCheckCodes.TwoOpenPeriods, Codes(Reinstated with { SkippedThroughPeriod = null }));
+        Assert.Contains(RenewalCheckCodes.TwoOpenPeriods, Codes(Reinstated with { Rows = [LeftBehind with { PeriodsCovered = 2 }, Row] })); // it ends above the limit
+        Assert.Contains(RenewalCheckCodes.TwoOpenPeriods, Codes(Reinstated with { Rows = [Row, LeftBehind with { Period = N + 1 }] })); // it is above the limit
+    }
+
+    [Theory(DisplayName = "405d: a period at or below the skip limit that was planned before is not said as moved, with a row or without one")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ASkippedPeriod_DidNotMove(bool withRow)
+    {
+        var input = Reinstated with { Rows = withRow ? [LeftBehind, Row] : [Row], Remembered = new RenewalMemory { ExpectedPeriod = N - 1 } };
+        var outcome = Compare(input);
+        Assert.Equal([RenewalCheckCodes.Equal], outcome.Results.Select(r => r.Code));
+        Assert.Equal(N, outcome.Remember.ExpectedPeriod);
+        Assert.Contains(RenewalCheckCodes.PeriodMoved, Codes(input with { SkippedThroughPeriod = null }));
+    }
+
+    [Fact(DisplayName = "405d: closed Tasks of a period at the skip limit ask nobody to confirm it; its open ones are said as left over, from a lapsed period")]
+    public void ASkippedPeriodsTasks()
+    {
+        RenewalComparisonInput With(params RenewalTaskRow[] tasks) => Reinstated with { Tasks = [.. Whole.Tasks, .. tasks] };
+
+        foreach (var tasks in new[] { Closed(LeftBehindDue), [Native(LeftBehindDue)] })
+        {
+            Only(RenewalCheckCodes.Equal, With(tasks));
+            Assert.Contains(RenewalCheckCodes.NeedsConfirming, Codes(With(tasks) with { SkippedThroughPeriod = null }));
+        }
+
+        var left = Only(RenewalCheckCodes.OpenTasksLeft, With(LeftBehindDue));
+        Assert.Equal((N - 1, "lapsed_period"), (left.Period, left.Reason));
+        Assert.Equal([LeftBehindDue.Id], left.RowIds);
+        Assert.Null(Compare(With(LeftBehindDue) with { SkippedThroughPeriod = null }).Results.Single(r => r.Code == RenewalCheckCodes.OpenTasksLeft).Reason);
+
+        // Also for a right that is closed again.
+        Assert.Equal("lapsed_period", Only(RenewalCheckCodes.OpenTasksLeft,
+            With(LeftBehindDue) with { Tasks = [LeftBehindDue], RightClosed = true, Remembered = RenewalMemory.None }).Reason);
+    }
+
+    [Theory(DisplayName = "405d: an outcome and a close that contradict each other are history at the skip limit, and are said above it")]
+    [InlineData(RenewalPeriodOutcome.Abandoned, ContentCompletionOutcome.Completed)]
+    [InlineData(RenewalPeriodOutcome.Paid, ContentCompletionOutcome.Waived)]
+    public void ASkippedPeriod_ContradictsNothing(RenewalPeriodOutcome outcome, ContentCompletionOutcome close)
+    {
+        var input = Reinstated with { Rows = [LeftBehind with { Outcome = outcome }, Row], Tasks = [.. Whole.Tasks, .. Closed(close, LeftBehindDue)] };
+        Only(RenewalCheckCodes.Equal, input);
+        Assert.Contains(RenewalCheckCodes.ContradictsPayment, Codes(input with { SkippedThroughPeriod = null }));
+        Assert.Contains(RenewalCheckCodes.ContradictsPayment, Codes(input with { SkippedThroughPeriod = N - 2 }));
+    }
+
+    [Fact(DisplayName = "405d: a period at the skip limit is settled whatever is expected: nothing of it is missing, and it is not started")]
+    public void ASkippedPeriod_IsSettled()
+    {
+        var input = Nothing with { SkippedThroughPeriod = N };
+        Assert.Equal(RenewalComparison.PeriodDecidedReason, Only(RenewalCheckCodes.Equal, input).Reason);
+        Assert.Equal(RenewalComparison.PeriodDecidedReason, Only(RenewalCheckCodes.Equal, input with { Rows = [Row] }).Reason);
+        Only(RenewalCheckCodes.Start, input with { SkippedThroughPeriod = null });
+    }
+
+    [Fact(DisplayName = "405d: a reinstatement that is not trusted is the only result, with its reason, whatever is stored: no Task is asked about, nothing is started, and what was remembered stays")]
+    public void AReinstatementThatIsNotTrusted_IsTheOnlyResult()
+    {
+        var expected = None(ExpectedRenewalCodes.ReinstatementNotTrusted, ExpectedRenewalStatus.CouldNotPlan);
+        foreach (var input in new[] { Whole, Nothing, Whole with { Rows = [LeftBehind, Row], Tasks = Closed(DueTask) }, Nothing with { Rows = [Row with { Outcome = null }] } })
+        {
+            var asked = input with { Expected = expected, Remembered = RememberedN };
+            var result = Only(RenewalCheckCodes.CouldNotPlan, asked);
+            Assert.Equal("reinstatement_not_trusted", result.Reason);
+            Assert.Equal(RememberedN, Compare(asked).Remember);
+        }
+    }
+
+    [Fact(DisplayName = "405d: a reinstated right with renewal rows of a design item could not be planned, with its reason; it is not started")]
+    public void AReinstatedRightWithDesignItems_CouldNotBePlanned() =>
+        Assert.Equal("reinstatement_design_items",
+            Only(RenewalCheckCodes.CouldNotPlan, Nothing with { Expected = None(ExpectedRenewalCodes.ReinstatementDesignItems, ExpectedRenewalStatus.CouldNotPlan) }).Reason);
+
+    [Fact(DisplayName = "405d: a row at the skip limit whose outcome this build does not know is still not known")]
+    public void ASkippedRowWithAnUnknownOutcome_StaysUnknown() =>
+        Assert.Equal(ExecutorCodes.NeighbourOutcomeUnknown, Only(RenewalCheckCodes.CouldNotPlan, Reinstated with { Rows = [LeftBehind with { Outcome = null }, Row] }).Reason);
 }

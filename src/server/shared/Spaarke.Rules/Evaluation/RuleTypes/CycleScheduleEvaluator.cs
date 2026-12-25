@@ -34,7 +34,9 @@ namespace Spaarke.Rules.Evaluation.RuleTypes;
 /// Action that arrives while the right is outside the start stages plans no intent and says so with an informational
 /// <see cref="PlanDiagnosticKind.NotStarted"/> (review R4c-7). A right whose renewal scope is off plans no intent and says so with an
 /// informational <see cref="PlanDiagnosticKind.ScopeOff"/> (task 405c). An abandoned period, a complete series and a cycle date outside the
-/// rule's range each plan no intent and say so with their own informational kind (task 405k): an empty plan always has its reason.</para>
+/// rule's range each plan no intent and say so with their own informational kind (task 405k): an empty plan always has its reason.
+/// A reinstated right whose reinstatement is not trusted, or that has renewal rows of a design item, plans no intent and says so for review (task 405d); the
+/// periods a reinstated right's plan passes over are beside the plan (<see cref="OutcomePlan.PassedOver"/>).</para>
 /// </remarks>
 internal static class CycleScheduleEvaluator
 {
@@ -53,6 +55,14 @@ internal static class CycleScheduleEvaluator
 
         var facts = run.Facts.Fork();
         var result = CyclePlanner.Plan(run.Context, cycle, facts);
+        plan.AddAll(result.PassedOver.Select(passed => new RenewalPeriodPassedOver
+        {
+            RuleKey = rule.RuleKey,
+            Period = passed.Period.FirstTerm,
+            ThroughPeriod = passed.Period.LastTerm,
+            LastPayableDay = passed.LastPayableDay,
+            NotRolled = passed.NotRolled,
+        }));
         switch (result.Kind)
         {
             case CyclePlanKind.Missing:
@@ -80,6 +90,14 @@ internal static class CycleScheduleEvaluator
             case CyclePlanKind.ScopeOff:
                 // Decided, and said (task 405c): the right's scope switches renewal planning off. Information only.
                 plan.Add(Diagnostics.ScopeOff(rule.RuleKey, result.Scope!));
+                return;
+
+            case CyclePlanKind.ReinstatementNotTrusted:
+                plan.Add(Diagnostics.ReinstatementNotTrusted(rule.RuleKey));
+                return;
+
+            case CyclePlanKind.ReinstatementDesignItems:
+                plan.Add(Diagnostics.ReinstatementDesignItems(rule.RuleKey));
                 return;
 
             case CyclePlanKind.Abandoned:

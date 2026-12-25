@@ -23,6 +23,27 @@ namespace Spaarke.Rules.Tests.Timeline;
 /// </remarks>
 public sealed class TimelineProjectionTests
 {
+    [Fact(DisplayName = "405d: the timeline of a reinstated right shows the periods its plans have: the reinstatement stays in every later step")]
+    public void ReinstatedRight_ShowsWhatItsPlansHave()
+    {
+        // Annuities on 20 February. Period 7 (2025) is open; 8 (2026-02-20, no grace) could not be paid on the day of the reinstatement, so 9 follows 7.
+        var facts = InForce("2020-02-18", 6, 6, 7);
+        Assert.Equal(["period:8", "period:9"], Periods(facts));
+        foreach (var (name, value) in new[]
+        {
+            ("skippedThroughPeriod", FactValue.OfInteger(5)), ("reinstatedOn", FactValue.OfDate(Fixtures.Date("2026-10-01"))), ("hasDesignItemRows", FactValue.OfBoolean(false)),
+        })
+        {
+            facts = With(facts, "asset.renewal.reinstatement." + name, value);
+        }
+
+        Assert.Equal(["period:9", "period:10"], Periods(facts));
+
+        static List<string> Periods(FactSnapshot facts) =>
+            TimelineProjector.Project(Context(facts, [Annuity()], [RecordedGrant("2020-02-18")]), Settings("P2Y", 50)).Items
+                .Where(i => i.Kind == ProjectedItemKind.RenewalPeriod).OrderBy(i => i.Date).Select(i => i.MemberKey).Take(2).ToList();
+    }
+
     // ── AC-1: a filed US utility application ────────────────────────────────────────────────────────────────────────
 
     [Fact(DisplayName = "AC-1: a filed US utility application projects its first office action window and later fee cycles up to the horizon")]

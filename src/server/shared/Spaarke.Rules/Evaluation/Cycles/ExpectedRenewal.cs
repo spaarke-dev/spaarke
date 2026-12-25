@@ -24,7 +24,7 @@ public static class ExpectedRenewalCodes
     /// <summary>A period is expected (<see cref="ExpectedRenewalStatus.Planned"/>).</summary>
     public const string Planned = "planned";
 
-    /// <summary>Nothing due: the latest recorded period was abandoned.</summary>
+    /// <summary>Nothing due: the latest recorded period was abandoned. For a reinstated right that is a period above the limit of its reinstatement.</summary>
     public const string Abandoned = "abandoned";
 
     /// <summary>Nothing due: every period of the series is recorded or past.</summary>
@@ -62,6 +62,12 @@ public static class ExpectedRenewalCodes
 
     /// <summary>Could not plan: a date of the period is outside the calendar's coverage.</summary>
     public const string OutsideCalendarCoverage = "outside_calendar_coverage";
+
+    /// <summary>Could not plan: the right's latest reinstatement is not trusted (task 405d).</summary>
+    public const string ReinstatementNotTrusted = "reinstatement_not_trusted";
+
+    /// <summary>Could not plan: the right was reinstated and has renewal rows of a design item; the engine plans per right (task 405d).</summary>
+    public const string ReinstatementDesignItems = "reinstatement_design_items";
 
     /// <summary>
     /// Could not plan: a rule of the slot (<see cref="ExpectedRenewalResult.RuleKey"/>) reads a fact (<see cref="ExpectedRenewalResult.MissingFacts"/>) that
@@ -142,6 +148,14 @@ public sealed class ExpectedRenewalResult
     /// does not know); empty otherwise. The period is planned all the same: never read this as "could not plan".
     /// </summary>
     public IReadOnlyList<PlanDiagnostic> Review { get; init; } = [];
+
+    /// <summary>
+    /// The periods of a reinstated right that were passed over, because they could no longer be paid on the day it was reinstated or, with nothing of the right
+    /// recorded above the limit and no open period, on the as-of date when that is later, in order (task 405d). Before
+    /// an open period also those of which nobody can say it (<see cref="RenewalPeriodPassedOver.LastPayableDay"/> is null). Set with a planned period, with
+    /// <see cref="ExpectedRenewalCodes.SeriesComplete"/> and when another rule covers the cycle date; empty otherwise.
+    /// </summary>
+    public IReadOnlyList<RenewalPeriodPassedOver> PassedOver { get; init; } = [];
 
     /// <summary>The period is due before the renewal service start date: the row is raised as paid elsewhere, with no Task.</summary>
     public bool PaidOtherChannel { get; init; }
@@ -329,7 +343,7 @@ public static class ExpectedRenewal
         var (first, (status, code)) = diagnostics[0];
         if (first.Kind != PlanDiagnosticKind.RuleNotMatched)
         {
-            return new ExpectedRenewalResult { Slot = slot, Status = status, Code = code, MissingFacts = first.MissingFacts };
+            return new ExpectedRenewalResult { Slot = slot, Status = status, Code = code, MissingFacts = first.MissingFacts, PassedOver = PassedOverBy(plan, first.RuleKey) };
         }
 
         // No version's window contains the date, although a rule's scope and tests do not rule the right out. The cycle itself says why.
@@ -352,6 +366,10 @@ public static class ExpectedRenewal
                     return Nothing(slot, ExpectedRenewalCodes.ScopeOff);
                 case CyclePlanKind.OutsideCoverage:
                     return CouldNot(slot, ExpectedRenewalCodes.OutsideCalendarCoverage);
+                case CyclePlanKind.ReinstatementNotTrusted:
+                    return CouldNot(slot, ExpectedRenewalCodes.ReinstatementNotTrusted);
+                case CyclePlanKind.ReinstatementDesignItems:
+                    return CouldNot(slot, ExpectedRenewalCodes.ReinstatementDesignItems);
                 default:
                     return CouldNot(slot, ExpectedRenewalCodes.ContentDefect);
             }
@@ -371,6 +389,8 @@ public static class ExpectedRenewal
         PlanDiagnosticKind.MissingFact => (ExpectedRenewalStatus.CouldNotPlan, ExpectedRenewalCodes.MissingFact),
         PlanDiagnosticKind.HitPolicyConflict => (ExpectedRenewalStatus.CouldNotPlan, ExpectedRenewalCodes.HitPolicyConflict),
         PlanDiagnosticKind.OutsideCalendarCoverage => (ExpectedRenewalStatus.CouldNotPlan, ExpectedRenewalCodes.OutsideCalendarCoverage),
+        PlanDiagnosticKind.ReinstatementNotTrusted => (ExpectedRenewalStatus.CouldNotPlan, ExpectedRenewalCodes.ReinstatementNotTrusted),
+        PlanDiagnosticKind.ReinstatementDesignItems => (ExpectedRenewalStatus.CouldNotPlan, ExpectedRenewalCodes.ReinstatementDesignItems),
         _ => (ExpectedRenewalStatus.CouldNotPlan, ExpectedRenewalCodes.ContentDefect), // and a kind nobody classified: not certain, so not "nothing due"
     };
 
@@ -391,6 +411,7 @@ public static class ExpectedRenewal
         Review = plan.Diagnostics
             .Where(d => string.Equals(d.RuleKey, raise.Rule.RuleKey, StringComparison.Ordinal) && string.Equals(d.MemberKey, raise.MemberKey, StringComparison.Ordinal))
             .ToList(),
+        PassedOver = PassedOverBy(plan, raise.Rule.RuleKey),
         PaidOtherChannel = raise.PaidOtherChannel == true,
         Tasks = plan.Intents.OfType<CreateTaskIntent>()
             .Where(task => task.DueDate is not null)
@@ -404,6 +425,9 @@ public static class ExpectedRenewal
             })
             .ToList(),
     };
+
+    private static List<RenewalPeriodPassedOver> PassedOverBy(OutcomePlan plan, string? ruleKey) =>
+        plan.PassedOver.Where(passed => string.Equals(passed.RuleKey, ruleKey, StringComparison.Ordinal)).ToList();
 
     private static ExpectedRenewalResult Nothing(string? slot, string code) => new() { Slot = slot, Status = ExpectedRenewalStatus.NothingDue, Code = code };
 

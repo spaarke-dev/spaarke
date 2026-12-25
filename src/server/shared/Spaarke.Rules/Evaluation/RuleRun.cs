@@ -135,11 +135,16 @@ internal sealed class PlanBuilder
 {
     private readonly List<PlanIntent> _intents = [];
     private readonly List<PlanDiagnostic> _diagnostics = [];
+    private readonly List<RenewalPeriodPassedOver> _passedOver = [];
     private readonly SortedSet<string> _calendars = new(StringComparer.Ordinal);
 
     internal IReadOnlyList<PlanIntent> Intents => _intents;
 
     internal IReadOnlyList<PlanDiagnostic> Diagnostics => _diagnostics;
+
+    internal IReadOnlyList<RenewalPeriodPassedOver> PassedOver => _passedOver;
+
+    internal void AddAll(IEnumerable<RenewalPeriodPassedOver> periods) => _passedOver.AddRange(periods);
 
     internal void Add(PlanIntent intent) => _intents.Add(intent);
 
@@ -259,6 +264,14 @@ internal static class Diagnostics
     /// <summary>The rule does not apply to the right, and why (task 405k): information only.</summary>
     internal static PlanDiagnostic RuleNotMatched(string ruleKey, string reason) => Decided(
         PlanDiagnosticKind.RuleNotMatched, ruleKey, "The rule does not apply to the right: " + reason + ". The rule plans nothing for it; information only.");
+
+    /// <summary>The right's latest reinstatement is not trusted (task 405d): for review.</summary>
+    internal static PlanDiagnostic ReinstatementNotTrusted(string ruleKey) => Decided(
+        PlanDiagnosticKind.ReinstatementNotTrusted, ruleKey, "The right's latest reinstatement cannot be relied on, so nobody can say which of its renewal periods count. The rule plans nothing for it.");
+
+    /// <summary>A reinstated right with renewal rows of a design item (task 405d): for review.</summary>
+    internal static PlanDiagnostic ReinstatementDesignItems(string ruleKey) => Decided(
+        PlanDiagnosticKind.ReinstatementDesignItems, ruleKey, "The right was reinstated and has renewal periods of design items. The engine plans one series per right, so the rule plans nothing for it.");
 
     private static PlanDiagnostic Decided(PlanDiagnosticKind kind, string ruleKey, string message) => new()
     {

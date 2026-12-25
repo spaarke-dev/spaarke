@@ -10,8 +10,10 @@ using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Recalculation;
+using Sprk.Bff.Api.Tests.Shared.Ip;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 using W = Sprk.Bff.Api.Tests.Services.Rules.Recalculation.RecalculationWorld;
@@ -46,10 +48,12 @@ public class RecalculationRenewalGuardTests
     private static OutcomePlan Later() => W.Plan(W.Release2, W.TaskIntent(Member, 2, NewDue, NewFinal), W.TaskIntent("m1", 2, NewDue, NewFinal));
 
     /// <summary>Both Tasks as the earlier release made them, and the change set of the later one, which is in force.</summary>
-    private static async Task<(W World, RecalculationChangeSet Set)> ComputedAsync(bool switchedOn, ChangeSetOrigin origin = ChangeSetOrigin.Release)
+    private static async Task<(W World, RecalculationChangeSet Set)> ComputedAsync(
+        bool switchedOn, ChangeSetOrigin origin = ChangeSetOrigin.Release, Action<W>? first = null)
     {
         var world = new W { SwitchedOn = switchedOn };
         world.AddPeriod(4);
+        first?.Invoke(world);
         (await world.EvaluateAsync(Earlier(), Evaluation, W.Release1)).State.Should().Be(PlanExecutionState.Executed);
         world.Members().Should().Equal(Member, "m1");
         var set = await world.ComputeAsync(ApplyRun, [new RecalculationInput(W.Action, Later(), W.Release2, W.Right) { Renewal = world.RenewalOf(Later()) }], origin);
@@ -59,9 +63,10 @@ public class RecalculationRenewalGuardTests
     }
 
     /// <summary>The change set applied, and the earlier release in force again.</summary>
-    private static async Task<(W World, RecalculationChangeSet Set)> AppliedAsync(bool switchedOn, ChangeSetOrigin origin = ChangeSetOrigin.Release)
+    private static async Task<(W World, RecalculationChangeSet Set)> AppliedAsync(
+        bool switchedOn, ChangeSetOrigin origin = ChangeSetOrigin.Release, Action<W>? first = null)
     {
-        var (world, set) = await ComputedAsync(switchedOn, origin);
+        var (world, set) = await ComputedAsync(switchedOn, origin, first);
         (await ApplyAsync(world, set)).Items.Should().OnlyContain(i => i.State == RecalculationItemState.Written);
         world.InForce = W.Release1;
         world.Steps.Clear();
@@ -327,6 +332,305 @@ public class RecalculationRenewalGuardTests
             Written(applied, world);
         else
             Of(applied, world, Member).Should().OnlyContain(i => i.State == RecalculationItemState.Refused && i.Code == EngineEventWriter.NotOpenWorkCode);
+    }
+
+    // ── A right with a reinstatement (task 405d) ──
+
+    /// <summary>The set as another planner's build stored it, or one that does not say what its dates were made from.</summary>
+    private static RecalculationChangeSet MadeBy(RecalculationChangeSet set, string planner) => planner switch
+    {
+        "this" => set,
+        "none recorded" => set with { Renewals = [] },
+        _ => set with { Renewals = set.Renewals.Select(r => r with { Inputs = r.Inputs with { PlannerNumber = r.Inputs.PlannerNumber + (planner == "a later one" ? 1 : -1) } }).ToList() },
+    };
+
+    /// <summary>Gives the right a reinstatement that leaves the periods to <paramref name="limit"/> behind. The Task's own period is 4.</summary>
+    private static void Reinstate(W world, bool trusted = true, int limit = 3)
+    {
+        var record = IpReinstatementSamples.Record(IpReinstatementSamples.Facts(W.Right, limit, "2026-12-01", "7"));
+        if (!trusted)
+            IpReinstatementSamples.ChangedForAPerson(record);
+        world.Reinstatements.Add(record);
+    }
+
+    private static Task<RecalculationWriteResult> WriteAsync(W world, RecalculationChangeSet set, string kind) => kind switch
+    {
+        "apply" => ApplyAsync(world, set),
+        "rollback" => RollbackAsync(world, set),
+        _ => PreviewAsync(world, set),
+    };
+
+    private static async Task<(W World, RecalculationChangeSet Set)> ReadyAsync(string kind, bool switchedOn, Action<W>? first = null) =>
+        kind == "apply" ? await ComputedAsync(switchedOn, first: first) : await AppliedAsync(switchedOn, first: first);
+
+    public static TheoryData<string, string, bool, bool> OtherPlanners()
+    {
+        var data = new TheoryData<string, string, bool, bool>();
+        foreach (var kind in new[] { "apply", "rollback", "preview" })
+            foreach (var planner in new[] { "an earlier one", "a later one", "none recorded" })
+                foreach (var on in new[] { true, false })
+                    foreach (var trusted in new[] { true, false })
+                    {
+                        if (planner != "none recorded" || kind == "apply") // a rollback of a set with no inputs has limits of its own
+                            data.Add(kind, planner, on, trusted);
+                    }
+
+        return data;
+    }
+
+    [Theory(DisplayName = "405d must-fire: the change set of another planner, or one that names none, writes no renewal date of a right with a reinstatement, trusted or not, in both positions of the switch; the other rule's Task is written")]
+    [MemberData(nameof(OtherPlanners))]
+    public async Task AnotherPlannersDates_OfAReinstatedRight_AreLeft(string kind, string planner, bool switchedOn, bool trusted)
+    {
+        var (world, set) = await ReadyAsync(kind, switchedOn);
+        var now = DatesOf(world, Member);
+        Reinstate(world, trusted);
+
+        var result = await WriteAsync(world, MadeBy(set, planner), kind);
+
+        // With the switch on, the guard's own answer about a reinstatement that is not trusted comes first.
+        var code = switchedOn && !trusted ? ExecutorCodes.PeriodOutcomeUnknown : ExecutorCodes.RenewalSuperseded;
+        Of(result, world, Member).Should().HaveCount(2).And.OnlyContain(i => i.State == RecalculationItemState.Refused && i.Code == code);
+        Of(result, world, "m1").Should().HaveCount(2).And.OnlyContain(i => i.State == (kind == "preview" ? RecalculationItemState.WouldBeWritten : RecalculationItemState.Written));
+        DatesOf(world, Member).Should().Equal(now);
+        result.RetryCode.Should().BeNull("another try would say the same");
+    }
+
+    public static TheoryData<string, bool, bool, int> PlannedBefore()
+    {
+        var data = new TheoryData<string, bool, bool, int>();
+        foreach (var kind in new[] { "apply", "rollback", "preview" })
+            foreach (var on in new[] { true, false })
+                foreach (var trusted in new[] { true, false })
+                    foreach (var limit in new[] { 3, 4 }) // below the Task's period, and that period itself
+                        data.Add(kind, on, trusted, limit);
+        return data;
+    }
+
+    [Theory(DisplayName = "405d must-fire: dates this planner planned before the right was reinstated are left as they are, in both positions of the switch, whether the period is above the limit or at it, and whether or not the reinstatement is trusted; the other rule's Task is written")]
+    [MemberData(nameof(PlannedBefore))]
+    public async Task DatesPlannedBeforeTheReinstatement_AreLeft(string kind, bool switchedOn, bool trusted, int limit)
+    {
+        var (world, set) = await ReadyAsync(kind, switchedOn);
+        var now = DatesOf(world, Member);
+        Reinstate(world, trusted, limit);
+
+        var result = await WriteAsync(world, set, kind);
+
+        // With the switch on, the guard's own answer comes first: what the period's row says, where the comparison asks it.
+        var code = switchedOn && !trusted ? ExecutorCodes.PeriodOutcomeUnknown
+            : switchedOn && kind != "apply" && limit == 4 ? ExecutorCodes.PeriodSettled : ExecutorCodes.RenewalSuperseded;
+        Of(result, world, Member).Should().HaveCount(2).And.OnlyContain(i => i.State == RecalculationItemState.Refused && i.Code == code);
+        Of(result, world, "m1").Should().HaveCount(2).And.OnlyContain(i => i.State == (kind == "preview" ? RecalculationItemState.WouldBeWritten : RecalculationItemState.Written));
+        DatesOf(world, Member).Should().Equal(now);
+        result.RetryCode.Should().BeNull("another try would say the same");
+    }
+
+    [Fact(DisplayName = "405d must-fire: this planner's dates are not equal to the right of now, the switch is off and the reinstatements cannot be read: the dates wait and the run is tried again; with none recorded the next try writes them with the note, as before")]
+    public async Task UnequalDates_AndUnreadReinstatements_AreRetried()
+    {
+        var (world, set) = await ComputedAsync(switchedOn: false);
+        world.Grant = world.Grant.PlusDays(1);
+        world.ReinstatementsFault = new TimeoutException("records");
+
+        var first = await ApplyAsync(world, set);
+
+        Left(first, world, ExecutorCodes.RenewalInputsUnavailable, RecalculationItemState.Unavailable);
+        first.RetryCode.Should().Be(ExecutorCodes.RenewalInputsUnavailable);
+        Dates(world, Member, Before);
+
+        world.ReinstatementsFault = null;
+        var second = await ApplyAsync(world, set);
+        second.RetryCode.Should().BeNull();
+        Written(second, world, ExecutorCodes.RenewalSuperseded);
+    }
+
+    [Theory(DisplayName = "405d must-not-fire: without a reinstatement another planner's dates, and dates that are not equal, are written as before while the switch is off; this planner's dates of a right that was reinstated before they were planned are, in both positions")]
+    [InlineData("apply", "this", false, false)]
+    [InlineData("apply", "an earlier one", false, false)]
+    [InlineData("rollback", "an earlier one", false, false)]
+    [InlineData("apply", "none recorded", false, false)]
+    [InlineData("apply", "this", true, true)]
+    [InlineData("apply", "this", false, true)]
+    [InlineData("rollback", "this", true, true)]
+    [InlineData("rollback", "this", false, true)]
+    public async Task OtherDates_AreWritten(string kind, string planner, bool switchedOn, bool reinstated)
+    {
+        var (world, set) = await ReadyAsync(kind, switchedOn, reinstated ? w => Reinstate(w) : null);
+        if (!reinstated)
+            world.Grant = world.Grant.PlusDays(1);
+
+        var result = await WriteAsync(world, MadeBy(set, planner), kind);
+
+        Of(result, world, Member).Should().HaveCount(2).And.OnlyContain(i => i.State == RecalculationItemState.Written);
+        Dates(world, Member, kind == "apply" ? After : Before);
+    }
+
+    [Theory(DisplayName = "405d must-fire: the reinstatements cannot be read: another planner's renewal dates wait and the run is tried again, in both positions of the switch; the next try decides, and never says none")]
+    [InlineData("apply", true)]
+    [InlineData("apply", false)]
+    [InlineData("rollback", true)]
+    [InlineData("rollback", false)]
+    public async Task UnreadReinstatements_AreRetried(string kind, bool switchedOn)
+    {
+        var (world, set) = await ReadyAsync(kind, switchedOn, w => Reinstate(w));
+        var now = DatesOf(world, Member);
+        world.ReinstatementsFault = new TimeoutException("records");
+
+        var first = await WriteAsync(world, MadeBy(set, "an earlier one"), kind);
+
+        Left(first, world, ExecutorCodes.RenewalInputsUnavailable, RecalculationItemState.Unavailable);
+        first.RetryCode.Should().Be(ExecutorCodes.RenewalInputsUnavailable);
+        DatesOf(world, Member).Should().Equal(now);
+
+        world.ReinstatementsFault = null;
+        var second = await WriteAsync(world, MadeBy(set, "an earlier one"), kind);
+        Of(second, world, Member).Should().OnlyContain(i => i.State == RecalculationItemState.Refused && i.Code == ExecutorCodes.RenewalSuperseded);
+        second.RetryCode.Should().BeNull();
+        DatesOf(world, Member).Should().Equal(now);
+    }
+
+    [Theory(DisplayName = "405d must-fire: a reinstatement recorded after the facts were read is seen at the write")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AReinstatementAfterTheFacts_IsSeen(bool switchedOn)
+    {
+        var (world, set) = await ComputedAsync(switchedOn);
+        world.AfterFacts = () =>
+        {
+            if (world.Reinstatements.Count == 0)
+                Reinstate(world);
+        };
+
+        Left(await ApplyAsync(world, MadeBy(set, "an earlier one")), world, ExecutorCodes.RenewalSuperseded);
+        Dates(world, Member, Before);
+    }
+
+    public static TheoryData<string, string, bool> BetweenTheReads()
+    {
+        var data = new TheoryData<string, string, bool>();
+        foreach (var kind in new[] { "apply", "rollback", "preview" })
+            foreach (var change in new[] { "recorded", "recorded, limit 4", "recorded, not trusted", "another limit", "another day", "gone", "not trusted any more", "not readable", "the same" })
+                foreach (var on in new[] { true, false })
+                    data.Add(kind, change, on);
+        return data;
+    }
+
+    [Theory(DisplayName = "405d must-fire: this planner's dates are equal to the facts, and the right's reinstatement is recorded, changed, gone or not readable after the facts were read: nothing is written, for an apply, a rollback and its preview, in both positions of the switch; the same reinstatement at both reads is written")]
+    [MemberData(nameof(BetweenTheReads))]
+    public async Task WhatChangesBetweenTheReads_IsSeen(string kind, string change, bool switchedOn)
+    {
+        var (world, set) = await ReadyAsync(kind, switchedOn, change.StartsWith("recorded", StringComparison.Ordinal) ? null : w => Reinstate(w));
+        var now = DatesOf(world, Member);
+        world.AfterFacts = () => Change(world, change);
+
+        var result = await WriteAsync(world, set, kind);
+
+        var expected = change switch
+        {
+            "the same" => (kind == "preview" ? RecalculationItemState.WouldBeWritten : RecalculationItemState.Written, null),
+            "not readable" => (RecalculationItemState.Unavailable, ExecutorCodes.RenewalInputsUnavailable),
+            _ => (RecalculationItemState.Refused, ExecutorCodes.RenewalSuperseded),
+        };
+        var dates = Of(result, world, Member);
+        dates.Should().HaveCount(2);
+        (dates[0].State, dates[0].Code).Should().Be(expected, "the first date's turn is the one the change comes into");
+        if (change == "the same" && kind != "preview")
+        {
+            Dates(world, Member, kind == "apply" ? After : Before);
+        }
+        else
+        {
+            DatesOf(world, Member)[0].Should().Be(now[0]);
+            if (change != "gone" || switchedOn) // with the switch off the second date's turn finds a right without one, from its first read on
+                DatesOf(world, Member).Should().Equal(now);
+        }
+
+        result.RetryCode.Should().Be(change == "not readable" ? ExecutorCodes.RenewalInputsUnavailable : null);
+    }
+
+    [Theory(DisplayName = "405d must-fire: the reinstatement is the last read before the write: for a rollback, one that is recorded or changed while the period's row is read is still seen")]
+    [InlineData("recorded", true)]
+    [InlineData("recorded", false)]
+    [InlineData("gone", true)]
+    [InlineData("gone", false)]
+    public async Task TheReinstatement_IsReadLast(string change, bool switchedOn)
+    {
+        var (world, set) = await AppliedAsync(switchedOn, first: change == "recorded" ? null : w => Reinstate(w));
+        var factsRead = false;
+        world.AfterFacts = () => factsRead = true;
+        world.BeforeQuery = table =>
+        {
+            if (factsRead && table == IpRenewalPeriodWriter.Table)
+                Change(world, change);
+        };
+
+        var first = Of(await RollbackAsync(world, set), world, Member)[0];
+
+        (first.State, first.Code).Should().Be((RecalculationItemState.Refused, ExecutorCodes.RenewalSuperseded));
+        DatesOf(world, Member)[0].Should().Be(After[0]);
+    }
+
+    /// <summary>What another writer does to the right's reinstatement.</summary>
+    private static void Change(W world, string change)
+    {
+        if (change == "not readable")
+            world.ReinstatementsFault = new TimeoutException("records");
+        if (change is "not readable" or "the same")
+            return;
+        world.Reinstatements.Clear();
+        if (change == "another day")
+            world.Reinstatements.Add(IpReinstatementSamples.Record(IpReinstatementSamples.Facts(W.Right, 3, "2026-12-02", "7")));
+        else if (change != "gone")
+            Reinstate(world, trusted: !change.Contains("not trusted", StringComparison.Ordinal), limit: change switch { "another limit" => 2, "recorded, limit 4" => 4, _ => 3 });
+    }
+
+    [Theory(DisplayName = "405d must-fire: the reinstatements cannot be read: this planner's equal dates of a right without one wait too, in both positions of the switch; the next try writes them")]
+    [InlineData("apply", true)]
+    [InlineData("apply", false)]
+    [InlineData("rollback", true)]
+    [InlineData("rollback", false)]
+    public async Task UnreadReinstatements_NeverMeanNone(string kind, bool switchedOn)
+    {
+        var (world, set) = await ReadyAsync(kind, switchedOn);
+        world.ReinstatementsFault = new TimeoutException("records");
+
+        var first = await WriteAsync(world, set, kind);
+
+        Left(first, world, ExecutorCodes.RenewalInputsUnavailable, RecalculationItemState.Unavailable);
+        first.RetryCode.Should().Be(ExecutorCodes.RenewalInputsUnavailable);
+
+        world.ReinstatementsFault = null;
+        Of(await WriteAsync(world, set, kind), world, Member).Should().OnlyContain(i => i.State == RecalculationItemState.Written && i.Note == null);
+    }
+
+    [Theory(DisplayName = "405d must-fire: the right's reinstatement cannot be read among the facts: the renewal dates of an apply, a rollback and its preview wait and the run is tried again, with and without a reinstatement, in both positions of the switch; the next try writes them")]
+    [InlineData("apply", true, false)]
+    [InlineData("apply", false, false)]
+    [InlineData("apply", false, true)]
+    [InlineData("rollback", true, false)]
+    [InlineData("rollback", false, false)]
+    [InlineData("rollback", false, true)]
+    [InlineData("preview", true, false)]
+    [InlineData("preview", false, false)]
+    [InlineData("preview", false, true)]
+    public async Task AReinstatementTheFactsCannotRead_IsRetried(string kind, bool switchedOn, bool reinstated)
+    {
+        var (world, set) = await ReadyAsync(kind, switchedOn, reinstated ? w => Reinstate(w) : null);
+        var now = DatesOf(world, Member);
+        world.BeforeFacts = () => throw new InvalidOperationException("facts", new IpReinstatementUnreadException());
+
+        var first = await WriteAsync(world, set, kind);
+
+        Of(first, world, Member).Should().HaveCount(2).And.OnlyContain(i => i.State == RecalculationItemState.Unavailable && i.Code == ExecutorCodes.RenewalInputsUnavailable);
+        first.RetryCode.Should().Be(ExecutorCodes.RenewalInputsUnavailable);
+        DatesOf(world, Member).Should().Equal(now);
+
+        world.BeforeFacts = null;
+        var second = await WriteAsync(world, set, kind);
+        second.RetryCode.Should().BeNull();
+        Of(second, world, Member).Should().HaveCount(2).And.OnlyContain(i =>
+            i.State == (kind == "preview" ? RecalculationItemState.WouldBeWritten : RecalculationItemState.Written) && i.Note == null);
     }
 
     // ── Beside a check pass (slice 2f) ──

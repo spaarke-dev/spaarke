@@ -130,6 +130,15 @@ public class IntentSnapshotTests
             Assert.Contains("(information only, not for review) (rule US-TM-RENEWAL): Why.", RuleExplainer.ExplainPlan(nothing, _ => null), StringComparison.Ordinal);
         }
 
+        // Task 405d: the two that ask for review say so by not saying the opposite.
+        foreach (var kind in new[] { PlanDiagnosticKind.ReinstatementNotTrusted, PlanDiagnosticKind.ReinstatementDesignItems })
+        {
+            var text = RuleExplainer.ExplainPlan(PlanSamples.Plan([], [new PlanDiagnostic { Kind = kind, Message = "Why.", RuleKey = "US-TM-RENEWAL", MissingFacts = [] }]), _ => null);
+            Assert.Contains(" (rule US-TM-RENEWAL): Why.", text, StringComparison.Ordinal);
+            Assert.Contains("einstate", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("not for review", text, StringComparison.Ordinal);
+        }
+
         var task = (CreateTaskIntent)PlanSamples.Intent(IntentKind.CreateTask) with { Reminders = null };
         const string Line = "Created already closed as Abandoned, to record the decision: nobody has to act on it";
         var tier = Spaarke.Rules.Model.ContentAssurance.AuthoredDraft;

@@ -59,6 +59,33 @@ public sealed partial class DoNotRenewExecutionTests
         await FinishesAsync(path);
     }
 
+    [Fact(DisplayName = "IP reinstatement: with the renewal switch off, a query for the Decision Records that fails when the facts are read again before the period's Task is retried as well, and the last delivery leaves the run failed, never finished; the rest of the plan is done, and a repeat makes the period's Task once")]
+    public async Task WhileTheSwitchIsOff_AReinstatementThatCannotBeReadAgain_IsRetried()
+    {
+        var facts = new IpFacts(_world);
+        var path = await JobPath.CreateAsync(this, doNotRenew: false, realInputs: true, switchedOn: false, source: facts.Resolver);
+        facts.FailFrom(2);
+
+        for (var delivery = 1; delivery <= 5; delivery++)
+        {
+            var (outcome, final) = await path.DeliverAsync(delivery);
+
+            (outcome.Status, final).Should().Be((JobStatus.Failed, delivery == 5));
+            path.State.Execution!.Code.Should().Be(ExecutorCodes.RenewalInputsUnavailable);
+            path.RunStatus.Should().NotBe((int)ProcessingJobStatus.Completed);
+            (path.RunStatus == (int)ProcessingJobStatus.Failed).Should().Be(final, "a retry follows every other one");
+            Members().Should().BeEmpty();
+        }
+
+        path.State.Status.Should().Be(RulesRunStatus.Failed);
+        OtherTasks().Should().Be(1, "the rest of the plan ran");
+
+        facts.FailFrom(int.MaxValue);
+        (await path.DeliverAsync(1)).Outcome.Status.Should().Be(JobStatus.Completed);
+        Members().Should().Equal(DueMember);
+        OtherTasks().Should().Be(1);
+    }
+
     private async Task FinishesAsync(JobPath path)
     {
         (await path.DeliverAsync(2)).Outcome.Status.Should().Be(JobStatus.Completed);
@@ -71,6 +98,7 @@ public sealed partial class DoNotRenewExecutionTests
     private sealed class IpFacts
     {
         private int _failing;
+        private int _failingFrom = int.MaxValue;
 
         public IpFacts(World world)
         {
@@ -94,7 +122,7 @@ public sealed partial class DoNotRenewExecutionTests
             entities.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == IpRenewalPeriodWriter.Table), It.IsAny<CancellationToken>()))
                 .Returns((QueryExpression q, CancellationToken ct) => world.Entities.Object.RetrieveMultipleAsync(q, ct));
             entities.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == IpRenewalDecisionWriter.RecordTable), It.IsAny<CancellationToken>()))
-                .Returns((QueryExpression _, CancellationToken _) => ++Reads == _failing
+                .Returns((QueryExpression _, CancellationToken _) => ++Reads == _failing || Reads >= _failingFrom
                     ? Task.FromException<EntityCollection>(new TimeoutException("dataverse"))
                     : Task.FromResult(new EntityCollection()));
             var runs = new IpWizardRunWriter(entities.Object, new RecordOwnershipResolverDouble(), TimeProvider.System, NullLogger<IpWizardRunWriter>.Instance);
@@ -110,5 +138,8 @@ public sealed partial class DoNotRenewExecutionTests
 
         /// <summary>The query for the Decision Records fails the given time it is sent, and only then.</summary>
         public void FailTheRead(int which) => _failing = which;
+
+        /// <summary>The query fails from the given time it is sent on.</summary>
+        public void FailFrom(int which) => _failingFrom = which;
     }
 }

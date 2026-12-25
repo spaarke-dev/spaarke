@@ -33,6 +33,17 @@ internal enum CyclePlanKind
     /// </summary>
     ScopeOff,
 
+    /// <summary>
+    /// Not decided: the right's latest reinstatement is not trusted (IP fact contract 1.9.0, <c>unavailableFacts</c>), so nobody can say which of its
+    /// periods count. For review (task 405d).
+    /// </summary>
+    ReinstatementNotTrusted,
+
+    /// <summary>
+    /// Not decided: the right was reinstated while it had renewal rows of a design item. The engine plans one series per right. For review (task 405d).
+    /// </summary>
+    ReinstatementDesignItems,
+
     /// <summary>A fact the cycle needs is missing (FR-03).</summary>
     Missing,
 
@@ -117,6 +128,28 @@ internal sealed class StandingInstructionLevel(string? holder, string code, stri
     internal string ServiceStart { get; } = serviceStart;
 }
 
+/// <summary>A period the plan passes over (<see cref="CyclePlan.PassedOver"/>). A class: no culture-sensitive PrintMembers.</summary>
+internal sealed class PassedOver(CyclePeriod period, LocalDate? lastPayableDay, bool notRolled = false)
+{
+    internal CyclePeriod Period { get; } = period;
+
+    /// <summary>The grace end, or the due date of a cycle without grace, rolled unless <see cref="NotRolled"/>; null when it cannot be worked out.</summary>
+    internal LocalDate? LastPayableDay { get; } = lastPayableDay;
+
+    /// <summary>The calendar does not cover the day, so it is the computed one. It was before the day the plan judges by however a roll moves it.</summary>
+    internal bool NotRolled { get; } = notRolled;
+}
+
+/// <summary>The right's reinstatement as the planner uses it (contract 1.9.0). A class: no culture-sensitive PrintMembers.</summary>
+internal sealed class Reinstatement(LocalDate on, long? skippedThroughPeriod)
+{
+    /// <summary>The day the right was reinstated.</summary>
+    internal LocalDate On { get; } = on;
+
+    /// <summary>The limit: the highest period that lapsed before a reinstatement of the right. Null when no period had lapsed.</summary>
+    internal long? SkippedThroughPeriod { get; } = skippedThroughPeriod;
+}
+
 /// <summary>The planner's decision: the period to materialise and its dates, or why there is none.</summary>
 internal sealed class CyclePlan
 {
@@ -180,6 +213,14 @@ internal sealed class CyclePlan
     /// <summary>The calendar and version the rolls used (<c>USPTO 2027.1</c>); null for no roll.</summary>
     internal string? Calendar { get; init; }
 
+    /// <summary>
+    /// The periods after the last one that counts whose last payable day was before the day the plan judges by, in order: passed over by this plan (task 405d).
+    /// That day is the one of the right's reinstatement, or the as-of date when it is later and nothing is recorded above the limit. When an open period is
+    /// planned again: the periods before it that had passed on the day of the reinstatement, one whose last payable day cannot be worked out among them. Set for
+    /// Planned, SeriesComplete and OutsideRuleRange; empty for a right without a reinstatement.
+    /// </summary>
+    internal IReadOnlyList<PassedOver> PassedOver { get; init; } = [];
+
     /// <summary>The cycle date: the selected period's computed due date (the <c>cycleDate</c> governing date); null when none.</summary>
     internal LocalDate? CycleDateValue => Period?.Due;
 }
@@ -205,12 +246,24 @@ internal sealed class CyclePlan
 /// <list type="number">
 /// <item>Never after an abandon: when the Action is about an abandoned outcome (the LAPSE_INSTRUCTED completion), or the latest
 /// recorded period was abandoned (<c>lastRecordedPeriod</c> above <c>lastPaidPeriod</c>), nothing is planned, whatever the right's
-/// lifecycle (contract 1.3.0 section 3.4 step 7: the right stays In force until the office confirms the lapse).</item>
+/// lifecycle (contract 1.3.0 section 3.4 step 7: the right stays In force until the office confirms the lapse). Neither holds for a period at
+/// or below the limit of the right's reinstatement (below).</item>
 /// <item>An open period (<c>openPeriodNumber</c>) is planned again (a recalculation; W3 updates the open row and refuses N+1).</item>
 /// <item>Otherwise the first period after the last recorded one; with parameter 14a the parent's last paid period counts too.</item>
 /// <item>With no renewal history, the first period still payable on the as-of date: its grace end (or due date, without grace),
 /// rolled, is on or after the as-of date. A right imported mid-life gets its current period.</item>
 /// </list>
+/// <para><b>A reinstated right (contract 1.9.0; task 405d).</b> <c>asset.renewal.reinstatement</c> is there only for a right that was reinstated; without it
+/// everything is as above. Its <c>skippedThroughPeriod</c> is the limit: a period at or below it is history, whatever was recorded for it, and it counts as
+/// done. The next period is then the first after it, after the last recorded one and after the parent's paid ones that was still payable on the day the plan
+/// judges by: its grace end, or its due date without grace, rolled, is on or after that day. With a period of the right recorded above the limit (any recorded
+/// one when there is no limit) that day is <c>reinstatedOn</c>: the series goes on, and the period does not change from one as-of date to the next. With none it
+/// is the later of <c>reinstatedOn</c> and the as-of date, as for a right with no history: the current period is planned. A period the parent paid counts as
+/// done, but is no record of this right. The periods before the planned one are passed over and returned (<see cref="CyclePlan.PassedOver"/>). A last
+/// payable day that cannot be rolled has passed only when it was before that day by more than a roll can move it (<c>RollReachDays</c>); otherwise the plan
+/// stops there and says so. An open period is planned whatever the day is; the periods between what counts as done and the open one that had passed on
+/// <c>reinstatedOn</c> are returned beside it, and there a day that cannot be worked out stops nothing (<see cref="Beside"/>). A reinstatement that is not
+/// trusted, and one of a right with renewal rows of a design item, plan nothing and say so, before any renewal fact is used.</para>
 /// <para><b>Dates.</b> Every date goes through the date library: the due date and the grace end are rolled with the cycle's roll
 /// (parameter 9) at the run's calendar as-of instant; the instruction deadline too. The window opening is computed and not rolled.
 /// The grace end and the window opening (statutory periods) count from the origin the cycle states (<c>graceAndWindowFrom</c>,
@@ -218,7 +271,8 @@ internal sealed class CyclePlan
 /// own period, so the clamp of the due date does not carry over (D-206-1; 37 CFR 1.362(e) anniversaries). With <c>due</c>, from the
 /// computed (clamped, unrolled) due date plus or minus the period (15 USC 1059(a): after the end of the period). The instruction deadline (a firm-practice lead time)
 /// counts back from the clamped, unrolled due date, so it is never less than the lead before it. With parameter 8 the grace end and
-/// the window opening move to the month end like the due date (Helios). A roll outside the calendar's coverage plans nothing (no guessed date).</para>
+/// the window opening move to the month end like the due date (Helios). A roll outside the calendar's coverage plans nothing (no guessed date),
+/// and neither does a calendar whose closed days move a date by more than <c>RollReachDays</c>: a content defect.</para>
 /// <para><b>Changing this planner.</b> A change that gives some right another plan raises <see cref="RenewalInputsFingerprint.PlannerNumber"/>.
 /// <c>RenewalPlannerPairTests</c> fails when the plans of its fixed cases change and the number does not; a change no case shows needs a case.</para>
 /// </remarks>
@@ -230,9 +284,16 @@ internal static class CyclePlanner
     internal const string LastRecordedFact = "asset.renewal.lastRecordedPeriod";
     internal const string LastPaidFact = "asset.renewal.lastPaidPeriod";
     internal const string OpenPeriodFact = "asset.renewal.openPeriodNumber";
+    internal const string UnavailableFact = "asset.unavailableFacts";
+    internal const string SkippedThroughFact = "asset.renewal.reinstatement.skippedThroughPeriod";
+    internal const string ReinstatedOnFact = "asset.renewal.reinstatement.reinstatedOn";
+    internal const string DesignItemRowsFact = "asset.renewal.reinstatement.hasDesignItemRows";
     internal const string ParentFact = "asset.parent";
     internal const string ParentPaidFact = "asset.parent.lastPaidPeriod";
     internal const string ScopeFact = "asset.renewalScope.code";
+
+    /// <summary>What <see cref="UnavailableFact"/> says when the right's latest reinstatement is not trusted (contract 1.9.0 section 1.14a).</summary>
+    internal const string ReinstatementUnavailable = "renewal.reinstatement";
 
     /// <summary>The scope code of a right the engine manages (contract 1.5.0; the default).</summary>
     internal const string ScopeEngineManagedCode = "ENGINE_MANAGED";
@@ -243,8 +304,9 @@ internal static class CyclePlanner
     /// <summary>The scope code of a right with no renewal planning.</summary>
     internal const string ScopeOffCode = "OFF";
 
-    // A forward roll moves a date over closed days only: never anywhere near a month. Periods whose final day is further before the
-    // as-of date are past without rolling them (their years may lie outside the calendar's coverage).
+    // A roll moves a date over closed days only: never anywhere near a month, and Roll stops the plan of a calendar that does. Periods whose final day is
+    // further before the as-of date, or before the day the plan of a reinstated right judges by, are past without rolling them (their years may lie outside
+    // the calendar's coverage).
     private const int RollReachDays = 31;
 
     // The levels of the standing instruction in the order they are asked: right, procedural parent, family (contract 1.6.0: at most three). A
@@ -329,6 +391,10 @@ internal static class CyclePlanner
             return Defect("The accumulated-at-grant mode " + ContentEnumNames.ToSchemaName(other.Mode) + " has no defined evaluation in R1 (owner question Q-109-3).");
         }
 
+        // The right's reinstatement, before any renewal fact is used and before a missing one is reported (task 405d).
+        var reinstatement = ReinstatementOf(facts, untraced, missing);
+        var limit = reinstatement?.SkippedThroughPeriod;
+
         // Parameter 1: the base date.
         var (baseDate, baseFact) = Base(ctx, cycle.Base, facts, missing);
 
@@ -373,9 +439,16 @@ internal static class CyclePlanner
             return new CyclePlan { Kind = CyclePlanKind.NotStarted, Stage = stage }; // R4c-7: said, not silent
         }
 
-        // Never raise the next period after an abandon (contract 1.3.0 section 3.4 step 7; IP gap G-2).
-        if (ctx.Action.Regarding?.Outcome == ContentCompletionOutcome.Abandoned
-            || (lastRecorded is { } recorded && (lastPaid is not { } paid || paid < recorded)))
+        // Never raise the next period after an abandon (contract 1.3.0 section 3.4 step 7; IP gap G-2), unless the abandoned period is at or below the
+        // limit of the right's reinstatement (task 405d). First what the history says, then what the Action says.
+        if (lastRecorded is { } recorded && !(recorded <= limit) && (lastPaid is not { } paid || paid < recorded))
+        {
+            return new CyclePlan { Kind = CyclePlanKind.Abandoned };
+        }
+
+        var abandoned = ctx.Action.Regarding is { Outcome: ContentCompletionOutcome.Abandoned } regarding ? regarding : null;
+        var abandonedTerm = abandoned is null ? null : CycleMemberKeys.PeriodOf(abandoned.MemberKey);
+        if (abandoned is not null && !(abandonedTerm <= limit))
         {
             return new CyclePlan { Kind = CyclePlanKind.Abandoned };
         }
@@ -394,12 +467,29 @@ internal static class CyclePlanner
             return Defect(defect);
         }
 
+        if (abandonedTerm is { } term && periods.FirstOrDefault(p => p.Contains(term)) is { } abandonedPeriod && !(abandonedPeriod.LastTerm <= limit))
+        {
+            return new CyclePlan { Kind = CyclePlanKind.Abandoned }; // one payment for several terms, of which the last is above the limit
+        }
+
         var view = View(ctx, cycle.Roll);
+        var passedOver = new List<PassedOver>();
         CyclePeriod? selected;
         if (open is { } openNumber)
         {
             selected = periods.FirstOrDefault(p => p.Contains((int)openNumber))
                 ?? throw Stop.With(Defect("The open renewal period " + Diagnostics.Number(openNumber) + " is not a term of this series."));
+            if (reinstatement is not null)
+            {
+                passedOver = Beside(selected, reinstatement.On, Max(Max(lastRecorded, parentPaid), limit), cycle, periods, view);
+            }
+        }
+        else if (reinstatement is not null)
+        {
+            // With nothing of the right recorded above the limit the series starts again, from the as-of date when that is the later day.
+            var goesOn = lastRecorded is not null && !(lastRecorded <= limit);
+            var day = goesOn ? reinstatement.On : LocalDate.Max(reinstatement.On, ctx.AsOf);
+            selected = PayableOn(day, Max(Max(lastRecorded, parentPaid), limit), cycle, periods, view, passedOver);
         }
         else if (Max(lastRecorded, parentPaid) is { } done)
         {
@@ -412,13 +502,13 @@ internal static class CyclePlanner
 
         if (selected is null)
         {
-            return new CyclePlan { Kind = CyclePlanKind.SeriesComplete };
+            return new CyclePlan { Kind = CyclePlanKind.SeriesComplete, PassedOver = passedOver };
         }
 
         if (cycle.AppliesWhenCycleDate is { } range
             && ((range.From is { } from && selected.Due < from) || (range.To is { } to && selected.Due > to)))
         {
-            return new CyclePlan { Kind = CyclePlanKind.OutsideRuleRange }; // another rule (regime) covers this cycle date (legacy G8)
+            return new CyclePlan { Kind = CyclePlanKind.OutsideRuleRange, PassedOver = passedOver }; // another rule (regime) covers this cycle date (legacy G8)
         }
 
         if (selected.FirstTerm < 1)
@@ -483,9 +573,124 @@ internal static class CyclePlanner
             Standing = monitorOnly ? null : standing,
             PaidOtherChannel = paidOtherChannel,
             Calendar = view?.Name,
+            PassedOver = passedOver,
         };
         TraceInstruction(plan, standing, cycle, facts);
         return plan;
+    }
+
+    /// <summary>
+    /// The right's reinstatement; null when it has none (contract 1.9.0: its facts are then left out, not null). It has all its facts or it is not
+    /// used: one that is left out beside another is added to <paramref name="missing"/>. What is read before it is known to stand is not traced.
+    /// </summary>
+    private static Reinstatement? ReinstatementOf(FactReader facts, FactReader untraced, List<string> missing)
+    {
+        if (untraced.TryRead(UnavailableFact, out var named) && named.Codes is { } codes && codes.Contains(ReinstatementUnavailable, StringComparer.Ordinal))
+        {
+            throw Stop.With(new CyclePlan { Kind = CyclePlanKind.ReinstatementNotTrusted });
+        }
+
+        var says = untraced.TryRead(DesignItemRowsFact, out var designItems);
+        if (!says && !untraced.TryRead(ReinstatedOnFact, out _) && !untraced.TryRead(SkippedThroughFact, out _))
+        {
+            return null;
+        }
+
+        if (!says || designItems.Kind == FactKind.Null)
+        {
+            missing.Add(DesignItemRowsFact);
+        }
+        else if (designItems.Boolean ?? throw Stop.With(Defect("The fact " + DesignItemRowsFact + " is not true or false.")))
+        {
+            throw Stop.With(new CyclePlan { Kind = CyclePlanKind.ReinstatementDesignItems });
+        }
+
+        var limit = Integer(SkippedThroughFact, null, facts, missing);
+        return RequiredDate(ReinstatedOnFact, facts, missing) is { } on ? new Reinstatement(on, limit) : null;
+    }
+
+    /// <summary>
+    /// The first period after <paramref name="done"/> (from the first one when it is null) that was still payable on <paramref name="day"/>; the ones before it
+    /// go to <paramref name="passedOver"/>. A last payable day that cannot be worked out stops the plan (<see cref="Passed"/>).
+    /// </summary>
+    private static CyclePeriod? PayableOn(
+        LocalDate day, long? done, ParametersCycleSchedule cycle, IReadOnlyList<CyclePeriod> periods, Roller? view, List<PassedOver> passedOver)
+    {
+        var grace = GracePeriod(cycle);
+        foreach (var period in periods.Where(p => !(p.FirstTerm <= done)))
+        {
+            if (Passed(day, cycle, period, grace, view) is not { } passed)
+            {
+                return period;
+            }
+
+            passedOver.Add(passed);
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// The period with its last payable day when that was before <paramref name="day"/>; null when it could still be paid then. Where the calendar covers the
+    /// day, the roll decides. Where it does not, the period has passed only when no roll can bring the computed day to <paramref name="day"/>.
+    /// </summary>
+    /// <exception cref="Stop">Nobody can say: the day cannot be rolled and is not that far back, or it cannot be worked out at all.</exception>
+    private static PassedOver? Passed(LocalDate day, ParametersCycleSchedule cycle, CyclePeriod period, DatePeriod? grace, Roller? view)
+    {
+        var computed = LastPayableDay(cycle, period, grace);
+        try
+        {
+            var last = Roll(view, computed, [], period).Rolled;
+            return last < day ? new PassedOver(period, last) : null;
+        }
+        catch (Stop stop) when (stop.Plan.Kind == CyclePlanKind.OutsideCoverage && DateOperators.Plus(computed, DatePeriod.FromDays(RollReachDays)) < day)
+        {
+            return new PassedOver(period, computed, notRolled: true);
+        }
+    }
+
+    /// <summary>
+    /// The periods after <paramref name="done"/> and before the <paramref name="open"/> one that had passed on <paramref name="day"/>. They decide nothing about
+    /// the open period, so one for which nobody can say is listed without a day instead of stopping the plan.
+    /// </summary>
+    private static List<PassedOver> Beside(
+        CyclePeriod open, LocalDate day, long? done, ParametersCycleSchedule cycle, IReadOnlyList<CyclePeriod> periods, Roller? view)
+    {
+        var grace = GracePeriod(cycle);
+        var listed = new List<PassedOver>();
+        foreach (var period in periods.Where(p => !(p.FirstTerm <= done) && p.FirstTerm < open.FirstTerm))
+        {
+            PassedOver? passed;
+            try
+            {
+                passed = Passed(day, cycle, period, grace, view);
+            }
+            catch (Exception ex) when (ex is Stop or ArgumentException or OverflowException)
+            {
+                passed = new PassedOver(period, null);
+            }
+
+            if (passed is not null)
+            {
+                listed.Add(passed);
+            }
+        }
+
+        return listed;
+    }
+
+    private static DatePeriod? GracePeriod(ParametersCycleSchedule cycle) => cycle.Grace is { } grace ? DatePeriod.Parse(grace.Period.Text) : null;
+
+    /// <summary>The last day the period can be paid, computed and not rolled: its grace end, else its due date.</summary>
+    private static LocalDate LastPayableDay(ParametersCycleSchedule cycle, CyclePeriod period, DatePeriod? grace)
+    {
+        if (grace is null)
+        {
+            return period.Due;
+        }
+
+        var end = Statutory(cycle, period, grace, after: true, null);
+        return cycle.EndOfMonth ? DateOperators.EndOfMonth(end) : end;
     }
 
     /// <summary>
@@ -584,12 +789,11 @@ internal static class CyclePlanner
     /// <summary>With no renewal history: the first period whose final day (grace end, else due date), rolled, is not before the as-of date.</summary>
     private static CyclePeriod? Current(EvaluationContext ctx, ParametersCycleSchedule cycle, IReadOnlyList<CyclePeriod> periods, Roller? view)
     {
-        var grace = cycle.Grace is { } g ? DatePeriod.Parse(g.Period.Text) : null;
+        var grace = GracePeriod(cycle);
         var reach = DateOperators.Minus(ctx.AsOf, DatePeriod.FromDays(RollReachDays));
         foreach (var period in periods)
         {
-            var final = grace is null ? period.Due : Statutory(cycle, period, grace, after: true, null);
-            final = cycle.EndOfMonth && grace is not null ? DateOperators.EndOfMonth(final) : final;
+            var final = LastPayableDay(cycle, period, grace);
             if (final >= ctx.AsOf)
             {
                 return period;
@@ -662,6 +866,13 @@ internal static class CyclePlanner
         }
 
         var result = view.View.Roll(computed, view.Mode);
+        if ((result.Rolled ?? result.Reason.OutsideCoverageOn) is { } reached
+            && Math.Abs(Period.Between(computed, reached, PeriodUnits.Days).Days) > RollReachDays)
+        {
+            throw Stop.With(Defect("The calendar " + view.Name + " moves " + Diagnostics.Iso(computed) + " by more than " + Diagnostics.Number(RollReachDays)
+                + " days. Nothing is planned for the rule."));
+        }
+
         if (result.Rolled is not { } rolled)
         {
             throw Stop.With(new CyclePlan

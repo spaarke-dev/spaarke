@@ -2,6 +2,7 @@ using NodaTime;
 using Spaarke.Rules.Evaluation.Cycles;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
+using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Rules.Evaluation.Ip;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 
@@ -255,6 +256,9 @@ internal sealed record RenewalRowState
     /// <summary>The period its id encodes.</summary>
     public required int Period { get; init; }
 
+    /// <summary>How many periods it covers, as stored (<c>sprk_periodscovered</c>; null reads as 1).</summary>
+    public required int? PeriodsCovered { get; init; }
+
     /// <summary>This application created it (<c>IpRenewalHistory.Trusted</c>).</summary>
     public required bool Trusted { get; init; }
 
@@ -350,6 +354,13 @@ internal sealed record RenewalComparisonInput
     public required int? LastRecordedPeriod { get; init; }
 
     /// <summary>
+    /// The skip limit of the right's reinstatements (<c>renewal.reinstatement.skippedThroughPeriod</c>); null when there is none (task 405d). A period at or below
+    /// it is history: it is settled, no row of it is open, and nothing about it is compared. Its open Tasks are still said
+    /// (<see cref="RenewalComparison.LapsedPeriodReason"/>).
+    /// </summary>
+    public required int? SkippedThroughPeriod { get; init; }
+
+    /// <summary>
     /// The trusted run that planned the expected period; null only when there is none. A run whose Action is gone is still passed: without it a
     /// period with no row reads as never planned.
     /// </summary>
@@ -437,6 +448,9 @@ internal static class RenewalComparison
     /// <summary>The reason of <see cref="RenewalCheckCodes.Equal"/> when IP's own row already decides the period (not payable, cancelled): nothing is expected at it.</summary>
     internal const string PeriodDecidedReason = "period_decided";
 
+    /// <summary>The reason of <see cref="RenewalCheckCodes.OpenTasksLeft"/> when the right's reinstatements leave the period behind.</summary>
+    internal const string LapsedPeriodReason = "lapsed_period";
+
     /// <summary>How long after its last write a run in progress may still be working: 90 minutes, the bound a repeated raise uses.</summary>
     internal static readonly TimeSpan RunStoppedAfter = IpActionEntry.InProgressStaleAfter;
 
@@ -463,6 +477,12 @@ internal static class RenewalComparison
         {
             return new RenewalComparisonOutcome(
                 [new RenewalCheckResult(RenewalCheckCodes.HistoryUnreadable) { RowIds = unreadable, MissingFacts = expected.MissingFacts }], input.Remembered);
+        }
+
+        // Task 405d: the same while the right's latest reinstatement is not trusted. The limit is then not known, so no period can be told from history.
+        if (expected.Code == ExpectedRenewalCodes.ReinstatementNotTrusted)
+        {
+            return new RenewalComparisonOutcome([new RenewalCheckResult(RenewalCheckCodes.CouldNotPlan) { Reason = expected.Code }], input.Remembered);
         }
 
         // Task 405n (uac-r2 2026-12-23): the same for an outcome this build does not know. Such a row says neither open nor settled, so the period is not known
@@ -561,16 +581,28 @@ internal static class RenewalComparison
 
         /// <summary>
         /// IP has settled the period: the trusted row at its own id says so. While that row has no outcome or is on hold the period is open, whatever
-        /// later period is recorded. Only a period with no such row (a block payment covers it) is settled by the trusted history.
+        /// later period is recorded. Only a period with no such row (a block payment covers it) is settled by the trusted history. A period that the right's
+        /// reinstatements leave behind is settled in both cases.
         /// </summary>
         private bool Settled(int period)
         {
             var own = input.Rows.Where(r => r.Period == period && r.Trusted).ToList();
-            return own.Count > 0 ? own.All(r => !IsOpenRow(r)) : period <= input.LastRecordedPeriod;
+            return own.Count > 0 ? own.All(r => !IsOpenRow(r)) : period <= input.LastRecordedPeriod || IsLeftBehind(period);
         }
 
-        /// <summary>The row has no outcome or is on hold (as <c>IpFactCodes.IsOpenOutcome</c> counts it).</summary>
-        private static bool IsOpenRow(RenewalRowState row) => row.Outcome is RenewalPeriodOutcome.NoOutcome or RenewalPeriodOutcome.OnHold;
+        /// <summary>The row has no outcome or is on hold (as <c>IpFactCodes.IsOpenOutcome</c> counts it), and the right's reinstatements do not leave it behind.</summary>
+        private bool IsOpenRow(RenewalRowState row) => row.Outcome is RenewalPeriodOutcome.NoOutcome or RenewalPeriodOutcome.OnHold && !IsLeftBehind(row);
+
+        /// <summary>IP's own rule about a row (<see cref="IpRenewalHistory.IsSkipped"/>), with the last period it covers.</summary>
+        private bool IsLeftBehind(RenewalRowState row) => IsLeftBehind(row.Id, row.Period, row.PeriodsCovered);
+
+        private bool IsLeftBehind(Guid row, int period, int? periodsCovered) => IpRenewalHistory.IsSkipped(
+            new IpRenewalDecisionRow { Id = row, PeriodNumber = period, PeriodsCovered = periodsCovered }, input.SkippedThroughPeriod);
+
+        /// <summary>The same for a period: by its trusted row, else by its number.</summary>
+        private bool IsLeftBehind(int period) => input.Rows.Where(r => r.Period == period && r.Trusted).ToList() is { Count: > 0 } own
+            ? own.All(IsLeftBehind)
+            : IsLeftBehind(Guid.Empty, period, periodsCovered: 1);
 
         /// <summary>More than one open period: IP's own rows alone decide it, whatever the Tasks say.</summary>
         internal void TwoOpenPeriods()
@@ -654,10 +686,13 @@ internal static class RenewalComparison
         private static bool IsPaid(RenewalPeriodOutcome outcome) =>
             outcome is RenewalPeriodOutcome.Paid or RenewalPeriodOutcome.PaidOtherChannel or RenewalPeriodOutcome.PaidOtherChannelAtCreation;
 
-        /// <summary>IP's row and the outcomes the period's due and grace Tasks were closed with say opposite things: one result for the period.</summary>
+        /// <summary>
+        /// IP's row and the outcomes the period's due and grace Tasks were closed with say opposite things: one result for the period. Not for a period that the
+        /// right's reinstatements leave behind.
+        /// </summary>
         internal void ContradictsPayment()
         {
-            foreach (var row in input.Rows.Where(r => r.Trusted))
+            foreach (var row in input.Rows.Where(r => r.Trusted && !IsLeftBehind(r)))
             {
                 var against = _tasks.Where(t => t.Counts && t.Period == row.Period && IsWork(t)).GroupBy(t => t.Slot)
                     .SelectMany(work => row.Outcome is { } outcome ? Against(outcome, [.. work]) : []).ToList();
@@ -700,12 +735,17 @@ internal static class RenewalComparison
             OpenTasksLeft(_tasks.Where(t => IsOpenEngine(t) && !OnlySeal(t) && (Settled(t.Period) || (decided && t.Period != input.Expected.Period))));
         }
 
-        /// <summary>One result for each slot and period.</summary>
+        /// <summary>One result for each slot and period, with the reason when the right's reinstatements leave the period behind.</summary>
         private void OpenTasksLeft(IEnumerable<RenewalTaskRow> open)
         {
             foreach (var period in open.GroupBy(t => (t.Slot, t.Period)))
             {
-                Add(new RenewalCheckResult(RenewalCheckCodes.OpenTasksLeft) { Period = period.Key.Period, RowIds = period.Select(t => t.Id).ToList() });
+                Add(new RenewalCheckResult(RenewalCheckCodes.OpenTasksLeft)
+                {
+                    Period = period.Key.Period,
+                    RowIds = period.Select(t => t.Id).ToList(),
+                    Reason = IsLeftBehind(period.Key.Period) ? LapsedPeriodReason : null,
+                });
             }
         }
 

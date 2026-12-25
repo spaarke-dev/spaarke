@@ -131,6 +131,20 @@ internal sealed class RenewalWorld : IEngineEventCreator
 
     public Dictionary<Guid, Entity> ClosedReasons { get; } = [];
 
+    /// <summary>The right's reinstatement records. Their reads are not in <see cref="Log"/>.</summary>
+    public List<Entity> Reinstatements { get; } = [];
+
+    /// <summary>The fault of a read of <see cref="Reinstatements"/>.</summary>
+    public Exception? ReinstatementsFault { get; set; }
+
+    /// <summary>Records a reinstatement of the right that found <paramref name="lapsedPeriod"/> lapsed, as the facts and every reader see it from now on.</summary>
+    public Entity Reinstate(int? lapsedPeriod, string reinstatedOn = "2026-12-01", string version = "7")
+    {
+        var record = Shared.Ip.IpReinstatementSamples.Record(Shared.Ip.IpReinstatementSamples.Facts(RightId, lapsedPeriod, reinstatedOn, version));
+        Reinstatements.Add(record);
+        return record;
+    }
+
     /// <summary>The rows of the runs that stored their plan (<see cref="Store"/>).</summary>
     public Dictionary<Guid, Entity> Runs { get; } = [];
 
@@ -185,16 +199,19 @@ internal sealed class RenewalWorld : IEngineEventCreator
 
     public PlanExecutor Executor(IReadOnlyList<IOutcomeHandler>? handlers = null) => RenewalGuards.Executor(
         new OutcomeHandlerRegistry(handlers ?? [Raise(SwitchedOn), new CreateTaskHandler()]), this,
-        entities: Entities.Object, inputs: new Inputs(this), lease: Lease, tasks: Entities.Object);
+        entities: Entities.Object, inputs: new Inputs(this), lease: Lease, tasks: Entities.Object, reinstatements: ReinstatementReader());
 
-    public RenewalRightGuard Guard() => RenewalGuards.Guard(Entities.Object, new Inputs(this), Lease);
+    public RenewalRightGuard Guard() => RenewalGuards.Guard(Entities.Object, new Inputs(this), Lease, ReinstatementReader());
+
+    /// <summary>IP's reader over <see cref="Reinstatements"/>, for the guard and W3 alike.</summary>
+    public IpReinstatementReader ReinstatementReader() => RenewalGuards.Reinstatements(() => ReinstatementsFault is { } fault ? throw fault : Reinstatements);
 
     public RaiseRenewalHandler Raise(bool switchedOn = true) => new(
         Entities.Object, Writer(), Completions(),
         Microsoft.Extensions.Options.Options.Create(new IpRenewalsOptions { Enabled = switchedOn }), NullLogger<RaiseRenewalHandler>.Instance);
 
     public IpRenewalPeriodWriter Writer() => new(
-        Entities.Object, new RecordOwnershipResolverDouble(), Lease, Decisions(), Shared.Ip.IpReinstatementSamples.NoneReader(), NullLogger<IpRenewalPeriodWriter>.Instance);
+        Entities.Object, new RecordOwnershipResolverDouble(), Lease, Decisions(), ReinstatementReader(), NullLogger<IpRenewalPeriodWriter>.Instance);
 
     /// <summary>IP's writer of a period's decision, and its answer about how a period stands, over the same rows and lease.</summary>
     public IpRenewalDecisionWriter Decisions() => new(
@@ -327,7 +344,9 @@ internal sealed class RenewalWorld : IEngineEventCreator
     public static PlanRuleReference RuleOf(string key, int version) =>
         new() { RuleKey = key, Version = version, ContentHash = "sha256:" + new string((char)('0' + version), 64) };
 
-    private static FactSnapshot FactsOf(LocalDate grant) => RenewalInputsDouble.Facts(("asset.dates.grant", FactValue.OfDate(grant)));
+    /// <summary>Every fact that counts, unknown but for the grant date, and what the fact document says of the right's reinstatements.</summary>
+    private FactSnapshot FactsOf(LocalDate grant) =>
+        RenewalGuards.WithReinstatement(RenewalInputsDouble.Facts(("asset.dates.grant", FactValue.OfDate(grant))), RightId, Reinstatements);
 
     private IReadOnlyList<(int Period, IpRenewalDecisionRow Row)> Rows()
     {
@@ -349,7 +368,7 @@ internal sealed class RenewalWorld : IEngineEventCreator
             if (world.InputsFault is { } fault)
                 throw fault;
             var rows = await IpRenewalRowReader.ReadRightAsync(world.Entities.Object, request.RightId, ct);
-            var read = world.Changed(world.Of(request.ActionEventId, RenewalInputsDouble.Now(request.RightId)) with { Facts = FactsOf(world.Grant), Rows = rows });
+            var read = world.Changed(world.Of(request.ActionEventId, RenewalInputsDouble.Now(request.RightId)) with { Facts = world.FactsOf(world.Grant), Rows = rows });
             if (world.AfterInputs is { } hook)
                 await hook();
             return read;

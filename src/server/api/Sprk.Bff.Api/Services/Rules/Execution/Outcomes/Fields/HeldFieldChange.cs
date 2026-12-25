@@ -82,7 +82,8 @@ internal static class HeldChangeSettled
 
     internal static readonly IReadOnlyList<string> Codes = [Accepted, Declined, Closed, Unclear];
 
-    private const string Dates = "Compare the Task's date now with the date the plan gives. The Task's date can still be changed by hand.";
+    private const string Dates =
+        "Compare the Task's date now with the date the plan gives. The Task's date can still be changed by hand; once it is the date the plan gives, this is no longer shown. If you may not change the Task, ask someone who may.";
 
     /// <summary>What a person reads for <paramref name="code"/>, or null for any other code.</summary>
     internal static string? TextOf(string? code) => code switch

@@ -293,6 +293,8 @@ public class OutcomePlanValidationTests
     [InlineData(PlanDiagnosticKind.SeriesComplete)]
     [InlineData(PlanDiagnosticKind.OutsideRuleRange)]
     [InlineData(PlanDiagnosticKind.RuleNotMatched)]
+    [InlineData(PlanDiagnosticKind.ReinstatementNotTrusted)]
+    [InlineData(PlanDiagnosticKind.ReinstatementDesignItems)]
     public void AnInformationalDiagnosticIsChecked(PlanDiagnosticKind kind)
     {
         var off = new PlanDiagnostic { Kind = kind, Message = "Off.", RuleKey = "US-TM-RENEWAL", MissingFacts = [] };

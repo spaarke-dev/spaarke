@@ -10,6 +10,7 @@ using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Tests.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Ip;
@@ -157,7 +158,8 @@ public sealed partial class IpRenewalHistoryReadersTests
         };
     }
 
-    /// <summary>"Cannot be read now" is a failed read for every caller, of the right and of its parent alike, as a renewal row's creator that cannot be read is.</summary>
+    /// <summary>"Cannot be read now" is a failed read for every caller, of the right and of its parent alike, as a renewal row's creator that cannot be read is. The cause alone says which of
+    /// the two it was: the engine tries again after this one whichever way its renewal switch stands (task 405d).</summary>
     [Theory]
     [InlineData("the background run", false)]
     [InlineData("the background run", true)]
@@ -181,13 +183,16 @@ public sealed partial class IpRenewalHistoryReadersTests
         var neighbour = WithParent();
         Store(neighbour, IpRenewalHistoryCases.Row(judged, 4, creator: IpRenewalHistoryCases.Person));
         neighbour.World.UnreadableUsers.Add(IpRenewalHistoryCases.Person);
-        var expected = (await FluentActions.Awaiting(() => ReadAsync(neighbour, by)).Should().ThrowAsync<Exception>()).Which.GetType();
+        var expected = (await FluentActions.Awaiting(() => ReadAsync(neighbour, by)).Should().ThrowAsync<Exception>()).Which;
+        IpReinstatementUnreadException.IsCauseOf(expected).Should().BeFalse();
         _factLog.Entries.Clear();
 
         var scenario = WithParent();
         CannotBeCheckedNow(scenario, judged);
 
-        (await FluentActions.Awaiting(() => ReadAsync(scenario, by)).Should().ThrowAsync<Exception>()).Which.GetType().Should().Be(expected);
+        var fault = (await FluentActions.Awaiting(() => ReadAsync(scenario, by)).Should().ThrowAsync<Exception>()).Which;
+        fault.GetType().Should().Be(expected.GetType());
+        IpReinstatementUnreadException.IsCauseOf(fault).Should().BeTrue();
         _factLog.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning).Which.Message.Should()
             .Contain(judged.ToString("D")).And.Contain(IpRenewalPeriodRules.ReinstatementUnavailableCode);
     }
