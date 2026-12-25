@@ -10,13 +10,12 @@
 | **Worktree / branch** | `C:\code_files\spaarke-wt-field-mapping-server-write-path-r1`, `work/field-mapping-server-write-path-r1` (docs branch; reaches master with the next project-branch merge) |
 | **Status** | Every task done (090 closed 2026-12-08). Owner 2026-12-23: "continue with next work items" (the project's open issues). No open PR, no temporary worktree. |
 | **Last finished** | #4657 (PR #4674, d7d73a5300) and #4672 (PR #4684, a28b41fc4c), both merged 2026-12-25; the Release coordinator has both for the next BFF build. |
-| **Next action** | On "Chrome is ready": the unread marks check below. Otherwise the next open issue: #4671 (preview and push can differ; uac-r2 reviews), then #4673, #4682. |
+| **Next action** | Next open issue: #4671 (preview and push can differ; uac-r2 reviews), then #4673, #4682. IP reviews below as they arrive. |
 
-## Waiting: read-only check of the unread marks on dev
+## Unread marks on dev: checked
 
-- Owner 2026-12-25: use Google Chrome; if it is not connected, go on with other tasks and come back to it. Chrome's Claude extension was not connected (four tries). Question open with the owner: "Chrome is ready" or "Skip the check".
-- Pages: the Console, the conversation page, and record panel 1.18.20 on a Matter form (Overview tab). Reload twice. No unexpected sign-in prompt or blank page; marks appear one by one, also after the first 50 threads.
-- Result to the Release coordinator. A broken page: tell them at once (roll back; panel to 1.18.19). Not checked either: the panel on Project and Work Assignment forms.
+- Passed 2026-12-25 in the owner's Browser pane: conversation page, Console (Messages), record panel 1.18.20 on Matter, Project and Work Assignment. Calls all 200, six at once at most. Release coordinator told. Not covered: the panel on a Project or Work Assignment that has messages.
+- Left: the server-side part (bound the retry wait, stop when the caller has gone), after the cause is confirmed and the owner's NDA test.
 
 ## Dev
 
