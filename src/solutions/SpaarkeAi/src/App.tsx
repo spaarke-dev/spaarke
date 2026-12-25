@@ -180,7 +180,7 @@ function AppWithAuth(props: AppProps): React.JSX.Element {
   // was the root cause of the 401-after-idle bug (audit §H-5).
   const { providerReady, isAuthenticated, signInDue, retry } = useAuthProbe();
   // #4110: silent sign-in failed for good (incognito, third-party cookies blocked, no cached
-  // account) — the shell would sit on "Initializing…" forever, so offer the one thing that can
+  // account) — the shell would sit on "Initializing…" forever, so offer the one thing that can always
   // open a sign-in popup: a click. The probe asks for it early and keeps trying behind the prompt
   // (#4627); a late silent success brings the shell back.
   const needsSignIn = signInDue && !isAuthenticated;

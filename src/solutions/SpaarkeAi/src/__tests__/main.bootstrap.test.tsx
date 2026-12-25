@@ -173,6 +173,44 @@ function providerWith(...answers: [ms: number, token: string][]): Provider {
   };
 }
 
+/**
+ * A provider in a browser that allows pop-ups for the site: a silent sign-in fails after `silentMs`, then a sign-in window
+ * opens by itself unless a hold forbids it (the library's `holdAutomaticPopups` rule). `answer` is what the user does in
+ * the open window: a token, or "" for closing it.
+ */
+function providerWithWindows(silentMs: number) {
+  const windows = { opened: 0, answer: (_token: string): void => undefined };
+  const holds = { all: 0, repeats: 0 };
+  let running: Promise<string> | null = null;
+  let cached = "";
+  const provider: Provider = {
+    ...providerWith([0, ""]),
+    getAccessToken: jest.fn(() => {
+      if (cached) return Promise.resolve(cached);
+      running ??= (async () => {
+        await wait(silentMs);
+        if (holds.all === 0 && (holds.repeats === 0 || windows.opened === 0)) {
+          windows.opened++;
+          cached = await new Promise<string>(resolve => (windows.answer = resolve));
+        }
+        running = null;
+        return cached;
+      })();
+      return running;
+    }),
+    signInInteractive: jest.fn(async () => {
+      cached = "tok-click";
+      return { ok: true };
+    }),
+    holdAutomaticPopups: jest.fn((options?: { allowFirst?: boolean }) => {
+      const kind = options?.allowFirst ? "repeats" : "all";
+      holds[kind]++;
+      return () => void holds[kind]--;
+    }),
+  };
+  return { provider, windows };
+}
+
 /** Initialisation as `@spaarke/auth` does it: discover the tenant, create the provider, sign in silently once. */
 function initialisesAfter(discoveryMs: number, provider: Provider): () => Promise<void> {
   let started: Promise<void> | null = null;
@@ -306,6 +344,50 @@ describe("Console bootstrap (main.tsx)", () => {
       expect(crashed()).toBeNull();
     }
   );
+
+  describe("the browser allows pop-ups, and silent sign-in fails while the Sign in prompt shows", () => {
+    const reloads = () => (jest.requireMock("../utils/reloadPage") as { reloadPage: jest.Mock }).reloadPage;
+    let page: ReturnType<typeof providerWithWindows>;
+
+    beforeEach(async () => {
+      page = providerWithWindows(10_000);
+      mockAuth.initialise = initialisesAfter(5000, page.provider);
+      runMain();
+      await pass(14_000);
+      expect(signIn()).toBeTruthy();
+      expect(page.windows.opened).toBe(0);
+      await pass(2000);
+      expect(page.windows.opened).toBe(1); // by itself, behind the prompt
+    });
+
+    it("the user signs in in that window: the shell replaces the prompt, with no click and no reload", async () => {
+      expect(signIn()).toBeTruthy();
+      await act(async () => page.windows.answer("tok"));
+      await pass(1000);
+
+      expect(shell()?.dataset.authenticated).toBe("true");
+      expect(signIn()).toBeNull();
+      expect(mockNotifications.state).toBe("connected");
+      await pass(60_000);
+      expect(page.provider.signInInteractive).not.toHaveBeenCalled();
+      expect(reloads()).not.toHaveBeenCalled();
+      expect(page.windows.opened).toBe(1);
+    });
+
+    it("the user closes that window: no error, no other window, and the Sign in button works", async () => {
+      await act(async () => page.windows.answer(""));
+      await pass(90_000); // every remaining attempt of the probe
+
+      expect(page.windows.opened).toBe(1);
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(screen.getByTestId("sign-in-status").textContent).toBe("");
+      expect(signIn()?.getAttribute("aria-disabled")).not.toBe("true");
+
+      await act(async () => signIn()!.click());
+      expect(page.provider.signInInteractive).toHaveBeenCalledTimes(1);
+      expect(reloads()).toHaveBeenCalledTimes(1);
+    });
+  });
 
   it("initialisation fails: the page says so and offers Reload, not a Sign in button that cannot work", async () => {
     mockAuth.initialise = () => Promise.reject(new Error("tenant_unresolved"));

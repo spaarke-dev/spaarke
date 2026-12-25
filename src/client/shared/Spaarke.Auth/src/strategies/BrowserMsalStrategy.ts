@@ -1,6 +1,12 @@
 import type { AccountInfo, AuthenticationResult, Configuration, PublicClientApplication } from '@azure/msal-browser';
 import type { IAuthConfig, TokenResult } from '../types';
-import type { AuthStrategy, InteractiveSignInFailure, InteractiveTokenResult, PopupInProgress } from './AuthStrategy';
+import type {
+  AuthStrategy,
+  AutomaticPopupHoldOptions,
+  InteractiveSignInFailure,
+  InteractiveTokenResult,
+  PopupInProgress,
+} from './AuthStrategy';
 import { isDataverseHost, normalizeTenant, sameTenant, tenantFromAuthority } from '../tenant';
 import { resolveRedirectUri } from '../redirectPage';
 import { POPUP_CALLER_WAIT_MS, beforeMsal5, isMsal5OrLater, popupTimeoutOptions } from '../msalCompat';
@@ -129,7 +135,8 @@ async function within<T>(work: Promise<T>, ms: number): Promise<T | undefined> {
  *   1. `acquireTokenSilent` with a cached MSAL account (refresh-token-backed)
  *   2. `ssoSilent` with a UPN login hint (uses AAD session cookie)
  *   3. `acquireTokenPopup` (interactive — last resort, expected NOT to fire in steady state). Skipped with
- *      `requireSilentOnly`, during `holdAutomaticPopups()`, and while a sign-in popup is still pending
+ *      `requireSilentOnly`, during `holdAutomaticPopups()` (with `allowFirst`: only after the first one of this
+ *      instance), and while a sign-in popup is still pending
  *
  * The cached account is chosen, not taken by position (#1453) — see _pickAccount.
  * A browser that also holds a home-tenant session (a B2B guest) would otherwise
@@ -177,6 +184,10 @@ export class BrowserMsalStrategy implements AuthStrategy {
   private _openPopups = 0;
   /** Active `holdAutomaticPopups()` calls: above 0, acquire() opens no popup of its own. */
   private _popupHolds = 0;
+  /** Active `holdAutomaticPopups({ allowFirst: true })` calls: above 0, acquire() opens no second popup of its own. */
+  private _repeatPopupHolds = 0;
+  /** acquire() has tried to open a popup of its own, whatever came of it. */
+  private _automaticPopupUsed = false;
   /** The loaded msal-browser is 5.x or later (known once `_ensureInitialized` has run). */
   private _msal5 = false;
   private _instance: PublicClientApplication | null = null;
@@ -271,6 +282,12 @@ export class BrowserMsalStrategy implements AuthStrategy {
       console.info('[BrowserMsalStrategy] silent acquisition exhausted; the popup is left to the sign-in click');
       return none;
     }
+    if (this._repeatPopupHolds > 0 && this._automaticPopupUsed) {
+      console.info(
+        '[BrowserMsalStrategy] silent acquisition exhausted; one popup has opened by itself, the next needs a click'
+      );
+      return none;
+    }
     if (this._openPopups > 0) {
       // MSAL would refuse with `interaction_in_progress`. The silent steps above have run, so a sign-in completed in that
       // popup (or in another tab) has been picked up by now if there was one.
@@ -280,6 +297,7 @@ export class BrowserMsalStrategy implements AuthStrategy {
 
     try {
       console.warn('[BrowserMsalStrategy] falling back to acquireTokenPopup (regression in steady state)');
+      this._automaticPopupUsed = true;
       const popup = this._acquireByPopup(msal, { scopes, loginHint });
       // msal-browser 5 may be waiting for a window the user has closed, so its callers wait for a limited time. The popup
       // keeps MSAL's own, longer limit (MFA can take minutes); meanwhile later calls fail right after their silent steps,
@@ -405,11 +423,12 @@ export class BrowserMsalStrategy implements AuthStrategy {
   }
 
   /** See AuthStrategy.holdAutomaticPopups. */
-  holdAutomaticPopups(): () => void {
-    this._popupHolds++;
+  holdAutomaticPopups(options?: AutomaticPopupHoldOptions): () => void {
+    const holds = options?.allowFirst ? '_repeatPopupHolds' : '_popupHolds';
+    this[holds]++;
     let held = true;
     return () => {
-      if (held) this._popupHolds--;
+      if (held) this[holds]--;
       held = false;
     };
   }

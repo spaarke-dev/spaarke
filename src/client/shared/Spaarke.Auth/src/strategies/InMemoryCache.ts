@@ -1,5 +1,5 @@
 import type { TokenResult } from '../types';
-import type { AuthStrategy, InteractiveTokenResult, PopupInProgress } from './AuthStrategy';
+import type { AuthStrategy, AutomaticPopupHoldOptions, InteractiveTokenResult, PopupInProgress } from './AuthStrategy';
 
 /** Buffer (ms) before token expiry to consider it stale. Matches config.TOKEN_EXPIRY_BUFFER_MS. */
 const EXPIRY_BUFFER_MS = 5 * 60 * 1000;
@@ -118,8 +118,8 @@ export class InMemoryCache implements AuthStrategy {
   }
 
   /** Forwards AuthStrategy.holdAutomaticPopups; a strategy without it opens no popup of its own to hold back. */
-  holdAutomaticPopups(): () => void {
-    return this._inner.holdAutomaticPopups?.() ?? (() => undefined);
+  holdAutomaticPopups(options?: AutomaticPopupHoldOptions): () => void {
+    return this._inner.holdAutomaticPopups?.(options) ?? (() => undefined);
   }
 
   private async _acquireInteractive(

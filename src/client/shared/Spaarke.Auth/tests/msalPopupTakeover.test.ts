@@ -11,7 +11,7 @@
  */
 import { SpaarkeAuthProvider } from '../src/SpaarkeAuthProvider';
 import { BrowserMsalStrategy } from '../src/strategies/BrowserMsalStrategy';
-import { POPUP_CALLER_WAIT_MS } from '../src/msalCompat';
+import { POPUP_BRIDGE_TIMEOUT_MS, POPUP_CALLER_WAIT_MS } from '../src/msalCompat';
 import type { IAuthConfig } from '../src/types';
 
 jest.setTimeout(20_000);
@@ -402,6 +402,142 @@ describe(`sign-in popups on the real msal-browser ${version}`, () => {
     await until(() => !!popups[1]?.url, 'the automatic popup, after the hold');
     completeSignIn(popups[1], USER);
     expect(await automatic).toBe(accessTokenFor(USER));
+  });
+
+  describe('while a page shows its Sign in button (allowFirst): one popup may open by itself', () => {
+    /** The page's one automatic popup, with the button showing. */
+    async function automaticPopup() {
+      const { provider, strategy } = await signedOutProvider();
+      provider.holdAutomaticPopups({ allowFirst: true });
+      const background = provider.getAccessToken();
+      await until(() => (V5 ? !!bridgeOf(popups[0]) : !!popups[0]?.url), 'the automatic popup');
+      return { provider, strategy, background };
+    }
+    /** A click opens popup number `count` at once and signs the user in. */
+    async function clickSignsIn(provider: SpaarkeAuthProvider, count: number): Promise<void> {
+      const click = provider.signInInteractive();
+      await until(() => !!popups[count - 1]?.url, "the click's popup");
+      completeSignIn(popups[count - 1], USER);
+      expect(await click).toEqual({ ok: true });
+      expect(await tokenUser(provider)).toBe(USER);
+      expect(popups).toHaveLength(count);
+    }
+
+    it('the user signs in there: the waiting request gets the token, with no click', async () => {
+      const { provider, background } = await automaticPopup();
+
+      completeSignIn(popups[0], USER);
+
+      expect(await background).toBe(accessTokenFor(USER));
+      expect(await tokenUser(provider)).toBe(USER);
+      expect(popups).toHaveLength(1);
+    });
+
+    it('the browser blocks it: that was the one; no request tries again, and a click works at once', async () => {
+      const { provider } = await signedOutProvider();
+      provider.holdAutomaticPopups({ allowFirst: true });
+      (window.open as jest.Mock).mockImplementationOnce(() => null);
+      expect(await provider.getAccessToken()).toBe('');
+      expect(window.open).toHaveBeenCalledTimes(1);
+
+      expect(await provider.getAccessToken()).toBe('');
+      expect(window.open).toHaveBeenCalledTimes(1);
+      await clickSignsIn(provider, 1);
+    });
+
+    onV3V4('the user closes it: no other opens by itself, and a click works at once', async () => {
+      const { provider, background } = await automaticPopup();
+      popups[0].close();
+      expect(await background).toBe('');
+
+      expect(await provider.getAccessToken()).toBe('');
+      expect(popups).toHaveLength(1);
+      await clickSignsIn(provider, 2);
+    });
+
+    onV5('closed and timed out: no other opens by itself, and a click works at once', async () => {
+      jest.useFakeTimers({ advanceTimers: true });
+      try {
+        const { provider, strategy, background } = await automaticPopup();
+        popups[0].close(); // not noticed: MSAL waits for its whole limit
+        await jest.advanceTimersByTimeAsync(POPUP_BRIDGE_TIMEOUT_MS + 1000);
+        expect(await background).toBe('');
+        await until(() => strategy.popupInProgress() === null, 'MSAL to give the popup up');
+
+        expect(await provider.getAccessToken()).toBe('');
+        expect(popups).toHaveLength(1);
+        await clickSignsIn(provider, 2);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('one that opened before the button showed counts too', async () => {
+      const { provider } = await signedOutProvider();
+      (window.open as jest.Mock).mockImplementationOnce(() => null);
+      expect(await provider.getAccessToken()).toBe('');
+      provider.holdAutomaticPopups({ allowFirst: true });
+
+      expect(await provider.getAccessToken()).toBe('');
+
+      expect(window.open).toHaveBeenCalledTimes(1);
+    });
+
+    it('silent sign-in fails while a click waits for it: the click opens the only popup, the unused one does not', async () => {
+      const { provider, strategy } = await signedOutProvider();
+      provider.holdAutomaticPopups({ allowFirst: true });
+      let fail!: (e: Error) => void;
+      const ssoSilent = jest
+        .spyOn(strategy.getMsalInstance()!, 'ssoSilent')
+        .mockReturnValueOnce(new Promise((_resolve, reject) => (fail = reject)));
+      const background = provider.getAccessToken();
+      await until(() => ssoSilent.mock.calls.length > 0, 'ssoSilent');
+
+      const click = provider.signInInteractive();
+      await new Promise(resolve => setTimeout(resolve, 100)); // inside the click's wait for silent sign-in
+      fail(new Error('login_required'));
+      expect(await background).toBe('');
+      await until(() => !!popups[0]?.url, "the click's popup");
+      const whileRunning = strategy.acquire(); // past the cache, which would share the click's own result
+      expect((await whileRunning).accessToken).toBe('');
+      completeSignIn(popups[0], USER);
+
+      expect(await click).toEqual({ ok: true });
+      expect(popups).toHaveLength(1);
+    });
+
+    onV3V4(
+      'a click while it is open answers busy and opens nothing; once it is closed, a click works at once',
+      async () => {
+        const { provider, background } = await automaticPopup();
+
+        expect(await provider.signInInteractive()).toEqual({ ok: false, failure: 'busy' });
+        expect(popups).toHaveLength(1);
+        expect(popups[0].closed).toBe(false);
+
+        popups[0].close();
+        expect(await background).toBe('');
+        await clickSignsIn(provider, 2);
+      }
+    );
+
+    onV3V4('a click that answered busy does not spoil it: the user can still sign in there', async () => {
+      const { provider, background } = await automaticPopup();
+      expect(await provider.signInInteractive()).toEqual({ ok: false, failure: 'busy' });
+
+      completeSignIn(popups[0], USER);
+
+      expect(await background).toBe(accessTokenFor(USER));
+      expect(await tokenUser(provider)).toBe(USER);
+    });
+
+    onV5('a click while it is open replaces it at once, and the waiting request gets the token too', async () => {
+      const { provider, background } = await automaticPopup();
+
+      await clickSignsIn(provider, 2);
+
+      expect(await background).toBe(accessTokenFor(USER));
+    });
   });
 
   describe("acquire()'s own popup, on a page with no Sign in button", () => {

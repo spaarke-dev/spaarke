@@ -34,6 +34,12 @@ export interface InteractiveTokenResult extends TokenResult {
  */
 export type PopupInProgress = 'replaceable' | 'blocking';
 
+/** Options of `holdAutomaticPopups` (see AuthStrategy). */
+export interface AutomaticPopupHoldOptions {
+  /** Still let `acquire()` open its popup when it has not opened one on this page yet. Default: hold back every one. */
+  allowFirst?: boolean;
+}
+
 /**
  * AuthStrategy — pluggable token acquisition interface (v2 architecture).
  *
@@ -88,12 +94,16 @@ export interface AuthStrategy {
   popupInProgress?(): PopupInProgress | null;
 
   /**
-   * OPTIONAL. Until the returned function is called, `acquire()` must not open its own last-resort popup: a sign-in click
-   * is waiting to open one (InMemoryCache), or the host shows a Sign in button. A popup opened now would spend the click's
-   * user activation and be in the click's way. Silent steps, `acquireInteractive()` and a popup that is already open are
-   * not affected. Holds add up; releasing one twice changes nothing.
+   * OPTIONAL. Until the returned function is called, `acquire()` must not open its own last-resort popup:
+   *   - by default none at all: a sign-in click is waiting or running (InMemoryCache), and a popup opened now would spend
+   *     the click's user activation;
+   *   - with `allowFirst`, none but the first: the host shows a Sign in button. Where the browser allows pop-ups, one
+   *     window may still open and save the user the click; repeated ones would be in the click's way. An attempt counts
+   *     as soon as it is made, whatever comes of it, and also when no hold was active then.
+   * Silent steps, `acquireInteractive()` and a popup that is already open are not affected. Holds add up, and the stricter
+   * one wins; releasing one twice changes nothing.
    */
-  holdAutomaticPopups?(): () => void;
+  holdAutomaticPopups?(options?: AutomaticPopupHoldOptions): () => void;
 
   /** Clear any strategy-local cached state (used on logout / 401 retry). */
   clearCache(): void;

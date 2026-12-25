@@ -179,10 +179,11 @@ describe("SignInPrompt", () => {
     expect(isDisabled(screen.getByRole("button", { name: "Sign in" }))).toBe(false);
   });
 
-  it("keeps background sign-in from opening its own window for as long as the prompt shows", () => {
+  it("lets background sign-in open one window by itself at most, for as long as the prompt shows", () => {
     mockedGetAuthProvider.mockReturnValue({ ...provider, signInInteractive: jest.fn() });
     const { unmount } = render(prompt(jest.fn(), true));
     expect(provider.holdAutomaticPopups).toHaveBeenCalledTimes(1);
+    expect(provider.holdAutomaticPopups).toHaveBeenCalledWith({ allowFirst: true });
     expect(releaseHold).not.toHaveBeenCalled();
 
     unmount();

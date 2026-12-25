@@ -2,7 +2,13 @@ import type { IAuthConfig } from './types';
 import { AuthError } from './errors';
 import { resolveConfig, discoverTenantSync, PROACTIVE_REFRESH_INTERVAL_MS } from './config';
 import { normalizeTenant, tenantFromAuthority } from './tenant';
-import type { AuthStrategy, InteractiveSignInFailure, PopupInProgress, SignInResult } from './strategies/AuthStrategy';
+import type {
+  AuthStrategy,
+  AutomaticPopupHoldOptions,
+  InteractiveSignInFailure,
+  PopupInProgress,
+  SignInResult,
+} from './strategies/AuthStrategy';
 import { BrowserMsalStrategy } from './strategies/BrowserMsalStrategy';
 import { InMemoryCache } from './strategies/InMemoryCache';
 import { broadcastLogout, onAuthBroadcast } from './broadcastChannel';
@@ -131,13 +137,14 @@ export class SpaarkeAuthProvider {
   }
 
   /**
-   * Call this while the page shows a Sign in button: until the returned function is called, `getAccessToken()` tries
-   * silently and opens no popup of its own, which would only get in the way of the click. `signInInteractive()` is not
-   * affected.
+   * Until the returned function is called, `getAccessToken()` tries silently and opens no popup of its own. A page that
+   * shows a Sign in button calls it with `{ allowFirst: true }`: one popup may then still open by itself if none has yet,
+   * which saves the user the click where the browser allows pop-ups; later ones would only get in the way of the click.
+   * `signInInteractive()` is not affected.
    */
-  holdAutomaticPopups(): () => void {
-    if (this._successor) return this._successor.holdAutomaticPopups();
-    return this._cache.holdAutomaticPopups();
+  holdAutomaticPopups(options?: AutomaticPopupHoldOptions): () => void {
+    if (this._successor) return this._successor.holdAutomaticPopups(options);
+    return this._cache.holdAutomaticPopups(options);
   }
 
   /**

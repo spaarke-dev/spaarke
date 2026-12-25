@@ -362,6 +362,74 @@ describe('BrowserMsalStrategy.acquireInteractive (#4110)', () => {
   });
 });
 
+describe('holdAutomaticPopups()', () => {
+  /** Failed background requests, each with a popup the user closes; returns how many popups opened in all. */
+  async function popupsAfter(strategy: any, requests: number): Promise<number> {
+    for (let i = 0; i < requests; i++) {
+      // eslint-disable-next-line no-await-in-loop
+      expect(await strategy.acquire()).toEqual({ accessToken: '', expiresOn: 0 });
+    }
+    return mockMsal.acquireTokenPopup.mock.calls.length;
+  }
+
+  beforeEach(() => {
+    config.requireSilentOnly = false;
+    mockMsal.ssoSilent.mockRejectedValue(new Error('no session'));
+    mockMsal.acquireTokenPopup.mockRejectedValue(new Error('user_cancelled'));
+  });
+  afterEach(() => {
+    config.requireSilentOnly = true;
+  });
+
+  it('no hold: every failed request may open its popup, as before', async () => {
+    expect(await popupsAfter(load(), 3)).toBe(3);
+  });
+
+  it('allowFirst: one popup per strategy instance; without holds they open again', async () => {
+    const strategy = load();
+    const release = strategy.holdAutomaticPopups({ allowFirst: true });
+    expect(await popupsAfter(strategy, 3)).toBe(1);
+
+    release();
+    release();
+    expect(await popupsAfter(strategy, 1)).toBe(2);
+    const other = load(); // another page load
+    other.holdAutomaticPopups({ allowFirst: true });
+    expect(await popupsAfter(other, 2)).toBe(3);
+  });
+
+  it('the full hold wins over allowFirst, and does not use the first popup up', async () => {
+    const strategy = load();
+    strategy.holdAutomaticPopups({ allowFirst: true });
+    const releaseFull = strategy.holdAutomaticPopups();
+    expect(await popupsAfter(strategy, 2)).toBe(0);
+
+    releaseFull();
+    expect(await popupsAfter(strategy, 2)).toBe(1);
+  });
+
+  it('a second request while the first popup is still pending opens none, and none opens after it', async () => {
+    let close!: (e: Error) => void;
+    mockMsal.acquireTokenPopup.mockReturnValueOnce(new Promise((_resolve, reject) => (close = reject)));
+    const strategy = load();
+    strategy.holdAutomaticPopups({ allowFirst: true });
+    const first = strategy.acquire();
+    expect(await popupsAfter(strategy, 1)).toBe(1);
+
+    close(new Error('user_cancelled'));
+    await first;
+    expect(await popupsAfter(strategy, 1)).toBe(1);
+  });
+
+  it('requireSilentOnly opens none, allowFirst or not', async () => {
+    config.requireSilentOnly = true;
+    const strategy = load();
+    strategy.holdAutomaticPopups({ allowFirst: true });
+
+    expect(await popupsAfter(strategy, 2)).toBe(0);
+  });
+});
+
 describe('replacing a sign-in popup (#3891)', () => {
   /** acquireTokenPopup calls that stay open until settled, in order. */
   function heldPopups() {

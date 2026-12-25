@@ -4,8 +4,8 @@
  * Shown by `AppWithAuth` when the mount-time auth probe has no token after a few seconds, or has
  * exhausted its retries (#4627). Silent sign-in can fail for good (incognito, third-party cookies blocked, no cached
  * MSAL account, no device SSO), and the library's own popup fallback runs from that probe, not
- * from a click, so the browser blocks it. A popup may open only on a user action
- * (spaarke-sso-binding INV-10); this button is that action.
+ * from a click, so the browser blocks it unless pop-ups are allowed for the site. A sign-in the user can
+ * rely on starts with a user action (spaarke-sso-binding INV-10); this button is that action.
  *
  * The click handler calls `getAuthProvider().signInInteractive()` DIRECTLY, with nothing awaited
  * before it, so the click's user activation is still valid when the popup opens.
@@ -21,8 +21,11 @@
  * window is still open, so the answer is 'busy' and the first attempt carries on. The status text says
  * which of the two applies.
  *
- * While the prompt shows, background requests may sign in silently but not open a sign-in window of
- * their own (`holdAutomaticPopups`): it would be in the way of the click.
+ * While the prompt shows, background requests may sign in silently, and at most one sign-in window per page
+ * load may open by itself (`holdAutomaticPopups`): where the browser allows it, that saves the user the
+ * click. If the user signs in there, the probe gets the token and the shell replaces this prompt; if not,
+ * the prompt says nothing about it. Further windows would be in the way of the click, and none opens by
+ * itself while a click is being handled.
  *
  * Without an auth provider (`ready` false: initialisation failed, or is still running after all this
  * time) there is nothing to sign in with, so the button reloads the page instead. It turns into Sign in
@@ -142,7 +145,7 @@ export function SignInPrompt({ ready, onSignedIn }: SignInPromptProps): React.JS
     return () => clearTimeout(againTimer.current);
   }, []);
 
-  React.useEffect(() => (ready ? getAuthProvider().holdAutomaticPopups() : undefined), [ready]);
+  React.useEffect(() => (ready ? getAuthProvider().holdAutomaticPopups({ allowFirst: true }) : undefined), [ready]);
 
   const handleSignIn = async (): Promise<void> => {
     // Call the provider FIRST: any await before it can let the click's user activation lapse.

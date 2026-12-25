@@ -115,10 +115,11 @@ export interface AuthProbeState {
  * SIGN_IN_PROMPT_AFTER_MS, whichever is first (#4627). Silent
  * sign-in can fail for good (incognito, third-party cookies blocked, no cached
  * account), and the library's own popup fallback runs from this mount-time
- * probe, not from a click, so the browser blocks it. The caller then shows a
- * sign-in button (`SignInPrompt`), the only thing that can open a popup. The
- * attempts go on behind the button: they rescue a slow first load, and one that
- * succeeds replaces it. A click does not wait for them (`@spaarke/auth` lets it
+ * probe, not from a click, so the browser blocks it unless pop-ups are allowed
+ * for the site. The caller then shows a sign-in button (`SignInPrompt`), whose
+ * click can always open a popup. The attempts go on behind the button: they
+ * rescue a slow first load, one of them may open the page load's one automatic
+ * popup, and one that succeeds replaces the button. A click does not wait for them (`@spaarke/auth` lets it
  * take over).
  *
  * UI-gating flag only — NEVER the token itself. Downstream BFF calls MUST
