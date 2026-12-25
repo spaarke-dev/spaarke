@@ -1,0 +1,27 @@
+{
+  "table": "contact",
+  "entitySet": "contacts",
+  "primaryKey": "contactid",
+  "alternateKeyName": "sprk_contact_sourcekey",
+  "columns": ["firstname", "lastname", "jobtitle", "emailaddress1", "telephone1", "mobilephone"],
+  "parentLookups": [
+    {
+      "column": "sprk_contacttype",
+      "navigationProperty": "sprk_ContactType",
+      "targetTable": "sprk_contacttype_ref",
+      "targetEntitySet": "sprk_contacttype_refs",
+      "reference": true
+    },
+    {
+      "column": "sprk_organization",
+      "navigationProperty": "sprk_Organization",
+      "targetTable": "sprk_organization",
+      "targetEntitySet": "sprk_organizations"
+    }
+  ],
+  "overriddenCreatedOn": false,
+  "hasSourceChoice": false,
+  "triggerPolicy": {
+    "codeColumns": ["sprk_contacttype"]
+  }
+}

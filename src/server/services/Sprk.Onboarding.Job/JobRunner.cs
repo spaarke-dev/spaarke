@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Sprk.Onboarding.Job.Registry;
 using Sprk.Onboarding.Job.Stages;
 
 namespace Sprk.Onboarding.Job;
@@ -60,15 +61,18 @@ internal static class JobRunner
         using var scope = logger.BeginScope(new Dictionary<string, object> { ["CorrelationId"] = correlationId });
 
         // The dispatcher reads stage NAMES only (it builds no stage), so a duplicated or unknown name fails before anything
-        // else happens, whatever a stage depends on.
+        // else happens, whatever a stage depends on. The table descriptors are read and checked here too (task 030): one that does not
+        // fit stops every run at start, never a load part-way.
         StageDispatcher dispatcher;
         try
         {
             dispatcher = host.Services.GetRequiredService<StageDispatcher>();
+            _ = host.Services.GetRequiredService<TableDescriptorRegistry>();
         }
         catch (InvalidOperationException ex)
         {
-            // The message names the duplicate stage only (StageDispatcher builds it from type and stage names).
+            // The message names the duplicate stage only (StageDispatcher builds it from type and stage names), or the descriptor files
+            // and the reasons (TableDescriptorRegistry); neither holds a customer value.
             logger.LogError("Job cannot start. CorrelationId={CorrelationId} Reason={Reason}", correlationId, ex.Message);
             return JobExitCodes.Failure;
         }

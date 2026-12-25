@@ -1,0 +1,173 @@
+{
+  "table": "sprk_event",
+  "entitySet": "sprk_events",
+  "primaryKey": "sprk_eventid",
+  "alternateKeyName": "sprk_event_sourcekey",
+  "columns": [
+    "sprk_eventname",
+    "sprk_eventnumber",
+    "sprk_description",
+    "sprk_eventtypecode",
+    "sprk_legacytypelabel",
+    "sprk_basedate",
+    "sprk_duedate",
+    "sprk_finalduedate",
+    "sprk_completeddate",
+    "sprk_approveddate",
+    "sprk_meetingdate",
+    "sprk_meetinglink",
+    "sprk_meetingtype",
+    "sprk_plannedstart",
+    "sprk_plannedend",
+    "sprk_plannedduration",
+    "sprk_actualstart",
+    "sprk_actualend",
+    "sprk_actualduration",
+    "sprk_reassigneddate",
+    "sprk_rescheduleddate",
+    "sprk_priority",
+    "sprk_highpriority",
+    "statuscode"
+  ],
+  "parentLookups": [
+    {
+      "column": "sprk_eventtype_ref",
+      "navigationProperty": "sprk_EventType_Ref",
+      "targetTable": "sprk_eventtype_ref",
+      "targetEntitySet": "sprk_eventtype_refs",
+      "reference": true
+    },
+    {
+      "column": "sprk_regardingmatter",
+      "navigationProperty": "sprk_RegardingMatter",
+      "targetTable": "sprk_matter",
+      "targetEntitySet": "sprk_matters"
+    },
+    {
+      "column": "sprk_regardingproject",
+      "navigationProperty": "sprk_RegardingProject",
+      "targetTable": "sprk_project",
+      "targetEntitySet": "sprk_projects"
+    },
+    {
+      "column": "sprk_regardingorganization",
+      "navigationProperty": "sprk_RegardingOrganization",
+      "targetTable": "sprk_organization",
+      "targetEntitySet": "sprk_organizations"
+    },
+    {
+      "column": "sprk_regardingcontact",
+      "navigationProperty": "sprk_RegardingContact",
+      "targetTable": "contact",
+      "targetEntitySet": "contacts"
+    },
+    {
+      "column": "sprk_assignedattorney1",
+      "navigationProperty": "sprk_AssignedAttorney1",
+      "targetTable": "contact",
+      "targetEntitySet": "contacts"
+    },
+    {
+      "column": "sprk_assignedattorney2",
+      "navigationProperty": "sprk_AssignedAttorney2",
+      "targetTable": "contact",
+      "targetEntitySet": "contacts"
+    },
+    {
+      "column": "sprk_assignedparalegal1",
+      "navigationProperty": "sprk_AssignedParalegal1",
+      "targetTable": "contact",
+      "targetEntitySet": "contacts"
+    },
+    {
+      "column": "sprk_assignedparalegal2",
+      "navigationProperty": "sprk_AssignedParalegal2",
+      "targetTable": "contact",
+      "targetEntitySet": "contacts"
+    },
+    {
+      "column": "sprk_assignedlawfirm1",
+      "navigationProperty": "sprk_AssignedLawFirm1",
+      "targetTable": "sprk_organization",
+      "targetEntitySet": "sprk_organizations"
+    },
+    {
+      "column": "sprk_assignedlawfirm2",
+      "navigationProperty": "sprk_AssignedLawFirm2",
+      "targetTable": "sprk_organization",
+      "targetEntitySet": "sprk_organizations"
+    },
+    {
+      "column": "sprk_assignedtoexternal",
+      "navigationProperty": "sprk_AssignedToExternal",
+      "targetTable": "contact",
+      "targetEntitySet": "contacts"
+    },
+    {
+      "column": "sprk_assignedtointernal",
+      "navigationProperty": "sprk_AssignedToInternal",
+      "targetTable": "contact",
+      "targetEntitySet": "contacts"
+    },
+    {
+      "column": "sprk_assignedto",
+      "navigationProperty": "sprk_AssignedTo",
+      "targetTable": "contact",
+      "targetEntitySet": "contacts"
+    },
+    {
+      "column": "sprk_assignedto1",
+      "navigationProperty": "sprk_AssignedTo1",
+      "targetTable": "contact",
+      "targetEntitySet": "contacts"
+    },
+    {
+      "column": "sprk_assignedto2",
+      "navigationProperty": "sprk_AssignedTo2",
+      "targetTable": "contact",
+      "targetEntitySet": "contacts"
+    },
+    {
+      "column": "sprk_approvedby",
+      "navigationProperty": "sprk_ApprovedBy",
+      "targetTable": "contact",
+      "targetEntitySet": "contacts"
+    },
+    {
+      "column": "sprk_completedby",
+      "navigationProperty": "sprk_CompletedBy",
+      "targetTable": "contact",
+      "targetEntitySet": "contacts"
+    },
+    {
+      "column": "sprk_reassignedby",
+      "navigationProperty": "sprk_ReassignedBy",
+      "targetTable": "contact",
+      "targetEntitySet": "contacts"
+    },
+    {
+      "column": "sprk_rescheduledby",
+      "navigationProperty": "sprk_RescheduledBy",
+      "targetTable": "contact",
+      "targetEntitySet": "contacts"
+    }
+  ],
+  "overriddenCreatedOn": false,
+  "hasSourceChoice": true,
+  "triggerPolicy": {
+    "statusColumn": "statuscode",
+    "codeColumns": ["sprk_eventtype_ref", "sprk_priority"],
+    "dateColumns": [
+      "sprk_basedate",
+      "sprk_duedate",
+      "sprk_finalduedate",
+      "sprk_completeddate",
+      "sprk_meetingdate",
+      "sprk_plannedstart",
+      "sprk_plannedend"
+    ],
+    "activeStatusCodes": [1, 659490001, 659490006, 659490007],
+    "inactiveStatusCodes": [2, 659490004, 659490005],
+    "recordDateColumn": "sprk_duedate"
+  }
+}

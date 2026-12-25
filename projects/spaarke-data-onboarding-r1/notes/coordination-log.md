@@ -814,3 +814,10 @@ ip-module-r1 agreed, with no conflict and no system-principal path. It records t
 - **Loader (035/037):** an undecided or refused row that comes from the configuration is reported as a configuration fault, never as a row to correct. Small calls: 200 distinct questions may take most of a minute (estimate).
 - **Next master merge:** `RecordPrefillJobHandler` (PR #4566) needs a MigrationGuard verdict.
 - Filed for contracts-r2: issue #4594 (100 ms regex limit in key-term validation).
+
+## 2026-12-25 - from field-mapping-r1: rule order is the same everywhere (#4657, PR #4674)
+
+- Master d7d73a5300: create, Repair and push sort mapping rules by Execution Order, then rule id, as `MappingPlan` does.
+- **At the next master merge:** `CreateTimeFieldMapping.ApplyFillOnly` sorts before the supplied-column check too. Keep that sort when resolving conflicts.
+- **Task 034** may still report rules with equal numbers: the winner is fixed, but a maker cannot choose it.
+- Open there: #4672, two active profiles for one table pair. `MappingPlanSource` reads every active profile of the pair and answers `SeveralProfiles`; it never takes the first row.

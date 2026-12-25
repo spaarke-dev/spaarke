@@ -47,6 +47,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Task 030: the table descriptors, read by Registry/TableDescriptorRegistry.cs at start. -->
+    <EmbeddedResource Include="Registry\Descriptors\*.json" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="Sprk.Onboarding.Job.Tests" />
   </ItemGroup>
 
