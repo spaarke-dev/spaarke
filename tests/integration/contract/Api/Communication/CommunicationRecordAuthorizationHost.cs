@@ -522,6 +522,7 @@ public sealed class RecordingProbe : CallerRecordAccessProbe
 {
     private readonly Dictionary<(string Set, Guid Id), AccessRights> _rights = new();
     private readonly HashSet<string> _privileges = new(StringComparer.Ordinal);
+    private readonly HashSet<Guid> _unanswered = new();
 
     public RecordingProbe()
         : base(new HttpClient(), new ConfigurationBuilder().Build(), NullLogger<CallerRecordAccessProbe>.Instance)
@@ -536,6 +537,7 @@ public sealed class RecordingProbe : CallerRecordAccessProbe
     {
         _rights.Clear();
         _privileges.Clear();
+        _unanswered.Clear();
         Calls.Clear();
         ThrowOnEveryCall = null;
     }
@@ -543,6 +545,20 @@ public sealed class RecordingProbe : CallerRecordAccessProbe
     public void Grant(string set, Guid id, AccessRights rights) => _rights[(set, id)] = rights;
 
     public void Hold(string privilege) => _privileges.Add(privilege);
+
+    /// <summary>Dataverse does not answer the rights question on this record (a throttle, a time-out).</summary>
+    public void DoNotAnswer(Guid id) => _unanswered.Add(id);
+
+    public override Task<AccessRights?> GetCallerRightsForAuthorizationGateOrUnknownAsync(
+        string? callerBearerToken, string entitySet, Guid recordId, CancellationToken ct = default)
+    {
+        Calls.Add($"rights {entitySet}({recordId})");
+        return ThrowOnEveryCall is not null
+            ? Task.FromException<AccessRights?>(ThrowOnEveryCall)
+            : Task.FromResult(string.IsNullOrEmpty(callerBearerToken) || _unanswered.Contains(recordId)
+                ? (AccessRights?)null
+                : Answer(callerBearerToken, entitySet, recordId));
+    }
 
     public override Task<AccessRights> GetCallerRightsAsync(
         string? callerBearerToken, string entitySet, Guid recordId, CancellationToken ct = default)

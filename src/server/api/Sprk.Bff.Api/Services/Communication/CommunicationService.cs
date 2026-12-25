@@ -2215,14 +2215,17 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     }
 
     /// <summary>
-    /// #4318: whether a thread stamp fault is a refusal every retry would get again: the join's typed owner refusal. The two refusals that
-    /// report something that could not be READ this time are not, and neither is any other fault: those keep "Try again".
+    /// #4318: whether a thread stamp fault is a refusal every retry would get again: the join's typed owner refusal. The refusals that
+    /// report, or may report, something that could not be READ this time are not (#4641 adds the restricted-content team's, whose parent
+    /// chain may be unread, and the communication filing's), and neither is any other fault: those keep "Try again".
     /// </summary>
     private static bool IsThreadRefusal(Exception fault) =>
         fault is Sprk.Bff.Api.Services.Dataverse.RecordOwnerUnresolvedException
         {
             RefusalCode: not (Sprk.Bff.Api.Services.Dataverse.RecordOwnerRefusal.DirectTeamUnavailable
-                or Sprk.Bff.Api.Services.Dataverse.RecordOwnerRefusal.ParentUndetermined)
+                or Sprk.Bff.Api.Services.Dataverse.RecordOwnerRefusal.ParentUndetermined
+                or Sprk.Bff.Api.Services.Dataverse.RecordOwnerRefusal.RestrictedContentOwnerTeamUnresolved
+                or Sprk.Bff.Api.Services.Dataverse.RecordOwnerRefusal.CommunicationFilingUnresolved)
         };
 
     /// <summary>

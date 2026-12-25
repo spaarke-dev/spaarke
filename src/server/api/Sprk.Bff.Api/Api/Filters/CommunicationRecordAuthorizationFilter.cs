@@ -24,7 +24,7 @@ namespace Sprk.Bff.Api.Api.Filters;
 /// </summary>
 public enum CommunicationRecordRoute
 {
-    /// <summary><c>POST /api/communications/send</c> — every body id: attachments (Read), thread (visibility), inherit-from communication (visibility + AppendTo on each copied regarding record), associations (AppendTo), and the thread's own regarding record: AppendTo when the send files under it, and always Read + AppendTo for a Message (#4319).</summary>
+    /// <summary><c>POST /api/communications/send</c> — every body id: attachments (Read), thread (visibility), inherit-from communication (visibility + AppendTo on each copied regarding record), associations (AppendTo), and the thread's own regarding record: AppendTo when the send files under it, and always Read + AppendTo for a Message (#4319). A Message that names no thread needs Read + AppendTo on every record it names or inherits (#4641).</summary>
     Send,
 
     /// <summary><c>POST /api/communications/send-bulk</c> — attachments (Read) and associations (AppendTo), once for the whole request.</summary>
@@ -42,7 +42,7 @@ public enum CommunicationRecordRoute
     /// <summary><c>POST /api/communications/{id}/confirm-affinity</c> — visibility, the typed regarding lookup equals the target, Write on the communication; every deny is the 200 no-op.</summary>
     ConfirmAffinity,
 
-    /// <summary><c>POST /api/communications/threads</c> — AppendTo on the body regarding record.</summary>
+    /// <summary><c>POST /api/communications/threads</c> — Read + AppendTo on the body regarding record (#4641).</summary>
     CreateRecordThread,
 
     /// <summary><c>POST /api/communications/{communicationId}/create-task</c> — visibility, AppendTo on the regarding record, Create (and Assign) on sprk_event.</summary>
@@ -166,12 +166,13 @@ public sealed record CommunicationSendAccess
 
     public bool IsAllowed => Outcome == CommunicationSendAccessOutcome.Allowed;
 
-    /// <summary>0 when allowed; otherwise the HTTP status REST answers (401, 403 or 400).</summary>
+    /// <summary>0 when allowed; otherwise the HTTP status REST answers (401, 403, 400, or 503 for a Message whose record rights could not be read).</summary>
     public int Status { get; }
 
     /// <summary>
     /// <c>null</c> when allowed. Otherwise the code REST sends: <see cref="CommunicationRecordAuthorizationFilter.SendDenyReasonCode"/>
     /// (every record deny, a missing token, an unresolved caller), <c>ATTACHMENT_LIMIT_EXCEEDED</c> (400),
+    /// <see cref="CommunicationRecordAuthorizationFilter.AccessCheckUnavailableCode"/> (503, a Message only),
     /// <see cref="CommunicationAuthorizationFilter.NotAuthorizedReasonCode"/> (no <c>oid</c>), or
     /// <see cref="DataverseUserClientErrorCodes.UserContextRequired"/> (not authenticated: the REST 401 body carries no code).
     /// </summary>
@@ -259,6 +260,13 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
     public const string SendBulkDenyReasonCode = "sdap.access.deny.communication.send_bulk";
     public const string TemplateRenderDenyReasonCode = "sdap.access.deny.communication.template_render";
     public const string ThreadCreateDenyReasonCode = "sdap.access.deny.communication.thread_create";
+
+    /// <summary>
+    /// The 503 of a conversation or a Message whose caller's rights on its record were not answered this time (#4641): nothing was
+    /// written, and trying again may work. It names no record. A right that IS answered and is missing is the route's 403.
+    /// </summary>
+    public const string AccessCheckUnavailableCode = "sdap.communication.access_check_unavailable";
+
     public const string CreateTaskDenyReasonCode = "sdap.access.deny.communication.create_task";
     public const string CreateTaskApplyDenyReasonCode = "sdap.access.deny.communication.create_task_apply";
     public const string ArchiveDenyReasonCode = "sdap.access.deny.communication.archive";
@@ -447,6 +455,13 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
         title: "Communication account not found",
         detail: $"Communication account with ID '{id}' does not exist.",
         statusCode: 404);
+
+    /// <summary>One answer for every record (it says neither which one nor what is known about it).</summary>
+    internal static SdapProblemException AccessCheckUnavailable() => new(
+        code: AccessCheckUnavailableCode,
+        title: "Access could not be checked",
+        detail: "Nothing was sent or created: your access to the record could not be checked right now. Try again in a moment.",
+        statusCode: StatusCodes.Status503ServiceUnavailable);
 
     /// <summary>The 400 <c>SendAsync</c> returns above <see cref="MaxAttachmentCount"/> attachments.</summary>
     internal static SdapProblemException AttachmentLimitExceeded(int requested) => new(
@@ -656,9 +671,10 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
             if (invalid is not null || entitySet is null)
                 return invalid ?? Forbidden(ThreadCreateDenyReasonCode);
 
-            return await HasRightsAsync(entitySet, Bound<CreateRecordThreadRequest>()!.RegardingRecordId, AccessRights.AppendTo)
-                ? null
-                : Forbidden(ThreadCreateDenyReasonCode);
+            // #4641: Read as well as AppendTo. A conversation is read through its record, so a caller with AppendTo alone would create one
+            // they cannot use.
+            return await ReadAndAppendToDenialAsync(
+                [(entitySet, Bound<CreateRecordThreadRequest>()!.RegardingRecordId)], ThreadCreateDenyReasonCode);
         }
 
         public async Task<Denial?> AuthorizeCreateAdHocTaskAsync()
@@ -918,7 +934,53 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
                 }
             }
 
+            // (4) #4641: a MESSAGE that names no thread is read through the records it is filed under, so its sender needs Read as well as
+            //     AppendTo on every one of them, named or inherited (the same lists the send files it under). With no record there is
+            //     nothing to ask. An email, a bulk send and a Message into a thread (#4319) keep the rule below.
+            if (isMessage && threadId is null)
+                return await ReadAndAppendToDenialAsync(targets, reasonCode);
+
             return await HaveRightsOnAllAsync(targets, AccessRights.AppendTo, readTarget) ? null : Forbidden(reasonCode);
+        }
+
+        /// <summary>
+        /// #4641: Read and AppendTo on every one of <paramref name="targets"/>, asked as the caller. <c>null</c> when all are held. A right
+        /// that is answered and missing on any of them is the route's 403, whatever is known about the others; with none missing, one that
+        /// was not answered is the 503 (<see cref="AccessCheckUnavailable"/>), never a 403 and never allowed. A record that does not exist
+        /// and one the caller has no access to are one answer (the probe's authorization-gate question). Asked one after another: a body
+        /// can name many records, and the first missing right ends it.
+        /// </summary>
+        private async Task<Denial?> ReadAndAppendToDenialAsync(
+            IReadOnlyList<(string EntitySet, Guid RecordId)> targets, string reasonCode)
+        {
+            const AccessRights needed = AccessRights.Read | AccessRights.AppendTo;
+            var unanswered = false;
+            foreach (var (entitySet, recordId) in targets.Distinct())
+            {
+                if (recordId == Guid.Empty)
+                    return Forbidden(reasonCode);
+
+                AccessRights? rights = null;
+                await Safely($"rights on {entitySet}", async () =>
+                {
+                    rights = await Required<CallerRecordAccessProbe>()
+                        .GetCallerRightsForAuthorizationGateOrUnknownAsync(_token, entitySet, recordId, Ct);
+                    return rights is not null;
+                });
+
+                if (rights is null)
+                    unanswered = true;
+                else if ((rights.Value & needed) != needed)
+                    return Forbidden(reasonCode);
+            }
+
+            if (!unanswered)
+                return null;
+
+            _logger.LogWarning(
+                "Communication record authorization on {Route} for caller {UserId} was not answered; nothing is written (503)",
+                _route, CallerResolution.ResolveObjectId(User));
+            return Denial.Problem(AccessCheckUnavailable());
         }
 
         /// <summary>Read and AppendTo on the regarding record, Create on sprk_event, and Assign when the owner is someone else.</summary>
