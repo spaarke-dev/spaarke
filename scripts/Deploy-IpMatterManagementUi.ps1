@@ -46,6 +46,8 @@
           section every filing type lists, so no section vocabulary changes), the IP Renewal main form (period, dates, decision,
           payer and agent, money, basis; the decision, the dates and the pipeline are disabled, the payer, the money and the agent
           confirmation are editable), two sub areas of All IP, and the table in the app. Only the NEXT period of a right is a row.
+          The IP Renewal form loads sprk_/scripts/bff_auth.js and sprk_/scripts/assignedaccess_postsave.js before the form library (it shows
+          whether the period is reported as closed by mistake): both web resources must be in the environment first.
 
     What it never does: write a record of any IP table, import a solution ZIP, touch another environment, delete a component,
     or create a table, column or plugin. The source sync of forms, views, site map and web resource into the unpacked
@@ -101,6 +103,8 @@ $ScriptFile = Join-Path $RepoRoot 'src/client/webresources/js/sprk_ipright_form.
 
 $AppUniqueName = 'sprk_MatterManagement'
 $WebResourceName = 'sprk_ipright_form.js'
+# The IP Renewal form asks the BFF whether the period is reported as closed by mistake (Spaarke.IpRight.refreshRenewal): these two load first.
+$RenewalLibraries = @('sprk_/scripts/bff_auth.js', 'sprk_/scripts/assignedaccess_postsave.js')
 $Right = 'sprk_ipright'
 $Family = 'sprk_ipfamily'
 $Class = 'sprk_iptrademarkclass'
@@ -339,7 +343,7 @@ function New-GridCellXml {
 }
 
 function New-FormXml {
-    param([string]$FormKey, [object[]]$Sections, [string[]]$Header, [hashtable]$Cols, [string[]]$ReadOnly, [string]$OnLoadFunction)
+    param([string]$FormKey, [object[]]$Sections, [string[]]$Header, [hashtable]$Cols, [string[]]$ReadOnly, [string]$OnLoadFunction, [string[]]$LibrariesFirst = @())
     $sb = New-Object System.Text.StringBuilder
     $left = @()   # columns the form wants but the environment does not have yet
     $onForm = New-Object System.Collections.Generic.List[string]
@@ -367,7 +371,8 @@ function New-FormXml {
     [void]$sb.Append("<header id=`"$hid`" celllabelposition=`"Top`" columns=`"1111`" labelwidth=`"115`" celllabelalignment=`"Left`"><rows><row>" + ($hcells -join '') + '</row></rows></header>')
     $libId = '{' + (New-StableGuid "$FormKey/library") + '}'
     $hdl = '{' + (New-StableGuid "$FormKey/handler/onload") + '}'
-    [void]$sb.Append("<formLibraries><Library name=`"$WebResourceName`" libraryUniqueId=`"$libId`" /></formLibraries>")
+    $first = @($LibrariesFirst | ForEach-Object { "<Library name=`"$_`" libraryUniqueId=`"{$(New-StableGuid "$FormKey/library/$_")}`" />" }) -join ''
+    [void]$sb.Append("<formLibraries>$first<Library name=`"$WebResourceName`" libraryUniqueId=`"$libId`" /></formLibraries>")
     [void]$sb.Append("<events><event name=`"onload`" application=`"false`" active=`"false`"><Handlers><Handler functionName=`"$OnLoadFunction`" libraryName=`"$WebResourceName`" handlerUniqueId=`"$hdl`" enabled=`"true`" parameters=`"`" passExecutionContext=`"true`" /></Handlers></event></events>")
     [void]$sb.Append('</form>')
     return [pscustomobject]@{ Xml = $sb.ToString(); Left = @($left | Select-Object -Unique); OnForm = @($onForm) }
@@ -617,7 +622,7 @@ $formSpecs = @(
     @{ Table = $Family; Name = 'IP Family'; Key = 'form/family'; Sections = $FamilySections; Header = $FamilyHeader; ReadOnly = $FamilyReadOnly; OnLoad = 'Spaarke.IpRight.onLoadFamily'; Desc = 'IP family: members, parties and the standing renewal instruction; BFF-managed fields are read-only (spaarke-ip-module-r1 task 040).' }
 )
 if ($RenewalPresent) {
-    $formSpecs += @{ Table = $Renewal; Name = 'IP Renewal'; Key = 'form/renewal'; Sections = $RenewalSections; Header = $RenewalHeader; ReadOnly = $RenewalReadOnly; OnLoad = 'Spaarke.IpRight.onLoadRenewal'; Desc = 'IP renewal: the next period of a right; the engine and the BFF write the dates, the decision and the pipeline, a person edits the payer, the money and the agent confirmation (spaarke-ip-module-r1 task 060).' }
+    $formSpecs += @{ Table = $Renewal; Name = 'IP Renewal'; Key = 'form/renewal'; Sections = $RenewalSections; Header = $RenewalHeader; ReadOnly = $RenewalReadOnly; LibrariesFirst = $RenewalLibraries; OnLoad = 'Spaarke.IpRight.onLoadRenewal'; Desc = 'IP renewal: the next period of a right; the engine and the BFF write the dates, the decision and the pipeline, a person edits the payer, the money and the agent confirmation (spaarke-ip-module-r1 task 060).' }
 }
 $writtenForms = @()
 foreach ($f in $formSpecs) {
@@ -626,7 +631,7 @@ foreach ($f in $formSpecs) {
     $form = $forms[0]
     $writtenForms += $form.formid
     if ($form.name -notin @('Information', $f.Name)) { Add-Problem "$($f.Table): the main form is named '$($form.name)', not 'Information' or '$($f.Name)'; refusing to overwrite someone's form"; continue }
-    $built = New-FormXml -FormKey $f.Key -Sections $f.Sections -Header $f.Header -Cols $ColMaps[$f.Table] -ReadOnly $f.ReadOnly -OnLoadFunction $f.OnLoad
+    $built = New-FormXml -FormKey $f.Key -Sections $f.Sections -Header $f.Header -Cols $ColMaps[$f.Table] -ReadOnly $f.ReadOnly -OnLoadFunction $f.OnLoad -LibrariesFirst @($f.LibrariesFirst | Where-Object { $_ })
     foreach ($c in $built.Left) { Add-Pending "$($f.Table).$c is not in the environment yet; the form leaves it out (re-run -Apply after the task that adds it)" }
     if ($f.Table -eq $Right) {
         foreach ($c in $RightMustBeLocked) { if ($built.OnForm -notcontains $c) { Add-Problem "right form is missing the required read-only column $c" } }
@@ -722,7 +727,8 @@ if ($Apply -or $Verify) {
         if ($forms.Count -ne 1) { Add-Problem "$($f.Table): $($forms.Count) main forms"; continue }
         $x = [xml]$forms[0].formxml
         $libs = @($x.SelectNodes('//formLibraries/Library') | ForEach-Object { $_.GetAttribute('name') })
-        if ($libs -notcontains $WebResourceName) { Add-Problem "$($f.Name): the form does not register $WebResourceName" } else { Write-Ok "$($f.Name): library registered" }
+        $wantLibs = @($f.LibrariesFirst | Where-Object { $_ }) + $WebResourceName
+        if (($libs -join '|') -ne ($wantLibs -join '|')) { Add-Problem "$($f.Name): the form libraries are '$($libs -join ', ')', not '$($wantLibs -join ', ')' in this order" } else { Write-Ok "$($f.Name): libraries registered ($($libs.Count))" }
         $handlers = @($x.SelectNodes('//events/event[@name="onload"]/Handlers/Handler') | ForEach-Object { "$($_.GetAttribute('functionName'))|$($_.GetAttribute('enabled'))|$($_.GetAttribute('passExecutionContext'))" })
         if ($handlers -notcontains "$($f.OnLoad)|true|true") { Add-Problem "$($f.Name): OnLoad handler $($f.OnLoad) missing or disabled" } else { Write-Ok "$($f.Name): OnLoad $($f.OnLoad)" }
         $controls = @($x.SelectNodes('//control[@datafieldname]'))

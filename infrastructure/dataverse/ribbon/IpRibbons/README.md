@@ -20,6 +20,14 @@
   `ip-create-surfaces.json`: `Merge-IpCreateRibbon.ps1` does not add it, so a ribbon-only import must carry it from that file
   (see `projects/spaarke-ip-module-r1/notes/right-actions-notes.md`).
 
+- **Renewal period by hand** (`sprk_iprenewal` main form): "Close period", "Closed by mistake" and "Record true outcome" open the
+  `sprk_iprightactions` page with `renewalId` and `action`; the page makes the change through the BFF. Shown on a saved renewal to a
+  user with Write on `sprk_ipright` (the BFF asks for Read and Write on the renewal's right), and enabled only when the BFF says that
+  the command is available (`Spaarke.IpRight.canClosePeriod`, `canReportMistake`, `canRecordTrueOutcome` in `sprk_ipright_form.js`).
+  Each command and enable rule loads `sprk_/scripts/bff_auth.js` and `sprk_/scripts/assignedaccess_postsave.js` first. The commands live
+  in `src/dataverse/solutions/SpaarkeMaster/Entities/sprk_iprenewal/RibbonDiff.xml`: `Merge-IpCreateRibbon.ps1` does not add them, so a
+  ribbon-only import must carry them from that file. Deploy the page, the form script and the two libraries before the ribbon.
+
 ## Files
 
 | File | Role |

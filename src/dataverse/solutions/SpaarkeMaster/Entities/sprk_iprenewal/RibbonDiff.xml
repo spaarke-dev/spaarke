@@ -1,14 +1,169 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <RibbonDiffXml xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
-  <CustomActions />
+  <CustomActions>
+    <CustomAction Id="sprk.IpRenewalActions.sprk_iprenewal.Close.CustomAction" Location="Mscrm.Form.sprk_iprenewal.MainTab.ModernClient.Controls._children" Sequence="21">
+      <CommandUIDefinition>
+        <Button Id="sprk.IpRenewalActions.sprk_iprenewal.Close" Command="sprk.IpRenewalActions.sprk_iprenewal.Close.Command" Alt="$LocLabels:sprk.IpRenewalActions.sprk_iprenewal.Close.Alt" LabelText="$LocLabels:sprk.IpRenewalActions.sprk_iprenewal.Close.LabelText" ToolTipTitle="$LocLabels:sprk.IpRenewalActions.sprk_iprenewal.Close.ToolTipTitle" ToolTipDescription="$LocLabels:sprk.IpRenewalActions.sprk_iprenewal.Close.ToolTipDescription" Image32by32="/_imgs/ribbon/Edit_32.png" Image16by16="/_imgs/ribbon/Edit_16.png" ModernImage="Cancel" Sequence="21" TemplateAlias="o1" />
+      </CommandUIDefinition>
+    </CustomAction>
+    <CustomAction Id="sprk.IpRenewalActions.sprk_iprenewal.Mistake.CustomAction" Location="Mscrm.Form.sprk_iprenewal.MainTab.ModernClient.Controls._children" Sequence="22">
+      <CommandUIDefinition>
+        <Button Id="sprk.IpRenewalActions.sprk_iprenewal.Mistake" Command="sprk.IpRenewalActions.sprk_iprenewal.Mistake.Command" Alt="$LocLabels:sprk.IpRenewalActions.sprk_iprenewal.Mistake.Alt" LabelText="$LocLabels:sprk.IpRenewalActions.sprk_iprenewal.Mistake.LabelText" ToolTipTitle="$LocLabels:sprk.IpRenewalActions.sprk_iprenewal.Mistake.ToolTipTitle" ToolTipDescription="$LocLabels:sprk.IpRenewalActions.sprk_iprenewal.Mistake.ToolTipDescription" Image32by32="/_imgs/ribbon/Edit_32.png" Image16by16="/_imgs/ribbon/Edit_16.png" ModernImage="Edit" Sequence="22" TemplateAlias="o1" />
+      </CommandUIDefinition>
+    </CustomAction>
+    <CustomAction Id="sprk.IpRenewalActions.sprk_iprenewal.Outcome.CustomAction" Location="Mscrm.Form.sprk_iprenewal.MainTab.ModernClient.Controls._children" Sequence="23">
+      <CommandUIDefinition>
+        <Button Id="sprk.IpRenewalActions.sprk_iprenewal.Outcome" Command="sprk.IpRenewalActions.sprk_iprenewal.Outcome.Command" Alt="$LocLabels:sprk.IpRenewalActions.sprk_iprenewal.Outcome.Alt" LabelText="$LocLabels:sprk.IpRenewalActions.sprk_iprenewal.Outcome.LabelText" ToolTipTitle="$LocLabels:sprk.IpRenewalActions.sprk_iprenewal.Outcome.ToolTipTitle" ToolTipDescription="$LocLabels:sprk.IpRenewalActions.sprk_iprenewal.Outcome.ToolTipDescription" Image32by32="/_imgs/ribbon/Edit_32.png" Image16by16="/_imgs/ribbon/Edit_16.png" ModernImage="Accept" Sequence="23" TemplateAlias="o1" />
+      </CommandUIDefinition>
+    </CustomAction>
+  </CustomActions>
   <Templates>
     <RibbonTemplates Id="Mscrm.Templates"></RibbonTemplates>
   </Templates>
-  <CommandDefinitions />
+  <CommandDefinitions>
+    <CommandDefinition Id="sprk.IpRenewalActions.sprk_iprenewal.Close.Command">
+      <EnableRules>
+        <EnableRule Id="sprk.IpRenewalActions.sprk_iprenewal.Close.EnableRule" />
+      </EnableRules>
+      <DisplayRules>
+        <DisplayRule Id="sprk.IpRenewalActions.sprk_iprenewal.FormExisting.DisplayRule" />
+        <DisplayRule Id="sprk.IpRenewalActions.sprk_iprenewal.WriteRight.DisplayRule" />
+      </DisplayRules>
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_/scripts/bff_auth.js" FunctionName="isNaN" />
+        <JavaScriptFunction Library="$webresource:sprk_/scripts/assignedaccess_postsave.js" FunctionName="isNaN" />
+        <JavaScriptFunction Library="$webresource:sprk_ipright_form.js" FunctionName="Spaarke.IpRight.openClosePeriod">
+          <CrmParameter Value="PrimaryControl" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.IpRenewalActions.sprk_iprenewal.Mistake.Command">
+      <EnableRules>
+        <EnableRule Id="sprk.IpRenewalActions.sprk_iprenewal.Mistake.EnableRule" />
+      </EnableRules>
+      <DisplayRules>
+        <DisplayRule Id="sprk.IpRenewalActions.sprk_iprenewal.FormExisting.DisplayRule" />
+        <DisplayRule Id="sprk.IpRenewalActions.sprk_iprenewal.WriteRight.DisplayRule" />
+      </DisplayRules>
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_/scripts/bff_auth.js" FunctionName="isNaN" />
+        <JavaScriptFunction Library="$webresource:sprk_/scripts/assignedaccess_postsave.js" FunctionName="isNaN" />
+        <JavaScriptFunction Library="$webresource:sprk_ipright_form.js" FunctionName="Spaarke.IpRight.openReportMistake">
+          <CrmParameter Value="PrimaryControl" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.IpRenewalActions.sprk_iprenewal.Outcome.Command">
+      <EnableRules>
+        <EnableRule Id="sprk.IpRenewalActions.sprk_iprenewal.Outcome.EnableRule" />
+      </EnableRules>
+      <DisplayRules>
+        <DisplayRule Id="sprk.IpRenewalActions.sprk_iprenewal.FormExisting.DisplayRule" />
+        <DisplayRule Id="sprk.IpRenewalActions.sprk_iprenewal.WriteRight.DisplayRule" />
+      </DisplayRules>
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_/scripts/bff_auth.js" FunctionName="isNaN" />
+        <JavaScriptFunction Library="$webresource:sprk_/scripts/assignedaccess_postsave.js" FunctionName="isNaN" />
+        <JavaScriptFunction Library="$webresource:sprk_ipright_form.js" FunctionName="Spaarke.IpRight.openRecordTrueOutcome">
+          <CrmParameter Value="PrimaryControl" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+  </CommandDefinitions>
   <RuleDefinitions>
     <TabDisplayRules />
-    <DisplayRules />
-    <EnableRules />
+    <DisplayRules>
+      <DisplayRule Id="sprk.IpRenewalActions.sprk_iprenewal.FormExisting.DisplayRule">
+        <FormStateRule State="Existing" />
+      </DisplayRule>
+      <DisplayRule Id="sprk.IpRenewalActions.sprk_iprenewal.WriteRight.DisplayRule">
+        <EntityPrivilegeRule EntityName="sprk_ipright" PrivilegeType="Write" PrivilegeDepth="Basic" />
+      </DisplayRule>
+    </DisplayRules>
+    <EnableRules>
+      <EnableRule Id="sprk.IpRenewalActions.sprk_iprenewal.Close.EnableRule">
+        <CustomRule Library="$webresource:sprk_/scripts/bff_auth.js" FunctionName="isNaN" Default="false" />
+        <CustomRule Library="$webresource:sprk_/scripts/assignedaccess_postsave.js" FunctionName="isNaN" Default="false" />
+        <CustomRule Library="$webresource:sprk_ipright_form.js" FunctionName="Spaarke.IpRight.canClosePeriod" Default="false">
+          <CrmParameter Value="PrimaryControl" />
+        </CustomRule>
+      </EnableRule>
+      <EnableRule Id="sprk.IpRenewalActions.sprk_iprenewal.Mistake.EnableRule">
+        <CustomRule Library="$webresource:sprk_/scripts/bff_auth.js" FunctionName="isNaN" Default="false" />
+        <CustomRule Library="$webresource:sprk_/scripts/assignedaccess_postsave.js" FunctionName="isNaN" Default="false" />
+        <CustomRule Library="$webresource:sprk_ipright_form.js" FunctionName="Spaarke.IpRight.canReportMistake" Default="false">
+          <CrmParameter Value="PrimaryControl" />
+        </CustomRule>
+      </EnableRule>
+      <EnableRule Id="sprk.IpRenewalActions.sprk_iprenewal.Outcome.EnableRule">
+        <CustomRule Library="$webresource:sprk_/scripts/bff_auth.js" FunctionName="isNaN" Default="false" />
+        <CustomRule Library="$webresource:sprk_/scripts/assignedaccess_postsave.js" FunctionName="isNaN" Default="false" />
+        <CustomRule Library="$webresource:sprk_ipright_form.js" FunctionName="Spaarke.IpRight.canRecordTrueOutcome" Default="false">
+          <CrmParameter Value="PrimaryControl" />
+        </CustomRule>
+      </EnableRule>
+    </EnableRules>
   </RuleDefinitions>
-  <LocLabels />
+  <LocLabels>
+    <LocLabel Id="sprk.IpRenewalActions.sprk_iprenewal.Close.Alt">
+      <Titles>
+        <Title description="Close period" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.IpRenewalActions.sprk_iprenewal.Close.LabelText">
+      <Titles>
+        <Title description="Close period" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.IpRenewalActions.sprk_iprenewal.Close.ToolTipDescription">
+      <Titles>
+        <Title description="Close this renewal period as paid by another channel or as not payable; the server checks it and closes the open Tasks of the period" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.IpRenewalActions.sprk_iprenewal.Close.ToolTipTitle">
+      <Titles>
+        <Title description="Close period" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.IpRenewalActions.sprk_iprenewal.Mistake.Alt">
+      <Titles>
+        <Title description="Closed by mistake" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.IpRenewalActions.sprk_iprenewal.Mistake.LabelText">
+      <Titles>
+        <Title description="Closed by mistake" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.IpRenewalActions.sprk_iprenewal.Mistake.ToolTipDescription">
+      <Titles>
+        <Title description="Report that the result of this period is wrong; it counts as not settled until its true outcome is recorded" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.IpRenewalActions.sprk_iprenewal.Mistake.ToolTipTitle">
+      <Titles>
+        <Title description="Closed by mistake" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.IpRenewalActions.sprk_iprenewal.Outcome.Alt">
+      <Titles>
+        <Title description="Record true outcome" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.IpRenewalActions.sprk_iprenewal.Outcome.LabelText">
+      <Titles>
+        <Title description="Record true outcome" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.IpRenewalActions.sprk_iprenewal.Outcome.ToolTipDescription">
+      <Titles>
+        <Title description="Record the true outcome of a period that is reported as closed by mistake" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.IpRenewalActions.sprk_iprenewal.Outcome.ToolTipTitle">
+      <Titles>
+        <Title description="Record true outcome" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+  </LocLabels>
 </RibbonDiffXml>
