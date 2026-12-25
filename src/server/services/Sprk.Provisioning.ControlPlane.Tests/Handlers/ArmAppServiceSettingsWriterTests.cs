@@ -291,6 +291,100 @@ public sealed class ArmAppServiceSettingsWriterTests
         failure.Diagnostic.Should().Contain("staging slot").And.Contain("404").And.NotContain(SecretLookingValue);
     }
 
+    [Fact]
+    public async Task ReadAsync_NoNames_ReturnsEverySettingOfBothSlots()
+    {
+        var arm = new FakeAppServiceArm(
+            production: new() { ["Switch__A"] = "false", ["Not__Known__Here"] = "x" }, staging: new() { ["Only__Staging"] = "" });
+
+        var result = await NewWriter(arm).ReadAsync(
+            new AppServiceSettingsReadRequest(SubscriptionId, ResourceGroupName, AppServiceName, Names: null), CancellationToken.None);
+
+        var read = result.Should().BeOfType<AppServiceSettingsReadResult.Read>().Subject;
+        read.Slots["production"].Should().BeEquivalentTo(new Dictionary<string, string> { ["Switch__A"] = "false", ["Not__Known__Here"] = "x" });
+        read.Slots["staging"].Should().BeEquivalentTo(new Dictionary<string, string> { ["Only__Staging"] = "" });
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.NotFound, "ResourceNotFound", true)]
+    [InlineData(HttpStatusCode.NotFound, "ResourceGroupNotFound", true)]
+    [InlineData(HttpStatusCode.NotFound, "SubscriptionNotFound", false)]
+    [InlineData(HttpStatusCode.Forbidden, "AuthorizationFailed", false)]
+    public async Task ReadAsync_MissingAppIsAnswer_LeavesOutOnlyAnAppThatIsNotThere(HttpStatusCode status, string code, bool left)
+    {
+        var writer = new ArmAppServiceSettingsWriter(
+            ArmSdkTestFakes.NewArmClient(ArmSdkTestFakes.NewHandler(_ =>
+                ArmSdkTestFakes.JsonResponse(status, ArmSdkTestFakes.ArmErrorBody(code, "refused")))),
+            NullLogger<ArmAppServiceSettingsWriter>.Instance);
+
+        var result = await writer.ReadAsync(
+            new AppServiceSettingsReadRequest(SubscriptionId, ResourceGroupName, AppServiceName, Names: null, MissingAppIsAnswer: true),
+            CancellationToken.None);
+
+        if (left)
+        {
+            result.Should().BeOfType<AppServiceSettingsReadResult.Read>().Which.Slots.Should().BeEmpty();
+        }
+        else
+        {
+            result.Should().BeOfType<AppServiceSettingsReadResult.Failure>().Which.Diagnostic.Should().Contain(code);
+        }
+    }
+
+    // ---------- names in another casing ----------
+
+    [Fact]
+    public async Task Names_AreComparedCaseInsensitively_ByTheReadAndTheMerge()
+    {
+        var arm = new FakeAppServiceArm(production: new() { ["switch__a"] = "false", ["some__list__9"] = "x" }, staging: new() { ["switch__a"] = "true" });
+        var writer = NewWriter(arm);
+
+        var read = (await writer.ReadAsync(new AppServiceSettingsReadRequest(SubscriptionId, ResourceGroupName, AppServiceName, ["Switch__A"]),
+            CancellationToken.None)).Should().BeOfType<AppServiceSettingsReadResult.Read>().Subject;
+        read.Slots["production"].GetValueOrDefault("Switch__A").Should().Be("false");
+
+        await writer.MergeAsync(new AppServiceSettingsWriteRequest(SubscriptionId, ResourceGroupName, AppServiceName,
+            new Dictionary<string, string> { ["Switch__A"] = "true", ["Some__List__9"] = "x" }, ["Some__List"]), CancellationToken.None);
+        arm.Writes[0].Settings.Should().BeEquivalentTo(new Dictionary<string, string> { ["switch__a"] = "true", ["some__list__9"] = "x" });
+    }
+
+    // ---------- ARM's text stays out ----------
+
+    [Theory]
+    [InlineData("read")]
+    [InlineData("merge")]
+    [InlineData("merge, no answer from ARM")]
+    public async Task Failures_KeepStatusCodeSlotAndApp_NeverArmsText(string call)
+    {
+        const string body = """{"error":{"code":"BadRequest","message":"Some__Name = zq7 and say \"hi\" + <b> are refused."}}""";
+        var logger = new TextLogger<ArmAppServiceSettingsWriter>();
+        var writer = new ArmAppServiceSettingsWriter(ArmSdkTestFakes.NewArmClient(ArmSdkTestFakes.NewHandler(request =>
+            call == "merge, no answer from ARM" ? throw new HttpRequestException("zq7")
+            : call == "merge" && request.Method == HttpMethod.Post
+                ? ArmSdkTestFakes.JsonResponse(HttpStatusCode.OK, """{"id":"/x","name":"appsettings","type":"Microsoft.Web/sites/config","properties":{}}""")
+                : ArmSdkTestFakes.JsonResponse(HttpStatusCode.BadRequest, body))), logger);
+
+        var diagnostic = call == "read"
+            ? (await writer.ReadAsync(new AppServiceSettingsReadRequest(SubscriptionId, ResourceGroupName, AppServiceName, null), CancellationToken.None))
+                .Should().BeOfType<AppServiceSettingsReadResult.Failure>().Subject.Diagnostic
+            : (await writer.MergeAsync(NewRequest(), CancellationToken.None)).Should().BeOfType<AppServiceSettingsWriteResult.Failure>().Subject.Diagnostic;
+
+        diagnostic.Should().Contain("production slot").And.Contain(AppServiceName)
+            .And.Contain(call.EndsWith("ARM", StringComparison.Ordinal) ? "HttpRequestException" : "HTTP 400, BadRequest");
+        foreach (var text in logger.Texts.Append(diagnostic))
+        {
+            text.Should().NotContain("zq7").And.NotContain("hi").And.NotContain("refused");
+        }
+        logger.Texts.Should().NotBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("Some code with zq7 in it", "HTTP 400, no-error-code")]
+    [InlineData(null, "HTTP 400, no-error-code")]
+    [InlineData("AuthorizationFailed", "HTTP 400, AuthorizationFailed")]
+    public void SettingsCallFault_AnErrorCodeThatIsNotOne_IsLeftOut(string? code, string expected)
+        => SettingsCallFault.Of(new Azure.RequestFailedException(400, "zq7", code, new InvalidOperationException("zq7"))).Should().Be(expected);
+
     // ---------- helpers ----------
 
     private static string SitePath =>

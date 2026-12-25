@@ -31,6 +31,7 @@
 // -----------------------------------------------------------------------------
 
 using Sprk.Provisioning.ControlPlane.Core.Models;
+using Sprk.Provisioning.ControlPlane.Handlers.BicepInfraDeploy;
 using Sprk.Provisioning.ControlPlane.Models;
 
 namespace Sprk.Provisioning.ControlPlane.Handlers.BulkAppSettings;
@@ -81,16 +82,20 @@ public static class PerEnvSourceCatalog
             $"InterStepState.{nameof(InterStepState.AppServiceName)} ({HandlerIds.H2a} output) as https://{{name}}.azurewebsites.net",
             r => string.IsNullOrWhiteSpace(r.InterStepState.AppServiceName) ? null : StampBffUrl.Production(r.InterStepState.AppServiceName)),
         // ISS-022 (plan D36): keyless SignalR on a stamp — read by `required: false` entries, so a stamp whose SignalR
-        // is not deployed (no host name) writes neither setting and the BFF keeps its Null-Object delivery service.
+        // is not deployed (no host name) writes neither setting and the BFF keeps its Null-Object delivery service. An explicit
+        // signalrEnabled = "false" writes the switch as "false": an upgrade keeps the existing app settings (#4645).
         new("from-h2a-output:signalr_msi_connection_string", "signalr_msi_connection_string", HandlerIds.H2a,
             $"InterStepState.{nameof(InterStepState.SignalRHostName)} + InterStepState.{nameof(InterStepState.MiClientId)} ({HandlerIds.H2a} outputs) as a managed-identity connection string",
             r => StampSignalRConnection.ManagedIdentityConnectionString(r.InterStepState.SignalRHostName, r.InterStepState.MiClientId)),
         new("from-h2a-output:signalr_enabled", "signalr_enabled", HandlerIds.H2a,
-            $"InterStepState.{nameof(InterStepState.SignalRHostName)} ({HandlerIds.H2a} output) — \"true\" when SignalR was deployed",
-            r => StampSignalRConnection.EnabledValue(r.InterStepState.SignalRHostName)),
+            $"InterStepState.{nameof(InterStepState.SignalRHostName)} ({HandlerIds.H2a} output) — \"true\" when SignalR was deployed, \"false\" when intake '{H2aBicepInfraDeployHandler.SignalREnabledParameterKey}' is false",
+            r => StampSignalRConnection.EnabledValue(r.InterStepState.SignalRHostName,
+                r.Parameters.NonSecret.TryGetValue(H2aBicepInfraDeployHandler.SignalREnabledParameterKey, out var sent) ? sent : null)),
         // eBilling (#2232 / #1915): every eBilling source resolves ONLY when H2a deployed eBilling (InterStepState.EbillingDeployed)
         // and is null otherwise; the manifest entries are `required: false`, so a stamp without eBilling writes none of them
-        // (the ISS-022 SignalR pattern) and the BFF keeps Ebilling:Enabled at its default false. On an eBilling stamp H4b
+        // (the ISS-022 SignalR pattern) and the BFF keeps Ebilling:Enabled at its default false. The exception is an explicit
+        // ebillingEnabled = "false": an upgrade keeps the existing app settings, so the run writes both switches as "false".
+        // Ebilling:Enabled is the BFF's one flag for the whole capability, so the store and endpoint settings may stay. On an eBilling stamp H4b
         // writes them only after its step (5b) has set up the Content Understanding defaults and analyzers in the same run.
         new("from-h2a-output:ebilling_file_store_blob_endpoint", "ebilling_file_store_blob_endpoint", HandlerIds.H2a,
             $"InterStepState.{nameof(InterStepState.EbillingFileStoreBlobEndpoint)} ({HandlerIds.H2a} output), only when eBilling was deployed",
@@ -99,12 +104,12 @@ public static class PerEnvSourceCatalog
             $"InterStepState.{nameof(InterStepState.ContentUnderstandingEndpoint)} ({HandlerIds.H2a} output), only when eBilling was deployed",
             r => EbillingSettings.WhenDeployed(r, r.InterStepState.ContentUnderstandingEndpoint)),
         new("from-h2a-output:ebilling_enabled", "ebilling_enabled", HandlerIds.H2a,
-            $"InterStepState.{nameof(InterStepState.EbillingDeployed)} ({HandlerIds.H2a} output) — \"true\" when eBilling was deployed",
-            r => EbillingSettings.WhenDeployed(r, "true")),
+            $"InterStepState.{nameof(InterStepState.EbillingDeployed)} ({HandlerIds.H2a} output) — \"true\" when eBilling was deployed, \"false\" when intake '{IntakeParameterCatalog.EbillingEnabled}' is \"false\"",
+            r => EbillingSettings.WhenDeployed(r, "true") ?? EbillingSettings.WhenTurnedOff(r)),
         // HARD RULE: the reconcile job deletes blobs (DEF-044 open) — an eBilling stamp gets "false", never "true".
         new("from-h2a-output:ebilling_stored_file_reconcile_enabled", "ebilling_stored_file_reconcile_enabled", HandlerIds.H2a,
-            $"InterStepState.{nameof(InterStepState.EbillingDeployed)} ({HandlerIds.H2a} output) — always \"false\" when eBilling was deployed (DEF-044)",
-            r => EbillingSettings.WhenDeployed(r, "false")),
+            $"InterStepState.{nameof(InterStepState.EbillingDeployed)} ({HandlerIds.H2a} output) — always \"false\" when eBilling was deployed (DEF-044) or intake '{IntakeParameterCatalog.EbillingEnabled}' is \"false\"",
+            r => EbillingSettings.WhenDeployed(r, "false") ?? EbillingSettings.WhenTurnedOff(r)),
         // EB-D-164: production stamps scan (customer.bicep enables Defender when environmentName == 'prod'); absent = scanning on
         // in the BFF. Only a non-prod eBilling stamp, which has no scanning, is told "false".
         new("from-h2a-output:ebilling_malware_scanning_enabled", "ebilling_malware_scanning_enabled", HandlerIds.H2a,
@@ -188,11 +193,16 @@ public static class PerEnvSourceCatalog
 
     private static string KeyOf(string expression) => expression[(expression.IndexOf(':') + 1)..];
 
-    /// <summary>The eBilling sources' gate: a value only on a run whose H2a deployed eBilling.</summary>
+    /// <summary>The eBilling sources' gate: a value only on a run whose H2a deployed eBilling, or that turns eBilling off.</summary>
     private static class EbillingSettings
     {
         public static string? WhenDeployed(ProvisioningRun run, string? value)
             => run.InterStepState.EbillingDeployed == true && !string.IsNullOrWhiteSpace(value) ? value : null;
+
+        /// <summary>"false" on a run whose intake says eBilling off (<see cref="EbillingIntakeRule"/>: exactly "false"); null when it says nothing.</summary>
+        public static string? WhenTurnedOff(ProvisioningRun run)
+            => run.Parameters.NonSecret.TryGetValue(IntakeParameterCatalog.EbillingEnabled, out var sent)
+               && string.Equals(sent, "false", StringComparison.Ordinal) ? "false" : null;
 
         // The same test customer.bicep applies to enableMalwareScanning (environmentName == 'prod').
         public static bool IsProduction(ProvisioningRun run)

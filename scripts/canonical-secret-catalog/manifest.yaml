@@ -1095,13 +1095,17 @@ per_env_settings:
     notes: >-
       ISS-022. The BFF kill-switch Notifications:SignalR:Enabled, written as
       "true" only together with the connection string above (when SignalR was
-      deployed). The BFF defaults it to true, so it is not load-bearing today;
+      deployed). An explicit intake signalrEnabled = "false" writes "false",
+      because an upgrade keeps the existing app settings.
+      The BFF defaults it to true, so "true" is not load-bearing today;
       writing it makes the intent explicit and survives a changed default.
 
   # --- eBilling (customer-provisioning-orchestration-r1; closes #2232 and #1915 / ebilling-r1 DEF-001) ---------------
   # Written ONLY when the run deployed eBilling (intake ebillingEnabled -> H2a deployEbilling): every source below is null
   # otherwise and every entry is required: false, so a stamp without eBilling gets none of these settings (the ISS-022
   # SignalR pattern) and the BFF keeps Ebilling:Enabled at its default false. customer.bicep sets none of them directly.
+  # Exception: an explicit intake ebillingEnabled = "false" writes the two Ebilling__ switches as "false", because an upgrade
+  # keeps the existing app settings.
 
   - key: 'Ebilling__Enabled'
     per_env_source: 'from-h2a-output:ebilling_enabled'
@@ -1110,7 +1114,7 @@ per_env_settings:
     notes: >-
       The ONE eBilling capability switch (EbillingOptions.Enabled, default false), written as
       "true" only on a stamp whose H2a deployed the eBilling file store and the Content
-      Understanding account. Absent = eBilling off.
+      Understanding account, and as "false" when intake ebillingEnabled is "false". Absent = eBilling off.
 
   - key: 'Ebilling__StoredFileReconcileEnabled'
     per_env_source: 'from-h2a-output:ebilling_stored_file_reconcile_enabled'

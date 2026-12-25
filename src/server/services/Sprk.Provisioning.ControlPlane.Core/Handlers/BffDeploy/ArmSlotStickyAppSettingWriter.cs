@@ -41,6 +41,7 @@ using Azure.ResourceManager;
 using Azure.ResourceManager.AppService;
 using Azure.ResourceManager.AppService.Models;
 using Microsoft.Extensions.Options;
+using Sprk.Provisioning.ControlPlane.Handlers.BulkAppSettings;
 
 namespace Sprk.Provisioning.ControlPlane.Handlers.BffDeploy;
 
@@ -159,7 +160,7 @@ public sealed class ArmSlotStickyAppSettingWriter : ISlotStickyAppSettingWriter,
             {
                 if (swapWait.Elapsed >= _options.SlotSwapTimeout)
                 {
-                    _logger.LogWarning(ex,
+                    _logger.LogWarning(
                         "H9 slot-sticky app setting: a swap is still in flight after {Waited}: appService={AppService} slot={Slot}",
                         swapWait.Elapsed, request.AppServiceName, request.SlotName);
                     return new SlotStickyAppSettingResult.SlotSwapInProgress(
@@ -175,12 +176,13 @@ public sealed class ArmSlotStickyAppSettingWriter : ISlotStickyAppSettingWriter,
             }
             catch (RequestFailedException ex)
             {
-                _logger.LogWarning(ex,
-                    "H9 slot-sticky app setting failed: appService={AppService} slot={Slot} setting={SettingName} status={Status} errorCode={ErrorCode}",
-                    request.AppServiceName, request.SlotName, request.SettingName, ex.Status, ex.ErrorCode);
+                var fault = SettingsCallFault.Of(ex); // This writes the slot's whole set of settings: ARM's text goes nowhere.
+                _logger.LogWarning(
+                    "H9 slot-sticky app setting failed: appService={AppService} slot={Slot} setting={SettingName} fault={Fault}",
+                    request.AppServiceName, request.SlotName, request.SettingName, fault);
                 return new SlotStickyAppSettingResult.Failure(
                     $"ARM rejected setting slot-sticky app setting '{request.SettingName}' on slot '{request.SlotName}' of " +
-                    $"App Service '{request.AppServiceName}' (HTTP {ex.Status}, {ex.ErrorCode ?? "no-error-code"}): {ex.Message}");
+                    $"App Service '{request.AppServiceName}': {fault}.");
             }
         }
 

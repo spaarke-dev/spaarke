@@ -68,6 +68,7 @@ using Azure.ResourceManager.Resources;
 using Azure.ResourceManager.Resources.Models;
 using Azure.Storage.Blobs;
 using Microsoft.Extensions.Options;
+using Sprk.Provisioning.ControlPlane.Handlers.BulkAppSettings;
 
 namespace Sprk.Provisioning.ControlPlane.Handlers.BicepInfraDeploy;
 
@@ -199,8 +200,8 @@ public sealed class ArmDeploymentRunner : IBicepDeployRunner
             // the CogSvc-soft-lock-persistent diagnostic prefix so H2a maps to
             // Resumable + CogSvcSoftLockPersistent (not Quarantine).
             deployOperation = await RetryOnCogSvcRequestConflictAsync(
-                (attempt, ct) => subscriptionResource.GetArmDeployments()
-                    .CreateOrUpdateAsync(WaitUntil.Completed, deploymentName, content, ct),
+                async (attempt, ct) => await subscriptionResource.GetArmDeployments()
+                    .CreateOrUpdateAsync(WaitUntil.Completed, deploymentName, content, ct).ConfigureAwait(false),
                 DefaultCogSvcRetryBackoffs,
                 Task.Delay,
                 _logger,
@@ -216,19 +217,20 @@ public sealed class ArmDeploymentRunner : IBicepDeployRunner
                 CogSvcSoftLockDiagnosticPrefix + $" ARM deployment '{deploymentName}' for customerId " +
                 $"'{request.CustomerId}' returned HTTP 409 RequestConflict on the Cognitive Services scope " +
                 $"after {softLock.AttemptsMade} attempts across the [30s, 90s, 180s] backoff schedule. " +
-                $"Last message: {softLock.Message}. The soft-lock did not clear within the retry window — " +
+                $"Last answer: {softLock.Message}. The soft-lock did not clear within the retry window — " +
                 "operator escalation required (retry later once the concurrent CogSvc operation completes).");
         }
         catch (RequestFailedException ex)
         {
-            _logger.LogWarning(ex,
-                "ArmDeploymentRunner: deployment '{DeploymentName}' failed for customerId={CustomerId} " +
-                "(status={Status} errorCode={ErrorCode})",
-                deploymentName, request.CustomerId, ex.Status, ex.ErrorCode);
+            // The deployment carries app-setting values: ARM's own text and the exception go nowhere.
+            var fault = SettingsCallFault.Of(ex);
+            _logger.LogWarning(
+                "ArmDeploymentRunner: deployment '{DeploymentName}' failed for customerId={CustomerId} fault={Fault}",
+                deploymentName, request.CustomerId, fault);
             return new BicepDeployOutcome.Failure(
-                $"ARM deployment '{deploymentName}' failed for customerId '{request.CustomerId}' " +
-                $"(HTTP {ex.Status}, {ex.ErrorCode ?? "no-error-code"}): {ex.Message}. Partial resource " +
-                "state may exist — the handler classifies this Quarantine-required per §4C.");
+                $"ARM deployment '{deploymentName}' failed for customerId '{request.CustomerId}': {fault}. The failed operation and " +
+                $"ARM's own message are in the subscription's deployment history, under '{deploymentName}'. Partial resource state " +
+                "may exist — the handler classifies this Quarantine-required per §4C.");
         }
 
         var outputsJson = deployOperation.Value.Data.Properties.Outputs;
@@ -271,7 +273,7 @@ public sealed class ArmDeploymentRunner : IBicepDeployRunner
     /// times, waiting the corresponding backoff duration between attempts.
     /// Non-<c>RequestConflict</c> failures propagate immediately. After
     /// exhaustion, throws <see cref="CogSvcSoftLockPersistentException"/>
-    /// carrying the last-attempt error message + total attempts made.
+    /// carrying the last attempt's status and error code (never its text) + total attempts made.
     ///
     /// The delay is injected as <paramref name="delay"/> so unit tests can
     /// substitute a no-op / capture without waiting real wall-clock time.
@@ -308,17 +310,13 @@ public sealed class ArmDeploymentRunner : IBicepDeployRunner
                 }
                 var backoff = backoffs[attempt - 1];
                 logger.LogWarning(
-                    ex,
                     "ArmDeploymentRunner: CogSvc RequestConflict (attempt {Attempt}/{Max}) — waiting {BackoffSeconds}s before retry (errorCode={ErrorCode})",
                     attempt, maxAttempts, (int)backoff.TotalSeconds, ex.ErrorCode);
                 await delay(backoff, cancellationToken).ConfigureAwait(false);
             }
         }
 
-        throw new CogSvcSoftLockPersistentException(
-            attemptsMade: maxAttempts,
-            message: lastConflict?.Message ?? "unknown",
-            innerException: lastConflict);
+        throw new CogSvcSoftLockPersistentException(maxAttempts, lastConflict is null ? "unknown" : SettingsCallFault.Of(lastConflict));
     }
 
     /// <summary>
@@ -445,8 +443,17 @@ public sealed class ArmDeploymentRunner : IBicepDeployRunner
         {
             payload["openAiLocation"] = new { value = request.OpenAiLocation };
         }
+        // An upgrade keeps the existing app settings: the deploy replaces production's whole set, so the template joins them to its
+        // own (which win). A secureObject parameter: ARM keeps no value of it in the deployment history.
+        if (request.ExistingAppSettings is { Count: > 0 } existing)
+        {
+            payload[ExistingAppSettingsParameter] = new { value = existing };
+        }
         return BinaryData.FromObjectAsJson(payload);
     }
+
+    /// <summary>customer.bicep's secure parameter for the app settings production holds now.</summary>
+    internal const string ExistingAppSettingsParameter = "existingAppSettings";
 
     /// <summary>
     /// The ARM outputs H2a cannot complete without — every name <see cref="MapOutputs"/> reads into a field that
@@ -577,8 +584,8 @@ internal sealed class CogSvcSoftLockPersistentException : Exception
 {
     public int AttemptsMade { get; }
 
-    public CogSvcSoftLockPersistentException(int attemptsMade, string message, Exception? innerException)
-        : base(message, innerException)
+    public CogSvcSoftLockPersistentException(int attemptsMade, string message)
+        : base(message)
     {
         AttemptsMade = attemptsMade;
     }

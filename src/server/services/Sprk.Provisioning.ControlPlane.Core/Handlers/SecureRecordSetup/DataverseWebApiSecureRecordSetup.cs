@@ -685,7 +685,7 @@ internal sealed class SecureRecordSetupWebApi
 
     internal async Task<IReadOnlyList<SecureSetupBusinessUnit>> FindAllBusinessUnitsByNameAsync(string name, CancellationToken ct)
         => (await GetAllValuesAsync(
-                $"businessunits?$filter=name eq '{Literal(name)}'&$select=businessunitid,name,_parentbusinessunitid_value",
+                $"businessunits?$filter=name eq '{Literal(name)}'&$select=businessunitid,name,_parentbusinessunitid_value,isdisabled",
                 $"Reading every business unit named '{name}'", ct).ConfigureAwait(false))
             .Select(BusinessUnit).ToArray();
 
@@ -1076,7 +1076,8 @@ internal sealed class SecureRecordSetupWebApi
     private static string Literal(string value) => Uri.EscapeDataString(value.Replace("'", "''", StringComparison.Ordinal));
 
     private static SecureSetupBusinessUnit BusinessUnit(JsonElement e)
-        => new(Id(e, "businessunitid"), Text(e, "name") ?? string.Empty, OptionalId(e, "_parentbusinessunitid_value"));
+        => new(Id(e, "businessunitid"), Text(e, "name") ?? string.Empty, OptionalId(e, "_parentbusinessunitid_value"),
+            e.TryGetProperty("isdisabled", out var disabled) && disabled.ValueKind is JsonValueKind.True or JsonValueKind.False ? disabled.GetBoolean() : null);
 
     private static SecureSetupTeam Team(JsonElement e)
         => new(Id(e, "teamid"), Text(e, "name") ?? string.Empty, Id(e, "_businessunitid_value"),
