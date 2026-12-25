@@ -27,7 +27,8 @@ public class AccessModelSourceColumnsGuardTests
     /// <summary>
     /// The field-secured columns on the scoped tables that are BUSINESS data, copied from the filing parent (task 067), keyed
     /// <c>"{table}.{column}"</c> (lower case), each with its reason. Every entry must still be field-secured in the solution XML
-    /// (<see cref="StaleBusinessColumns"/>) and must not be on the access-model list.
+    /// (<see cref="StaleBusinessColumns"/>) and must not be on the access-model list. An IP right's are in
+    /// <see cref="IpRightSourceColumnsGuardTests.CopiedToFiledRecords"/>.
     /// </summary>
     internal static readonly IReadOnlyDictionary<string, string> BusinessColumns = new Dictionary<string, string>(StringComparer.Ordinal)
     {
@@ -47,9 +48,6 @@ public class AccessModelSourceColumnsGuardTests
         ["sprk_matter.sprk_createdbyperson"] = "the creator's person (descriptive; the target side is copy-invariant)",
         ["sprk_project.sprk_createdbyperson"] = "the creator's person (descriptive; the target side is copy-invariant)",
         ["sprk_workassignment.sprk_createdbyperson"] = "the creator's person (descriptive; the target side is copy-invariant)",
-        ["sprk_ipright.sprk_closedreasonid"] = "why the IP right is closed (status; it does not decide who sees the right; secured so only the application writes it)",
-        ["sprk_ipright.sprk_lifecycle"] = "the IP right's lifecycle (status, derived from the stage; secured so only the application writes it)",
-        ["sprk_ipright.sprk_stageid"] = "the IP right's stage (status; it does not decide who sees the right; secured so only the application writes it)",
         ["sprk_document.sprk_createdbycontact"] = "the creator's contact (descriptive; the target side is copy-invariant)",
         ["sprk_document.sprk_createdbyperson"] = "the creator's person (descriptive; the target side is copy-invariant)",
         ["sprk_document.sprk_filename"] = "the file's name (descriptive)",
@@ -154,7 +152,7 @@ public class AccessModelSourceColumnsGuardTests
             .ToList();
     }
 
-    private static IEnumerable<(string File, string Xml)> RepoEntityFiles() =>
+    internal static IEnumerable<(string File, string Xml)> RepoEntityFiles() =>
         Directory.EnumerateFiles(Path.Combine(SourceScan.RepoRoot, "src", "dataverse", "solutions"), "Entity.xml", SearchOption.AllDirectories)
             .Select(f => (SourceScan.Relative(f).Replace('\\', '/'), File.ReadAllText(f)));
 
@@ -168,7 +166,7 @@ public class AccessModelSourceColumnsGuardTests
         Assert.True(secured.Count > 0, "The scan found no field-secured column at all; it no longer reads IsSecured.");
         Assert.Contains(secured, c => c.Table == "contact" && c.Column == "sprk_externalinvitecodehash");
 
-        var unclassified = Unclassified(secured, BusinessColumns);
+        var unclassified = Unclassified(secured, BusinessColumns.Concat(IpRightSourceColumnsGuardTests.BusinessColumns).ToDictionary());
         Assert.True(unclassified.Count == 0,
             "A field-secured column is neither an access-model column (AccessModelSourceColumns) nor a pinned business column " +
             "(AccessModelSourceColumnsGuardTests.BusinessColumns). Decide which: an access-model column is never copied past the " +

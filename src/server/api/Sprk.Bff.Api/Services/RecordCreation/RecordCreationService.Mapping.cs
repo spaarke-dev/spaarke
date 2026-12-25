@@ -1286,6 +1286,11 @@ internal sealed partial class RecordCreationService
         warnings.AddRange(rules.Where(IpFamilyValues.IsReadBy).Select(r => new RecordCreationWarning(
             RecordCreationWarning.MappingRuleSkippedCode, r.TargetField, IpFamilyValues.RuleSkippedWarning(r.TargetField))));
         rules.RemoveAll(IpFamilyValues.IsReadBy);
+        // And a rule that reads a column that is never copied from the source's table (AccessModelSourceColumns.NeverCopied).
+        var (applied, notApplied) = AccessModelSourceColumns.SplitNeverCopied(source.EntityLogicalName, rules);
+        warnings.AddRange(AccessModelSourceColumns.TargetsOf(notApplied).Select(target => new RecordCreationWarning(
+            RecordCreationWarning.MappingRuleSkippedCode, target, AccessModelSourceColumns.NotCopiedWarning(target))));
+        rules = [.. applied];
         if (rules.Count == 0)
             return MappingReads.Nothing(warnings);
 

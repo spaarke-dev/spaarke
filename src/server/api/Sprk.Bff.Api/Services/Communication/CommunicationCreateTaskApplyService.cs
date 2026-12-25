@@ -13,7 +13,7 @@ namespace Sprk.Bff.Api.Services.Communication;
 
 /// <summary>
 /// Job C — APPLY (FR-D5, task 034; backs FR-E5). Applies a <b>confirmed</b> pending create-task proposal (produced by
-/// Job C / task 040 as an OPEN deadline-bearing <c>sprk_emailreviewlog</c> <c>Proposed</c> row, keyed by the
+/// Job C / task 040 as an OPEN <c>sprk_emailreviewlog</c> <c>Proposed</c> row, keyed by the
 /// <c>__create_task__:</c> sentinel <c>sprk_targetfield</c>) by creating the <c>sprk_event</c> (type=task) it
 /// describes and writing the append-only human-decision audit row.
 /// </summary>
@@ -56,8 +56,8 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// Extension — reuses the blessed <see cref="IActionSeam"/> write core, the shipped <see cref="CitationVerifier"/>,
 /// and the same caller-resolve / open-walk / append-only-audit shape as the Job B sibling (a NEW sibling because the
 /// Job B apply is field-update-specific: allow-list re-validation + a single UpdateRecord). Cost-of-doing-nothing —
-/// without it a confirmed create-task proposal (the Tasks reconcile tab, FR-E5) has no endpoint to land on; Job C
-/// deadline-bearing extraction is stored-but-inert.</para>
+/// without it a confirmed create-task proposal (the Tasks reconcile tab, FR-E5) has no endpoint to land on; a Job C
+/// proposal that waits for confirm is stored-but-inert.</para>
 /// </remarks>
 public interface ICommunicationCreateTaskApplyService
 {

@@ -1315,6 +1315,7 @@ internal sealed partial class RecordCreationService
                 {
                     Table = table,
                     Row = row,
+                    SourceTable = source.EntityLogicalName,
                     Source = read.Record,
                     Rules = rules,
                     SourceColumns = sourceAnswer.SourceColumns,
@@ -1424,7 +1425,7 @@ internal sealed partial class RecordCreationService
         if (await ColumnMetadataForRepairAsync(sourceTable, rowId, pass, ct).ConfigureAwait(false) is not { } columns)
             return null;
 
-        var plan = FilingParentMapping.PlanSource(rules, columns);
+        var plan = FilingParentMapping.PlanSource(sourceTable, rules, columns);
         if (plan.Copyable is not { } copyable)
         {
             _logger.LogWarning("[RECORD-REPAIR] {Table} {Id}: the metadata of the mapping source column {Source}.{Column} does not " +
@@ -1439,7 +1440,7 @@ internal sealed partial class RecordCreationService
             _logger.LogInformation("[RECORD-REPAIR] {Table} {Id}: the access-model source column(s) {Columns} of {Source} are not " +
                                    "copied", table, rowId, string.Join(", ", plan.AccessModelColumns), sourceTable);
             foreach (var target in plan.AccessModelTargets)
-                warnings.Add(AccessModelSourceColumns.NotCopiedByRepairWarning(target));
+                warnings.Add(AccessModelSourceColumns.NotCopiedWarning(target));
         }
 
         return new RepairSourceColumns(copyable, columns);

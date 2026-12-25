@@ -88,8 +88,8 @@ interface CommunicationSuggestionsWire {
 /** The engine's shared review model, plus the per-candidate filing access the suggestions route returned. */
 interface SuggestionsModel {
   model: PrimaryReviewModel;
-  /** The engine declined to choose (status Ambiguous, or a candidate in conflict) — #2412. */
-  ambiguous: boolean;
+  /** The record the engine would file this email to by itself; null when it would leave the choice to a person (#4448). */
+  autoFileTarget: SuggestedCandidateWire | null;
   filingAccess?: Record<string, boolean>;
 }
 
@@ -296,10 +296,26 @@ async function fetchModel(internetMessageId: string | undefined): Promise<Sugges
     derivePrimaryReview(JSON.stringify(toProvenanceDoc(response.suggestions)), null, []),
     toDisplayValues(response.suggestions, response.names, response.numbers)
   );
-  // The engine declined to choose: 2+ high-confidence targets on one field (status Ambiguous).
-  const ambiguous =
-    response.suggestions.status === 'Ambiguous' || response.suggestions.candidates.some(c => c.conflict);
-  return { model, ambiguous, ...(response.filingAccess ? { filingAccess: response.filingAccess } : {}) };
+  const autoFileTarget = findAutoFileTarget(response.suggestions);
+  return {
+    model,
+    autoFileTarget,
+    ...(response.filingAccess ? { filingAccess: response.filingAccess } : {}),
+  };
+}
+
+/**
+ * The record the engine is sure enough of to file by itself: of the candidates it would write, the one with the most evidence that
+ * may auto-file (`autoFileEligible` means that one clears the threshold). Null for a suggestion a person must confirm.
+ */
+function findAutoFileTarget(suggestions: SuggestAssociationsWire): SuggestedCandidateWire | null {
+  if (!suggestions.autoFileEligible || suggestions.candidates.some(c => c.conflict)) return null;
+  return suggestions.candidates
+    .filter(c => c.written)
+    .reduce<SuggestedCandidateWire | null>(
+      (best, c) => (best === null || c.deterministicConfidence > best.deterministicConfidence ? c : best),
+      null
+    );
 }
 
 export async function fetchEnginePreSelection(
@@ -307,14 +323,17 @@ export async function fetchEnginePreSelection(
 ): Promise<EnginePreSelection | null> {
   const fetched = await fetchModel(internetMessageId);
   if (!fetched) return null;
-  const { model, filingAccess, ambiguous } = fetched;
+  const { model, filingAccess, autoFileTarget } = fetched;
 
   // #2412: when the engine declined to choose, its top candidate is a guess between conflicting records. Quick Save
   // files without showing the user, and the server takes the target it sends as the user's own choice (caller-supplied
   // wins its field), so a guess here would be filed. No pre-selection: Quick Save saves unfiled.
-  if (ambiguous && !model.primary) return null;
-
-  const predictedCandidate = model.primary ?? model.candidates[0];
+  // #4448 (owner 2026-12-25): the same for any suggestion a person must confirm, such as a matter named only in the email's
+  // text. Quick Save uses only the record the engine would file to by itself.
+  if (!autoFileTarget) return null;
+  const predictedCandidate = model.allCandidates.find(
+    c => c.entity === autoFileTarget.targetEntity && c.targetId === autoFileTarget.targetId
+  );
   if (!predictedCandidate) return null;
 
   // `predicted.canFile === false` tells the ribbon quick-save NOT to auto-file (task 084).

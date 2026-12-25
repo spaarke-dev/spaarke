@@ -260,6 +260,21 @@ public class IpFamilyWizardEndpointsContractTests
     }
 
     [Fact]
+    public async Task ThePreview_NamesNoFieldThatIsNeverCopiedFromARight()
+    {
+        var mappings = Mappings(also:
+        [
+            new() { Name = "flag", SourceField = "sprk_issecure", TargetField = "sprk_isdivisional" },
+            new() { Name = "values", SourceField = " SPRK_FamilyValues", TargetField = "sprk_notes" },
+            new() { Name = "stage", SourceField = "sprk_stageid", TargetField = "sprk_stagewas" },
+        ]);
+
+        var preview = Ok(await Service(Scenario(), mappings.Object).PreviewAsync(Request("pct-national-phase", "US"), "trace-036", default));
+
+        preview.Members.Single().CopiedFields.Select(f => f.TargetColumn).Should().Equal("sprk_name", "sprk_stagewas");
+    }
+
+    [Fact]
     public async Task ThePreview_MintsTheRunId_IssuesARunToken_NeverEchoesAClientRunId_AndKeepsTheRunForItsOwnToken()
     {
         // Task 037b b2a (uac-r2 run token): the run id is the server's; a client-named run id is not read; the token binds the run.
@@ -480,7 +495,7 @@ public class IpFamilyWizardEndpointsContractTests
         return user;
     }
 
-    private static Mock<IFieldMappingDataverseService> Mappings(TimeSpan? latency = null)
+    private static Mock<IFieldMappingDataverseService> Mappings(TimeSpan? latency = null, params FieldMappingRuleEntity[] also)
     {
         var mappings = new Mock<IFieldMappingDataverseService>(MockBehavior.Strict);
         mappings.Setup(m => m.GetFieldMappingProfilesForPurposeWithRulesAsync("sprk_ipright", "sprk_ipright", It.IsAny<string>(), true, It.IsAny<CancellationToken>()))
@@ -493,7 +508,7 @@ public class IpFamilyWizardEndpointsContractTests
                     new FieldMappingProfileEntity
                     {
                         Name = "IP " + purpose, SourceEntity = "sprk_ipright", TargetEntity = "sprk_ipright", PurposeKey = purpose, IsActive = true,
-                        Rules = [new FieldMappingRuleEntity { Name = "title", SourceField = "sprk_name", TargetField = "sprk_name" }],
+                        Rules = [new FieldMappingRuleEntity { Name = "title", SourceField = "sprk_name", TargetField = "sprk_name" }, .. also],
                     },
                 ];
             });

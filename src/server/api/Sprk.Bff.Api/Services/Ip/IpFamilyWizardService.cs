@@ -1557,7 +1557,7 @@ internal sealed class IpFamilyWizardService
                 .GetFieldMappingProfilesForPurposeWithRulesAsync(RightTable, RightTable, purpose, activeRulesOnly: true, ct)
                 .ConfigureAwait(false);
             var profile = CreateTimeFieldMapping.SelectProfile(candidates, purpose);
-            return (profile?.Rules ?? [])
+            return AccessModelSourceColumns.SplitNeverCopied(RightTable, profile?.Rules ?? []).Applied
                 .Where(r => !string.IsNullOrWhiteSpace(r.SourceField) && !string.IsNullOrWhiteSpace(r.TargetField))
                 .Select(r => new IpWizardCopiedField(r.SourceField.Trim(), r.TargetField.Trim()))
                 .Distinct()

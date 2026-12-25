@@ -107,6 +107,7 @@ public class MappingFloorTests
             {
                 Table = table,
                 Row = new Entity(table, Guid.NewGuid()),
+                SourceTable = "sprk_invoice",
                 Source = new Entity("sprk_invoice", Guid.NewGuid()) { ["name"] = "Alpha" },
                 Rules = rules,
                 SourceColumns = Metadata(["name"]),

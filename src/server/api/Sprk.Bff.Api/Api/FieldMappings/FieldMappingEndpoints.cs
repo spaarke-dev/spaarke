@@ -629,7 +629,8 @@ public static class FieldMappingEndpoints
             // DI-053: a rule whose target is a typed-writer column is refused here, before anything is read or written, in
             // every mode (ordinary and family, preview and apply), and named in a warning (selection.Warnings).
             var isAssignedToColumn = PushRuleSelection.AssignedToColumnsOf(membership.Value.AccessConferringRoles);
-            var selection = PushRuleSelection.Select(profileRules, request.TargetEntity, request.IncludeAssignedTo, isAssignedToColumn);
+            var selection = PushRuleSelection.Select(
+                profileRules, request.SourceEntity, request.TargetEntity, request.IncludeAssignedTo, isAssignedToColumn);
             if (selection.Warnings.Count > 0)
             {
                 logger.LogInformation(
@@ -1830,7 +1831,7 @@ public static class FieldMappingEndpoints
                 var mappedRules = unseen?.Rules ?? [];
                 var hiddenKeys = new HashSet<string>(StringComparer.Ordinal);
 
-                foreach (var rule in unseen is null ? rules.OrderBy(r => r.Priority) : Enumerable.Empty<FieldMappingRuleDto>())
+                foreach (var rule in unseen is null ? rules.OrderBy(r => r.Priority).ThenBy(r => r.Id) : Enumerable.Empty<FieldMappingRuleDto>())
                 {
                     // Task 022c (unified-access-control-r2, 2026-11-12): an access column is never a mapping target, on any table
                     // and from any source (RecordCreationService.AccessColumnsNeverMapped, the list Repair uses). A stored rule

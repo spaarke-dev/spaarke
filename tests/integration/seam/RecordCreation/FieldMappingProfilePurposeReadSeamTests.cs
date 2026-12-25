@@ -67,6 +67,7 @@ public class FieldMappingProfilePurposeReadSeamTests
             ("general copy", (string?)null),
         });
         profiles.Should().OnlyContain(p => p.SourceEntity == Right && p.TargetEntity == Right && p.Rules != null);
+        dataverse.ProfileQueries.Should().ContainSingle().Which.Should().Contain("$orderby=createdon asc,sprk_fieldmappingprofileid asc");
         dataverse.ProfileQueries.Should().ContainSingle().Which.Should().Contain("$select=").And.Contain(",sprk_purposekey");
     }
 

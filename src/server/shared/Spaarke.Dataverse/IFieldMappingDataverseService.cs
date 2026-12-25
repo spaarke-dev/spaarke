@@ -141,7 +141,7 @@ public interface IFieldMappingDataverseService
     /// <summary>
     /// spaarke-ip-module-r1 task 034 (FR-20, rules engine D-DK-23): the active profiles for the (source, target) pair whose
     /// purpose key is <paramref name="purposeKey"/> or blank, each with its rules and <see cref="FieldMappingProfileEntity.PurposeKey"/>
-    /// set, in the order Dataverse returns them. The caller chooses (the BFF's <c>CreateTimeFieldMapping.SelectProfile</c>: the
+    /// set, the oldest first, then by id. The caller chooses (the BFF's <c>CreateTimeFieldMapping.SelectProfile</c>: the
     /// purpose's profile, else the blank one). Empty when the pair has neither.
     /// </summary>
     /// <param name="purposeKey">A purpose code from the BFF's closed list: lower-case letters, digits and hyphens only; any other

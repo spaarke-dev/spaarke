@@ -564,7 +564,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             To = to,
             Cc = cc,
             Subject = record.GetAttributeValue<string>("sprk_subject"),
-            BodyText = isHtml ? null : body,
+            // #4448: the readers of the text (approvals, enrichment, association rungs) read BodyText only; same conversion as capture.
+            BodyText = isHtml ? GraphMessageNormalizer.HtmlToPlainText(body) : body,
             BodyHtml = isHtml ? body : null,
             InternetMessageId = record.GetAttributeValue<string>("sprk_internetmessageid"),
             InReplyTo = record.GetAttributeValue<string>("sprk_inreplyto"),
@@ -928,7 +929,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             To = request.To ?? Array.Empty<string>(),
             Cc = request.Cc ?? Array.Empty<string>(),
             Subject = request.Subject,
-            BodyText = request.BodyFormat == BodyFormat.PlainText ? request.Body : null,
+            BodyText = request.BodyFormat == BodyFormat.PlainText ? request.Body : GraphMessageNormalizer.HtmlToPlainText(request.Body), // #4448
             BodyHtml = request.BodyFormat == BodyFormat.PlainText ? null : request.Body,
             // NOTE: reply-thread fields (InReplyTo/References/ConversationId) are left null here — the
             // FR-06 send-path reply-thread columns are not present on this worktree branch (see ESCALATION
@@ -2795,6 +2796,11 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 statusCode: 503,
                 extensions: new Dictionary<string, object> { ["correlationId"] = correlationId });
         }
+
+        // #4644: a post is a message in the conversation like any other, so the people in it are told. Never throws; the row is
+        // committed, so a caller that has gone away does not stop it.
+        if (_arrivedProducer is not null)
+            await _arrivedProducer.EmitCommunicationArrivedAsync(communicationId, CancellationToken.None);
 
         return new ThreadPostResult(communicationId, postedAt, subject, body, BodyFormat.PlainText, direction, threadId);
     }

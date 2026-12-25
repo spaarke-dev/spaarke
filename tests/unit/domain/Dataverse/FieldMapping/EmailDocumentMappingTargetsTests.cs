@@ -312,7 +312,7 @@ public class EmailDocumentMappingTargetsTests
             SyncMode = SyncMode.ManualRefresh,
         };
 
-        var selected = PushRuleSelection.Select([rule, plain], Document, includeAssignedTo: false, (_, _) => false);
+        var selected = PushRuleSelection.Select([rule, plain], "sprk_matter", Document, includeAssignedTo: false, (_, _) => false);
 
         selected.Rules.Should().Equal([plain]);
         selected.Warnings.Should().ContainSingle().Which.Should().Contain($"\"{column}\"");
