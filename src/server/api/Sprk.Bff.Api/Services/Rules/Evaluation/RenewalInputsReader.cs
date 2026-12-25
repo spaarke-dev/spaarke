@@ -370,7 +370,7 @@ internal class RenewalInputsReader
             return RenewalInputsAnswer.Changed;
         }
 
-        var fingerprint = FingerprintOf(planned.Slot, period, recorded.RecordedFact, now);
+        var fingerprint = FingerprintOf(planned.Slot, period, recorded.RecordedFact, now, recorded.PlannerNumber);
         if (fingerprint.Value is not { } value)
             return RenewalInputsAnswer.NotComputable;
         if (UnknownNeighbours(now, period) is not null)
@@ -417,7 +417,7 @@ internal class RenewalInputsReader
                 continue;
             }
 
-            if (FingerprintOf(slot, period, recordedFact, read).Value is not { } fingerprint)
+            if (FingerprintOf(slot, period, recordedFact, read, RenewalInputsFingerprint.PlannerNumber).Value is not { } fingerprint)
                 return null;
             var unknown = UnknownNeighbours(read, period);
             periods.Add(new RenewalPeriodInput(intent.Rule.RuleKey, slot, period, unknown is null ? fingerprint : null, UnknownOutcomeRows: unknown));
@@ -431,8 +431,9 @@ internal class RenewalInputsReader
     /// The fingerprint of one read. A row of another period whose outcome this build does not know is left out, so that the answer says whether everything
     /// else could be read; the caller then never uses the value (<see cref="UnknownNeighbours"/>). An open row of another period that the right's reinstatements
     /// leave behind is left out too (task 405d): it is not the right's open period (<see cref="IpRenewalHistory.IsSkipped"/>). What was recorded or paid there still counts.
+    /// The value is the one <paramref name="planner"/> gives these inputs: a run of an earlier planner is compared with that planner's (task 405ad).
     /// </summary>
-    private static RenewalFingerprint FingerprintOf(string slot, int period, string? recordedFact, RenewalInputsRead read)
+    private static RenewalFingerprint FingerprintOf(string slot, int period, string? recordedFact, RenewalInputsRead read, int planner)
     {
         var unavailable = read.UnavailableFacts;
         return RenewalInputsFingerprint.Compute(new RenewalFingerprintInput
@@ -441,6 +442,7 @@ internal class RenewalInputsReader
             ReleaseContentHash = read.ReleaseContentHash,
             Period = period,
             Facts = read.Facts,
+            PlannerNumber = planner,
             RecordedDate = recordedFact is null ? null : new RenewalMilestoneDate(recordedFact, read.ActionBaseDate),
             PeriodOutcome = read.RowAt(period) is { } own ? IpRenewalRowReader.OutcomeOf(own) : RenewalPeriodOutcome.NoOutcome,
             History = unavailable.Contains("renewal", StringComparer.Ordinal)
@@ -461,8 +463,8 @@ internal class RenewalInputsReader
         IpFactCodes.IsOpenOutcome(row.Outcome) && IpRenewalHistory.IsSkipped(row, skippedThroughPeriod);
 
     /// <summary>
-    /// Whether the rows give the last recorded, last paid and lowest open period the facts state: IP counts all three from the same rows, by the same judge.
-    /// A row whose outcome this build does not know counts for none of them (<see cref="UnknownNeighbours"/> is its answer).
+    /// Whether the rows give the last recorded, last paid, lowest open and last not payable period the facts state: IP counts them from the same rows, by the
+    /// same judge. A row whose outcome this build does not know counts for none of them (<see cref="UnknownNeighbours"/> is its answer).
     /// </summary>
     private static bool Agrees(FactSnapshot facts, Guid rightId, IReadOnlyList<(int Period, IpRenewalDecisionRow Row)> rows)
     {
@@ -473,8 +475,17 @@ internal class RenewalInputsReader
                 facts.TryGet("asset.renewal.reinstatement.skippedThroughPeriod", out var skipped) ? (int?)skipped.Integer : null) is IpRenewalJudgedHistory<IpRenewalDecisionRow>.Readable history
             && Says(facts, "asset.renewal.lastRecordedPeriod", IpRenewalHistory.LastRecordedPeriod(history, designItemId: null))
             && Says(facts, "asset.renewal.lastPaidPeriod", IpRenewalHistory.LastPaid(history, designItemId: null, r => r.PaidOn)?.Period)
-            && Says(facts, "asset.renewal.openPeriodNumber", IpRenewalHistory.OpenPeriod(history, designItemId: null));
+            && Says(facts, "asset.renewal.openPeriodNumber", IpRenewalHistory.OpenPeriod(history, designItemId: null))
+            && LastNotPayable(facts) == LastNotPayable(history);
     }
+
+    // Task 405ad: a document that leaves this fact out says there is none, as the planner takes it; so it is compared also then.
+    private static long? LastNotPayable(FactSnapshot facts) => facts.TryGet("asset.renewal.lastNotPayablePeriod", out var value) ? value.Integer : null;
+
+    // The last period, through the last one its row covers, of the right's own rows that are not payable (contract 1.10.0).
+    private static long? LastNotPayable(IpRenewalJudgedHistory<IpRenewalDecisionRow>.Readable history) =>
+        history.Series(null).Where(r => r.Row.Outcome == IpRenewalDecisionRules.OutcomeNotPayable)
+            .Select(r => (long?)IpFactCodes.LastPeriodCovered(r.Period, r.Row.PeriodsCovered)).Max();
 
     // A fact the document does not hold says nothing: the fingerprint decides whether it is needed.
     private static bool Says(FactSnapshot facts, string name, int? counted) => !facts.TryGet(name, out var value) || value.Integer == counted;

@@ -129,6 +129,13 @@ public sealed class RenewalFingerprintInput
     /// <c>unavailableFacts</c>): it then counts as "unreadable", not as a fact that could not be read.
     /// </summary>
     public required bool ParentHistoryUnreadable { get; init; }
+
+    /// <summary>
+    /// The planner whose fingerprint this one is compared with; this build's when none is said. The value of a planner before
+    /// <see cref="RenewalInputsFingerprint.NotPayablePlanner"/> has no line for the not payable periods, so the comparison with one has none either: such a run
+    /// is told apart by its planner number, not as a right that changed.
+    /// </summary>
+    public int PlannerNumber { get; init; } = RenewalInputsFingerprint.PlannerNumber;
 }
 
 /// <summary>A date a milestone Action records on the right. A class: no culture-sensitive PrintMembers.</summary>
@@ -214,9 +221,10 @@ public sealed class RenewalFactNotCounted(string ruleKey, string fact)
 /// <para><b>What counts.</b> <see cref="Facts"/> decides it for every fact of the IP fact contract: an input, or not an input and why. Besides the
 /// facts: the slot, the release content hash, the period, the outcome of the row at the period's own id (a row corrected to not payable or
 /// cancelled changes the plan and no history fact shows it), and the trusted rows of the OTHER periods: their last recorded, last paid and lowest open
-/// period (the planner plans an open period before any later one).</para>
+/// period (the planner plans an open period before any later one), and their last not payable period (it plans the one after it; task 405ad).</para>
 /// <para><b>What counts only when it is there.</b> <see cref="WhenPresent"/>: the facts of the right's reinstatement that decide its plan (contract 1.9.0; task
-/// 405d). The contract leaves them out for a right that was never reinstated; its text then has no line for them, so its value is the one it always was.</para>
+/// 405d). The contract leaves them out for a right that was never reinstated; its text then has no line for them, so its value is the one it always was. The
+/// lowest open and the last not payable period of the other rows have a line only when there is one.</para>
 /// <para><b>What never counts.</b> Today's date, and a run's own effects. Raising a period opens its row, so "no row" equals "an open row with no
 /// outcome", and <c>asset.renewal.openPeriodNumber</c>, which would name that row, is replaced by the lowest open period of the other rows. The writer may record that period as paid by another channel, or as abandoned
 /// under the standing instruction, so both equal "no outcome", and the two history facts, which would include that row, are replaced by the
@@ -250,7 +258,10 @@ public static class RenewalInputsFingerprint
     /// the planner that none of those cases shows is not caught; whoever makes one adds a case and raises the number.</para>
     /// <para><b>Not the engine version</b> of a plan (<c>OutcomePlan.EngineVersion</c>): that stamp is the same in every build and does not identify one.</para>
     /// </remarks>
-    public const int PlannerNumber = 3;
+    public const int PlannerNumber = 4;
+
+    /// <summary>The first planner that plans after a not payable period, and the first whose fingerprints have a line for it (task 405ad).</summary>
+    internal const int NotPayablePlanner = 4;
 
     /// <summary>
     /// The number of the canonical text a fingerprint is made from; it heads the text. Raised when the text changes, which changes every fingerprint: two
@@ -344,6 +355,12 @@ public static class RenewalInputsFingerprint
         {
             // Written only when there is one, so the value of a right without one does not depend on this line.
             Line(text, "history.lowestOpenPeriod", Number(open));
+        }
+
+        if (input.PlannerNumber >= NotPayablePlanner && others is not null && Last(others, IsNotPayable) is { } notPayable)
+        {
+            // The same: one line, only when there is one.
+            Line(text, "history.lastNotPayablePeriod", Number(notPayable));
         }
 
         foreach (var (name, decision) in Facts)
@@ -457,9 +474,11 @@ public static class RenewalInputsFingerprint
     private static bool IsPaid(RenewalPeriodOutcome outcome) =>
         outcome is RenewalPeriodOutcome.Paid or RenewalPeriodOutcome.PaidOtherChannel or RenewalPeriodOutcome.PaidOtherChannelAtCreation;
 
-    // As the fact read model counts it: paid, or abandoned in any way. Not payable and cancelled periods are dead, not recorded.
+    // As the fact read model counts it: paid, or abandoned in any way. A not payable period is no record and has its own line; a cancelled one counts for nothing.
     private static bool IsRecorded(RenewalPeriodOutcome outcome) =>
         IsPaid(outcome) || outcome is RenewalPeriodOutcome.Abandoned or RenewalPeriodOutcome.StandingAbandoned or RenewalPeriodOutcome.Lapsed;
+
+    private static bool IsNotPayable(RenewalPeriodOutcome outcome) => outcome is RenewalPeriodOutcome.NotPayable;
 
     // As the fact read model counts it (asset.renewal.openPeriodNumber): no outcome yet, or on hold.
     private static bool IsOpen(RenewalPeriodOutcome outcome) => outcome is RenewalPeriodOutcome.NoOutcome or RenewalPeriodOutcome.OnHold;
@@ -554,9 +573,10 @@ public static class RenewalInputsFingerprint
             [BelowTwice + ".serviceStartDate"] = RenewalFactDecision.Input(FactKind.Date),
             [BelowTwice + ".belowFromPeriod"] = RenewalFactDecision.NotAnInput("the contract has three levels, so it is always null"),
 
-            // The trusted recorded history counts, but not from these two facts.
+            // The trusted recorded history counts, but not from these three facts.
             ["asset.renewal.lastRecordedPeriod"] = RenewalFactDecision.NotAnInput(OwnHistory, plannerMayRead: true),
             ["asset.renewal.lastPaidPeriod"] = RenewalFactDecision.NotAnInput(OwnHistory, plannerMayRead: true),
+            [CyclePlanner.LastNotPayableFact] = RenewalFactDecision.NotAnInput(OwnHistory, plannerMayRead: true),
 
             // A run's own effects.
             ["asset.renewal.openPeriodNumber"] = RenewalFactDecision.NotAnInput("raising a period opens its row, so it is a run's own effect; the lowest open period of the other rows counts instead", plannerMayRead: true),

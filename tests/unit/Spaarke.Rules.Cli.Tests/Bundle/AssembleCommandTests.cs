@@ -143,6 +143,47 @@ public sealed class AssembleCommandTests
         File.Exists(Path.Combine(tree, "rules", "US", "PAT", "US-PAT-DRAFT-CYCLE-FLAG.json")).Should().BeFalse();
     }
 
+    [Fact(DisplayName = "405ad: assemble includes a next-fee rule with a list of triggers, and widens the scope of each Action it names")]
+    public void Cli_AssemblesARuleWithAList()
+    {
+        const string paid = "US.PAT.TEST.FEE.PAID";
+        const string notPayable = "US.PAT.TEST.FEE.NOT_PAYABLE";
+        using var content = TempContent.WithValidRule();
+        content.AddActionType(paid);
+        content.AddActionType(notPayable);
+        content.Edit("catalog/US-PAT.json", catalog => catalog["taskTypes"]!.AsArray().Add(JsonNode.Parse($$"""
+            { "code": "PAT.TEST.FEE", "label": "Pay the test fee", "category": "maintenance", "completionOutcomes": [
+              { "outcome": "Completed", "completionAction": "{{paid}}" }, { "outcome": "NotApplicable" }], "notPayableAction": "{{notPayable}}" }
+            """)));
+        using var drafts = Drafts();
+        var rule = JsonNode.Parse(File.ReadAllText(RepoContent.Example("rule.valid.cycle-schedule.json")))!.AsObject();
+        rule["ruleKey"] = "US-PAT-DRAFT-NEXT-FEE";
+        rule["slot"] = "US-PAT-DRAFT-NEXT-FEE";
+        rule["scope"]!["offices"] = new JsonArray("US", "CA");
+        rule["match"]!["trigger"] = new JsonArray(paid, notPayable);
+        rule["cycle"]!["dueTaskType"] = "PAT.TEST.FEE";
+        drafts.Write("rules/US/PAT/US-PAT-DRAFT-NEXT-FEE.json", rule.ToJsonString());
+        using var output = new TempFolder();
+        var tree = Path.Combine(output.Path, "tree");
+
+        var run = Cli.Run("assemble", content.Root, "--drafts", drafts.Root, "--out", tree, "--label", "test-full");
+
+        run.Exit.Should().Be(ExitCodes.Ok, run.Out + run.Err);
+        var coverage = JsonNode.Parse(File.ReadAllText(Path.Combine(tree, "coverage.json")))!.AsObject();
+        var included = coverage["rules"]!.AsArray().Single(r => r!["ruleKey"]!.GetValue<string>() == "US-PAT-DRAFT-NEXT-FEE")!;
+        included["included"]!.GetValue<bool>().Should().BeTrue(included.ToJsonString());
+        coverage["scopeWidenings"]!.AsArray().Select(w => w!["code"]!.GetValue<string>()).Should().Contain([paid, notPayable]);
+
+        // The bundle built from the tree holds the list as it was written, and loads.
+        using var bundle = new TempFolder();
+        var build = Cli.Run("build-bundle", tree, "--release-id", "docketing/test/full.1", "--version-label", "test-full", "--out", bundle.Path, UncitedDraftPolicy.Flag);
+        build.Exit.Should().Be(ExitCodes.Ok, build.Out + build.Err);
+        var load = Spaarke.Rules.Bundles.ReleaseBundleReader.Read(File.ReadAllBytes(Path.Combine(bundle.Path, BuildBundleCommand.BundleFileName)));
+        var loaded = load.Content!.Rules.Single(r => r.Document.RuleKey == "US-PAT-DRAFT-NEXT-FEE").Document;
+        ((ActionTypeTrigger)loaded.Match.Trigger).Codes.Should().Equal(paid, notPayable);
+        load.Content.Catalog.FindTaskType("PAT.TEST.FEE")!.NotPayableActionCode.Should().Be(notPayable);
+    }
+
     [Fact(DisplayName = "4352: assemble stops when a draft writes a field and --updatable-field was not given (RV057), and includes the draft when it was")]
     public void Assemble_WithoutTheFieldAllowList_StopsInsteadOfLeavingDraftsOut()
     {

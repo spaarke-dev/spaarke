@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Spaarke.Rules.Calendars;
@@ -39,10 +40,11 @@ public sealed class ReleaseBundleContent
 /// <summary>The outcome of <see cref="ReleaseBundleReader.Read"/>: the content, or no content and the reasons (never both).</summary>
 public sealed class ReleaseBundleLoad
 {
-    private ReleaseBundleLoad(ReleaseBundleContent? content, IReadOnlyList<string> problems)
+    private ReleaseBundleLoad(ReleaseBundleContent? content, IReadOnlyList<string> problems, bool holdsMarker)
     {
         Content = content;
         Problems = problems;
+        HoldsMarker = holdsMarker;
     }
 
     /// <summary>The content; null whenever <see cref="Problems"/> is not empty.</summary>
@@ -51,9 +53,15 @@ public sealed class ReleaseBundleLoad
     /// <summary>What is wrong, at most <see cref="ReleaseBundleReader.MaxProblems"/> entries: file, pointer and rule id only, never content.</summary>
     public IReadOnlyList<string> Problems { get; }
 
-    internal static ReleaseBundleLoad Of(ReleaseBundleContent content) => new(content, []);
+    /// <summary>
+    /// True when a rule of the bundle holds a marker (<see cref="RuleMarkers"/>): a domain or a trigger this build does not know, or a
+    /// reserved name it does not evaluate. The release is then refused as a whole, never loaded without that rule (task 405ad, rule 18a).
+    /// </summary>
+    public bool HoldsMarker { get; }
 
-    internal static ReleaseBundleLoad Failed(IReadOnlyList<string> problems) => new(null, problems);
+    internal static ReleaseBundleLoad Of(ReleaseBundleContent content) => new(content, [], holdsMarker: false);
+
+    internal static ReleaseBundleLoad Failed(IReadOnlyList<string> problems, bool holdsMarker = false) => new(null, problems, holdsMarker);
 }
 
 /// <summary>
@@ -99,6 +107,7 @@ public static class ReleaseBundleReader
             var catalogs = new List<CatalogSource>();
             var parameters = new List<ParametersDocument>();
             var signalMaps = new List<SignalMapDocument>();
+            var holdsMarker = false;
             foreach (var artifact in artifacts.EnumerateArray())
             {
                 var kind = TextOf(artifact, "kind");
@@ -113,7 +122,7 @@ public static class ReleaseBundleReader
                 switch (kind)
                 {
                     case ReleaseArtifactKinds.Rule:
-                        ReadRule(rules, problems, path, json);
+                        holdsMarker |= ReadRule(rules, problems, path, json);
                         break;
                     case ReleaseArtifactKinds.Calendar:
                         calendars.Add(new CatalogSource(path, json));
@@ -146,7 +155,7 @@ public static class ReleaseBundleReader
 
             if (problems.Count > 0 || catalogLoad.Value is not { } catalog)
             {
-                return ReleaseBundleLoad.Failed(problems.Count > 0 ? problems : ["The bundle's catalog did not load."]);
+                return ReleaseBundleLoad.Failed(problems.Count > 0 ? problems : ["The bundle's catalog did not load."], holdsMarker);
             }
 
             return ReleaseBundleLoad.Of(new ReleaseBundleContent
@@ -166,15 +175,28 @@ public static class ReleaseBundleReader
         }
     }
 
-    private static void ReadRule(List<CompiledRule> rules, List<string> problems, string path, string json)
+    /// <summary>
+    /// Reads one rule. True when it holds a marker: a rule this build cannot evaluate would be left out of every plan without a word, so the
+    /// marker is a problem of the release.
+    /// </summary>
+    private static bool ReadRule(List<CompiledRule> rules, List<string> problems, string path, string json)
     {
         try
         {
-            rules.Add(CompiledRule.Compile(RuleJson.Parse(Encoding.UTF8.GetBytes(json))));
+            var document = RuleJson.Parse(Encoding.UTF8.GetBytes(json));
+            var markers = RuleMarkers.Find(document);
+            foreach (var marker in markers)
+            {
+                Add(problems, path + ": rule " + document.RuleKey + " v" + document.Version.ToString(CultureInfo.InvariantCulture) + " holds " + marker.Kind + " at " + marker.Pointer + ", which this build does not evaluate.");
+            }
+
+            rules.Add(CompiledRule.Compile(document));
+            return markers.Count > 0;
         }
         catch (RuleModelException ex)
         {
             Add(problems, path + ": " + ex.Message);
+            return false;
         }
     }
 

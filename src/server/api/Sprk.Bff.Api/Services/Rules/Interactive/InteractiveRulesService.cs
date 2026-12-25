@@ -580,7 +580,7 @@ internal sealed class InteractiveRulesService
                 {
                     RuleStoreLoadState.NoRelease => "rules.release.none",
                     RuleStoreLoadState.Pending => "rules.release.pending",
-                    _ => "rules.release.unavailable",
+                    _ => load.ErrorCode ?? "rules.release.unavailable",
                 }));
         }
 

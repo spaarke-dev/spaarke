@@ -20,6 +20,7 @@ using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
+using Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Ip;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Events;
@@ -469,6 +470,25 @@ public sealed class CompletionActionEnqueuerTests
         result.State.Should().Be(CompletionRecordState.Enqueued, result.Code);
         _claims.Rows.Values.Should().ContainSingle().Which.Create.EngineRightId.Should().Be(Right);
         _submitted.Should().ContainSingle();
+    }
+
+    [Theory(DisplayName = "405ad: the Action a period records for an outcome is the outcome's own; Not applicable has none, also where the due Task type has a notPayableAction")]
+    [InlineData(ContentCompletionOutcome.Completed, RenewalReleaseTestData.PaidAction)]
+    [InlineData(ContentCompletionOutcome.Abandoned, RenewalReleaseTestData.LapseAction)]
+    [InlineData(ContentCompletionOutcome.NotApplicable, null)]
+    public async Task ThePeriodAction_IsTheOutcomes(ContentCompletionOutcome outcome, string? expected)
+    {
+        var release = RenewalReleaseTestData.Holding(EventOutcomeTestData.RuleKey, 3, RenewalReleaseTestData.CatalogWithNotPayable());
+        var enqueuer = new CompletionActionEnqueuer(_dataverse.Object, _claims, _jobs.Object,
+            new Sprk.Bff.Api.Services.Rules.Store.ReleaseRulesReader(null!, null!, NullLogger<Sprk.Bff.Api.Services.Rules.Store.ReleaseRulesReader>.Instance),
+            Evaluation.TrustedRightTestSupport.Over(_dataverse.Object), NullLogger<CompletionActionEnqueuer>.Instance)
+        {
+            ReleaseSource = (_, _) => Task.FromResult(release),
+        };
+
+        var action = await enqueuer.ResolvePeriodActionAsync("2027.Q1", EventOutcomeTestData.RuleKey, 3, outcome, CancellationToken.None);
+
+        action.Should().Be(new RenewalPeriodAction(expected, expected is null ? RenewalPeriodCodes.ActionUnresolved : null, Retry: false));
     }
 
     [Fact]

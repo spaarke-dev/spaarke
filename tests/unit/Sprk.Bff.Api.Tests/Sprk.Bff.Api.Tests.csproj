@@ -130,6 +130,7 @@
     <Compile Include="..\Spaarke.Rules.Tests\Validation\ReleaseCases.cs" LinkBase="RulesValidatorCases" />
     <Compile Include="..\Spaarke.Rules.Tests\Validation\ValidationFixtures.cs" LinkBase="RulesValidatorCases" />
     <Compile Include="..\Spaarke.Rules.Tests\Model\RuleTestContent.cs" LinkBase="RulesValidatorCases" />
+    <Compile Include="..\Spaarke.Rules.Tests\Bundles\UnknownMarkerCases.cs" LinkBase="RulesValidatorCases" />
   </ItemGroup>
 
   <!-- appnotification option-set snapshot compared with AppNotificationOptions by AppNotificationOptionsTests. -->

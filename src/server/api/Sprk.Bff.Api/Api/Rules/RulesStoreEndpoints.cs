@@ -124,7 +124,7 @@ public static partial class RulesEndpoints
         {
             ReleaseRulesOutcome.Found => Results.Ok(result.Value),
             ReleaseRulesOutcome.NotFound => Problem(StatusCodes.Status404NotFound, result.ErrorCode!, "No rules release has been applied.", http),
-            _ => Problem(StatusCodes.Status503ServiceUnavailable, result.ErrorCode!, "The applied release cannot be read as a loadable release.", http),
+            _ => Problem(StatusCodes.Status503ServiceUnavailable, result.ErrorCode!, result.Detail ?? "The applied release cannot be read as a loadable release.", http),
         };
     }
 
@@ -162,7 +162,7 @@ public static partial class RulesEndpoints
                 Problem(StatusCodes.Status404NotFound, result.ErrorCode, "No applied rules release has that id.", http),
             ReleaseRulesOutcome.NotFound => Problem(StatusCodes.Status404NotFound, result.ErrorCode!, "The release holds no rule of that key and version.", http),
             ReleaseRulesOutcome.Faulted => Problem(StatusCodes.Status500InternalServerError, result.ErrorCode!, "The rule cannot be explained.", http),
-            _ => Problem(StatusCodes.Status503ServiceUnavailable, result.ErrorCode!, "The release cannot be read now. Try again later.", http),
+            _ => Problem(StatusCodes.Status503ServiceUnavailable, result.ErrorCode!, result.Detail ?? "The release cannot be read now. Try again later.", http),
         };
     }
 

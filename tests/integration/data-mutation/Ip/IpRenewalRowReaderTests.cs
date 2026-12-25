@@ -4,6 +4,7 @@ using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Ip;
+using Spaarke.Rules.Evaluation.Cycles;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
@@ -38,6 +39,36 @@ public sealed class IpRenewalRowReaderTests
     public async Task ARowThatStoresAnotherPeriod_IsUntrusted() =>
         (await ReadAsync(Row(outcome: null, storedPeriod: Period + 1))).Should().Be(new IpRenewalRowRead(IpRenewalRowState.Untrusted));
 
+    [Fact(DisplayName = "405ad: a period paid by another channel whose row holds the day it was decided was closed by a person: an outcome")]
+    public async Task PaidOtherChannel_DecidedOnSet_IsAnOutcome() =>
+        (await OutcomeAsync(PaidOtherChannel(("sprk_decidedon", new DateTime(2026, 12, 1, 9, 0, 0, DateTimeKind.Utc))))).Should().Be(RenewalPeriodOutcome.PaidOtherChannel);
+
+    [Fact(DisplayName = "405ad: a period paid by another channel whose row names only who decided it was closed by a person: an outcome")]
+    public async Task PaidOtherChannel_OnlyDecidedBySet_IsAnOutcome() =>
+        (await OutcomeAsync(PaidOtherChannel(("sprk_decidedbyid", new EntityReference("systemuser", Guid.Parse("b0c4e7d2-59f1-4a86-9d3e-7f2a61c8e503")))))).Should().Be(RenewalPeriodOutcome.PaidOtherChannel);
+
+    [Fact(DisplayName = "405ad: a period paid by another channel with neither the day nor the person of a decision was created that way: its writer's own effect, no outcome of a person")]
+    public async Task PaidOtherChannel_NeitherSet_IsPaidAtCreation() =>
+        (await OutcomeAsync(PaidOtherChannel())).Should().Be(RenewalPeriodOutcome.PaidOtherChannelAtCreation);
+
+    private static Entity PaidOtherChannel(params (string Column, object Value)[] values)
+    {
+        var row = Row((int)IpFactCodes.OutcomePaidOtherChannel);
+        foreach (var (column, value) in values)
+            row[column] = value;
+        return row;
+    }
+
+    /// <summary>The outcome of the row, as the reader of all the right's rows gives it.</summary>
+    private static async Task<RenewalPeriodOutcome?> OutcomeAsync(Entity row)
+    {
+        var dataverse = Holding(row);
+        dataverse.Setup(d => d.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(App);
+        var read = (await IpRenewalRowReader.ReadRightAsync(dataverse.Object, Right, CancellationToken.None)).Should().ContainSingle().Which;
+        read.Period.Should().Be(Period);
+        return IpRenewalRowReader.OutcomeOf(read.Row);
+    }
+
     private static Entity Row(int? outcome, int storedPeriod = Period)
     {
         var row = new Entity(IpRenewalPeriodWriter.Table, IpRenewalRowId.RowIdOf(Right, designItemId: null, Period))
@@ -51,11 +82,14 @@ public sealed class IpRenewalRowReaderTests
         return row;
     }
 
-    private static Task<IpRenewalRowRead> ReadAsync(Entity row)
+    private static Task<IpRenewalRowRead> ReadAsync(Entity row) =>
+        IpRenewalRowReader.ReadAsync(Holding(row).Object, Right, Period, App, CancellationToken.None);
+
+    private static Mock<IGenericEntityService> Holding(Entity row)
     {
         var dataverse = new Mock<IGenericEntityService>();
         dataverse.Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((QueryExpression query, CancellationToken _) => QueriedColumns.Of(query, new EntityCollection([row])));
-        return IpRenewalRowReader.ReadAsync(dataverse.Object, Right, Period, App, CancellationToken.None);
+        return dataverse;
     }
 }

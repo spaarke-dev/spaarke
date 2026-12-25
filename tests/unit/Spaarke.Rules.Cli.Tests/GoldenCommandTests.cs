@@ -249,6 +249,17 @@ public sealed class GoldenCommandTests
         Golden.DateGoldenSuite.Run(tree.Root).RulesEvaluated.Should().BeEmpty();
     }
 
+    [Fact(DisplayName = "405ad: the fact suite evaluates each trigger of a rule with a list")]
+    public void FactSuite_EvaluatesEachTriggerOfAList()
+    {
+        using var one = TempContent.WithValidRule();
+        using var two = TempContent.WithValidRule();
+        two.Edit("rules/US/PAT/US-PAT-OA-NONFINAL.json", r => r["match"]!["trigger"] = new System.Text.Json.Nodes.JsonArray("US.PAT.OA.NONFINAL.MAILED", "US.PAT.ABANDONMENT.MAILED"));
+
+        Golden.FactGoldenSuite.Run(ContentTree.Load(one.Root)).Summary[0].Should().Contain("1 rules with 1 trigger(s)");
+        Golden.FactGoldenSuite.Run(ContentTree.Load(two.Root)).Summary[0].Should().Contain("1 rules with 2 trigger(s)");
+    }
+
     [Fact(DisplayName = "R4a-5: --allow-no-rules lets a release with no rules pass, and the run still says nothing was evaluated")]
     public void FactSuite_WithoutRules_AllowedByTheFlag()
     {

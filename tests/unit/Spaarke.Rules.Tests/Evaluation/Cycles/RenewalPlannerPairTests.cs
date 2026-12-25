@@ -40,10 +40,11 @@ public sealed class RenewalPlannerPairTests
         new(1, "31ebe5759f980b43db007166760fffa7", "The first number: the planner with the standing instruction by period and both sides of a period that is not renewed."),
         new(2, "754b1fb04b2329aa238d83d5f1467f19", "Two more cases, no other plan: a rule's range that is the cycle date alone, and an open period that is not the first term of its payment."),
         new(3, "9099d888fdce99b85f46a8538a35f32b", "A reinstated right: its limit, its day and the periods passed over, and the two states that stop its plan. No other plan of the cases before."),
+        new(4, "d25f31289c17d0a76b4bda306be1e4cf", "A period that is not payable: the plan starts after it, also after a reinstatement. No other plan of the cases before."),
     ];
 
     /// <summary>How many lines are closed, and the hash chained over them (<see cref="Chain"/>). Every line of <see cref="History"/> is closed once it is merged.</summary>
-    private static readonly (int Lines, string Chain) Pin = (3, "d7e9898d21d52420edbb8db8bac37cee");
+    private static readonly (int Lines, string Chain) Pin = (4, "85a9a7ce9969338e9e96512ab1b6c817");
 
     private static readonly Lazy<IReadOnlyDictionary<string, JsonObject>> Rules = new(() =>
         JsonNode.Parse(File.ReadAllText(RepoPath("tests", "fixtures", "renewal-planner", "rules.json")))!.AsArray()
@@ -97,6 +98,109 @@ public sealed class RenewalPlannerPairTests
             plans.SelectMany(p => p.Plan.Diagnostics).Select(d => d.Kind).Distinct().Order());
         Assert.All(plans, p => Assert.True(p.Plan.Intents.Count + p.Plan.Diagnostics.Count > 0, p.Name + " says nothing"));
         Assert.Equal(plans.Count, plans.Select(p => p.Name).Distinct(StringComparer.Ordinal).Count());
+    }
+
+    // ── a period that is not payable (task 405ad, slice 1) ──────────────────────────────────────────────────────────
+
+    /// <summary>A US patent whose first fee is in grace on <see cref="AsOf"/>: with no history its first period is planned.</summary>
+    private static Dictionary<string, FactValue> InGrace => Patent("2022-12-13");
+
+    private static OutcomePlan PlanOf(Dictionary<string, FactValue> facts, LocalDate? asOf = null, ActionRegarding? regarding = null) => Evaluator.Evaluate(Case(facts, asOf: asOf, regarding: regarding));
+
+    private static int PeriodOf(OutcomePlan plan)
+    {
+        Assert.Empty(plan.Diagnostics);
+        return Assert.Single(plan.Intents.OfType<RaiseRenewalIntent>()).PeriodNumber;
+    }
+
+    [Fact(DisplayName = "405ad: the plan starts after the highest of the last recorded, the parent's paid and the last not payable period, whichever it is; the plan names the fact")]
+    public void NotPayablePeriod_PlansTheNextOne()
+    {
+        Assert.Equal(1, PeriodOf(PlanOf(InGrace)));
+        Assert.Equal(2, PeriodOf(PlanOf(InGrace.NotPayable(1))));
+
+        // Each of the three values is the highest once.
+        Dictionary<string, FactValue> Three(long recorded, long parent, long notPayable) =>
+            Reissue("2020-06-02", "2018-06-05").Recorded(recorded, recorded).With("asset.parent.lastPaidPeriod", Whole(parent)).NotPayable(notPayable);
+        Assert.Equal(3, PeriodOf(PlanOf(Three(2, 1, 1))));
+        Assert.Equal(3, PeriodOf(PlanOf(Three(1, 2, 1))));
+        Assert.Equal(3, PeriodOf(PlanOf(Three(1, 1, 2))));
+
+        // The last period of the series: nothing is left. An open period is planned again, as before.
+        Assert.Equal(PlanDiagnosticKind.SeriesComplete, Assert.Single(PlanOf(InGrace.NotPayable(3)).Diagnostics).Kind);
+        Assert.Equal(1, PeriodOf(PlanOf(InGrace.NotPayable(2).With("asset.renewal.openPeriodNumber", Whole(1)))));
+
+        Assert.Equal("1", Assert.Single(PlanOf(InGrace.NotPayable(1)).Intents.OfType<RaiseRenewalIntent>()).Trace.Facts.Single(f => f.Name == NotPayableFact).Value);
+    }
+
+    private const string NotPayableFact = "asset.renewal.lastNotPayablePeriod";
+
+    [Fact(DisplayName = "405ad: whether a right was abandoned is asked of the recorded and the paid period alone: a not payable one neither stops a series nor starts one again")]
+    public void NotPayable_DoesNotDecideWhetherARightIsAbandoned()
+    {
+        Assert.Equal(PlanDiagnosticKind.Abandoned, Assert.Single(PlanOf(Patent("2020-02-18").Recorded(1, null).NotPayable(2)).Diagnostics).Kind);
+        Assert.Equal(PlanDiagnosticKind.Abandoned, Assert.Single(PlanOf(Patent("2020-02-18").Recorded(2, 1).NotPayable(1)).Diagnostics).Kind);
+        Assert.Equal(PlanDiagnosticKind.Abandoned, Assert.Single(PlanOf(Patent("2020-02-18").Recorded(2, 1).NotPayable(2)).Diagnostics).Kind);
+        Assert.Equal(3, PeriodOf(PlanOf(Patent("2018-06-05").Recorded(1, 1).NotPayable(2))));
+    }
+
+    [Fact(DisplayName = "405ad: a document that leaves the last not payable period out has none: no missing fact, the same plan and the same derivation as with a null; a value that is no number is a content defect")]
+    public void NotPayable_FactLeftOut_IsNone()
+    {
+        foreach (var facts in new[] { InGrace, InGrace.Recorded(1, 1), Reissue("2024-06-04", "2022-12-13").With("asset.parent.lastPaidPeriod", Whole(1)) })
+        {
+            var plan = PlanOf(facts);
+            PeriodOf(plan);
+            Assert.DoesNotContain(plan.Intents.SelectMany(i => i.Trace.Facts), fact => fact.Name == NotPayableFact);
+            Assert.Equal(PlanJson.Hash(plan), PlanJson.Hash(PlanOf(facts.With(NotPayableFact, FactValue.Null))));
+        }
+
+        var defect = Assert.Single(PlanOf(InGrace.With(NotPayableFact, "one")).Diagnostics);
+        Assert.Equal(PlanDiagnosticKind.ContentDefect, defect.Kind);
+        Assert.Contains(NotPayableFact, defect.Message, StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "405ad: after a reinstatement a not payable period above the limit counts as recorded above it, so the series goes on from the day of the reinstatement; one at or below the limit does not")]
+    public void NotPayableAboveTheLimit_CountsAsRecorded()
+    {
+        // The second fee can be paid through Friday 2026-12-11: still on the day of the reinstatement, no more on the day of the plan.
+        var (right, later) = (Patent("2018-12-11"), new LocalDate(2026, 12, 18));
+        Assert.Equal(2, PeriodOf(PlanOf(Reinstated(right.Recorded(1, 1), null, "2026-12-01"), later)));
+        Assert.Equal(2, PeriodOf(PlanOf(Reinstated(right.NotPayable(1), null, "2026-12-01"), later)));
+
+        // At the limit it is history: the plan is the one of a right with nothing recorded above the limit.
+        var atTheLimit = PlanOf(Reinstated(right.NotPayable(1), 1, "2026-12-01"), later);
+        Assert.Equal(3, PeriodOf(atTheLimit));
+        Assert.Equal([2], atTheLimit.PassedOver.Select(p => p.Period));
+
+        // Beside an open period it is done, so it is not listed as passed over.
+        var open = Reinstated(InGrace, null, "2026-12-15").With("asset.renewal.openPeriodNumber", Whole(2));
+        Assert.Equal([1], PlanOf(open).PassedOver.Select(p => p.Period));
+        Assert.Empty(PlanOf(open.NotPayable(1)).PassedOver);
+    }
+
+    [Fact(DisplayName = "405ad: a not payable period of the parent does not count for the child, also where the rule counts what the parent paid; the child's own does")]
+    public void ParentNotPayable_DoesNotCountForTheChild()
+    {
+        var child = Reissue("2024-06-04", "2022-12-13");
+        Assert.Equal(2, PeriodOf(PlanOf(child.With("asset.parent.lastPaidPeriod", Whole(1)))));
+
+        var plan = PlanOf(child.With("asset.parent.lastNotPayablePeriod", Whole(1)));
+        Assert.Equal(1, PeriodOf(plan));
+        Assert.Equal(PlanJson.Hash(PlanOf(child)), PlanJson.Hash(plan));
+        Assert.Equal(2, PeriodOf(PlanOf(child.NotPayable(1))));
+    }
+
+    [Fact(DisplayName = "405ad: when the period's row is changed from not payable the fact falls with it: cancelled, the period is planned again; paid, the next one is planned after the payment")]
+    public void RowChangedFromNotPayable_TheFactFalls()
+    {
+        var notPayable = InGrace.NotPayable(1);
+        Assert.Equal(2, PeriodOf(PlanOf(notPayable)));
+        Assert.Equal(1, PeriodOf(PlanOf(notPayable.Without(NotPayableFact))));
+
+        var paid = PlanOf(notPayable.Without(NotPayableFact).Recorded(1, 1));
+        Assert.Equal(2, PeriodOf(paid));
+        Assert.Equal(PlanJson.Hash(PlanOf(InGrace.Recorded(1, 1))), PlanJson.Hash(paid));
     }
 
     /// <summary>Two more lines and their pin, to check the check: the closed lines are the first two.</summary>
@@ -399,6 +503,22 @@ public sealed class RenewalPlannerPairTests
         yield return ("reinstated, with renewal rows of a design item", Case(Reinstated(lapsed, 1).With(ReinstatementFact + "hasDesignItemRows", FactValue.OfBoolean(true))));
         yield return ("reinstated, the day of it missing", Case(Reinstated(lapsed, 1).Without(ReinstatementFact + "reinstatedOn")));
         yield return ("the reinstatement is not trusted", Case(lapsed.With("asset.renewal.openPeriodNumber", Whole(1)).With("asset.unavailableFacts", FactValue.OfCodes(["renewal.reinstatement"]))));
+
+        // A period that is not payable (task 405ad): the plan starts after it.
+        var (inGrace, third) = (Patent("2022-12-13"), Patent("2018-06-05"));
+        yield return ("period 1 not payable, still in grace", Case(inGrace.NotPayable(1)));
+        yield return ("period 1 paid, period 2 not payable", Case(third.Recorded(1, 1).NotPayable(2)));
+        yield return ("period 2 paid, period 1 not payable", Case(third.Recorded(2, 2).NotPayable(1)));
+        yield return ("period 2 not payable, period 1 open", Case(third.NotPayable(2).With("asset.renewal.openPeriodNumber", Whole(1))));
+        yield return ("period 1 decided and not paid, period 2 not payable", Case(third.Recorded(1, null).NotPayable(2)));
+        yield return ("the last period not payable", Case(inGrace.NotPayable(3)));
+        yield return ("reissue, the parent paid period 1, period 2 not payable", Case(Reissue("2020-06-02", "2018-06-05").With("asset.parent.lastPaidPeriod", Whole(1)).NotPayable(2)));
+        yield return ("reissue, a not payable period of the parent", Case(Reissue("2024-06-04", "2022-12-13").With("asset.parent.lastNotPayablePeriod", Whole(1))));
+        yield return ("reinstated, a not payable period above the limit, seen after the next one's last payable day", Case(
+            Reinstated(Patent("2018-12-11").NotPayable(1), null, "2026-12-01"), asOf: new(2026, 12, 18)));
+        yield return ("reinstated, a not payable period at the limit, seen after the next one's last payable day", Case(
+            Reinstated(Patent("2018-12-11").NotPayable(1), 1, "2026-12-01"), asOf: new(2026, 12, 18)));
+        yield return ("reinstated, an open period after a not payable one", Case(Reinstated(lapsed, null, "2026-12-15").NotPayable(1).With("asset.renewal.openPeriodNumber", Whole(2))));
     }
 
     private const string ReinstatementFact = "asset.renewal.reinstatement.";

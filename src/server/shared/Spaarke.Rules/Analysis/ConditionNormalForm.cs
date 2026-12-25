@@ -73,7 +73,7 @@ internal sealed class RuleCondition
     /// <summary>The facts the rule tests that are code lists (ordinal): <see cref="ContractCodeListFacts"/> and the trigger's declared <c>codeList</c> facts.</summary>
     internal IReadOnlyList<string> ListFacts { get; }
 
-    /// <summary>The trigger Action type code; null when the trigger is of a shape this build does not know (then the rule never applies).</summary>
+    /// <summary>The trigger Action type code this normal form is under; null when the trigger is of a shape this build does not know (then the rule never applies).</summary>
     internal string? Trigger { get; }
 
     /// <summary>True when the matcher can never decide the rule as hit, whatever the facts: an unknown trigger, or an asset governing date that names no fact.</summary>
@@ -96,16 +96,22 @@ internal sealed class RuleCondition
         return null;
     }
 
-    /// <summary>The normal form of <paramref name="rule"/>; <paramref name="catalog"/> names the trigger's declared <c>codeList</c> facts.</summary>
-    internal static RuleCondition Of(RuleDocument rule, CatalogSet? catalog = null)
+    /// <summary>
+    /// The normal forms of <paramref name="rule"/>, one per trigger in the order the rule names them (task 405ad, rule 18: a rule with a list
+    /// of triggers is judged under each one). <paramref name="catalog"/> names the trigger's declared <c>codeList</c> facts.
+    /// </summary>
+    internal static IReadOnlyList<RuleCondition> Of(RuleDocument rule, CatalogSet? catalog = null) =>
+        rule.Match.Trigger is ActionTypeTrigger triggers
+            ? triggers.Codes.Select(code => Under(rule, code, catalog)).ToList()
+            : [Under(rule, null, catalog)];
+
+    private static RuleCondition Under(RuleDocument rule, string? trigger, CatalogSet? catalog)
     {
         var tests = new List<RuleTest>();
-        string? trigger = null;
         var neverApplies = false;
-        if (rule.Match.Trigger is ActionTypeTrigger actionTrigger)
+        if (trigger is not null)
         {
-            trigger = actionTrigger.Code;
-            tests.Add(new InTest { Attr = FactReader.ActionTypeCode, Values = [RuleTestValue.FromText(actionTrigger.Code)] });
+            tests.Add(new InTest { Attr = FactReader.ActionTypeCode, Values = [RuleTestValue.FromText(trigger)] });
         }
         else
         {

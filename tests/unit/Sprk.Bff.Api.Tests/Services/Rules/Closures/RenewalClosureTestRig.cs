@@ -106,7 +106,7 @@ internal sealed class RenewalClosureTestRig
         Rig.Register = services => services
             .AddSingleton<IOptions<IpRenewalsOptions>>(_ => Switch)
             .AddSingleton<TimeProvider>(Clock)
-            .AddSingleton(_ =>
+            .AddTransient(_ => // transient, so that each ask of one close is counted
             {
                 WriterAsked++;
                 return Writer();

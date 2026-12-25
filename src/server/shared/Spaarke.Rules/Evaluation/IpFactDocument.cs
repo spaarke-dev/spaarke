@@ -75,7 +75,7 @@ public sealed class IpFactDocument
     private static readonly HashSet<string> ClaimLinkTypes = new(StringComparer.Ordinal) { "PRIORITY", "US_PROVISIONAL_BENEFIT" };
 
     // The contract's nullable objects and their child paths (IP fact contract 1.3.0: section 1.9 parent, sections 1.12 renewal state and
-    // parent.lastPaid*). When the object is null, each child is a null fact too. Add a path here when the contract adds one.
+    // parent.lastPaid*; 1.10.0: renewal.lastNotPayablePeriod). When the object is null, each child is a null fact too. Add a path here when the contract adds one.
     private static readonly Dictionary<string, string[]> NullableObjects = new(StringComparer.Ordinal)
     {
         ["asset.parent"] =
@@ -84,7 +84,7 @@ public sealed class IpFactDocument
             "dates.filing", "dates.earliestPriority", "dates.publication", "dates.grant", "dates.registration",
             "lastPaidPeriod", "lastPaidOn",
         ],
-        ["asset.renewal"] = ["lastRecordedPeriod", "lastPaidPeriod", "lastPaidOn", "openPeriodNumber"],
+        ["asset.renewal"] = ["lastRecordedPeriod", "lastPaidPeriod", "lastPaidOn", "openPeriodNumber", "lastNotPayablePeriod"],
     };
 
     private IpFactDocument(string contractVersion, Guid rightId, Guid? familyId, string? referenceRelease, Instant? asOf, FactSnapshot facts)

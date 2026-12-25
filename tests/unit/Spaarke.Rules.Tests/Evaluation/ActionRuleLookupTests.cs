@@ -108,6 +108,30 @@ public sealed class ActionRuleLookupTests
         Assert.Equal(reported, plan.Diagnostics.Any(d => d.Kind == PlanDiagnosticKind.RuleNotMatched));
     }
 
+    [Theory(DisplayName = "405ad: a rule with a list of triggers answers each of its Actions, with the plan it has under every rule")]
+    [InlineData(OtherAction)]
+    [InlineData(NonFinalAction)]
+    public void ListRule_AnswersEachOfItsActions(string actionType)
+    {
+        var rule = Compile(Variant(NonFinal(), NonFinalKey, r => r["match"]!["trigger"] = new JsonArray(OtherAction, NonFinalAction)));
+        var elsewhere = Compile(Variant(NonFinal(), "US-PAT-UNRELATED", r => Trigger(r, "US.PAT.A.THIRD.ACTION")));
+
+        var selected = SamePlan([elsewhere, rule], actionType, [], out var plan);
+
+        Assert.Equal([NonFinalKey], selected.Select(r => r.Document.RuleKey));
+        Assert.NotEmpty(plan.Intents.OfType<CreateTaskIntent>());
+    }
+
+    [Fact(DisplayName = "405ad: a rule with a list of triggers does not answer an Action its list does not name")]
+    public void ListRule_DoesNotAnswerAThirdAction()
+    {
+        var rule = Compile(Variant(NonFinal(), NonFinalKey, r => r["match"]!["trigger"] = new JsonArray(OtherAction, NonFinalAction)));
+
+        Assert.Empty(SamePlan([rule], "US.PAT.A.THIRD.ACTION", [], out var plan));
+
+        Assert.Empty(plan.Intents);
+    }
+
     [Fact(DisplayName = "4435 (negative): an unknown Action type selects nothing, and an empty one is refused")]
     public void UnknownAndEmptyActionType()
     {

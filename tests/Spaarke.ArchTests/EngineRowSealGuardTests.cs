@@ -153,6 +153,7 @@ public sealed class EngineRowSealGuardTests
         [Rules + "Closures.ClosureService.ReadBlockAsync"] = "a query's filter; the close verifies every row it answers",
         [Rules + "Evaluation.EngineOpenBlockReader.ReadRowsAsync"] = "a query's filter; Classify verifies every row it answers",
         [Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.ReadPeriodRowsAsync"] = "a query's filter; Verified checks every row it answers",
+        [Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.WasNeverRaised"] = "refuses only: a row the check refused is a doubt too, and keeps a period from being answered as never raised",
         [Rules + "Recalculation.RecalculationJobHandler.AffectedActionsAsync"] = "narrows only: which Actions to look at; the service verifies their Tasks",
         [Rules + "Recalculation.RecalculationService.ReadTasksAsync"] = "a query's filter; the service verifies every row it answers",
         [Rules + "Recalculation.RecalculationService.DateOf"] = "takes only a VerifiedEngineRow; reads one of its dates",

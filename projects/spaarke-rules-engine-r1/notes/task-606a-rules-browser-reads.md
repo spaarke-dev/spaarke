@@ -11,8 +11,8 @@ Both routes: `RequireAuthorization("SystemAdmin")` then `RequireDocketingAdminis
 - Query parameters: `jurisdiction`, `ipType`, `ruleType`, `trigger`, `stage` (task 606b: one of the six stages or `unset`, case ignored), `q`, `skip` (default 0), `top` (default 50, max 500).
 - Matching ignores case. `jurisdiction` must equal one of the rule's office codes; `ANY` matches only rules scoped to ANY. `q` matches a substring of the rule key or the title.
 - 200 body: `{ releaseId, versionLabel, contentHash, total, skip, top, items[], facets }`. `total` counts every match across all pages.
-- Each item: `{ ruleKey, version, title, ruleType, jurisdictions[], ipTypes[], trigger, stage (606b; null when the rule declares none), assurance, assuranceLabel, effectiveFrom, effectiveTo, sourceCount }`. Items are ordered by rule key, then version.
-- `facets`: `{ jurisdictions, ipTypes, ruleTypes, triggers, stages }` (`stages` counts a rule with no stage as `unset`; task 606b), each a list of `{ value, count }` sorted by value. Facets always cover the whole release; filters do not change them.
+- Each item: `{ ruleKey, version, title, ruleType, jurisdictions[], ipTypes[], trigger, triggers[], stage (606b; null when the rule declares none), assurance, assuranceLabel, effectiveFrom, effectiveTo, sourceCount }`. Items are ordered by rule key, then version. `triggers` is every Action type code of the rule, in its order; `trigger` is the code of a rule with one trigger and is left out for a rule with a list (task 405ad). The `trigger` filter finds a rule by each of its codes.
+- `facets`: `{ jurisdictions, ipTypes, ruleTypes, triggers, stages }` (`triggers` counts a rule under each of its codes; `stages` counts a rule with no stage as `unset`; task 606b), each a list of `{ value, count }` sorted by value. Facets always cover the whole release; filters do not change them.
 - Errors:
 
   | Status | errorCode | When |
@@ -20,12 +20,13 @@ Both routes: `RequireAuthorization("SystemAdmin")` then `RequireDocketingAdminis
   | 400 | `rules.rules.query_invalid` | Bad `skip` or `top`, or a `stage` that is not one of the six or `unset` (606b) |
   | 404 | `rules.release.none_applied` | No release has been applied |
   | 503 | `rules.release.store_unavailable` | The release files cannot be read |
+  | 503 | `rules.release.unknown_marker` | A rule of the release holds a domain or a trigger this build does not know, or a reserved name; the detail names the rule and the kind (task 405ad) |
 
 **`GET /api/rules/releases/{releaseId}/rules/{ruleKey}[?version=N]`**
 
 - `releaseId` must be URL-encoded: release ids contain `/`.
 - With no `version`, or an empty one, the highest version is returned.
-- 200 body: `{ releaseId, versionLabel, ruleKey, version, title, ruleType, jurisdictions[], ipTypes[], trigger, stage (606b), assurance, assuranceLabel, effectiveFrom, effectiveTo, contentHash, explanation, sources[] }`.
+- 200 body: `{ releaseId, versionLabel, ruleKey, version, title, ruleType, jurisdictions[], ipTypes[], trigger, triggers[], stage (606b), assurance, assuranceLabel, effectiveFrom, effectiveTo, contentHash, explanation, sources[] }`.
   - `sources[]` uses the provenance lookup's shape: `{ authorityCode, edition, locator, quote, url }`.
   - `explanation` is the output of `RuleExplainer.ExplainRule`.
 - Errors:
@@ -37,6 +38,7 @@ Both routes: `RequireAuthorization("SystemAdmin")` then `RequireDocketingAdminis
   | 404 | `rules.rule.not_found` | No rule has that key, or no rule of that key has that version |
   | 500 | `rules.rule.explanation_failed` | The rule cannot be explained |
   | 503 | `rules.release.store_unavailable` | The release files cannot be read |
+  | 503 | `rules.release.unknown_marker` | A rule of the release holds a domain or a trigger this build does not know, or a reserved name; the detail names the rule and the kind (task 405ad) |
 
 ## Decisions
 

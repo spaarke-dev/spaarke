@@ -10,6 +10,7 @@ using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
 using Spaarke.Rules.Canonical;
+using Spaarke.Rules.Tests.Bundles;
 using Spaarke.Rules.Tests.Validation;
 using Sprk.Bff.Api.Services.Finance.Files;
 using Sprk.Bff.Api.Services.Rules.Release;
@@ -124,10 +125,51 @@ internal static class RulesReleaseFiles
     /// <summary><see cref="WithRule"/> with the one <paramref name="edit"/> applied to each named rule.</summary>
     public static (byte[] Bundle, byte[] Manifest) WithRules(IReadOnlyList<string> ruleKeys, Action<JsonObject> edit)
     {
+        return WithArtifacts(artifacts =>
+        {
+            foreach (var ruleKey in ruleKeys)
+                edit(ContentOf(artifacts, "rule", "ruleKey", ruleKey));
+        });
+    }
+
+    private static (byte[] Bundle, byte[] Manifest) WithArtifacts(Action<JsonArray> edit)
+    {
         var artifacts = JsonNode.Parse(CanonicalBundle)!["artifacts"]!.AsArray();
-        foreach (var ruleKey in ruleKeys)
-            edit(artifacts.Single(a => a!["kind"]!.GetValue<string>() == "rule" && a["content"]!["ruleKey"]!.GetValue<string>() == ruleKey)!["content"]!.AsObject());
+        edit(artifacts);
         return Release(artifacts.Select(a => (a!["kind"]!.GetValue<string>(), a["path"]!.GetValue<string>(), a["content"]!)).ToList());
+    }
+
+    private static JsonObject ContentOf(JsonArray artifacts, string kind, string key, string value) =>
+        artifacts.Single(a => a!["kind"]!.GetValue<string>() == kind && a["content"]![key]!.GetValue<string>() == value)!["content"]!.AsObject();
+
+    /// <summary>The next-renewal rule <see cref="WithTriggerList"/> gives a list, and its two triggers: the filed and the Not payable Action of its Task type.</summary>
+    public const string ListRuleKey = "US-TM-RENEWAL-NEXT";
+
+    /// <summary>The triggers of <see cref="ListRuleKey"/> in <see cref="WithTriggerList"/>, in the rule's order.</summary>
+    public static readonly string[] ListTriggers = ["US.TM.RENEWAL.FILED", "US.TM.RENEWAL.NOT_PAYABLE"];
+
+    /// <summary>
+    /// The committed release with the list <see cref="ListTriggers"/> as the trigger of <see cref="ListRuleKey"/> (task 405ad). The second one is
+    /// a new Action type of the US trademark catalog, and the notPayableAction of the rule's due Task type.
+    /// </summary>
+    public static (byte[] Bundle, byte[] Manifest) WithTriggerList() => WithArtifacts(artifacts =>
+    {
+        var rule = ContentOf(artifacts, "rule", "ruleKey", ListRuleKey);
+        rule["match"]!["trigger"] = new JsonArray(ListTriggers.Select(code => (JsonNode)code).ToArray());
+
+        var catalog = ContentOf(artifacts, "catalog", "catalogId", "US-TM");
+        var actions = catalog["actionTypes"]!.AsArray();
+        var notPayable = actions.Single(a => a!["code"]!.GetValue<string>() == ListTriggers[0])!.DeepClone();
+        notPayable["code"] = ListTriggers[1];
+        actions.Add(notPayable);
+        catalog["taskTypes"]!.AsArray().Single(t => t!["code"]!.GetValue<string>() == rule["cycle"]!["dueTaskType"]!.GetValue<string>())!["notPayableAction"] = ListTriggers[1];
+    });
+
+    /// <summary>The committed release with a marker of <paramref name="kind"/> in one rule (<see cref="UnknownMarkerCases"/>), with its own manifest: every hash agrees.</summary>
+    public static ((byte[] Bundle, byte[] Manifest) Release, string RuleKey) WithMarker(string kind)
+    {
+        var (root, ruleKey, _) = UnknownMarkerCases.Put(CanonicalBundle, kind);
+        return (Release(root["artifacts"]!.AsArray().Select(a => (a!["kind"]!.GetValue<string>(), a["path"]!.GetValue<string>(), a["content"]!)).ToList()), ruleKey);
     }
 
     /// <summary>A release of the given content files, under the committed release's id with its own manifest (task 405t).</summary>
@@ -471,6 +513,23 @@ internal sealed class RulesStoreRig
                 blob.Tags = StoredFileRig.CleanTags(Files.Gateway.Now.AddMinutes(1));
             }
         }
+    }
+
+    /// <summary>
+    /// Puts another bundle and manifest, consistent with each other, in place of the stored release's: a release stored earlier, by another
+    /// build. The next load reads it.
+    /// </summary>
+    public void ReplaceStored((byte[] Bundle, byte[] Manifest) release)
+    {
+        var parent = new StoredFileParent(StoredFileParentKind.RuleSet, RuleSetId);
+        foreach (var (id, bytes) in new[] { (BundleFileId, release.Bundle), (ManifestFileId, release.Manifest) })
+        {
+            Files.Gateway.Get(StoredFileSchema.RulesContainer, StoredFileBlobName.Build(Files.TenantId, parent, id))!.Content = bytes;
+            Files.Dataverse.Rows[id][StoredFileSchema.Sha256] = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
+        }
+
+        RuleSets.Rows[RuleSetId][ReleaseManifestRow.ContentHashColumn] = ContentHash.OfCanonicalBytes(release.Bundle);
+        Cache.Invalidate(Sprk.Bff.Api.Services.Rules.Evaluation.EvaluateActionJobHandler.TenantKey);
     }
 
     public IReadOnlyList<Entity> StoredFileRows() => Files.Dataverse.Rows.Values.OrderBy(r => r.GetAttributeValue<string>(StoredFileSchema.Name)).ToList();

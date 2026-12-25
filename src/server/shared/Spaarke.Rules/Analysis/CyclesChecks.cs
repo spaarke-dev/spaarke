@@ -6,7 +6,7 @@ namespace Spaarke.Rules.Analysis;
 // type code and one edge per way a rule triggered by one Action leads to another:
 //   automatic: the rule records the Action itself, with no person involved (a CreateEvent outcome; a watch's lapse Action);
 //   completion: the rule creates a Task (a member, a watch, a cycle's due or instruction Task) whose Task type, closed with some
-//   outcome, records that completion Action (the catalog's completionOutcomes; needs the catalog).
+//   outcome or settled as not payable, records that Action (the catalog's completionOutcomes and notPayableAction; needs the catalog).
 // A cycle of automatic edges only is a loop the engine would run on its own (SA222). Any other cycle needs a Task to be closed on each
 // round (SA223). Edges of a CycleSchedule rule are left out of SA223: a renewal chain (renewal filed -> next renewal Task -> renewal filed)
 // is meant to repeat, and the CycleSchedule advances a period and stops at its `until` (design 8.8). A watch whose lapse Action is its
@@ -31,12 +31,15 @@ public static partial class DeepChecks
         {
             if (rule.Rule.Match.Trigger is ActionTypeTrigger trigger)
             {
-                CollectEdges(context, rule, trigger.Code, edges);
+                foreach (var code in trigger.Codes)
+                {
+                    CollectEdges(context, rule, code, edges);
+                }
             }
         }
 
-        // One edge per (rule, target, kind): four members of one Task type are one way back, reported once, at the first member.
-        edges = edges.GroupBy(e => (e.Rule, e.To, e.Kind)).Select(g => g.First()).ToList();
+        // One edge per (rule, trigger, target, kind): four members of one Task type are one way back, reported once, at the first member.
+        edges = edges.GroupBy(e => (e.Rule, e.From, e.To, e.Kind)).Select(g => g.First()).ToList();
 
         var automatic = Components(edges.Where(e => e.Kind == EdgeKind.Automatic));
         var onAutomaticCycle = new HashSet<ActionEdge>(edges.Where(e => e.Kind == EdgeKind.Automatic && SameComponent(automatic, e)));
@@ -115,7 +118,7 @@ public static partial class DeepChecks
             return;
         }
 
-        foreach (var code in taskType.CompletionOutcomes.Select(o => o.CompletionActionCode).OfType<string>().Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
+        foreach (var code in taskType.RecordedActionCodes.Order(StringComparer.Ordinal))
         {
             edges.Add(new ActionEdge(trigger, code, EdgeKind.Completion, rule, pointer));
         }

@@ -138,6 +138,9 @@ internal static class RenewalFixtures
     internal static Dictionary<string, FactValue> Recorded(this Dictionary<string, FactValue> facts, long? recorded, long? paid) =>
         facts.With("asset.renewal.lastRecordedPeriod", Whole(recorded)).With("asset.renewal.lastPaidPeriod", Whole(paid));
 
+    /// <summary>The facts with the last period that is not payable (contract 1.10.0); a right without one has no such fact.</summary>
+    internal static Dictionary<string, FactValue> NotPayable(this Dictionary<string, FactValue> facts, long period) => facts.With("asset.renewal.lastNotPayablePeriod", Whole(period));
+
     internal static FactSnapshot Snapshot(Dictionary<string, FactValue> facts) => FactSnapshot.Create(facts);
 
     /// <summary>The context of the right, over the content's renewal rules unless <paramref name="rules"/> names others.</summary>

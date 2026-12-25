@@ -32,7 +32,7 @@ export function fixtureRules(n: number, withStage: boolean): RuleSummary[] {
       ruleType: i % 5 === 0 ? 'Watch' : 'DeadlineFamily',
       jurisdictions: [office],
       ipTypes: [i % 3 === 0 ? 'TRADEMARK' : 'PATENT'],
-      trigger: TRIGGERS[i % TRIGGERS.length],
+      triggers: [TRIGGERS[i % TRIGGERS.length]],
       ...(withStage ? { stage: i % 7 === 6 ? null : STAGES[i % STAGES.length] } : {}),
       assurance: 'migrated-draft',
       assuranceLabel: DRAFT_LABEL,
@@ -54,8 +54,8 @@ export function facetsOf(rules: RuleSummary[], withStage: boolean): RuleFacets {
     jurisdictions: facetOf(rules.flatMap(r => r.jurisdictions)),
     ipTypes: facetOf(rules.flatMap(r => r.ipTypes)),
     ruleTypes: facetOf(rules.map(r => r.ruleType)),
-    triggers: facetOf(rules.map(r => r.trigger)),
-    ...(withStage ? { stage: facetOf(rules.map(r => r.stage)) } : {}),
+    triggers: facetOf(rules.flatMap(r => r.triggers)),
+    ...(withStage ? { stages: facetOf(rules.map(r => r.stage)) } : {}),
   };
 }
 
@@ -80,6 +80,8 @@ export interface Call {
 export interface ServerOptions {
   /** How many rules the release holds (default 120). */
   rules?: number;
+  /** The rule triggers of the first rule (task 405ad: a rule with a list). */
+  firstTriggers?: string[];
   /** Behave like task 606b: stage filter, facet and item field. */
   withStage?: boolean;
   /** Every route answers 403. */
@@ -112,6 +114,7 @@ const json = (body: unknown) => ({ json: async () => body }) as never;
 export function makeServer(opts: ServerOptions = {}): FakeServer {
   const withStage = opts.withStage ?? false;
   const rules = fixtureRules(opts.rules ?? 120, withStage);
+  if (opts.firstTriggers) rules[0].triggers = opts.firstTriggers;
   const calls: Call[] = [];
   let listRequests = 0;
 
@@ -134,7 +137,7 @@ export function makeServer(opts: ServerOptions = {}): FakeServer {
           (!has('jurisdiction') || r.jurisdictions.some(j => lc(j) === lc(has('jurisdiction') ?? ''))) &&
           (!has('ipType') || r.ipTypes.some(t => lc(t) === lc(has('ipType') ?? ''))) &&
           (!has('ruleType') || lc(r.ruleType) === lc(has('ruleType') ?? '')) &&
-          (!has('trigger') || lc(r.trigger ?? '') === lc(has('trigger') ?? '')) &&
+          (!has('trigger') || r.triggers.some(t => lc(t) === lc(has('trigger') ?? ''))) &&
           (!withStage || !has('stage') || lc(r.stage ?? 'unset') === lc(has('stage') ?? '')) &&
           (!has('q') || lc(r.ruleKey).includes(lc(has('q') ?? '')) || lc(r.title).includes(lc(has('q') ?? '')))
       );
@@ -171,7 +174,7 @@ export function makeServer(opts: ServerOptions = {}): FakeServer {
         ruleType: rule.ruleType,
         jurisdictions: rule.jurisdictions,
         ipTypes: rule.ipTypes,
-        trigger: rule.trigger,
+        triggers: rule.triggers,
         ...(withStage ? { stage: rule.stage } : {}),
         assurance: rule.assurance,
         assuranceLabel: rule.assuranceLabel,

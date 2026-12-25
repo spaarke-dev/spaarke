@@ -18,6 +18,9 @@ public sealed class GoldenFactsRunnerTests
     private static readonly IReadOnlyList<CompiledRule> DeadlineDrafts = LoadDrafts(RuleType.DeadlineFamily);
     private static readonly IReadOnlyList<CompiledRule> CycleDrafts = LoadDrafts(RuleType.CycleSchedule);
 
+    private static IEnumerable<(CompiledRule Rule, string Trigger)> PerTrigger(CompiledRule rule) =>
+        ((ActionTypeTrigger)rule.Document.Match.Trigger).Codes.Select(trigger => (rule, trigger));
+
     private static IReadOnlyList<CompiledRule> LoadDrafts(RuleType ruleType)
     {
         var root = RepoPath("content", "docketing", "drafts", "spike");
@@ -79,9 +82,8 @@ public sealed class GoldenFactsRunnerTests
         facts.TryGet("asset.office.st3Code", out var office);
         facts.TryGet("asset.ipType", out var ipType);
 
-        foreach (var rule in CycleDrafts)
+        foreach (var (rule, trigger) in CycleDrafts.SelectMany(PerTrigger))
         {
-            var trigger = ((ActionTypeTrigger)rule.Document.Match.Trigger).Code;
             var ctx = OnProductionCalendars(Context(Action(trigger, Mailed), facts, CycleDrafts));
 
             var plan = Evaluator.Evaluate(ctx);
@@ -147,10 +149,8 @@ public sealed class GoldenFactsRunnerTests
         facts.TryGet("asset.office.st3Code", out var office);
         facts.TryGet("asset.ipType", out var ipType);
 
-        foreach (var rule in DeadlineDrafts)
+        foreach (var (rule, trigger) in DeadlineDrafts.SelectMany(PerTrigger))
         {
-            var trigger = ((ActionTypeTrigger)rule.Document.Match.Trigger).Code;
-
             // 2026-11-30: inside the production calendars' coverage (USPTO to 2037, EPO to 2028) for every tier of every draft.
             var ctx = OnProductionCalendars(Context(Action(trigger, Mailed), facts, DeadlineDrafts));
 

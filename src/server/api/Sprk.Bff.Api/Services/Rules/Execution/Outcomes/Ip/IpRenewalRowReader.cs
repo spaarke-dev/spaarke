@@ -84,7 +84,11 @@ internal sealed class IpReinstatementUnreadException : Exception
 /// <param name="FaultType">The type of the read's fault, for the caller's log.</param>
 internal readonly record struct IpRenewalRowRead(
     IpRenewalRowState State, long? Outcome = null, DateOnly? PaidOn = null, Instant? DecidedOn = null, DateOnly? DueDate = null, DateTimeZone? OfficeZone = null,
-    bool OfficeZoneInvalid = false, string? FaultType = null);
+    bool OfficeZoneInvalid = false, string? FaultType = null)
+{
+    /// <summary>Whether the row holds a rule key, which W3 stores when the engine raises the period (task 405ad). Any text counts; only an empty column is none.</summary>
+    internal bool HasRuleKey { get; init; }
+}
 
 /// <summary>
 /// The engine's one read of IP's own renewal row of exactly one right and period (task 405b; uac-r2 items 3 and 6, 2026-12-22): how that period ended is
@@ -98,7 +102,7 @@ internal readonly record struct IpRenewalRowRead(
 /// only, the completion intake, and task 405n's renewal comparison and guard.</para>
 /// <para><b>Task 405n.</b> <see cref="ReadRightAsync"/> gives every row of the right that is this application's own, for the comparison before a renewal write
 /// (<c>RenewalInputsReader</c>), through the shared read of a right's rows (<see cref="IpRenewalHistorySource.ReadRowsAsync"/>). To say which outcome a row holds and who decided it (<see cref="OutcomeOf"/>), it also reads the decision, its actor and the
-/// pipeline: W5's columns, read and never written. <see cref="ReadPeriodStateAsync"/> reads one period's row last, just before a Task of it is created. Both keep
+/// pipeline, and since task 405ad when it was decided and by whom: W5's columns, read and never written. <see cref="ReadPeriodStateAsync"/> reads one period's row last, just before a Task of it is created. Both keep
 /// an outcome this build does not know apart from a row that is not this application's own (<see cref="OwnPeriodOf"/>).</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: the close held this read as a private method. (2) Extension: it is that method,
 /// moved here so that the intake judges a period by the same rules. (3) Cost of doing nothing: two copies of one trust check.</para>
@@ -110,7 +114,8 @@ internal static class IpRenewalRowReader
 
     /// <summary>What the callers use of a trusted row; the columns that judge it come with <see cref="IpRenewalHistorySource.ReadRowAsync"/>.</summary>
     private static readonly IReadOnlyList<string> ValueColumns = new ColumnSet(
-        IpRenewalDecisionRules.PaidOnColumn, IpRenewalDecisionRules.DecidedOnColumn, IpRenewalPeriodWriter.DueDateColumn, IpRenewalPeriodWriter.OfficeZoneColumn).Columns;
+        IpRenewalDecisionRules.PaidOnColumn, IpRenewalDecisionRules.DecidedOnColumn, IpRenewalPeriodWriter.DueDateColumn, IpRenewalPeriodWriter.OfficeZoneColumn,
+        IpRenewalPeriodWriter.RuleRefColumn).Columns;
 
     /// <summary>Reads the row. Only the caller's own cancellation is thrown; any other fault is <see cref="IpRenewalRowState.Unreadable"/>.</summary>
     internal static async Task<IpRenewalRowRead> ReadAsync(IGenericEntityService dataverse, Guid rightId, int period, Guid app, CancellationToken ct)
@@ -145,7 +150,10 @@ internal static class IpRenewalRowReader
                 DecidedOn: row.GetAttributeValue<DateTime?>(IpRenewalDecisionRules.DecidedOnColumn) is { } decidedOn
                     ? Instant.FromDateTimeUtc(IpRenewalDecisionKey.ToStoredSecond(decidedOn)) : null,
                 DueDate: row.GetAttributeValue<DateTime?>(IpRenewalPeriodWriter.DueDateColumn) is { } dueDate ? DateOnly.FromDateTime(dueDate) : null,
-                OfficeZone: zone, OfficeZoneInvalid: zone is null && !string.IsNullOrEmpty(zoneId));
+                OfficeZone: zone, OfficeZoneInvalid: zone is null && !string.IsNullOrEmpty(zoneId))
+            {
+                HasRuleKey = !string.IsNullOrEmpty(row.GetAttributeValue<string>(IpRenewalPeriodWriter.RuleRefColumn)),
+            };
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -258,8 +266,9 @@ internal static class IpRenewalRowReader
 
     /// <summary>
     /// The outcome <paramref name="row"/> holds, for the renewal fingerprint; null for a value this build does not know. The two outcomes the period's own
-    /// writer can cause have values of their own: "paid by another channel" with no decision and no paid date is the writer's own at create, and an
-    /// abandonment whose decision is the standing instruction's is W5's. Read from the row alone: whether W5's record of it is intact is IP's to say,
+    /// writer can cause have values of their own: "paid by another channel" with no decision, no paid date and neither the day nor the person of a decision is
+    /// the writer's own at create, and an abandonment whose decision is the standing instruction's is W5's. With the day or the person of a decision, "paid by
+    /// another channel" is a person's close of the period (task 405ad). Read from the row alone: whether W5's record of it is intact is IP's to say,
     /// and W3 says it at every write, so this value never lets a do-not-pay record through by itself.
     /// </summary>
     internal static RenewalPeriodOutcome? OutcomeOf(IpRenewalDecisionRow row)
@@ -268,7 +277,7 @@ internal static class IpRenewalRowReader
         return row.Outcome switch
         {
             IpFactCodes.OutcomePaid => RenewalPeriodOutcome.Paid,
-            IpFactCodes.OutcomePaidOtherChannel => row is { Decision: null, PaidOn: null }
+            IpFactCodes.OutcomePaidOtherChannel => row is { Decision: null, PaidOn: null, DecidedOn: null, DecidedBy: null }
                 ? RenewalPeriodOutcome.PaidOtherChannelAtCreation
                 : RenewalPeriodOutcome.PaidOtherChannel,
             IpFactCodes.OutcomeAbandoned => HoldsStandingAbandon(row) ? RenewalPeriodOutcome.StandingAbandoned : RenewalPeriodOutcome.Abandoned,
@@ -323,7 +332,8 @@ internal static class IpRenewalRowReader
     private static readonly IReadOnlyList<string> RowColumns = new ColumnSet(IpRenewalPeriodWriter.CreatedByColumn, IpRenewalPeriodWriter.CreatedOnBehalfByColumn,
         IpRenewalPeriodWriter.RightColumn, IpRenewalPeriodWriter.DesignItemColumn, IpRenewalPeriodWriter.PeriodColumn,
         IpRenewalPeriodWriter.PeriodsCoveredColumn, IpRenewalDecisionRules.OutcomeColumn, IpRenewalDecisionRules.PaidOnColumn,
-        IpRenewalDecisionRules.DecisionColumn, IpRenewalDecisionRules.DecisionActorColumn, IpRenewalDecisionRules.PipelineColumn).Columns;
+        IpRenewalDecisionRules.DecisionColumn, IpRenewalDecisionRules.DecisionActorColumn, IpRenewalDecisionRules.PipelineColumn,
+        IpRenewalDecisionRules.DecidedOnColumn, IpRenewalDecisionRules.DecidedByColumn).Columns;
 
     private static IpRenewalDecisionRow RowOf(Entity row) => new()
     {
@@ -339,5 +349,7 @@ internal static class IpRenewalRowReader
         Decision = row.GetAttributeValue<OptionSetValue>(IpRenewalDecisionRules.DecisionColumn)?.Value,
         DecisionActor = row.GetAttributeValue<OptionSetValue>(IpRenewalDecisionRules.DecisionActorColumn)?.Value,
         Pipeline = row.GetAttributeValue<OptionSetValue>(IpRenewalDecisionRules.PipelineColumn)?.Value,
+        DecidedOn = row.GetAttributeValue<DateTime?>(IpRenewalDecisionRules.DecidedOnColumn),
+        DecidedBy = row.GetAttributeValue<EntityReference>(IpRenewalDecisionRules.DecidedByColumn)?.Id,
     };
 }

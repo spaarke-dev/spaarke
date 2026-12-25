@@ -38,6 +38,23 @@ public class RuleValidatorTests
         }
     }
 
+    [Fact(DisplayName = "405ad: each code a trigger list may not name is refused once, by name, with the codes the list may name")]
+    public void ARefusedCodeOfAList_IsNamed()
+    {
+        var one = ValidatorCases.ById["RV029 fires: a next-fee rule whose list also names the Action of an abandoned fee"].Run().Of(DiagnosticCodes.TriggerListNotAllowed).ToList();
+        var two = ValidatorCases.ById["RV029 fires: a CycleSchedule whose due Task type records no paid or filed Action"].Run().Of(DiagnosticCodes.TriggerListNotAllowed).ToList();
+        var noMember = ValidatorCases.ById["RV029 fires: a list where the due Task type has no notPayableAction"].Run().Of(DiagnosticCodes.TriggerListNotAllowed).ToList();
+
+        var refused = Assert.Single(one);
+        foreach (var part in new[] { "'US.PAT.FEE.DECLINED'", "'PAT.MAINT.FEE'", "US.PAT.FEE.PAID", "US.PAT.FEE.NOT_PAYABLE" })
+        {
+            Assert.Contains(part, refused.Message, StringComparison.Ordinal);
+        }
+
+        Assert.Equal(["/match/trigger/0", "/match/trigger/1"], two.Select(d => d.Pointer));
+        Assert.Contains("notPayableAction", Assert.Single(noMember).Message, StringComparison.Ordinal);
+    }
+
     [Theory(DisplayName = "Must not fire: the neighbouring valid case does not report the code")]
     [MemberData(nameof(QuietRows))]
     public void MustNotFire(string id)
