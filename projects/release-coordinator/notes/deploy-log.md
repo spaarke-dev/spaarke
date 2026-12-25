@@ -2,6 +2,15 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-25 — Dev BFF build 101: `421a7378f5` (master): LIVE, watch running
+
+- **Contents since 100:** #4592, #4607, #4608, #4612, #4614, #4619, #4630, #4632, #4640, #4642, #4646, #4649, #4653, #4655, #4656, #4660 (#4664 is a script and tests, #4665 notes). No IP module, no setting or schema step.
+- **Decision:** the coordinator's. The owner no longer waits for the NDA test (relayed by the owner's session, "Yes deploy"); intake was told before and adjusted its test.
+- **Checks before:** CI on `2700b36dac` and on #4664's merge: 19 job logs each, 0 failed, 87,113 and 87,135 passed (nothing under `src` changed after that); uac-r2 AGREE at the exact SHA; both schema verifies exit 0; 245 settings; four switches absent; both DirectMessage settings present; no open intake job; no `sprk_familyvalues` in the diff.
+- **Build:** ahead in `C:\wtbffe-421a7378f5`, 185 files, all 7 widgets embedded, zip 46.45 MB. Deployed with `-SkipBuild` 15:15:51Z to 15:17:50Z.
+- **Read-back:** ProductVersion exact, on master; healthz and healthz/dataverse 200; `/api/me` 401; 245 settings; four switches absent; both DirectMessage settings present. Application started 15:16:57Z. First messages: no 5xx, no exception.
+- **Rollback target:** build 100, `deploy/rollback/wwwroot-20261225T144827Z`. Let the `CommunicationPostSend` queue run empty first and note the time for messaging. No data step.
+
 ## 2026-12-24 — PCF CommunicationConversationPanel 1.18.20 at master `3a9fd07b69`: LIVE
 
 - **Asked by:** field-mapping (#4629, bundle replaced by #4637). **Contents:** unread marks no longer late on long lists (#4618), `@spaarke/auth` 2.1.0. No server change.
