@@ -141,8 +141,8 @@ on:
       - '.github/workflows/office-addins-tests.yml'
       # ── SERVER PATHS, added by task 070 ────────────────────────────────────
       # The `server-tests` job below runs C# suites that cover this surface. For most
-      # server changes the router runs those tests and the legs are skipped (see
-      # `start-delay`); these entries cover the cases where it does not.
+      # server changes other jobs run those tests and the legs are skipped (see
+      # `start-delay`); these entries cover the cases where they do not.
       # Scoped to the Office/Documents surface this project owns rather than all of
       # `src/server/**`: this workflow must not quietly become a repo-wide BFF gate.
       - 'src/server/api/Sprk.Bff.Api/Api/Office/**'
@@ -225,10 +225,12 @@ jobs:
   # have run for many minutes. Push to master and workflow_dispatch start at once. Same
   # delay as ci-router.yml's classify job.
   #
-  # It also decides whether `server-tests` runs (ci-self-hosting-r1 task 013). The router's Tier 1 seam job and
-  # Tier 2 shards run every test of those legs, and their failure fails the required `Router` check, so the legs
-  # run only when the router does not. The two classify steps copy ci-router.yml `classify` (same action, file
-  # list and path lists); TestShardFilterSyncGuardTests holds the copy equal. Anything undecided runs the legs.
+  # It also decides whether `server-tests` runs (ci-self-hosting-r1 task 013). The Tier 1 seam job and the Tier 2
+  # shards run every test of those legs, so the legs run only where those do not. On a pull request the router runs
+  # both, and a failure fails the required `Router` check. On a push to master it runs the seam job, and
+  # ci-master-full-tests.yml runs the shards hourly on the newest commit. The two classify steps copy ci-router.yml
+  # `classify` (same action, file list and path lists), which also decides whether the hourly run tests;
+  # TestShardFilterSyncGuardTests holds the copy equal. Anything undecided runs the legs.
   # --------------------------------------------------------------------------
   start-delay:
     name: Start delay
@@ -238,8 +240,8 @@ jobs:
       contents: read
       pull-requests: read   # dorny/paths-filter lists a PR's files through the API
     outputs:
-      # 'true' only when the router is known to run the unit tests for this event and commit.
-      router_runs_unit_tests: ${{ steps.router.outputs.runs_unit_tests }}
+      # 'true' only when the router (a pull request) or the hourly master run (a push) is known to run these tests.
+      server_tests_run_elsewhere: ${{ steps.elsewhere.outputs.run }}
     env:
       # Default 90 s since 2026-12-23 (300 s before; ci-self-hosting-r1 task 011). The repository variable
       # CI_PR_START_DELAY_SECONDS overrides it with a whole number from 0 to 600; anything else gets the default.
@@ -321,9 +323,9 @@ jobs:
               - '!CODEOWNERS'
               - '!LICENSE*'
 
-      # The router runs the unit tests when `dotnet_tests` matches and the diff is not docs-only (its `docs_only`).
-      - name: Does the router run the server tests?
-        id: router
+      # They do when `dotnet_tests` matches and the diff is not docs-only (the router's `docs_only`).
+      - name: Do other jobs run the server tests?
+        id: elsewhere
         if: steps.non-docs.outcome == 'success'
         continue-on-error: true
         shell: bash
@@ -334,8 +336,12 @@ jobs:
           CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
         run: |
           if [[ "$DOTNET_TESTS" == "true" ]] && [[ "$DOCS" == "false" || "$NON_DOCS" == "true" || "${CHANGED_FILES:-0}" -gt 3000 ]]; then
-            echo "runs_unit_tests=true" >> "$GITHUB_OUTPUT"
-            echo "\`server-tests\` is skipped: the router runs these tests for this commit. A skip is not a pass; see the \`Router\` check." >> "$GITHUB_STEP_SUMMARY"
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
+              echo "\`server-tests\` is skipped, which is not a pass: on master \`ci-master-full-tests.yml\` runs these tests hourly on the newest commit. See the commit status \`master-full-unit-tests\`." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "\`server-tests\` is skipped: the router runs these tests for this commit. A skip is not a pass; see the \`Router\` check." >> "$GITHUB_STEP_SUMMARY"
+            fi
           fi
 
   gated-jest:
@@ -739,10 +745,11 @@ jobs:
   # ============================================================================
   # Server-side C# suites (task 070 - Fable review 2026-09-21 section 1)
   # ============================================================================
-  # WHEN THESE LEGS RUN (ci-self-hosting-r1 task 013): only when ci-router.yml does not run the unit tests for
-  # the same event and commit (client-only diffs, docs-only diffs, this workflow alone, a PR that does not target
-  # master, workflow_dispatch). Otherwise its Tier 1 seam job and Tier 2 shards run every one of these tests.
-  # `start-delay` decides, and the legs run when it cannot. A skipped leg is neither a failure nor a pass.
+  # WHEN THESE LEGS RUN (ci-self-hosting-r1 task 013): only when the diff does not make other jobs run these tests
+  # (client-only diffs, docs-only diffs, this workflow alone, a PR that does not target master, workflow_dispatch).
+  # Otherwise the Tier 1 seam job and the Tier 2 shards run every one of them: in the router on a pull request; on a
+  # push to master the shards run in the hourly ci-master-full-tests.yml. `start-delay` decides, and the legs run
+  # when it cannot. A skipped leg is neither a failure nor a pass.
   #
   # SELECTION MECHANISM: an explicit namespace-prefix filter (in the step below)
   # ---------------------------------------------------------------------------
@@ -801,9 +808,9 @@ jobs:
   # ============================================================================
   server-tests:
     needs: start-delay
-    # Not on draft PRs (cost), and not when the router runs these tests. `!cancelled()`: if `start-delay` failed,
+    # Not on draft PRs (cost), and not when other jobs run these tests. `!cancelled()`: if `start-delay` failed,
     # the legs run.
-    if: ${{ !cancelled() && github.event.pull_request.draft != true && needs.start-delay.outputs.router_runs_unit_tests != 'true' }}
+    if: ${{ !cancelled() && github.event.pull_request.draft != true && needs.start-delay.outputs.server_tests_run_elsewhere != 'true' }}
     name: Server tests (office scope) (${{ matrix.leg }})
     runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci' || 'ubuntu-latest' }}
     strategy:

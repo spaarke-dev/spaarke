@@ -1,6 +1,6 @@
 # Dev BFF deploy coordination
 
-> **Last Reviewed**: 2026-12-23
+> **Last Reviewed**: 2026-12-25
 > **Owner (orchestrator):** the release coordinator session (`docs/procedures/release-coordination.md`), from 2026-12-23 (owner decision). `unified-access-control-r2` ran it from 2026-11-03 and hands over its record. Before that, `spaarke-SPA-external-access-platform-r3` ran every coordinated dev deploy (its record: `projects/spaarke-SPA-external-access-platform-r3/notes/contact-identity-dev-rollout-record.md` §9–17).
 > **Applies to:** `spaarke-bff-dev` (resource group `rg-spaarke-dev`), the single dev BFF that every active project shares. Production uses `production-release.md`; emergencies use `bff-deploy-emergency.md`.
 
@@ -13,6 +13,14 @@ Every active project lands code on the dev BFF, and a deploy ships all of master
 1. **The coordinator's decision, for one exact SHA.** Since 2026-12-23 the coordinator deploys dev on its own authority once gates 2–6 pass for that SHA; it does not wait for the owner. It asks the owner first when a gate fails, a peer objects, or the deploy needs a change this procedure does not name. A decision for one SHA does not cover another.
 2. **Peer OKs for that SHA.** Ask each active BFF project. In 2026-11: ontology, word-add-in, field-mapping and ebilling; provisioning gave a standing OK. Use `projects/INDEX.md` (BFF = Y) for the current list. A project can attach conditions, such as a re-seed it runs after the deploy.
 3. **Router green** on the commit (`gh run list --commit <sha>`). A cancelled Arch Tests job fails Router with every step green (#2527); re-run the failed jobs (`gh run rerun <id> --failed`) before treating it as a code defect.
+   **And a full unit-test run on exactly this commit.** Since 2026-12-25 the Router on master does not run the unit tests: they run hourly on the newest commit, so most merges have no result of their own. Read the commit status (Git Bash or PowerShell 7):
+   `gh api repos/spaarke-dev/spaarke/commits/<full sha>/status --jq '.statuses[] | select(.context=="master-full-unit-tests") | [.state,.description,.target_url] | @tsv'`
+   - `success`: every shard ran and passed on this commit.
+   - No output: never tested. Start a run for it; every shard runs, whatever changed, and no other run cancels it (about 25 minutes):
+     `gh workflow run ci-master-full-tests.yml -R spaarke-dev/spaarke --ref master -f sha=<full sha>`
+   - `pending`: running. `failure`: a shard failed, was cancelled or timed out; the last column links the run. After a cancelled or timed-out shard, start a new run.
+
+   A green *workflow run* is not evidence: an hourly run that had nothing to test is green too. Only the status counts, and only on the exact commit, not on a later or earlier one. **Production and customer deployments always need `success` on the exact commit**, with no exception for "nothing changed since".
 4. **Content checks** on the SHA, read-only:
    - `git merge-base --is-ancestor 929dc42d31 <sha>` exits 0 (#2450 present);
    - no non-comment `sprk_invoicestatus` under `src/server` (`git grep -n sprk_invoicestatus <sha> -- src/server`, then read each hit);
