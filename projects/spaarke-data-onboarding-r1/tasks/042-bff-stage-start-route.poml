@@ -79,6 +79,7 @@
       (5) With the two-person rule on, the new stager cannot approve.
       Each point has a test.</constraint>
     <constraint source="uac-r2 2026-12-25 (two-person rule)">Scope: EVERY extract start (from Draft, Staged, Validated or Approved). The route writes the stager and the status Staged together, in one write conditional on the row version, before the job starts; never the person alone. Tests, from Validated and from Staged: A staged the batch, B starts a new extract and the start fails; A's approval is refused, and so is a validate.</constraint>
+    <constraint source="uac-r2 2026-12-25 (rollback, run person)">Scope: the rollback start. The route writes `sprk_rolledbackby` in one write conditional on the row version, after the access check and before the start, together with the run it starts. If the start is not confirmed, the person stays and nothing else happens. A rollback that is given up leaves no person behind: if a batch can go from there back to Loading or Staged, the route clears the column in that move and the store refuses the move while it is filled; if no such way exists, a test says so.</constraint>
   </constraints>
 
   <knowledge>

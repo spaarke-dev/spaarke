@@ -54,6 +54,7 @@
     <constraint source="bff-extensions">Scope: the PR. States the Placement Justification (the BFF sends Released because release is a BFF action; the job sends its own stages' signals; one shared contract) and the publish-size delta against a fresh master build (≤ 60 MB). No new BFF package.</constraint>
     <constraint source="ADR-015">Scope: logs. Batch id, signal type, key and codes only.</constraint>
     <constraint source="ADR-038">Scope: tests. Pure contract tests; fake `ServiceBusSender`, `JobSubmissionService` and an entity service that faults on a duplicate id; no live Service Bus.</constraint>
+    <constraint source="uac-r2 2026-12-25 (rollback, run person)">Scope: the job sends RolledBack only after the status is stored, and once, also when the job is repeated; it reads `sprk_rolledbackby` through the migration readers profile (049).</constraint>
   </constraints>
 
   <knowledge>
