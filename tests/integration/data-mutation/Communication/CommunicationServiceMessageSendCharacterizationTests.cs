@@ -45,7 +45,7 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Communication;
 /// create, thread join with its grant, enrichment, participant index, <c>OwnDirectAfterContentAsync</c>, then
 /// communication-arrived. The participant index is a no-op without an indexer, so its position is not characterizable here.</para>
 /// </remarks>
-public class CommunicationServiceMessageSendCharacterizationTests
+public partial class CommunicationServiceMessageSendCharacterizationTests
 {
     private const string SenderOid = "11111111-1111-1111-1111-111111111111";
     private const string SenderAddress = "sender@contoso.com";
@@ -478,7 +478,8 @@ public class CommunicationServiceMessageSendCharacterizationTests
         EA.IContactIdentityStore? identities = null,
         DirectMessageOwnerStep? ownerStep = null,
         CommunicationArrivedProducer? arrived = null,
-        Microsoft.Extensions.DependencyInjection.IServiceScopeFactory? scopeFactory = null)
+        Microsoft.Extensions.DependencyInjection.IServiceScopeFactory? scopeFactory = null,
+        Sprk.Bff.Api.Services.Jobs.JobSubmissionService? jobs = null)
     {
         var options = new CommunicationOptions { ApprovedSenders = Array.Empty<ApprovedSenderConfig>(), DefaultMailbox = "noreply@contoso.com" };
         var senderValidator = new ApprovedSenderValidator(
@@ -512,7 +513,7 @@ public class CommunicationServiceMessageSendCharacterizationTests
             _entities.Object,
             _documents.Object,
             null!, // CommunicationAccountService: not reached on the message path
-            null!, // JobSubmissionService: not reached on the message path
+            jobs!, // reached only by a send that defers its post-send work (#4504)
             _enrichment.Object,
             Options.Create(options),
             CoreAncestorResolverFixtures.Inert(),

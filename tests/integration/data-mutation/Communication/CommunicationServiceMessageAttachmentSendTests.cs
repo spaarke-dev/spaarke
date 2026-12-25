@@ -366,9 +366,10 @@ public class CommunicationServiceMessageAttachmentSendTests
             "file:thread",                          // the Direct join ...
             "grant",                                // ... and its grant
             "ownDirect",                            // OwnDirectAfterContentAsync (#4211: before enrichment)
+            "grant:files",                          // #4501: the files of a message the Direct team does not own, its owner settled;
+                                                    // #4504: before enrichment, which may run after the answer
             "enrich",
             "grant",                                // #4211: the join's grant again, after enrichment
-            "grant:files",                          // #4501: the files of a message the Direct team does not own, its owner settled
             "arrived");
     }
 
@@ -593,8 +594,8 @@ public class CommunicationServiceMessageAttachmentSendTests
         _created.Should().ContainSingle(e => e.LogicalName == "sprk_communicationattachment");
         _uploaded.Should().ContainSingle();
         _events.SkipWhile(e => e != "file:thread").Should().Equal(
-            "file:thread", "grant", "create:sprk_communicationparticipant", "create:sprk_communicationparticipant", "ownDirect", "enrich",
-            "grant", "grant:files", "arrived");
+            "file:thread", "grant", "create:sprk_communicationparticipant", "create:sprk_communicationparticipant", "ownDirect",
+            "grant:files", "enrich", "grant", "arrived");
     }
 
     /// <summary>

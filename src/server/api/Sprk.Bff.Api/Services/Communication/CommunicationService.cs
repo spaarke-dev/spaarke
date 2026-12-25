@@ -1226,37 +1226,67 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     emptyThreadId: sent.PairRouted ? sent.ThreadId : null);
             }
 
-            // Direction-symmetric enrichment (ADR-045 / FR-08) — best-effort, non-fatal (NFR-02).
-            try
-            {
-                await _enrichmentService.EnrichAsync(
-                    communicationId,
-                    CommunicationDirection.Outgoing,
-                    BuildOutboundEnvelope(storedRequest, senderEmail),
-                    archivedDocumentId: null,
-                    afterSendCt);
-            }
-            catch (Exception enrichEx)
-            {
-                _logger.LogWarning(
-                    enrichEx,
-                    "Enrichment failed (non-fatal) | CorrelationId: {CorrelationId}, CommunicationId: {CommunicationId}",
-                    correlationId, communicationId);
-            }
-
-            await GrantDirectContentAfterEnrichmentAsync(directJoin, correlationId, afterSendCt);
-
             // #4501: a Direct-joined message the Direct team does not own (one filed under a contact, account or organization) has had
-            // only its own row shared; its readers need its files too. Its owner is settled by now.
+            // only its own row shared; its readers need its files too. Its owner is settled by now. Before the answer (#4504), so a
+            // reader who opens the message can open its files.
             if (storedAttachments.Count > 0)
                 await GrantMessageAttachmentsAsync(directJoin, correlationId, afterSendCt);
+
+            // #4504: everything that decides whether the message was sent is done. What is left (the enrichment, its rows' grant and
+            // communication-arrived) runs in the CommunicationPostSend job when the send asked for that, and here when it did not or
+            // when the job cannot be queued.
+            var deferred = false;
+            string? inlinePostSendOwner = null;
+            if (request.DeferPostSend)
+            {
+                var readers = directJoin?.Assignment.JoinReaders;
+                deferred = await TryEnqueuePostSendAsync(
+                    new CommunicationPostSendPayload(
+                        communicationId, RequestedByObjectId: null, Archive: false, Enrich: true, CreateThreadPrivate: false,
+                        Message: new CommunicationPostSendMessage(
+                            Announce: !sent.SenderOnly, directJoin?.Assignment.ThreadId, readers?.Users, readers?.Pair ?? false)),
+                    correlationId);
+                if (!deferred)
+                {
+                    inlinePostSendOwner = await ClaimInlinePostSendAsync(communicationId, correlationId);
+                    deferred = inlinePostSendOwner is null;
+                }
+            }
+
+            var enriched = false;
+            if (!deferred)
+            {
+                // Direction-symmetric enrichment (ADR-045 / FR-08) — best-effort, non-fatal (NFR-02).
+                try
+                {
+                    await _enrichmentService.EnrichAsync(
+                        communicationId,
+                        CommunicationDirection.Outgoing,
+                        BuildOutboundEnvelope(storedRequest, senderEmail),
+                        archivedDocumentId: null,
+                        afterSendCt);
+                    enriched = true;
+                }
+                catch (Exception enrichEx)
+                {
+                    _logger.LogWarning(
+                        enrichEx,
+                        "Enrichment failed (non-fatal) | CorrelationId: {CorrelationId}, CommunicationId: {CommunicationId}",
+                        correlationId, communicationId);
+                }
+
+                await GrantDirectContentAfterEnrichmentAsync(directJoin?.CommunicationId, directJoin?.Assignment, correlationId, afterSendCt);
+            }
 
             // communication-arrived (spaarke-notification-spine-r1 task 024 / FR-09) — non-fatal, emitted
             // AFTER thread resolution + participant index so the fan-out junction + thread lookup are populated
             // (the same spine-owned producer + emit point the inbound + email send paths use — channel-identical).
             // r4 task 022 (owner, 2026-12-11): a message only its sender can read notifies nobody.
-            if (_arrivedProducer is not null && !sent.SenderOnly)
+            if (_arrivedProducer is not null && !sent.SenderOnly && !deferred)
                 await _arrivedProducer.EmitCommunicationArrivedAsync(communicationId, afterSendCt);
+
+            if (inlinePostSendOwner is not null)
+                await CompleteInlinePostSendAsync(communicationId, inlinePostSendOwner, correlationId, archived: true, enriched: enriched);
 
             // The response carries only the tracking record id + status (NFR-04/NFR-05).
             return new SendCommunicationResponse
@@ -2094,23 +2124,33 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// log) did not exist when the step's second grant ran. The join's grant runs once more after enrichment so its participants
     /// read them, as they did when the step ran last. Best-effort, non-fatal (NFR-02); the share job repairs a grant that fails.
     /// </summary>
-    private async Task GrantDirectContentAfterEnrichmentAsync(Access.DirectOwnerJoin? join, string correlationId, CancellationToken ct)
+    private async Task GrantDirectContentAfterEnrichmentAsync(
+        Guid? communicationId, ThreadAssignment? assignment, string correlationId, CancellationToken ct)
     {
-        if (join is null || _directThreadAccess is null)
+        if (communicationId is not { } message || assignment is null || _directThreadAccess is null)
             return;
 
         try
         {
-            await _directThreadAccess.GrantMessageAccessAsync(join.CommunicationId, join.Assignment, ct);
+            await _directThreadAccess.GrantMessageAccessAsync(message, assignment, ct);
         }
         catch (Exception ex)
         {
             _logger.LogWarning(
                 ex,
                 "Direct grant after enrichment failed (non-fatal) | CorrelationId: {CorrelationId}, CommunicationId: {CommunicationId}",
-                correlationId, join.CommunicationId);
+                correlationId, message);
         }
     }
+
+    /// <summary>#4504: <see cref="GrantDirectContentAfterEnrichmentAsync"/> for the post-send job, on the join the request made: its
+    /// thread and the readers it decided. A message with no Direct join has no grant here.</summary>
+    internal Task GrantSentMessageAfterEnrichmentAsync(
+        Guid communicationId, CommunicationPostSendMessage sent, string correlationId, CancellationToken ct) =>
+        GrantDirectContentAfterEnrichmentAsync(
+            communicationId,
+            sent.DirectThreadId is { } threadId ? ThreadAssignment.DirectJoined(threadId, sent.Readers, sent.Pair) : null,
+            correlationId, ct);
 
     /// <summary>#4501: shares a Direct join's stored files with its message's readers
     /// (<see cref="Access.IDirectThreadAccessService.GrantMessageAttachmentAccessAsync"/>). Best-effort, non-fatal (NFR-02).</summary>
@@ -2805,17 +2845,17 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 "A reply parent set by server code must be on a shared-mailbox email that names its parent message.");
         }
 
-        // ISS-010 part E (#3184): the deferred post-send tail is defined for an email only. bff-performance-r1 task 021 (FR-01): since task
-        // 020 the job archives exactly the attachment versions the send read and stamps the thread the send named, so attachments and an
+        // ISS-010 part E (#3184): the deferred post-send tail is defined for an email and (#4504) a Message.
+        // bff-performance-r1 task 021 (FR-01): since task 020 the job archives exactly the attachment versions the send read and stamps the thread the send named, so attachments and an
         // explicit thread are allowed. Server-send options (in-memory attachments the job cannot read again) and system mail keep their
         // tail inline. Refused before anything is sent.
         if (request.DeferPostSend
-            && (request.CommunicationType != CommunicationType.Email
+            && (request.CommunicationType is not (CommunicationType.Email or CommunicationType.Message)
                 || request.ServerSend is not null
                 || request.SystemMail is not null))
         {
             throw new InvalidOperationException(
-                "A deferred post-send must be an email with no server-send options or system mail.");
+                "A deferred post-send must be an email or a Message with no server-send options or system mail.");
         }
 
         // Ebilling-r1 task 151c-2 (uac-r2 K5): the batch the email is linked to and the record its owner follows are one decision made twice. If
@@ -5373,15 +5413,20 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// <param name="senderSystemUserId">The sending systemuser resolved at send time (the row's <c>sprk_sentby</c>); the job bells it
     /// when the row names no sender (ontology-r1 condition b).</param>
     /// <param name="attachmentSources">The documents the send attached and the version of each it read (task 020 review fix).</param>
-    private async Task<bool> TryEnqueuePostSendAsync(
+    private Task<bool> TryEnqueuePostSendAsync(
         Guid communicationId, bool archive, SendCommunicationRequest request, string? requestedByObjectId, Guid? senderSystemUserId,
-        string correlationId, IReadOnlyList<OutboundAttachmentSource>? attachmentSources)
-    {
-        var job = CommunicationPostSendJobHandler.CreateJob(
+        string correlationId, IReadOnlyList<OutboundAttachmentSource>? attachmentSources) =>
+        TryEnqueuePostSendAsync(
             PostSendPayloadFor(
                 communicationId, archive, request, requestedByObjectId, senderSystemUserId,
                 attachmentSources?.Select(s => new CommunicationPostSendAttachment(s.DocumentId, s.VersionId, s.ItemId)).ToArray()),
             correlationId);
+
+    /// <summary>Queues <paramref name="payload"/>, for an email (the overload above) or a Message (#4504), under the same bound.</summary>
+    private async Task<bool> TryEnqueuePostSendAsync(CommunicationPostSendPayload payload, string correlationId)
+    {
+        var communicationId = payload.CommunicationId;
+        var job = CommunicationPostSendJobHandler.CreateJob(payload, correlationId);
 
         using var timeout = new CancellationTokenSource(PostSendEnqueueTimeout);
         try

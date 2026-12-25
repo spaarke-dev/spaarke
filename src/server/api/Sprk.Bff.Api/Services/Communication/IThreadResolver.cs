@@ -353,6 +353,15 @@ public sealed record ThreadAssignment(
     /// <summary>This assignment for a join whose grant has not run: that grant decides <see cref="JoinReaders"/>, once.</summary>
     internal ThreadAssignment AtJoin() => this with { JoinReaders = new Access.DirectJoinReaders() };
 
+    /// <summary>#4504: a Direct join carried to the post-send job, with the readers its grant decided in the request. That decision
+    /// stands: a later grant on this assignment never reads the thread for them again.</summary>
+    internal static ThreadAssignment DirectJoined(Guid threadId, IReadOnlyList<Guid>? readers, bool pair)
+    {
+        var decided = new Access.DirectJoinReaders();
+        decided.Decide(readers, pair);
+        return Direct(threadId) with { JoinReaders = decided };
+    }
+
     /// <inheritdoc/>
     public bool Equals(ThreadAssignment? other) =>
         other is not null && ThreadId == other.ThreadId && Audience == other.Audience

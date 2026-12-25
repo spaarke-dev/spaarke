@@ -231,14 +231,13 @@ public partial class CommunicationPostSendTests
     // ── The guard ──────────────────────────────────────────────────────────────────────────────────────────────
 
     [Fact]
-    public async Task Deferred_OnAMessage_OrWithServerSendOptions_IsRefusedBeforeAnythingIsSent()
+    public async Task Deferred_WithServerSendOptions_IsRefusedBeforeAnythingIsSent()
     {
         // bff-performance-r1 task 021: a send into a thread, or with attachments, may now be deferred (see the Interactive_ tests);
-        // a server send's in-memory attachments have no document version the job could read, so it keeps its tail inline.
+        // a server send's in-memory attachments have no document version the job could read, so it keeps its tail inline. #4504: a
+        // Message may be deferred too (CommunicationServiceMessageSendCharacterizationTests, the PostSend part).
         var h = Build();
 
-        await FluentActions.Invoking(() => h.Sut.SendAsync(AssignTaskShape(defer: true) with { CommunicationType = CommunicationType.Message }, UserContext()))
-            .Should().ThrowAsync<InvalidOperationException>();
         await FluentActions.Invoking(() => h.Sut.SendAsync(AssignTaskShape(defer: true) with { ServerSend = new ServerSendOptions() }, UserContext()))
             .Should().ThrowAsync<InvalidOperationException>().WithMessage("A deferred post-send*");
 
