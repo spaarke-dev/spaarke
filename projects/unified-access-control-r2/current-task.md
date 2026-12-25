@@ -29,7 +29,7 @@
 
 10. Onboarding 049 (local_88c89de6): first pass answered at 03713b3e8e, four points; next comes their fix diff with the independent review and complete run: read only the fixes. Live step on DEV: owner's go here.
 
-11. Rules 405ag: nine points answered (decisions.md, last line); one pass on slices 1-4 when built. Nothing of mine runs.
+11. Rules 405ag: nine points answered (decisions.md, last line); one pass on slices 1-4 when built. 405aj (daily check) and 405ad's open points answered too. Nothing of mine runs.
 
 **Done lately:** onboarding PR 3 AGREE final 19ac6a2d5e; rows 68+53 LANDED 68d8fc8786; IP's 405d part LANDED 4ad32d7b33; 405h slice 5 server LANDED 3f357200ca; #4646, #4648, #4649, #4653 MERGED.
 
