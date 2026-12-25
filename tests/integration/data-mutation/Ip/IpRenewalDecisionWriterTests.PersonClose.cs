@@ -28,8 +28,8 @@ public sealed partial class IpRenewalDecisionWriterTests
     {
         var row = IpRenewalDecisionWriter.RowOf(Row);
         return new IpPeriodCloseFacts(
-            Renewal, Right, null, 4, IpRenewalDecisionKey.OutcomeText(row.Outcome), IpRenewalDecisionKey.PriorText(row.Decision), row.DecidedOn, row.DueDate!.Value,
-            row.GraceEnd ?? row.DueDate.Value, outcome, by ?? Ann, IpPeriodCloseRecords.HashOf(reason))
+            Renewal, Right, null, 4, row.CreatedOn!.Value, IpRenewalDecisionKey.OutcomeText(row.Outcome), IpRenewalDecisionKey.PriorText(row.Decision),
+            row.DecidedOn, row.DueDate!.Value, row.GraceEnd ?? row.DueDate.Value, outcome, by ?? Ann, IpPeriodCloseRecords.HashOf(reason))
         { DecidedOnToWrite = IpRenewalDecisionKey.NextDecidedOn(_time.GetUtcNow().UtcDateTime, row.DecidedOn) };
     }
 
@@ -247,6 +247,65 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         _log.Entries.Should().ContainSingle(e => e.Level == LogLevel.Error && e.Message.Contains("application_decision_record.no_bff_identity")
                                                  && e.Message.Contains(facts.RecordId.ToString("D")));
+    }
+
+    /// <summary>The period's row, deleted and created again with the same data.</summary>
+    private void CreateTheRowAgain() => _renewals[Renewal] = RowAt(Renewal, Right, Me, IpPeriodCloseSamples.RowCreatedAt.AddSeconds(1));
+
+    [Theory]
+    [InlineData("written", "nothing")]
+    [InlineData("written", "the row was closed again")]
+    [InlineData("written", "the row was closed again at the same second")]
+    [InlineData("written", "the right was closed")]
+    [InlineData("not written", "nothing")]
+    [InlineData("not written", "a decision was made")]
+    public async Task ARecordOfAnEarlierRow_IsRefusedForGood(string close, string since)
+    {
+        var facts = CloseFacts();
+        Recorded(facts);
+        if (close == "written")
+            (await SendClose(facts, "1")).Outcome.Should().Be(IpRenewalWriteOutcome.Written);
+        CreateTheRowAgain();
+        switch (since)
+        {
+            case "the row was closed again": (await ClosePeriod()).Outcome.Should().Be(IpRenewalWriteOutcome.Written); break;
+            case "the row was closed again at the same second":
+                (await ClosePeriod()).Outcome.Should().Be(IpRenewalWriteOutcome.Written);
+                Row["sprk_decidedon"] = facts.DecidedOnToWrite; // the row then holds all that the old record names
+                break;
+            case "the right was closed": CloseRight("SOLD"); break;
+            case "a decision was made": await Decide(IpRenewalDecisionKey.Pay); break;
+        }
+
+        foreach (var seen in new[] { "1", Row.RowVersion, "another" })
+            await IsRefused(() => SendClose(facts, seen), IpRenewalDecisionRules.RecordOfEarlierRowCode);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheSameCloseOfARowCreatedAgain_IsAnotherRecord_AndClosesThePeriod(bool stated)
+    {
+        var earlier = CloseFacts();
+        Recorded(earlier);
+        await SendClose(earlier);
+        if (stated)
+        {
+            Stated();
+            (await InForce()).Should().ContainSingle();
+        }
+
+        CreateTheRowAgain();
+        var again = CloseFacts() with { DecidedOnToWrite = earlier.DecidedOnToWrite!.Value.AddSeconds(1) }; // as the record writer states it
+        (again with { RowCreatedOn = earlier.RowCreatedOn }).RecordId.Should().Be(earlier.RecordId, "the person, the reason, the dates and the outcome are the same");
+        again.RecordId.Should().NotBe(earlier.RecordId);
+        Recorded(again);
+
+        Is(await SendClose(again), IpRenewalWriteOutcome.Written, IpRenewalDecisionRules.WrittenCode);
+
+        Option(Row, "sprk_outcome").Should().Be(IpFactCodes.OutcomePaidOtherChannel);
+        (await InForce()).Should().BeEmpty("nobody stated a mistake about this row");
+        await WritesNothing(() => SendClose(again), IpRenewalWriteOutcome.AlreadyWritten, IpRenewalDecisionRules.AlreadyWrittenCode);
     }
 
     [Fact]

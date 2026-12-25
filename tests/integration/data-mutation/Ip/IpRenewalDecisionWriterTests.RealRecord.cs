@@ -16,11 +16,10 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 /// </summary>
 public sealed partial class IpRenewalDecisionWriterTests
 {
-    [Theory]
-    [InlineData(OtherChannel, Paid)]
-    [InlineData(OtherChannel, Abandoned)]
-    [InlineData(NotPayable, OtherChannel)]
-    public async Task ACloseAStatementAndATrueOutcome_AreTakenFromTheRecordsAsTheyWereStored(string closed, string truth)
+    /// <summary>The two writers and the reader of statements over the one store; the last item takes what the record writer wrote into Dataverse, and lets a
+    /// minute pass unless <paramref name="clockStands"/>.</summary>
+    private (DecisionRecordWriter Records, IpRenewalDecisionWriter Writer, IpClosedByMistakeReader Mistakes, ApplicationRecordIdentities Identities,
+        Func<DecisionRecordWriteResult, Entity> Stored) BothHalves(bool clockStands = false)
     {
         var (store, records) = DecisionRecordWriterIpPeriodCloseTests.World(right: Right, clock: _time);
         var identities = IpPeriodCloseSamples.Identities(DecisionRecordWriterTests.WriterUser);
@@ -37,9 +36,22 @@ public sealed partial class IpRenewalDecisionWriterTests
             created["createdby"] = created["modifiedby"] = new EntityReference("systemuser", DecisionRecordWriterTests.WriterUser);
             created["createdon"] = _time.GetUtcNow().UtcDateTime;
             _records[created.Id] = Copy(created);
-            _time.Advance(TimeSpan.FromMinutes(1));
+            if (!clockStands)
+                _time.Advance(TimeSpan.FromMinutes(1));
             return created;
         }
+
+        return (records, writer, mistakes, identities, Stored);
+    }
+
+    [Theory]
+    [InlineData(OtherChannel, Paid)]
+    [InlineData(OtherChannel, Abandoned)]
+    [InlineData(NotPayable, OtherChannel)]
+    public async Task ACloseAStatementAndATrueOutcome_AreTakenFromTheRecordsAsTheyWereStored(string closed, string truth)
+    {
+        var (records, writer, mistakes, identities, stored) = BothHalves();
+        Entity Stored(DecisionRecordWriteResult written) => stored(written);
 
         void RowIsOf(Entity record, Guid person)
         {
@@ -74,5 +86,59 @@ public sealed partial class IpRenewalDecisionWriterTests
         (await mistakes.ReadInForceAsync([Right], default)).Should().BeEmpty();
 
         Is(await writer.RecordCorrectedOutcomeAsync(input, default), IpRenewalWriteOutcome.AlreadyWritten, IpRenewalDecisionRules.AlreadyWrittenCode);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task ARowCreatedAgain_TakesTheSameCloseStatementAndTrueOutcome_EachAsARecordOfItsOwn(bool answered, bool clockStands)
+    {
+        var (records, writer, mistakes, identities, stored) = BothHalves(clockStands);
+        Task<IpRenewalWriteResult> Send(Guid close) =>
+            writer.RecordPersonCloseAsync(IpRenewalDecisionInput.ForPersonClose(Renewal, OtherChannel, close, Row.RowVersion), default);
+        async Task<Guid> Closed()
+        {
+            var close = stored(await records.WriteIpPeriodCloseAsync(CloseFacts() with { DecidedOnToWrite = null }, Why, identities, default)).Id;
+            Is(await Send(close), IpRenewalWriteOutcome.Written, IpRenewalDecisionRules.WrittenCode);
+            Is(await Send(close), IpRenewalWriteOutcome.AlreadyWritten, IpRenewalDecisionRules.AlreadyWrittenCode);
+            return close;
+        }
+
+        async Task<(Guid Id, Func<Task<Guid>> Answered)> StatedAsMistake()
+        {
+            var on = IpRenewalDecisionWriter.RowOf(Row).DecidedOn;
+            var facts = new IpMistakeStatementFacts(Renewal, Right, null, 4, OtherChannel, on);
+            var statement = stored(await records.WriteIpPeriodCorrectionAsync(IpPeriodCorrection.Mistake(facts, Ann, Why), identities, default)).Id;
+            return (statement, async () =>
+            {
+                var answer = stored(await records.WriteIpPeriodCorrectionAsync(IpPeriodCorrection.TrueOutcome(
+                    IpPeriodCloseSamples.TrueOutcome(facts, Ann, Why, OtherChannel), on, Why, reference: null), identities, default)).Id;
+                Is(await writer.RecordCorrectedOutcomeAsync(IpRenewalDecisionInput.ForCorrection(Renewal, OtherChannel, statement, answer, Why, Row.RowVersion), default),
+                    IpRenewalWriteOutcome.Written, IpRenewalDecisionRules.WrittenCode);
+                return answer;
+            }
+            );
+        }
+
+        async Task<IEnumerable<Guid>> InForceNow() => (await mistakes.ReadInForceAsync([Right], default)).Select(s => s.StatementId);
+
+        var firstClose = await Closed();
+        var first = await StatedAsMistake();
+        Guid? firstAnswer = answered ? await first.Answered() : null;
+
+        CreateTheRowAgain();
+        await IsRefused(() => Send(firstClose), IpRenewalDecisionRules.RecordOfEarlierRowCode);
+        var secondClose = await Closed();
+        (await InForceNow()).Should().BeEmpty();
+        await IsRefused(() => Send(firstClose), IpRenewalDecisionRules.RecordOfEarlierRowCode);
+
+        var second = await StatedAsMistake();
+        (await InForceNow()).Should().Equal(second.Id);
+        var secondAnswer = await second.Answered();
+        (await InForceNow()).Should().BeEmpty();
+
+        new[] { firstClose, first.Id, secondClose, second.Id, secondAnswer, firstAnswer ?? Guid.Empty }.Should().OnlyHaveUniqueItems();
     }
 }

@@ -49,7 +49,7 @@ public sealed class IpPeriodCloseKeyTests
         var reason = IpPeriodCloseRecords.HashOf(Reason);
 
         IpRenewalDecisionKey.PersonCloseKeyOf(Close()).Should().Be(
-            $"ip-renewal-close-dr-sprk_iprenewal-{renewal}-NONE-NONE-0-20260601-20261201-PAID_OTHER_CHANNEL-{Person:D}-{reason}");
+            $"ip-renewal-close-dr-sprk_iprenewal-{renewal}-20260301T083015Z-NONE-NONE-0-20260601-20261201-PAID_OTHER_CHANNEL-{Person:D}-{reason}");
         IpRenewalDecisionKey.PersonCloseKeyOf(Close(prior: ClosedAt)).Should().Contain("-NONE-PAY-20261220T090000Z-");
         IpRenewalDecisionKey.MistakeKeyOf(Mistake()).Should().Be(
             $"ip-renewal-mistake-dr-sprk_iprenewal-{renewal}-PAID_OTHER_CHANNEL-20261220T090000Z");
@@ -67,7 +67,7 @@ public sealed class IpPeriodCloseKeyTests
         [
             Close(person: OtherPerson), Close(reason: "Another reason."), Close(outcome: IpRenewalDecisionKey.OutcomeNotPayable), Close(prior: ClosedAt), Close(period: 5),
             close with { PriorOutcome = "ON_HOLD" }, close with { PriorDecision = IpRenewalDecisionKey.Hold }, close with { DueDate = new(2026, 6, 2) },
-            close with { LastPayableDate = new(2026, 12, 2) },
+            close with { LastPayableDate = new(2026, 12, 2) }, close with { RowCreatedOn = close.RowCreatedOn.AddSeconds(1) },
         ];
         otherCloses.Select(c => c.RecordId).Append(close.RecordId).Should().OnlyHaveUniqueItems();
 

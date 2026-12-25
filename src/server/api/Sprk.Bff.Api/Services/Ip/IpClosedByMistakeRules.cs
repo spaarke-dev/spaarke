@@ -55,8 +55,8 @@ internal sealed record IpMistakeStatements(IReadOnlyList<IpClosedByMistake> InFo
 /// <summary>
 /// spaarke-ip-module-r1, close a renewal period by hand (slice S2): when a statement "closed by mistake" is in force. Pure. It is while the row still
 /// holds what the statement names as the mistake: that outcome and that decided-on. A true outcome always writes a later decided-on, so it ends the statement;
-/// an answer whose row write did not follow ends nothing; and a row created again under the same id does not hold the mistake. The time an answer was recorded
-/// is never used: it says nothing about the row.
+/// an answer whose row write did not follow ends nothing; and a row created again as open under the same id does not hold the mistake. The time an
+/// answer was recorded is never used: it says nothing about the row.
 /// </summary>
 /// <remarks><para><b>Not trusted.</b> What such a statement names is not used, so a changed record cannot take the statement away: it stays, shown as not trusted,
 /// until the row was written with a trusted answer to it (<see cref="AnswersWritten"/>).</para>

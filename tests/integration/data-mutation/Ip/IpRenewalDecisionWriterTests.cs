@@ -518,8 +518,9 @@ public sealed partial class IpRenewalDecisionWriterTests
     // The scripted Dataverse
     // =====================================================================================
 
-    private static Entity RowAt(Guid id, Guid right, Guid creator) => new Entity(IpRenewalPeriodWriter.Table, id)
+    private static Entity RowAt(Guid id, Guid right, Guid creator, DateTime? created = null) => new Entity(IpRenewalPeriodWriter.Table, id)
     {
+        ["createdon"] = created ?? Shared.Ip.IpPeriodCloseSamples.RowCreatedAt,
         ["createdby"] = new EntityReference("systemuser", creator),
         ["sprk_rightid"] = new EntityReference("sprk_ipright", right),
         ["sprk_periodnumber"] = 4,

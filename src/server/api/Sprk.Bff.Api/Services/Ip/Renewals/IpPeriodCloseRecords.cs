@@ -129,7 +129,8 @@ internal abstract record IpPeriodRecordFacts(Guid RenewalId, Guid RightId, Guid?
             IpPeriodRecordFacts read = kind switch
             {
                 IpPeriodRecordKind.Close => new IpPeriodCloseFacts(
-                    renewal, right, item, period, Required("priorOutcome"), Required("priorDecision"), Stamp("priorDecidedOn"), Date("dueDate"), Date("lastPayableDate"),
+                    renewal, right, item, period, Stamp("rowCreatedOn") ?? throw new FormatException("no rowCreatedOn"),
+                    Required("priorOutcome"), Required("priorDecision"), Stamp("priorDecidedOn"), Date("dueDate"), Date("lastPayableDate"),
                     Required(CloseFact), Id("closedBy"), Required("reasonHash"))
                 { DecidedOnToWrite = Stamp(DecidedOnToWriteFact) },
                 IpPeriodRecordKind.Mistake => new IpMistakeStatementFacts(renewal, right, item, period, Required(MistakeFact), Stamp("mistakenDecidedOn")),
@@ -160,6 +161,8 @@ internal abstract record IpPeriodRecordFacts(Guid RenewalId, Guid RightId, Guid?
 }
 
 /// <summary>A person's close of an open period: what the row held, its dates, the answer and who gave it.</summary>
+/// <param name="RowCreatedOn">When the row was created (<c>createdon</c>). A row's id is computed from its right, design item and period, so a row that is
+/// deleted and created again has the same id: this tells the two apart.</param>
 /// <param name="PriorOutcome">The row's outcome before the close: one of <see cref="IpRenewalDecisionKey.OpenOutcomes"/>.</param>
 /// <param name="PriorDecision">The row's decision before the close (<see cref="IpRenewalDecisionKey.PriorText"/>); the close leaves it as it is.</param>
 /// <param name="PriorDecidedOn">The row's decided-on before the close; null when it had none.</param>
@@ -169,8 +172,8 @@ internal abstract record IpPeriodRecordFacts(Guid RenewalId, Guid RightId, Guid?
 /// <param name="ClosedBy">The person, as a <c>systemuserid</c>.</param>
 /// <param name="ReasonHash">The hash of the reason (<see cref="IpPeriodCloseRecords.HashOf"/>).</param>
 internal sealed record IpPeriodCloseFacts(
-    Guid RenewalId, Guid RightId, Guid? DesignItemId, int PeriodNumber, string PriorOutcome, string PriorDecision, DateTime? PriorDecidedOn, DateOnly DueDate,
-    DateOnly LastPayableDate, string Outcome, Guid ClosedBy, string ReasonHash)
+    Guid RenewalId, Guid RightId, Guid? DesignItemId, int PeriodNumber, DateTime RowCreatedOn, string PriorOutcome, string PriorDecision, DateTime? PriorDecidedOn,
+    DateOnly DueDate, DateOnly LastPayableDate, string Outcome, Guid ClosedBy, string ReasonHash)
     : IpPeriodRecordFacts(RenewalId, RightId, DesignItemId, PeriodNumber)
 {
     internal override IpPeriodRecordKind Kind => IpPeriodRecordKind.Close;
@@ -182,7 +185,8 @@ internal sealed record IpPeriodCloseFacts(
     internal override Guid? Person => ClosedBy;
 
     internal override bool IsComplete() =>
-        base.IsComplete() && IpRenewalDecisionKey.OpenOutcomes.Contains(PriorOutcome) && IpRenewalDecisionKey.IsPriorText(PriorDecision)
+        base.IsComplete() && RowCreatedOn != default && RowCreatedOn == IpRenewalDecisionKey.ToStoredSecond(RowCreatedOn)
+        && IpRenewalDecisionKey.OpenOutcomes.Contains(PriorOutcome) && IpRenewalDecisionKey.IsPriorText(PriorDecision)
         && IpRenewalDecisionKey.PersonCloseOutcomes.Contains(Outcome) && LastPayableDate >= DueDate && ClosedBy != Guid.Empty
         && IpPeriodCloseRecords.IsHash(ReasonHash)
         && (DecidedOnToWrite is not { } on || PriorDecidedOn is not { } prior || on > IpRenewalDecisionKey.ToStoredSecond(prior));
@@ -191,7 +195,8 @@ internal sealed record IpPeriodCloseFacts(
 
     private protected override IEnumerable<KeyValuePair<string, object?>> OwnFactValues() =>
     [
-        new("priorOutcome", PriorOutcome), new("priorDecision", PriorDecision), new("priorDecidedOn", IpRenewalDecisionKey.PriorDecidedOnFact(PriorDecidedOn)),
+        new("rowCreatedOn", IpRenewalDecisionKey.PriorDecidedOnFact(RowCreatedOn)), new("priorOutcome", PriorOutcome), new("priorDecision", PriorDecision),
+        new("priorDecidedOn", IpRenewalDecisionKey.PriorDecidedOnFact(PriorDecidedOn)),
         new("dueDate", Text(DueDate)), new("lastPayableDate", Text(LastPayableDate)), new(TellingFactOf(Kind), Outcome), new("closedBy", Text(ClosedBy)),
         new("reasonHash", ReasonHash),
     ];

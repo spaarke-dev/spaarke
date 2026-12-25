@@ -24,7 +24,8 @@ namespace Sprk.Bff.Api.Services.Ip.Renewals;
 /// <para><b>A person's close of a period</b> (slice S1) has three keys of its own, each with its prefix: the close
 /// (<c>ip-renewal-close-dr-sprk_iprenewal-</c>), the statement that a close was a mistake (<c>ip-renewal-mistake-dr-sprk_iprenewal-</c>) and the true
 /// outcome recorded after it (<c>ip-renewal-true-outcome-dr-sprk_decisionrecord-</c>). A close and a true outcome name the person and the hash of the
-/// reason, so one person's record that never reached the row does not stand in the way of another person's. The statement names neither: a second person's
+/// reason, so one person's record that never reached the row does not stand in the way of another person's. The close also names when the row was created: a
+/// row created again has the same id, and a close of it is another record. The statement names neither: a second person's
 /// statement on the same row meets the first. No key holds the decided-on that the record states for the row: a repeat finds its record and keeps the
 /// first value.</para>
 /// <para><b>The record id.</b> The key text hashes to a <see cref="Guid"/> (its SHA-256's first 16 bytes, as <see cref="IpCloseDecisionKey"/>),
@@ -193,8 +194,8 @@ internal static class IpRenewalDecisionKey
         ArgumentNullException.ThrowIfNull(facts);
         var transition = TransitionOfFacts(facts.PriorDecision, PriorDecidedOnFact(facts.PriorDecidedOn))
                          ?? throw new ArgumentException("The earlier decision is not one this key takes.", nameof(facts));
-        return PersonClosePrefix + RenewalText(facts.RenewalId) + "-" + Checked(facts.PriorOutcome, OpenOutcomes) + "-" + transition + "-"
-               + DateText(facts.DueDate) + "-" + DateText(facts.LastPayableDate) + "-" + Checked(facts.Outcome, PersonCloseOutcomes) + "-"
+        return PersonClosePrefix + RenewalText(facts.RenewalId) + "-" + StampText(facts.RowCreatedOn) + "-" + Checked(facts.PriorOutcome, OpenOutcomes) + "-"
+               + transition + "-" + DateText(facts.DueDate) + "-" + DateText(facts.LastPayableDate) + "-" + Checked(facts.Outcome, PersonCloseOutcomes) + "-"
                + facts.ClosedBy.ToString("D", CultureInfo.InvariantCulture) + "-" + facts.ReasonHash;
     }
 
@@ -253,8 +254,8 @@ internal static class IpRenewalDecisionKey
             ? on
             : null;
 
-    private static string StampText(DateTime? decidedOn) =>
-        decidedOn is { } on ? ToStoredSecond(on).ToString(KeyStampFormat, CultureInfo.InvariantCulture) : "0";
+    private static string StampText(DateTime? value) =>
+        value is { } on ? ToStoredSecond(on).ToString(KeyStampFormat, CultureInfo.InvariantCulture) : "0";
 
     private static string DateText(DateOnly date) => date.ToString("yyyyMMdd", CultureInfo.InvariantCulture);
 

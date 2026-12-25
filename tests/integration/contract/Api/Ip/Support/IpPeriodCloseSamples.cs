@@ -25,13 +25,17 @@ internal static class IpPeriodCloseSamples
     /// <summary>When the row of a closed period was decided.</summary>
     internal static readonly DateTime ClosedAt = new(2026, 12, 20, 9, 0, 0, DateTimeKind.Utc);
 
+    /// <summary>When the row of an open period was created.</summary>
+    internal static readonly DateTime RowCreatedAt = new(2026, 3, 1, 8, 30, 15, DateTimeKind.Utc);
+
     internal static Guid RenewalOf(Guid right, int period = 4, Guid? design = null) => IpRenewalRowId.RowIdOf(right, design, period);
 
     internal static IpPeriodCloseFacts Close(
         Guid? person = null, string reason = Reason, string outcome = IpRenewalDecisionKey.OutcomePaidOtherChannel, DateTime? prior = null, Guid? right = null,
-        int period = 4, Guid? design = null, DateTime? toWrite = null) =>
-        new(RenewalOf(right ?? Right, period, design), right ?? Right, design, period, "NONE", prior is null ? "NONE" : IpRenewalDecisionKey.Pay, prior,
-            new DateOnly(2026, 6, 1), new DateOnly(2026, 12, 1), outcome, person ?? Person, IpPeriodCloseRecords.HashOf(reason))
+        int period = 4, Guid? design = null, DateTime? toWrite = null, DateTime? rowCreated = null) =>
+        new(RenewalOf(right ?? Right, period, design), right ?? Right, design, period, rowCreated ?? RowCreatedAt, "NONE",
+            prior is null ? "NONE" : IpRenewalDecisionKey.Pay, prior, new DateOnly(2026, 6, 1), new DateOnly(2026, 12, 1), outcome,
+            person ?? Person, IpPeriodCloseRecords.HashOf(reason))
         { DecidedOnToWrite = toWrite };
 
     internal static IpMistakeStatementFacts Mistake(
