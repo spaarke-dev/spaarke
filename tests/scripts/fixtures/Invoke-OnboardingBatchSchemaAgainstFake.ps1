@@ -34,6 +34,11 @@
     JobPersonMissing      Ok, but sprk_processingjob.sprk_initiatedby does not exist: exit 2 before any write (verified, never created).
     JobPersonWrongType    Ok, but sprk_processingjob.sprk_createdbyperson is a String: exit 2 before any write.
     UnsecuredPerson       Ok, but sprk_stagedby is not secured and has no permission rows.
+    SecuringTimesOut      UnsecuredPerson, and the update that secures the column is stored but answers with a timeout.
+    SecuringRefused       UnsecuredPerson, and the update that secures the column is refused and not stored.
+    UnsecuringRefused     SecuringTimesOut, and the update that unsecures the column is refused.
+    UnsecuringNotKept     SecuringTimesOut, and the update that unsecures the column is accepted but not kept.
+    GrantNotUndone        UnsecuredPerson, the grants are refused, and the update that unsecures the column is accepted but not kept.
     MissingPermission     Ok, but the writer profile has no permission row on sprk_rolledbackby.
     WrongPermission       Ok, but the reader profile holds read/create/update 4/4/4 on sprk_releasedby (expected 4/0/0): exit 2.
     MigrationOnWriter     Ok, but the migration application user is a member of the writer profile.
@@ -50,7 +55,7 @@
     MigrationReaderWrites MigrationByTeam, but the reader profile gives update on a column elsewhere (the last permission row, on its own page).
     MigrationReaderEmpty  MigrationByTeam, but the reader profile's permission list comes back empty.
     MigrationTeamsUnread  MigrationByTeam, but the migration user's teams cannot be read.
-    MigrationReaderRow    Ok, and the profile "Spaarke Onboarding Migration Field Readers" reads sprk_stagedby (task 049's script gives that).
+    MigrationReaderRow    Ok, and the profile "Spaarke Onboarding Migration Field Readers" reads sprk_stagedby and sprk_rolledbackby (task 049's script gives that).
     MissingColumn         Ok, but sprk_willraisecount does not exist.
     NoBaselining          Ok, but the status choice has only the ten original values.
     DerivedEntitySet      Ok, but the batch table's entity set is the derived 'sprk_importbatchs' (the 2026-12-08 DEV apply): a live run
@@ -92,7 +97,7 @@
 param(
     [Parameter(Mandatory)][string]$ScriptPath,
     [ValidateSet('Ok', 'BadCascade', 'WrongTypeAfterCreate', 'BadDecisionArchive', 'Legacy', 'BaseliningTaken', 'BaseliningElsewhere', 'ExistingTypeWrong',
-        'PersonWrongTarget', 'JobPersonMissing', 'JobPersonWrongType', 'UnsecuredPerson', 'MissingPermission', 'WrongPermission',
+        'PersonWrongTarget', 'JobPersonMissing', 'JobPersonWrongType', 'UnsecuredPerson', 'SecuringTimesOut', 'SecuringRefused', 'UnsecuringRefused', 'UnsecuringNotKept', 'GrantNotUndone', 'MissingPermission', 'WrongPermission',
         'WriterHumanLater', 'WriterMembersCut', 'WriterMembersNoList', 'WriterTeamsCut', 'MigrationOnWriter', 'MigrationOnReader', 'MigrationByWriterTeam', 'MigrationByTeam', 'MigrationByOtherUnit', 'MigrationByPlainTeam', 'MigrationByTwoTeams',
         'MigrationReaderWrites', 'MigrationReaderEmpty', 'MigrationTeamsUnread', 'MigrationReaderRow', 'MissingColumn', 'NoBaselining', 'DerivedEntitySet', 'RulesPurposes', 'RulesPurposeRelabelled', 'UnknownPurpose')][string]$Scenario = 'Ok',
     [switch]$IncludeDecisionRecordLookup,
@@ -191,7 +196,7 @@ if ($Scenario -eq 'NoBaselining') { $global:FakeAttrs["$b.sprk_batchstatus"].Opt
 if ($Scenario -eq 'PersonWrongTarget') { $global:FakeAttrs["$b.sprk_stagedby"].Target = 'contact' }
 if ($Scenario -eq 'JobPersonMissing') { $global:FakeAttrs.Remove("$j.sprk_initiatedby") }
 if ($Scenario -eq 'JobPersonWrongType') { $global:FakeAttrs["$j.sprk_createdbyperson"] = @{ Type = 'String' } }
-if ($Scenario -eq 'UnsecuredPerson') {
+if ($Scenario -in 'UnsecuredPerson', 'SecuringTimesOut', 'SecuringRefused', 'UnsecuringRefused', 'UnsecuringNotKept', 'GrantNotUndone') {
     $global:FakeAttrs["$b.sprk_stagedby"].Secured = $false
     [void]$global:FakePerms.RemoveAll([Predicate[object]] { param($p) $p.Column -eq 'sprk_stagedby' })
 }
@@ -216,7 +221,7 @@ if ($Scenario -eq 'MigrationByOtherUnit') { $global:FakeProfileTeams['prof-reade
 if ($Scenario -eq 'MigrationByPlainTeam') { $global:FakeProfileTeams['prof-reader'] = @('team-plain') }
 if ($Scenario -eq 'MigrationByTwoTeams') { $global:FakeProfileTeams['prof-reader'] = @('team-main', 'team-plain') }
 if ($Scenario -eq 'MigrationReaderWrites') { Add-FakePerm 'prof-reader' 'sprk_matter' 'sprk_elsewhere' 4 0 4 }
-if ($Scenario -eq 'MigrationReaderRow') { $global:FakeProfiles['prof-mig'] = 'Spaarke Onboarding Migration Field Readers'; Add-FakePerm 'prof-mig' $b 'sprk_stagedby' 4 0 0 }
+if ($Scenario -eq 'MigrationReaderRow') { $global:FakeProfiles['prof-mig'] = 'Spaarke Onboarding Migration Field Readers'; Add-FakePerm 'prof-mig' $b 'sprk_stagedby' 4 0 0; Add-FakePerm 'prof-mig' $b 'sprk_rolledbackby' 4 0 0 }
 # One row per page.
 function global:New-FakePage($Items, [string]$Uri) {
     $n = if ($Uri -match '&page=(\d+)$') { [int]$Matches[1] } else { 0 }
@@ -284,7 +289,12 @@ function global:Invoke-RestMethod {
         # A lookup column PUT (the script GETs the lookup, changes IsSecured or IsAuditEnabled and PUTs the whole column back).
         elseif ($Method -eq 'PUT' -and $p -match "^EntityDefinitions\(LogicalName='(\w+)'\)/Attributes\(LogicalName='(\w+)'\)/Microsoft\.Dynamics\.CRM\.LookupAttributeMetadata$") {
             $key = "$($Matches[1]).$($Matches[2])"
+            $was = [bool]$global:FakeAttrs[$key].Secured
+            if ([bool]$json.IsSecured -and -not $was -and $global:FakeScenario -eq 'SecuringRefused') { throw 'FAKE: the securing update is refused' }
+            if (-not [bool]$json.IsSecured -and $was -and $global:FakeScenario -eq 'UnsecuringRefused') { throw 'FAKE: the unsecuring update is refused' }
+            if (-not [bool]$json.IsSecured -and $was -and $global:FakeScenario -in 'UnsecuringNotKept', 'GrantNotUndone') { return $null }
             $global:FakeAttrs[$key].Secured = [bool]$json.IsSecured
+            if ([bool]$json.IsSecured -and $global:FakeScenario -in 'SecuringTimesOut', 'UnsecuringRefused', 'UnsecuringNotKept') { throw 'FAKE: The operation has timed out.' }
             $auditNow = [bool]$json.IsAuditEnabled.Value
             if ($auditNow -and -not [bool]$global:FakeAttrs[$key].Audit) { $global:FakeAuditPuts.Add($key) }
             $global:FakeAttrs[$key].Audit = $auditNow
@@ -296,6 +306,7 @@ function global:Invoke-RestMethod {
         # A field permission grant: refused (0x8004f508) unless the column is secured.
         elseif ($Method -eq 'POST' -and $p -eq 'fieldpermissions') {
             $a = $global:FakeAttrs["$($json.entityname).$($json.attributelogicalname)"]
+            if ($global:FakeScenario -eq 'GrantNotUndone') { throw 'FAKE: the grant is refused' }
             if (-not $a -or -not $a.Secured) { throw "FAKE: 0x8004f508 $($json.entityname).$($json.attributelogicalname) is NOT secured" }
             $prof = ([regex]::Match([string]$json.'fieldsecurityprofileid@odata.bind', '\(([\w-]+)\)')).Groups[1].Value
             Add-FakePerm $prof $json.entityname $json.attributelogicalname $json.canread $json.cancreate $json.canupdate

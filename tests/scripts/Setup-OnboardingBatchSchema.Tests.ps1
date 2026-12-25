@@ -333,11 +333,11 @@ Describe 'D-ON-23 amendment: conflicts exit 2 before any write' {
         $r.Text | Should Match "only as a member of its own business unit's default team"
     }
 
-    It 'accepts the read of sprk_stagedby that Setup-OnboardingBatchSecurity.ps1 gives, and leaves it (must-not-fire)' {
+    It 'accepts the reads of sprk_stagedby and sprk_rolledbackby that Setup-OnboardingBatchSecurity.ps1 gives, and leaves them (must-not-fire)' {
         $r = Invoke-AgainstFake 'MigrationReaderRow' -MigrationClientId
         $r.Exit | Should Be '0'
         $r.Writes | Should Be '0'
-        $r.Text | Should Match 'RUNNER-PERM: Spaarke Onboarding Migration Field Readers sprk_importbatch\.sprk_stagedby 4/0/0'
+        foreach ($c in 'sprk_stagedby', 'sprk_rolledbackby') { $r.Text | Should Match "RUNNER-PERM: Spaarke Onboarding Migration Field Readers sprk_importbatch\.$c 4/0/0" }
         (Invoke-AgainstFake 'MigrationReaderRow' -VerifyOnly).Exit | Should Be '0'
     }
 
@@ -363,6 +363,33 @@ Describe 'D-ON-23 amendment: a live run completes an existing person lookup that
         $r.Exit | Should Be '0'
         $r.Text | Should Match 'DONE\s+granted Spaarke BFF-Managed Field Writers on sprk_importbatch\.sprk_rolledbackby'
         $r.Text | Should Match 'RUNNER-PERM: Spaarke BFF-Managed Field Writers sprk_importbatch\.sprk_rolledbackby 4/4/4'
+    }
+
+    # A column that is secured without its grants is closed to the BFF, and an update can be stored although its answer is an error.
+    It 'sends the unsecuring update after a securing one that fails: <Scenario>' -TestCases @(
+        @{ Scenario = 'SecuringTimesOut'; Why = 'The operation has timed out' }
+        @{ Scenario = 'SecuringRefused'; Why = 'the securing update is refused' }
+    ) {
+        param($Scenario, $Why)
+        $r = Invoke-AgainstFake $Scenario
+        $r.Exit | Should Be '1'
+        $r.Text | Should Match "FAIL\s+securing sprk_importbatch\.sprk_stagedby or granting its profiles failed: .*$Why"
+        $r.Text | Should Match 'REVERTED sprk_importbatch\.sprk_stagedby is NOT field-secured again'
+        $r.Text | Should Not Match 'RUNNER-ATTR: sprk_importbatch\.sprk_stagedby Lookup secured'
+        $r.Text | Should Not Match 'RECOVERY REQUIRED|RUNNER-PERM: .* sprk_importbatch\.sprk_stagedby '
+    }
+
+    It 'asks for recovery when the unsecuring update is refused or not confirmed: <Scenario>' -TestCases @(
+        @{ Scenario = 'UnsecuringRefused'; Why = 'the unsecuring update is refused' }
+        @{ Scenario = 'UnsecuringNotKept'; Why = 'does not read back as IsSecured=False' }
+        @{ Scenario = 'GrantNotUndone'; Why = 'does not read back as IsSecured=False' }
+    ) {
+        param($Scenario, $Why)
+        $r = Invoke-AgainstFake $Scenario
+        $r.Exit | Should Be '1'
+        $r.Text | Should Match "RECOVERY REQUIRED NOW - sprk_importbatch\.sprk_stagedby may be secured WITHOUT its grants: .*$Why"
+        $r.Text | Should Match 'RUNNER-ATTR: sprk_importbatch\.sprk_stagedby Lookup secured'
+        $r.Text | Should Not Match 'REVERTED'
     }
 }
 

@@ -9,12 +9,17 @@
       Columns                              BFF writer profile   Shared writer profile   Migration reader profile   Reader profile
       approval columns and sprk_loadedby   read/create/update   -                       read                       read
       shared columns                       -                    read/create/update      -                          read
-      sprk_stagedby (person column)        (schema script)      -                       read                       (schema script)
+      person columns the job reads         (other script)       -                       read                       (other script)
+      other person columns of the batch    (other script)       -                       -                          (other script)
 
-    PERSON COLUMNS: Setup-OnboardingBatchSchema.ps1 secures them and gives the BFF profiles their permissions; this script never secures or
-    unsecures one. It adds one permission: the migration reader profile reads sprk_stagedby, because the extract stage compares it with
-    the run's person (task 031). A person column that is not secured is refused: run Setup-OnboardingBatchSchema.ps1 first. For
-    sprk_createdbyperson, sprk_triggerpolicyrequestedby, sprk_releasedby and sprk_rolledbackby it changes nothing; -Verify proves that
+    PERSON COLUMNS: another script secures them and gives the BFF profiles their permissions; this script never secures or unsecures one.
+    It adds one permission on each person column the job reads, Read for the migration reader profile (uac-r2, 2026-12-25):
+      sprk_importbatch.sprk_stagedby             the extract stage compares it with the run's person (task 031)
+      sprk_importbatch.sprk_rolledbackby         the job checks it before it sets Rolled back and sends that signal (tasks 062 and 063)
+      sprk_processingjob.sprk_createdbyperson    the run's person (tasks 031 and 062)
+    One that is not secured is refused with the script to run first: Setup-OnboardingBatchSchema.ps1 for the batch,
+    scripts/Set-ChildRecordCreatorPersonSchema.ps1 for the run. For the batch's sprk_createdbyperson, sprk_triggerpolicyrequestedby and
+    sprk_releasedby it changes nothing; -Verify requires that the migration reader profile holds no permission on them and proves that
     the migration identity cannot write them.
 
     Profiles and members:
@@ -49,19 +54,23 @@
                  keeps the permissions this run gave it that read back right. If the revert is refused or not confirmed, the script prints
                  "RECOVERY REQUIRED NOW" with the column, its state and both remedies, repeats the column and its state on the last line,
                  and touches no further column.
+                 Whenever it refuses after its first call, it also lists each of the eleven columns that is secured now with a missing or
+                 wrong permission, with "RECOVERY REQUIRED NOW" and both remedies, and names a column whose state cannot be read.
                  A second -Apply completes any half-done state. When there is nothing left to do it changes no column, permission or
                  profile; it only publishes the table, as every -Apply does, because an earlier publish may have failed.
       -Verify    Read calls only. Every column secured, auditing on for sprk_loadedby, exactly the permissions above and no
                  others (the platform's own System Administrator profile excepted, matched by its fixed id), exactly the members
                  above, and the platform's own answer
                  (RetrievePrincipalAttributePrivileges, a read-only function) for two users: the migration identity may read and not
-                 write the approval columns and sprk_stagedby, and may not write the four other person columns; the ordinary user
-                 named with -OrdinaryUserId may read and not write any of the eleven. No single column of these sixteen is shared
-                 on a record (principalobjectattributeaccess). The platform's System Administrator field security profile holds no
+                 write the approval columns and the three person columns the job reads, and may not write the three other person
+                 columns; the ordinary user named with -OrdinaryUserId may read and not write any of the eleven. On every person
+                 column the BFF writer profile reads, creates and updates and the reader profile reads. No single column of these
+                 seventeen is shared on a record (principalobjectattributeaccess). The platform's System Administrator field security profile holds no
                  team and no user without the System Administrator role.
                  No batch is written, changed or needed.
       -Rollback  Unsecures these eleven columns, the approval columns last and sprk_approval last of all, publishes the table and does
-                 nothing else. Profiles, members, permissions, data and sprk_loadedby all stay, and the person columns stay secured.
+                 nothing else. When a column fails, the other columns outside the approval group are still tried and no further approval
+                 column is; the error (exit 1) names every column left secured. Profiles, members, permissions, data and sprk_loadedby all stay, and the person columns stay secured.
                  Refuses while a batch is Loading or a stage run is active, exactly as -Apply does.
 
     sprk_loadedby (-> systemuser): created with Restrict on delete. If Dataverse refuses that, the script says so and creates it with
@@ -150,12 +159,18 @@ $DevUrl = 'https://spaarkedev1.crm.dynamics.com'
 $ApprovalColumns = @('sprk_approval','sprk_approvedmappingversion','sprk_approvedreporthash','sprk_triggerpolicyhash','sprk_triggerpolicyrequest')
 $SharedColumns = @('sprk_batchstatus','sprk_reporthash','sprk_mappingversion','sprk_triggerpolicy','sprk_statuschangedon')
 $LoadedByColumn = 'sprk_loadedby'
-# Person columns, secured by Setup-OnboardingBatchSchema.ps1 and never by this script. The job reads the first list (task 031: the extract
-# compares sprk_stagedby with the run's person), so this script adds that one permission. The second list -Verify only checks.
-$JobReadPersonColumns = @('sprk_stagedby')
-$JobNoWritePersonColumns = @('sprk_createdbyperson', 'sprk_triggerpolicyrequestedby', 'sprk_releasedby', 'sprk_rolledbackby')
+# Person columns of the batch, secured by Setup-OnboardingBatchSchema.ps1 and never by this script. The job reads the first list (uac-r2,
+# 2026-12-25), so this script adds that one permission. On the second list it may do nothing, and -Verify only checks that.
+$JobReadPersonColumns = @('sprk_stagedby', 'sprk_rolledbackby')
+$JobNoAccessPersonColumns = @('sprk_createdbyperson', 'sprk_triggerpolicyrequestedby', 'sprk_releasedby')
+# The run's person, which the job reads too: on another table, secured by scripts/Set-ChildRecordCreatorPersonSchema.ps1.
+$StageRunPersonColumn = 'sprk_createdbyperson'
 
 $Batch = 'sprk_importbatch'
+$StageRun = 'sprk_processingjob'
+$LoadedByTag = "$Batch.$LoadedByColumn"
+$PersonScript = 'Setup-OnboardingBatchSchema.ps1'
+$StageRunPersonScript = 'scripts/Set-ChildRecordCreatorPersonSchema.ps1'
 $ColumnTypes = @{
     sprk_approval = 'Lookup'; sprk_approvedmappingversion = 'Integer'; sprk_approvedreporthash = 'String'; sprk_triggerpolicyhash = 'String'; sprk_triggerpolicyrequest = 'Memo'
     sprk_batchstatus = 'Picklist'; sprk_reporthash = 'String'; sprk_mappingversion = 'Integer'; sprk_triggerpolicy = 'Memo'; sprk_statuschangedon = 'DateTime'
@@ -181,18 +196,28 @@ $OrderLines = @(
 # The order of the plan is the order of the run: the approval columns, then sprk_loadedby, then the shared columns.
 $ApprovalGrants = @(@{ Profile = $WriterProfileName; Write = 4 }, @{ Profile = $ReaderProfileName; Write = 0 }, @{ Profile = $MigrationReaderProfileName; Write = 0 })
 $SharedGrants = @(@{ Profile = $SharedWriterProfileName; Write = 4 }, @{ Profile = $ReaderProfileName; Write = 0 })
+# SecuredBy: the script that creates and secures the column.
+function New-ColumnSpec([string]$Table, [string]$Column, [string]$Type, $Grants, [string]$SecuredBy, [switch]$MigrationWrites, [switch]$GrantOnly) {
+    return [pscustomobject]@{ Table = $Table; Column = $Column; Tag = "$Table.$Column"; Type = $Type; Grants = $Grants; SecuredBy = $SecuredBy; MigrationWrites = [bool]$MigrationWrites; GrantOnly = [bool]$GrantOnly }
+}
 $Plan = @(
-    @($ApprovalColumns) + @($LoadedByColumn) | ForEach-Object { [pscustomobject]@{ Column = $_; Type = $ColumnTypes[$_]; Grants = $ApprovalGrants; MigrationWrites = $false; GrantOnly = $false } }
-    $SharedColumns | ForEach-Object { [pscustomobject]@{ Column = $_; Type = $ColumnTypes[$_]; Grants = $SharedGrants; MigrationWrites = $true; GrantOnly = $false } }
+    @($ApprovalColumns) + @($LoadedByColumn) | ForEach-Object { New-ColumnSpec $Batch $_ $ColumnTypes[$_] $ApprovalGrants 'this script' }
+    $SharedColumns | ForEach-Object { New-ColumnSpec $Batch $_ $ColumnTypes[$_] $SharedGrants 'this script' -MigrationWrites }
 )
 # GrantOnly: the column must be secured already, with the BFF profiles' permissions; only the migration reader's permission is added here.
-$PersonPlan = @($JobReadPersonColumns | ForEach-Object { [pscustomobject]@{ Column = $_; Type = 'Lookup'; Grants = $ApprovalGrants; MigrationWrites = $false; GrantOnly = $true } })
+$PersonPlan = @(
+    $JobReadPersonColumns | ForEach-Object { New-ColumnSpec $Batch $_ 'Lookup' $ApprovalGrants $PersonScript -GrantOnly }
+    New-ColumnSpec $StageRun $StageRunPersonColumn 'Lookup' $ApprovalGrants $StageRunPersonScript -GrantOnly
+)
+# Checked by -Verify only: the BFF profiles' permissions and no other, so none of the migration reader's.
+$NoAccessPlan = @($JobNoAccessPersonColumns | ForEach-Object { New-ColumnSpec $Batch $_ 'Lookup' @($ApprovalGrants | Where-Object { $_.Profile -ne $MigrationReaderProfileName }) $PersonScript })
 
 $Mode = if ($Apply) { 'Apply' } elseif ($Verify) { 'Verify' } elseif ($Rollback) { 'Rollback' } else { 'DryRun' }
 $State = Initialize-EbillingSchema -EnvironmentUrl $DataverseUrl -SolutionUniqueName $SolutionUniqueName -DryRun:($Mode -in 'DryRun', 'Verify') -Entity $Batch
 $script:Changes = [System.Collections.Generic.List[string]]::new()
 $script:SecuringSent = $false # whether this run sent an update that secures the column in hand
-$script:Unrecovered = $null   # the column left field-secured without all of its grants, and its state: named again on the last line
+$script:Unrecovered = @()     # each column left field-secured without exactly its grants, and its state: named again on the last lines
+$script:Calls = $false        # whether the refusals that need no call are behind us
 
 # ---------------------------------------------------------------------------------------------------------------
 # Helpers
@@ -210,20 +235,20 @@ function Format-Row($Row) { return "read=$($Row.canread) create=$($Row.cancreate
 function Format-Grant($Grant) { return "read=4 create=$($Grant.Write) update=$($Grant.Write)" }
 function Test-RowMatches($Row, $Grant) { return ($Row.canread -eq 4 -and $Row.cancreate -eq $Grant.Write -and $Row.canupdate -eq $Grant.Write) }
 
-function Get-ColumnState([string]$Column) {
-    return Get-Attr $Batch $Column 'LogicalName,AttributeType,MetadataId,IsSecured,CanBeSecuredForRead,CanBeSecuredForCreate,CanBeSecuredForUpdate,IsAuditEnabled'
+function Get-ColumnState([string]$Column, [string]$Table = $Batch) {
+    return Get-Attr $Table $Column 'LogicalName,AttributeType,MetadataId,IsSecured,CanBeSecuredForRead,CanBeSecuredForCreate,CanBeSecuredForUpdate,IsAuditEnabled'
 }
 
 # A column that must be there: an unreadable one is an error, never "not secured".
-function Test-ColumnSecured([string]$Column) {
-    $a = Get-ColumnState $Column
-    if (-not $a -or $null -eq $a.IsSecured) { throw "$Batch.$Column could not be read" }
+function Test-ColumnSecured([string]$Column, [string]$Table = $Batch) {
+    $a = Get-ColumnState $Column $Table
+    if (-not $a -or $null -eq $a.IsSecured) { throw "$Table.$Column could not be read" }
     return [bool]$a.IsSecured
 }
 
 # Every permission row on the column, whichever profile holds it.
-function Get-ColumnRows([string]$Column) {
-    $rows = Get-DvAll "fieldpermissions?`$select=fieldpermissionid,canread,cancreate,canupdate&`$expand=fieldsecurityprofileid(`$select=fieldsecurityprofileid,name)&`$filter=entityname eq '$Batch' and attributelogicalname eq '$Column'"
+function Get-ColumnRows([string]$Column, [string]$Table = $Batch) {
+    $rows = Get-DvAll "fieldpermissions?`$select=fieldpermissionid,canread,cancreate,canupdate&`$expand=fieldsecurityprofileid(`$select=fieldsecurityprofileid,name)&`$filter=entityname eq '$Table' and attributelogicalname eq '$Column'"
     return , @($rows | ForEach-Object {
             [pscustomobject]@{ Id = $_.fieldpermissionid; ProfileId = Format-Id $_.fieldsecurityprofileid.fieldsecurityprofileid; Profile = [string]$_.fieldsecurityprofileid.name; canread = $_.canread; cancreate = $_.cancreate; canupdate = $_.canupdate }
         } | Where-Object { $_.ProfileId -ne $SystemAdministratorProfileId })
@@ -239,9 +264,9 @@ function Compare-ColumnRows($Spec, $Rows, $ProfileIds) {
         $own = @($Rows | Where-Object { $id -and $_.ProfileId -eq $id })
         if ($id) { $planned += $id }
         if ($own.Count -eq 0) { $missing.Add($g) }
-        foreach ($r in $own) { if (-not (Test-RowMatches $r $g)) { $wrong.Add("'$($g.Profile)' on $Batch.$($Spec.Column) is $(Format-Row $r); expected $(Format-Grant $g)") } }
+        foreach ($r in $own) { if (-not (Test-RowMatches $r $g)) { $wrong.Add("'$($g.Profile)' on $($Spec.Tag) is $(Format-Row $r); expected $(Format-Grant $g)") } }
     }
-    foreach ($r in @($Rows | Where-Object { $_.ProfileId -notin $planned })) { $wrong.Add("'$($r.Profile)' holds a permission on $Batch.$($Spec.Column) that is not planned ($(Format-Row $r))") }
+    foreach ($r in @($Rows | Where-Object { $_.ProfileId -notin $planned })) { $wrong.Add("'$($r.Profile)' holds a permission on $($Spec.Tag) that is not planned ($(Format-Row $r))") }
     return [pscustomobject]@{ Missing = $missing.ToArray(); Wrong = $wrong.ToArray() }
 }
 
@@ -287,12 +312,12 @@ function Set-ColumnSecured($Spec, [bool]$Value) {
     }
 }
 
-function Add-FieldPermission([string]$ProfileId, [string]$Column, [int]$Write) {
+function Add-FieldPermission([string]$ProfileId, [string]$Table, [string]$Column, [int]$Write) {
     # Securing propagates asynchronously: a grant right after it can be refused 0x8004f508 "... is NOT secured". Retry that one error.
     for ($attempt = 1; ; $attempt++) {
         try {
             Invoke-Write POST 'fieldpermissions' @{
-                entityname = $Batch; attributelogicalname = $Column
+                entityname = $Table; attributelogicalname = $Column
                 canread = 4; cancreate = $Write; canupdate = $Write
                 'fieldsecurityprofileid@odata.bind' = "/fieldsecurityprofiles($ProfileId)"
             } | Out-Null
@@ -300,7 +325,7 @@ function Add-FieldPermission([string]$ProfileId, [string]$Column, [int]$Write) {
         }
         catch {
             if ("$($_.Exception.Message)" -notmatch '0x8004f508' -or $attempt -ge 12) { throw }
-            Write-Host "    $Batch.$Column not yet seen as secured by the field-permission service; retrying ($attempt/12)..."
+            Write-Host "    $Table.$Column not yet seen as secured by the field-permission service; retrying ($attempt/12)..."
             Start-Sleep -Seconds 5
         }
     }
@@ -358,14 +383,63 @@ function Assert-NoLoadActivity {
 
 function Get-ColumnStateText($Spec, $ProfileIds) {
     try {
-        $rows = Get-ColumnRows $Spec.Column
+        $rows = Get-ColumnRows $Spec.Column $Spec.Table
         $held = foreach ($g in $Spec.Grants) {
-            $own = @($rows | Where-Object { $_.ProfileId -eq $ProfileIds[$g.Profile] }) | Select-Object -First 1
+            $own = @($rows | Where-Object { $ProfileIds[$g.Profile] -and $_.ProfileId -eq $ProfileIds[$g.Profile] }) | Select-Object -First 1
             "'$($g.Profile)' $(if ($own) { Format-Row $own } else { 'has NO permission' })"
         }
-        return "field-secured=$(Test-ColumnSecured $Spec.Column); $($held -join '; ')"
+        return "field-secured=$(Test-ColumnSecured $Spec.Column $Spec.Table); $($held -join '; ')"
     }
     catch { return "its state could not be read ($($_.Exception.Message))" }
+}
+
+# The two ways out of a column that is field-secured without exactly its grants.
+function Write-Remedies([string[]]$Columns) {
+    Write-Host '    (1) fix the cause and re-run this script with -Apply: on a column that is already secured it adds only the missing grants;' -ForegroundColor Red
+    Write-Host "    (2) unsecure the column: make.powerapps.com > Tables > $Batch > Columns > $($Columns -join ' / ') > Advanced options > clear" -ForegroundColor Red
+    Write-Host "        'Enable column security', save, publish $Batch." -ForegroundColor Red
+}
+
+# The planned columns that are field-secured now without exactly their planned permissions, each with its state (HalfDone), and those whose
+# state cannot be read (Unread). Reads everything again, so it answers wherever -Apply was refused. A person column is not in it: another
+# script secures those, and one that only lacks the migration reader's permission is as that script leaves it. Never throws.
+function Get-HalfDoneColumns {
+    $half = [System.Collections.Generic.List[object]]::new()
+    $unread = [System.Collections.Generic.List[string]]::new()
+    $ids = @{}
+    $why = $null
+    try {
+        foreach ($name in @($Plan.Grants.Profile | Select-Object -Unique)) {
+            $found = Get-DvAll "fieldsecurityprofiles?`$select=fieldsecurityprofileid,name&`$filter=name eq '$($name.Replace("'", "''"))'"
+            if ($found.Count -gt 1) { throw "$($found.Count) profiles are named '$name'" }
+            if ($found.Count -eq 1) { $ids[$name] = Format-Id $found[0].fieldsecurityprofileid }
+        }
+    }
+    catch { $why = $_.Exception.Message }
+    foreach ($spec in $Plan) {
+        try {
+            if (-not (Get-ColumnState $spec.Column) -or -not (Test-ColumnSecured $spec.Column)) { continue }   # absent, or open to its writers
+            if ($why) { throw "it is field-secured, and its permissions could not be compared: $why" }
+            $rows = Compare-ColumnRows $spec (Get-ColumnRows $spec.Column) $ids
+            if ($rows.Missing.Count -eq 0 -and $rows.Wrong.Count -eq 0) { continue }
+            $half.Add([pscustomobject]@{ Column = $spec.Column; Text = "$($spec.Tag): $(@(Get-ColumnStateText $spec $ids) + $rows.Wrong -join '; ')" })
+        }
+        catch { $unread.Add("$($spec.Tag) could not be read, so whether it is field-secured without its grants is unknown ($($_.Exception.Message))") }
+    }
+    return [pscustomobject]@{ HalfDone = $half.ToArray(); Unread = $unread.ToArray() }
+}
+
+# After a refused -Apply: what an earlier run left behind stays in force until somebody acts, so it is named with the refusal.
+function Write-HalfDoneColumns {
+    $found = Get-HalfDoneColumns
+    foreach ($u in $found.Unread) { Write-Host "  NOT READ $u" -ForegroundColor Red }
+    if ($found.HalfDone.Count -eq 0) { return }
+    Write-Host ''
+    Write-Host "  !!! RECOVERY REQUIRED NOW - $($found.HalfDone.Count) column(s) are field-secured WITHOUT exactly their grants !!!" -ForegroundColor Red
+    foreach ($h in $found.HalfDone) { Write-Host "  State: $($h.Text)" -ForegroundColor Red }
+    Write-Host '  This run was refused and changed none of them. Do ONE of these, now (a wrong or unplanned permission is corrected by hand first):' -ForegroundColor Red
+    Write-Remedies $found.HalfDone.Column
+    $script:Unrecovered = @($found.HalfDone.Text)
 }
 
 # Puts a column back as this run found it. Never throws: the error that brought us here is the one to report.
@@ -374,7 +448,7 @@ function Get-ColumnStateText($Spec, $ProfileIds) {
 #   are kept, because without them nobody but an administrator could use the column.
 #   Found secured: the planned permissions this run added stay when they read back right; only a wrong one is removed.
 function Restore-Column($Spec, $ProfileIds, [bool]$WasSecured, [string[]]$RowIdsBefore, [string]$Cause) {
-    $tag = "$Batch.$($Spec.Column)"
+    $tag = $Spec.Tag
     Write-Host "  FAIL     ${tag}: $Cause" -ForegroundColor Red
     if (-not $WasSecured) {
         if (-not $script:SecuringSent) { Write-Host "  NOTE     no update of $tag was sent: it is as this run found it" -ForegroundColor Yellow; return }
@@ -382,22 +456,20 @@ function Restore-Column($Spec, $ProfileIds, [bool]$WasSecured, [string[]]$RowIds
         try { Set-ColumnSecured $Spec $false } catch { $revertError = $_.Exception.Message }   # throws when refused and when not read back
         if ($revertError) {
             $stateText = Get-ColumnStateText $Spec $ProfileIds
-            $script:Unrecovered = "${tag}: $stateText"
+            $script:Unrecovered = @("${tag}: $stateText")
             Write-Host ''
             Write-Host "  !!! RECOVERY REQUIRED NOW - $tag may be field-secured WITHOUT all of its grants !!!" -ForegroundColor Red
             Write-Host "  State: $stateText" -ForegroundColor Red
             Write-Host "  What failed: $Cause" -ForegroundColor Red
             Write-Host "  Then the revert was refused or not confirmed: $revertError" -ForegroundColor Red
             Write-Host '  No further column is touched. Do ONE of these, now:' -ForegroundColor Red
-            Write-Host '    (1) fix the cause and re-run this script with -Apply: on a column that is already secured it adds only the missing grants;' -ForegroundColor Red
-            Write-Host "    (2) unsecure the column: make.powerapps.com > Tables > $Batch > Columns > $($Spec.Column) > Advanced options > clear" -ForegroundColor Red
-            Write-Host "        'Enable column security', save, publish $Batch." -ForegroundColor Red
+            Write-Remedies $Spec.Column
             return
         }
         Write-Host "  REVERTED $tag is NOT field-secured, as this run found it" -ForegroundColor Yellow
     }
     try {
-        foreach ($r in @((Get-ColumnRows $Spec.Column) | Where-Object { $_.Id -notin $RowIdsBefore })) {
+        foreach ($r in @((Get-ColumnRows $Spec.Column $Spec.Table) | Where-Object { $_.Id -notin $RowIdsBefore })) {
             $grant = $Spec.Grants | Where-Object { $ProfileIds[$_.Profile] -eq $r.ProfileId } | Select-Object -First 1
             if (-not $grant) { continue }
             if ($WasSecured -and (Test-RowMatches $r $grant)) { Write-Host "  KEPT     the permission of '$($r.Profile)' on $tag ($(Format-Row $r))" -ForegroundColor Yellow; continue }
@@ -406,28 +478,28 @@ function Restore-Column($Spec, $ProfileIds, [bool]$WasSecured, [string[]]$RowIds
         }
     }
     catch { Write-Host "  NOTE     a permission this run added on $tag may remain ($($_.Exception.Message))" -ForegroundColor Yellow }
-    if ($Spec.GrantOnly) { Write-Host "  NOTE     ${tag} stays secured, as Setup-OnboardingBatchSchema.ps1 requires. Fix the cause and re-run -Apply. State: $(Get-ColumnStateText $Spec $ProfileIds)" -ForegroundColor Yellow }
+    if ($Spec.GrantOnly) { Write-Host "  NOTE     ${tag} stays secured, as $($Spec.SecuredBy) requires. Fix the cause and re-run -Apply. State: $(Get-ColumnStateText $Spec $ProfileIds)" -ForegroundColor Yellow }
     elseif ($WasSecured) {
-        $script:Unrecovered = "${tag}: $(Get-ColumnStateText $Spec $ProfileIds)"
+        $script:Unrecovered = @("${tag}: $(Get-ColumnStateText $Spec $ProfileIds)")
         Write-Host "  !!! RECOVERY REQUIRED NOW - $tag was field-secured without all of its grants before this run, and still is. Fix the cause and re-run -Apply, or unsecure it. !!!" -ForegroundColor Red
     }
 }
 
 # Reads the column back: secured, no permission that differs from the plan or is not planned, and none missing but those still to be granted.
 function Assert-ColumnState($Spec, $ProfileIds, [string[]]$StillToGrant) {
-    if (-not (Test-ColumnSecured $Spec.Column)) { throw 'it does not read back as field-secured' }
-    $now = Compare-ColumnRows $Spec (Get-ColumnRows $Spec.Column) $ProfileIds
+    if (-not (Test-ColumnSecured $Spec.Column $Spec.Table)) { throw 'it does not read back as field-secured' }
+    $now = Compare-ColumnRows $Spec (Get-ColumnRows $Spec.Column $Spec.Table) $ProfileIds
     $bad = @($now.Wrong) + @($now.Missing | Where-Object { $_.Profile -notin $StillToGrant } | ForEach-Object { "'$($_.Profile)' has no permission" })
     if ($bad.Count -gt 0) { throw "the permissions do not read back as planned: $($bad -join '; ')" }
 }
 
 # Secures one column and grants its profiles at once. Anything short of "secured with exactly the planned rows" puts the column back.
 function Invoke-ColumnSecurity($Spec, $ProfileIds) {
-    $tag = "$Batch.$($Spec.Column)"
+    $tag = $Spec.Tag
     $script:SecuringSent = $false
-    $wasSecured = Test-ColumnSecured $Spec.Column
-    if ($Spec.GrantOnly -and -not $wasSecured) { throw [EscalationException]::new("$tag is not field-secured: run Setup-OnboardingBatchSchema.ps1 first, which secures it. Nothing further was changed.") }
-    $rowsBefore = Get-ColumnRows $Spec.Column
+    $wasSecured = Test-ColumnSecured $Spec.Column $Spec.Table
+    if ($Spec.GrantOnly -and -not $wasSecured) { throw [EscalationException]::new("$tag is not field-secured: run $($Spec.SecuredBy) first, which secures it. Nothing further was changed.") }
+    $rowsBefore = Get-ColumnRows $Spec.Column $Spec.Table
     if ($wasSecured -and (Compare-ColumnRows $Spec $rowsBefore $ProfileIds).Missing.Count -eq 0) { Write-Host "  skipped  $tag (secured, profiles granted)" -ForegroundColor Yellow; return }
     Assert-NoLoadActivity
 
@@ -435,9 +507,9 @@ function Invoke-ColumnSecurity($Spec, $ProfileIds) {
     $cause = 'the run was interrupted'
     try {
         if (-not $wasSecured) { Set-ColumnSecured $Spec $true }
-        $todo = @((Compare-ColumnRows $Spec (Get-ColumnRows $Spec.Column) $ProfileIds).Missing)
+        $todo = @((Compare-ColumnRows $Spec (Get-ColumnRows $Spec.Column $Spec.Table) $ProfileIds).Missing)
         for ($i = 0; $i -lt $todo.Count; $i++) {
-            Add-FieldPermission $ProfileIds[$todo[$i].Profile] $Spec.Column $todo[$i].Write
+            Add-FieldPermission $ProfileIds[$todo[$i].Profile] $Spec.Table $Spec.Column $todo[$i].Write
             Assert-ColumnState $Spec $ProfileIds @($todo | Select-Object -Skip ($i + 1) | ForEach-Object { $_.Profile })
             Write-Host "  DONE     granted '$($todo[$i].Profile)' on $tag ($(Format-Grant $todo[$i])), read back" -ForegroundColor Green
         }
@@ -497,22 +569,24 @@ function Read-Security {
     $profileIds = @{}
     $columns = @{}
     $rows = @{}
+    $unread = [System.Collections.Generic.List[string]]::new()   # columns whose definition or permissions could not be read: each is a problem
     $migrationReads = $false   # whether the migration identity holds the reader profile (by the accepted route, else it is a problem)
 
-    # The columns.
+    # The columns, each by "table.column".
     foreach ($spec in @($Plan) + @($PersonPlan)) {
-        $a = Get-ColumnState $spec.Column
-        $columns[$spec.Column] = $a
-        $tag = "$Batch.$($spec.Column)"
+        $tag = $spec.Tag
+        $firstScript = if ($spec.GrantOnly) { $spec.SecuredBy } else { $PersonScript }   # the schema script creates the batch's columns
+        try { $a = Get-ColumnState $spec.Column $spec.Table } catch { $unread.Add($tag); $problems.Add("$tag could not be read ($($_.Exception.Message))"); continue }
+        $columns[$tag] = $a
         if (-not $a) {
-            if ($spec.Column -ne $LoadedByColumn) { $problems.Add("$tag does not exist: run Setup-OnboardingBatchSchema.ps1 first") }
+            if ($tag -ne $LoadedByTag) { $problems.Add("$tag does not exist: run $firstScript first") }
             continue
         }
         if ($a.AttributeType -ne $spec.Type) { $problems.Add("$tag is $($a.AttributeType), expected $($spec.Type)"); continue }
-        if ($spec.GrantOnly -and $a.IsSecured -ne $true) { $problems.Add("$tag is not field-secured: run Setup-OnboardingBatchSchema.ps1 first, which secures it") }
+        if ($spec.GrantOnly -and $a.IsSecured -ne $true) { $problems.Add("$tag is not field-secured: run $firstScript first, which secures it") }
         if (-not ($a.CanBeSecuredForRead -and $a.CanBeSecuredForCreate -and $a.CanBeSecuredForUpdate)) { $problems.Add("$tag cannot be secured for read, create and update") }
     }
-    if ($columns[$LoadedByColumn] -and $columns[$LoadedByColumn].AttributeType -eq 'Lookup') {
+    if ($columns[$LoadedByTag] -and $columns[$LoadedByTag].AttributeType -eq 'Lookup') {
         $lk = Get-DvOrNull "EntityDefinitions(LogicalName='$Batch')/Attributes(LogicalName='$LoadedByColumn')/Microsoft.Dynamics.CRM.LookupAttributeMetadata?`$select=Targets"
         if ((@($lk.Targets) -join ',') -ne 'systemuser') { $problems.Add("$Batch.$LoadedByColumn is a lookup to '$($lk.Targets -join ',')', expected systemuser only") }
         $delete = Get-DeleteBehavior $LoadedByColumn
@@ -579,16 +653,17 @@ function Read-Security {
     }
 
     # The permission rows. A row that is there and differs, or is not planned, is never changed by script.
-    foreach ($spec in @(@($Plan) + @($PersonPlan) | Where-Object { $columns[$_.Column] })) {
-        $rows[$spec.Column] = Compare-ColumnRows $spec (Get-ColumnRows $spec.Column) $profileIds
-        foreach ($w in $rows[$spec.Column].Wrong) { $problems.Add($w) }
+    foreach ($spec in @(@($Plan) + @($PersonPlan) | Where-Object { $columns[$_.Tag] })) {
+        try { $rows[$spec.Tag] = Compare-ColumnRows $spec (Get-ColumnRows $spec.Column $spec.Table) $profileIds }
+        catch { $unread.Add($spec.Tag); $problems.Add("the permissions on $($spec.Tag) could not be read ($($_.Exception.Message))"); continue }
+        foreach ($w in $rows[$spec.Tag].Wrong) { $problems.Add($w) }
         if ($spec.GrantOnly) {
-            foreach ($m in @($rows[$spec.Column].Missing | Where-Object { $_.Profile -ne $MigrationReaderProfileName })) { $problems.Add("'$($m.Profile)' has no permission on $Batch.$($spec.Column): run Setup-OnboardingBatchSchema.ps1 first, which gives it") }
+            foreach ($m in @($rows[$spec.Tag].Missing | Where-Object { $_.Profile -ne $MigrationReaderProfileName })) { $problems.Add("'$($m.Profile)' has no permission on $($spec.Tag): run $($spec.SecuredBy) first, which gives it") }
         }
     }
     return [pscustomobject]@{
         Problems = $problems; MissingMembers = $missingMembers; MissingProfiles = $missingProfiles; ProfileIds = $profileIds
-        Columns = $columns; Rows = $rows; Migration = $migration; MigrationReads = $migrationReads; AdminMembers = $adminMembers
+        Columns = $columns; Rows = $rows; Unread = $unread; Migration = $migration; MigrationReads = $migrationReads; AdminMembers = $adminMembers
     }
 }
 
@@ -615,26 +690,26 @@ function Read-Permission($Value) {
 }
 
 # Asks which secured columns the user may read, create and update, through its own profiles and its teams'. The user must be able to READ
-# each column, so an empty answer is a gap and never "no access, therefore safe". $NoWrite: columns the user need not read but may not
-# write. Dataverse leaves a column out of the answer when no profile of the user names it, so with -NoWriteMayBeAbsent (the user holds no
+# each column, so an empty answer is a gap and never "no access, therefore safe". $Columns: the definitions by "table.column". $NoWrite:
+# columns, named that way, the user need not read but may not write. Dataverse leaves a column out of the answer when no profile of the user names it, so with -NoWriteMayBeAbsent (the user holds no
 # profile that reads them) such a column may be missing from an answer that holds others; otherwise a missing one is a gap too.
 function Get-PlatformAnswerGaps([string]$Who, [string]$UserId, $Columns, $Specs, [scriptblock]$MayWrite, [string[]]$NoWrite = @(), [switch]$NoWriteMayBeAbsent) {
     $gaps = [System.Collections.Generic.List[string]]::new()
     try { $answer = Invoke-Dv "systemusers($UserId)/Microsoft.Dynamics.CRM.RetrievePrincipalAttributePrivileges()" }
     catch { return , @("the platform could not be asked what $Who may do ($($_.Exception.Message)): not proven") }
     $answered = @($answer.AttributePrivileges | Where-Object { $_ })
-    foreach ($spec in @($Specs | Where-Object { $Columns[$_.Column] })) {
-        $id = Format-Id $Columns[$spec.Column].MetadataId
+    foreach ($spec in @($Specs | Where-Object { $Columns[$_.Tag] })) {
+        $id = Format-Id $Columns[$spec.Tag].MetadataId
         $row = @($answer.AttributePrivileges | Where-Object { $_ -and (Format-Id $_.AttributeId) -eq $id }) | Select-Object -First 1
         $want = if (& $MayWrite $spec) { 'yes' } else { 'no' }
         $have = "read=$(Read-Permission $row.CanRead) create=$(Read-Permission $row.CanCreate) update=$(Read-Permission $row.CanUpdate)"
-        if ($have -ne "read=yes create=$want update=$want") { $gaps.Add("the platform answers $have for $Who on $Batch.$($spec.Column); expected read=yes create=$want update=$want") }
+        if ($have -ne "read=yes create=$want update=$want") { $gaps.Add("the platform answers $have for $Who on $($spec.Tag); expected read=yes create=$want update=$want") }
     }
     foreach ($c in @($NoWrite | Where-Object { $Columns[$_] })) {
         $row = @($answered | Where-Object { (Format-Id $_.AttributeId) -eq (Format-Id $Columns[$c].MetadataId) }) | Select-Object -First 1
         if (-not $row -and $NoWriteMayBeAbsent -and $answered.Count -gt 0) { continue }
         $have = "create=$(Read-Permission $row.CanCreate) update=$(Read-Permission $row.CanUpdate)"
-        if ($have -ne 'create=no update=no') { $gaps.Add("the platform answers $have for $Who on $Batch.$c; expected create=no update=no") }
+        if ($have -ne 'create=no update=no') { $gaps.Add("the platform answers $have for $Who on $c; expected create=no update=no") }
     }
     return , $gaps.ToArray()
 }
@@ -643,11 +718,10 @@ function Get-PlatformAnswerGaps([string]$Who, [string]$UserId, $Columns, $Specs,
 # allowed; what cannot be read is a gap.
 function Get-ColumnShareGaps($Columns, [string[]]$Names) {
     $gaps = [System.Collections.Generic.List[string]]::new()
-    foreach ($c in @($Names | Where-Object { $Columns[$_] })) {
-        $tag = "$Batch.$c"
-        if (-not $Columns[$c].MetadataId) { $gaps.Add("the metadata id of $tag could not be read, so its shares on records are not checked"); continue }
+    foreach ($tag in @($Names | Where-Object { $Columns[$_] })) {
+        if (-not $Columns[$tag].MetadataId) { $gaps.Add("the metadata id of $tag could not be read, so its shares on records are not checked"); continue }
         try {
-            $shares = Get-DvAll "principalobjectattributeaccessset?`$select=principalobjectattributeaccessid&`$filter=attributeid eq $(Format-Id $Columns[$c].MetadataId)"
+            $shares = Get-DvAll "principalobjectattributeaccessset?`$select=principalobjectattributeaccessid&`$filter=attributeid eq $(Format-Id $Columns[$tag].MetadataId)"
             if ($shares.Count -gt 0) { $gaps.Add("$tag is shared on single records ($($shares.Count) principalobjectattributeaccess row(s)); expected none") }
         }
         catch { $gaps.Add("the shares of $tag on records could not be read ($($_.Exception.Message))") }
@@ -725,6 +799,7 @@ try {
             throw [EscalationException]::new('-Verify needs -OrdinaryUserId, the systemuserid of one ordinary user of the screens: without it no refused write is proven. Nothing was changed.')
         }
     }
+    $script:Calls = $true
     if (-not (Get-DvOrNull "EntityDefinitions(LogicalName='$Batch')?`$select=LogicalName" -Retries 2)) { throw [EscalationException]::new("$Batch does not exist in ${DataverseUrl}: run Setup-OnboardingBatchSchema.ps1 first. Nothing was changed.") }
 
     # --- Rollback ---------------------------------------------------------------------------------------------------------------
@@ -736,7 +811,8 @@ try {
         $reversed = $Plan[($Plan.Count - 1)..0]   # the approval group last: while anything is still secured, the approval is
         try {
             foreach ($spec in $reversed) {
-                $tag = "$Batch.$($spec.Column)"
+                $tag = $spec.Tag
+                if ($failed.Count -gt 0 -and $spec.Column -in $ApprovalColumns) { Write-Host "  NOT TRIED $tag (an approval column is unsecured only when every column before it is)" -ForegroundColor Yellow; continue }
                 try {
                     $a = Get-ColumnState $spec.Column
                     if (-not $a) { Write-Host "  skipped  $tag (does not exist)" -ForegroundColor Yellow; continue }
@@ -748,7 +824,13 @@ try {
                 catch [EscalationException] { throw }
                 catch { $failed += "${tag}: $($_.Exception.Message)"; Write-Host "  FAIL     ${tag}: $($_.Exception.Message)" -ForegroundColor Red }
             }
-            if ($failed.Count -gt 0) { throw "not rolled back:`n    - $($failed -join "`n    - ")" }
+            if ($failed.Count -gt 0) {
+                $left = @(foreach ($spec in $Plan) {
+                        try { if ((Get-ColumnState $spec.Column) -and (Test-ColumnSecured $spec.Column)) { $spec.Tag } }
+                        catch { "$($spec.Tag) (its state could not be read: $($_.Exception.Message))" }
+                    })
+                throw "not rolled back:`n    - $($failed -join "`n    - ")`n    Left field-secured: $(if ($left) { $left -join ', ' } else { 'none' }). Fix the cause and run -Rollback again."
+            }
         }
         catch { $cause = $_; throw }
         finally { Complete-Publish $cause }
@@ -767,42 +849,46 @@ try {
             foreach ($x in $s.MissingProfiles) { $gaps.Add("the profile '$x' does not exist") }
             foreach ($x in $s.MissingMembers) { $gaps.Add("missing member: $x") }
             foreach ($spec in $Plan) {
-                $tag = "$Batch.$($spec.Column)"
-                if (-not $s.Columns[$spec.Column]) { if ($spec.Column -eq $LoadedByColumn) { $gaps.Add("$tag does not exist") }; continue }
-                if ($spec.Column -eq $LoadedByColumn -and $s.Columns[$spec.Column].IsAuditEnabled.Value -ne $true) { $gaps.Add("$tag auditing is off") }
-                if (-not $s.Columns[$spec.Column].IsSecured) { $gaps.Add("$tag is not field-secured") }
-                foreach ($m in $s.Rows[$spec.Column].Missing) { $gaps.Add("'$($m.Profile)' has no permission on $tag; expected $(Format-Grant $m)") }
+                $tag = $spec.Tag
+                if (-not $s.Columns[$tag]) { if ($tag -eq $LoadedByTag -and $tag -notin $s.Unread) { $gaps.Add("$tag does not exist") }; continue }
+                if ($tag -eq $LoadedByTag -and $s.Columns[$tag].IsAuditEnabled.Value -ne $true) { $gaps.Add("$tag auditing is off") }
+                if (-not $s.Columns[$tag].IsSecured) { $gaps.Add("$tag is not field-secured") }
+                foreach ($m in $s.Rows[$tag].Missing) { $gaps.Add("'$($m.Profile)' has no permission on $tag; expected $(Format-Grant $m)") }
             }
-            foreach ($spec in @($PersonPlan | Where-Object { $s.Columns[$_.Column] })) {
-                foreach ($m in @($s.Rows[$spec.Column].Missing | Where-Object { $_.Profile -eq $MigrationReaderProfileName })) { $gaps.Add("'$($m.Profile)' has no permission on $Batch.$($spec.Column); expected $(Format-Grant $m)") }
+            foreach ($spec in @($PersonPlan | Where-Object { $s.Columns[$_.Tag] })) {
+                foreach ($m in @($s.Rows[$spec.Tag].Missing | Where-Object { $_.Profile -eq $MigrationReaderProfileName })) { $gaps.Add("'$($m.Profile)' has no permission on $($spec.Tag); expected $(Format-Grant $m)") }
             }
-            foreach ($c in $JobNoWritePersonColumns) {
-                try { $s.Columns[$c] = Get-ColumnState $c } catch { $gaps.Add("$Batch.$c could not be read ($($_.Exception.Message))"); continue }
-                if (-not $s.Columns[$c]) { $gaps.Add("$Batch.$c does not exist: run Setup-OnboardingBatchSchema.ps1 first") }
-                elseif ($s.Columns[$c].IsSecured -ne $true) { $gaps.Add("$Batch.$c is not field-secured: run Setup-OnboardingBatchSchema.ps1, which secures it") }
+            foreach ($spec in $NoAccessPlan) {
+                $tag = $spec.Tag
+                try { $s.Columns[$tag] = Get-ColumnState $spec.Column } catch { $gaps.Add("$tag could not be read ($($_.Exception.Message))"); continue }
+                if (-not $s.Columns[$tag]) { $gaps.Add("$tag does not exist: run $($spec.SecuredBy) first"); continue }
+                if ($s.Columns[$tag].IsSecured -ne $true) { $gaps.Add("$tag is not field-secured: run $($spec.SecuredBy), which secures it") }
+                try { $rows = Compare-ColumnRows $spec (Get-ColumnRows $spec.Column) $s.ProfileIds } catch { $gaps.Add("the permissions on $tag could not be read ($($_.Exception.Message))"); continue }
+                foreach ($w in $rows.Wrong) { $gaps.Add($w) }
+                foreach ($m in $rows.Missing) { $gaps.Add("'$($m.Profile)' has no permission on $tag; expected $(Format-Grant $m): run $($spec.SecuredBy), which gives it") }
             }
             if ($s.Migration) {
-                foreach ($x in (Get-PlatformAnswerGaps 'the migration identity' $s.Migration.systemuserid $s.Columns (@($Plan) + @($PersonPlan)) { param($c) $c.MigrationWrites } $JobNoWritePersonColumns -NoWriteMayBeAbsent:(-not $s.MigrationReads))) { $gaps.Add($x) }
+                foreach ($x in (Get-PlatformAnswerGaps 'the migration identity' $s.Migration.systemuserid $s.Columns (@($Plan) + @($PersonPlan)) { param($c) $c.MigrationWrites } @($NoAccessPlan.Tag) -NoWriteMayBeAbsent:(-not $s.MigrationReads))) { $gaps.Add($x) }
             }
             foreach ($x in (Get-OrdinaryUserGaps $s.Columns)) { $gaps.Add($x) }
-            foreach ($x in (Get-ColumnShareGaps $s.Columns (@($Plan.Column) + $JobReadPersonColumns + $JobNoWritePersonColumns))) { $gaps.Add($x) }
+            foreach ($x in (Get-ColumnShareGaps $s.Columns (@($Plan.Tag) + @($PersonPlan.Tag) + @($NoAccessPlan.Tag)))) { $gaps.Add($x) }
             foreach ($x in (Get-AdministratorProfileGaps $s.AdminMembers)) { $gaps.Add($x) }
             if ($gaps.Count -gt 0) { throw "VERIFY FAILED: $($gaps.Count) gap(s):`n    - $($gaps -join "`n    - ")" }
-            Write-Host "  VERIFY PASS: the eleven columns are secured with exactly the planned permissions and members; the platform refuses the ordinary user's create and update on each, and the migration identity's on the approval columns, $LoadedByColumn, $(($JobReadPersonColumns + $JobNoWritePersonColumns) -join ', '); none of these columns is shared on a record." -ForegroundColor Green
+            Write-Host "  VERIFY PASS: the eleven columns are secured with exactly the planned permissions and members; the platform refuses the ordinary user's create and update on each, and the migration identity's on the approval columns, $LoadedByColumn, $((@($PersonPlan.Tag) + @($NoAccessPlan.Tag)) -join ', '); none of these columns is shared on a record." -ForegroundColor Green
         }
         elseif ($Mode -eq 'DryRun') {
             $activity = Get-LoadActivity
             if ($activity) { Write-Host "  NOTE     -Apply would refuse now: $activity" -ForegroundColor Yellow }
             foreach ($x in $s.MissingProfiles) { Write-Host "  WOULD CREATE the empty profile '$x'" -ForegroundColor Cyan }
             foreach ($x in $s.MissingMembers) { Write-Host "  NEEDS A MEMBER (this script never adds one; -Apply secures nothing until it is there): $x" -ForegroundColor Yellow }
-            foreach ($spec in @($Plan) + @($PersonPlan)) {
-                $a = $s.Columns[$spec.Column]
-                $tag = "$Batch.$($spec.Column)"
+            foreach ($spec in @(@($Plan) + @($PersonPlan) | Where-Object { $_.Tag -notin $s.Unread })) {   # an unread one is refused below
+                $a = $s.Columns[$spec.Tag]
+                $tag = $spec.Tag
                 if ($spec.GrantOnly -and (-not $a -or $a.IsSecured -ne $true)) { continue }   # refused below
                 if (-not $a) { Write-Host "  WOULD CREATE $tag (Lookup -> systemuser, Restrict on delete)" -ForegroundColor Cyan }
-                if ($spec.Column -eq $LoadedByColumn -and $a.IsAuditEnabled.Value -ne $true) { Write-Host "  WOULD SET auditing on $tag" -ForegroundColor Cyan }
+                if ($tag -eq $LoadedByTag -and $a.IsAuditEnabled.Value -ne $true) { Write-Host "  WOULD SET auditing on $tag" -ForegroundColor Cyan }
                 if (-not $a -or -not $a.IsSecured) { Write-Host "  WOULD SECURE $tag" -ForegroundColor Cyan }
-                foreach ($m in @($(if ($a) { $s.Rows[$spec.Column].Missing } else { $spec.Grants }) | Where-Object { -not $spec.GrantOnly -or $_.Profile -eq $MigrationReaderProfileName })) { Write-Host "  WOULD GRANT '$($m.Profile)' on $tag ($(Format-Grant $m))" -ForegroundColor Cyan }
+                foreach ($m in @($(if ($a) { $s.Rows[$tag].Missing } else { $spec.Grants }) | Where-Object { -not $spec.GrantOnly -or $_.Profile -eq $MigrationReaderProfileName })) { Write-Host "  WOULD GRANT '$($m.Profile)' on $tag ($(Format-Grant $m))" -ForegroundColor Cyan }
             }
             if ($s.Problems.Count -gt 0) { Stop-Refused '-Apply would refuse (nothing was written)' $s.Problems }
         }
@@ -810,7 +896,7 @@ try {
             if ($s.Problems.Count -gt 0) { Stop-Refused 'Nothing was written; resolve these first' $s.Problems }
             foreach ($x in $s.MissingProfiles) {
                 $what = if ($x -eq $SharedWriterProfileName) { 'Read, create and update on the shared sprk_importbatch columns. Members: the BFF application users and the migration identity ONLY. spaarke-data-onboarding-r1 task 049.' }
-                else { 'Read on the approval columns, sprk_loadedby and sprk_stagedby of sprk_importbatch. Member: the migration identity ONLY. spaarke-data-onboarding-r1 task 049.' }
+                else { 'Read on the approval columns, sprk_loadedby, sprk_stagedby and sprk_rolledbackby of sprk_importbatch, and on sprk_createdbyperson of sprk_processingjob. Member: the migration identity ONLY. spaarke-data-onboarding-r1 task 049.' }
                 Invoke-Write POST 'fieldsecurityprofiles' @{ name = $x; description = $what } $State.SolutionHeader | Out-Null
                 $script:Changes.Add("profile '$x'"); Write-Host "  DONE     created the empty profile '$x'" -ForegroundColor Green
             }
@@ -821,8 +907,8 @@ try {
             $cause = $null
             try {
                 foreach ($spec in @($Plan) + @($PersonPlan)) {
-                    if (-not $s.Columns[$spec.Column]) { Assert-NoLoadActivity; Add-LoadedByLookup }   # the one planned column that may be absent
-                    if ($spec.Column -eq $LoadedByColumn) { Set-LoadedByAudit }
+                    if (-not $s.Columns[$spec.Tag]) { Assert-NoLoadActivity; Add-LoadedByLookup }   # the one planned column that may be absent
+                    if ($spec.Tag -eq $LoadedByTag) { Set-LoadedByAudit }
                     Invoke-ColumnSecurity $spec $s.ProfileIds
                 }
                 if ($script:Changes.Count -eq 0) { Write-Host '  Nothing to change but the publish.' -ForegroundColor Green }
@@ -837,6 +923,7 @@ catch [EscalationException] {
     Write-Host ''
     Write-Host "REFUSED: $($_.Exception.Message)" -ForegroundColor Red
     $exit = 2
+    if ($Mode -eq 'Apply' -and $script:Calls) { Write-HalfDoneColumns }
 }
 catch {
     Write-Host ''
@@ -845,5 +932,5 @@ catch {
 }
 Write-Host ''
 Write-Host "Summary: $($script:Changes.Count) change(s)$(if ($Mode -in 'DryRun', 'Verify') { '; read calls only, nothing was written' })" -ForegroundColor White
-if ($script:Unrecovered) { Write-Host "RECOVERY REQUIRED NOW - $($script:Unrecovered)" -ForegroundColor Red }
+foreach ($u in $script:Unrecovered) { Write-Host "RECOVERY REQUIRED NOW - $u" -ForegroundColor Red }
 exit $exit

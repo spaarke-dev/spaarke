@@ -23,7 +23,7 @@
 - The ordinary-user check is `RetrievePrincipalAttributePrivileges`, read only, for a named ordinary user.
 - To see on DEV: Restrict on the lookup to `systemuser`, the answer shape of that function, updating the number, memo and choice columns by full definition.
 - **After the DEV apply, in one change:** the SpaarkeMaster export (secured flags, `sprk_loadedby` with its relationship, both new profiles) and `ScriptSecuredColumnsSourceGuardTests` (approval columns and `sprk_loadedby` in its pairs; a second grant shape for the shared columns; the migration reader profile). Not before: the guard would fail without the export.
-- No CI job runs the onboarding Pester suites today.
+- The CI job `onboarding-script-tests` (`.github/workflows/ci-standalone-checks.yml`) runs the onboarding Pester suites: on every push to master, and on a pull request that changes a file they depend on.
 
 ## uac-r2, first pass at 03713b3e8e (2026-12-25): shape right, four points to build
 
@@ -33,5 +33,7 @@
 4. `-Verify` also checks shares of a single column on a single record (`principalobjectattributeaccessset`).
 
 Confirmed: one refusal of the whole table; `sprk_statuschangedon` as a shared column; a known creator in both settings (a batch without one cannot be approved and is created again, never filled in by hand); white space counts as missing; members added by hand between two `-Apply` runs (the request to the owner names both runs and the exact members).
+
+Decided by uac-r2 on 2026-12-25, in place of the open list of point 2: the migration readers read `sprk_stagedby`, `sprk_rolledbackby` and `sprk_processingjob.sprk_createdbyperson` (secured by `scripts/Set-ChildRecordCreatorPersonSchema.ps1`), without create or update, and hold no Read on `sprk_releasedby` and the batch's `sprk_createdbyperson`. `-Verify` requires exactly that.
 
 On DEV, once, after the first `-Apply`: one real attempt by an ordinary test user who holds Write on the table, on a marked test batch: one approval column and the status. The refusal names the column's security and the values read back unchanged. No role is changed for it; if no such user exists, tell uac-r2.

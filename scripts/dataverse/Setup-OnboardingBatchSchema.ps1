@@ -22,8 +22,10 @@
          writer profile (Read, Create, Update) holds the BFF application user only, the reader profile (Read) is the approver side;
          with -MigrationClientId the run refuses when the migration identity holds the writer profile, or holds the reader profile by any
          route but its own business unit's default team (the rule: OnboardingFieldSecurity.psm1). A third profile, "Spaarke Onboarding
-         Migration Field Readers", reads sprk_stagedby: Setup-OnboardingBatchSecurity.ps1 (task 049) gives that permission and this
-         script leaves it as it is. There is NO four-eyes column:
+         Migration Field Readers", reads sprk_stagedby and sprk_rolledbackby, and sprk_processingjob.sprk_createdbyperson:
+         Setup-OnboardingBatchSecurity.ps1 (task 049) gives those permissions and this script leaves them as they are. When securing a
+         lookup or granting a profile fails, a securing update that was sent is always followed by the unsecuring one; if that is refused
+         or not confirmed, the run prints "RECOVERY REQUIRED NOW" with the column. There is NO four-eyes column:
          four-eyes is the per-environment server config OnboardingAdminOptions.RequireFourEyes.
       B  sprk_processingjob: the sprk_jobtype option 8 "Onboarding stage" (refused with exit 2 if 8 exists with another label or the
          label exists at another value; options 0-7 are never touched) and the lookup sprk_importbatch (RemoveLink). The person
@@ -318,6 +320,7 @@ function Add-OptionValue([hashtable]$Body, [string]$Tally, [string]$Description)
 
 # ---- field security of the stored-file parent lookup (section C; copied from Deploy-EbillingStoredFileSchema.ps1, reduced to one column) ----
 
+$script:SecuringSent = $false   # whether this run sent an update that secures the lookup in hand
 $script:ReaderId = $null
 $script:WriterId = $null
 
@@ -389,16 +392,25 @@ function Grant-FieldPermission([string]$ProfileId, [string]$Table, [string]$Colu
     }
 }
 
+# Sets IsSecured with a typed GET-then-PUT and reads it back: a value that does not read back is an error.
 function Set-LookupSecured([string]$Table, [string]$Column, [bool]$Value) {
     $path = "EntityDefinitions(LogicalName='$Table')/Attributes(LogicalName='$Column')/Microsoft.Dynamics.CRM.LookupAttributeMetadata"
     $a = Get-DvOrNull $path -Retries 4
     if (-not $a) { throw "$Table.$Column was not found (lookup)." }
     $a.IsSecured = $Value
+    if ($Value) { $script:SecuringSent = $true }
     Invoke-WhilePropagating { Invoke-Dv -Path $path -Method PUT -Body $a -ExtraHeaders @{ 'MSCRM.MergeLabels' = 'true' } | Out-Null }
+    for ($i = 0; ; $i++) {
+        $now = Get-Attr $Table $Column 'LogicalName,IsSecured'
+        if ($now -and $null -ne $now.IsSecured -and [bool]$now.IsSecured -eq $Value) { return }
+        if ($i -ge 5) { throw "$Table.$Column does not read back as IsSecured=$Value after the update." }
+        Start-Sleep -Seconds 5
+    }
 }
 
-# Secures $Table.$Column and grants the writer (read/create/update) and reader (read) rows. A failed grant reverts the column to
-# unsecured so no reader is left masked (same safety rule as the ebilling script).
+# Secures $Table.$Column and grants the writer (read/create/update) and reader (read) rows. The rule is Restore-Column's in
+# Setup-OnboardingBatchSecurity.ps1: once a securing update was sent, a failure always sends the unsecuring one, whatever the column
+# reads, because a refused or timed-out update can still have been stored.
 function Invoke-LookupSecurity([string]$Table, [string]$Column) {
     $tag = "$Table.$Column"
     $attr = Get-Attr $Table $Column 'LogicalName,AttributeType,IsSecured,CanBeSecuredForRead,CanBeSecuredForCreate,CanBeSecuredForUpdate'
@@ -431,8 +443,9 @@ function Invoke-LookupSecurity([string]$Table, [string]$Column) {
         foreach ($g in $missing) { $script:Created.Add("field permission $($g.Name) on $tag"); Write-Host "  WOULD GRANT $($g.Name) on $tag (read=4 create=$($g.Write) update=$($g.Write))" -ForegroundColor Cyan }
         return
     }
-    if ($needSecure) { Set-LookupSecured $Table $Column $true; $script:Changed.Add("secure $tag"); Write-Host "  DONE     secured $tag" -ForegroundColor Green }
+    $script:SecuringSent = $false
     try {
+        if ($needSecure) { Set-LookupSecured $Table $Column $true; $script:Changed.Add("secure $tag"); Write-Host "  DONE     secured $tag" -ForegroundColor Green }
         foreach ($g in $missing) {
             Grant-FieldPermission $g.Id $Table $Column $g.Write
             $script:Created.Add("field permission $($g.Name) on $tag"); Write-Host "  DONE     granted $($g.Name) on $tag" -ForegroundColor Green
@@ -440,8 +453,8 @@ function Invoke-LookupSecurity([string]$Table, [string]$Column) {
     }
     catch {
         $grantError = $_
-        Write-Host "  FAIL     granting the profiles on $tag failed: $($grantError.Exception.Message)" -ForegroundColor Red
-        if ($needSecure) {
+        Write-Host "  FAIL     securing $tag or granting its profiles failed: $($grantError.Exception.Message)" -ForegroundColor Red
+        if ($script:SecuringSent) {
             try {
                 Set-LookupSecured $Table $Column $false
                 Write-Host "  REVERTED $tag is NOT field-secured again. Fix the cause, then re-run." -ForegroundColor Yellow

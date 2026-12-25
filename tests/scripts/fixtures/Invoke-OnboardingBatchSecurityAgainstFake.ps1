@@ -18,7 +18,8 @@
 .PARAMETER World
     Done     the world after a complete -Apply. Fresh   before the first one: neither new profile, no sprk_loadedby, nothing secured.
     Members  Fresh, plus the two new profiles with their exact members: ready to secure.
-    In all three the schema script has run: the person columns are secured, with the BFF profiles' permissions.
+    In all three the scripts that own the person columns have run: these are secured, with the BFF profiles' permissions. The run's person,
+    sprk_processingjob.sprk_createdbyperson, is called run_createdbyperson here, in -With and in every RUNNER line.
 
 .PARAMETER With
     Changes to that world, separated by commas (see the switch below). -After applies the same names after the first run.
@@ -68,7 +69,7 @@ $global:W = @{
         sprk_statuschangedon = @{ Type = 'DateTime' }
         sprk_stagedby = @{ Type = 'Lookup'; Target = 'systemuser'; Delete = 'RemoveLink' }; sprk_releasedby = @{ Type = 'Lookup'; Target = 'systemuser'; Delete = 'RemoveLink' }
         sprk_rolledbackby = @{ Type = 'Lookup'; Target = 'systemuser'; Delete = 'RemoveLink' }; sprk_createdbyperson = @{ Type = 'Lookup'; Target = 'systemuser'; Delete = 'RemoveLink' }
-        sprk_triggerpolicyrequestedby = @{ Type = 'Lookup'; Target = 'systemuser'; Delete = 'RemoveLink' }
+        sprk_triggerpolicyrequestedby = @{ Type = 'Lookup'; Target = 'systemuser'; Delete = 'RemoveLink' }; run_createdbyperson = @{ Type = 'Lookup'; Target = 'systemuser'; Delete = 'RemoveLink' }
     }
     StatusOptions = 11
     Users = @{
@@ -92,9 +93,11 @@ $global:W = @{
     Runs = @(@{ Id = 'run-1'; Status = 2; Key = 'onboarding-stage-1' }, @{ Id = 'run-2'; Status = 3; Key = 'onboarding-stage-2' }, @{ Id = 'run-3'; Status = 4; Key = 'onboarding-stage-3' }, @{ Id = 'claim-1'; Status = 0; Key = 'onb-sig:batch-1:load' })
 }
 
+# The world's name of a column: its own on the batch, run_* on the stage run.
+function global:Get-Key([string]$Table, [string]$Column) { return $(if ($Table -eq 'sprk_processingjob') { $Column -replace '^sprk_', 'run_' } else { $Column }) }
 function global:Add-Perm([string]$Prof, [string]$Column, [int]$R, [int]$C, [int]$U) {
     $global:W.NextPerm++
-    $global:W.Perms.Add([pscustomobject]@{ Id = "perm-$($global:W.NextPerm)"; Prof = $Prof; Table = 'sprk_importbatch'; Column = $Column; R = $R; C = $C; U = $U })
+    $global:W.Perms.Add([pscustomobject]@{ Id = "perm-$($global:W.NextPerm)"; Prof = $Prof; Table = $(if ($Column -like 'run_*') { 'sprk_processingjob' } else { 'sprk_importbatch' }); Column = $Column; R = $R; C = $C; U = $U })
 }
 function global:Set-Secured([string]$Column, [bool]$Value) {
     $global:W.Attrs[$Column].Secured = $Value
@@ -106,7 +109,7 @@ function global:Get-Perm([string]$Prof, [string]$Column) { return @($global:W.Pe
 
 # The reader profile already holds a row on a column of another project (read only).
 $global:W.Perms.Add([pscustomobject]@{ Id = 'perm-0'; Prof = 'prof-reader'; Table = 'sprk_matter'; Column = 'sprk_other'; R = 4; C = 0; U = 0 })
-foreach ($c in 'sprk_stagedby', 'sprk_releasedby', 'sprk_rolledbackby', 'sprk_createdbyperson', 'sprk_triggerpolicyrequestedby') { Set-Secured $c $true; Add-Perm 'prof-writer' $c 4 4 4; Add-Perm 'prof-reader' $c 4 0 0 }
+foreach ($c in 'sprk_stagedby', 'sprk_releasedby', 'sprk_rolledbackby', 'sprk_createdbyperson', 'sprk_triggerpolicyrequestedby', 'run_createdbyperson') { Set-Secured $c $true; Add-Perm 'prof-writer' $c 4 4 4; Add-Perm 'prof-reader' $c 4 0 0 }
 if ($World -in 'Done', 'Members') {
     $global:W.Profiles['prof-shared'] = @{ Name = 'Spaarke Import Batch Shared Field Writers'; Users = @('u-bff1', 'u-bff2', 'u-mig'); Teams = @() }
     $global:W.Profiles['prof-mig'] = @{ Name = 'Spaarke Onboarding Migration Field Readers'; Users = @('u-mig'); Teams = @() }
@@ -117,7 +120,7 @@ if ($World -eq 'Done') {
         Set-Secured $c $true; Add-Perm 'prof-writer' $c 4 4 4; Add-Perm 'prof-reader' $c 4 0 0; Add-Perm 'prof-mig' $c 4 0 0
     }
     foreach ($c in 'sprk_batchstatus', 'sprk_reporthash', 'sprk_mappingversion', 'sprk_triggerpolicy', 'sprk_statuschangedon') { Set-Secured $c $true; Add-Perm 'prof-shared' $c 4 4 4; Add-Perm 'prof-reader' $c 4 0 0 }
-    Add-Perm 'prof-mig' 'sprk_stagedby' 4 0 0
+    foreach ($c in 'sprk_stagedby', 'sprk_rolledbackby', 'run_createdbyperson') { Add-Perm 'prof-mig' $c 4 0 0 }
 }
 
 function Edit-World([string]$Names) {
@@ -194,11 +197,11 @@ function global:Invoke-RestMethod {
     $p = $Uri -replace '^https://[^/]+/api/data/v9\.2/', ''
     if ($Method -ne 'GET') {
         $json = if ($Body) { $Body | ConvertFrom-Json } else { $null }
-        $col = if ($p -match "Attributes\(LogicalName='(\w+)'\)") { $Matches[1] } else { '' }
+        $col = if ($p -match "^EntityDefinitions\(LogicalName='(\w+)'\)/Attributes\(LogicalName='(\w+)'\)") { Get-Key $Matches[1] $Matches[2] } else { '' }
         $prof = if ($json.'fieldsecurityprofileid@odata.bind' -match '\(([\w-]+)\)') { $Matches[1] } else { '' }
         $text = switch -Regex ("$Method $p") {
             '^PUT EntityDefinitions' { $on = [bool]$json.IsAuditEnabled.Value; "PUT $col secured=$($json.IsSecured)$(if ($on -ne [bool]$w.Attrs[$col].Audit) { " audit $(if ($on) { 'on' } else { 'off' })" })"; break }
-            '^POST fieldpermissions$' { "POST fieldpermissions $prof $($json.attributelogicalname) $($json.canread)/$($json.cancreate)/$($json.canupdate)"; break }
+            '^POST fieldpermissions$' { "POST fieldpermissions $prof $(Get-Key $json.entityname $json.attributelogicalname) $($json.canread)/$($json.cancreate)/$($json.canupdate)"; break }
             '^DELETE fieldpermissions\(([\w-]+)\)$' { $id = $Matches[1]; $x = @($w.Perms | Where-Object { $_.Id -eq $id })[0]; "DELETE fieldpermissions $($x.Prof) $($x.Column)"; break }
             '^POST RelationshipDefinitions$' { "POST RelationshipDefinitions $($json.Lookup.SchemaName) $($json.ReferencingEntity)->$($json.ReferencedEntity) $($json.SchemaName) delete=$($json.CascadeConfiguration.Delete)"; break }
             '^POST fieldsecurityprofiles$' { "POST fieldsecurityprofiles $($json.name)"; break }
@@ -219,9 +222,9 @@ function global:Invoke-RestMethod {
                 if ($w.Drift.LoseOption -and $col -eq 'sprk_batchstatus' -and $json.IsSecured) { $w.StatusOptions = 10 }
             }
             '^POST fieldpermissions' {
-                $c = $json.attributelogicalname
+                $c = Get-Key $json.entityname $json.attributelogicalname
                 if (-not $w.Attrs[$c].Secured) { Stop-Fake 400 "0x8004f508: $c is NOT secured" }
-                if ($json.entityname -ne 'sprk_importbatch' -or -not $w.Profiles.Contains($prof)) { throw "FAKE: a grant on $($json.entityname) for '$prof'" }
+                if ($json.entityname -notin 'sprk_importbatch', 'sprk_processingjob' -or -not $w.Profiles.Contains($prof)) { throw "FAKE: a grant on $($json.entityname) for '$prof'" }
                 $rcu = if ($w.Drift[$prof]) { $w.Drift[$prof] } else { "$($json.canread)$($json.cancreate)$($json.canupdate)" }
                 Add-Perm $prof $c ([int]"$($rcu[0])") ([int]"$($rcu[1])") ([int]"$($rcu[2])")
                 if ($w.Drift.Extra) { Add-Perm 'prof-else' $c 4 0 0; $w.Drift.Remove('Extra') }
@@ -239,9 +242,9 @@ function global:Invoke-RestMethod {
     $w.Page = if ($p -match '&page=(\d+)$') { [int]$Matches[1] } else { 0 }
     $w.Uri = $Uri -replace '&page=\d+$', ''; $p = $p -replace '&page=\d+$', ''
     if ($w.FailRead -and $w.Writes.Count -ge $w.FailReadAfter -and $p -match $w.FailRead) { Stop-Fake 403 "FAKE: read refused $p" }
-    if ($p -match "^EntityDefinitions\(LogicalName='sprk_importbatch'\)/Attributes\(LogicalName='(\w+)'\)(?:/Microsoft\.Dynamics\.CRM\.(\w+)AttributeMetadata)?(\?.*)?$") {
-        $c = $Matches[1]; $a = $w.Attrs[$c]
-        if (-not $a -or ($Matches[2] -and $Matches[2] -ne $a.Type)) { Stop-Fake 404 'Not Found' }
+    if ($p -match "^EntityDefinitions\(LogicalName='(sprk_importbatch|sprk_processingjob)'\)/Attributes\(LogicalName='(\w+)'\)(?:/Microsoft\.Dynamics\.CRM\.(\w+)AttributeMetadata)?(\?.*)?$") {
+        $typed = $Matches[3]; $c = Get-Key $Matches[1] $Matches[2]; $a = $w.Attrs[$c]
+        if (-not $a -or ($typed -and $typed -ne $a.Type)) { Stop-Fake 404 'Not Found' }
         $o = [pscustomobject]@{ LogicalName = $c; AttributeType = $a.Type; MetadataId = $(if (-not $a.NoId) { "META-$c" }); Targets = @($a.Target); IsSecured = ([bool]$a.Secured -and -not $a.Stale); IsAuditEnabled = [pscustomobject]@{ Value = [bool]$a.Audit }; CanBeSecuredForRead = $true; CanBeSecuredForCreate = $true; CanBeSecuredForUpdate = $true }
         if ($a.Type -eq 'DateTime') { $o | Add-Member -NotePropertyName DateTimeBehavior -NotePropertyValue ([pscustomobject]@{ Value = 'UserLocal' }) }
         if ($a.Type -eq 'Picklist') { $o | Add-Member -NotePropertyName OptionSet -NotePropertyValue ([pscustomobject]@{ Options = @(0..($w.StatusOptions - 1) | ForEach-Object { [pscustomobject]@{ Value = 100000000 + $_ } }) }) }
@@ -288,7 +291,7 @@ function global:Invoke-RestMethod {
     if ($p -match '^fieldsecurityprofiles\(([\w-]+)\)/teamprofiles_association\?') { return New-Page ($w.Profiles[$Matches[1]].Teams | ForEach-Object { [pscustomobject]@{ teamid = $_; name = $w.Teams[$_].Name } }) }
     if ($p -match '^principalobjectattributeaccessset\?.*attributeid eq meta-(\w+)$') { $c = $Matches[1]; if ($w.NoShareList) { return [pscustomobject]@{} }; return New-Page ($w.Shares | Where-Object { $_ -eq $c } | ForEach-Object { [pscustomobject]@{ principalobjectattributeaccessid = "share-$c" } }) }
     if ($p -match "^fieldpermissions\?.*\`$expand=.*entityname eq '(\w+)' and attributelogicalname eq '(\w+)'$") {
-        $t = $Matches[1]; $c = $Matches[2]
+        $t = $Matches[1]; $c = Get-Key $t $Matches[2]
         return New-Page (@($w.Perms | Where-Object { $_.Table -eq $t -and $_.Column -eq $c }) | ForEach-Object { [pscustomobject]@{ fieldpermissionid = $_.Id; canread = $_.R; cancreate = $_.C; canupdate = $_.U; fieldsecurityprofileid = [pscustomobject]@{ fieldsecurityprofileid = $_.Prof; name = $w.Profiles[$_.Prof].Name } } })
     }
     if ($p -match '^fieldpermissions\?.*_fieldsecurityprofileid_value eq ([\w-]+)$') {

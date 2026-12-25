@@ -63,8 +63,9 @@ Standard audit fields (`createdon`, `createdby`, `modifiedon`, `modifiedby`, `ow
 |---|---|---|---|
 | Approval columns: `sprk_approval`, `sprk_approvedmappingversion`, `sprk_approvedreporthash`, `sprk_triggerpolicyhash`, `sprk_triggerpolicyrequest`; and `sprk_loadedby` | BFF writers | Readers; migration readers | `Setup-OnboardingBatchSecurity.ps1` |
 | Shared columns: `sprk_batchstatus`, `sprk_statuschangedon`, `sprk_reporthash`, `sprk_mappingversion`, `sprk_triggerpolicy` | Shared writers | Readers | `Setup-OnboardingBatchSecurity.ps1` |
-| `sprk_stagedby` | BFF writers | Readers; migration readers (that permission is given by `Setup-OnboardingBatchSecurity.ps1`) | `Setup-OnboardingBatchSchema.ps1` |
-| `sprk_createdbyperson`, `sprk_triggerpolicyrequestedby`, `sprk_releasedby`, `sprk_rolledbackby` | BFF writers | Readers | `Setup-OnboardingBatchSchema.ps1` |
+| `sprk_stagedby`, `sprk_rolledbackby` | BFF writers | Readers; migration readers (that permission is given by `Setup-OnboardingBatchSecurity.ps1`) | `Setup-OnboardingBatchSchema.ps1` |
+| `sprk_createdbyperson`, `sprk_triggerpolicyrequestedby`, `sprk_releasedby` | BFF writers | Readers; never the migration readers | `Setup-OnboardingBatchSchema.ps1` |
+| The stage run's person: `sprk_processingjob.sprk_createdbyperson` | BFF writers | Readers; migration readers (that permission is given by `Setup-OnboardingBatchSecurity.ps1`) | `scripts/Set-ChildRecordCreatorPersonSchema.ps1` |
 
 `sprk_triggerpolicyrequest` is in the approval group because it must have the same single writer as `sprk_triggerpolicyrequestedby`, which names its author.
 
@@ -81,7 +82,7 @@ Standard audit fields (`createdon`, `createdby`, `modifiedon`, `modifiedby`, `ow
 - The reader profile is refused, with one exception: the identity holds it through one team only, that team is the default (Owner) team of the business unit the identity is in now, and the profile, read live, gives no create and no update on any column.
 - Whatever cannot be read is refused.
 
-`Setup-OnboardingBatchSecurity.ps1` also refuses the migration identity in the platform's System Administrator field security profile and in the System Administrator role. Its `-Verify` requires that no single column of the approval group, the shared group, `sprk_loadedby` or the five person columns is shared on a record, and asks the platform what the migration identity and one ordinary user may write.
+`Setup-OnboardingBatchSecurity.ps1` also refuses the migration identity in the platform's System Administrator field security profile and in the System Administrator role. Its `-Verify` requires that no single column of the approval group, the shared group, `sprk_loadedby`, the five person columns or the stage run's person is shared on a record, asks the platform what the migration identity and one ordinary user may write, and requires that the migration identity reads `sprk_stagedby`, `sprk_rolledbackby` and the stage run's person and that its reader profile holds no permission on the other three.
 
 **Order in every environment, DEV included:** first the BFF whose stage-start route voids an approval (task 042), then the job that refuses to extract a batch with an approval (task 031), then `Setup-OnboardingBatchSecurity.ps1 -Apply`.
 

@@ -750,6 +750,7 @@ jobs:
   # The suites take about 14 minutes, so a pull request runs them only when a file they depend on changed, or when the
   # change cannot be determined. A push to master always runs them: a skipped run would read as a pass and close the
   # quality alert of a real failure. A new file they read or import goes into that list and, when its folder is not there yet, into the checkout.
+  # A change to projects/spaarke-data-onboarding-r1/notes/migration-role-privileges.md alone starts no run: this workflow ignores .md.
   # --------------------------------------------------------------------------
   onboarding-script-tests:
     needs: start-delay
@@ -810,6 +811,8 @@ jobs:
           Import-Module Pester -RequiredVersion 3.4.0
           $r = Invoke-Pester -Script tests/scripts/Setup-OnboardingBatchSchema.Tests.ps1, tests/scripts/Setup-OnboardingBatchSecurity.Tests.ps1, tests/scripts/Setup-OnboardingLandingSchema.Tests.ps1, tests/scripts/OnboardingMigrationRole.Tests.ps1, tests/scripts/OnboardingApproverRole.Tests.ps1 -PassThru
           if ($r.FailedCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
+          # The step otherwise ends with the exit code of the suites' last child process, and some tests expect a child to exit 2.
+          exit 0
 
   # --------------------------------------------------------------------------
   # agent-guard-tests: the controls for the Claude Code hooks in scripts/quality/ (unittest) and
