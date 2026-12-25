@@ -6709,15 +6709,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         if (!request.ThreadId.HasValue && primary is null)
             return FiledReadNeed.None;
 
-        var filedUnder = new List<(string EntityType, Guid RecordId)>();
-        foreach (var (entityType, field) in Engine.RegardingFieldMap.All)
-        {
-            if (preparedRecord.GetAttributeValue<EntityReference>(field) is { } regarding && regarding.Id != Guid.Empty
-                && (request.ThreadId.HasValue || !IsSameRecord((entityType, regarding.Id), (primary!.EntityType.Trim(), primary.EntityId))))
-            {
-                filedUnder.Add((entityType, regarding.Id));
-            }
-        }
+        var filedUnder = RecordsFiledUnder(preparedRecord)
+            .Where(record => request.ThreadId.HasValue || !IsSameRecord(record, (primary!.EntityType.Trim(), primary.EntityId)))
+            .ToList();
 
         // The Message joins the thread of a record that comes before the one it names: the route has checked every record.
         if (!request.ThreadId.HasValue
@@ -6768,6 +6762,16 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         static bool IsSameRecord((string EntityType, Guid RecordId) one, (string EntityType, Guid RecordId) other) =>
             one.RecordId == other.RecordId && string.Equals(one.EntityType, other.EntityType, StringComparison.OrdinalIgnoreCase);
     }
+
+    /// <summary>
+    /// Every record a communication row is filed under, over the lookups this service files it by (<see cref="RegardingLookupMap"/>): the
+    /// IP family and the IP right included, which <see cref="Engine.RegardingFieldMap.All"/> does not list until #4023.
+    /// </summary>
+    internal static IReadOnlyList<(string EntityType, Guid RecordId)> RecordsFiledUnder(DataverseEntity communication) =>
+        RegardingLookupMap
+            .Where(entry => communication.GetAttributeValue<EntityReference>(entry.Value.LookupField) is { } regarding && regarding.Id != Guid.Empty)
+            .Select(entry => (entry.Key, communication.GetAttributeValue<EntityReference>(entry.Value.LookupField)!.Id))
+            .ToList();
 
     /// <summary>#4211: what <see cref="CheckSenderCanReadAsync"/> learned about the sender of a just-filed Message.</summary>
     private enum SenderReadCheck

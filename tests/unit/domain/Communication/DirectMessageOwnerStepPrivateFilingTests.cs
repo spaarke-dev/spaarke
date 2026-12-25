@@ -337,6 +337,23 @@ public class DirectMessageOwnerStepPrivateFilingTests
             .And.NotContain("sprk_communicationthread");
     }
 
+    /// <summary>The records a sent Message is filed under, whose Read its sender is asked for, are found over every filing column.</summary>
+    [Fact]
+    public void TheRecordsAMessageIsFiledUnder_AreFoundInEveryFilingColumn()
+    {
+        foreach (var column in RegardingFieldMap.FilingRegardingFields)
+        {
+            var table = RegardingFieldMap.All.FirstOrDefault(x => x.RegardingField == column).EntityLogicalName
+                        ?? column.Replace("regarding", string.Empty, StringComparison.Ordinal);
+            var record = Guid.NewGuid();
+            var row = new Microsoft.Xrm.Sdk.Entity(Communication) { [column] = new Microsoft.Xrm.Sdk.EntityReference(table, record) };
+
+            Sprk.Bff.Api.Services.Communication.CommunicationService.RecordsFiledUnder(row).Should().Equal((table, record));
+        }
+
+        Sprk.Bff.Api.Services.Communication.CommunicationService.RecordsFiledUnder(new Microsoft.Xrm.Sdk.Entity(Communication)).Should().BeEmpty();
+    }
+
     [Fact]
     public async Task TheSelection_IsEmpty_WhenTheReferenceColumnsAreAbsent()
     {

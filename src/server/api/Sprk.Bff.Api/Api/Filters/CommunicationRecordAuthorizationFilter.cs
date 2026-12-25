@@ -997,7 +997,11 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
                 if (joinsItsOwnThread)
                     continue;
 
-                var set = RegardingNameFields.EntitySetName(stamp.EntityType);
+                // The IP family is a core record too (a Task or an analysis under a family or a right carries it). It is addressed here only:
+                // EntitySetName is the routes' allow-list of what a caller may NAME, and lists no IP table until #4023.
+                var set = Services.Dataverse.FieldMapping.MappingSourceReadProbe.IsIpFamilySource(stamp.EntityType)
+                    ? Services.Dataverse.FieldMapping.MappingSourceReadProbe.IpFamilyEntitySet
+                    : RegardingNameFields.EntitySetName(stamp.EntityType);
                 if (set is null)
                     return Forbidden(reasonCode); // a core record we cannot address is never guessed
                 targets.Add((set, stamp.RecordId));

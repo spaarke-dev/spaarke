@@ -1545,6 +1545,146 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
         _host.CoreRecords.Reads.Should().BeEmpty();
     }
 
+    // ── A record under an IP family or right belongs to the family, which is a core record like a matter (uac-r2, 2026-12-25) ──────
+
+    private const string FamilySet = "sprk_ipfamilies";
+
+    /// <summary>
+    /// A Message about a Task or an analysis under a family or a right is filed under the family too, so its sender needs Read and AppendTo
+    /// on the family, as on the matter of a Task under a matter (the last rows).
+    /// </summary>
+    [Theory]
+    [InlineData("sprk_event", "family", ReadAndAppendTo, HttpStatusCode.OK)]
+    [InlineData("sprk_event", "family", AccessRights.Read, HttpStatusCode.Forbidden)]
+    [InlineData("sprk_event", "family", AccessRights.AppendTo, HttpStatusCode.Forbidden)]
+    [InlineData("sprk_event", "family", null, HttpStatusCode.ServiceUnavailable)]
+    [InlineData("sprk_event", "right", ReadAndAppendTo, HttpStatusCode.OK)]
+    [InlineData("sprk_event", "right", AccessRights.Read, HttpStatusCode.Forbidden)]
+    [InlineData("sprk_event", "right", AccessRights.AppendTo, HttpStatusCode.Forbidden)]
+    [InlineData("sprk_event", "right", null, HttpStatusCode.ServiceUnavailable)]
+    [InlineData("sprk_analysis", "family", ReadAndAppendTo, HttpStatusCode.OK)]
+    [InlineData("sprk_analysis", "family", AccessRights.Read, HttpStatusCode.Forbidden)]
+    [InlineData("sprk_analysis", "family", AccessRights.AppendTo, HttpStatusCode.Forbidden)]
+    [InlineData("sprk_analysis", "family", null, HttpStatusCode.ServiceUnavailable)]
+    [InlineData("sprk_event", "matter", ReadAndAppendTo, HttpStatusCode.OK)]
+    [InlineData("sprk_event", "matter", AccessRights.Read, HttpStatusCode.Forbidden)]
+    [InlineData("sprk_event", "matter", AccessRights.AppendTo, HttpStatusCode.Forbidden)]
+    [InlineData("sprk_event", "matter", null, HttpStatusCode.ServiceUnavailable)]
+    public async Task Send_AMessageAboutARecordOfAFamily_NeedsReadAndAppendToOnTheFamily_AsOnAMatter(
+        string table, string under, AccessRights? held, HttpStatusCode expected)
+    {
+        var (record, coreSet, core) = ARecordUnder(table, under);
+        if (held is { } rights)
+            _host.Probe.Grant(coreSet, core, rights);
+        else
+            _host.Probe.DoNotAnswer(core);
+
+        var response = await SendMessageNaming((table, record));
+
+        if (expected == HttpStatusCode.ServiceUnavailable)
+        {
+            await ShouldBeTheAccessCheckUnavailable(response, core);
+            AssertNothingSent();
+            return;
+        }
+
+        await ShouldAnswerTheSend(response, expected);
+        _host.Probe.Calls.Should().ContainSingle(c => c == $"rights {coreSet}({core})");
+        (await response.Content.ReadAsStringAsync()).Should().NotContain(core.ToString());
+        _host.Shares.Verify(
+            s => s.GetPrincipalRightsOrUnknownAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()),
+            Times.Never, "the route has checked every record the Message is filed under");
+    }
+
+    /// <summary>A Task of a matter and of a family: the sender needs both rights on both.</summary>
+    [Theory]
+    [InlineData(ReadAndAppendTo, ReadAndAppendTo, HttpStatusCode.OK)]
+    [InlineData(ReadAndAppendTo, AccessRights.AppendTo, HttpStatusCode.Forbidden)]
+    [InlineData(AccessRights.AppendTo, ReadAndAppendTo, HttpStatusCode.Forbidden)]
+    public async Task Send_AMessageAboutATaskOfAMatterAndAFamily_NeedsBoth(
+        AccessRights onTheMatter, AccessRights onTheFamily, HttpStatusCode expected)
+    {
+        var (task, _, family) = ARecordUnder("sprk_event", "family");
+        var matter = _host.CoreRecords.MatterOf[task] = Guid.NewGuid();
+        _host.Probe.Grant(MatterSet, matter, onTheMatter);
+        _host.Probe.Grant(FamilySet, family, onTheFamily);
+
+        var response = await SendMessageNaming(("sprk_event", task));
+
+        await ShouldAnswerTheSend(response, expected);
+        if (expected == HttpStatusCode.OK)
+            _host.Probe.Calls.Should().Contain([$"rights {MatterSet}({matter})", $"rights {FamilySet}({family})"]);
+    }
+
+    /// <summary>
+    /// A Message into the conversation of a Task whose sender does not read the Task's family, right's family or matter is itself asked
+    /// about: read, it is sent; not read, it is taken back with the 403; not answered, it is taken back and may be tried again.
+    /// </summary>
+    [Theory]
+    [InlineData("family", AccessRights.Read, HttpStatusCode.OK)]
+    [InlineData("family", AccessRights.None, HttpStatusCode.Forbidden)]
+    [InlineData("family", null, HttpStatusCode.ServiceUnavailable)]
+    [InlineData("right", AccessRights.Read, HttpStatusCode.OK)]
+    [InlineData("right", AccessRights.None, HttpStatusCode.Forbidden)]
+    [InlineData("right", null, HttpStatusCode.ServiceUnavailable)]
+    [InlineData("matter", AccessRights.Read, HttpStatusCode.OK)]
+    [InlineData("matter", AccessRights.None, HttpStatusCode.Forbidden)]
+    [InlineData("matter", null, HttpStatusCode.ServiceUnavailable)]
+    public async Task Send_AMessageIntoAThreadOnATaskOfAFamily_WhoseSenderDoesNotReadTheFamily_IsAskedAbout_AsOnAMatter(
+        string under, AccessRights? onTheMessage, HttpStatusCode expected)
+    {
+        var (thread, message) = (Guid.NewGuid(), Guid.NewGuid());
+        var (task, coreSet, core) = ARecordUnder("sprk_event", under);
+        VisibleThreadAnchoredTo(thread, ("sprk_regardingevent", task));
+        TheMessageIs(message);
+        SenderHolds(coreSet, core, AccessRights.None);
+        SenderHolds("sprk_communications", message, onTheMessage);
+
+        var response = await SendInto(thread);
+
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(expected, body);
+        VerifyTheSendersRightsWereAsked(coreSet, core, Times.Once());
+        body.Should().NotContain(core.ToString()).And.NotContain(task.ToString());
+        if (expected != HttpStatusCode.OK)
+        {
+            body.Should().Contain(expected == HttpStatusCode.Forbidden
+                ? CommunicationRecordAuthorizationFilter.SendDenyReasonCode
+                : Sprk.Bff.Api.Services.Communication.CommunicationService.MessageNotSavedCode);
+        }
+
+        _host.Entities.Verify(
+            e => e.DeleteAsync("sprk_communication", message, It.IsAny<CancellationToken>()),
+            expected == HttpStatusCode.OK ? Times.Never() : Times.Once());
+    }
+
+    /// <summary>A sender who reads the family reads the Message: nothing more is asked.</summary>
+    [Fact]
+    public async Task Send_AMessageIntoAThreadOnATaskOfAFamily_WhoseSenderReadsTheFamily_AsksNothingAboutTheMessage()
+    {
+        var (thread, message) = (Guid.NewGuid(), Guid.NewGuid());
+        var (task, _, family) = ARecordUnder("sprk_event", "family");
+        VisibleThreadAnchoredTo(thread, ("sprk_regardingevent", task));
+        TheMessageIs(message);
+        SenderHolds(FamilySet, family, AccessRights.Read);
+        SenderHolds("sprk_communications", message, AccessRights.None);
+
+        await ShouldAnswerTheSend(await SendInto(thread), HttpStatusCode.OK);
+
+        VerifyTheSendersRightsWereAsked("sprk_communications", message, Times.Never());
+    }
+
+    /// <summary>A Task or an analysis its sender may use, and the core record it belongs to.</summary>
+    private (Guid Record, string CoreSet, Guid Core) ARecordUnder(string table, string under)
+    {
+        var (record, core) = (Guid.NewGuid(), Guid.NewGuid());
+        (under == "matter" ? _host.CoreRecords.MatterOf : _host.CoreRecords.IpFamilyOf)[record] = core;
+        if (under == "right")
+            _host.CoreRecords.IpRightOf[record] = Guid.NewGuid();
+        _host.Probe.Grant(table == "sprk_event" ? "sprk_events" : "sprk_analysises", record, ReadAndAppendTo);
+        return (record, under == "matter" ? MatterSet : FamilySet, core);
+    }
+
     // ── #4654: a Message into a conversation on an invoice is filed under the invoice's matter too, which its sender need not hold ──
 
     /// <summary>A member of the invoice without its matter may reply, as long as they can read the filed Message.</summary>
