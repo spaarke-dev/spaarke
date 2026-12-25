@@ -34,7 +34,7 @@ Every active project lands code on the dev BFF, and a deploy ships all of master
 2. **Gates 4–6** from that worktree.
 3. **Snapshot:** `pwsh -File scripts/Save-BffDevRollbackSnapshot.ps1` from the orchestrator's own worktree. Record the live ProductVersion and the snapshot folder; that worktree keeps the snapshot.
 4. **Deploy:** `scripts/Deploy-BffApi.ps1 -Environment dev`, run from `C:\wtbffe-<sha>`.
-5. **Read-back:** `pwsh -File scripts/Test-BffDevDeployReadback.ps1`. Expect the ProductVersion to carry the approved SHA, /healthz 200, /healthz/dataverse 200 and anonymous /api/me 401. Then re-check the settings (gate 6): the count must be unchanged.
+5. **Read-back:** `pwsh -File scripts/Test-BffDevDeployReadback.ps1`. Expect the ProductVersion to carry the approved SHA, `on origin/master: yes` (the script exits 1 otherwise), /healthz 200, /healthz/dataverse 200 and anonymous /api/me 401. Then re-check the settings (gate 6): the count must be unchanged.
 6. **After-notices** to every peer: SHA, receive time, readback, rollback target. Projects with post-deploy work (a field-mapping re-seed, an ebilling import) run it in their own session with the owner's OK there; the orchestrator never runs it for them.
 7. **Gate:** the coordinator watches 30 minutes from the receive time (5xx, OWNERSHIP-REFUSED, SECURE-CENSUS, the external routes split out). Report PASS or FAIL to the peers.
 8. **Record** a section in the orchestrator's rollout record: content, CI, go, OKs, checks, snapshot, deploy, readback, notices, gate, rollback.

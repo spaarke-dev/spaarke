@@ -97,7 +97,7 @@
     <criterion testable="true">All ArchTests and actionlint pass.</criterion>
   </acceptance-criteria>
 
-  <notes>nightly-health.yml mirrors the shard matrix; TestShardFilterSyncGuardTests must stay green after the edit.</notes>
+  <notes>nightly-health.yml mirrors the shard matrix; TestShardFilterSyncGuardTests must stay green after the edit. 2026-12-23, relayed: issue 1821 (branch claude/mutation-nightly-split-1821-6aad6e) splits the 190-minute mutation job into one scope job, a matrix of heavy jobs and a combining job. If merged, the 190-minute constraint above no longer describes the workflow: review its max-parallel against the heavy slot count when it moves.</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

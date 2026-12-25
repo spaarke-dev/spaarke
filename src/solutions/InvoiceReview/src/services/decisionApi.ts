@@ -29,7 +29,7 @@ import type { AuthenticatedFetchFn } from '@spaarke/auth';
 // Task 095f-2e2b: `GET /api/finance/invoices/{invoiceId}/correction-prefill` uses the shared library's type and reader (one contract: the
 // one the corrected-invoice wizard itself reads).
 import { readCorrectionPrefill, type CorrectionPrefill } from '@spaarke/ui-components';
-import { toFailure, type ApiFailure, type ApiResult } from './invoiceReviewApi';
+import { isRightsUnanswered, toFailure, type ApiFailure, type ApiResult } from './invoiceReviewApi';
 import { isNoteRefusal, noteMember } from './noteModel';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -507,9 +507,9 @@ export const isFinishStaleRefusal = (f: ApiFailure): boolean =>
 /**
  * Review round 3: the server's DEFINITE refusal of an Override or Return: a 4xx that is not an unknown outcome (`isBlockedOutcomeUnknown`), not
  * a refused note (400 note codes: the form is fixed and sent again), not one of the two transient 409s (`in_progress`, `still_processing`), and
- * not a 401, 408 or 429 (sign-in expired, timed out, rate limited: the same request can still finish later).
+ * not a 401, 408, 429 or a 403 whose rights check got no answer (the same request can still finish later).
  * `decision_conflict`, `record_refused`, `findings_too_large`, `not_blocked`, `already_returned`, `already_overridden`, `invoice_not_held`
- * and a 403 are all this. A repeat answered so will never finish, so a lock kept for it has to be released. A 5xx is never definite here.
+ * and any other 403 are all this. A repeat answered so will never finish, so a lock kept for it has to be released. A 5xx is never definite here.
  */
 export const isBlockedDefiniteRefusal = (f: ApiFailure): boolean =>
   f.status >= 400 &&
@@ -519,6 +519,7 @@ export const isBlockedDefiniteRefusal = (f: ApiFailure): boolean =>
   f.status !== 401 &&
   f.status !== 408 &&
   f.status !== 429 &&
+  !isRightsUnanswered(f) &&
   !isBlockedOutcomeUnknown(f) &&
   !isNoteRefusal(f) &&
   !(f.status === 409 && (f.errorCode === CODE_BLOCKED_IN_PROGRESS || f.errorCode === CODE_BLOCKED_STILL_PROCESSING));

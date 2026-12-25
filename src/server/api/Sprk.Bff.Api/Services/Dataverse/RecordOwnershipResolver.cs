@@ -59,6 +59,7 @@ using System.Collections.Concurrent;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Invariants;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Communication.Access;
@@ -671,6 +672,18 @@ public sealed record RecordOwnershipContext
     {
         ArgumentNullException.ThrowIfNull(row);
         return ParentsOf(row.Attributes, row.LogicalName);
+    }
+
+    /// <summary>
+    /// The records a row is filed under, for field mapping: <see cref="ParentsOf(IEnumerable{KeyValuePair{string, object}}, string?)"/>
+    /// without the lookups that count for the Secure decision only (<see cref="RecordOwnershipResolver.IsSecureOnlyParent"/>). The
+    /// field-mapping push leaves the same lookups out. Never used for the Secure decision, which reads every parent; the
+    /// owner's primary order leaves the same lookups out itself (<see cref="OrderedParentsOf"/>).
+    /// </summary>
+    public static IReadOnlyList<RecordOwnershipParent> FilingParentsOf(IEnumerable<KeyValuePair<string, object>> fields, string? table)
+    {
+        ArgumentNullException.ThrowIfNull(fields);
+        return ParentsOf(fields.Where(f => !RecordOwnershipResolver.IsSecureOnlyParent(table, f.Key)), table);
     }
 
     /// <summary>
@@ -2674,86 +2687,15 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
     /// organization-owned reference tables (<c>sprk_recordtype_ref</c>), which have no owning business unit at all.
     /// Pinned by test; a table added here must be UserOwned (a parent with no owning business unit refuses).
     /// </remarks>
-    public static readonly IReadOnlyList<string> OwnershipParentEntities =
-    [
-        "sprk_project",
-        "sprk_matter",
-        "sprk_workassignment",
-        "sprk_servicerequest",
-        "sprk_agreement",
-        "sprk_analysis",
-        "sprk_billingevent",
-        "sprk_budget",
-        "sprk_communication",
-        "sprk_document",
-        "sprk_event",
-        "sprk_invoice",
-        "sprk_kpiassessment",
-        "sprk_memo",
-        // unified-access-control-r2 #2084 (owner round 102 item 4): a rule scoped to a matter is that matter's child, and the
-        // parent of its versions. sprk_policyversion is NOT listed: it is a lineage child only (SecureChildLineage), like
-        // sprk_signal, because Signals and Decision Records name the version they cite, which files nothing.
-        "sprk_policy",
-        // ebilling-r1 task 089a (procedure model 5.2): a Procedure assignment is its record's child, and a record-scoped rule
-        // set is its record's child and the parent of its rules. Both UserOwned (live spaarkedev1 2026-11-03).
-        "sprk_procedureassignment",
-        "sprk_reportcard",
-        "sprk_ruleset",
-        "sprk_spendsignal",
-        "sprk_spendsnapshot",
-        "sprk_todo",
-        // spaarke-data-onboarding-r1 task 036a (uac-r2 rulings 2026-12-08): an import batch is the parent of its approval Decision
-        // Record, its report StoredFile and its stage runs. UserOwned (task 011's script). Its answer is the configured batch approver
-        // team, not its business unit's (ResolveFromParentsAsync, ImportBatchApproverTeamAsync). A non-secure core of its own family,
-        // like the service request (NonSecureCoreRoots): not a reparentable child, no SecureChildLineage entry or target.
-        // A parent ONLY through ImportBatchFilingLookups: every other lookup to a batch (a landed row's stamp) is a citation.
-        "sprk_importbatch",
-    ];
-
-    private static readonly HashSet<string> ParentSet = new(OwnershipParentEntities, StringComparer.OrdinalIgnoreCase);
-
-    /// <summary>
-    /// #2084: lookups to an ownership-parent table that CITE rather than file — (table, column). A Signal names the rule that
-    /// raised it (<c>sprk_signal.sprk_policy</c>); it is filed under its subject and core record, never under the rule
-    /// (SecureChildLineage leaves the lookup out). Read as a parent, an all-matters rule owned in its author's business unit
-    /// would decide an ordinary Signal's team on an Unsecure, and a rule held by a Secure matter would pull a Signal about
-    /// another matter into isolation. The one predicate every parent derivation applies: <see cref="RecordOwnershipContext.ParentsOf(IEnumerable{KeyValuePair{string, object}}, string?)"/>
-    /// (and through it <see cref="RecordOwnershipContext.ParentsOf(Entity)"/> and <see cref="RecordOwnershipContext.ForChild"/>) and
-    /// <c>OwnedChildWrite.ParentsOf</c>.
-    /// </summary>
-    private static readonly HashSet<(string Table, string Column)> CitationLookups = new(
-        [("sprk_signal", "sprk_policy"),
-         // ebilling-r1 task 095a: a from-email submission's link to the .eml it was read from. The .eml is an ownership-parent table
-         // (sprk_document); read as a parent it would file the submission under the email (and under a Restricted email's isolation).
-         // The submission is filed under its core record only; the link is a plain reference (SubmissionSourceEmailLinkNotFilingGuardTests).
-         ("sprk_invoicesubmission", "sprk_sourceemaildocument"),
-         // ebilling-r1 task 089a (procedure model 5.2): a Procedure assignment names what it assigns, pins or excludes; it is
-         // filed under its record only. sprk_excludedpolicy targets an ownership-parent table (sprk_policy): read as a parent it
-         // would file the override under the rule (and under a record-scoped rule's isolation). The other two target tables that
-         // are no ownership parent; they are listed so the assignment's whole citation set is one declaration.
-         ("sprk_procedureassignment", "sprk_excludedpolicy"),
-         ("sprk_procedureassignment", "sprk_procedure"),
-         ("sprk_procedureassignment", "sprk_pinnedversion"),
-         // 089a review K7: a legacy uploaded rule set carries the document it was read from (RuleSetService stamps it). The document
-         // is an ownership-parent table; read as a parent it would file the set under that document (and under its record's
-         // isolation). A rule set is filed under its Procedure or core record only; the document link is provenance, not parentage.
-         // ebilling-r1 task 116: the column stays until Remove-EbillingSourceDocumentColumns.ps1 runs with -Delete (after this BFF is
-         // deployed); rows can still hold it until then. Remove this entry in the same change as that -Delete run, not before.
-         ("sprk_ruleset", "sprk_sourcedocument"),
-         // task 056 (field-mapping-server-write-path-r1). A private message's context reference decides where its two participants
-         // see it, never filing, ownership or secure-if-any. It is deliberately NOT a Secure-only lookup, because both participants
-         // are checked at send.
-         ("sprk_communication", PrivateContextColumns.Matter),
-         ("sprk_communication", PrivateContextColumns.Project),
-         ("sprk_communication", PrivateContextColumns.WorkAssignment)], CitationComparer.Instance);
+    public static readonly IReadOnlyList<string> OwnershipParentEntities = OwnershipParents.Tables;
 
     /// <summary>True when <paramref name="column"/> of <paramref name="table"/> cites a record rather than files the row under it.</summary>
     public static bool IsCitation(string? table, string? column) =>
-        table is not null && column is not null && CitationLookups.Contains((table, column));
+        OwnershipParents.IsCitation(table, column);
 
     /// <summary>
     /// <see cref="IsCitation(string?, string?)"/> for a lookup whose TARGET is known: also true for a lookup to an import batch
-    /// (<c>sprk_importbatch</c>) that is not one of <see cref="ImportBatchFilingLookups"/>. The batch is an ownership parent only
+    /// (<c>sprk_importbatch</c>) that is not one of <see cref="OwnershipParents.IsImportBatchFiling"/>. The batch is an ownership parent only
     /// for the rows filed under it; every other row that names a batch (a landed row's <c>sprk_importbatch</c> stamp, written by
     /// <c>BulkRecordWriter</c> on every landing table) cites it, and that lookup never decides the row's owner. Every derivation
     /// that reads a row's lookups with their targets asks this overload: <see cref="RecordOwnershipContext.ParentsOf(IEnumerable{KeyValuePair{string, object}}, string?)"/>,
@@ -2761,39 +2703,22 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
     /// re-file's (<see cref="OwnershipParentColumnsOf"/>, <see cref="ReparentAsync"/>) and the family reader.
     /// </summary>
     public static bool IsCitation(string? table, string? column, string? target) =>
-        IsCitation(table, column)
-        || (IsImportBatch(target) && !IsImportBatchFiling(table, column));
-
-    /// <summary>
-    /// spaarke-data-onboarding-r1 task 036a (uac-r2 gate review): the ONLY (child table, lookup column) pairs that file a row under an
-    /// import batch — its approval Decision Record, its stage runs and its report StoredFile. Any other lookup to a batch is a
-    /// citation (<see cref="IsCitation(string?, string?, string?)"/>), and the resolver drops a batch parent from the question of
-    /// any other child table (<see cref="ImportBatchFilingTables"/>).
-    /// </summary>
-    private static readonly HashSet<(string Table, string Column)> ImportBatchFilingLookups = new(
-        [("sprk_decisionrecord", "sprk_regardingimportbatch"),
-         ("sprk_processingjob", "sprk_importbatch"),
-         ("sprk_storedfile", "sprk_importbatch")], CitationComparer.Instance);
-
-    /// <summary>The child tables of <see cref="ImportBatchFilingLookups"/>.</summary>
-    private static readonly HashSet<string> ImportBatchFilingTables = new(
-        ImportBatchFilingLookups.Select(l => l.Table), StringComparer.OrdinalIgnoreCase);
+        OwnershipParents.IsCitation(table, column, target);
 
     /// <summary>True when <paramref name="column"/> of <paramref name="table"/> files the row under an import batch
-    /// (<see cref="ImportBatchFilingLookups"/>).</summary>
-    public static bool IsImportBatchFiling(string? table, string? column) =>
-        table is not null && column is not null && ImportBatchFilingLookups.Contains((table.Trim(), column.Trim()));
+    /// (<see cref="OwnershipParents.IsImportBatchFiling"/>).</summary>
+    public static bool IsImportBatchFiling(string? table, string? column) => OwnershipParents.IsImportBatchFiling(table, column);
 
-    /// <summary>True when <paramref name="table"/> may have an import batch as an ownership parent (<see cref="ImportBatchFilingTables"/>).</summary>
-    internal static bool MayBeFiledUnderImportBatch(string? table) =>
-        !string.IsNullOrWhiteSpace(table) && ImportBatchFilingTables.Contains(table.Trim());
+    /// <summary>True when <paramref name="table"/> may have an import batch as an ownership parent
+    /// (<see cref="OwnershipParents.MayBeFiledUnderImportBatch"/>).</summary>
+    internal static bool MayBeFiledUnderImportBatch(string? table) => OwnershipParents.MayBeFiledUnderImportBatch(table);
 
     private static bool IsImportBatch(string? table) =>
         string.Equals(table?.Trim(), ImportBatchEntity, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// UAC task 194b V-fix 3 (coordinator ruling, 2026-10-28): lookups to an ownership-parent table that count for
-    /// SECURE-IF-ANY only — (table, column). The opposite rule to <see cref="CitationLookups"/>: a citation is left out of
+    /// SECURE-IF-ANY only — (table, column). The opposite rule to a citation (<see cref="IsCitation"/>): a citation is left out of
     /// secure-if-any; one of these is IN secure-if-any and OUT of the primary order. An editable copy's link to the
     /// byte-identical canonical it was saved as (<c>sprk_document.sprk_canonicaldocument</c>, Compose and Office): a copy of
     /// Secure content is Secure, but an ordinary canonical never decides the copy's business unit — following it would hand
@@ -2889,7 +2814,7 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
 
     /// <summary>True when a lookup to <paramref name="entityLogicalName"/> files a child under a parent for ownership.</summary>
     public static bool IsOwnershipParent(string? entityLogicalName) =>
-        !string.IsNullOrWhiteSpace(entityLogicalName) && ParentSet.Contains(entityLogicalName);
+        OwnershipParents.Contains(entityLogicalName);
 
     /// <summary>
     /// True for a CHILD table whose owner a generic re-filing must re-derive: an ownership parent that is not itself a
@@ -5432,7 +5357,7 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
 
     /// <summary>
     /// The table-level fence behind <see cref="IsCitation(string?, string?, string?)"/>: a question about a row of a named child
-    /// table that is not one of <see cref="ImportBatchFilingTables"/> never takes an import batch as a parent, however the question
+    /// table that is not one of <see cref="OwnershipParents.MayBeFiledUnderImportBatch"/> never takes an import batch as a parent, however the question
     /// was built (a writer's own parent list included). A question that names no child table (a content row of the batch,
     /// <see cref="RecordOwnershipContext.ContentOf"/>) is unchanged.
     /// </summary>

@@ -2,6 +2,117 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-24 — Dev BFF build 100: `437893234b` (master)
+
+- **Contents since 99:** #4555, #4566, #4584. No setting, schema or infrastructure step.
+- **Checks before:** master CI green (19 job logs, 0 failed, 86,110 passed; fewer than on 99 because #4579 stopped running the seam tests twice, no test file deleted); uac-r2 AGREE at the exact SHA; every project's OK; both schema verifies exit 0; 245 settings; four switches absent; no open intake job; 0 matters and 0 projects created since 03:55Z.
+- **Build:** ahead in `C:\wtbffe-43789323b`, 185 files, all 7 widgets embedded (record-card and record-create included, uac-r2's condition). Deployed with `-SkipBuild` 05:26:46Z to 05:29:04Z.
+- **Read-back:** ProductVersion exact; healthz and healthz/dataverse 200; `/api/me` 401; the new project-to-matter link route 401 without a token; 245 settings; four switches absent. Application started 05:28:30Z. First messages: no 5xx, no exception, no widget or record tool error.
+- **Watch:** PASS, 05:28:30Z to 05:58:30Z. 49 requests, no 5xx, no 403, none of the peers' warning messages. One exception: a 15-second timeout in `NoAccessShareReconciliationJob` at 05:45:15Z; the same job has had it once or twice a day since at least 2026-12-18, so it is not from this build. uac-r2 (from the code): harmless, the job runs every 5 minutes and repeats the work. Tell uac-r2 if two runs in a row fail (`[NO-ACCESS-RECON] heartbeat status=error`) or it happens clearly more often than twice a day. Very light traffic: record create and update, pre-fill, finance, filing, share writes, decisions and the intake engine are not proven.
+- **Console `sprk_spaarkeai`:** live 06:05:12Z, 6,690,636 bytes, sha256 `c482fef0…ea6209e`, read back identical. It is the workflow's own build of `3442e94243`; no Console input changed from there to `437893234b`. Rollback: `sprk_spaarkeai-20261224T041845Z.html` (`35ec5014ab`). **If the BFF goes back to 99, restore this too.**
+- **`sprk_procedurespage` (with #4583):** built from `437893234b`, live 06:05:34Z, 1,331,482 bytes, sha256 `21739acf…2e4966`, read back identical. Rollback: `sprk_procedurespage-20261224T042846Z.html`. ebilling's browser check: PASS ("Choose a firm"; both missing-firm cases refused next to the field; no record created). #4584 has no browser check: only automated tests cover a save that times out.
+- **Peers' checks:** contracts-r2, read-only: PASS (agent and matter profiles, 401 without a token, 39 MCP tools as expected). Not checked by it: tool calls, profile writes, a non-admin caller, contract reviews. ebilling, ~13:08Z (its report, with the owner's yes for the irreversible steps): PASS for the rest of #4506 and #4573: draft card deleted with its rates, card published, version published and in force, Rule Review read-only without a Draft version. messaging-r4 (its report): a Direct message with a file PASS (recipient reads the file, a non-participant cannot); the code changed for #4501 was not reached and stays unproven.
+- **Rollback target:** build 99, `deploy/rollback/wwwroot-20261224T043812Z`.
+
+## 2026-12-24 — Console `sprk_spaarkeai` at `3442e94243` (merge workflow, #4566): ahead of the BFF, RESTORED to `35ec5014ab`
+
+- Published by run 51504065906; modified 03:55:04Z, 6,690,636 bytes, sha256 `c482fef0…ea6209e`. Found at ~04:13Z; nobody was told before.
+- **Problem:** the Create Matter and Create Project dialogs now link a project and a matter with `PUT /api/v1/child-records/sprk_project/{id}/matters/{id}`, which build 99 does not have. By the code, the record is created and only the link fails (not tried on dev). mcp-r3's stated order was BFF first; the workflow does not know it.
+- **Worse than first read (field-mapping, by the code):** the project is not filed under the matter either, so its access would not follow the matter, and the dialog's warning does not say so.
+- **Restored 04:18:45Z,** during build 99's watch because of that: `Deploy-WebResourceInline.ps1` with `sprk_spaarkeai-20261224T012852Z.html`. Read-back: 6,688,997 bytes, sha256 `c8b40fc1…` = the saved copy; the new call is gone. mcp-r3 and field-mapping agreed; #4566 is the only change taken back.
+- **Affected records: none.** No `sprk_matter` or `sprk_project` was created on dev from 03:55:00Z to 04:19:17Z. A tab opened in that time keeps the new Console until it is reloaded, so check once more before build 100.
+- `sprk_creatematterwizard` and `sprk_createprojectwizard` (live since 2026-12-10) do not have the new call; do not publish them from `3442e94243` or later before build 100.
+- **After build 100:** publish the Console again from the build's commit or later.
+
+## 2026-12-24 — Dev BFF build 99 at master `d5723217e0` (merge of #4506): LIVE, watch PASSED
+
+- **Content since build 98:** #4578, #4525, #4577, #4506.
+- **CI:** Router UNIT_TESTS pass; 19 of 19 job logs read, 0 failed, 89,188 passed.
+- **OKs for this SHA:** uac-r2 AGREE (access review); rules-engine, intake, contracts-r2, word-add-in, messaging, ontology, ai-consolidation, ebilling; field-mapping and data-onboarding by their own requests; provisioning standing.
+- **Gates:** content checks clean; both schema verifies PASS; 245 settings; the four switches absent (off); no open intake job, checked again seconds before the deploy.
+- **Deploy:** built first in the clean worktree `C:\wtbffe-d5723217b` with the deploy script's own build steps (all 5 widgets embedded), then `Deploy-BffApi.ps1 -Environment dev -SkipBuild`, 03:52:54Z, exit 0. Splitting the two puts the intake check right before the restart instead of about 15 minutes earlier. The build has 185 files against 190 on the server; the 5 extra (`_backup.filter` and four `appsettings*.json`) are old leftovers no build produces.
+- **Application started 03:54:09Z. Read-back 03:54:43Z:** exact ProductVersion, healthz 200, healthz/dataverse 200, anonymous /api/me 401, 245 settings, the four switches still absent.
+- **Watch 03:54:09Z to 04:24:10Z: PASS.** 50 requests, no 5xx, no exceptions, no job failures, no refused ownership, no `[RULES-` codes, no unread external flags, no missing registrations, no trace of the switched-off jobs, no 403. SECURE-CENSUS count as in builds 97 and 98. Health 200/200 afterwards. **Very light traffic:** no finance, family read, reminder, decision plan, filing, share or intake engine request came in, so those paths are unproven on this build.
+- **Peers' checks (their reports):**
+  - contracts-r2: PASS, read-only, same results as on 98. Profile routes 401/200/404 as expected; MCP tool list 31 tools. Not checked: tool calls, profile writes, a non-admin caller, contract reviews (off).
+  - ebilling: import side PASS in the browser (rates per version, publishing without rates blocked, a faulty workbook refused with its position, two valid imports, stored rates of the first match). Not checked, needs the owner's yes because it cannot be undone: publishing rates, deleting a draft, publishing the version. Three small display faults, ebilling files them.
+- **`sprk_procedurespage` from the same commit: LIVE 04:28:46Z,** 1,331,087 bytes, sha256 `3f904e2f…db2272` = the build. Rollback `sprk_procedurespage-20261216T040501Z.html` (only together with build 98 or as a page fix). Next: ebilling's browser check, then the page again with #4583.
+- **Rollback target:** build 98 `35ec5014ab`, snapshot `deploy/rollback/wwwroot-20261224T030605Z` in this worktree.
+
+## 2026-12-24 — Dev BFF build 98 at master `35ec5014ab` (merge of #4397): LIVE, watch PASSED
+
+- **Content since build 97's master base:** #4513, #4480, #4450, #4463, #4515, #4507, #4540, #4535, #4534, #4549, #4550, #4568, #4569, #4572, #4397. The first pure-master build on dev since build 89; it contains every commit of build 97.
+- **CI:** run 51482362215 green, Router UNIT_TESTS pass, "Failed: 0" in every test job log.
+- **OKs for this SHA:** uac-r2 AGREE (access review); contracts-r2, intake, data-onboarding, word-add-in, rules-engine, messaging, field-mapping, ebilling, ontology, ai-consolidation; provisioning standing.
+- **Gates:** content checks clean; both schema verifies PASS; 245 settings; `Rules:IpRenewals`, `Rules:MissSweep`, `Rules:ReminderSweep` and `ContractAgents:EngineOperations` switches absent (off); no open intake run.
+- **Deploy:** `Deploy-BffApi.ps1 -Environment dev` from `C:\wtbffe-35ec5014`, exit 0; 4 critical files match by sha256; application started 02:22:55Z.
+- **Read-back 02:23:43Z:** ProductVersion `1.0.0+35ec5014ab…`, healthz 200, healthz/dataverse 200, anonymous /api/me 401, 245 settings, the four switches still absent.
+- **Watch 02:22:55Z to 02:53Z: PASS.** 97 requests, no 5xx, no exceptions, no job failures, no refused ownership, no `[RULES-` codes, no unread external flags, no missing registrations, no trace of the switched-off jobs. 401s: anonymous probes only, no 403. SECURE-CENSUS count is the same as in build 97's first 30 minutes. Health 200/200 afterwards. **Light traffic:** no refused share write, intake engine job or contract review happened, so those paths are unproven on this build. p95 is 4.1 s against 7 ms, but the two windows are not comparable (47 requests then, mostly probes; this one holds the peers' save, filing and profile checks).
+- **Peers' checks (their reports):**
+  - intake: PASS, the Console shows a closed decision correctly. Not run: #4550's failure cases (unit tests only), the non-internal reader view and the first engine job (both need the owner's sign-in).
+  - contracts-r2: PASS, read-only. Profile routes 401 without a token, 200 signed in, 404 for a missing matter; MCP tool list 31 tools. Not checked: tool calls, profile writes, a non-admin caller, contract reviews (off).
+  - word-add-in: no rollback needed; no failed calls (02:26–02:29Z; one save and three changes, indicative only). Build 97 in brackets. New email save 11.2 s, 54 calls (16.5 s, 64), about 2.4 s of the gain from one call that was unusually slow on 97. Filing changes: 28.2 s, 195 calls (22.4 s, 239), first after the restart, six slow Dataverse calls, cause unknown; 20.2 s, 222 (19.2 s, 238); 19.8 s, 222 (19.8 s, 238).
+- **Rollback target:** build 97 `edd015abb0`, snapshot `deploy/rollback/wwwroot-20261224T013108Z` in this worktree.
+
+## 2026-12-24 — Console `sprk_spaarkeai` at master `35ec5014ab` (automatic, #4397)
+
+- **How:** the "Deploy SpaarkeAi" workflow (run 51482361964) started by itself on the merge of #4397, because of one shared types file. Not requested here.
+- **Read-back:** modified 01:28:52Z, 6,688,997 bytes, sha256 `c8b40fc1…2d1f05e`; the #4565 marker is present. Compared with the workflow's result (success), not with a local build.
+- **Rollback target:** `C:\code_files\spaarke-restore-points\dev\webresources\sprk_spaarkeai-20261223T233039Z.html` (the previous live page). The new one is saved as `…-20261224T012852Z.html`.
+
+## 2026-12-24 — PCF CommunicationConversationPanel 1.18.19 at master `31c3b40c7d` (#4574)
+
+- **Asked by:** field-mapping-r1. messaging-r4 agreed. Brings the #4565 thread list to the panel.
+- **Build:** detached worktree `C:\wtpcf-31c3b40c`, fresh shared libraries and `build:prod`; equal to the committed bundle apart from CR; paging marker present.
+- **Import:** `Import-SolutionScoped.ps1`, solution 1.18.19, job 01:04:06Z 100%, no failures. The live bundle before it was the saved 1.18.18.
+- **Read-back:** `cc_Spaarke.Controls.CommunicationConversationPanel/bundle.js` modified 01:04:29Z, 806,011 bytes, sha256 `9c95cf99…0b707ec6` = the build.
+- **Check after deploy:** field-mapping's. Not seen in a browser from here.
+- **Rollback target:** solution 1.18.18 (source `b6e96807ac`); live bytes `C:\code_files\spaarke-restore-points\dev\webresources\cc_Spaarke.Controls.CommunicationConversationPanel__bundle.js-20261223T221109Z`.
+
+## 2026-12-24 — `sprk_rulereviewpage` at master `7252a4c725` (#4573)
+
+- **Asked by:** ebilling-r1. ontology-r1 and uac-r2 agreed at the merged head (reported by ebilling). No BFF, schema, form or role change.
+- **Build:** detached worktree `C:\wtrr-7252a4c7`. Marker `publish-in-procedures` in the build, absent from the old page. The new read (`sprk_procedureversion.sprk_status`) works on dev.
+- **Read-back:** modified 00:44:11Z, 1,339,798 bytes, sha256 `f8cbc4f9…20ea2004` = the build.
+- **Check after deploy (reported by ebilling, 2026-12-24):** half done, no rollback needed. Passed: a Procedure with a Draft version shows no Publish button, and its rule stays editable. **Not tested yet:** a Procedure with no Draft version (rules read-only); it means retiring a test draft for good, so ebilling asks the owner first.
+- **Rollback target:** `C:\code_files\spaarke-restore-points\dev\webresources\sprk_rulereviewpage-20261223T230348Z.html`.
+
+## 2026-12-24 — `sprk_communicationconversationpage.html` at master `668569bc6b` (#4565)
+
+- **Asked by:** field-mapping-r1. messaging-r4 (page owner) agreed, dev only.
+- **Build:** detached worktree `C:\wtcp-668569bc` (Auth and UI.Components built, Communication.Components installed, then the page). The paging marker "Couldn't load more threads." is new; #4549's marker `RecipientsNotReached` is still there.
+- **Read-back:** modified 00:17:42Z, 1,556,969 bytes, sha256 `6a77bfd5…c22fec28` = the build.
+- **`sprk_spaarkeai` (merge workflow):** modified 2026-12-23 23:30:39Z, 6,688,985 bytes, sha256 `237ea0da…b4cd8f`, paging marker present.
+- **Check after deploy:** field-mapping's. Not seen in a browser from here.
+- **Rollback target:** `C:\code_files\spaarke-restore-points\dev\webresources\sprk_communicationconversationpage-20261223T200737Z.html`.
+- **Still open for #4565:** the CommunicationConversationPanel PCF, after a bump to 1.18.19.
+
+## 2026-12-24 — Procedure ribbons at master `febf5ce7b1` (#4570): imported, NOT live in the app
+
+- **Asked by:** ebilling-r1. uac-r2 and ontology-r1 agreed at the merged head (reported by ebilling).
+- **Import:** `Deploy-EbillingProcedureRibbon.ps1`, both dry runs clean. `sprk_procedureversion` 00:00:31Z (its `-Apply` verified once, later `-Verify` runs failed); `sprk_procedure` 00:13:18Z (`-Apply` exit 1 on its own check, after the import). Both jobs 100%, no failures. One extra scoped publish of the version table at ~00:10Z changed nothing.
+- **Stored on dev (correct):** both display rules are the checked-in ones; the five New hides on Procedure; the three Assign hides on the version; Name and Owner still locked on both forms.
+- **Served:** `RetrieveEntityRibbon` still returns older rules on some servers. Known per-server cache lag, about 5 hours (`notes/lessons.md`). Recheck from ~05:20Z. No re-import: it restarts the wait. **Recheck 05:24:46Z to 05:25:54Z: not ready.** `sprk_procedureversion` 5 of 8 pass, `sprk_procedure` 2 of 8; the failures return the old command or display rule. More than 5 hours after both imports, so the lag is longer than noted. **Recheck 07:34:17Z to 07:36:47Z: PASS**, 8 of 8 for both tables. **But NOT live in the app:** ebilling's browser check at 07:40Z failed (version button hidden, "+ New" still on the Procedure form and grid). The app reads `GetClientMetadata`, a separate copy: at 07:49Z both FormExisting rules there still had `InvertResult=false`, the rule before #4570. Server side, so clearing a browser does not help. Fix used by darkmode-theme-r3 (`notes/deploy-041-theme-ribbon.md`): the owner runs Command checker > Regenerate ribbon metadata, about 15 minutes, then browsers clear their cache. No re-import.
+- **Rollback target** (`C:\code_files\spaarke-restore-points\dev`): `ProcedureVersionRibbons-rollback-20261223T235747Z`, `ProcedureRibbons-rollback-20261223T235825Z`.
+
+## 2026-12-23 — `sprk_rulereviewpage` at master `1d7c008fdf` (#4567)
+
+- **Asked by:** ebilling-r1. ontology-r1 and uac-r2 agreed at the merged head (reported by ebilling). No BFF, schema or role change.
+- **Build:** detached worktree `C:\wtrr-1d7c008f` (Auth, UI.Components and the page installed, then `npm run build`). New strings present in the build, absent from the old page. The page's new Dataverse query was run read-only on dev first: its columns exist.
+- **Deploy:** `Deploy-WebResourceInline.ps1`. The live copy was unchanged since the restore point. Read-back: modified 23:03:48Z, 1,338,833 bytes, sha256 `7c2600d1…7243c99` = the build.
+- **Also carried:** `43af3accdd` (shared Rule Review / Procedures code, 2026-12-21), not live before.
+- **Check after deploy (reported by ebilling, 2026-12-23):** passed in the browser: "Applies to" shows correctly, a save on a draft version holds after reload, and editing a published version is refused. No rollback.
+- **Rollback target:** `C:\code_files\spaarke-restore-points\dev\webresources\sprk_rulereviewpage-20261216T040530Z.html` (sha256 `f794204a…3fc83f64`).
+
+## 2026-12-23 — Procedure forms read-only and version ribbon at master `0f9153cd89` (#4562)
+
+- **Asked by:** ebilling-r1. ontology-r1 and uac-r2 agreed at the merged head (reported by ebilling). No BFF, schema or role change.
+- **1. `sprk_/scripts/apexport_ribbon.js` 1.4.0:** `Deploy-WebResourceInline.ps1`. The live copy before it was master's previous version (1.3.0). Read-back: modified 22:35:09Z, 25,508 bytes, sha256 `8e3c2219…7a1b91` = the committed file.
+- **2. Form lock:** `Deploy-EbillingFormsViews.ps1 -FormsOnly -Tables sprk_procedure,sprk_procedureversion`, after `-WhatIf`. Read-back: Name and Owner disabled on both main forms; compared with the restore point, only `disabled` differs; the other forms are unchanged.
+- **3. Version ribbon:** `Deploy-EbillingProcedureRibbon.ps1 -Table sprk_procedureversion`, dry run (no drift), `-Apply`, `-Verify` pass. Import job 22:40:15Z 100%, no failures. Effective ribbon: the Manage in Procedures page button is there; the form, grid and subgrid Assign buttons are absent.
+- **Check after deploy (reported by ebilling, 2026-12-23):** no rollback. Good: both forms locked, Assign gone from the version, the Procedure form's button opens the right Procedure. **Fault: the version form does not show its button** (its display rule is false on a read-only form), and "+ New" on the Procedure form opens a blank locked form. Fix: #4570, a second ribbon deploy after it merges.
+- **Rollback target** (`C:\code_files\spaarke-restore-points\dev`): `webresources\sprk___scripts__apexport_ribbon.js-20261216T061329Z`; `forms-procedure-20261223T223109Z`; `ProcedureVersionRibbons-rollback-20261223T223750Z`. Roll back the ribbon before the script, because the new button calls a function only 1.4.0 has.
+
 ## 2026-12-23 — Dev BFF OpenAI key rotation (settings only; done by claude-code-autonomy-r1, not by this session)
 
 - **What:** `Ai__OpenAiKey` and `DocumentIntelligence__OpenAiKey` on `spaarke-bff-dev` changed from plain values to Key Vault references. Restart 22:05Z, old key revoked 22:07Z (times and the owner's request as reported by that session). No code change: still build 97.
@@ -15,7 +126,7 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Build:** detached worktree `C:\wtpcf-b6e96807`, `Invoke-PcfBuildProd.ps1`. Both bundles equal the committed ones apart from line endings.
 - **Import:** `Import-SolutionScoped.ps1`, scoped publish. MessageActions 22:01Z and again 22:05Z (same ZIP; the repeat was not needed, see `lessons.md`); ConversationPanel 22:10Z. Jobs 100%, no failures.
 - **Read-back:** solutions 1.0.14 and 1.18.18. Live `bundle.js` = the build: MessageActions 713,453 bytes, sha256 `41b1c6a7…4aef826`, modified 22:06:33Z; ConversationPanel 803,133 bytes, sha256 `d3108f55…93b408b1e`, modified 22:11:09Z. The `customcontrols` rows still read 1.0.13 and 1.18.17: expected, not evidence.
-- **Check after deploy:** messaging's, in its own session, after a hard reload.
+- **Check after deploy (reported by messaging, 2026-12-23):** MessageActions passed on the Message main form (the "not reached" notice with a simulated server answer; one real test reply sent). ConversationPanel's behaviour on a form was **not tested**. #4502 closed; no rollback needed.
 - **Rollback target:** solutions 1.0.13 and 1.18.17, rebuilt from the parent of `b6e96807ac`. Previous live bytes: `C:\code_files\spaarke-restore-points\dev\webresources\cc_Spaarke.Controls.Communication*`.
 
 ## 2026-12-23 — `sprk_communicationconversationpage.html` and `sprk_spaarkeai` at master `095fe54491` (#4549)

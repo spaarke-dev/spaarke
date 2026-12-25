@@ -158,6 +158,7 @@
 - [xms_edov claim](entra-xms-edov-claim-2026-10-23.md) — needs email claim; absent vs false undocumented
 - [A9 dev Entra setup](entra-multitenant-api-a9-dev-setup-2026-10-19.md) — v2 token delta; AzureAd:Audience risk
 - [MCP server in .NET BFF + Copilot DA widget](mcp-server-dotnet-bff-copilot-widget-2026-11-05.md) — C# SDK 2.3.1 + official Extensions.Apps
+- [Copilot host file spikes (2026-12-12)](copilot-host-file-spikes-2026-12-12.md) — Cowork base64 150 MiB; Chat none; widget no file API; route limit binds; 413 UX unknown
 - [Copilot as Spaarke surface + Frontier](copilot-as-spaarke-surface-and-frontier-2026-11-05.md) — MCP Apps = summary+handoff not workspace (UX
 - [Law-dept benchmarks + OCG provisions](law-dept-benchmarks-ocg-2026-11-03.md) — ACC 2025 medians by revenue band; RRR rates
 - [SPE container type limit/delete](spe-container-type-limit-delete-2026-11-16.md) — 25/tenant, standard not deletable, create

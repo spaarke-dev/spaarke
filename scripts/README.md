@@ -578,6 +578,17 @@ Rationale + verification evidence: [`projects/spaarke-auth-v4-dataverse-MI/notes
 
 ## Operations & Security Scripts
 
+### `deploy/Open-ProdDeployWindow.ps1`
+**Purpose:** Open a time-limited production deploy window: gives a production deploy identity its Azure role for one deployment, then removes it
+**Usage:** 🟡 Occasional - each production deployment that runs in GitHub Actions
+**Lifecycle:** ✅ Maintained (tests: `tests/scripts/Open-ProdDeployWindow.Tests.ps1`)
+**Dependencies:** Azure CLI (`az login`) with the right to assign roles, GitHub CLI
+**Owner:** the repository owner only; it refuses to run inside a Claude Code session
+
+**Procedure:** `docs/procedures/production-release.md`, "Production deploy window". If a window was interrupted, run it with `-CloseOnly`.
+
+---
+
 ### `Rotate-Secrets.ps1`
 **Purpose:** Rotate secrets in Azure Key Vault for platform and customer vaults — handles Storage keys, Service Bus keys, Redis keys, and Entra ID client secrets with zero-downtime rotation
 **Usage:** 🟡 Occasional - Quarterly secret rotation or on-demand
@@ -615,6 +626,17 @@ Rationale + verification evidence: [`projects/spaarke-auth-v4-dataverse-MI/notes
 - `All` — All of the above
 
 **Audit:** Produces timestamped JSON audit log in `scripts/logs/secret-rotation-*.log`
+
+---
+
+### `ci-runners/` (self-hosted CI runner VMs)
+**Purpose:** Create, register, rebuild and clean the Linux VMs that run CI jobs: `Deploy-CiRunners.ps1` (Bicep), `Register-CiRunners.ps1`, `Redeploy-CiRunner.ps1`, and the scripts that run on the VM
+**Usage:** 🟡 Occasional - first deployment, weekly rebuild, and when a runner is unhealthy
+**Lifecycle:** ✅ Maintained (tests: `scripts/ci-runners/tests/`, `tests/scripts/Deploy-CiRunners.Tests.ps1`)
+**Dependencies:** Azure CLI (`az login`), Bicep; a runner registration token typed by the owner
+**Owner:** the release coordinator, after hand-over. Creating a VM and registering a runner need the repository owner's approval, and never while the repository is public
+
+**Procedure:** `scripts/ci-runners/README.md`. `cloud-init.yaml` is generated: edit its sources and run `Build-CloudInit.py`.
 
 ---
 
@@ -1541,6 +1563,20 @@ Detail: [`projects/unified-access-control-r2/notes/task-144-named-secure-owner-t
 ---
 
 ## Testing & Validation Scripts
+
+### `Test-RibbonAppFeed.ps1`
+**Purpose:** READ-ONLY. Checks the ribbon copy the app serves (`GetClientMetadata`), which lags `RetrieveEntityRibbon` (the copy the ribbon deploy scripts' `-Verify` reads) by hours. Exit 0 only when every named display rule has the expected `InvertResult` in every copy.
+**Usage:** 🟢 After every ribbon import, before calling the buttons live.
+**Lifecycle:** ✅ Maintained (added 2026-12-24 by `release-coordinator`)
+**Dependencies:** Azure CLI signed in with read access to the environment.
+**Owner:** release coordinator
+
+**Command:**
+```powershell
+& ./scripts/Test-RibbonAppFeed.ps1 -Entity sprk_procedure -Rules @{ 'sprk.sprk_procedure.FormExisting.DisplayRule' = $true }
+```
+
+---
 
 ### `Test-SpeContainerPermissionPaging.ps1`
 **Purpose:** Settles one open question — does `GET /storage/fileStorage/containers/{id}/permissions` actually emit `@odata.nextLink`? `unified-access-control-r2` task 024 fixed both ExternalAccess reads to follow it, but could only verify the CODE defect, not the exploitability: Microsoft documents `$skip`/`$top`/`$orderBy`/`$filter` and **not** `$skiptoken` for this endpoint, and the sample response carries no `nextLink`. **Read-only** — issues GETs, creates/modifies/deletes nothing.

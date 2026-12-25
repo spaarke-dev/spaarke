@@ -121,7 +121,7 @@ jobs:
   # --------------------------------------------------------------------------
   discover:
     name: Discover PCF controls
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci-light' || 'ubuntu-latest' }}
     outputs:
       matrix: ${{ steps.find.outputs.matrix }}
       count: ${{ steps.find.outputs.count }}
@@ -132,9 +132,11 @@ jobs:
       - name: Find PCFs with a build:prod script
         id: find
         shell: bash
+        env:
+          PCF_FILTER: ${{ inputs.pcf_filter }}
         run: |
           set -euo pipefail
-          filter='${{ inputs.pcf_filter }}'
+          filter="$PCF_FILTER"
           rows=()
           bad=0
           err_file="$(mktemp)"
@@ -254,7 +256,7 @@ jobs:
   build:
     name: ${{ matrix.pcf }}
     needs: discover
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci' || 'ubuntu-latest' }}
     continue-on-error: true
     strategy:
       fail-fast: false
@@ -414,7 +416,7 @@ jobs:
     name: Baseline summary
     needs: [discover, build]
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci-light' || 'ubuntu-latest' }}
     steps:
       - name: Download all results
         uses: actions/download-artifact@v4

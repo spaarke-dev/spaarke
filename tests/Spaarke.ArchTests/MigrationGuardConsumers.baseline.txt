@@ -55,6 +55,7 @@ IntakeEngineCompletionProcessor | not-a-consumer | Service Bus processor for int
 IntakeEngineTimeoutJobHandler | not-a-consumer | Intake engine timeouts for a user's intake run
 IntakeRunJobHandler | not-a-consumer | Runs a user's intake
 ContractEngineTimeoutJobHandler | not-a-consumer | Ends a user's contract review run whose engine dispatch timed out; writes run records only
+RecordPrefillJobHandler | not-a-consumer | Pre-fills a user's Copilot draft from the files they attached; reads and writes the draft only, no Dataverse row
 ContractReviewJobHandler | not-a-consumer | Finishes a contract review a signed-in user started on one document; writes run records only
 AssignedAccessCreateGrantJobHandler | not-a-consumer | Creates a grant a user requested
 MissSweepJob | not-a-consumer | Closes only Tasks the rules engine wrote: the query needs the engine stamps (contract row 1 refuses them on a load) and the BFF's own app as creator

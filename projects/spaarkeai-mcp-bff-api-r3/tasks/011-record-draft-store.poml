@@ -1,0 +1,138 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="011" project="spaarkeai-mcp-bff-api-r3">
+  <metadata>
+    <title>Draft store over ITenantCache (FR-15)</title>
+    <phase>0 Foundation and proofs</phase>
+    <gate>startable (merge origin/master into the branch first)</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags include bff-api and tenant-isolation; new service + DI registration holding caller-bound file bytes</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Single service over an existing cache abstraction with a canonical pattern (ChatDocumentEndpoints DocBinaryResource); complete spec and closed tests</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>A</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <parallel-reason>Owns Services/Records/RecordDraftStore.cs (+ model file) and the only Wave-1 edit to Infrastructure/DI/WorkspaceModule.cs; no overlap with 010 (RecordFieldSets.cs) or 040 (tests only)</parallel-reason>
+    <deps>none</deps>
+    <tags>bff-api, cache, redis, unit-test, tenant-isolation</tags>
+    <estimated-effort>4-5 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Create RecordDraftStore, the Redis-backed store (via ITenantCache) for create drafts and update proposals with their staged files and pre-fill state, keyed by tenant + caller oid + draft id with a versioned key and 4 h TTL, that returns a clear "unavailable" outcome instead of throwing when the cache fails, and never caches an authorization decision.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the Spaarke BFF cache layer (ITenantCache, Redis) and tenant isolation.</role>
+  <goal>RecordDraftStore and its model types exist under src/server/api/Sprk.Bff.Api/Services/Records/, registered in WorkspaceModule.cs, with tenant-isolation and behaviour tests green; tasks 023, 024, 026, 042, 043 can stage, read, update and delete drafts through it.</goal>
+
+  <context>
+    <background>Spec FR-15 (a–e), FR-02 (5 files, 10 MB each, 30 MB total decoded), FR-01d/FR-10d (same idempotencyKey returns the same draft/proposal), FR-03 (job writes stage and result into the draft; stages queued → reading → extracting → done | nothing_found | not_configured | failed), FR-10 (proposal: record id, row version, changes, lookup candidates, file proposals, file-question answer), owner D-004 (4 h cache approved, ADR-015). Pattern: Api/Ai/ChatDocumentEndpoints.cs — UploadDocumentTtl 4 h (:48), DocBinaryResource (:91), cache.SetAsync(tenantId, resource, id, CacheVersion, bytes, ttl) (:1118). ITenantCache (Infrastructure/Cache/ITenantCache.cs:26) has GetAsync/SetAsync/RemoveAsync and TrySetIfAbsentAsync (:232, for an idempotency-key → draftId claim). Cache registration and the Redis-off branches: Infrastructure/DI/CacheModule.cs:105-245 (Redis on; in-memory fallback in Development/Testing; startup fails otherwise). There is no Null ITenantCache: the ADR-032 "unavailable" case at runtime is the cache throwing (Redis unreachable or a write refused), which the store must turn into an outcome.</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Records/RecordDraftStore.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Records/RecordDraftModels.cs (draft kind create | update and the FR-03/FR-10 state)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/WorkspaceModule.cs (one registration beside MatterPreFillService :109)</file>
+      <file role="new">tests/integration/tenant/Records/RecordDraftStoreTenantIsolationTests.cs</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Records/RecordDraftStoreTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Ai/ChatDocumentEndpoints.cs (:48, :91, :1118)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/Sessions/SessionUploadCacheKeys.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Mcp/McpIdempotency.cs (idempotency over ITenantCache)</file>
+      <file role="canonical-reference">tests/unit/Sprk.Bff.Api.Tests/Infrastructure/Cache/InMemoryTenantCache.cs (test double)</file>
+      <file role="canonical-reference">tests/integration/tenant/README.md (what a tenant test must prove)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="none" status="complete">No prerequisites</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-009">Every read, write and delete in RecordDraftStore goes through ITenantCache with tenantId as the tenant argument, the caller oid and draft id inside the resource id, and an explicit int key version constant; no direct IDistributedCache or IConnectionMultiplexer use. TTL is exactly TimeSpan.FromHours(4) on every write of draft metadata and file bytes. The store never stores an authorization result, privilege or "may create/update" flag: commit and save re-check (FR-15d).</constraint>
+    <constraint source="ADR-015">Only the staged files, hints, pre-fill stage/result and proposal are stored (owner-approved, D-004). Logs from the store carry only draft id, tenant id and oid as opaque ids, file count, byte totals, outcome and latency; never file names, content, hint values or field values (NFR-05).</constraint>
+    <constraint source="project">A read with a different oid or different tenant for an existing draft id returns NotFound — the same result as an unknown id (no "forbidden" distinction). Delete removes the metadata entry and every file-bytes entry of the draft.</constraint>
+    <constraint source="project">Size: the store accepts at most 5 files, 10 MB each, 30 MB total decoded (FR-02 limits are enforced by the tools; the store refuses over-limit input defensively with an outcome, not an exception). Before writing, check the configured Redis max value size and the dev/customer tier (spec Assumptions "Redis capacity"); store each file as its own entry (ChatDocumentEndpoints pattern) so no single value exceeds about 14 MB of JSON.</constraint>
+    <constraint source="ADR-032">When ITenantCache throws (Redis unreachable, timeout, write refused) every store method returns an Unavailable outcome with a stable reason ("record.draft_store_unavailable"); none throws to the caller, and a partial write is rolled back best-effort (files removed) before returning Unavailable.</constraint>
+    <constraint source="ADR-010">One concrete registration (AddScoped or AddSingleton matching ITenantCache's lifetime) in WorkspaceModule.cs; no interface unless a test seam is genuinely needed (the cache is already the seam).</constraint>
+    <constraint source="ADR-029">Every change this task makes under src/server/api/Sprk.Bff.Api/ is listed in the PR with a Placement Justification citing .claude/constraints/bff-extensions.md; the PR records the publish-size delta against a fresh master build (+5 MB or more needs justification; 55 MB total triggers an architecture review; 60 MB is a hard stop) and no new HIGH CVE (dotnet list package --vulnerable --include-transitive).</constraint>
+    <constraint source="ADR-038">Tenant/caller isolation tests live in tests/integration/tenant/Records/ (KEEP) and make a real read through RecordDraftStore over a keyed in-memory ITenantCache (InMemoryTenantCache), never asserting only on key shape; behaviour tests live in tests/unit/Sprk.Bff.Api.Tests/Services/Records/. Mock only at the cache boundary; no Mock&lt;HttpMessageHandler&gt; or Mock&lt;IServiceClient&gt;.</constraint>
+    <constraint source="project">uac-r2 reviews the caller path before merge (SendMessage local_94feedd9-4df1-43b0-b64b-8f530ca3626a with the PR link).</constraint>
+    <constraint source="project">Before each push run bash scripts/quality/check-changed-cs-format.sh origin/master. CS0618 is a build error: migrate, never suppress. Merge origin/master into the branch before starting (merge, never rebase).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/data.md</file>
+      <file>.claude/patterns/caching/distributed-cache.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>.claude/adr/ADR-009-redis-caching.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/adr/ADR-029-bff-publish-hygiene.md</file>
+      <file>.claude/adr/ADR-032-bff-nullobject-kill-switch.md</file>
+      <file>.claude/adr/ADR-044-dataverse-guid-canonicalization.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/notes/reuse-scan.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/spec.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/CLAUDE.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Merge origin/master; read the ChatDocumentEndpoints staging lines, McpIdempotency and CacheModule's Redis branches; record the Redis max value size and tier in the task notes.</step>
+    <step order="2">Write RecordDraftModels.cs and RecordDraftStore.cs: Create (with optional idempotency key returning the existing draft), Get, Update (stage/result/proposal, with an optimistic version or last-write rule stated in XML doc), GetFile, Delete; outcomes Ok / NotFound / Unavailable / LimitExceeded.</step>
+    <step order="3">Register it in WorkspaceModule.cs.</step>
+    <step order="4">Write the tenant-isolation and behaviour tests; run one seeding proof: drop the oid from the resource id, confirm the other-caller test fails, restore.</step>
+    <step order="5">Build, run the Records and Cache test filters, measure the publish-size delta, run the CVE check.</step>
+    <step order="6">Run two adversarial-verifier passes (tenant-isolation tag, root CLAUDE.md §8.5); fix every F-class finding; send the PR link to uac-r2.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory: task-create Step 5, FAILURE-MODES G-16), set the POML &lt;status&gt; to completed, and run pwsh scripts/check-task-status-drift.ps1</step>
+    <step order="8">If any deviations from plan, document in projects/spaarkeai-mcp-bff-api-r3/notes/ (decisions go to notes/decisions.md)</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the Redis max value size or tier cannot hold a 10 MB file entry (about 14 MB as JSON) or 30 MB per draft at the 4 h TTL, STOP and escalate per root CLAUDE.md §6 — chunking or a blob store would be a new mechanism needing §11 answers and the owner's go.</trigger>
+    <trigger>If any consumer seems to need an authorization result cached in the draft, STOP and escalate (ADR-009 MUST NOT).</trigger>
+  </escalation>
+
+  <justification>
+    <existing>notes/reuse-scan.md row 1 (per-user staging store; verdict: extend the pattern — a new resource key on ITenantCache keyed tenant + oid + draft id); CAPABILITY-INDEX row 8 (cache a value) and row 49 (McpIdempotency over ITenantCache); ChatDocumentEndpoints.cs:91 DocBinaryResource.</existing>
+    <extension>Yes, the cache and pattern are extended, not replaced: the store is a thin typed wrapper using its own resource key on ITenantCache; the chat staging code is endpoint-private (session-keyed, no caller oid, no draft state), so it cannot be called directly.</extension>
+    <cost-of-doing-nothing>Staged files, hints and the pre-fill result cannot move from spaarke_create_record (024) to the job (023) and the widget, so FR-01, FR-03 and FR-06 fail, and FR-15a (another caller reads not found) has no owner.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">dotnet build src/server/api/Sprk.Bff.Api/; dotnet test tests/unit/Sprk.Bff.Api.Tests --filter RecordDraftStore</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Records/RecordDraftStore.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Records/RecordDraftModels.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Infrastructure/DI/WorkspaceModule.cs</output>
+    <output type="test">tests/integration/tenant/Records/RecordDraftStoreTenantIsolationTests.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Records/RecordDraftStoreTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">A draft created by (tenant T, oid A) with hints and two files reads back for (T, A) with the same hints, file metadata and bytes.</criterion>
+    <criterion testable="true">Negative (tenant isolation): the same draft id read as (T, oid B) or (tenant U, oid A) returns NotFound, identical to an unknown id; GetFile for it returns NotFound.</criterion>
+    <criterion testable="true">Create with the same idempotencyKey for the same (T, A) returns the first draft id and stores nothing new; the same key for (T, B) creates a separate draft.</criterion>
+    <criterion testable="true">Every metadata and file write uses a 4 h TTL (asserted at the cache boundary).</criterion>
+    <criterion testable="true">Delete removes the metadata and every file entry; a later Get and GetFile return NotFound.</criterion>
+    <criterion testable="true">Update writes a pre-fill stage and result, and a later Get returns them.</criterion>
+    <criterion testable="true">Negative: with a cache that throws on Set or Get, every method returns Unavailable with reason "record.draft_store_unavailable" and does not throw.</criterion>
+    <criterion testable="true">Negative: input with 6 files, a file over 10 MB or over 30 MB total returns LimitExceeded and stores nothing.</criterion>
+    <criterion testable="true">The draft model has no authorization field (reviewed); log lines carry no file name or hint value (asserted with a sentinel value in a hint and a file name).</criterion>
+    <criterion testable="true">The seeding proof (oid removed from the key) made the other-caller test fail, recorded in task notes; two verifier passes recorded; uac-r2 review requested.</criterion>
+    <criterion testable="true">BFF builds with 0 warnings; publish-size delta and CVE check recorded.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named in these criteria; anything beyond that needs a one-line justification in the task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Spec FR-15, FR-02, FR-03, FR-10; ADR Tensions ADR-015 (C, D-004). The brief's "Null/kill-switch cache path" maps to the cache-throws case here: no Null ITenantCache is registered (CacheModule.cs). Record the CAPABILITY-INDEX row text for the draft store in notes/capability-index-pending.md (main session applies it).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

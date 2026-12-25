@@ -1290,25 +1290,9 @@ internal static class InheritedAccessPermission
                 Spaarke.Dataverse.Invariants.RecordColumnSets.ContactAccessColumns,
             [Sprk.Bff.Api.Infrastructure.ExternalAccess.SubjectStandingGrantReader.OrganizationEntity] =
                 Spaarke.Dataverse.Invariants.RecordColumnSets.OrganizationAccessColumns,
-            [Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.SystemUserEntity] = new HashSet<string>(
-                StringComparer.OrdinalIgnoreCase)
-            {
-                Sprk.Bff.Api.Infrastructure.ExternalAccess.ContactBindingDecision.HomeTenantIdColumn,
-                Sprk.Bff.Api.Infrastructure.ExternalAccess.ContactBindingDecision.HomeObjectIdColumn,
-                Sprk.Bff.Api.Infrastructure.ExternalAccess.DataverseContactIdentityStore.HomeTenantIdKeyColumn,
-                Sprk.Bff.Api.Infrastructure.ExternalAccess.DataverseContactIdentityStore.HomeObjectIdKeyColumn,
-                Sprk.Bff.Api.Services.ExternalAccess.AssignedAccessStore.PrimaryContactColumn,
-                Sprk.Bff.Api.Services.ExternalAccess.AssignedAccessStore.IsExternalColumn,
-                Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.BusinessUnitLookupColumn,
-                Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.AzureAdObjectIdColumn,
-                Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.DomainNameColumn,
-                Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.IsDisabledColumn,
-                Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.AccessModeColumn,
-                Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.ApplicationIdColumn,
-                Sprk.Bff.Api.Infrastructure.ExternalAccess.DataverseContactIdentityStore.InternalEmailColumn,
-                "parentsystemuserid",
-                "positionid",
-            },
+            // Data-onboarding task 015 slice 4d-4: a user's set lives there too, because the shared access-model list reads it.
+            [Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.SystemUserEntity] =
+                Spaarke.Dataverse.Invariants.RecordColumnSets.SystemUserAccessColumns,
             [Sprk.Bff.Api.Infrastructure.Dataverse.SecureRecordOwnerTeam.TeamEntity] = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             {
                 Sprk.Bff.Api.Infrastructure.Dataverse.SecureRecordOwnerTeam.BusinessUnitColumn,

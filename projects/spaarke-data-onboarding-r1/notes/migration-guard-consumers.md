@@ -100,6 +100,7 @@ No guarded consumer is on a hot interactive path: all are jobs or the app-only p
 | ExternalAccessReconciliationJob, FlaggedUserPlacementJob, GrantExpiryReminderJob, NoAccessShareReconciliationJob, SecureRecordIsolationCensusJob | Services.ExternalAccess | not-a-consumer | grants, users, census |
 | StoredFileReconcileJob, RecordRuleSetRetireJob | Services.Finance | not-a-consumer | not landing tables |
 | IntakeEngineCompletionJobHandler, IntakeEngineCompletionProcessor, IntakeEngineTimeoutJobHandler, IntakeRunJobHandler | Services.Intake | not-a-consumer | a user's intake run |
+| RecordPrefillJobHandler | Services.Records.Jobs | not-a-consumer | pre-fills a user's Copilot draft from the files they attached (PR #4566); reads and writes the draft only, no Dataverse row |
 | ContractEngineTimeoutJobHandler, ContractReviewJobHandler | Services.Ai.ContractEngine | not-a-consumer | a contract review a signed-in user started on one document (`StartAsCallerAsync`, `StartRedlineAsCallerAsync`); writes run records only |
 | AssignedAccessCreateGrantJobHandler, BillingRuleDraftJobHandler, IncomingCommunicationJobHandler | Services.Jobs.Handlers | not-a-consumer | user requests, new mail |
 | EbillingNotificationJobHandler, InvoiceAttachmentClassificationJobHandler, InvoiceIndexingJobHandler, InvoiceParentRollupJobHandler, InvoiceSubmissionProcessingJobHandler | Services.Jobs.Handlers | not-a-consumer | queued only by a product action on an invoice, never by an import load (E-4 guards the scheduled invoice readers) |

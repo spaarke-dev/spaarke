@@ -167,6 +167,17 @@ param onboardingJobGrantAcrPull bool = true
 @description('The stamp\'s Dataverse environment URL (https), passed to the job as Dataverse__ServiceUrl. Empty = not set; only the `noop` stage starts without it. Not a secret.')
 param onboardingDataverseServiceUrl string = ''
 
+// --- Rules job (spaarke-rules-engine-r1 piece 414b) ---
+
+@description('Deploy the rules engine job: its own Container Apps environment, identity, storage account and two queues. Default false: nothing changes on a stamp until provisioning opts in.')
+param deployRulesJob bool = false
+
+@description('Rules job image pinned by digest. Empty = deploy everything except the job, so provisioning can grant the new identity AcrPull first; then deploy again with the image.')
+param rulesJobImage string = ''
+
+@description('Login server of the platform registry that holds the rules job image.')
+param rulesJobRegistryLoginServer string = ''
+
 // --- eBilling (customer-provisioning-orchestration-r1; closes #2232 and #1915 / ebilling-r1 DEF-001) ---
 
 @description('Deploy the eBilling resources: a separate file-store storage account wired through modules/ebilling-file-store.bicep (custom least-privilege role granted to the stamp UAMI per container; Defender malware scanning on prod stamps) and an Azure Content Understanding account with its model deployments. Default false: a stamp without eBilling is unchanged. Sent by H2a from intake `ebillingEnabled` (Model 1 only; POST /api/runs refuses it for Model 2).')
@@ -247,6 +258,11 @@ var contentSafetyName = 'sprk-${customerId}-${environmentName}-contentsafety'
 // main one, so its custom file-store role, soft delete and Defender scanning never touch the main account's containers.
 // Lowercase, no hyphens, max 24 chars (sprk + 8 + 'staging' + 'bill' = 23).
 var ebillingStorageAccountName = take(toLower(replace('${baseName}bill', '-', '')), 24)
+
+// Rules job account (deployRulesJob only): sprk{customer}{env}rule. Its runs can name restricted rights, so it is
+// neither the stamp's main account nor intake's. Same length limit as above.
+var rulesStorageAccountName = take(toLower(replace('${baseName}rule', '-', '')), 24)
+var rulesStorageSoftDeleteDays = 7
 
 // Azure Content Understanding (deployEbilling only): sprk-{customer}-{env}-cu (also the custom subdomain).
 var contentUnderstandingName = 'sprk-${customerId}-${environmentName}-cu'
@@ -336,6 +352,18 @@ module uamiOnboardingJob 'modules/uami.bicep' = if (deployOnboardingJob) {
   name: 'uami-onboarding-job-${baseName}'
   params: {
     name: 'mi-spaarke-${customerId}-${environmentName}-onboarding-job'
+    location: location
+    tags: tags
+  }
+}
+
+// Rules job identity (spaarke-rules-engine-r1): its own, never the stamp UAMI. Everything it can reach is listed in
+// modules/rules-job.bicep. Not attached to the BFF.
+module uamiRulesJob 'modules/uami.bicep' = if (deployRulesJob) {
+  scope: rg
+  name: 'uami-rules-job-${baseName}'
+  params: {
+    name: 'mi-spaarke-${customerId}-${environmentName}-rules-job'
     location: location
     tags: tags
   }
@@ -978,6 +1006,58 @@ module onboardingJob 'modules/onboarding-job.bicep' = if (deployOnboardingJob) {
 }
 
 // ============================================================================
+// RULES JOB (spaarke-rules-engine-r1 piece 414b, D-DK-19, ADR-052)
+// Impact previews and docket builds run here, outside the BFF. Off by default.
+// ============================================================================
+
+module rulesStorage 'modules/storage-account.bicep' = if (deployRulesJob) {
+  scope: rg
+  name: 'rulesStorage-${baseName}'
+  params: {
+    storageAccountName: rulesStorageAccountName
+    location: location
+    sku: storageSku
+    containers: []
+    enableTestDocumentLifecycle: false
+    disableSharedKeyAccess: true
+    blobSoftDeleteRetentionDays: rulesStorageSoftDeleteDays
+    tags: tags
+  }
+}
+
+module rulesRunStorage 'modules/rules-run-storage.bicep' = if (deployRulesJob) {
+  scope: rg
+  name: 'rulesRunStorage-${baseName}'
+  params: {
+    storageAccountName: rulesStorage!.outputs.storageAccountName
+    softDeleteDays: rulesStorageSoftDeleteDays
+    jobPrincipalId: uamiRulesJob!.outputs.principalId
+    bffPrincipalId: uami.outputs.principalId
+    logAnalyticsWorkspaceId: monitoring.outputs.logAnalyticsId
+  }
+}
+
+module rulesJob 'modules/rules-job.bicep' = if (deployRulesJob) {
+  scope: rg
+  name: 'rules-job-${baseName}'
+  params: {
+    environmentName: 'sprk-${customerId}-${environmentName}-rules-cae'
+    jobName: 'sprk-${customerId}-${environmentName}-rules-job'
+    location: location
+    logAnalyticsWorkspaceId: monitoring.outputs.logAnalyticsId
+    serviceBusNamespaceName: serviceBus.outputs.serviceBusName
+    identityResourceId: uamiRulesJob!.outputs.id
+    identityPrincipalId: uamiRulesJob!.outputs.principalId
+    identityClientId: uamiRulesJob!.outputs.clientId
+    bffPrincipalId: uami.outputs.principalId
+    registryLoginServer: rulesJobRegistryLoginServer
+    image: rulesJobImage
+    runsContainerUrl: rulesRunStorage!.outputs.containerUrl
+    tags: tags
+  }
+}
+
+// ============================================================================
 // KEY VAULT SECRETS (canonical secret catalog) — Phase C — customer-provisioning-
 // orchestration-r1, task 129. Invokes scripts/canonical-secret-catalog/generated/
 // kv-secrets.generated.bicep (task 084 -- DO NOT EDIT BY HAND; generated from
@@ -1165,3 +1245,11 @@ output intakeStagingContainerName string = intakeStagingStorage.?outputs.contain
 // is the application user's application id in Dataverse (task 021).
 output onboardingJobIdentityObjectId string = uamiOnboardingJob.?outputs.principalId ?? ''
 output onboardingJobIdentityClientId string = uamiOnboardingJob.?outputs.clientId ?? ''
+
+// --- Rules job (414b). Empty strings when deployRulesJob is false. ---
+output rulesJobName string = rulesJob.?outputs.jobName ?? ''
+output rulesJobRequestQueueName string = rulesJob.?outputs.requestQueueName ?? ''
+output rulesJobCompletionQueueName string = rulesJob.?outputs.completionQueueName ?? ''
+output rulesJobRunsContainerUrl string = rulesRunStorage.?outputs.containerUrl ?? ''
+// Provisioning grants this principal AcrPull on the platform registry.
+output rulesJobIdentityObjectId string = uamiRulesJob.?outputs.principalId ?? ''

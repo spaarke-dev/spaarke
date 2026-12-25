@@ -798,16 +798,20 @@ or rollback setting. Never use them for a new environment.
 
 #### Azure resources that are not included
 
-The template can also deploy the intake engine (`deployIntakeEngine`), but provisioning never turns it on:
+The template can also deploy two background jobs, but both switches are off by default and provisioning never turns them on:
+the intake engine (`deployIntakeEngine`) and the rules engine job (`deployRulesJob`). These resource types would come with them:
 
 <!-- contents:azure-not-included -->
 
 | Type | What it is |
 |---|---|
-| `Microsoft.App/managedEnvironments` | the environment the intake engine job runs in |
-| `Microsoft.App/jobs` | the intake engine job |
+| `Microsoft.App/managedEnvironments` | the environment a job runs in, one per job |
+| `Microsoft.App/jobs` | the intake engine job, the rules engine job |
 
 <!-- /contents:azure-not-included -->
+
+Each job would also add its own managed identity and its own Service Bus queues, and the rules engine job its own storage account.
+By default only the job and the BFF get data access to that account; give it to nobody else.
 
 Also not included: a virtual network, a Power BI workspace or capacity, and a separate development or staging environment for
 the customer (the BFF has a `staging` slot, nothing more).
@@ -2258,7 +2262,7 @@ evidence (ids and counts only, never a name or a person's role holdings).
 | 2 | The unit's default team holds no field-security profile | Nothing to write: H7b (procedure 16) and S24 keep that team off every profile (owner decision OQ-1 (a)) | `Set-ExternalCollaboratorRole.ps1 -Verify` shows the default team with 0 roles and 0 profiles |
 | 3 | The External-team share, report only | Watch the heartbeat across one full sweep (it runs at instance start and then hourly) | Stable `examined` / `teamGrants` / `undecided` counts between sweeps. Undecided rows get no share (fail closed). |
 | 4 | Share writes on (**owner go**) | `ExternalAccess__ExternalTeamShare__WritesEnabled = true` | The next full sweep's `teamGrants` matches step 3's plan, with `failures=0` |
-| 5 | Access-marker field security (**owner go**) | `scripts/Set-AccessMarkerFieldSecurity.ps1`: dry run, then `-Apply`, then `-Verify`. **Run `-Verify` again after every SpaarkeMaster import:** the solution source carries these columns unsecured, so an import can clear the lock. | `-Verify` exit 0 |
+| 5 | Access-marker field security (**owner go**) | `scripts/Set-AccessMarkerFieldSecurity.ps1`: dry run, then `-Apply`, then `-Verify`. **Run `-Verify` again after every SpaarkeMaster import.** From 1.5.0.0 the package carries the columns and their profile rows; the profile members are only ever added here, so on a new environment run this before users work there. | `-Verify` exit 0 |
 | 6 | Placement writes on (**owner go**) | `ExternalAccess__FlaggedUserPlacement__WritesEnabled = true`. The job writes only when there is exactly one unit named `External Collaborators`, it is not `ExternalAccess:CustomerBusinessUnitId`, and it has one default owner team; otherwise it fails closed. | Within 2 min plus a run: placement `moved` = the flagged count, and the External unit holds 0 unflagged users. The next secure census shows 0 Placement findings. |
 | 7 | Re-own writes on (**owner go**) | `ExternalAccess__ExternalTeamShare__ReownWritesEnabled = true`: rows a flagged user owns are re-owned through the ownership resolver | The heartbeat's `reowns` settles to 0 |
 | 8 | Office edit for flagged users, and the sweep of their container roles (**owner go**) | `ExternalAccess__FlaggedOfficeEdit__Enabled` turns on two things: the flagged Office edit AND the membership sync's removal of every role a flagged user holds on a secure container (#3943 will separate them). **An environment that existed before this checklist:** turn it ON after step 6. A user flagged after receiving an Office-edit container role keeps that role while the setting is off, and the role reaches every file in the container. With it on, the flagged Office edit still fails closed until #3861 is fixed (no grant, no container role). **A fresh stamp** (no Office-edit grant ever made): it may stay off until #3861 is fixed, and then a flagged user's Office open is view-only. | Existing environments: the `[SPE-MEMBERSHIP-SYNC]` run reports the sweep ran, and the flagged users' container roles on secure containers reach 0 (read back) |
@@ -3778,6 +3782,7 @@ These are **module-scoped** deployment / build workflows — NOT customer-provis
 | 2026-12-08 | §5 H11b row: after a clean Model 1 flag pass, H11b turns on the three external-access switches (share, re-own, placement) on a proven-fresh stamp (no `provisionedOn`, no business record) whose access markers are field-secured (uac-r2 condition: access-marker field security verified first), then reads them back. A stamp not proven fresh stops at `h11b-external-access-switches-owner-go` (§7.7 steps 6–8 by a person, #3943 known limit); an unverified marker lock at `h11b-access-marker-field-security-unverified` (§7.7 step 5). `ExternalAccess__FlaggedOfficeEdit__Enabled` is never written by L2. | `customer-provisioning-orchestration-r1` P2-C |
 | 2026-12-23 | §5 H9b row (new), §5.1 order (also adds H11c), §6.5 both `DocumentPointer__*` settings: provisioning step H9b checks the documents on every run, sets each setting when its check holds, and reports what is owed. | #4203 item 2 |
 | 2026-12-23 | §6.0 (new): the one list of what a new environment contains and does not contain, secrets first, held equal to the code by `NewEnvironmentContentsTests`. PRQ-E-09 no longer requires the two retired client secrets. §3.2 no longer lists a Power BI workspace, which provisioning never created. | owner directive 2026-12-23 |
+| 2026-12-23 | §6.0: the rules engine job (`deployRulesJob`) is listed as not included, next to the intake engine. | `spaarke-rules-engine-r1` task 414b |
 
 ---
 

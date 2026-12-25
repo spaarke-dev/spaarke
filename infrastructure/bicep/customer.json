@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.49.2.45890",
-      "templateHash": "9714992590066731590"
+      "templateHash": "7900627890984810249"
     }
   },
   "parameters": {
@@ -271,6 +271,27 @@
         "description": "The stamp's Dataverse environment URL (https), passed to the job as Dataverse__ServiceUrl. Empty = not set; only the `noop` stage starts without it. Not a secret."
       }
     },
+    "deployRulesJob": {
+      "type": "bool",
+      "defaultValue": false,
+      "metadata": {
+        "description": "Deploy the rules engine job: its own Container Apps environment, identity, storage account and two queues. Default false: nothing changes on a stamp until provisioning opts in."
+      }
+    },
+    "rulesJobImage": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Rules job image pinned by digest. Empty = deploy everything except the job, so provisioning can grant the new identity AcrPull first; then deploy again with the image."
+      }
+    },
+    "rulesJobRegistryLoginServer": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Login server of the platform registry that holds the rules job image."
+      }
+    },
     "deployEbilling": {
       "type": "bool",
       "defaultValue": false,
@@ -312,6 +333,8 @@
     "docIntelligenceName": "[format('sprk-{0}-{1}-docintel', parameters('customerId'), parameters('environmentName'))]",
     "contentSafetyName": "[format('sprk-{0}-{1}-contentsafety', parameters('customerId'), parameters('environmentName'))]",
     "ebillingStorageAccountName": "[take(toLower(replace(format('{0}bill', variables('baseName')), '-', '')), 24)]",
+    "rulesStorageAccountName": "[take(toLower(replace(format('{0}rule', variables('baseName')), '-', '')), 24)]",
+    "rulesStorageSoftDeleteDays": 7,
     "contentUnderstandingName": "[format('sprk-{0}-{1}-cu', parameters('customerId'), parameters('environmentName'))]",
     "redisCacheName": "[format('sprk-{0}-{1}-redis', parameters('customerId'), parameters('environmentName'))]",
     "bffBlobContainerNames": [
@@ -643,6 +666,107 @@
         "parameters": {
           "name": {
             "value": "[format('mi-spaarke-{0}-{1}-onboarding-job', parameters('customerId'), parameters('environmentName'))]"
+          },
+          "location": {
+            "value": "[parameters('location')]"
+          },
+          "tags": {
+            "value": "[parameters('tags')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.49.2.45890",
+              "templateHash": "2615918242592894360"
+            }
+          },
+          "parameters": {
+            "name": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 128,
+              "metadata": {
+                "description": "Name of the User-Assigned Managed Identity (per-customer). Recommended pattern: sprk-{env}-{customerId}-uami. Case-insensitive; 3-128 chars."
+              }
+            },
+            "location": {
+              "type": "string",
+              "defaultValue": "[resourceGroup().location]",
+              "metadata": {
+                "description": "Location for the UAMI. Defaults to resource group location."
+              }
+            },
+            "tags": {
+              "type": "object",
+              "defaultValue": {},
+              "metadata": {
+                "description": "Tag envelope applied to the UAMI. Spaarke standard: env, customerId, owner. Do NOT hardcode - always pass from caller."
+              }
+            }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.ManagedIdentity/userAssignedIdentities",
+              "apiVersion": "2023-01-31",
+              "name": "[parameters('name')]",
+              "location": "[parameters('location')]",
+              "tags": "[parameters('tags')]"
+            }
+          ],
+          "outputs": {
+            "id": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource ID of the UAMI. Consumed by App Service identity.userAssignedIdentities map key (task 029) and by App Service keyVaultReferenceIdentity PATCH (task 029 + H4). Also POML step 2 \"resourceId\"."
+              },
+              "value": "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('name'))]"
+            },
+            "name": {
+              "type": "string",
+              "metadata": {
+                "description": "Name of the UAMI resource. Convenience for downstream logging + Dataverse env-var writes."
+              },
+              "value": "[parameters('name')]"
+            },
+            "principalId": {
+              "type": "string",
+              "metadata": {
+                "description": "Principal (object) ID of the UAMI service principal. Consumed by ALL role assignments in task 030 (Key Vault Secrets User, Storage Blob Data Contributor, Cognitive Services User, Cosmos DB Data Contributor, etc.) + Graph app-role grants (H10)."
+              },
+              "value": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('name')), '2023-01-31').principalId]"
+            },
+            "clientId": {
+              "type": "string",
+              "metadata": {
+                "description": "Client (application) ID of the UAMI. Consumed by Graph token acquisition scope (H10 app-only Graph client) + Dataverse App User application ID field (H10 registration) + BFF shared-lib MI migration (task 011 #3b)."
+              },
+              "value": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('name')), '2023-01-31').clientId]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "[subscriptionResourceId('Microsoft.Resources/resourceGroups', variables('resourceGroupName'))]"
+      ]
+    },
+    {
+      "condition": "[parameters('deployRulesJob')]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[format('uami-rules-job-{0}', variables('baseName'))]",
+      "resourceGroup": "[variables('resourceGroupName')]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "name": {
+            "value": "[format('mi-spaarke-{0}-{1}-rules-job', parameters('customerId'), parameters('environmentName'))]"
           },
           "location": {
             "value": "[parameters('location')]"
@@ -6005,6 +6129,977 @@
       ]
     },
     {
+      "condition": "[parameters('deployRulesJob')]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[format('rulesStorage-{0}', variables('baseName'))]",
+      "resourceGroup": "[variables('resourceGroupName')]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "storageAccountName": {
+            "value": "[variables('rulesStorageAccountName')]"
+          },
+          "location": {
+            "value": "[parameters('location')]"
+          },
+          "sku": {
+            "value": "[parameters('storageSku')]"
+          },
+          "containers": {
+            "value": []
+          },
+          "enableTestDocumentLifecycle": {
+            "value": false
+          },
+          "disableSharedKeyAccess": {
+            "value": true
+          },
+          "blobSoftDeleteRetentionDays": {
+            "value": "[variables('rulesStorageSoftDeleteDays')]"
+          },
+          "tags": {
+            "value": "[parameters('tags')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.49.2.45890",
+              "templateHash": "1471193220784587601"
+            }
+          },
+          "parameters": {
+            "storageAccountName": {
+              "type": "string",
+              "metadata": {
+                "description": "Name of the Storage Account"
+              }
+            },
+            "location": {
+              "type": "string",
+              "defaultValue": "[resourceGroup().location]",
+              "metadata": {
+                "description": "Location for the Storage Account"
+              }
+            },
+            "sku": {
+              "type": "string",
+              "defaultValue": "Standard_LRS",
+              "allowedValues": [
+                "Standard_LRS",
+                "Standard_GRS",
+                "Standard_ZRS",
+                "Premium_LRS"
+              ],
+              "metadata": {
+                "description": "SKU for the Storage Account"
+              }
+            },
+            "containers": {
+              "type": "array",
+              "defaultValue": [
+                "temp-files",
+                "document-processing",
+                "test-documents"
+              ],
+              "metadata": {
+                "description": "Blob containers to create"
+              }
+            },
+            "enableTestDocumentLifecycle": {
+              "type": "bool",
+              "defaultValue": true,
+              "metadata": {
+                "description": "Enable lifecycle policy for test-documents container (24hr TTL)"
+              }
+            },
+            "disableSharedKeyAccess": {
+              "type": "bool",
+              "defaultValue": true,
+              "metadata": {
+                "description": "Disable shared key access (requires RBAC for all access). Default true (task 244, owner D13): the only caller, customer.bicep, is keyless."
+              }
+            },
+            "allowedSubnetId": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Subnet ID for VNet network rule (empty = allow all)"
+              }
+            },
+            "userAssignedIdentityPrincipalId": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Principal ID of the per-customer User-Assigned Managed Identity (from `modules/uami.bicep`, task 028) granted Storage Blob Data Contributor (built-in role `ba92f5b4-2d11-453d-a403-e96b0029c9fe`) at CONTAINER scope on each container in `userAssignedIdentityContainerNames` — never on the account (owner 2026-10-21, ebilling-r1 re-plan Q5). Empty default skips the grants (caller-side wiring). Emitted assignments set principalType=ServicePrincipal."
+              }
+            },
+            "userAssignedIdentityContainerNames": {
+              "type": "array",
+              "defaultValue": [],
+              "metadata": {
+                "description": "Containers (a subset of `containers`) on which `userAssignedIdentityPrincipalId` is granted Storage Blob Data Contributor, one assignment per container at the scope of that container. A name not in `containers` gets no grant, so the caller must also list it in `containers`. Default empty: no grant. Every blob consumer the identity runs needs its container here, or its calls fail 403 (ebilling-r1 notes/091-storage-provisioning.md §2)."
+              }
+            },
+            "blobSoftDeleteRetentionDays": {
+              "type": "int",
+              "defaultValue": 7,
+              "minValue": 1,
+              "maxValue": 365,
+              "metadata": {
+                "description": "Blob soft delete retention in days. Default 7 (every existing caller). The eBilling file-store account passes the value ebilling-file-store.bicep sets on the same blob service (30, ebilling-r1 DEF-038), so the two modules never write different values to one resource."
+              }
+            },
+            "tags": {
+              "type": "object",
+              "defaultValue": {},
+              "metadata": {
+                "description": "Tags for the resource"
+              }
+            }
+          },
+          "variables": {
+            "storageBlobDataContributorRoleId": "ba92f5b4-2d11-453d-a403-e96b0029c9fe"
+          },
+          "resources": [
+            {
+              "type": "Microsoft.Storage/storageAccounts",
+              "apiVersion": "2023-01-01",
+              "name": "[parameters('storageAccountName')]",
+              "location": "[parameters('location')]",
+              "tags": "[parameters('tags')]",
+              "sku": {
+                "name": "[parameters('sku')]"
+              },
+              "kind": "StorageV2",
+              "properties": {
+                "accessTier": "Hot",
+                "supportsHttpsTrafficOnly": true,
+                "minimumTlsVersion": "TLS1_2",
+                "allowBlobPublicAccess": false,
+                "allowSharedKeyAccess": "[not(parameters('disableSharedKeyAccess'))]",
+                "networkAcls": "[if(not(empty(parameters('allowedSubnetId'))), createObject('defaultAction', 'Deny', 'bypass', 'AzureServices', 'virtualNetworkRules', createArray(createObject('id', parameters('allowedSubnetId'), 'action', 'Allow')), 'ipRules', createArray()), createObject('defaultAction', 'Allow', 'bypass', 'AzureServices'))]"
+              }
+            },
+            {
+              "type": "Microsoft.Storage/storageAccounts/blobServices",
+              "apiVersion": "2023-01-01",
+              "name": "[format('{0}/{1}', parameters('storageAccountName'), 'default')]",
+              "properties": {
+                "deleteRetentionPolicy": {
+                  "enabled": true,
+                  "days": "[parameters('blobSoftDeleteRetentionDays')]"
+                }
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Storage/storageAccounts', parameters('storageAccountName'))]"
+              ]
+            },
+            {
+              "copy": {
+                "name": "blobContainers",
+                "count": "[length(parameters('containers'))]"
+              },
+              "type": "Microsoft.Storage/storageAccounts/blobServices/containers",
+              "apiVersion": "2023-01-01",
+              "name": "[format('{0}/{1}/{2}', parameters('storageAccountName'), 'default', parameters('containers')[copyIndex()])]",
+              "properties": {
+                "publicAccess": "None"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Storage/storageAccounts/blobServices', parameters('storageAccountName'), 'default')]"
+              ]
+            },
+            {
+              "condition": "[parameters('enableTestDocumentLifecycle')]",
+              "type": "Microsoft.Storage/storageAccounts/managementPolicies",
+              "apiVersion": "2023-01-01",
+              "name": "[format('{0}/{1}', parameters('storageAccountName'), 'default')]",
+              "properties": {
+                "policy": {
+                  "rules": [
+                    {
+                      "name": "delete-test-documents-after-24hrs",
+                      "enabled": true,
+                      "type": "Lifecycle",
+                      "definition": {
+                        "filters": {
+                          "blobTypes": [
+                            "blockBlob"
+                          ],
+                          "prefixMatch": [
+                            "test-documents/"
+                          ]
+                        },
+                        "actions": {
+                          "baseBlob": {
+                            "delete": {
+                              "daysAfterCreationGreaterThan": 1
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "name": "tier-ai-chunks-to-cool-after-30d",
+                      "enabled": true,
+                      "type": "Lifecycle",
+                      "definition": {
+                        "filters": {
+                          "blobTypes": [
+                            "blockBlob"
+                          ],
+                          "prefixMatch": [
+                            "ai-chunks/"
+                          ]
+                        },
+                        "actions": {
+                          "baseBlob": {
+                            "tierToCool": {
+                              "daysAfterModificationGreaterThan": 30
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Storage/storageAccounts', parameters('storageAccountName'))]"
+              ]
+            },
+            {
+              "copy": {
+                "name": "uamiContainerBlobRbac",
+                "count": "[length(parameters('containers'))]"
+              },
+              "condition": "[and(not(empty(parameters('userAssignedIdentityPrincipalId'))), contains(parameters('userAssignedIdentityContainerNames'), parameters('containers')[copyIndex()]))]",
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', parameters('storageAccountName'), 'default', parameters('containers')[copyIndex()])]",
+              "name": "[guid(resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', parameters('storageAccountName'), 'default', parameters('containers')[copyIndex()]), parameters('userAssignedIdentityPrincipalId'), variables('storageBlobDataContributorRoleId'))]",
+              "properties": {
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('storageBlobDataContributorRoleId'))]",
+                "principalId": "[parameters('userAssignedIdentityPrincipalId')]",
+                "principalType": "ServicePrincipal",
+                "description": "Stamp UAMI blob data access on this container only (container scope, ebilling-r1 re-plan Q5)"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', parameters('storageAccountName'), 'default', parameters('containers')[copyIndex()])]",
+                "[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', parameters('storageAccountName'), 'default', parameters('containers')[copyIndex()])]"
+              ]
+            }
+          ],
+          "outputs": {
+            "storageAccountId": {
+              "type": "string",
+              "value": "[resourceId('Microsoft.Storage/storageAccounts', parameters('storageAccountName'))]"
+            },
+            "storageAccountName": {
+              "type": "string",
+              "value": "[parameters('storageAccountName')]"
+            },
+            "primaryEndpoint": {
+              "type": "string",
+              "value": "[reference(resourceId('Microsoft.Storage/storageAccounts', parameters('storageAccountName')), '2023-01-01').primaryEndpoints.blob]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "[subscriptionResourceId('Microsoft.Resources/resourceGroups', variables('resourceGroupName'))]"
+      ]
+    },
+    {
+      "condition": "[parameters('deployRulesJob')]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[format('rulesRunStorage-{0}', variables('baseName'))]",
+      "resourceGroup": "[variables('resourceGroupName')]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "storageAccountName": {
+            "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('rulesStorage-{0}', variables('baseName'))), '2025-04-01').outputs.storageAccountName.value]"
+          },
+          "softDeleteDays": {
+            "value": "[variables('rulesStorageSoftDeleteDays')]"
+          },
+          "jobPrincipalId": {
+            "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('uami-rules-job-{0}', variables('baseName'))), '2025-04-01').outputs.principalId.value]"
+          },
+          "bffPrincipalId": {
+            "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('uami-{0}', variables('baseName'))), '2025-04-01').outputs.principalId.value]"
+          },
+          "logAnalyticsWorkspaceId": {
+            "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('monitoring-{0}', variables('baseName'))), '2025-04-01').outputs.logAnalyticsId.value]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.49.2.45890",
+              "templateHash": "14998166013438317590"
+            }
+          },
+          "parameters": {
+            "storageAccountName": {
+              "type": "string",
+              "metadata": {
+                "description": "The rules job's own storage account, in this resource group. Never the stamp's main account."
+              }
+            },
+            "containerName": {
+              "type": "string",
+              "defaultValue": "rules-runs",
+              "metadata": {
+                "description": "Container name."
+              }
+            },
+            "softDeleteDays": {
+              "type": "int",
+              "minValue": 1,
+              "maxValue": 29,
+              "metadata": {
+                "description": "Soft delete retention of the account in days: the value passed to storage-account.bicep. It counts towards the retention."
+              }
+            },
+            "previewRetentionDays": {
+              "type": "int",
+              "defaultValue": 30,
+              "metadata": {
+                "description": "Total days a preview can be recovered from its creation, soft delete included."
+              }
+            },
+            "docketRetentionDays": {
+              "type": "int",
+              "defaultValue": 90,
+              "metadata": {
+                "description": "Total days a docket build can be recovered from its creation, soft delete included."
+              }
+            },
+            "jobPrincipalId": {
+              "type": "string",
+              "minLength": 36,
+              "metadata": {
+                "description": "Principal (object) id of the rules job's identity."
+              }
+            },
+            "bffPrincipalId": {
+              "type": "string",
+              "minLength": 36,
+              "metadata": {
+                "description": "Principal (object) id of the BFF identity (the stamp UAMI)."
+              }
+            },
+            "logAnalyticsWorkspaceId": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource id of the stamp Log Analytics workspace, for the access log."
+              }
+            }
+          },
+          "variables": {
+            "folders": [
+              {
+                "name": "previews",
+                "days": "[sub(parameters('previewRetentionDays'), parameters('softDeleteDays'))]"
+              },
+              {
+                "name": "dockets",
+                "days": "[sub(parameters('docketRetentionDays'), parameters('softDeleteDays'))]"
+              }
+            ]
+          },
+          "resources": [
+            {
+              "type": "Microsoft.Storage/storageAccounts/blobServices",
+              "apiVersion": "2023-01-01",
+              "name": "[format('{0}/{1}', parameters('storageAccountName'), 'default')]",
+              "properties": {
+                "deleteRetentionPolicy": {
+                  "enabled": true,
+                  "days": "[parameters('softDeleteDays')]"
+                },
+                "containerDeleteRetentionPolicy": {
+                  "enabled": true,
+                  "days": "[parameters('softDeleteDays')]"
+                }
+              }
+            },
+            {
+              "type": "Microsoft.Storage/storageAccounts/blobServices/containers",
+              "apiVersion": "2023-01-01",
+              "name": "[format('{0}/{1}/{2}', parameters('storageAccountName'), 'default', parameters('containerName'))]",
+              "properties": {
+                "publicAccess": "None"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Storage/storageAccounts/blobServices', parameters('storageAccountName'), 'default')]"
+              ]
+            },
+            {
+              "type": "Microsoft.Storage/storageAccounts/managementPolicies",
+              "apiVersion": "2023-01-01",
+              "name": "[format('{0}/{1}', parameters('storageAccountName'), 'default')]",
+              "properties": {
+                "policy": {
+                  "copy": [
+                    {
+                      "name": "rules",
+                      "count": "[length(variables('folders'))]",
+                      "input": {
+                        "name": "[format('delete-{0}', variables('folders')[copyIndex('rules')].name)]",
+                        "enabled": true,
+                        "type": "Lifecycle",
+                        "definition": {
+                          "filters": {
+                            "blobTypes": [
+                              "blockBlob",
+                              "appendBlob"
+                            ],
+                            "prefixMatch": [
+                              "[format('{0}/{1}/', parameters('containerName'), variables('folders')[copyIndex('rules')].name)]"
+                            ]
+                          },
+                          "actions": {
+                            "baseBlob": {
+                              "delete": {
+                                "daysAfterCreationGreaterThan": "[variables('folders')[copyIndex('rules')].days]"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "type": "Microsoft.Insights/diagnosticSettings",
+              "apiVersion": "2021-05-01-preview",
+              "scope": "[resourceId('Microsoft.Storage/storageAccounts/blobServices', parameters('storageAccountName'), 'default')]",
+              "name": "access-to-log-analytics",
+              "properties": {
+                "copy": [
+                  {
+                    "name": "logs",
+                    "count": "[length(createArray('StorageRead', 'StorageWrite', 'StorageDelete'))]",
+                    "input": {
+                      "category": "[createArray('StorageRead', 'StorageWrite', 'StorageDelete')[copyIndex('logs')]]",
+                      "enabled": true
+                    }
+                  }
+                ],
+                "workspaceId": "[parameters('logAnalyticsWorkspaceId')]"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Storage/storageAccounts/blobServices', parameters('storageAccountName'), 'default')]"
+              ]
+            },
+            {
+              "type": "Microsoft.Authorization/roleDefinitions",
+              "apiVersion": "2022-04-01",
+              "name": "[guid(resourceGroup().id, 'spaarke-rules-runs-blob-role')]",
+              "properties": {
+                "roleName": "[format('Spaarke Rules Runs Blob Data ({0})', uniqueString(resourceGroup().id))]",
+                "description": "Read, create and write blobs. Cannot delete. Assigned on the rules job runs container only (spaarke-rules-engine-r1 414b).",
+                "type": "customRole",
+                "permissions": [
+                  {
+                    "actions": [],
+                    "notActions": [],
+                    "dataActions": [
+                      "Microsoft.Storage/storageAccounts/blobServices/containers/blobs/read",
+                      "Microsoft.Storage/storageAccounts/blobServices/containers/blobs/write",
+                      "Microsoft.Storage/storageAccounts/blobServices/containers/blobs/add/action"
+                    ],
+                    "notDataActions": []
+                  }
+                ],
+                "assignableScopes": [
+                  "[resourceGroup().id]"
+                ]
+              }
+            },
+            {
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', parameters('storageAccountName'), 'default', parameters('containerName'))]",
+              "name": "[guid(resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', parameters('storageAccountName'), 'default', parameters('containerName')), parameters('jobPrincipalId'), resourceId('Microsoft.Authorization/roleDefinitions', guid(resourceGroup().id, 'spaarke-rules-runs-blob-role')))]",
+              "properties": {
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', guid(resourceGroup().id, 'spaarke-rules-runs-blob-role'))]",
+                "principalId": "[parameters('jobPrincipalId')]",
+                "principalType": "ServicePrincipal"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', parameters('storageAccountName'), 'default', parameters('containerName'))]",
+                "[resourceId('Microsoft.Authorization/roleDefinitions', guid(resourceGroup().id, 'spaarke-rules-runs-blob-role'))]"
+              ]
+            },
+            {
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', parameters('storageAccountName'), 'default', parameters('containerName'))]",
+              "name": "[guid(resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', parameters('storageAccountName'), 'default', parameters('containerName')), parameters('bffPrincipalId'), resourceId('Microsoft.Authorization/roleDefinitions', guid(resourceGroup().id, 'spaarke-rules-runs-blob-role')))]",
+              "properties": {
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', guid(resourceGroup().id, 'spaarke-rules-runs-blob-role'))]",
+                "principalId": "[parameters('bffPrincipalId')]",
+                "principalType": "ServicePrincipal"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', parameters('storageAccountName'), 'default', parameters('containerName'))]",
+                "[resourceId('Microsoft.Authorization/roleDefinitions', guid(resourceGroup().id, 'spaarke-rules-runs-blob-role'))]"
+              ]
+            }
+          ],
+          "outputs": {
+            "containerName": {
+              "type": "string",
+              "value": "[parameters('containerName')]"
+            },
+            "containerUrl": {
+              "type": "string",
+              "value": "[format('{0}{1}', reference(resourceId('Microsoft.Storage/storageAccounts', parameters('storageAccountName')), '2023-01-01').primaryEndpoints.blob, parameters('containerName'))]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('monitoring-{0}', variables('baseName')))]",
+        "[subscriptionResourceId('Microsoft.Resources/resourceGroups', variables('resourceGroupName'))]",
+        "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('rulesStorage-{0}', variables('baseName')))]",
+        "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('uami-{0}', variables('baseName')))]",
+        "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('uami-rules-job-{0}', variables('baseName')))]"
+      ]
+    },
+    {
+      "condition": "[parameters('deployRulesJob')]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[format('rules-job-{0}', variables('baseName'))]",
+      "resourceGroup": "[variables('resourceGroupName')]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "environmentName": {
+            "value": "[format('sprk-{0}-{1}-rules-cae', parameters('customerId'), parameters('environmentName'))]"
+          },
+          "jobName": {
+            "value": "[format('sprk-{0}-{1}-rules-job', parameters('customerId'), parameters('environmentName'))]"
+          },
+          "location": {
+            "value": "[parameters('location')]"
+          },
+          "logAnalyticsWorkspaceId": {
+            "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('monitoring-{0}', variables('baseName'))), '2025-04-01').outputs.logAnalyticsId.value]"
+          },
+          "serviceBusNamespaceName": {
+            "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('serviceBus-{0}', variables('baseName'))), '2025-04-01').outputs.serviceBusName.value]"
+          },
+          "identityResourceId": {
+            "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('uami-rules-job-{0}', variables('baseName'))), '2025-04-01').outputs.id.value]"
+          },
+          "identityPrincipalId": {
+            "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('uami-rules-job-{0}', variables('baseName'))), '2025-04-01').outputs.principalId.value]"
+          },
+          "identityClientId": {
+            "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('uami-rules-job-{0}', variables('baseName'))), '2025-04-01').outputs.clientId.value]"
+          },
+          "bffPrincipalId": {
+            "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('uami-{0}', variables('baseName'))), '2025-04-01').outputs.principalId.value]"
+          },
+          "registryLoginServer": {
+            "value": "[parameters('rulesJobRegistryLoginServer')]"
+          },
+          "image": {
+            "value": "[parameters('rulesJobImage')]"
+          },
+          "runsContainerUrl": {
+            "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('rulesRunStorage-{0}', variables('baseName'))), '2025-04-01').outputs.containerUrl.value]"
+          },
+          "tags": {
+            "value": "[parameters('tags')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.49.2.45890",
+              "templateHash": "14766766055541374025"
+            }
+          },
+          "parameters": {
+            "environmentName": {
+              "type": "string",
+              "metadata": {
+                "description": "Container Apps environment name."
+              }
+            },
+            "jobName": {
+              "type": "string",
+              "maxLength": 32,
+              "metadata": {
+                "description": "Container Apps Job name."
+              }
+            },
+            "location": {
+              "type": "string",
+              "defaultValue": "[resourceGroup().location]"
+            },
+            "logAnalyticsWorkspaceId": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource id of the stamp Log Analytics workspace."
+              }
+            },
+            "serviceBusNamespaceName": {
+              "type": "string",
+              "metadata": {
+                "description": "Existing stamp Service Bus namespace."
+              }
+            },
+            "requestQueueName": {
+              "type": "string",
+              "defaultValue": "rules-job-requests"
+            },
+            "completionQueueName": {
+              "type": "string",
+              "defaultValue": "rules-job-completions"
+            },
+            "identityResourceId": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource id of the job's own user-assigned identity. Never the stamp UAMI."
+              }
+            },
+            "identityPrincipalId": {
+              "type": "string",
+              "minLength": 36
+            },
+            "identityClientId": {
+              "type": "string",
+              "minLength": 36
+            },
+            "bffPrincipalId": {
+              "type": "string",
+              "minLength": 36,
+              "metadata": {
+                "description": "Principal (object) id of the BFF identity (the stamp UAMI): sends requests, receives completions."
+              }
+            },
+            "registryLoginServer": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Login server of the platform registry that holds the image. Required with an image: the deployment fails without it."
+              }
+            },
+            "image": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Image pinned by digest. Empty = everything except the job: creating a job pulls its image, so the identity needs AcrPull first, and it exists only after this deployment."
+              }
+            },
+            "runsContainerUrl": {
+              "type": "string",
+              "metadata": {
+                "description": "Address of the runs container (rules-run-storage.bicep)."
+              }
+            },
+            "replicaTimeoutSeconds": {
+              "type": "int",
+              "defaultValue": 3600,
+              "minValue": 900,
+              "maxValue": 86400,
+              "metadata": {
+                "description": "Hard stop of one execution, in seconds. Must stay well above the 330 seconds the job may wait for its message. To be set from the measurement of piece 414c."
+              }
+            },
+            "cpu": {
+              "type": "string",
+              "defaultValue": "1.0"
+            },
+            "memory": {
+              "type": "string",
+              "defaultValue": "2Gi"
+            },
+            "tags": {
+              "type": "object",
+              "defaultValue": {}
+            }
+          },
+          "variables": {
+            "deployJob": "[not(empty(parameters('image')))]",
+            "serviceBusDataSenderRoleId": "69a216fc-b8fb-44d8-bc22-1f3c2cd27a39",
+            "serviceBusDataReceiverRoleId": "4f6d3b9b-027b-4f4c-9142-0e5a2a2247e0"
+          },
+          "resources": [
+            {
+              "type": "Microsoft.ServiceBus/namespaces/queues",
+              "apiVersion": "2022-10-01-preview",
+              "name": "[format('{0}/{1}', parameters('serviceBusNamespaceName'), parameters('requestQueueName'))]",
+              "properties": {
+                "lockDuration": "PT5M",
+                "maxSizeInMegabytes": 1024,
+                "requiresDuplicateDetection": false,
+                "requiresSession": false,
+                "defaultMessageTimeToLive": "P14D",
+                "deadLetteringOnMessageExpiration": true,
+                "maxDeliveryCount": 5,
+                "enablePartitioning": false
+              }
+            },
+            {
+              "type": "Microsoft.ServiceBus/namespaces/queues",
+              "apiVersion": "2022-10-01-preview",
+              "name": "[format('{0}/{1}', parameters('serviceBusNamespaceName'), parameters('completionQueueName'))]",
+              "properties": {
+                "lockDuration": "PT5M",
+                "maxSizeInMegabytes": 1024,
+                "requiresDuplicateDetection": false,
+                "requiresSession": false,
+                "defaultMessageTimeToLive": "P14D",
+                "deadLetteringOnMessageExpiration": true,
+                "maxDeliveryCount": 5,
+                "enablePartitioning": false
+              }
+            },
+            {
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.ServiceBus/namespaces/queues', parameters('serviceBusNamespaceName'), parameters('requestQueueName'))]",
+              "name": "[guid(resourceId('Microsoft.ServiceBus/namespaces/queues', parameters('serviceBusNamespaceName'), parameters('requestQueueName')), parameters('identityPrincipalId'), variables('serviceBusDataReceiverRoleId'))]",
+              "properties": {
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('serviceBusDataReceiverRoleId'))]",
+                "principalId": "[parameters('identityPrincipalId')]",
+                "principalType": "ServicePrincipal"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.ServiceBus/namespaces/queues', parameters('serviceBusNamespaceName'), parameters('requestQueueName'))]"
+              ]
+            },
+            {
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.ServiceBus/namespaces/queues', parameters('serviceBusNamespaceName'), parameters('completionQueueName'))]",
+              "name": "[guid(resourceId('Microsoft.ServiceBus/namespaces/queues', parameters('serviceBusNamespaceName'), parameters('completionQueueName')), parameters('identityPrincipalId'), variables('serviceBusDataSenderRoleId'))]",
+              "properties": {
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('serviceBusDataSenderRoleId'))]",
+                "principalId": "[parameters('identityPrincipalId')]",
+                "principalType": "ServicePrincipal"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.ServiceBus/namespaces/queues', parameters('serviceBusNamespaceName'), parameters('completionQueueName'))]"
+              ]
+            },
+            {
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.ServiceBus/namespaces/queues', parameters('serviceBusNamespaceName'), parameters('requestQueueName'))]",
+              "name": "[guid(resourceId('Microsoft.ServiceBus/namespaces/queues', parameters('serviceBusNamespaceName'), parameters('requestQueueName')), parameters('bffPrincipalId'), variables('serviceBusDataSenderRoleId'))]",
+              "properties": {
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('serviceBusDataSenderRoleId'))]",
+                "principalId": "[parameters('bffPrincipalId')]",
+                "principalType": "ServicePrincipal"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.ServiceBus/namespaces/queues', parameters('serviceBusNamespaceName'), parameters('requestQueueName'))]"
+              ]
+            },
+            {
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.ServiceBus/namespaces/queues', parameters('serviceBusNamespaceName'), parameters('completionQueueName'))]",
+              "name": "[guid(resourceId('Microsoft.ServiceBus/namespaces/queues', parameters('serviceBusNamespaceName'), parameters('completionQueueName')), parameters('bffPrincipalId'), variables('serviceBusDataReceiverRoleId'))]",
+              "properties": {
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('serviceBusDataReceiverRoleId'))]",
+                "principalId": "[parameters('bffPrincipalId')]",
+                "principalType": "ServicePrincipal"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.ServiceBus/namespaces/queues', parameters('serviceBusNamespaceName'), parameters('completionQueueName'))]"
+              ]
+            },
+            {
+              "type": "Microsoft.App/managedEnvironments",
+              "apiVersion": "2025-01-01",
+              "name": "[parameters('environmentName')]",
+              "location": "[parameters('location')]",
+              "tags": "[parameters('tags')]",
+              "properties": {
+                "appLogsConfiguration": {
+                  "destination": "azure-monitor"
+                },
+                "workloadProfiles": [
+                  {
+                    "name": "Consumption",
+                    "workloadProfileType": "Consumption"
+                  }
+                ],
+                "zoneRedundant": false
+              }
+            },
+            {
+              "type": "Microsoft.Insights/diagnosticSettings",
+              "apiVersion": "2021-05-01-preview",
+              "scope": "[resourceId('Microsoft.App/managedEnvironments', parameters('environmentName'))]",
+              "name": "to-log-analytics",
+              "properties": {
+                "copy": [
+                  {
+                    "name": "logs",
+                    "count": "[length(createArray('ContainerAppConsoleLogs', 'ContainerAppSystemLogs'))]",
+                    "input": {
+                      "category": "[createArray('ContainerAppConsoleLogs', 'ContainerAppSystemLogs')[copyIndex('logs')]]",
+                      "enabled": true
+                    }
+                  }
+                ],
+                "workspaceId": "[parameters('logAnalyticsWorkspaceId')]"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.App/managedEnvironments', parameters('environmentName'))]"
+              ]
+            },
+            {
+              "condition": "[variables('deployJob')]",
+              "type": "Microsoft.App/jobs",
+              "apiVersion": "2025-01-01",
+              "name": "[parameters('jobName')]",
+              "location": "[parameters('location')]",
+              "tags": "[parameters('tags')]",
+              "identity": {
+                "type": "UserAssigned",
+                "userAssignedIdentities": {
+                  "[format('{0}', parameters('identityResourceId'))]": {}
+                }
+              },
+              "properties": {
+                "environmentId": "[resourceId('Microsoft.App/managedEnvironments', parameters('environmentName'))]",
+                "workloadProfileName": "Consumption",
+                "configuration": {
+                  "triggerType": "Event",
+                  "replicaTimeout": "[parameters('replicaTimeoutSeconds')]",
+                  "replicaRetryLimit": 0,
+                  "eventTriggerConfig": {
+                    "parallelism": 1,
+                    "replicaCompletionCount": 1,
+                    "scale": {
+                      "minExecutions": 0,
+                      "maxExecutions": 1,
+                      "pollingInterval": 30,
+                      "rules": [
+                        {
+                          "name": "rules-job-requests",
+                          "type": "azure-servicebus",
+                          "metadata": {
+                            "queueName": "[parameters('requestQueueName')]",
+                            "namespace": "[parameters('serviceBusNamespaceName')]",
+                            "messageCount": "1"
+                          },
+                          "identity": "[parameters('identityResourceId')]"
+                        }
+                      ]
+                    }
+                  },
+                  "registries": [
+                    {
+                      "server": "[if(empty(parameters('registryLoginServer')), fail('rules-job: an image needs registryLoginServer.'), parameters('registryLoginServer'))]",
+                      "identity": "[parameters('identityResourceId')]"
+                    }
+                  ]
+                },
+                "template": {
+                  "containers": [
+                    {
+                      "name": "rules-job",
+                      "image": "[parameters('image')]",
+                      "resources": {
+                        "cpu": "[json(parameters('cpu'))]",
+                        "memory": "[parameters('memory')]"
+                      },
+                      "env": [
+                        {
+                          "name": "AZURE_CLIENT_ID",
+                          "value": "[parameters('identityClientId')]"
+                        },
+                        {
+                          "name": "RULES_SERVICEBUS_FQDN",
+                          "value": "[format('{0}.servicebus.windows.net', parameters('serviceBusNamespaceName'))]"
+                        },
+                        {
+                          "name": "RULES_REQUEST_QUEUE",
+                          "value": "[parameters('requestQueueName')]"
+                        },
+                        {
+                          "name": "RULES_COMPLETION_QUEUE",
+                          "value": "[parameters('completionQueueName')]"
+                        },
+                        {
+                          "name": "RULES_RUNS_CONTAINER_URL",
+                          "value": "[parameters('runsContainerUrl')]"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              },
+              "dependsOn": [
+                "[extensionResourceId(resourceId('Microsoft.ServiceBus/namespaces/queues', parameters('serviceBusNamespaceName'), parameters('requestQueueName')), 'Microsoft.Authorization/roleAssignments', guid(resourceId('Microsoft.ServiceBus/namespaces/queues', parameters('serviceBusNamespaceName'), parameters('requestQueueName')), parameters('identityPrincipalId'), variables('serviceBusDataReceiverRoleId')))]",
+                "[extensionResourceId(resourceId('Microsoft.ServiceBus/namespaces/queues', parameters('serviceBusNamespaceName'), parameters('completionQueueName')), 'Microsoft.Authorization/roleAssignments', guid(resourceId('Microsoft.ServiceBus/namespaces/queues', parameters('serviceBusNamespaceName'), parameters('completionQueueName')), parameters('identityPrincipalId'), variables('serviceBusDataSenderRoleId')))]",
+                "[resourceId('Microsoft.App/managedEnvironments', parameters('environmentName'))]"
+              ]
+            }
+          ],
+          "outputs": {
+            "jobName": {
+              "type": "string",
+              "value": "[if(variables('deployJob'), parameters('jobName'), '')]"
+            },
+            "requestQueueName": {
+              "type": "string",
+              "value": "[parameters('requestQueueName')]"
+            },
+            "completionQueueName": {
+              "type": "string",
+              "value": "[parameters('completionQueueName')]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('monitoring-{0}', variables('baseName')))]",
+        "[subscriptionResourceId('Microsoft.Resources/resourceGroups', variables('resourceGroupName'))]",
+        "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('rulesRunStorage-{0}', variables('baseName')))]",
+        "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('serviceBus-{0}', variables('baseName')))]",
+        "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('uami-{0}', variables('baseName')))]",
+        "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('uami-rules-job-{0}', variables('baseName')))]"
+      ]
+    },
+    {
       "type": "Microsoft.Resources/deployments",
       "apiVersion": "2025-04-01",
       "name": "[format('kvSecrets-{0}', variables('baseName'))]",
@@ -6616,6 +7711,26 @@
     "onboardingJobIdentityClientId": {
       "type": "string",
       "value": "[coalesce(tryGet(if(parameters('deployOnboardingJob'), reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('uami-onboarding-job-{0}', variables('baseName'))), '2025-04-01'), null()), 'outputs', 'clientId', 'value'), '')]"
+    },
+    "rulesJobName": {
+      "type": "string",
+      "value": "[coalesce(tryGet(if(parameters('deployRulesJob'), reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('rules-job-{0}', variables('baseName'))), '2025-04-01'), null()), 'outputs', 'jobName', 'value'), '')]"
+    },
+    "rulesJobRequestQueueName": {
+      "type": "string",
+      "value": "[coalesce(tryGet(if(parameters('deployRulesJob'), reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('rules-job-{0}', variables('baseName'))), '2025-04-01'), null()), 'outputs', 'requestQueueName', 'value'), '')]"
+    },
+    "rulesJobCompletionQueueName": {
+      "type": "string",
+      "value": "[coalesce(tryGet(if(parameters('deployRulesJob'), reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('rules-job-{0}', variables('baseName'))), '2025-04-01'), null()), 'outputs', 'completionQueueName', 'value'), '')]"
+    },
+    "rulesJobRunsContainerUrl": {
+      "type": "string",
+      "value": "[coalesce(tryGet(if(parameters('deployRulesJob'), reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('rulesRunStorage-{0}', variables('baseName'))), '2025-04-01'), null()), 'outputs', 'containerUrl', 'value'), '')]"
+    },
+    "rulesJobIdentityObjectId": {
+      "type": "string",
+      "value": "[coalesce(tryGet(if(parameters('deployRulesJob'), reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('uami-rules-job-{0}', variables('baseName'))), '2025-04-01'), null()), 'outputs', 'principalId', 'value'), '')]"
     }
   }
 }

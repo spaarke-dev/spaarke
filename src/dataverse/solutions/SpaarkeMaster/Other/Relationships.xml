@@ -1180,6 +1180,7 @@
   <EntityRelationship Name="sprk_systemuser_sprk_communicationparticipant_createdbyperson" />
   <EntityRelationship Name="sprk_systemuser_sprk_communicationthread_createdbyperson" />
   <EntityRelationship Name="sprk_systemuser_sprk_document_createdbyperson" />
+  <EntityRelationship Name="sprk_systemuser_sprk_document_modifiedbyperson" />
   <EntityRelationship Name="sprk_systemuser_sprk_document_sprk_invoicereviewedby" />
   <EntityRelationship Name="sprk_systemuser_sprk_emailartifact_createdbyperson" />
   <EntityRelationship Name="sprk_systemuser_sprk_emailreviewlog_createdbyperson" />

@@ -1165,8 +1165,11 @@ public static class DataverseDocumentsEndpoints
     /// request's cancellation, so a client that disconnects after the pointer was stamped does not leave the file unqueued). When
     /// it faults, answers pending, or runs out of time, the uploader gets the same index-failed bell at once (same marker as the
     /// job's, so at most one per document), also bounded; the attach response is unchanged.</para>
+    /// <para>Shared with <see cref="Sprk.Bff.Api.Services.Documents.StagedDocumentPersistService"/> (spaarkeai-mcp-bff-api-r3 task 022),
+    /// which attaches a server-held file for the same caller and queues its index the same way. Returns whether the index job was
+    /// queued; the route ignores the answer (its response is unchanged), the service reports a <c>false</c> as a warning.</para>
     /// </summary>
-    private static async Task EnqueueAttachedFileIndexingAsync(
+    internal static async Task<bool> EnqueueAttachedFileIndexingAsync(
         Sprk.Bff.Api.Services.Ai.PublicContracts.IRelocatedFileIndexing fileIndexing,
         Sprk.Bff.Api.Services.Jobs.IIdempotencyService idempotency,
         Sprk.Bff.Api.Services.NotificationService notifications,
@@ -1210,7 +1213,7 @@ public static class DataverseDocumentsEndpoints
 
         if (notQueued is null)
         {
-            return;
+            return true;
         }
 
         logger.LogWarning(
@@ -1219,7 +1222,7 @@ public static class DataverseDocumentsEndpoints
 
         if (string.IsNullOrWhiteSpace(uploader))
         {
-            return; // unreachable: the attach succeeds only for the caller who uploaded the file
+            return false; // unreachable: the attach succeeds only for the caller who uploaded the file
         }
 
         try
@@ -1235,6 +1238,8 @@ public static class DataverseDocumentsEndpoints
                 "Document {DocumentId}: the index-failed bell for an unqueued index was not created ({ExceptionType}).",
                 documentId, ex.GetType().Name);
         }
+
+        return false;
     }
 
     /// <summary>

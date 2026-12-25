@@ -42,12 +42,13 @@ public class R1TableColumnPoliciesTests
 
     /// <summary>Rows 1 and 2 and the column supply on every R1 table, row 9 on four, row 10 on three, rows NEW-7 and NEW-8 on
     /// three, row 4's two entries on two, the private message rule on the communication, row 7's two entries on three,
-    /// the email document rule on the document, and slice 4e's rules: two on the tables with an ownership lookup, one on the project,
-    /// and four on every table.</summary>
+    /// the email document rule on the document, slice 4e's rules: two on the tables with an ownership lookup, one on the project,
+    /// and four on every table, and row 3's two entries on the three tables that are filed.</summary>
     private static readonly int EntryCount =
         (3 * R1Tables.Length) + RowNineTables.Length + RowTenTables.Length + (2 * RegardingPairTables.Length)
         + (2 * CoreAncestorTables.Length) + 1 + (2 * InheritingTables.Length) + 1
-        + (2 * OwnedByParentTables.Length) + 1 + (4 * R1Tables.Length);
+        + (2 * OwnedByParentTables.Length) + 1 + (4 * R1Tables.Length)
+        + (2 * InheritingTables.Length);
 
     [Fact]
     public void ThePolicies_AreTheSixR1Tables_FrozenAndInAnyCase()
@@ -177,16 +178,21 @@ public class R1TableColumnPoliciesTests
             {
                 expected.Add((table, InheritedAccessPermissionDerivation.Order, InheritedAccessPermissionCheck.InvariantName));
                 expected.Add((table, InheritedAccessPermissionCheck.Order, InheritedAccessPermissionCheck.InvariantName));
+                expected.Add((table, FieldMappingFromFilingParentDerivation.Order, FieldMappingFromFilingParentCheck.InvariantName));
             }
 
             expected.Add((table, OwnerCheck.Order, OwnerCheck.InvariantName));
             expected.Add((table, OwnerScopeCheck.Order, OwnerScopeCheck.InvariantName));
+            if (InheritingTables.Contains(table)) // slice 4d-4: row 3 on the tables that are filed, and on no matter, project or contact
+                expected.Add((table, FieldMappingFromFilingParentCheck.Order, FieldMappingFromFilingParentCheck.InvariantName));
         }
 
         entries.Select(e => (e.TableLogicalName, e.Order, e.Invariant.Name)).Should().Equal(expected);
         entries.Where(e => e.Kind == InvariantKind.Derivation).Select(e => (e.TableLogicalName, e.Invariant.GetType())).Should().BeEquivalentTo(
             CoreAncestorTables.Select(t => (t, typeof(CoreAncestorStampDerivation)))
-                .Concat(InheritingTables.Select(t => (t, typeof(InheritedAccessPermissionDerivation)))));
+                .Concat(InheritingTables.Select(t => (t, typeof(InheritedAccessPermissionDerivation))))
+                .Concat(InheritingTables.Select(t => (t, typeof(FieldMappingFromFilingParentDerivation)))));
+        (FieldMappingFromFilingParentDerivation.Order, FieldMappingFromFilingParentCheck.Order).Should().Be((290, 320));
         (ParentByIdCheck.Order, UnchangedSinceLoadCheck.Order, FilingNotMovedCheck.Order).Should().Be((205, 207, 209));
         (SecureSinglePathCheck.Order, ProjectPairCheck.Order, OwnerCheck.Order, OwnerScopeCheck.Order).Should().Be((275, 276, 300, 310));
         OwnedByParentTables.Should().BeEquivalentTo(OwnershipLookups.ByTable.Where(t => t.Value.Count > 0).Select(t => t.Key));
@@ -287,25 +293,26 @@ public class R1TableColumnPoliciesTests
     }
 
     /// <summary>
-    /// The contract §4 rows a table still needs before a load may write it (slice 4d-4): row 3, the field mapping from its filing
-    /// parent, and row 11, what a person's create defaults. A table leaves <see cref="RecordInvariants.ClosedToLoads"/> only with its
-    /// line here empty and slice 4d-4 in; the contact needs neither row and still waits for that slice (uac-r2, 2026-12-23).
+    /// The contract §4 rows a table still needs before a load may write it: row 11, what a person's create defaults. Row 3, the field
+    /// mapping from the filing parent, is registered (slice 4d-4); a matter and a project have no filing parent on this path. A table
+    /// leaves <see cref="RecordInvariants.ClosedToLoads"/> only with its line here empty and the fact loaders and the owner answers'
+    /// route in, for which the contact and the document still wait.
     /// </summary>
     private static readonly Dictionary<string, string[]> RowsStillNeeded = new(StringComparer.Ordinal)
     {
         ["contact"] = [],
-        ["sprk_matter"] = ["row 3", "row 11"],
-        ["sprk_project"] = ["row 3", "row 11"],
-        ["sprk_event"] = ["row 3", "row 11"],
-        ["sprk_communication"] = ["row 3", "row 11"],
-        ["sprk_document"] = ["row 3"],
+        ["sprk_matter"] = ["row 11"],
+        ["sprk_project"] = ["row 11"],
+        ["sprk_event"] = ["row 11"],
+        ["sprk_communication"] = ["row 11"],
+        ["sprk_document"] = [],
     };
 
     [Fact]
     public void EveryTable_IsClosed_WhileARowItNeedsIsNotRegistered()
     {
         RowsStillNeeded.Keys.Should().BeEquivalentTo(R1Tables);
-        RecordInvariants.ClosedToLoads.Should().BeEquivalentTo(R1Tables, "slice 4e opens no table");
+        RecordInvariants.ClosedToLoads.Should().BeEquivalentTo(R1Tables, "slice 4d-4 opens no table");
         foreach (var (table, rows) in RowsStillNeeded)
         {
             if (rows.Length > 0)

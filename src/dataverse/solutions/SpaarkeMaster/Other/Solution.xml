@@ -8,7 +8,7 @@
     <Descriptions>
       <Description description="Complete Spaarke platform solution - all sprk_ components plus customized standard entities" languagecode="1033" />
     </Descriptions>
-    <Version>1.4.0.1</Version>
+    <Version>1.5.0.0</Version>
     <Managed>2</Managed>
     <Publisher>
       <UniqueName>Spaarke</UniqueName>
@@ -417,11 +417,13 @@
       <RootComponent type="61" schemaName="sprk_/scripts/secure_child_ribbon.js" behavior="0" />
       <RootComponent type="61" schemaName="sprk_AccessLock.svg" behavior="0" />
       <RootComponent type="61" schemaName="sprk_accesspermission_inherited" behavior="0" />
+      <RootComponent type="61" schemaName="sprk_agentprofile" behavior="0" />
       <RootComponent type="61" schemaName="sprk_aichatcontextmap_ribbon.js" behavior="0" />
       <RootComponent type="61" schemaName="sprk_alldocuments" behavior="0" />
       <RootComponent type="61" schemaName="sprk_analysis_commands.js" behavior="0" />
       <RootComponent type="61" schemaName="sprk_analysisbuilder" behavior="0" />
       <RootComponent type="61" schemaName="sprk_analysisworkspace" behavior="0" />
+      <RootComponent type="61" schemaName="sprk_apexport" behavior="0" />
       <RootComponent type="61" schemaName="sprk_calendarsidepane.html" behavior="0" />
       <RootComponent type="61" schemaName="sprk_chartdefinition_form.js" behavior="0" />
       <RootComponent type="61" schemaName="sprk_communication_send" behavior="0" />
@@ -471,10 +473,12 @@
       <RootComponent type="61" schemaName="sprk_playbook_commands.js" behavior="0" />
       <RootComponent type="61" schemaName="sprk_playbookbuilder" behavior="0" />
       <RootComponent type="61" schemaName="sprk_playbooklibrary" behavior="0" />
+      <RootComponent type="61" schemaName="sprk_procedurespage" behavior="0" />
       <RootComponent type="61" schemaName="sprk_recorddecisions" behavior="0" />
       <RootComponent type="61" schemaName="sprk_recordfamily" behavior="0" />
       <RootComponent type="61" schemaName="sprk_regardingrecordnumber_hyperlink" behavior="0" />
       <RootComponent type="61" schemaName="sprk_recorddecisions_launcher.js" behavior="0" />
+      <RootComponent type="61" schemaName="sprk_recordprocedures" behavior="0" />
       <RootComponent type="61" schemaName="sprk_reporting" behavior="0" />
       <RootComponent type="61" schemaName="sprk_rulereviewpage" behavior="0" />
       <RootComponent type="61" schemaName="sprk_semanticsearch" behavior="0" />
@@ -540,6 +544,7 @@
       <RootComponent type="70" id="{42e542c8-47bf-f111-aaaf-0022482913fc}" behavior="0" />
       <RootComponent type="70" id="{5d02ed7f-89be-f111-aaaf-0022482913fc}" behavior="0" />
       <RootComponent type="70" id="{5f02ed7f-89be-f111-aaaf-0022482913fc}" behavior="0" />
+      <RootComponent type="70" id="{60b9344e-f253-49cd-af1a-4be2cf52c3a1}" behavior="0" />
       <RootComponent type="70" id="{917b64c5-47bf-f111-a05b-3833c5e9614d}" behavior="0" />
       <RootComponent type="70" id="{ab28458b-2b8d-4662-bc08-81ba96f62389}" behavior="0" />
       <RootComponent type="70" id="{b710d90c-0f27-4d6a-a146-2769c8aa921f}" behavior="0" />

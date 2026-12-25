@@ -71,19 +71,12 @@ public sealed class RunnerCoreConsumerCensusTests
         "the runner core's row store (task 063b, FR-25, ADR-052): THE durable run claim and fenced writes on job type 7, extracted from "
         + "IntakeRunStore byte for byte; intake (063c) and generic runs (063e+) reach the table through it, never with their own claim";
 
-    private const string RecordOwnershipResolver = "Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver";
-
-    private const string RecordOwnershipResolverReason =
-        "FALSE POSITIVE, owner decision 2026-12-13 (data-onboarding master merge): the class names sprk_processingjob only as a table in "
-        + "ImportBatchFilingLookups (the stage run's filing lookup to its import batch, task 036a), never as a write target; its generic "
-        + "and row-version writes (PutBackFilingAsync, the re-file) write the filed rows, and every generic path refuses sprk_processingjob";
     /// <summary>The claim writers (see the type remarks), exact. 063b added the runner core's row store.</summary>
     internal static readonly IReadOnlyDictionary<string, string> ClaimWriters = new Dictionary<string, string>(StringComparer.Ordinal)
     {
         [CoreRowStore] = CoreRowStoreReason,
         [IntakeRunStore] = IntakeRunStoreReason,
         [RunRecorder] = RunRecorderReason,
-        [RecordOwnershipResolver] = RecordOwnershipResolverReason,
     };
 
     /// <summary>Every writer of the table (see the type remarks), exact.</summary>
@@ -92,7 +85,6 @@ public sealed class RunnerCoreConsumerCensusTests
         [CoreRowStore] = CoreRowStoreReason,
         [IntakeRunStore] = IntakeRunStoreReason,
         [RunRecorder] = RunRecorderReason,
-        [RecordOwnershipResolver] = RecordOwnershipResolverReason,
         ["Sprk.Bff.Api.Services.Onboarding.OnboardingStageRunCreator"] =
             "the onboarding stage run (job type 8, spaarke-data-onboarding-r1 task 036b): the only create of a stage run, one plain "
             + "IGenericEntityService create owned from its import batch; no row-version claim (adopt and complete are in Spaarke.Dataverse)",

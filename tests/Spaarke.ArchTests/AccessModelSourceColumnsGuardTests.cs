@@ -1,5 +1,5 @@
 using System.Xml.Linq;
-using Sprk.Bff.Api.Services.Dataverse.FieldMapping;
+using Spaarke.Dataverse.FieldMapping;
 using Xunit;
 
 namespace Spaarke.ArchTests;
@@ -70,12 +70,12 @@ public class AccessModelSourceColumnsGuardTests
     [
         "accessmode", "adx_identity_logonenabled", "adx_identity_passwordhash", "applicationid", "azureactivedirectoryobjectid",
         "businessunitid", "domainname", "internalemailaddress", "isdisabled", "parentsystemuserid", "positionid", "sprk_accessinheritance",
-        "sprk_accesspermissiongrant", "sprk_documentfilingpending", "sprk_externalaccessremovedon", "sprk_externalinvitecodehash",
+        "sprk_accesspermission", "sprk_accesspermissiongrant", "sprk_documentfilingpending", "sprk_externalaccessremovedon", "sprk_externalinvitecodehash",
         "sprk_externalinvitedemailhash", "sprk_externalinvitedon", "sprk_externalinvitedtenantid", "sprk_externalobjectid",
         "sprk_externalobjectidkey", "sprk_externaltenantid", "sprk_firmhold", "sprk_graphdriveid", "sprk_graphitemid",
         "sprk_graphitemidbound", "sprk_homeobjectid", "sprk_homeobjectidkey", "sprk_hometenantid", "sprk_hometenantidkey",
         "sprk_identitycollisionoid", "sprk_identitycollisionon", "sprk_identitycollisionparties", "sprk_identitycollisionplane",
-        "sprk_identitycollisionreason", "sprk_identityplane", "sprk_isexternal", "sprk_issecure", "sprk_primarycontact",
+        "sprk_identitycollisionreason", "sprk_identityplane", "sprk_isexternal", "sprk_isinternalonly", "sprk_issecure", "sprk_primarycontact",
         "sprk_restrictedbysubmission", "sprk_standinggrant", "sprk_vendororg",
     ];
 
@@ -217,6 +217,10 @@ public class AccessModelSourceColumnsGuardTests
         // CommunicationOpenThreadGate hides that communication's email documents from every external caller, so it gates their
         // external view and field mapping keeps the caller's view of it, never lifting it app-only from a filing parent.
         Assert.True(AccessModelSourceColumns.Contains(" SPRK_DocumentFilingPending "));
+
+        // Must fire: the Access Permission and the internal-only flag (they take part in deciding who sees a record).
+        Assert.True(AccessModelSourceColumns.Contains(" SPRK_AccessPermission "));
+        Assert.True(AccessModelSourceColumns.Contains(" SPRK_IsInternalOnly "));
 
         // Must not fire (owner 2026-11-27: a mapped business column is copied whatever the caller can read): the invoice amounts
         // and review label, a business column, a name that only contains an access-model name, nothing.

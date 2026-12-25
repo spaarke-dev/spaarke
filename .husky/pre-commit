@@ -29,6 +29,13 @@ if [ -f "$(git rev-parse --git-path MERGE_HEAD)" ]; then
   exit 0
 fi
 
+# Secret scan of the staged changes (ci-self-hosting-r1 task 021). Prints one line and passes when gitleaks is not
+# installed; CI is the enforcing layer. The file test is for worktrees on a branch older than the script, which run
+# this hook too.
+if [ -f scripts/quality/secret-scan.sh ]; then
+  sh scripts/quality/secret-scan.sh staged || exit 1
+fi
+
 # Project-archive guard (added 2026-10-14): fail a commit that adds/renames a project folder to x-<slug>.
 # Fast shell check, no dotnet. The Arch Test with the same rule does not run on a projects/-only PR
 # (the router treats it as docs-only), so this is where the rename is caught. Skipped for merge commits

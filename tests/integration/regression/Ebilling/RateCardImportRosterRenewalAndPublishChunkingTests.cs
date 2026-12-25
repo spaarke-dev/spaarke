@@ -108,7 +108,7 @@ public sealed class RateCardImportRosterRenewalAndPublishChunkingTests
         created.Id.Should().NotBe(jane2026.Id);
         h.Created.Single(e => e.LogicalName == "sprk_ratecardrate")
             .GetAttributeValue<EntityReference>("sprk_timekeeper").Id.Should().Be(created.Id, "the 2027 rate belongs to the 2027 row");
-        h.Updated.Should().BeEmpty("the stored 2026 row is left alone");
+        h.Updated.Should().NotContain(u => u.Entity == "sprk_timekeeper", "the stored 2026 row is left alone");
     }
 
     [Fact]
@@ -229,7 +229,7 @@ public sealed class RateCardImportRosterRenewalAndPublishChunkingTests
     // ═══ K1: a timeout is not a client cancel ═══════════════════════════════════════════════════════════════════
 
     [Fact]
-    public async Task Import_AnOperationCanceledException_ThatIsNotTheCallersCancellation_CleansUpAndAnswersImportFailed()
+    public async Task Import_AnOperationCanceledException_ThatIsNotTheCallersCancellation_CleansUpAndAnswersImportUnknown()
     {
         var h = new RateCardImportServiceTests.Harness();
         h.FailCreateWhen = e => e.LogicalName == "sprk_ratecard";
@@ -239,7 +239,7 @@ public sealed class RateCardImportRosterRenewalAndPublishChunkingTests
 
         outcome.Kind.Should().Be(RateCardOutcomeKind.Refused);
         outcome.StatusCode.Should().Be(500);
-        outcome.ErrorCode.Should().Be(RateCardImportService.CodeImportFailed);
+        outcome.ErrorCode.Should().Be(RateCardImportService.CodeImportUnknown, "#4533: the card's create got no answer, so the card may be saved");
         h.Rows["sprk_timekeeper"].Should().BeEmpty("what the import created is removed");
         h.Files.Dataverse.Writes.Should().Be(0, "task 116: the workbook is written last, so none was stored");
     }
@@ -280,7 +280,7 @@ public sealed class RateCardImportRosterRenewalAndPublishChunkingTests
         h.BulkUpdated.SelectMany(b => b.Updates).Select(u => u.id).Should().BeEquivalentTo(pending, "every Pending timekeeper is approved exactly once");
 
         var order = h.Entities.Invocations
-            .Select(i => i.Method.Name == "BulkUpdateAsync" ? "bulk" : i.Method.Name == "UpdateIfRowVersionMatchesAsync" ? "card" : null)
+            .Select(i => i.Method.Name == "BulkUpdateAsync" ? "bulk" : i.Method.Name == "ExecuteTransactionAsync" ? "card" : null)
             .Where(x => x is not null).ToList();
         order.Should().Equal(Enumerable.Repeat("bulk", expectedChunks.Length).Append("card"), "the card is set Published after every chunk");
     }

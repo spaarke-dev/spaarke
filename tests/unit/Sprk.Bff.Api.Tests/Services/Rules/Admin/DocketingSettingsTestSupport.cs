@@ -76,6 +76,7 @@ internal static class SettingsTestData
         new("sprk_rulesimulation", id)
         {
             ["createdby"] = new EntityReference("systemuser", createdBy ?? AppUser),
+            ["modifiedby"] = new EntityReference("systemuser", AppUser),
             [RuleDomains.PolicyDomainColumn] = new OptionSetValue(domain),
             ["sprk_kind"] = new OptionSetValue(kind),
             ["sprk_status"] = new OptionSetValue(status),

@@ -28,8 +28,8 @@ export const REPO_ROOT = path.resolve(HERE, "..", "..", "..");
 const GENERATED = path.join(HERE, ".generated");
 
 /**
- * Source the e-billing pages import from outside their own `src/` (issue 2965). Linted with each page that imports it, against that
- * page's tsconfig, so moving code out of a page into the shared folder does not take it out of the lint.
+ * Source the e-billing pages (and Agent Profile) import from outside their own `src/` (issue 2965). Linted with each page that
+ * imports it, against that page's tsconfig, so moving code out of a page into the shared folder does not take it out of the lint.
  */
 const EBILLING_SHARED = ["src/solutions/_ebilling-shared"];
 
@@ -50,7 +50,7 @@ export const PACKAGES = [
   { id: "invoice-review", dir: "src/solutions/InvoiceReview", extraDirs: EBILLING_SHARED },
   { id: "create-invoice-wizard", dir: "src/solutions/CreateInvoiceWizard" },
   { id: "rule-review", dir: "src/solutions/RuleReview", extraDirs: EBILLING_SHARED },
-  { id: "agent-profile", dir: "src/solutions/AgentProfile" },
+  { id: "agent-profile", dir: "src/solutions/AgentProfile", extraDirs: EBILLING_SHARED },
   { id: "procedures-page", dir: "src/solutions/ProceduresPage", extraDirs: EBILLING_SHARED },
   { id: "record-procedures", dir: "src/solutions/RecordProcedures", extraDirs: EBILLING_SHARED },
   { id: "rules-browser", dir: "src/solutions/RulesBrowser", extraDirs: EBILLING_SHARED },

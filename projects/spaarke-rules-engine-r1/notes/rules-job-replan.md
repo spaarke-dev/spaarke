@@ -1,6 +1,6 @@
 # Rules engine job: re-plan of tasks 414, 415 and 416
 
-> Status: **uac-r2 agrees** (design review, 90b50925d5, 2026-12-23, with one change, made here). **The owner approved** the job, its identity, the store and the write cap on 2026-12-23, and added a preview for restricted rights (§5, piece 414f), which uac-r2 has not reviewed yet.
+> Status: **uac-r2 agrees** (design review, 90b50925d5, 2026-12-23, with one change, made here). **The owner approved** the job, its identity, the store and the write cap on 2026-12-23, and added a preview for restricted rights (§5, piece 414f), whose design uac-r2 agreed on 2026-12-24.
 > Decided by the owner (2026-12-23): docket build and impact preview run outside the BFF (D-DK-19), in **the rules engine's own job**, not an extension of the onboarding import job.
 
 ## 1. Shape
@@ -31,6 +31,7 @@ One Container Apps Job per customer stamp, `Sprk.Rules.Job`, does the heavy read
 | Start and stop | Only through BFF routes with the rules administrator check. The job accepts a message only if the BFF's staged run manifest exists and matches it. Stop is a marker the BFF writes and the job checks between chunks |
 | Result rows | §3 |
 | #4435, #4471 | Still preconditions: #4435 before the job evaluates at volume, #4471 before any docket build is applied |
+| Who writes the run row | Only the BFF application user, from the create to the last change, on nobody's behalf. The create sets `sprk_createdbyperson` from the signed-in caller, never from the request, except a restricted run (414f), which nobody asks for: its create leaves the column empty, and no later update fills it. The job never writes the row. A settings apply refuses a preview that breaks this (PR 4592). Accepted limit: deleting a row that a preview points to may change its `modifiedby`; the preview must then be run again |
 
 ## 3. Where results are stored
 
@@ -88,15 +89,15 @@ The existing task numbers stay; each is split so that one piece is one pull requ
 
 | Piece | What | Waits for |
 |---|---|---|
-| 414a | Move the rule index and bundle reader (`CompiledRuleIndex`, `ReleaseBundleContent`) from the BFF into `Spaarke.Rules`, one copy, and fix #4435 there. **Built 2026-12-23.** `RulesFor` (office, IP type, Action type) is replaced by `RulesForAction` (Action type, open blocks): a rule outside the office or IP type can still add a diagnostic, and versions of one key can differ in scope or trigger, so the narrower key changes plans. The golden suites and an ArchTest hold it | Nothing. One uac-r2 pass |
-| 414b | Job host, image, CI and Bicep (own storage account), with a run that does nothing. Built, not deployed | 414a. One uac-r2 pass |
+| 414a | Move the rule index and bundle reader (`CompiledRuleIndex`, `ReleaseBundleContent`) from the BFF into `Spaarke.Rules`, one copy, and fix #4435 there. **Merged 2026-12-23** (PR 4535). `RulesFor` (office, IP type, Action type) is replaced by `RulesForAction` (Action type, open blocks): a rule outside the office or IP type can still add a diagnostic, and versions of one key can differ in scope or trigger, so the narrower key changes plans. The golden suites and an ArchTest hold it | Nothing. One uac-r2 pass |
+| 414b | Job host, image, CI and Bicep (own storage account), with a run that does nothing. **Merged 2026-12-24** (PR 4555), not deployed; choices in §7 | 414a. One uac-r2 pass |
 | 414c | Paged reader of rights, Actions, runs and open Tasks in a shared library, with a test that it gives the same answers as the BFF's reader, and that the old and new secure rule answer the same for one record. Measure it | 414b; a live IP fact source on master. Two passes |
 | 414d | Impact preview: evaluate old and new, compare, write files, resume after a kill | 414c |
-| 414e | BFF routes: start, stop, status, and the per-reader report | 414d. Two passes |
-| 414f | Preview per restricted family (owner, 2026-12-23): its own file per family, shown only to people who can open that family, with the No Access check of §3. Its design (who starts it, who is told, and the notice's wording) goes to uac-r2 before any code | 414e. Before go-live. Two passes |
+| 414e | BFF routes: start, stop, status, and the per-reader report. A run that sends no completion (its message was dead-lettered) must end by a time limit, as intake's does; the correlation id must be set and match the job's `SafeId` rule | 414d. Two passes |
+| 414f | Preview per restricted family (owner, 2026-12-23): its own file per family, shown only to people who can open that family, with the No Access check of §3. Its design (who starts it, who is told, and the notice's wording) goes to uac-r2 before any code: [`task-414f-restricted-preview-design.md`](task-414f-restricted-preview-design.md), agreed by uac-r2; owner's decisions 2026-12-24 | 414e. Before go-live. Two passes |
 | 415 | Docket build, evaluation half, as a second run type | 414c; onboarding 040, 056 and 063 on master. Two passes |
 | 416 | Reconciliation, approval and the capped apply in the BFF | 415, 417; 405n on master; onboarding 014, 015 and 016 on master; ADR-002 WP-7 amendment; #4471. Two passes |
-| New deploy task | Deploy the job to DEV. Task 707 covers only the BFF | 414e; owner's go through uac-r2 |
+| New deploy task | Deploy the job to DEV, after the conditions in §8. Task 707 covers only the BFF | 414e; owner's go through uac-r2 |
 
 **Live IP facts are a blocker for real data.** Master has only `UnavailableIpFactSource`. IP task 061 (the fact read model) is done on the IP project's branch but not on master. 414a and 414b can go ahead without it.
 
@@ -115,3 +116,37 @@ The existing task numbers stay; each is split so that one piece is one pull requ
 - A non-administrator gets 403 on every route.
 
 **Component justification (root CLAUDE.md §11).** Existing: the intake engine job and the onboarding job. Extension: intake's parses untrusted documents and must not read Dataverse; onboarding's exists only during migration and can write records. Cost of doing nothing: rule changes go live without a preview (FR-24), and an imported firm starts with no docket (FR-25).
+
+## 7. Choices made while building 414b
+
+| Choice | Alternative | Why |
+|---|---|---|
+| A failed run is not settled. Its lock lapses (at most 5 minutes) and the broker delivers it again; the fifth failure is dead-lettered | Send a delayed copy, as intake does | The job then needs no send right on its own request queue, and a killed run takes the same path |
+| The atomic claim is a 60-second lease on the run's manifest, renewed while it works. The run stops itself before the lease can lapse | Intake's marker with an age limit | A dead run frees itself within a minute; nobody has to guess whether an old marker is still alive |
+| The message carries the SHA-256 of the manifest. The job refuses a manifest with another hash, run, kind or version | Compare ids only | The manifest cannot be changed between the BFF's send and the run |
+| Logs are JSON lines sent to Log Analytics by the environment. No Application Insights | Intake's Application Insights secret | The job then holds no secret at all |
+| The contract (`RulesRunContract`, paths, manifest) is in `Spaarke.Rules` | A copy on each side | The BFF (414e) and the job use one definition |
+| The image is built, tested and scanned in CI but not pushed | Push on every merge | Nothing is deployed yet. The deploy task adds the push |
+| One execution at a time | Several | A run works in parallel inside its process; two runs would compete for Dataverse |
+
+| The job and the BFF get a custom blob role: read, write, add. No delete | Storage Blob Data Contributor | Only the lifecycle rules delete runs (uac-r2, PR 4555) |
+| An image without a registry address fails the deployment | Deploy without a job | A "successful" deployment with no job would go unnoticed |
+
+## 8. Conditions before the first deployment (uac-r2, PR 4555, 2026-12-23)
+
+The deploy task may not start until 1 to 6 are done. It also needs the owner's yes, the image push step, AcrPull for the identity (output `rulesJobIdentityObjectId`) and a time limit for a run (3600 s now, a placeholder until 414c measures).
+
+1. An alert on both dead-letter queues, and a time limit in the BFF: the job never sends "failed" (414e).
+2. A BFF consumer that ignores a repeated completion (414e).
+3. Tests for `AzurePorts`, `Program` and `JsonLog`. Untested today: a storage error read as "manifest missing" (an outage would dead-letter a valid run), a lease error read as "busy", the identity not pinned, exit 0 on failure, exception text or a body in the log, a missing bus or queue setting.
+4. A test that ties the queue's lock time and delivery count to the code's values.
+5. Release order: the job refuses unknown envelope fields, so **a job that knows a new field is released before the BFF that sends it**.
+6. The module says that the BFF's identity can also send to and receive from these queues. Done in `rules-job.bicep`.
+7. 414d evaluates the manifest bytes that were checked and does not read the manifest again.
+8. Checked live at the first deployment: the custom role can create, lease and renew, and a delete is refused; receive, settle, lock lapse, and that Data Receiver alone is enough for the scaler.
+9. The role cannot delete a file but can overwrite one. The BFF compares the hash of every result file it reads with the hash in the completion before it shows or applies anything (414c, 414e).
+10. When provisioning may turn `deployRulesJob` on, the same change updates section 6.0 of the customer deployment guide, `NewEnvironmentContentsTests`, PRQ-S-03 and H1's provider list (`Microsoft.App`).
+
+The request for the owner's yes goes through uac-r2, with the cost and the list of what is created.
+
+**Accepted limits:** switching the job off removes nothing. A failed settle on the fifth delivery, after the completion was sent, gives a false failure. The correlation id is logged as received. The stamp template has 59 of 64 outputs.

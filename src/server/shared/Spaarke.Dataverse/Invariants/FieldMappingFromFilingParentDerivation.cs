@@ -1,0 +1,43 @@
+namespace Spaarke.Dataverse.Invariants;
+
+/// <summary>
+/// The derivation of contract row 3, invariant I-3 (spaarke-data-onboarding-r1 task 015 slice 4d-4): it fills the empty columns of a
+/// loaded event, communication or document with what the active field-mapping rules copy from its filing parent, the assigned people and
+/// firms included.
+/// </summary>
+/// <remarks>
+/// <para><b>Values only.</b> The rule is <c>FieldMappingFromFilingParentJudgment</c>. This proposes values and never rejects:
+/// <see cref="FieldMappingFromFilingParentCheck"/> refuses a row whose answer could not be told, after every earlier rule.</para>
+/// <para><b>After the stamp and the level.</b> <see cref="Order"/> 290 is after both (260 and 280), so the source is found on the row's
+/// final filing and a Restricted source is judged against its final level.</para>
+/// <para><b>It declares no server-owned column</b>, and <see cref="RecordColumnSupply"/> names it for the assigned columns only.</para>
+/// </remarks>
+public sealed class FieldMappingFromFilingParentDerivation : IRowDerivation
+{
+    /// <summary>Its position among a table's derivations.</summary>
+    public const int Order = 290;
+
+    private readonly FieldMappingFromFilingParentJudgment _judgment;
+
+    /// <summary>The derivation for <paramref name="table"/>.</summary>
+    /// <param name="table">The table it is registered for: a key of <see cref="RecordFilingLookups.ByTable"/>.</param>
+    /// <exception cref="ArgumentException">The rule does not apply to the table.</exception>
+    public FieldMappingFromFilingParentDerivation(string table) => _judgment = new FieldMappingFromFilingParentJudgment(table);
+
+    /// <inheritdoc />
+    public string Name => FieldMappingFromFilingParentCheck.InvariantName;
+
+    /// <inheritdoc />
+    public IEnumerable<ReferenceFactRequest> FactsNeeded(InvariantRow row, InvariantWriteContext context) =>
+        _judgment.FactsNeeded(row);
+
+    /// <inheritdoc />
+    public DerivationResult Derive(InvariantRow row, InvariantWriteContext context, IReferenceSnapshot refs) =>
+        DerivationResult.Propose(
+            PlanFor(row, context, refs).Fill.ToDictionary(pair => pair.Key, object? (pair) => pair.Value, StringComparer.Ordinal));
+
+    /// <summary>What <paramref name="row"/> gets from its filing parent, and what became of each rule target. Pure. The row is one the
+    /// stamp and level derivations have run on, or a stored one.</summary>
+    public FilingParentFill PlanFor(InvariantRow row, InvariantWriteContext context, IReferenceSnapshot refs) =>
+        _judgment.Judge(row, context, refs);
+}

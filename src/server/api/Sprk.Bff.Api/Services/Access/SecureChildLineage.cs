@@ -256,7 +256,7 @@ internal static class SecureChildLineage
         // document→document / →version lookups that are not record links.
         T("sprk_document", "sprk_documents", ExternalMarker.Predicate(ExternalOwnRule.DocumentNarrowing),
             SharedFiling("sprk_document")
-                .Append(("sprk_currentversionid", "sprk_fileversion"))
+                .Append((Spaarke.Dataverse.Invariants.RecordFilingLookups.DocumentCurrentVersionColumn, "sprk_fileversion"))
                 .OrderBy(l => DocumentPrimaryRank(l.Item1)) // 194b: stable, so each group keeps its declaration order
                 .ToArray()),
         T("sprk_emailartifact", "sprk_emailartifacts", ExternalMarker.Never,
@@ -318,14 +318,14 @@ internal static class SecureChildLineage
             ("sprk_policy", "sprk_policy")),
         // ebilling-r1 task 089a (procedure model 5.1, 5.2): a Procedure assignment or override is a secure child of the one
         // record it names (live spaarkedev1 2026-11-03: sprk_matter, sprk_project, sprk_workassignment, one set per row). Its
-        // other lookups cite and file nothing (RecordOwnershipResolver.CitationLookups): the Procedure, the pinned Procedure
+        // other lookups cite and file nothing (RecordOwnershipResolver.IsCitation): the Procedure, the pinned Procedure
         // Version and the excluded rule.
         T("sprk_procedureassignment", "sprk_procedureassignments", ExternalMarker.HardDeny,
             ("sprk_matter", Matter), ("sprk_project", Project), ("sprk_workassignment", WorkAssignment)),
         // ebilling-r1 task 089a (procedure model 5.2): a record-scoped rule set (sprk_scope Record or Firm record) is a secure
         // child of its record; one record lookup per core type (live spaarkedev1 2026-11-03), RemoveLink. A Procedure's or a
         // legacy set has none of them set, so it is never reached. sprk_procedure, sprk_firm and sprk_sourcedocument are not
-        // filing (a Procedure set carries the Procedure; a legacy uploaded set carries its source document, a CitationLookups entry).
+        // filing (a Procedure set carries the Procedure; a legacy uploaded set carries its source document, an OwnershipParents citation).
         T("sprk_ruleset", "sprk_rulesets", ExternalMarker.HardDeny,
             ("sprk_matter", Matter), ("sprk_project", Project), ("sprk_workassignment", WorkAssignment)),
         T("sprk_reportcard", "sprk_reportcards", ExternalMarker.None,
@@ -337,7 +337,7 @@ internal static class SecureChildLineage
         // sprk_corerecordid) IS a parent, read beside these lookups: a Signal has no typed project or work-assignment column, so
         // without it a project or work-assignment core was reached only through the subject's stamp (see the remarks). #2084:
         // the rule and its version are family tables now, but a
-        // Signal CITES the rule that raised it and is not filed under it (RecordOwnershipResolver.CitationLookups).
+        // Signal CITES the rule that raised it and is not filed under it (RecordOwnershipResolver.IsCitation).
         // ebilling-r1 task 026 (FR-15, D-94): + sprk_regardinginvoiceline -> sprk_billingevent, as on the Decision Record row.
         T("sprk_signal", "sprk_signals", ExternalMarker.None,
             new[]

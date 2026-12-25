@@ -691,6 +691,7 @@ public sealed class OwnerAnswersDecisionTests
             RecordNumberFixture.NoNumberTaken,
             RecordNumberFixture.EveryParentStandard,
             new OwnerFixture.FactLoader<Guid, OwnerTeamScope>(OwnerScopeCheck.TeamScope, _ => OwnerTeamScope.InScope),
+            new OwnerFixture.FactLoader<MappingPlanKey, MappingPlan>(MappingPlan.Fact, _ => MappingPlan.NoProfile),
             new OwnerFixture.FactLoader<Guid, string>(RegardingRecordUrlCheck.RecordTypeTable, id => World.Types[id]),
             new OwnerFixture.FactLoader<IntermediateRowKey, CoreAncestorRowDerivation>(CoreAncestorStampCheck.IntermediateRow,
                 key => new(CoreAncestorRowKind.Derived, [new CoreAncestorStamp(MatterTable, "sprk_regardingmatter", World.MatterInSubUnit)])

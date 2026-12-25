@@ -54,6 +54,9 @@ public class CallerPrivilegeCheckTests
     [InlineData("""{"RolePrivileges":[]}""", false)]
     [InlineData("""{"RolePrivileges":[{"Depth":"Deep","PrivilegeName":"prvReadsprk_Invoice"}]}""", false)]
     [InlineData("""{"RolePrivileges":[{"Depth":"Deep","PrivilegeName":"prvCreatesprk_Invoice"}]}""", true)]
+    [InlineData("""{"RolePrivileges":[{"Depth":"Deep"}]}""", null)] // #4351: an entry with no name could be the one asked for
+    [InlineData("""{"RolePrivileges":[{"PrivilegeName":"prvReadsprk_Invoice"},7]}""", null)]
+    [InlineData("""{"RolePrivileges":[7,{"PrivilegeName":"prvCreatesprk_Invoice"}]}""", true)] // clearly listed
     [InlineData("""{"value":[]}""", null)]
     [InlineData("""{"RolePrivileges":"prvCreatesprk_Invoice"}""", null)]
     [InlineData("<html>proxy</html>", null)]

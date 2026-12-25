@@ -445,10 +445,10 @@ public partial class RouteAuthorizationGuardTests
         new GovernedFile("Api/Finance/FinanceRollupEndpoints.cs", Scope.RouteLevelGate,
             "matter/project rollup recalculation, Read on the parent as the caller (task 130)."),
         new GovernedFile("Api/Finance/RateCardImportEndpoints.cs", Scope.RouteLevelGate,
-            "/api/finance/ratecards/* (ebilling-r1 task 078, FR-29) -- rate card and timekeeper workbook template, import and publish. "
+            "/api/finance/ratecards/* (ebilling-r1 task 078, FR-29) -- rate card and timekeeper workbook template, import, publish and the delete of a Draft card. "
             + "Each route declares the Dataverse table privileges the caller must hold (AddFinanceAuthorizationFilter, D-76, fail closed), "
             + "then the eBilling kill switch, then the caller's rights on the card's place: import asks Read on the Procedure Version and Write on "
-            + "the Procedure it belongs to (read from the stored row; a missing or unreadable version is one 404); publish asks Write on the "
+            + "the Procedure it belongs to (read from the stored row; a missing or unreadable version is one 404); publish and delete ask Write on the "
             + "Procedure of the card's version, which the write then re-checks. Nobody is asked for Write on the version (ISS-082, ISS-084)."),
         new GovernedFile("Api/Finance/RuleSetEndpoints.cs", Scope.RouteLevelGate,
             "/api/finance/rulesets/* (ebilling-r1 task 076, FR-28) -- list / read a rule set with its rules, "
@@ -693,7 +693,12 @@ public partial class RouteAuthorizationGuardTests
             + "app-only, version-conditioned pair write). Field-mapping task 020 (FR-15): the create also takes sprk_matter and "
             + "sprk_project (roots: the same caller checks, record-first owner, a project under a secure record created into "
             + "isolation by the secure-create plan) and the optional mappingSourceEntity/mappingSourceId query, which authorizes "
-            + "nothing: the source is Read-probed AS THE CALLER in the service (FR-04), unreadable = no mapping + a warning."),
+            + "nothing: the source is Read-probed AS THE CALLER in the service (FR-04), unreadable = no mapping + a warning. "
+            + "spaarkeai-mcp-bff-api-r3 task 028 (FR-16; owner 2026-12-13, ADR-002 path C): PUT .../sprk_project/{projectId}/matters/{matterId} "
+            + "links an existing project and matter (the N:N sprk_Project_Matter_nn); credited by AddRecordRouteAccessAuthorizationFilter "
+            + "TWICE (ChildRecordEndpoints.cs MapChildRecordEndpoints): project.link_matter (Read+Append) on sprk_projects({projectId}), "
+            + "matter.link_project (Read+Append; a symmetric N:N needs Append on both tables) on sprk_matters({matterId}); no Read is the uniform 404. The handler "
+            + "(LinkProjectToMatterAsync) then writes the $ref as the caller through IDataverseUserClient only; no app-only client."),
 
         // ---- Office add-in ----
         new GovernedFile("Api/Office/OfficeEndpoints.cs", Scope.RouteLevelGate,
