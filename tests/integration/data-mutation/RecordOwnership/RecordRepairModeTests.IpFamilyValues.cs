@@ -176,6 +176,41 @@ public sealed partial class RecordRepairModeTests
         OnlyWrite()["sprk_title"].Should().Be("The family's", "a right is filed under its family, not under its parent right");
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AValueMappedFromAnotherRight_GetsNoEntry_AndARestrictedRightGivesNone(bool restricted)
+    {
+        var (typeOfRights, source) = (Guid.NewGuid(), Guid.NewGuid());
+        var id = RightUnderItsFamily(values: new()
+        {
+            ["sprk_parentrightid"] = new EntityReference("sprk_ipright", source),
+            ["sprk_regardingrecordid"] = source.ToString("D"),
+            ["sprk_regardingrecordtype"] = new EntityReference("sprk_recordtype_ref", typeOfRights),
+        });
+        var values = new Dictionary<string, object> { ["sprk_title"] = "The other right's" };
+        if (restricted)
+            values["sprk_accesspermission"] = new OptionSetValue(InheritedAccessPermission.Restricted);
+        _world.Directory
+            .WithRecord("sprk_recordtype_ref", typeOfRights, null, extra: new() { ["sprk_recordlogicalname"] = "sprk_ipright" })
+            .WithRecord("sprk_ipright", source, OwnershipDirectory.ChildBu, isSecure: false, owningTeam: OwnershipDirectory.IpOwnerTeam, extra: values);
+        _world.Map("sprk_ipright", "sprk_ipright", RepairWorld.Copy("sprk_title", "sprk_title", 1));
+
+        var outcome = await _world.RepairAsync("sprk_ipright", id);
+
+        if (restricted)
+        {
+            _world.Writes.Should().BeEmpty();
+            outcome.Fields.Should().ContainSingle(f => f.Part == RecordRepairPart.Mapping)
+                .Which.ReasonCode.Should().Be(RecordRepairReason.MappingSourceRestricted);
+            return;
+        }
+
+        var write = OnlyWrite();
+        write["sprk_title"].Should().Be("The other right's");
+        write.Should().NotContainKey(IpFamilyValues.Column, "the record is of the family's values");
+    }
+
     [Fact]
     public async Task AColumnTheCreateLeftOut_HasNoEntry_AndIsFilled()
     {
