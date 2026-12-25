@@ -771,6 +771,26 @@ public class CreateTimeFieldMappingTests
         target[TargetColumn].Should().Be("higher id");
     }
 
+    /// <summary>DI-071 (#4657): whether a blank text the caller sent counts as supplied follows the rules' own order too.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Apply_ABlankTextUnderTwoRulesWithOneExecutionOrder_IsJudgedTheSame_WhateverTheReadOrder(bool higherIdFirst)
+    {
+        var text = DefaultRule(Text, "mapped");
+        text.Id = Guid.Parse("00000000-0000-0000-0000-000000000001");
+        var choice = DefaultRule(CreateTimeFieldMapping.FieldTypeOptionSet, "1");
+        choice.Id = Guid.Parse("00000000-0000-0000-0000-000000000002");
+        choice.SourceField = SourceColumn;
+        choice.MappingType = Copy; // gives no value: there is no source
+        var target = new Entity("sprk_event") { [TargetColumn] = "  " };
+
+        CreateTimeFieldMapping.ApplyFillOnly(
+            higherIdFirst ? [choice, text] : [text, choice], target, source: null, new HashSet<string>(), [], NullLogger.Instance);
+
+        target[TargetColumn].Should().Be("mapped");
+    }
+
     // ─────────────────────────────── never throws; one bad rule never aborts the rest ───────────────────────────────
 
     [Fact]
