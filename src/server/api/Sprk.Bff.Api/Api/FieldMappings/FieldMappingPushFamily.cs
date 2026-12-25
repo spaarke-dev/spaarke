@@ -84,6 +84,28 @@ internal static class FieldMappingPushFamily
             .Select(v => v.Key)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// The caller's values with a stand-in for each of <paramref name="unseenFields"/>, for planning a preview's lookup writes: a lookup
+    /// gets an empty id of the one table its metadata names. The plan then says whether such a rule could be bound at all. It is never
+    /// listed and never written.
+    /// </summary>
+    internal static Dictionary<string, object?> WithStandIns(
+        Dictionary<string, object?> callerValues,
+        IReadOnlySet<string> unseenFields,
+        IReadOnlyDictionary<string, string> attributes,
+        IReadOnlyDictionary<string, string> referents)
+    {
+        var values = new Dictionary<string, object?>(callerValues, callerValues.Comparer);
+        foreach (var field in unseenFields)
+        {
+            values[field] = attributes.TryGetValue(field, out var type) && FieldMappingPushLookups.IsLookupType(type)
+                ? new SourceLookupValue(Guid.Empty, referents.TryGetValue(field, out var table) ? table : null, null)
+                : string.Empty;
+        }
+
+        return values;
+    }
+
     /// <summary>One value a rule would write: the same for every child, so computed once.</summary>
     private sealed record PlannedChange(FieldMappingRuleDto Rule, string Key, object? Wire, string To, Guid? LookupId, bool IsAssignedTo, bool Unseen = false);
 
@@ -302,6 +324,7 @@ internal static class FieldMappingPushFamily
                 if (earlier >= 0
                     && !result[earlier].Unseen
                     && FieldMappingPushValues.IsCopy(rule)
+                    && !(lookupBinds.TryGetValue(rule, out var bind) && bind.BindKey is null)
                     && TypeCompatibilityValidator.Validate(rule.SourceFieldType, rule.TargetFieldType).IsValid)
                 {
                     result[earlier] = result[earlier] with { To = result[earlier].To + UnseenSuffix, Unseen = true };

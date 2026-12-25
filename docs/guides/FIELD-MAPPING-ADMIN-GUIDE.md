@@ -94,7 +94,7 @@ A Copy rule's **Sync Mode** says whether a push updates the field on existing re
 
 The push preview lists each plain-data Copy rule it skipped because of One-time, by its target field, so you can see which rule did nothing. Set Sync Mode on the rule's form.
 
-The preview lists the changes it can show you. A field can still change that the preview does not list, when its rule reads a source field you can't see. When several rules fill one field, the last one counts; a new value followed by "or a value you can't see" means that a later rule reads such a field.
+The preview lists the changes it can show you. A field can still change that the preview does not list, when its rule reads a source field you can't see. When several rules fill one field, the last one that has a value counts; a new value followed by "or a value you can't see" means that a later rule reads such a field.
 
 `scripts/Set-FieldMappingRuleSyncMode.ps1` is an operator tool for an environment upgrade, not a per-rule fix: it sets **every** active Copy rule in the environment, across all profiles, to the value its class calls for (plain data to Manual Refresh), so it also overrides a plain-data rule you deliberately left at One-time. It needs PowerShell 7 and the operator's Azure CLI sign-in, is a dry run by default, writes only with `-Apply` (which re-reads each row it wrote), and `-Verify` checks every Copy rule and exits 1 while any is off its class. Run it with `-Apply` on a live environment only with the environment owner's OK.
 

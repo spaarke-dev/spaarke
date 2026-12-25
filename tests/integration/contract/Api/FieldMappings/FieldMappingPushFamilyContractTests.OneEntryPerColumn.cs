@@ -70,16 +70,21 @@ public partial class FieldMappingPushFamilyContractTests
         holds.Host.Logs.Should().NotContain(l => l.Message.Contains(Secret));
     }
 
-    /// <summary>The same for a lookup: one line with the first rule's record, the same answer whether the unseen lookup is filled or not.</summary>
-    [Fact]
-    public async Task Preview_OfALookup_WhenTheLastRuleReadsAFieldThePersonMayNotSee_IsTheSameWhateverItHolds()
+    /// <summary>
+    /// The same for a lookup: one line with the first rule's record, the same answer whether the unseen lookup is filled or not. An unseen
+    /// lookup that can name several tables is never copied, so it changes nothing.
+    /// </summary>
+    [Theory]
+    [InlineData("sprk_assignedattorney2", "Alpha, or a value you can't see")]
+    [InlineData("sprk_client", "Alpha")]
+    public async Task Preview_OfALookup_WhenTheLastRuleReadsAFieldThePersonMayNotSee_IsTheSameWhateverItHolds(string unseen, string shown)
     {
         const string target = "sprk_assignedtoattorney1";
         var hidden = Guid.NewGuid();
         async Task<string> BodyAsync(bool filled)
         {
             await using var world = await World.StartAsync(writable: [ChildA]);
-            var second = PushHost.Rule("sprk_client", 1, target, 1);
+            var second = PushHost.Rule(unseen, 1, target, 1);
             second.ExecutionOrder = 2;
             world.Host.ArrangeHappyPathData(
                 rules: [PushHost.Rule("sprk_assignedattorney1", 1, target, 1), second],
@@ -89,20 +94,21 @@ public partial class FieldMappingPushFamilyContractTests
                     ["_sprk_assignedattorney1_value" + FieldMappingPushLookups.FormattedValueAnnotation] = JsonSerializer.SerializeToElement("Alpha"),
                 });
             world.Dataverse.LookupNames.Add(target);
-            world.Host.SourceColumnSecurity["sprk_client"] = true;
+            world.Host.SourceColumnSecurity[unseen] = true;
             if (filled)
-                world.Host.AppOnly.ExtraColumns["_sprk_client_value"] = JsonSerializer.SerializeToElement(hidden.ToString("D"));
+                world.Host.AppOnly.ExtraColumns[$"_{unseen}_value"] = JsonSerializer.SerializeToElement(hidden.ToString("D"));
             var response = await world.PostAsync(new
             {
                 sourceEntity = "sprk_matter", sourceRecordId = MatterId, targetEntity = "sprk_event", preview = true, includeAssignedTo = true,
             });
+            world.Host.MetadataQueries.Count(q => q.Path == "EntityDefinitions(LogicalName='sprk_matter')/Attributes").Should().Be(1);
             return await response.Content.ReadAsStringAsync();
         }
 
         var body = await BodyAsync(filled: true);
 
         body.Should().NotContain(hidden.ToString("D"));
-        ChangesIn(body).Should().Equal((ChildA.ToString("D"), "Alpha, or a value you can't see"));
+        ChangesIn(body).Should().Equal((ChildA.ToString("D"), shown));
         (await BodyAsync(filled: false)).Should().Be(body);
     }
 
@@ -177,20 +183,25 @@ public partial class FieldMappingPushFamilyContractTests
 
     private const int NumberType = Spaarke.Dataverse.FieldMapping.CreateTimeFieldMapping.FieldTypeNumber;
 
-    /// <summary>The push itself: the last rule's value where it has one, else the earlier rule's.</summary>
+    /// <summary>
+    /// The push itself: the last rule's value where it has one, else the earlier rule's. The copy of an unseen field is logged only when its
+    /// value is the one written.
+    /// </summary>
     [Theory]
-    [InlineData(Secret)]
-    [InlineData(null)]
-    public async Task Apply_WhenTheLastRuleReadsAFieldThePersonMayNotSee_WritesOneValue(string? hidden)
+    [InlineData(Secret, false, Secret)]
+    [InlineData(null, false, "REF-166")]
+    [InlineData(Secret, true, "REF-166")]
+    public async Task Apply_WhenTheLastRuleReadsAFieldThePersonMayNotSee_WritesOneValue(string? hidden, bool secondRuleFirst, string written)
     {
-        await using var world = await StartWithTwoRulesAsync(secured: true, hidden);
+        await using var world = await StartWithTwoRulesAsync(secured: true, hidden, secondRuleFirst);
 
         var response = await world.PostAsync(new { sourceEntity = "sprk_matter", sourceRecordId = MatterId, targetEntity = "sprk_event", childIds = new[] { ChildA } });
 
         var body = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, body);
         body.Should().NotContain(Secret);
-        world.Host.Writes.Should().ContainSingle().Which.Payload.Should().ContainSingle().Which.Value.Should().Be(hidden ?? "REF-166");
+        world.Host.Writes.Should().ContainSingle().Which.Payload.Should().ContainSingle().Which.Value.Should().Be(written);
+        world.Host.Logs.Count(l => l.Message.Contains(PushLogMarker)).Should().Be(written == Secret ? 1 : 0);
     }
 
     /// <summary>A lookup that can name two tables, one rule for each: the push writes the last rule's bind only, and the preview lists it only.</summary>
