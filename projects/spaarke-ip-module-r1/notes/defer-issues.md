@@ -866,3 +866,9 @@ Known limits:
 - **Known limit:** a stage write that times out and is saved only after the second read is not signalled. The same daily job takes up a right that is no longer Closed.
 - **Test, in rules slice 5:** a payment on a period that a reinstatement covers plans nothing twice, moves no later date and brings no second set of Tasks.
 - A later route that withdraws or corrects a reinstatement: method, record and signal are agreed with uac-r2 and rules-engine-r1 first.
+
+## Renewals: to design with the rules engine (relayed by rules-engine-r1, 2026-12-25; detail in the shared notes)
+
+- `renewal.reinstatement.recordedOn` in the next contract version, with `lastNotPayablePeriod` and `NOT_PAYABLE` (#4475).
+- A person's statement on an abandoned period past its last payable date: paid, or renewals go on after it. IP designs it next to corrections B and D (#4474).
+- A calculated reinstatement Task with a due date on a lapsed right: the rules engine's shape comes first. The reinstatement form's fee date stays as it is until then.
