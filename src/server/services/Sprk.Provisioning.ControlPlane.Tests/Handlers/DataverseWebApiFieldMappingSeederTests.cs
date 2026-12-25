@@ -571,6 +571,110 @@ public sealed partial class DataverseWebApiFieldMappingSeederTests
         fake.Rules.Should().HaveCount(RuleCount);
     }
 
+    // ---------- #4683: the pair already has a profile under another name ----------
+
+    /// <summary>A renamed seed profile, or the customer's own: nothing is created, changed or read for that pair beyond the lookup,
+    /// the result names the profile (and its owner when it is not the team), and the other five profiles are still seeded.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SeedAsync_ThePairHasAnActiveProfileUnderAnotherName_IsLeftAlone_AndNamedInTheResult(bool ownedByTheTeam)
+    {
+        var fake = new FakeDataverse();
+        var owner = ownedByTheTeam ? TeamId : OtherOwnerId;
+        var renamed = PairProfile("Our own event mapping", owner);
+        fake.Profiles.Add(renamed);
+        var before = renamed.ToJsonString();
+
+        var result = await BuildSeeder(fake).SeedAsync(BuildInput(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Ok, result.Diagnostic);
+        var id = renamed["sprk_fieldmappingprofileid"]!.GetValue<string>();
+        result.Diagnostic.Should().Contain($"Matter to Event (Attorney Matrix) (skipped (the pair has another profile: {id}");
+        result.Diagnostic!.Contains($"owned by '{OtherOwnerId:D}'", StringComparison.Ordinal).Should().Be(!ownedByTheTeam);
+        renamed.ToJsonString().Should().Be(before);
+        fake.Patches().Should().BeEmpty();
+        fake.Profiles.Should().HaveCount(ProfileCount, "the renamed one and the five other seeded ones");
+        fake.Rules.Should().HaveCount(RuleCount - 8).And.NotContain(r => r["_sprk_fieldmappingprofile_value"]!.GetValue<string>() == id);
+        fake.Requests.Should().NotContain(r => r.Uri.AbsolutePath.EndsWith("/sprk_fieldmappingrules", StringComparison.Ordinal)
+            && r.Uri.Query.Contains(id, StringComparison.Ordinal), "the rules of that profile are not read");
+    }
+
+    /// <summary>Several: all are named, the one the BFF applies (the oldest) first.</summary>
+    [Fact]
+    public async Task SeedAsync_ThePairHasSeveralActiveProfiles_NamesThemOldestFirst()
+    {
+        var fake = new FakeDataverse();
+        var newer = PairProfile("newer", TeamId, createdOn: "2026-06-01T00:00:00Z");
+        var older = PairProfile("older", TeamId, createdOn: "2026-01-01T00:00:00Z");
+        fake.Profiles.AddRange([newer, older]);
+
+        var result = await BuildSeeder(fake).SeedAsync(BuildInput(), CancellationToken.None);
+
+        result.Diagnostic.Should().Contain(
+            $"the pair has another profile: {older["sprk_fieldmappingprofileid"]!.GetValue<string>()}, {newer["sprk_fieldmappingprofileid"]!.GetValue<string>()})");
+    }
+
+    /// <summary>Must not fire: an inactive profile of the pair, and an active one of the opposite pair, do not count.</summary>
+    [Theory]
+    [InlineData("sprk_matter", "sprk_event", 1)]
+    [InlineData("sprk_event", "sprk_matter", 0)]
+    public async Task SeedAsync_AProfileThatDoesNotApplyToThePair_TheSeedProfileIsCreated(string source, string target, int stateCode)
+    {
+        var fake = new FakeDataverse();
+        fake.Profiles.Add(PairProfile("another", TeamId, source, target, stateCode));
+
+        var result = await BuildSeeder(fake).SeedAsync(BuildInput(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Ok, result.Diagnostic);
+        fake.Posts("sprk_fieldmappingprofiles").Should().HaveCount(ProfileCount);
+        fake.Rules.Should().HaveCount(RuleCount);
+    }
+
+    /// <summary>A pair lookup that fails, throws or cannot be read never reads as "none": the scope fails and nothing is created.</summary>
+    [Theory]
+    [InlineData("status")]
+    [InlineData("throws")]
+    [InlineData("timeout")]
+    [InlineData("not json")]
+    [InlineData("{}")]
+    public async Task SeedAsync_ThePairLookupFails_FailsTheScope_NothingCreated(string how)
+    {
+        var fake = new FakeDataverse { PairLookupFault = how };
+
+        var result = await BuildSeeder(fake).SeedAsync(BuildInput(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Failed);
+        result.Diagnostic.Should().Contain("profile lookup by source and target");
+        fake.Requests.Should().OnlyContain(r => r.Method == HttpMethod.Get);
+    }
+
+    /// <summary>Found by name: the pair is not looked up, so the path by name is as it was.</summary>
+    [Fact]
+    public async Task SeedAsync_EveryProfileFoundByName_LooksUpNoPair()
+    {
+        var fake = new FakeDataverse();
+        await BuildSeeder(fake).SeedAsync(BuildInput(), CancellationToken.None);
+        fake.Requests.Clear();
+
+        await BuildSeeder(fake).SeedAsync(BuildInput(), CancellationToken.None);
+
+        fake.Requests.Should().NotContain(r => r.Uri.Query.Contains("_sprk_sourcerecordtype_value", StringComparison.Ordinal));
+    }
+
+    private static JsonObject PairProfile(
+        string name, Guid owner, string source = "sprk_matter", string target = "sprk_event", int stateCode = 0,
+        string createdOn = "2026-01-01T00:00:00Z") => new()
+        {
+            ["sprk_fieldmappingprofileid"] = Guid.NewGuid().ToString("D"),
+            ["sprk_name"] = name,
+            ["_ownerid_value"] = owner.ToString("D"),
+            ["_sprk_sourcerecordtype_value"] = RecordTypeIds[source],
+            ["_sprk_targetrecordtype_value"] = RecordTypeIds[target],
+            ["statecode"] = stateCode,
+            ["createdon"] = createdOn,
+        };
+
     // ---------- T3b rule existence lookup filters on the lookup's _value form (#1318, FR-05c) ----------
 
     [Fact]
@@ -610,6 +714,20 @@ public sealed partial class DataverseWebApiFieldMappingSeederTests
         result.Diagnostic.Should().Contain("sprk_recordtype_ref");
         result.Diagnostic.Should().Contain("FIELD-MAPPING-ADMIN-GUIDE.md");
         fake.Requests.Should().NotContain(r => r.Method == HttpMethod.Post);
+    }
+
+    /// <summary>#4682: a table listed twice. The seeder asks for the rows in the BFF's order, so it binds a profile to the row
+    /// the BFF reads it by.</summary>
+    [Fact]
+    public async Task SeedAsync_ReadsTheRecordTypeRowsInTheOrderTheBffUses()
+    {
+        var fake = new FakeDataverse();
+
+        await BuildSeeder(fake).SeedAsync(BuildInput(), CancellationToken.None);
+
+        var reads = fake.Requests.Where(r => r.Uri.AbsolutePath.EndsWith("/sprk_recordtype_refs", StringComparison.Ordinal)).ToList();
+        reads.Should().NotBeEmpty();
+        reads.Should().OnlyContain(r => Uri.UnescapeDataString(r.Uri.Query).Contains("&$orderby=statecode asc,sprk_recordtype_refid asc"));
     }
 
     // ---------- T5 fail-fast on first HTTP failure ----------
@@ -727,6 +845,9 @@ public sealed partial class DataverseWebApiFieldMappingSeederTests
         public string? OwnerOnCreateOf { get; set; }
 
         public HttpStatusCode? FailRecordTypeGet { get; set; }
+
+        /// <summary>How the profile lookup by source and target goes wrong: "status", "throws", "timeout", or the body it answers.</summary>
+        public string? PairLookupFault { get; set; }
 
         /// <summary>When set, every read-back by id of this table answers 503 (or throws, see <see cref="ReadBackThrows"/>).</summary>
         public string? FailReadBackOf { get; set; }
@@ -862,6 +983,12 @@ public sealed partial class DataverseWebApiFieldMappingSeederTests
                     : []);
             }
 
+            if (path.EndsWith("/sprk_fieldmappingprofiles", StringComparison.Ordinal)
+                && IdFilter("_sprk_sourcerecordtype_value", query) is { } pairSource)
+            {
+                return OfPair(pairSource, IdFilter("_sprk_targetrecordtype_value", query)!, query);
+            }
+
             if (path.EndsWith("/sprk_fieldmappingprofiles", StringComparison.Ordinal))
             {
                 return Rows(IdFilter("sprk_fieldmappingprofileid", query) is { } id
@@ -884,6 +1011,31 @@ public sealed partial class DataverseWebApiFieldMappingSeederTests
             }
 
             throw new InvalidOperationException($"unexpected GET {path}{query}");
+        }
+
+        private HttpResponseMessage OfPair(string source, string target, string query)
+        {
+            switch (PairLookupFault)
+            {
+                case null:
+                    break;
+                case "status":
+                    return Json(HttpStatusCode.ServiceUnavailable, "{\"error\":{\"message\":\"unavailable\"}}");
+                case "throws":
+                    throw new HttpRequestException("connection reset");
+                case "timeout":
+                    throw new TaskCanceledException("timed out");
+                default:
+                    return Json(HttpStatusCode.OK, PairLookupFault);
+            }
+
+            query.Should().Contain("statecode eq 0").And.EndWith("$orderby=createdon asc,sprk_fieldmappingprofileid asc", "the BFF's own order");
+            return Rows(Profiles
+                .Where(p => p["_sprk_sourcerecordtype_value"]!.GetValue<string>() == source
+                    && p["_sprk_targetrecordtype_value"]!.GetValue<string>() == target
+                    && p["statecode"]!.GetValue<int>() == 0)
+                .OrderBy(p => p["createdon"]!.GetValue<string>(), StringComparer.Ordinal)
+                .ToList());
         }
 
         private HttpResponseMessage Post(string path, string body)
@@ -911,6 +1063,12 @@ public sealed partial class DataverseWebApiFieldMappingSeederTests
             if (table == "sprk_fieldmappingprofiles")
             {
                 row["sprk_fieldmappingprofileid"] = id;
+                row["_sprk_sourcerecordtype_value"] =
+                    GuidInParentheses().Match(source["sprk_SourceRecordType@odata.bind"]!.GetValue<string>()).Groups[1].Value;
+                row["_sprk_targetrecordtype_value"] =
+                    GuidInParentheses().Match(source["sprk_TargetRecordType@odata.bind"]!.GetValue<string>()).Groups[1].Value;
+                row["statecode"] = 0;
+                row["createdon"] = "2026-12-25T00:00:00Z";
                 Profiles.Add(row);
             }
             else

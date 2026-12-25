@@ -113,6 +113,28 @@ public class FilingParentMappingTests
         result.SecuredCopies.Should().ContainSingle().Which.Should().BeEquivalentTo(new SecuredSourceCopy(rule.Id, ["name"], "a"));
     }
 
+    /// <summary>#4673: two rules on one column. Only the rule whose value the column holds is named, a secured one or not.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void OfTwoRulesOnOneColumn_OnlyTheOneWhoseValueIsHeldIsNamed(bool securedLast)
+    {
+        var secured = Rule("name", "a");
+        secured.ExecutionOrder = securedLast ? 2 : 1;
+        var open = Rule("city", " a ");
+        open.ExecutionOrder = securedLast ? 1 : 2;
+
+        var result = Map(new Setup
+        {
+            Rules = [secured, open],
+            Source = { ["name"] = "Alpha", ["city"] = "Oslo" },
+            SourceColumns = Columns(TextColumn("name") with { IsSecured = true }, TextColumn("city")),
+        });
+
+        result.Fill.Should().Contain("a", securedLast ? "Alpha" : "Oslo");
+        result.SecuredCopies.Select(c => c.RuleId).Should().Equal(securedLast ? [secured.Id] : Array.Empty<Guid>());
+    }
+
     [Fact]
     public void ASecuredColumnWhoseTargetIsNotFilled_IsNoCopy()
     {

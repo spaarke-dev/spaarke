@@ -1,10 +1,8 @@
 using System.Diagnostics;
-using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Options;
 using Sprk.Bff.Api.Configuration;
-using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Ai.LinearConsumers;
 using Sprk.Bff.Api.Services.Rules.Intake.Extraction;
 
@@ -84,65 +82,15 @@ public sealed class DocketExtractionAi : IDocketExtractionAi
         }
 
         var stopwatch = Stopwatch.StartNew();
-        AnalysisAction action;
-        try
+        var call = await DocketActionCall.RunAsync(
+            _actionResolver, _actionRunner, ConsumerType, _options.PinnedModelTier, () => BuildInput(request), request.TenantId, request.CorrelationId, cancellationToken)
+            .ConfigureAwait(false);
+        if (call.Failure != DocketActionFailure.None)
         {
-            action = await _actionResolver.ResolveAsync(ConsumerType, cancellationToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (FeatureDisabledException ex)
-        {
-            return Finish(request, Unavailable(FailureCodes.AiDisabled), parts.Count, totalChars, ex);
-        }
-        catch (Exception ex)
-        {
-            return Finish(request, Unavailable(FailureCodes.ActionUnavailable), parts.Count, totalChars, ex);
+            return Finish(request, Unavailable(FailureCodeOf(call.Failure)), parts.Count, totalChars, call.Exception);
         }
 
-        if ((action.ModelTier ?? AiModelTier.Standard) != _options.PinnedModelTier)
-        {
-            return Finish(request, Unavailable(FailureCodes.ModelTierMismatch), parts.Count, totalChars, null);
-        }
-
-        var inputs = new BoundInputs
-        {
-            Context = ContextEnvelopeReferenceProducer.Assemble(),
-            Operand = new ResolvedOperand
-            {
-                Channel = OperandChannel.Input,
-                Kind = OperandKind.PreResolved,
-                Input = BuildInput(request),
-            },
-        };
-        var runContext = new LinearRunContext
-        {
-            ConsumerType = ConsumerType,
-            TenantId = request.TenantId,
-            CorrelationId = request.CorrelationId,
-        };
-
-        JsonElement output;
-        try
-        {
-            output = await _actionRunner.RunAsync(action, inputs, runContext, cancellationToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (FeatureDisabledException ex)
-        {
-            return Finish(request, Unavailable(FailureCodes.AiDisabled), parts.Count, totalChars, ex);
-        }
-        catch (Exception ex)
-        {
-            return Finish(request, Unavailable(FailureCodes.CompletionFailed), parts.Count, totalChars, ex);
-        }
-
-        var proposal = ParseProposal(output);
+        var proposal = ParseProposal(call.Output);
         if (proposal is null)
         {
             return Finish(request, Unavailable(FailureCodes.MalformedOutput), parts.Count, totalChars, null);
@@ -165,23 +113,6 @@ public sealed class DocketExtractionAi : IDocketExtractionAi
     /// </summary>
     internal static JsonElement BuildInput(DocketExtractionRequest request)
     {
-        var facts = new JsonArray();
-        foreach (var fact in request.ActionType.Facts)
-        {
-            var node = new JsonObject
-            {
-                ["name"] = fact.Name,
-                ["type"] = FactTypeName(fact.Type),
-                ["required"] = fact.Required,
-            };
-            if (fact.Vocabulary is { Count: > 0 } vocabulary)
-            {
-                node["vocabulary"] = new JsonArray(vocabulary.Select(v => (JsonNode?)JsonValue.Create(v)).ToArray());
-            }
-
-            facts.Add(node);
-        }
-
         var input = new JsonObject
         {
             ["channel"] = request.SourceKind switch
@@ -195,35 +126,23 @@ public sealed class DocketExtractionAi : IDocketExtractionAi
                 ["code"] = request.ActionType.Code,
                 ["label"] = request.ActionType.Label,
                 ["kind"] = request.ActionType.Kind,
-                ["facts"] = facts,
+                ["facts"] = DocketActionCall.FactsNode(request.ActionType.Facts),
             },
         };
 
         if (request.NumberKinds is { Count: > 0 } numberKinds)
         {
-            input["numberKinds"] = new JsonArray(numberKinds.Select(k => (JsonNode?)JsonValue.Create(k)).ToArray());
+            input["numberKinds"] = DocketActionCall.StringsNode(numberKinds);
         }
 
         if (request.SentAt is { } sentAt)
         {
-            input["meta"] = new JsonObject { ["sentAt"] = sentAt.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture) };
+            input["meta"] = DocketActionCall.MetaNode(sentAt);
         }
 
-        var parts = new JsonArray();
-        foreach (var part in request.Parts ?? [])
-        {
-            if (part is null)
-            {
-                continue;
-            }
+        input["parts"] = DocketActionCall.PartsNode(request.Parts);
 
-            parts.Add(new JsonObject { ["part"] = part.Name, ["text"] = part.Text ?? string.Empty });
-        }
-
-        input["parts"] = parts;
-
-        using var doc = JsonDocument.Parse(input.ToJsonString());
-        return doc.RootElement.Clone();
+        return DocketActionCall.ToElement(input);
     }
 
     /// <summary>
@@ -288,15 +207,12 @@ public sealed class DocketExtractionAi : IDocketExtractionAi
     private static string? GetString(JsonElement element, string propertyName) =>
         element.TryGetProperty(propertyName, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
-    private static string FactTypeName(DocketFactType type) => type switch
+    private static string FailureCodeOf(DocketActionFailure failure) => failure switch
     {
-        DocketFactType.Date => "date",
-        DocketFactType.Period => "period",
-        DocketFactType.Code => "code",
-        DocketFactType.CodeList => "codeList",
-        DocketFactType.Integer => "integer",
-        DocketFactType.Boolean => "boolean",
-        _ => throw new ArgumentOutOfRangeException(nameof(type), type, "Unknown fact type."),
+        DocketActionFailure.AiDisabled => FailureCodes.AiDisabled,
+        DocketActionFailure.ActionUnavailable => FailureCodes.ActionUnavailable,
+        DocketActionFailure.ModelTierMismatch => FailureCodes.ModelTierMismatch,
+        _ => FailureCodes.CompletionFailed,
     };
 
     private static DocketExtractionResult Unavailable(string failureCode) =>

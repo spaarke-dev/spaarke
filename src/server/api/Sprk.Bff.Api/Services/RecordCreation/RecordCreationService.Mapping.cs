@@ -446,15 +446,17 @@ internal sealed partial class RecordCreationService
 
         var engineWarnings = new List<string>();
         var written = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var writtenBy = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
         CreateTimeFieldMapping.ApplyFillOnly(
             copyable, target, masked, protectedColumns, engineWarnings, _logger,
             moneyAttributes: moneyAttributes,
-            mappedColumns: written);
+            mappedColumns: written,
+            writtenBy: writtenBy);
         warnings.AddRange(engineWarnings.Select(w => new RecordCreationWarning(RecordCreationWarning.MappingRuleSkippedCode, null, w)));
 
         // Task 067 (C3, C7): from the filing record, a rule that reads an access-model column is named (it copies only what the
         // caller can read: the same words whatever the source holds), and each value copied past the caller's column view is
-        // logged by rule, source and target column (never the value).
+        // logged by rule, source and target column (never the value; below, once it is known to fit its column).
         if (sourceIsFilingRecord && masked is not null)
         {
             foreach (var accessModelTarget in AccessModelSourceColumns.TargetsOfRulesReadingOne(copyable))
@@ -462,8 +464,6 @@ internal sealed partial class RecordCreationService
                 warnings.Add(new RecordCreationWarning(RecordCreationWarning.MappingRuleSkippedCode, accessModelTarget,
                     AccessModelSourceColumns.ReadAsTheCallerWarning(accessModelTarget)));
             }
-
-            MappingSourceCallerMask.LogCopiesPastTheMask(_logger, "create", source.EntityLogicalName, copyable, written);
         }
 
         // Each column a secured-source rule would still have filled (the engine decides, on a copy of the row, after the copyable
@@ -523,9 +523,15 @@ internal sealed partial class RecordCreationService
             else
                 notWritten = CannotTakeValue;
 
-            if (notWritten is not null)
-                warnings.Add(Dropped(column, notWritten));
+            if (notWritten is null)
+                continue;
+
+            warnings.Add(Dropped(column, notWritten));
+            writtenBy.Remove(column);
         }
+
+        if (sourceIsFilingRecord && masked is not null)
+            MappingSourceCallerMask.LogCopiesPastTheMask(_logger, "create", source.EntityLogicalName, copyable, writtenBy);
 
         if (values.Count == 0)
             return unmapped;

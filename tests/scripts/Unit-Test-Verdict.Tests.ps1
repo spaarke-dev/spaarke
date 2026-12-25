@@ -181,10 +181,17 @@ Describe 'ci-router.yml: Unit-test verdict step' {
         $script:Step = @(foreach ($l in $lines[($run + 1)..($lines.Count - 1)]) { if ($l -and $l -notmatch '^ {10}') { break }; $l -replace '^ {10}' }) -join "`n"
         # On Windows the first `bash` on PATH can be WSL; Git's own is next to git.
         $script:Bash = if ($IsWindows) { Join-Path (git --exec-path) '..' '..' '..' 'bin' 'bash.exe' } else { 'bash' }
-        function Get-RouterStep([string]$Verdict, [string]$Expected, [string]$Tier2) {
-            $env:UNIT_TESTS = $Verdict; $env:TESTS_EXPECTED = $Expected; $env:TIER2_RESULT = $Tier2
+        function Get-RouterStep([string]$Verdict, [string]$Expected, [string]$Tier2, [string]$EventName = 'pull_request') {
+            $saved = $env:GITHUB_STEP_SUMMARY
+            $script:StepSummary = (Join-Path $TestDrive 'router-summary.md') -replace '\\', '/'
+            Set-Content -LiteralPath $StepSummary -Value '' -NoNewline
+            $env:UNIT_TESTS = $Verdict; $env:TESTS_EXPECTED = $Expected; $env:TIER2_RESULT = $Tier2; $env:EVENT_NAME = $EventName
+            $env:COMMIT_URL = 'https://example.test/commit/abc'; $env:GITHUB_STEP_SUMMARY = $StepSummary
             try { $Step | & $Bash -e -s *>$null; $LASTEXITCODE }
-            finally { Remove-Item Env:UNIT_TESTS, Env:TESTS_EXPECTED, Env:TIER2_RESULT -ErrorAction SilentlyContinue }
+            finally {
+                Remove-Item Env:UNIT_TESTS, Env:TESTS_EXPECTED, Env:TIER2_RESULT, Env:EVENT_NAME, Env:COMMIT_URL -ErrorAction SilentlyContinue
+                $env:GITHUB_STEP_SUMMARY = $saved
+            }
         }
     }
     It 'BLOCKS: <why>' -ForEach @(
@@ -202,6 +209,22 @@ Describe 'ci-router.yml: Unit-test verdict step' {
         @{ why = 'no tests due, Tier 2 cancelled'; v = ''; due = 'false'; t = 'cancelled' }
         @{ why = 'Tier 2 skipped (documentation only, or a draft)'; v = ''; due = 'true'; t = 'skipped' }
     ) { Get-RouterStep $v $due $t | Should -Be 0 }
+    It 'says on a push that the tests were not run, and where the result is' {
+        Get-RouterStep '' 'false' 'success' 'push' | Should -Be 0
+        $text = Get-Content -Raw $StepSummary
+        $text | Should -Match 'NOT RUN for this commit'
+        $text | Should -Match '`master-full-unit-tests` on \[this commit\]\(https://example.test/commit/abc\)'
+    }
+    It 'does not say so when a push ran them (CI_MASTER_TESTS_EVERY_PUSH), and blocks when they did not pass' {
+        Get-RouterStep 'pass' 'true' 'success' 'push' | Should -Be 0
+        "$(Get-Content -Raw $StepSummary)" | Should -Not -Match 'NOT RUN'
+        Get-RouterStep 'fail' 'true' 'success' 'push' | Should -Be 1
+        Get-RouterStep '' 'true' 'success' 'push' | Should -Be 1
+    }
+    It 'does not say so on a pull request without unit tests' {
+        Get-RouterStep '' 'false' 'success' | Should -Be 0
+        "$(Get-Content -Raw $StepSummary)" | Should -Not -Match 'NOT RUN'
+    }
 }
 
 Describe 'classify-and-retry (which methods to re-run)' {
