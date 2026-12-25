@@ -1,0 +1,171 @@
+using System.Text.Json;
+using FluentAssertions;
+using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Services.Rules.Intake.Gate;
+using Sprk.Bff.Api.Services.Rules.Intake.Interpreter;
+using Xunit;
+using static Sprk.Bff.Api.Tests.Services.Rules.Extraction.DocketExtractionTestSupport;
+using static Sprk.Bff.Api.Tests.Services.Rules.Interpreter.InterpreterTestSupport;
+
+namespace Sprk.Bff.Api.Tests.Services.Rules.Interpreter;
+
+/// <summary>
+/// Task 508 (FR-33): each deterministic check, alone. Every case starts from the answer that passes them all at a perfect score, changes one
+/// thing, and must fail exactly that check and turn red.
+/// </summary>
+public class PostChecksTests
+{
+    private static void FailsOnly(DocketInterpretationResult result, string check)
+    {
+        result.FailedChecks.Should().Equal(check);
+        result.Band.Should().Be(ConfidenceBand.Red);
+    }
+
+    [Fact]
+    public void AnAnswerThatPassesEveryCheck_IsYellow_WithItsVerifiedFieldsAndSpans()
+    {
+        var result = Decide(Answer());
+
+        result.FailedChecks.Should().BeEmpty();
+        result.Band.Should().Be(ConfidenceBand.Yellow);
+        result.ActionTypeCode.Should().Be(Code);
+        Body[result.ActionTypeSpan!.Start..result.ActionTypeSpan.End].Should().Be(Quote);
+        result.Fields.Select(f => f.Name).Should().Equal("baseDate", "assetNumber", "responsePeriod", "statutoryMax");
+    }
+
+    [Theory]
+    [InlineData("actionTypeQuote")]
+    [InlineData("baseDateQuote")]
+    [InlineData("assetNumberQuote")]
+    public void AQuoteThatIsNotInTheSource_IsRed(string field)
+    {
+        var result = Decide(Answer((field, "a passage the notice does not print")));
+
+        result.FailedChecks.Should().Contain(PostCheckCodes.QuoteNotInSource);
+        result.Band.Should().Be(ConfidenceBand.Red);
+    }
+
+    [Fact]
+    public void AFactQuoteThatIsNotInTheSource_IsRed_EvenWhenTheFactIsOptional()
+    {
+        var answer = Answer(("facts", new System.Text.Json.Nodes.JsonArray(
+            Facts("responsePeriod", "P3M", "within three (3) months of January 19, 2026")[0]!.DeepClone(),
+            Facts("statutoryMax", "P6M", "six months, as amended")[0]!.DeepClone())));
+
+        FailsOnly(Decide(answer), PostCheckCodes.QuoteNotInSource);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("  ")]
+    [InlineData(null)]
+    public void AnActionTypeWithoutAQuote_IsRed(string? quote) =>
+        FailsOnly(Decide(Answer(("actionTypeQuote", quote))), PostCheckCodes.QuoteMissing);
+
+    [Fact]
+    public void AQuoteJoinedFromTwoParts_IsRed() =>
+        FailsOnly(Decide(Answer(("actionTypeQuote", "patent office\nHello,"))), PostCheckCodes.QuoteNotInSource);
+
+    [Fact]
+    public void AQuoteThatIsInTwoParts_IsRed()
+    {
+        var request = Item() with { Parts = [new DocketSourcePart("email.subject", $"FW: {Quote}"), new DocketSourcePart("email.body", Body)] };
+
+        FailsOnly(Decide(Answer(), request), PostCheckCodes.QuoteInSeveralParts);
+    }
+
+    [Theory]
+    [InlineData("US.PAT.OA.INVENTED")]
+    [InlineData("us.pat.oa.nonfinal.mailed")]
+    [InlineData(Code + " ")]
+    [InlineData("none")]
+    public void ACodeThatIsNotInTheCatalogList_IsRed_AndIsNotReturned(string code)
+    {
+        var result = Decide(Answer(("actionTypeCode", code)));
+
+        FailsOnly(result, PostCheckCodes.CodeNotInCatalog);
+        result.Outcome.Should().Be(DocketInterpretationOutcome.Unresolved);
+        result.ActionTypeCode.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("2026-01-20", true)]
+    [InlineData("2026-01-19", true)] // The day of receipt itself.
+    [InlineData("2026-01-18", false)] // The office's date is after receipt.
+    [InlineData("2027-01-19", true)] // 365 days old.
+    [InlineData("2027-01-20", false)]
+    public void TheBaseDate_IsOnOrBeforeReceipt_AndNotTooOld(string receivedOn, bool plausible)
+    {
+        var result = Decide(Answer(), Item() with { ReceivedOn = DateOnly.Parse(receivedOn, System.Globalization.CultureInfo.InvariantCulture) });
+
+        if (plausible)
+        {
+            result.FailedChecks.Should().BeEmpty();
+        }
+        else
+        {
+            FailsOnly(result, PostCheckCodes.DateImplausible);
+        }
+    }
+
+    [Theory]
+    [InlineData("2026-02-30")]
+    [InlineData("19 January 2026")]
+    [InlineData("2026-01-20")] // A real date the quote does not print.
+    public void ABaseDateThatDoesNotParseOrRestateItsQuote_IsRed(string value)
+    {
+        var result = Decide(Answer(("baseDateValue", value)));
+
+        result.FailedChecks.Should().Equal(PostCheckCodes.ValueInvalid, PostCheckCodes.RequiredMissing);
+        result.Band.Should().Be(ConfidenceBand.Red);
+    }
+
+    [Fact]
+    public void ADateFactDecadesAway_IsRed()
+    {
+        var request = Item(null, new DocketFactDeclaration("priorityDate", DocketFactType.Date, Required: false));
+        request = request with { Parts = [.. request.Parts, new DocketSourcePart("attachment.0", "Priority date: May 4, 1926")] };
+
+        FailsOnly(Decide(Answer(("facts", Facts("priorityDate", "1926-05-04", "Priority date: May 4, 1926"))), request), PostCheckCodes.DateImplausible);
+    }
+
+    [Theory]
+    [InlineData("applicationNumber", "18/400,777")]
+    [InlineData("applicationNumber", "17/755,42")]
+    public void ANumberThatIsNotTheRights_IsRed(string kind, string number) =>
+        FailsOnly(Decide(Answer(), Item(Right() with { Numbers = [new DocketRightNumber(kind, number)] })), PostCheckCodes.NumberNotOfRight);
+
+    [Fact]
+    public void ANumberOfAnotherKind_IsRed()
+    {
+        // The right holds the same digits, but as a patent number; the notice prints an application number.
+        var right = Right() with { Numbers = [new DocketRightNumber("patentNumber", "17755427")] };
+
+        Decide(Answer(), Item(right)).FailedChecks.Should().Contain(PostCheckCodes.NumberNotOfRight);
+    }
+
+    [Fact]
+    public void ARightWithoutNumbers_IsRed() =>
+        FailsOnly(Decide(Answer(), Item(Right() with { Numbers = [] })), PostCheckCodes.NumberNotOfRight);
+
+    [Fact]
+    public void AMissingRequiredFact_IsRed() =>
+        FailsOnly(Decide(Answer(("facts", new System.Text.Json.Nodes.JsonArray()))), PostCheckCodes.RequiredMissing);
+
+    [Fact]
+    public void AnUndeclaredFact_IsRed()
+    {
+        var facts = JsonSerializer.SerializeToNode(Answer().GetProperty("facts"))!.AsArray();
+        facts.Add(Facts("claims", "1-6", "Claims 1-6")[0]!.DeepClone());
+
+        FailsOnly(Decide(Answer(("facts", facts))), PostCheckCodes.ValueInvalid);
+    }
+
+    [Fact]
+    public void AnEmptyProjectedPlan_IsRed() =>
+        FailsOnly(Decide(Answer(), Item(Right() with { HasProjectedPlan = false, ExpectedNextCodes = [] })), PostCheckCodes.ProjectedPlanEmpty);
+
+    [Fact]
+    public void AnActionTheProjectionDoesNotExpect_IsRed() =>
+        FailsOnly(Decide(Answer(), Item(Right() with { ExpectedNextCodes = [FinalCode] })), PostCheckCodes.UnexpectedForRight);
+}
