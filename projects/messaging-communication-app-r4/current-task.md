@@ -8,8 +8,8 @@
 | Field | Value |
 |---|---|
 | **Active task** | **090 project wrap-up**, reopened by the owner 2026-12-24: "we need to complete all of these items" |
-| **Current step** | #4649 merged. **PR #4653** (`C:/wtm4`): pushed head 5f9395f034, sent to uac-r2, waiting for its answer. **PR #4655** (`C:/wtm5`): reworked to uac-r2's ruling, pushed head 7d06379002; own adversarial review next, then the PR text, title and issue #4654, then uac-r2. PR #4643 ON HOLD for the owner (#4644) |
-| **Next action** | (a) #4655: fix review findings, measure publish size, rewrite title/body and issue #4654, send uac-r2 the head with the two answers below. (b) Merge each PR pinned to its head when uac-r2 agrees and every check is green. (c) Dev deploy request to the release coordinator. (d) #4652. (e) On the owner's answer: #4644, then #4643. (f) Remove `C:/wtm4`, `C:/wtm5` with the safe script after their PRs merge |
+| **Current step** | #4649 and **#4653 merged** (f7beae0f68; #4504 closed). **PR #4655** (`C:/wtm5`): own review done, findings fixed (16521778ee), master merged and pushed (e5e7a9ecaf); full suites running. PR #4643 ON HOLD for the owner (#4644) |
+| **Next action** | (a) #4655: read the suites, publish size, PR body numbers, send uac-r2 the head with the answers below; merge pinned when it agrees and every check is green. (b) #4652 (unblocked). (c) Dev deploy request to the release coordinator. (d) On the owner's answer: #4644, then #4643. (e) Remove `C:/wtm5` with the safe script after its PR merges |
 
 ## Done
 - Server PR #4640 merged (dd5559c5e9): #4318, #4319, #4421, #4504 part 1, #4505, #4548. uac-r2 has the merge SHA.
@@ -21,7 +21,9 @@
 - New Message on an invoice, no conversation: the join takes the regarding by priority (`ThreadResolver.MessageRegardingAnchorOf`): matter, project, invoice, ..., work assignment. Invoice of a matter or project joins that record's thread, so #4649 stays. Invoice under a work assignment only joins the invoice's own thread, shared with its members: the new rule is used there (`RegardingFieldMap.ComesBefore`).
 - Inherited records with a named conversation keep AppendTo before the send; Read on them is asked by the service, like the core record.
 - A bulk request of type Message on an invoice under a work assignment only gets the check too; all other bulk and all email is unchanged.
-- Conversation on another record than the Message names: the Message itself is always checked.
+- Conversation on another record than the Message names: the Message is always checked when the join files it there (not for a contact, account or organization).
+- Our choice to confirm: when the core record's Read was not answered and the Message says "no", the answer is 503, not the ruling's 403. The Message is taken back either way.
+- Known limits: a share that fails inside the join is logged only, so its sender gets the 403 (needs more than the existing check; not built); a new empty default conversation can stay after an undo and is reused by the next send.
 
 ## Then
 1. Deploy request to the release coordinator: BFF; Console (SpaarkeAi); `sprk_communicationconversationpage`; five PCF zips (the owner imports). Check on dev.
