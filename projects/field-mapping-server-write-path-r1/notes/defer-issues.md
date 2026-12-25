@@ -695,7 +695,7 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4343 |
 | **Rule** | Values a create copies from a mapping source whose Access Permission is Restricted are kept only on a row that ends Restricted (task 022b, `RecordCreationService.EnforceMappingSourceRestrictedAsync`). The rule should hold over the row's life, not only at create. Details are kept outside the repo (public-repo rule); owner chose an area-only public issue, 2026-12-15. |
 | **Owner** | field-mapping-server-write-path-r1 with unified-access-control-r2. |
-| **Status** | Open. |
+| **Status** | In Progress (2026-12-25): design with uac-r2, then the owner. |
 
 ## DI-069 — A record's number is fixed after create on every BFF update path
 
@@ -717,7 +717,7 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4638 |
 | **Failure** | The standard install rewrites `src/client/pcf/CommunicationConversationPanel/package-lock.json` (154 lines added, 115 removed): it records `@spaarke/ui-components` 2.3.0 (is 3.3.0) and Fluent `react-components` 9.74.4, while every standard build ships 9.68.0. An audit or `npm ci` reads other versions than the published ones. |
 | **Fix** | Commit the lock as the standard install leaves it with the panel's next version, after checking that the bundle stays the same; check the other PCF controls for the same drift. |
-| **Status** | In Progress (2026-12-25), PR #4697. |
+| **Status** | Done (2026-12-25), PR #4697, e71cf61d31. |
 
 ## DI-071 — Two mapping rules on one column with the same Execution Order: which one counts is not defined
 
