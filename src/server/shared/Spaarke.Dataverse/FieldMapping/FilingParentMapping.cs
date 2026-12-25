@@ -229,10 +229,12 @@ public static class FilingParentMapping
         // is written as a Money.
         var written = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var faulted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var writtenBy = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
         CreateTimeFieldMapping.ApplyFillOnly(
             input.Rules, target, MappingColumnRules.CopyableSource(input.Source, copyable),
             new HashSet<string>(neverFilled.Keys, StringComparer.OrdinalIgnoreCase), warnings, logger,
-            moneyAttributes: MappingColumnRules.MoneyColumns(input.TargetColumns), mappedColumns: written, faultedColumns: faulted);
+            moneyAttributes: MappingColumnRules.MoneyColumns(input.TargetColumns), mappedColumns: written, faultedColumns: faulted,
+            writtenBy: writtenBy);
 
         var refused = new Dictionary<string, string>(input.AlsoRefused, StringComparer.OrdinalIgnoreCase);
         var isEmailDocument = input.IsEmailDocument || EmailDocumentMappingRule.IsEmailDocument(input.Row);
@@ -295,7 +297,7 @@ public static class FilingParentMapping
         }
 
         return new FilingParentMappingResult(
-            fill, outcomes, SecuredCopiesOf(input.Rules, plan.CopiedSecured, fill), plan.AccessModelColumns, faulted)
+            fill, outcomes, SecuredCopiesOf(input.Rules, plan.CopiedSecured, fill, writtenBy), plan.AccessModelColumns, faulted)
         { Misfits = misfits };
     }
 
@@ -352,9 +354,10 @@ public static class FilingParentMapping
             _ => true,
         };
 
-    /// <summary>Task 067 (C7): each filled target copied from a field-secured column, by rule.</summary>
+    /// <summary>Task 067 (C7): each filled target copied from a field-secured column, by the rule whose value it holds (#4673).</summary>
     private static List<SecuredSourceCopy> SecuredCopiesOf(
-        IReadOnlyList<FieldMappingRuleEntity> rules, IReadOnlyList<string> copiedSecured, Dictionary<string, object> fill)
+        IReadOnlyList<FieldMappingRuleEntity> rules, IReadOnlyList<string> copiedSecured, Dictionary<string, object> fill,
+        Dictionary<string, Guid> writtenBy)
     {
         var copies = new List<SecuredSourceCopy>();
         if (copiedSecured.Count == 0)
@@ -363,8 +366,11 @@ public static class FilingParentMapping
         var securedColumns = new HashSet<string>(copiedSecured, StringComparer.OrdinalIgnoreCase);
         foreach (var rule in rules)
         {
-            if (rule.TargetField?.Trim() is not { Length: > 0 } targetColumn || !fill.ContainsKey(targetColumn))
+            if (rule.TargetField?.Trim() is not { Length: > 0 } targetColumn || !fill.ContainsKey(targetColumn)
+                || !writtenBy.TryGetValue(targetColumn, out var writer) || writer != rule.Id)
+            {
                 continue;
+            }
 
             var secured = CreateTimeFieldMapping.CollectSourceColumns([rule]).Where(securedColumns.Contains).ToArray();
             if (secured.Length > 0)
