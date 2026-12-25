@@ -92,7 +92,7 @@ internal sealed partial class IpRenewalByHand
         if (IsClosedByHand(row))
         {
             return await CloseOfAsync(row, caller, request, ct).ConfigureAwait(false) is { } earlier
-                ? await CloseRecordedAsync(earlier, request, repeat: true).ConfigureAwait(false)
+                ? await FromTheWriteOnAsync(renewalId, () => CloseRecordedAsync(earlier, request, repeat: true)).ConfigureAwait(false)
                 : (null, AlreadyClosed);
         }
 
@@ -105,8 +105,11 @@ internal sealed partial class IpRenewalByHand
             renewalId, caller.RightId, DesignItemId: null, look.Period, IpRenewalDecisionKey.ToStoredSecond(createdOn),
             IpRenewalDecisionKey.OutcomeText(row.Outcome), IpRenewalDecisionKey.PriorText(row.Decision), row.DecidedOn, row.DueDate!.Value,
             row.GraceEnd ?? row.DueDate.Value, request.Outcome, caller.Person, IpPeriodCloseRecords.HashOf(request.Reason));
-        await _records.WriteIpPeriodCloseAsync(facts, request.Reason, _reinstatements.NewIdentities(), CancellationToken.None).ConfigureAwait(false);
-        return await CloseRecordedAsync(facts, request, repeat: false).ConfigureAwait(false);
+        return await FromTheWriteOnAsync(renewalId, async () =>
+        {
+            await _records.WriteIpPeriodCloseAsync(facts, request.Reason, _reinstatements.NewIdentities(), CancellationToken.None).ConfigureAwait(false);
+            return await CloseRecordedAsync(facts, request, repeat: false).ConfigureAwait(false);
+        }).ConfigureAwait(false);
     }, ct);
 
     /// <summary>Steps (6) and (7): W5 writes the row with the close that <paramref name="facts"/> record, or says that it already holds it; then the raise.</summary>

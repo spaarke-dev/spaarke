@@ -18,7 +18,8 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// answer (404), whatever comes after. (3) <see cref="IpRenewalCloseAvailability"/>, with the outcome the person chose. (4) Only now the row's content, and the
 /// rules. (5) The Decision Record. (6) W5 (<see cref="IpRenewalDecisionWriter"/>), the only writer of the row, which judges everything again under the right's
 /// lease. (7) The raise to the rules engine. Nothing is written before (5).</para>
-/// <para><b>From (5) on the request's cancellation is not used</b>: a person who leaves the page stops neither the write nor the raise that follows it.</para>
+/// <para><b>From (5) on the request's cancellation is not used</b>: a person who leaves the page stops neither the write nor the raise that follows it. And from
+/// there a fault is never answered with "nothing was changed" (<see cref="FromTheWriteOnAsync"/>).</para>
 /// <para><b>A repeat</b> of a request that was carried out writes nothing and raises again: that is how a raise that was lost is repaired.</para>
 /// <para><b>Answers</b> are ProblemDetails with a stable code and a text for the person, which has no internal code of the server's checks. <b>Logs</b> carry ids and codes only; a
 /// reason, a reference and a Task's name are never logged (ADR-015).</para>
@@ -153,13 +154,15 @@ internal sealed partial class IpRenewalByHand
             "This right has a later renewal period, so this one cannot be recorded as abandoned and nothing was changed. Its Task stays open."),
         IpRenewalDecisionRules.PaidDateInFutureCode => CorrectionInvalid("The date the fee was paid cannot be in the future."),
         // The write was sent, or may have been, and nothing says how it ended.
-        IpRenewalDecisionRules.UnavailableCode => new(StatusCodes.Status500InternalServerError, IpErrorCodes.RenewalCloseNotConfirmed,
-            "The change could not be confirmed, so the period may already be changed. Send the same request again: it is never recorded twice."),
+        IpRenewalDecisionRules.UnavailableCode => NotConfirmed,
         _ => CheckFailed,
     };
 
     private static Refusal Changed { get; } = new(StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict,
         $"The renewal changed in between, {NothingChanged} Reload it and try again.");
+
+    private static Refusal NotConfirmed { get; } = new(StatusCodes.Status500InternalServerError, IpErrorCodes.RenewalCloseNotConfirmed,
+        "The change could not be confirmed, so the period may already be changed. Send the same request again: it is never recorded twice.");
 
     private static Refusal CheckFailed { get; } = new(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
         $"The change could not be checked or recorded, {NothingChanged} Try again in a few minutes.");
@@ -169,8 +172,8 @@ internal sealed partial class IpRenewalByHand
     // =====================================================================================
 
     /// <summary>
-    /// The answer of <paramref name="work"/>, as HTTP. A fault that reaches this comes from a read or from the Decision Record: W5 and the raises answer theirs. So
-    /// no row was changed.
+    /// The answer of <paramref name="work"/>, as HTTP. A fault that reaches this comes from before the first write, or is a Decision Record that was certainly not
+    /// written (<see cref="FromTheWriteOnAsync"/>). So nothing was changed.
     /// </summary>
     private async Task<IResult> AnswerAsync(Guid renewalId, string traceId, Func<Task<(IResult? Result, Refusal? Refusal)>> work, CancellationToken ct)
     {
@@ -193,6 +196,24 @@ internal sealed partial class IpRenewalByHand
         _logger.LogWarning("{Tag} refused | RenewalId: {RenewalId} | Status: {Status} | Code: {Code} | TraceId: {TraceId}",
             Tag, renewalId, refusal.Status, refusal.Code, traceId);
         return IpKeyFieldChange.Problem(refusal.Status, refusal.Code, refusal.Detail, traceId);
+    }
+
+    /// <summary>
+    /// The steps from the first write on. After a fault in them the change may be there, so the person hears that it is not confirmed, and to send the same request
+    /// again. The one exception is a Decision Record that was refused before its create was sent, or by Dataverse for a missing privilege: that wrote nothing.
+    /// </summary>
+    private async Task<(IResult? Result, Refusal? Refusal)> FromTheWriteOnAsync(Guid renewalId, Func<Task<(IResult? Result, Refusal? Refusal)>> steps)
+    {
+        try
+        {
+            return await steps().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not DecisionRecordRefusedException refused || refused.Reason == DecisionRecordRefusalReason.CreateFailed)
+        {
+            _logger.LogError("{Tag} not confirmed | RenewalId: {RenewalId} | Exception: {ExceptionType} | Reason: {Reason}",
+                Tag, renewalId, ex.GetType().Name, (ex as DecisionRecordRefusedException)?.Reason ?? "none");
+            return (null, NotConfirmed);
+        }
     }
 
     /// <summary>Whether the engine did not take the raise now, so what follows from the change comes with the daily check.</summary>

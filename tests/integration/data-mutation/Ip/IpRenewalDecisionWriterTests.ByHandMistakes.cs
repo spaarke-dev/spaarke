@@ -227,7 +227,7 @@ public sealed partial class IpRenewalDecisionWriterTests
     }
 
     [Fact]
-    public async Task AStatementThatWasWrittenAndDoesNotReadBackAsTrusted_IsNotASuccess()
+    public async Task AStatementThatWasWrittenAndDoesNotReadBackAsTrusted_IsNotConfirmed_AndTheSameRequestHearsWhy()
     {
         await AClosedPeriod();
         var records = _recordStore.Created.Count;
@@ -241,9 +241,141 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         var refusal = RefusalIn(await SendStatement());
 
-        (refusal.Status, refusal.Code).Should().Be((500, IpErrorCodes.RenewalMistakeNotTrusted));
+        IsNotConfirmed(refusal);
         _recordStore.Created.Should().HaveCount(records + 1);
         _engine.Raises.Should().HaveCount(raises);
+        await IsRefusedWithNothingWritten(() => SendStatement(), 500, IpErrorCodes.RenewalMistakeNotTrusted);
+    }
+
+    /// <summary>The statement is written; then the check of it fails, by the read of its record or by the look-up of who changed it.</summary>
+    [Theory]
+    [InlineData("its record is not read")]
+    [InlineData("it cannot be checked")]
+    public async Task AFaultAfterAStatementWasWritten_NeverSaysThatNothingWasChanged(string fault)
+    {
+        await AClosedPeriod();
+        var records = _recordStore.Created.Count;
+        _beforeRead = q =>
+        {
+            if (_recordStore.Created.Count == records || q.EntityName != "sprk_decisionrecord")
+                return;
+            if (fault == "its record is not read")
+                throw new TimeoutException("scripted");
+            TakeWhatWasRecorded();
+            _records[_recordStore.Created[^1].Id]["modifiedby"] = new EntityReference("systemuser", Me);
+            _bffLookUpFault = new TimeoutException("scripted");
+        };
+        var raises = _engine.Raises.Count;
+
+        var refusal = RefusalIn(await SendStatement());
+
+        refusal.Detail.Should().NotContain("nothing was changed").And.Contain("Send the same request again");
+        (refusal.Status, refusal.Code).Should().Be(fault == "its record is not read"
+            ? (500, IpErrorCodes.RenewalCloseNotConfirmed) : (503, IpErrorCodes.RenewalMistakeUnreadable));
+        (_recordStore.Created.Count, _engine.Raises.Count).Should().Be((records + 1, raises));
+
+        (_beforeRead, _bffLookUpFault) = (null, null);
+        TakeWhatWasRecorded();
+        _records[_recordStore.Created[^1].Id]["modifiedby"] = new EntityReference("systemuser", DecisionRecordWriterTests.WriterUser);
+        Answered<IpRenewalByHand.MistakeStated>(await SendStatement()).AlreadyRecorded.Should().BeTrue();
+        _recordStore.Created.Should().HaveCount(records + 1);
+    }
+
+    private static void IsNotConfirmed((int Status, string Code, string Detail) refusal)
+    {
+        (refusal.Status, refusal.Code).Should().Be((500, IpErrorCodes.RenewalCloseNotConfirmed), refusal.Detail);
+        refusal.Detail.Should().NotContain("nothing was changed").And.Contain("Send the same request again");
+    }
+
+    public static TheoryData<string, string> NotConfirmedRecords()
+    {
+        var data = new TheoryData<string, string>();
+        foreach (var write in new[] { "close", "statement", "true outcome", "administrator" })
+        {
+            foreach (var fault in new[] { "the create times out and the record is there", "the create times out and no record is there", "its id is taken and it is not read", "its id is taken and it is not found" })
+                data.Add(write, fault);
+        }
+
+        return data;
+    }
+
+    /// <summary>The create of each route's Decision Record was sent and its end is not known. The same request again finishes it, with one record.</summary>
+    [Theory]
+    [MemberData(nameof(NotConfirmedRecords))]
+    public async Task ARecordWhoseCreateIsNotConfirmed_NeverSaysThatNothingWasChanged_AndTheSameRequestFinishesIt(string write, string fault)
+    {
+        var send = await ReadyToSend(write);
+        var records = _recordStore.Created.Count;
+        var raises = _engine.Raises.Count;
+        string? hidden = null;
+        void HiddenFromTheLookup(Entity record)
+        {
+            hidden = record.GetAttributeValue<string>("sprk_steps");
+            record["sprk_steps"] = "[]";
+        }
+
+        _recordStore.BeforeCreate = created =>
+        {
+            _recordStore.BeforeCreate = null;
+            if (fault != "the create times out and no record is there")
+            {
+                var landed = Copy(created);
+                landed["createdby"] = new EntityReference("systemuser", DecisionRecordWriterTests.WriterUser);
+                _recordStore.Created.Add(landed);
+            }
+
+            if (fault.StartsWith("the create", StringComparison.Ordinal))
+                throw new TimeoutException("scripted");
+            if (fault == "its id is taken and it is not read")
+                _recordStore.LookupFault = new TimeoutException("scripted");
+            else
+                HiddenFromTheLookup(_recordStore.Created[^1]);
+        };
+
+        IsNotConfirmed(RefusalIn(await send()));
+        _engine.Raises.Should().HaveCount(raises);
+
+        _recordStore.LookupFault = null;
+        if (hidden is { } steps)
+            _recordStore.Created[^1]["sprk_steps"] = steps;
+        (await send()).Should().NotBeOfType<Microsoft.AspNetCore.Http.HttpResults.ProblemHttpResult>();
+        _recordStore.Created.Should().HaveCount(records + 1);
+        _engine.Raises.Should().HaveCount(raises + 1);
+    }
+
+    /// <summary>Dataverse refused the create for a missing privilege: that wrote nothing, so the answer says so.</summary>
+    [Theory]
+    [InlineData("close")]
+    [InlineData("statement")]
+    [InlineData("true outcome")]
+    [InlineData("administrator")]
+    public async Task ARecordThatDataverseRefused_ChangesNothing(string write)
+    {
+        var send = await ReadyToSend(write);
+        _recordStore.BeforeCreate = _ => throw new System.ServiceModel.FaultException<OrganizationServiceFault>(
+            new OrganizationServiceFault { ErrorCode = unchecked((int)0x80040220) }, new System.ServiceModel.FaultReason("scripted"));
+
+        (await IsRefusedWithNothingWritten(send, 500, IpErrorCodes.CheckFailed)).Should().Contain("nothing was changed");
+    }
+
+    /// <summary>The request of one route, with everything there that it needs.</summary>
+    private async Task<Func<Task<IResult>>> ReadyToSend(string write)
+    {
+        switch (write)
+        {
+            case "close":
+                ByHand();
+                return () => SendPeriodClose(seen: "1");
+            case "statement":
+                await AClosedPeriod();
+                return () => SendStatement();
+        }
+
+        var statement = await AStatedMistake();
+        if (write == "true outcome")
+            return () => SendTrueOutcome(statement, Paid);
+        SomebodyChanged(statement);
+        return () => SendAdministratorsOutcome(statement, Paid);
     }
 
     // ── Who, whether, then the row ────────────────────────────────────────────────────────────────────────────────────
