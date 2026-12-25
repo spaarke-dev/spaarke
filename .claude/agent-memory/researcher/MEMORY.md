@@ -162,3 +162,4 @@
 - [Law-dept benchmarks + OCG provisions](law-dept-benchmarks-ocg-2026-11-03.md) — ACC 2025 medians by revenue band; RRR rates
 - [SPE container type limit/delete](spe-container-type-limit-delete-2026-11-16.md) — 25/tenant, standard not deletable, create
 - [Ribbon-to-PCF hand-off + home-grid host](pcf-ribbon-handoff-q1-q6-2026-12-03.md) — no documented call; custom events+callback payload; realm UNDOCUMENTED
+- [Create w/ existing client Id](dataverse-create-existing-id-duplicate-key-2026-12-13.md) — 0x80040237 listed; explicit Create-dup-id statement NOT documented

@@ -62,6 +62,7 @@ public sealed class CreateTaskApplySeamTests
 
     private string _bodyText = Body;
     private string _targetField = SentinelField;
+    private string? _dueDate = "2026-09-01";
     private EntityCollection _reviewLogWalk = new(new List<Entity> { ProposedRow(SentinelField) });
     private bool _auditThrows;
     private CreateTaskResult _createResult = new(true, CreatedTaskId, null);
@@ -82,7 +83,7 @@ public sealed class CreateTaskApplySeamTests
 
         _generic
             .Setup(g => g.RetrieveAsync("sprk_emailreviewlog", ReviewLogId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(() => ProposedRow(_targetField));
+            .ReturnsAsync(() => ProposedRow(_targetField, _dueDate));
 
         _generic
             .Setup(g => g.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_emailreviewlog"), It.IsAny<CancellationToken>()))
@@ -110,6 +111,47 @@ public sealed class CreateTaskApplySeamTests
             _callerResolver.Object, _generic.Object, _actionSeam.Object, _envelopeReader.Object,
             new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
             NullLogger<CommunicationCreateTaskApplyService>.Instance);
+    }
+
+    /// <summary>#4448: the apply step reads a STORED HTML email, rebuilt by the real <see cref="CommunicationService"/>.</summary>
+    private void TheStoredEmailIsHtml(string html)
+    {
+        var stored = new Entity("sprk_communication", CommunicationId)
+        {
+            ["sprk_subject"] = "Weekly update",
+            ["sprk_body"] = html,
+            ["sprk_bodyformat"] = new OptionSetValue((int)BodyFormat.HTML),
+        };
+        var rows = new Mock<IGenericEntityService>();
+        rows.Setup(r => r.RetrieveAsync("sprk_communication", CommunicationId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(stored);
+        var service = Sprk.Bff.Api.Tests.Services.Communication.SuggestAssociationsTests.BuildService(rows.Object);
+        _envelopeReader
+            .Setup(r => r.ReconstructEnvelopeAsync(CommunicationId, It.IsAny<CancellationToken>()))
+            .Returns((Guid id, CancellationToken ct) => service.ReconstructEnvelopeAsync(id, ct));
+    }
+
+    [Fact]
+    public async Task ApplyAsync_WhenTheQuoteIsInTheBodyOfAStoredHtmlEmail_CreatesTheTask()
+    {
+        var sut = BuildSut();
+        TheStoredEmailIsHtml("<html><body><p>Please <b>file</b> the discovery responses&nbsp;by <i>September 1</i></p></body></html>");
+
+        await sut.ApplyAsync(ReviewLogId, DefaultRequest(), new ClaimsPrincipal(), CancellationToken.None);
+
+        _actionSeam.Verify(s => s.CreateTaskAsync(It.IsAny<CreateTaskRequest>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task ApplyAsync_WhenTheQuoteIsNotInTheStoredHtmlEmail_Refuses422AndNeverCreates()
+    {
+        var sut = BuildSut();
+        TheStoredEmailIsHtml("<html><body><p>The discovery responses were filed.</p></body></html>");
+
+        var act = () => sut.ApplyAsync(ReviewLogId, DefaultRequest(), new ClaimsPrincipal(), CancellationToken.None);
+
+        (await act.Should().ThrowAsync<SdapProblemException>()).Which.Code.Should().Be("CITATION_NOT_FOUND");
+        _actionSeam.Verify(s => s.CreateTaskAsync(It.IsAny<CreateTaskRequest>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     // (success) — the task is CREATED via the facade; its FR-E5 fields are PATCHed UNDER the confirming user's
@@ -602,6 +644,20 @@ public sealed class CreateTaskApplySeamTests
         _generic.Verify(g => g.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    // #4448: a task with no due date found in a sent message waits for approval, so an undated proposal must be approvable.
+    [Fact]
+    public async Task ApplyAsync_ForAnUndatedProposal_CreatesTheTaskWithoutADueDate()
+    {
+        _dueDate = null;
+        var sut = BuildSut();
+
+        await sut.ApplyAsync(ReviewLogId, DefaultRequest(), new ClaimsPrincipal(), CancellationToken.None);
+
+        _actionSeam.Verify(s => s.CreateTaskAsync(
+            It.Is<CreateTaskRequest>(r => r.Subject == "Follow up on discovery" && r.DueDate == null),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     // B2.2 UNDO NEGATIVE — audit integrity: if the compensating audit write fails AFTER the cancel, surface 500
     // (never a silent mutate-without-audit). The cancel write DID run once before the failure.
     [Fact]
@@ -616,7 +672,7 @@ public sealed class CreateTaskApplySeamTests
         _actionSeam.Verify(s => s.UpdateRecordAsync(It.IsAny<UpdateRecordRequest>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
-    private static Entity ProposedRow(string targetField)
+    private static Entity ProposedRow(string targetField, string? dueDate = "2026-09-01")
     {
         var row = new Entity("sprk_emailreviewlog") { Id = ReviewLogId };
         row["sprk_communication"] = new EntityReference("sprk_communication", CommunicationId);
@@ -625,16 +681,16 @@ public sealed class CreateTaskApplySeamTests
         row["sprk_targetrecordid"] = RegardingRecordId.ToString();
         row["sprk_targetfield"] = targetField;
         row["sprk_confidence"] = 0.85m;
-        row["sprk_aisuggestion"] = SuggestionJson();
+        row["sprk_aisuggestion"] = SuggestionJson(dueDate);
         return row;
     }
 
-    private static string SuggestionJson() => JsonSerializer.Serialize(new
+    private static string SuggestionJson(string? dueDate) => JsonSerializer.Serialize(new
     {
         kind = "create-task",
         subject = "Follow up on discovery",
         description = "Prepare and file discovery responses",
-        dueDate = "2026-09-01",
+        dueDate,
         regardingObjectType = TargetEntity,
         regardingObjectId = RegardingRecordId,
         citation = new { source = "body", locator = "body: sentence 1", quotedText = QuotedText },

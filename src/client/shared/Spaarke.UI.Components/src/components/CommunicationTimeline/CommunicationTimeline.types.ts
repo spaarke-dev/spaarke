@@ -8,7 +8,11 @@
  */
 import type { AuthenticatedFetchFn } from '../../services/EntityCreationService';
 import type { ICommunicationAssociation, CommunicationSendMode } from '../../services/communicationApi';
-import type { EmailComposerBodyFormat } from '../EmailComposer/EmailComposer.types';
+import type {
+  EmailComposerBodyFormat,
+  IPickedRecord,
+  IUploadedLocalAttachment,
+} from '../EmailComposer/EmailComposer.types';
 import type { ILookupItem } from '../../types/LookupTypes';
 
 // ---------------------------------------------------------------------------
@@ -276,6 +280,15 @@ export interface CommunicationTimelineThreadModeProps extends CommunicationTimel
    * privacy - never read it from Dataverse just for this (the BFF floor, task 065, covers the rest).
    */
   threadIsPrivate?: boolean;
+
+  /**
+   * Attach files from the user's computer to a sent email, forwarded to the compose box: the host uploads the file to a
+   * `sprk_document` and returns its id (the contract of `IEmailComposerProps.onUploadLocalAttachment`). Absent: the
+   * option is not offered; with neither this nor `onLookupRecord` there is no attach control.
+   */
+  onUploadLocalAttachment?: (file: File) => Promise<IUploadedLocalAttachment>;
+  /** Attach an existing Spaarke document, forwarded to the compose box (`IEmailComposerProps.onLookupRecord`). */
+  onLookupRecord?: (entityType: string) => Promise<IPickedRecord | null>;
 
   /** Entity associations to stamp on any message sent from this timeline. */
   associations?: ICommunicationAssociation[];

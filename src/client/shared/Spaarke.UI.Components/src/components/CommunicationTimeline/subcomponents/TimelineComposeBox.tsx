@@ -2,22 +2,19 @@
  * TimelineComposeBox.tsx
  *
  * The timeline's compose/send box (task 060, FR-10, §11). REUSES
- * `<EmailComposer/>`'s `RecipientField` / `BodyEditor` / `AttachmentList`
- * sub-components rather than re-implementing recipient normalization,
- * rich-text/plain-text authoring, or attachment caps — those carry over
- * unmodified (150 count / 35 MB total / 25 MB warn, `EmailComposer.reducer.ts`
- * `ATTACHMENT_MAX_*` constants).
+ * `<EmailComposer/>`'s `RecipientField` / `BodyEditor` sub-components rather
+ * than re-implementing recipient normalization or rich-text/plain-text
+ * authoring.
  *
  * State is local `useState` (not a `useReducer` engine like `<EmailComposer/>`)
  * — this box is a small, single-purpose reply form, not a multi-mode
  * compose/view/reply/forward/draft engine; a full reducer would be scope
  * creep here (root CLAUDE.md §11).
  *
- * `local`-sourced attachments without a resolved `documentId` (no
- * upload-to-Document callback is wired in this task, same documented scope
- * boundary as `<EmailComposer/>`'s `AttachmentList`) are tracked for display
- * but excluded from the outbound `attachmentDocumentIds` payload — this
- * mirrors `EmailComposer.tsx`'s `mapStateToSendRequest` filter, not a bug.
+ * Attachments run the pipeline the conversation compose bar runs
+ * (`useAttachmentDraft`): a picked file is uploaded by the host and only its
+ * document id is sent, so a host that wires no attach handler gets no attach
+ * control at all (#3931 — files used to be accepted here and silently dropped).
  *
  * Task 060 (FR-10) — Subject + structured To/Cc/Bcc. Subject is now a
  * required field (mirrors `<EmailComposer/>`'s own `Field label="Subject"
@@ -35,17 +32,12 @@
  * pick land as a typed junction row instead of an unresolved-address row.
  */
 import * as React from 'react';
-import { Button, Field, Input, Spinner, Text, Tooltip, makeStyles, tokens } from '@fluentui/react-components';
-import { Attach20Regular } from '@fluentui/react-icons';
-import {
-  RecipientField,
-  BodyEditor,
-  AttachmentList,
-  InternalOnlySwitch,
-  validateLocalAttachmentFile,
-} from '../../EmailComposer';
-import { SendCommunicationError } from '../../../services/communicationApi';
-import type { IRecipient, IAttachmentItem, EmailComposerBodyFormat } from '../../EmailComposer';
+import { Button, Field, Input, Spinner, Text, makeStyles, tokens } from '@fluentui/react-components';
+import { RecipientField, BodyEditor, InternalOnlySwitch, toPlainText } from '../../EmailComposer';
+import { AttachmentDraftSection } from '../../EmailComposer/subcomponents/AttachmentDraftSection';
+import { describeNotAttached, useAttachmentDraft, type INotAttachedFile } from '../../EmailComposer/useAttachmentDraft';
+import { SendCommunicationError, type IAttachmentNotAttached } from '../../../services/communicationApi';
+import type { IRecipient, IPickedRecord, IUploadedLocalAttachment, EmailComposerBodyFormat } from '../../EmailComposer';
 import type { ILookupItem } from '../../../types/LookupTypes';
 import type { CommunicationTimelinePrefill } from '../CommunicationTimeline.types';
 
@@ -54,6 +46,7 @@ import type { CommunicationTimelinePrefill } from '../CommunicationTimeline.type
 // ---------------------------------------------------------------------------
 
 export interface ITimelineSendPayload {
+  /** To recipient emails; empty when the box hides its recipients (`hideRecipients`). */
   to: string[];
   /** Cc recipient emails (task 060, FR-10). Omitted/undefined when empty — mirrors `sendCommunication()`'s optional `cc`. */
   cc?: string[];
@@ -76,13 +69,20 @@ export interface ITimelineSendPayload {
   isInternalOnly: boolean;
 }
 
+/** What a host's `onSend` may report back about a message that was sent. */
+export interface ITimelineSendResult {
+  /** The files the message was sent without: they stay in the box, marked, so the user can send them again. */
+  attachmentsNotAttached?: IAttachmentNotAttached[];
+}
+
 export interface ITimelineComposeBoxProps {
   /** Reply-to seed (e.g. the thread's most recent sender), overridden by `prefill.to` when present. */
   defaultTo?: string[];
   /** Prop-driven prefill (task 063 quoting seam) — updates the live draft without re-mounting. */
   prefill?: CommunicationTimelinePrefill;
   isSending: boolean;
-  onSend: (payload: ITimelineSendPayload) => Promise<void>;
+  /** Sends the message. Rejects when it was not sent (the box then keeps everything and shows the reason). */
+  onSend: (payload: ITimelineSendPayload) => Promise<ITimelineSendResult | void>;
   onSearchRecipients?: (query: string) => Promise<ILookupItem[]>;
   disabled?: boolean;
   /**
@@ -91,6 +91,30 @@ export interface ITimelineComposeBoxProps {
    * task 065, covers a Private/unknown thread regardless) - never read it from Dataverse just for this.
    */
   threadIsPrivate?: boolean;
+  /**
+   * The message goes into a conversation, whose audience alone decides who can read it (#4522): To/Cc/Bcc are replaced
+   * by a line saying so, none is required, and the payload carries no recipients. Default: the fields show.
+   */
+  hideRecipients?: boolean;
+  /**
+   * Attach files from the user's computer (the contract of `ConversationViewProps.onUploadLocalAttachment`). Absent: the
+   * option is not offered; with neither this nor `onLookupRecord` there is no attach control.
+   */
+  onUploadLocalAttachment?: (file: File) => Promise<IUploadedLocalAttachment>;
+  /** Attach an existing Spaarke document (the contract of `ConversationViewProps.onLookupRecord`). Absent: not offered. */
+  onLookupRecord?: (entityType: string) => Promise<IPickedRecord | null>;
+  /**
+   * Allow a message with no text when it carries at least one ready file. Only for a host that sends Messages: the
+   * server refuses an email without a body.
+   */
+  allowEmptyBodyWithAttachments?: boolean;
+  /**
+   * Remove a local file's temporary upload once it is attached. Only for a host that sends Messages, whose files the
+   * server copies: a sent email names the uploaded document itself, so by default it is kept.
+   */
+  discardUploadsAfterSend?: boolean;
+  /** The host itself tells the user which files were not attached: the box then only marks them in its list. */
+  hostShowsNotAttached?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -124,6 +148,9 @@ const useStyles = makeStyles({
   errorText: {
     color: tokens.colorPaletteRedForeground1,
   },
+  audienceNote: {
+    color: tokens.colorNeutralForeground2,
+  },
 });
 
 // ---------------------------------------------------------------------------
@@ -134,6 +161,11 @@ function toRecipients(emails: string[] | undefined): IRecipient[] {
   return (emails ?? []).filter(e => e && e.trim().length > 0).map(e => ({ email: e.trim(), resolved: false }));
 }
 
+/** True when an editor body shows nothing: the rich-text editor leaves empty paragraphs behind when text is deleted. */
+function isBlankBody(body: string, format: EmailComposerBodyFormat): boolean {
+  return !/<img\b/i.test(body) && toPlainText(body, format).trim().length === 0;
+}
+
 export const TimelineComposeBox: React.FC<ITimelineComposeBoxProps> = ({
   defaultTo,
   prefill,
@@ -142,6 +174,12 @@ export const TimelineComposeBox: React.FC<ITimelineComposeBoxProps> = ({
   onSearchRecipients,
   disabled,
   threadIsPrivate,
+  hideRecipients,
+  onUploadLocalAttachment,
+  onLookupRecord,
+  allowEmptyBodyWithAttachments,
+  discardUploadsAfterSend,
+  hostShowsNotAttached,
 }) => {
   const styles = useStyles();
 
@@ -151,40 +189,31 @@ export const TimelineComposeBox: React.FC<ITimelineComposeBoxProps> = ({
   const [subject, setSubject] = React.useState(prefill?.subject ?? '');
   const [body, setBody] = React.useState(prefill?.body ?? '');
   const [bodyFormat, setBodyFormat] = React.useState<EmailComposerBodyFormat>(prefill?.bodyFormat ?? 'HTML');
-  const [attachments, setAttachments] = React.useState<IAttachmentItem[]>([]);
   // "Internal Only" (task 068): off by default; the host's `prefill.isInternalOnly` starts it on (reply to an
   // internal item). It returns to that starting value after each send - a new message is off unless the host
   // says otherwise. A Private thread (`threadIsPrivate`) overrides it: shown on + disabled, sent as true.
   const [internalOnly, setInternalOnly] = React.useState<boolean>(prefill?.isInternalOnly ?? false);
   const [error, setError] = React.useState<string | undefined>();
-  // Local-file picker (owner UAT 2026-07-24: AttachmentList is now display-only — each host
-  // owns its add affordance). CHAT-ATTACHMENT-POLICY gate before an item enters state.
-  const fileInputRef = React.useRef<HTMLInputElement>(null);
-  const handlePickFiles = React.useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files) return;
-    const rejections: string[] = [];
-    const added: IAttachmentItem[] = [];
-    for (let i = 0; i < files.length; i += 1) {
-      const file = files[i];
-      const rejection = validateLocalAttachmentFile(file);
-      if (rejection) {
-        rejections.push(rejection.message);
-        continue;
-      }
-      added.push({
-        id: `local:${file.name}:${file.size}:${i}`,
-        source: 'local',
-        fileName: file.name,
-        sizeBytes: file.size,
-        mimeType: file.type || undefined,
-        file,
-        selected: true,
-      });
-    }
-    if (added.length > 0) setAttachments(prev => [...prev, ...added]);
-    setError(rejections.length > 0 ? rejections.join(' ') : undefined);
-    e.target.value = '';
+
+  const rootRef = React.useRef<HTMLDivElement>(null);
+  const attachmentDraft = useAttachmentDraft({
+    onUploadLocalAttachment,
+    onLookupRecord,
+    uploadsAfterSend: discardUploadsAfterSend ? 'discard' : 'keep',
+    getRoot: () => rootRef.current,
+    logTag: 'TimelineComposeBox',
+  });
+  const { getReadyItems, uploading, send: sendWithAttachments } = attachmentDraft;
+  // The files the last send went out without; one the user has since removed is no longer named.
+  const [notAttached, setNotAttached] = React.useState<INotAttachedFile[]>([]);
+  const notAttachedShown = notAttached.filter(f => !f.itemId || attachmentDraft.notAttachedIds.has(f.itemId));
+
+  const mountedRef = React.useRef(true);
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
   }, []);
 
   // Re-seed the draft when the host pushes a new prefill (task 063 quoting) — without unmounting.
@@ -210,10 +239,17 @@ export const TimelineComposeBox: React.FC<ITimelineComposeBoxProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [defaultToKey]);
 
-  const canSend = to.length > 0 && subject.trim().length > 0 && body.trim().length > 0 && !isSending && !disabled;
+  const canSend =
+    (hideRecipients === true || to.length > 0) &&
+    subject.trim().length > 0 &&
+    (body.trim().length > 0 || (allowEmptyBodyWithAttachments === true && attachmentDraft.readyItems.length > 0)) &&
+    !uploading &&
+    !isSending &&
+    !disabled;
 
   const handleSend = React.useCallback(async () => {
-    if (to.length === 0) {
+    if (uploading) return; // Send is disabled until every picked file has its document
+    if (!hideRecipients && to.length === 0) {
       setError('At least one recipient is required.');
       return;
     }
@@ -221,34 +257,37 @@ export const TimelineComposeBox: React.FC<ITimelineComposeBoxProps> = ({
       setError('Subject is required.');
       return;
     }
-    if (!body.trim()) {
+    const attachmentOnlyAllowed = allowEmptyBodyWithAttachments === true && getReadyItems().length > 0;
+    if (!body.trim() && !attachmentOnlyAllowed) {
       setError('Message body is required.');
       return;
     }
     setError(undefined);
-
-    const attachmentDocumentIds = attachments
-      .filter((a): a is IAttachmentItem & { documentId: string } => Boolean(a.documentId))
-      .map(a => a.documentId);
+    setNotAttached([]);
 
     try {
-      await onSend({
-        to: to.map(r => r.email),
-        cc: cc.length > 0 ? cc.map(r => r.email) : undefined,
-        bcc: bcc.length > 0 ? bcc.map(r => r.email) : undefined,
-        subject: subject.trim(),
-        body,
-        bodyFormat,
-        attachmentDocumentIds,
-        isInternalOnly: threadIsPrivate === true || internalOnly,
-      });
+      const reported = await sendWithAttachments(attachmentDocumentIds =>
+        onSend({
+          to: hideRecipients ? [] : to.map(r => r.email),
+          cc: !hideRecipients && cc.length > 0 ? cc.map(r => r.email) : undefined,
+          bcc: !hideRecipients && bcc.length > 0 ? bcc.map(r => r.email) : undefined,
+          subject: subject.trim(),
+          // An attachment-only message goes out with an empty body, so the server writes its "Attached: ..." line.
+          body: attachmentOnlyAllowed && isBlankBody(body, bodyFormat) ? '' : body,
+          bodyFormat,
+          attachmentDocumentIds,
+          isInternalOnly: threadIsPrivate === true || internalOnly,
+        })
+      );
+      if (!mountedRef.current) return;
+      setNotAttached(reported);
       setBody('');
-      setAttachments([]);
       setInternalOnly(prefillInternalOnly ?? false);
       // `to`/`cc`/`bcc`/`subject` are intentionally NOT cleared after send —
       // mirrors the existing `to` behavior (a reply box keeps its recipients
       // and topic for the next message in the same conversation).
     } catch (err) {
+      if (!mountedRef.current) return;
       // A refused send arrives as SendCommunicationError: its `detail` is the server's sentence for
       // the user, its `message` the developer form "sendCommunication failed (status): …".
       setError(
@@ -259,34 +298,58 @@ export const TimelineComposeBox: React.FC<ITimelineComposeBoxProps> = ({
             : 'Failed to send message.'
       );
     }
-  }, [to, cc, bcc, subject, body, bodyFormat, attachments, internalOnly, threadIsPrivate, prefillInternalOnly, onSend]);
+  }, [
+    to,
+    cc,
+    bcc,
+    subject,
+    body,
+    bodyFormat,
+    internalOnly,
+    threadIsPrivate,
+    prefillInternalOnly,
+    hideRecipients,
+    allowEmptyBodyWithAttachments,
+    uploading,
+    getReadyItems,
+    sendWithAttachments,
+    onSend,
+  ]);
 
   return (
-    <div className={styles.wrapper} role="region" aria-label="Compose message">
-      <div role="region" aria-label="Recipients">
-        <RecipientField
-          label="To"
-          required
-          value={to}
-          onChange={setTo}
-          onSearch={onSearchRecipients}
-          disabled={disabled || isSending}
-        />
-        <RecipientField
-          label="Cc"
-          value={cc}
-          onChange={setCc}
-          onSearch={onSearchRecipients}
-          disabled={disabled || isSending}
-        />
-        <RecipientField
-          label="Bcc"
-          value={bcc}
-          onChange={setBcc}
-          onSearch={onSearchRecipients}
-          disabled={disabled || isSending}
-        />
-      </div>
+    <div className={styles.wrapper} role="region" aria-label="Compose message" ref={rootRef} tabIndex={-1}>
+      {hideRecipients ? (
+        <Text size={200} className={styles.audienceNote}>
+          {threadIsPrivate === true || internalOnly
+            ? 'This message goes to the people in your organization in this conversation.'
+            : 'This message goes to everyone in this conversation.'}
+        </Text>
+      ) : (
+        <div role="region" aria-label="Recipients">
+          <RecipientField
+            label="To"
+            required
+            value={to}
+            onChange={setTo}
+            onSearch={onSearchRecipients}
+            disabled={disabled || isSending}
+          />
+          <RecipientField
+            label="Cc"
+            value={cc}
+            onChange={setCc}
+            onSearch={onSearchRecipients}
+            disabled={disabled || isSending}
+          />
+          <RecipientField
+            label="Bcc"
+            value={bcc}
+            onChange={setBcc}
+            onSearch={onSearchRecipients}
+            disabled={disabled || isSending}
+          />
+        </div>
+      )}
       <Field label="Subject" required>
         <Input
           value={subject}
@@ -303,39 +366,15 @@ export const TimelineComposeBox: React.FC<ITimelineComposeBoxProps> = ({
         readOnly={disabled || isSending}
         minHeight={120}
       />
-      <input
-        ref={fileInputRef}
-        type="file"
-        multiple
-        hidden
-        onChange={handlePickFiles}
-        aria-label="Choose files from your computer"
-      />
-      {!(disabled || isSending) && (
-        <div>
-          <Tooltip content="Attach files from your computer" relationship="label">
-            <Button
-              appearance="subtle"
-              size="small"
-              icon={<Attach20Regular />}
-              onClick={() => fileInputRef.current?.click()}
-            >
-              Attach files
-            </Button>
-          </Tooltip>
-        </div>
-      )}
-      <AttachmentList
-        items={attachments}
-        onRemove={id => setAttachments(prev => prev.filter(a => a.id !== id))}
-        onToggleSelected={id =>
-          setAttachments(prev => prev.map(a => (a.id === id ? { ...a, selected: a.selected === false } : a)))
-        }
-        readOnly={disabled || isSending}
-      />
+      <AttachmentDraftSection draft={attachmentDraft} disabled={disabled === true || isSending} />
       {error && (
         <Text role="alert" className={styles.errorText}>
           {error}
+        </Text>
+      )}
+      {!hostShowsNotAttached && notAttachedShown.length > 0 && (
+        <Text role="alert" className={styles.errorText}>
+          {describeNotAttached(notAttachedShown)}
         </Text>
       )}
       <div className={styles.actionsRow}>

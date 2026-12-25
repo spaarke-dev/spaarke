@@ -610,15 +610,16 @@ describe('ConversationView attach menu — send outcomes (FR-07) and discard (FR
 // Review fix round 1 (task 010)
 // ---------------------------------------------------------------------------
 
-describe('ConversationView attach menu — a Message whose record could not be saved (503, nothing sent)', () => {
-  it('shows the server wording, keeps the draft and the file, discards nothing and lets the user send again', async () => {
-    const { fetchMock, sends } = buildFetch(() =>
-      problem(
-        503,
-        'sdap.communication.message_not_saved',
-        'The message could not be saved, so it was not sent. Try again.'
-      )
-    );
+describe('ConversationView attach menu — a Message that was not saved (503) or that its conversation refused (409): nothing sent', () => {
+  it.each([
+    [503, 'sdap.communication.message_not_saved', 'The message could not be saved, so it was not sent. Try again.'],
+    [
+      409,
+      'sdap.communication.thread_refused_message',
+      "This conversation can't take the message, so it was not sent. Sending it again won't help. Start a new conversation, or ask an administrator.",
+    ],
+  ])('%s: shows the server wording, keeps the draft and the file, discards nothing', async (status, code, detail) => {
+    const { fetchMock, sends } = buildFetch(() => problem(status, code, detail));
     const upload = buildUpload();
     renderBar({ authenticatedFetch: asFetch(fetchMock), onUploadLocalAttachment: upload.onUploadLocalAttachment });
     await pickFiles(fileOf('Upload.pdf', PDF));
@@ -628,9 +629,7 @@ describe('ConversationView attach menu — a Message whose record could not be s
     await userEvent.click(sendButton());
     await waitFor(() => expect(sends).toHaveLength(1));
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'The message could not be saved, so it was not sent. Try again.'
-    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(detail);
     expect(screen.queryByText(/sendCommunication failed/)).toBeNull();
     expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('keep me');
     expect(screen.getByText('Upload.pdf')).toBeInTheDocument();

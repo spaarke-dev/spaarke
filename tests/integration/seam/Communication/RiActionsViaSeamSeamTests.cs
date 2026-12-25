@@ -227,6 +227,7 @@ public sealed class RiActionsViaSeamSeamTests
                 new Sprk.Bff.Api.Services.Communication.Access.CommunicationAccessFilter(
                     NullLogger<Sprk.Bff.Api.Services.Communication.Access.CommunicationAccessFilter>.Instance),
                 new Sprk.Bff.Api.Services.Communication.Access.DenyAllThreadPrivateGrantProvider(), identities,
+                new Sprk.Bff.Api.Tests.AccessControl.IdentityBinding.InMemoryContactIdentityStore(),
                 NullLogger<CommunicationFanOutTargetingService>.Instance),
             Sprk.Bff.Api.Tests.TestInfrastructure.NotificationRecipientAccessDoubles.ScopeFactoryWith(
                 Sprk.Bff.Api.Tests.TestInfrastructure.NotificationRecipientAccessDoubles.Answering(Sprk.Bff.Api.Services.Ai.Nodes.NotificationRecipientDecision.Allowed).Object),
