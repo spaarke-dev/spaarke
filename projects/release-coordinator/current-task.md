@@ -1,6 +1,6 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-25 ~09:55Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-25 ~11:50Z. State, not history: rewrite at every checkpoint.
 > Deployed work: `notes/deploy-log.md`. How-to, and uac-r2's handover: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -103,7 +103,7 @@ Procedure: `docs/procedures/dev-bff-deploy-coordination.md`. Plus: read "Failed:
 - **Rules job (#4555, rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`):** stays undeployed (`deployRulesJob = false`); the first deployment needs the owner's go.
 - **mcp-r3** (`local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`): tell it when the build with #4566 is live. Dev Redis (`spaarke-bff-redis-dev`, Balanced_B0, AllKeysLRU, about 1% used) is small for its 42 MB, 4-hour drafts: small files first. Its MCP route now takes 48 MiB requests (owner decision 2026-12-12; sign-in and rate limit run before the body is read); one such call can use about 250 to 420 MiB of BFF memory (#4242), so it tells me before a large test and I watch memory.
 
-## Open for the owner (survey of the sessions, 2026-12-25 ~09:47Z)
+## Open for the owner (survey of the sessions, 2026-12-25 ~11:47Z)
 
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6 (#4610, on master `3ee8f7f82a`); intake, ebilling and mcp-r3 were pointed to it ~16:05Z.
 
@@ -121,8 +121,9 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 12. rules-engine: ten questions on lapse and reinstatement (listed under "Open owner questions" in its `current-task.md`, worktree `spaarke-wt-rre-t405`). Its recommendation: "yes to all", plus the name of the person who confirms the legal rules per country (question 10). Holds up the lapse and reinstatement design, not the IP merge.
 13. provisioning: run the two Worker permission commands (part of item 11).
 14. uac-r2: may ordinary users keep deleting contacts that their whole business unit shares (imported ones included), or administrators only? It recommends keeping it. Nothing is held up.
+15. Daily quality-alert triage (`local_66265b0f-2d0e-43be-8529-dc63cfd08a91`): move the daily run (about 10:09Z) until after the nightly checks and the Monday sweep (10:40Z)? Recommend yes. It also found worktree `C:\code_files\spaarke-wt-qa-4046` with one uncommitted change (`host-budget.json`) and no PR found; left alone.
 
-Nudged 07:50Z: data-onboarding, task 030; it is working again. Nudged ~09:50Z: rre-414, merge its notes PR #4665 (CI clean, uac-r2 agreed). If it stops again on this, it goes on this list. IP has merged master into its branch (field-mapping: no objection to the push; its agreement for master comes on the PR); IP is working. #4664 (rules-engine, script and tests only) is on master: nothing to deploy, and its live steps need the owner's go.
+No nudge open: data-onboarding is working, rre-414 merged #4665 and waits for IP. IP has merged master into its branch (field-mapping: no objection to the push; its agreement for master comes on the PR); IP is working. #4664 (rules-engine, script and tests only) is on master: nothing to deploy, and its live steps need the owner's go.
 
 When the owner approves an Acme server update: the Direct message setup must exist there first (#4646, uac-r2); the commit must contain #4462, #4488, #4515, #4569; tell word-add-in the commit and time.
 
