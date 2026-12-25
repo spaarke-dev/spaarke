@@ -23,6 +23,8 @@
 | DEF-39 | A walled IP family aborted the secure-child reconciliation run (task 063); fixed in source on ip-r1/def-31-walled-family, live apply pending | IP module; uac-r2 reviews the reconciler change. Blocks the module merge | #4398 |
 | DEF-46 | A checked way to correct a renewal record the daily check reports | IP module; shape to uac-r2 first. Before a customer relies on renewals | #4474 |
 | DEF-58 | An edit through the shared update service marks an inherited inventor or ownership row as local. **Required before customers use the family push** | IP module main session | [#4661](https://github.com/spaarke-dev/spaarke/issues/4661) |
+| DEF-59 | The guard for tables that are never shown externally also scans the shared Dataverse library. **Before the IP branch goes to master** | IP module main session | [#4663](https://github.com/spaarke-dev/spaarke/issues/4663) |
+| DEF-60 | A playbook's or a confirmed proposal's change of an inventor or ownership row marks the row as local. **Before the IP branch goes to master** | IP module main session | [#4666](https://github.com/spaarke-dev/spaarke/issues/4666) |
 | DEF-56 | The create-right wizard names the chosen family as the source of mapped fields. **Required before customers use field mapping from a family** | IP module main session | [#4625](https://github.com/spaarke-dev/spaarke/issues/4625) |
 | DEF-55 | The family window shows the questions about changed fields and sends the person's confirmations. **Required before customers use the family push** | IP module main session | [#4613](https://github.com/spaarke-dev/spaarke/issues/4613) | OPEN |
 | DEF-54 | A family push writes a value to a right only when the right has not changed since it was checked | IP module; decide and build before customers use the family push | #4600 |
@@ -884,7 +886,11 @@ Owner rule, relayed by uac-r2 and rules-engine-r1, 2026-12-25. Own task, designe
 
 ## DEF-58 (#4661): an edit through the shared update service marks an inherited row as local
 
-`RecordUpdateService` adds `IpFieldOwnership.LocalMarksFor` to the same write, on the plain update and the re-file, as the filing route does. After the merge of master (the code moved there); uac-r2 reads the diff. Found in the merge rehearsal, older than the merge.
+`RecordUpdateService` adds `IpFieldOwnership.LocalMarksFor` to the same write, on the plain update and the re-file, as the filing route does. After the merge of master (the code moved there); Done in f7bc2a53ee, on the branch with the merge of master (3be5bbe089, uac-r2 AGREE).
+
+## DEF-59 (#4663) and DEF-60 (#4666): both before the IP branch goes to master
+
+uac-r2, 2026-12-25. DEF-59: each of the 13 shared members is listed with its reason, and a control shows that a new external map there fails. DEF-60: every writer except the family push adds the local mark when an edited column follows the family; same helper, after the refusals; tests for a confirmed proposal, a playbook run and a column the family does not set. Diffs to uac-r2.
 
 ## SpaarkeMaster 1.6.0.0: what IP brings before it is cut (provisioning-r1, 2026-12-25)
 
