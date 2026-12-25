@@ -401,6 +401,7 @@ jobs:
           Import-Module Pester -RequiredVersion 4.10.1
           $r = Invoke-Pester tests/scripts/Prereqs-Recipes.Tests.ps1 -PassThru
           if ($r.FailedCount -gt 0 -or $r.PassedCount -eq 0) { exit 1 }
+          exit 0   # the last test runs a command that is meant to fail; its exit code must not become the step's
 
   # ==========================================================================
   # JOB 2c — secret-scan: gitleaks over the commits of this change (BLOCKING via the Router)
