@@ -66,7 +66,7 @@ Keep one row per surface; add the order it needs (usually BFF first; when a serv
 
 | Surface | On dev | Waiting on master |
 |---|---|---|
-| BFF | `421a7378f5` | field-mapping #4674 (a rule-order fix; green at ~16:28Z, its session merges it). Its OKs and conditions still to be asked |
+| BFF | `421a7378f5` | field-mapping #4674 `d7d73a5300` (two mapping rules on one column with the same order now apply by rule id): next regular build, not urgent; no schema, setting or role change; nothing to run after |
 | Console, conversation page, five PCFs | See above | messaging #4643 (on hold) and its new reply-notification PR: wait for its request |
 | Other pages that bundle `EntityCreationService` or the email composer (the create wizards, for one) | Before #4632 | #4632 changed both files; mcp-r3 asked only for the Console. Goes out with their next deploy |
 | `sprk_agentprofile`, `sprk_rulereviewpage` | Before #4598 | #4598 `e9ee1c1f5c`: a refactor with no behaviour change. Goes out with the next deploy of either page |
@@ -112,7 +112,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 
 Answered or working again on 2026-12-25: intake's state rule, ai-consolidation's fallback clause, ci-self-hosting (four CI cuts, firewall PR #4669), word-add-in ("Yes all three"), messaging (reply notifications), IP (protected fields may be copied), system-monitor (nightly cleanup once open projects are protected), control plane. **Not verified whether answered:** uac-r2 (who may delete shared contacts), rules-engine (ten lapse questions), data-onboarding (import columns on dev); all three sessions were working, so read their last messages at the next check.
 
-Nudged ~16:30Z: field-mapping, merge #4674 (green). If it stops again on this, it goes on this list.
+No nudge open.
 
 provisioning's #4670 (one step in `ci-router.yml`): no objection; it goes before ci-self-hosting's router changes.
 
