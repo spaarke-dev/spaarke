@@ -131,6 +131,8 @@ public static class CreateTimeFieldMapping
     /// rule with no target), as <see cref="ApplyCopyOverwrite"/> does. The caller decides what a faulted rule means.</param>
     /// <param name="ruleWarnings">When given, receives each warning as the rule and a code (<see cref="MappingRuleWarningCode"/>), for a
     /// caller that reports rules and not texts. A protected target is not in it: what became of it is the caller's own answer.</param>
+    /// <param name="writtenBy">When given, the id of the rule whose value each written column holds, by target column: the last one
+    /// that wrote it (#4673).</param>
     public static void ApplyFillOnly(
         IEnumerable<FieldMappingRuleEntity> rules,
         Entity target,
@@ -141,12 +143,13 @@ public static class CreateTimeFieldMapping
         IReadOnlySet<string>? moneyAttributes = null,
         ISet<string>? mappedColumns = null,
         ISet<string>? faultedColumns = null,
-        ICollection<MappingRuleWarning>? ruleWarnings = null)
+        ICollection<MappingRuleWarning>? ruleWarnings = null,
+        IDictionary<string, Guid>? writtenBy = null)
     {
         var ordered = InOrder(rules).ToList(); // the snapshot asks the rules in turn, so it follows the same order
         var callerSupplied = SnapshotSuppliedColumns(ordered, target, protectedAttributes);
         ApplyAll(ordered, target, source, protectedAttributes, warnings, logger, moneyAttributes, callerSupplied, mappedColumns, faultedColumns,
-            ruleWarnings);
+            ruleWarnings, writtenBy);
     }
 
     /// <summary>
@@ -210,13 +213,15 @@ public static class CreateTimeFieldMapping
         IReadOnlySet<string> callerSupplied,
         ISet<string>? written,
         ISet<string>? faulted = null,
-        ICollection<MappingRuleWarning>? ruleWarnings = null)
+        ICollection<MappingRuleWarning>? ruleWarnings = null,
+        IDictionary<string, Guid>? writtenBy = null)
     {
         foreach (var rule in InOrder(rules))
         {
+            var wrote = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             try
             {
-                ApplyRule(rule, target, source, protectedAttributes, warnings, moneyAttributes, callerSupplied, written, ruleWarnings);
+                ApplyRule(rule, target, source, protectedAttributes, warnings, moneyAttributes, callerSupplied, wrote, ruleWarnings);
             }
             catch (Exception ex)
             {
@@ -228,6 +233,13 @@ public static class CreateTimeFieldMapping
                 warnings.Add($"Field-mapping rule \"{rule.SourceField}\" -> \"{rule.TargetField}\" failed and was skipped.");
                 ruleWarnings?.Add(new MappingRuleWarning(rule.Id, MappingRuleWarningCode.Failed));
                 faulted?.Add(rule.TargetField?.Trim() ?? string.Empty);
+            }
+
+            foreach (var column in wrote)
+            {
+                written?.Add(column);
+                if (writtenBy is not null)
+                    writtenBy[column] = rule.Id;
             }
         }
     }

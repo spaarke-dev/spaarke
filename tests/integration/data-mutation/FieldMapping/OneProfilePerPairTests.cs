@@ -82,9 +82,54 @@ public sealed class OneProfilePerPairTests
         log.Warnings.Should().BeEmpty();
     }
 
-    private static Task<FieldMappingProfileEntity?> ReadAsync(string read, WarningLog log, JsonObject[] stored)
+    /// <summary>#4682: a table listed twice. The active row is used, or the first by id when both are active, whatever the order
+    /// they are stored in, and the log names the other one.</summary>
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task ATableListedTwice_UsesTheActiveOrFirstRow_AndNamesTheOtherInAWarning(bool otherIsActive, bool otherStoredFirst)
     {
-        var service = new OfflineService(new FakeDataverse(stored, refuseExpand: read == "expand refused"), log);
+        // The other row comes after SourceRef by id when it is active, and before it when it is not.
+        var other = otherIsActive ? "00000000-0000-4000-8000-000000000009" : "99999999-0000-4000-8000-000000000000";
+        var used = RecordType(SourceRef, "sprk_matter");
+        var twin = RecordType(other, "sprk_matter", otherIsActive ? 0 : 1);
+        var log = new WarningLog();
+
+        var profile = await ReadAsync(
+            "with rules", log, [Profile(Older, "2026-01-01T00:00:00Z")],
+            [.. otherStoredFirst ? new[] { twin, used } : [used, twin], RecordType(TargetRef, "sprk_event")]);
+
+        profile.Should().NotBeNull("the profile is on the row that is used");
+        profile!.Id.Should().Be(Guid.Parse(Older));
+        log.Warnings.Should().ContainSingle().Which.Should().Contain("sprk_matter")
+            .And.Contain("Used for field mapping: " + SourceRef).And.Contain("Not used: " + other);
+    }
+
+    /// <summary>#4682, must not change: a table whose only row is inactive keeps its mapping.</summary>
+    [Fact]
+    public async Task ATableWhoseOnlyRowIsInactive_KeepsItsMapping()
+    {
+        var log = new WarningLog();
+
+        var profile = await ReadAsync(
+            "with rules", log, [Profile(Older, "2026-01-01T00:00:00Z")],
+            [RecordType(SourceRef, "sprk_matter", stateCode: 1), RecordType(TargetRef, "sprk_event")]);
+
+        profile!.Id.Should().Be(Guid.Parse(Older));
+        log.Warnings.Should().BeEmpty();
+    }
+
+    private static Task<FieldMappingProfileEntity?> ReadAsync(
+        string read, WarningLog log, JsonObject[] stored, JsonObject[]? recordTypes = null)
+    {
+        var service = new OfflineService(
+            new FakeDataverse(
+                stored,
+                recordTypes ?? [RecordType(SourceRef, "sprk_matter"), RecordType(TargetRef, "sprk_event")],
+                refuseExpand: read == "expand refused"),
+            log);
         return read == "without expand"
             ? service.GetFieldMappingProfileAsync("sprk_matter", "sprk_event")
             : service.GetFieldMappingProfileWithRulesAsync("sprk_matter", "sprk_event");
@@ -100,6 +145,13 @@ public sealed class OneProfilePerPairTests
         ["statecode"] = 0,
     };
 
+    private static JsonObject RecordType(string id, string table, int stateCode = 0) => new()
+    {
+        ["sprk_recordtype_refid"] = id,
+        ["sprk_recordlogicalname"] = table,
+        ["statecode"] = stateCode,
+    };
+
     private static JsonObject Rule(string profileId) => new()
     {
         ["sprk_fieldmappingruleid"] = Guid.NewGuid().ToString(),
@@ -110,7 +162,7 @@ public sealed class OneProfilePerPairTests
         ["sprk_isactive"] = true,
     };
 
-    private sealed class FakeDataverse(JsonObject[] stored, bool refuseExpand) : HttpMessageHandler
+    private sealed class FakeDataverse(JsonObject[] stored, JsonObject[] recordTypes, bool refuseExpand) : HttpMessageHandler
     {
         private const string RulesExpand = "sprk_fieldmappingrule_FieldMappingProfile_sprk_fieldmappingprofile";
 
@@ -122,9 +174,7 @@ public sealed class OneProfilePerPairTests
 
             if (table == "sprk_recordtype_refs")
             {
-                return Rows(
-                    new JsonObject { ["sprk_recordtype_refid"] = SourceRef, ["sprk_recordlogicalname"] = "sprk_matter" },
-                    new JsonObject { ["sprk_recordtype_refid"] = TargetRef, ["sprk_recordlogicalname"] = "sprk_event" });
+                return Rows(Ordered(recordTypes, query).Select(t => (JsonObject)t.DeepClone()).ToArray());
             }
 
             if (table == "sprk_fieldmappingrules")
@@ -145,7 +195,10 @@ public sealed class OneProfilePerPairTests
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadRequest));
             }
 
-            var rows = Ordered(query).Select(p => (JsonObject)p.DeepClone()).ToArray();
+            var rows = Ordered(stored, query)
+                .Where(p => query.Contains("_sprk_sourcerecordtype_value eq " + (string)p["_sprk_sourcerecordtype_value"]!))
+                .Select(p => (JsonObject)p.DeepClone())
+                .ToArray();
             if (expand)
             {
                 foreach (var row in rows)
@@ -157,8 +210,8 @@ public sealed class OneProfilePerPairTests
             return Rows(rows);
         }
 
-        /// <summary>The stored rows, sorted by the profile query's own $orderby (not the expand's) when it has one.</summary>
-        private IEnumerable<JsonObject> Ordered(string query)
+        /// <summary>The stored rows, sorted by the query's own $orderby (not the expand's) when it has one.</summary>
+        private IEnumerable<JsonObject> Ordered(JsonObject[] rows, string query)
         {
             var orderBy = query.TrimStart('?').Split('&').FirstOrDefault(o => o.StartsWith("$orderby=", StringComparison.Ordinal));
             IOrderedEnumerable<JsonObject>? sorted = null;
@@ -166,17 +219,18 @@ public sealed class OneProfilePerPairTests
             {
                 var column = term.Split(' ')[0];
                 term.Should().EndWith(" asc");
-                stored.Should().OnlyContain(p => p.ContainsKey(column), "Dataverse refuses an order on a column the table does not have");
+                rows.Should().OnlyContain(p => p.ContainsKey(column), "Dataverse refuses an order on a column the table does not have");
                 sorted = sorted is null
-                    ? stored.OrderBy(p => SortKey(p, column))
+                    ? rows.OrderBy(p => SortKey(p, column))
                     : sorted.ThenBy(p => SortKey(p, column));
             }
 
-            return sorted ?? stored.AsEnumerable();
+            return sorted ?? rows.AsEnumerable();
         }
 
         private static IComparable SortKey(JsonObject row, string column) =>
-            Guid.TryParse((string)row[column]!, out var id) ? new SqlGuid(id) : DateTimeOffset.Parse((string)row[column]!);
+            row[column]!.GetValueKind() == JsonValueKind.Number ? (int)row[column]!
+            : Guid.TryParse((string)row[column]!, out var id) ? new SqlGuid(id) : DateTimeOffset.Parse((string)row[column]!);
 
         private static Task<HttpResponseMessage> Rows(params JsonObject[] rows) =>
             Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)

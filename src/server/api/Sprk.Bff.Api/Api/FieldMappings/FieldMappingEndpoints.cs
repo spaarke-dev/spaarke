@@ -761,6 +761,16 @@ public static class FieldMappingEndpoints
             // Lookup-aware (2026-10-06): which rule fields are lookups — and which exist at all — is read from the
             // source's metadata, so a lookup is selected as `_x_value` and an unknown field never poisons the read.
             var sourceFields = rules.Select(r => r.SourceField).Distinct().ToArray();
+            // #4671: a preview on a Filing edge also needs each source column's IsSecured (step 2a, which reads it, is not run there).
+            if (request.Preview && sourceAttributeRows is null)
+            {
+                sourceAttributeRows = await impersonatedQuery.QueryAsync(
+                    FieldMappingPushLookups.AttributeMetadataPath(request.SourceEntity),
+                    FieldMappingPushLookups.SourceAttributeMetadataQuery,
+                    callerSystemUserId.Value,
+                    ct);
+            }
+
             var callerRead = await RetrieveSourceRecordValuesAsCallerAsync(
                 impersonatedQuery,
                 entityService,
@@ -791,6 +801,9 @@ public static class FieldMappingEndpoints
             // read did not return and the app-only read did (C7 logs them, after the write).
             var callerValues = new Dictionary<string, object?>(sourceValues, sourceValues.Comparer);
             var liftedFields = new HashSet<string>(StringComparer.Ordinal);
+            var unseenFields = request.Preview && filedUnderTheSource
+                ? FieldMappingPushFamily.UnseenSourceFields(callerValues, FieldMappingPushLookups.SecuredColumns(sourceAttributeRows!))
+                : null;
             if (filedUnderTheSource)
             {
                 var accessModelTargets = AccessModelSourceColumns.TargetsOfRulesReadingOne(selection.Rules);
@@ -884,9 +897,15 @@ public static class FieldMappingEndpoints
             // Step 3b (2026-10-06): a rule whose TARGET is a lookup is written as `{nav}@odata.bind` — decided once here,
             // since the source value is the same for every child. A rule whose referent cannot be resolved is refused
             // on its own (an Error field result); it never fails the push or the other rules.
+            // A preview plans only from the caller's own read; a field they may not see is planned with a stand-in (#4671), so a rule
+            // that could never be bound is known from the metadata, whatever the field holds.
             var lookupBinds = await FieldMappingPushLookups.PlanLookupWritesAsync(
                 rules,
-                sourceValues,
+                !request.Preview
+                    ? sourceValues
+                    : unseenFields is null
+                        ? callerValues
+                        : FieldMappingPushFamily.WithStandIns(callerValues, unseenFields, callerRead.Attributes, callerRead.Referents),
                 FieldMappingPushLookups.TargetLookups(targetRelationships),
                 request.TargetEntity,
                 entityService,
@@ -902,7 +921,7 @@ public static class FieldMappingEndpoints
                 var preview = await FieldMappingPushFamily.PreviewAsync(
                     new FieldMappingPushFamily.PreviewInput(
                         request.TargetEntity, familyChildren, familyTruncated, rules, callerValues, lookupBinds,
-                        skippedRuleCount, isAssignedToColumn, sourceGate, refusedChildIds),
+                        skippedRuleCount, isAssignedToColumn, sourceGate, refusedChildIds, unseenFields),
                     TokenHelper.ExtractBearerTokenOrNull(httpContext),
                     callerSystemUserId.Value,
                     probe,
@@ -942,7 +961,7 @@ public static class FieldMappingEndpoints
             }
 
             // Step 4: For each child, apply mapping rules and update
-            var writtenTargets = new HashSet<string>(StringComparer.Ordinal);
+            var writtenRules = new HashSet<Guid>();
             var emailDocumentSkips = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
             // DI-045 (#2098): a push writes one child at a time and must answer before the host's request limit, so it stops
             // starting children once the budget is spent and returns the ones it never started (the client sends them again).
@@ -967,7 +986,7 @@ public static class FieldMappingEndpoints
                 impersonatedQuery,
                 // #2799: a locked invoice-family column is checked as the caller (this probe, naming them) and written as the app.
                 lockedWriteProbe: probe,
-                writtenTargets: writtenTargets,
+                writtenRules: writtenRules,
                 emailDocumentSkippedColumns: emailDocumentSkips,
                 // Task 080 (UAC-r2 condition 1): the email-document markers are read only for children the caller may write.
                 writableAmong: (ids, token) => CallerWritableAmongAsync(
@@ -987,7 +1006,7 @@ public static class FieldMappingEndpoints
             // Task 067 (C7): one Information line per rule that wrote, into at least one child, a value of the filing parent the
             // caller's own read did not return: the rule id and the source and target column names, never the value. Only after
             // the writes, so a refused, previewed or unwritten push logs nothing.
-            foreach (var rule in rules.Where(r => liftedFields.Contains(r.SourceField) && writtenTargets.Contains(r.TargetField)))
+            foreach (var rule in rules.Where(r => liftedFields.Contains(r.SourceField) && writtenRules.Contains(r.Id)))
             {
                 logger.LogInformation(
                     "[FIELD-MAPPING-SOURCE] push: rule {RuleId} copied {SourceTable}.{SourceColumn} into {TargetColumn} from " +
@@ -1214,7 +1233,8 @@ public static class FieldMappingEndpoints
         CancellationToken ct)
     {
         // DI-051: when step 2a read the catalog as the caller (with IsSecured) to split the rules, it is not read twice. A push
-        // that lifts the field-secured-source rule (task 065) skips step 2a, so the catalog is read here, as the caller.
+        // that lifts the field-secured-source rule (task 065) skips step 2a, so the catalog is read here, as the caller (a preview
+        // of one read it just before, with IsSecured: #4671).
         var attributes = FieldMappingPushLookups.ReadableAttributes(sourceAttributeRows ?? await impersonatedQuery.QueryAsync(
             FieldMappingPushLookups.AttributeMetadataPath(sourceEntity),
             FieldMappingPushLookups.AttributeMetadataQuery,
@@ -1615,8 +1635,8 @@ public static class FieldMappingEndpoints
     /// column (InternalsVisibleTo).
     /// <para>Task 022 fix round 4: <paramref name="sourceGate"/> is the mapping-source rule for the push's source. It is a
     /// required, non-nullable parameter, so the compiler holds every caller to pass one.</para>
-    /// <para>Task 067 (C7): when <paramref name="writtenTargets"/> is given, the target column of each rule that a WRITTEN child's
-    /// write carried is added to it (a rule mapped on a child that was refused, or whose key was dropped, is not).</para>
+    /// <para>Task 067 (C7): when <paramref name="writtenRules"/> is given, the id of each rule whose value a WRITTEN child's write carried
+    /// is added to it (a rule mapped on a child that was refused, whose key was dropped, or that a later rule replaced, is not).</para>
     /// <para>DI-045 (#2098): when <paramref name="budget"/> says it is spent before a child other than the first, no child from that
     /// one on is started; their ids are added to <see cref="PushChildBudget.NotAttempted"/> and are in none of the counts. With no
     /// <paramref name="budget"/> every child is attempted, as before.</para></remarks>
@@ -1637,7 +1657,7 @@ public static class FieldMappingEndpoints
         IGenericEntityService? appOnlyEntities = null,
         IImpersonatedCommunicationQuery? callerQuery = null,
         CallerRecordAccessProbe? lockedWriteProbe = null,
-        ISet<string>? writtenTargets = null,
+        ISet<Guid>? writtenRules = null,
         ISet<string>? emailDocumentSkippedColumns = null,
         Func<IReadOnlyList<Guid>, CancellationToken, Task<IReadOnlyCollection<Guid>>>? writableAmong = null,
         PushChildBudget? budget = null)
@@ -1707,7 +1727,7 @@ public static class FieldMappingEndpoints
             {
                 var updatePayload = new Dictionary<string, object?>();
                 var recordFieldResults = new List<FieldMappingResultDto>();
-                var mappedRules = new List<FieldMappingRuleDto>();
+                var mappedRules = new List<(FieldMappingRuleDto Rule, string Key)>();
 
                 foreach (var rule in rules.OrderBy(r => r.Priority).ThenBy(r => r.Id))
                 {
@@ -1810,10 +1830,24 @@ public static class FieldMappingEndpoints
                         continue;
                     }
 
-                    var fieldResult = ApplyMappingRule(rule, sourceValues, updatePayload, lookupBinds, logger);
+                    var ruleValues = new Dictionary<string, object?>();
+                    var fieldResult = ApplyMappingRule(rule, sourceValues, ruleValues, lookupBinds, logger);
                     recordFieldResults.Add(fieldResult);
                     if (fieldResult.Status == FieldMappingStatus.Mapped)
-                        mappedRules.Add(rule);
+                    {
+                        // #4671: one entry per column, the last rule's, as the preview lists it. Two rules can write one column under
+                        // two keys: a lookup that can name two tables has a bind key for each.
+                        foreach (var earlier in FieldMappingPushFamily.TakeEarlier(mappedRules, m => m.Rule, rule))
+                        {
+                            // A key that a rule on another column also wrote stays.
+                            if (!mappedRules.Any(m => m.Key == earlier.Key))
+                                updatePayload.Remove(earlier.Key);
+                        }
+
+                        var (key, value) = ruleValues.Single();
+                        updatePayload[key] = value;
+                        mappedRules.Add((rule, key));
+                    }
                 }
 
                 // Task 039 (FR-38) safety net: the bind plans (lookupBinds) are built from the target's metadata, apart from the rule's
@@ -2221,13 +2255,12 @@ public static class FieldMappingEndpoints
                     }
 
                     updated++;
-                    if (writtenTargets is not null)
+                    if (writtenRules is not null)
                     {
-                        foreach (var mapped in mappedRules)
+                        foreach (var (mapped, key) in mappedRules)
                         {
-                            var bindKey = lookupBinds is not null && lookupBinds.TryGetValue(mapped, out var plan) ? plan.BindKey : null;
-                            if (updatePayload.ContainsKey(mapped.TargetField) || (bindKey is not null && updatePayload.ContainsKey(bindKey)))
-                                writtenTargets.Add(mapped.TargetField);
+                            if (updatePayload.ContainsKey(key))
+                                writtenRules.Add(mapped.Id);
                         }
                     }
 

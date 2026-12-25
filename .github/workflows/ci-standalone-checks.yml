@@ -532,7 +532,8 @@ jobs:
 
   # --------------------------------------------------------------------------
   # verdict-script-tests: the Pester must-fire controls for scripts/ci/master-ci-verdict.ps1
-  # (the decision logic behind the router-master and tier2 alerts), and the unittest controls for
+  # (the decision logic behind the router-master and tier2 alerts) and master-full-tests.ps1 (what the
+  # hourly and manual unit-test runs on master test and record), and the unittest controls for
   # scripts/ci/summarize-mutation-report.py (the mutation-nightly verdict). Fake gh, no network.
   # --------------------------------------------------------------------------
   verdict-script-tests:
@@ -560,7 +561,7 @@ jobs:
         run: |
           Install-Module Pester -MinimumVersion 5.5.0 -Scope CurrentUser -Force -SkipPublisherCheck
           Import-Module Pester -MinimumVersion 5.5.0
-          $r = Invoke-Pester -Path tests/scripts/Master-Ci-Verdict.Tests.ps1, tests/scripts/Select-BlockingFailures.Tests.ps1, tests/scripts/Unit-Test-Verdict.Tests.ps1, tests/scripts/Auth-V4-Operator-Script-Gates.Tests.ps1, tests/scripts/Runner-Health.Tests.ps1 -Output Detailed -PassThru
+          $r = Invoke-Pester -Path tests/scripts/Master-Ci-Verdict.Tests.ps1, tests/scripts/Master-Full-Tests.Tests.ps1, tests/scripts/Select-BlockingFailures.Tests.ps1, tests/scripts/Unit-Test-Verdict.Tests.ps1, tests/scripts/Auth-V4-Operator-Script-Gates.Tests.ps1, tests/scripts/Runner-Health.Tests.ps1 -Output Detailed -PassThru
           if ($r.FailedCount -gt 0 -or $r.FailedContainersCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
 
       # The mutation-nightly verdict (scripts/ci/summarize-mutation-report.py): only mutants on changed lines count,

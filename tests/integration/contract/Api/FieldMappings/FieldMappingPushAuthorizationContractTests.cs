@@ -911,6 +911,7 @@ public partial class FieldMappingPushAuthorizationContractTests
             var sourceRelationships = new List<Dictionary<string, JsonElement>>
             {
                 Relationship("sprk_assignedattorney1", "contact"),
+                Relationship("sprk_assignedattorney2", "contact"),
                 Relationship("sprk_client", "account"),
                 Relationship("sprk_client", "contact"),
             };
@@ -923,6 +924,7 @@ public partial class FieldMappingPushAuthorizationContractTests
                 Attribute("sprk_matterid", "Uniqueidentifier", secured: SecurityOf("sprk_matterid")),
                 Attribute("sprk_clientreference", "String", secured: SecurityOf("sprk_clientreference")),
                 Attribute("sprk_assignedattorney1", "Lookup", secured: SecurityOf("sprk_assignedattorney1")),
+                Attribute("sprk_assignedattorney2", "Lookup", secured: SecurityOf("sprk_assignedattorney2")),
                 Attribute("sprk_assignedattorney1name", "String", validOData: false, secured: SecurityOf("sprk_assignedattorney1name")),
                 Attribute("sprk_client", "Customer", secured: SecurityOf("sprk_client")),
                 .. ExtraSourceAttributes.Select(column => Attribute(column, "String", secured: SecurityOf(column))),

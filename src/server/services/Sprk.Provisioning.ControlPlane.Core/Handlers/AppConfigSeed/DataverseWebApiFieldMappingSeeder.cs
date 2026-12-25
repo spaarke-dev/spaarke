@@ -465,10 +465,12 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
             return (cachedId, null);
         }
 
+        // The order is the BFF's own (DataverseWebApiService.LookupRecordTypeIdsAsync): a profile bound to another row of a table
+        // listed twice would never apply (#4682).
         var filter = $"sprk_recordlogicalname eq '{logicalName.Replace("'", "''", StringComparison.Ordinal)}'";
         var getUri = new Uri(envUri,
             $"/api/data/v9.2/sprk_recordtype_refs?$filter={Uri.EscapeDataString(filter)}" +
-            "&$select=sprk_recordtype_refid,sprk_recordlogicalname");
+            "&$select=sprk_recordtype_refid,sprk_recordlogicalname&$orderby=statecode%20asc,sprk_recordtype_refid%20asc");
 
         JsonDocument getDoc;
         try

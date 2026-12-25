@@ -56,6 +56,8 @@ public class WorkflowRunnerPolicyGuardTests
     /// <summary>Jobs that stay on a hosted runner inside a workflow that follows the variable.</summary>
     private static readonly IReadOnlyDictionary<string, string> HostedJobs = new Dictionary<string, string>(StringComparer.Ordinal)
     {
+        ["ci-master-full-tests.yml:pending"] = "Its token can write commit statuses, the evidence a deploy needs; no such token goes to our runners.",
+        ["ci-master-full-tests.yml:result"] = "Its token can write commit statuses, the evidence a deploy needs; no such token goes to our runners.",
         ["client-tests.yml:alert"] = "Reports the nightly result, also when our runners are down (ADR-038).",
         ["mutation-nightly.yml:alert"] = "Reports the nightly result, also when our runners are down (ADR-038).",
         ["nightly-health.yml:alerts"] = "Reports the nightly result, also when our runners are down (ADR-038).",
