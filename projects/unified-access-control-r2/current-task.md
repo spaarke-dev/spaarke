@@ -20,7 +20,7 @@
 3. **IP** (local_81160a7a): branch at 1454e86235 (DEF-40, hand close S1-S4 landed; nothing of mine open before master unless new code or a conflict). Next: hand close pass 2a (S1-S7+S9, without 405ad), later 2b (S8, 405ad's raises, capabilities true); the right as a mapping source AGREE 52c47aee9a; its closed column list comes as an own change before master (I read it).
 4. **Rules** (local_4d54f7e0): 405ag whole (one pass) with 405aj; solution source for the five 405h slice 6 columns (I read it), then its live step on DEV (owner's go here, with the `-WhatIf` list); 405d slices 3-9 + 405ah draft 3 after the owner's answers, second pass on the whole of 405d; 405ad first pass (two).
 5. **Onboarding** (local_88c89de6): 049 AGREE ba08adff0c, 021 AGREE 4c406b482c, 047 AGREE 09470d4a0c; task 012 ran on DEV. Next: 042 (second pass, with the 047 role), 031, 034, 037, 062, 063. Live steps (049 after 042 and 031 are live; 047 what-if and deploy): owner's go here.
-6. Provisioning: #4559 final head; ACME run order and BFF SHA (must contain #4566 and #4646).
+6. Provisioning: #4559 AGREE 84de98428f, hold condition 2 to confirm; ACME run order and BFF SHA (must contain #4566 and #4646).
 
 **Rules for reading:** a clean master merge keeps an AGREE, a conflict comes back. IP branch carry-over: the landed head may differ only under `projects/spaarke-ip-module-r1/`, except `notes/ip-fact-contract-v1.md`. CI: read the unit-test verdict in Router; "no verdict" is not a pass. PRs on the IP branch have no full CI: complete local runs.
 
