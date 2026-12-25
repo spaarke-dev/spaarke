@@ -344,6 +344,7 @@ $Targets = @{
         What  = 'the invoice family''s core-record lookups and invoice links'
     }
     # The IP targets: the task-133 profiles. Confirm = the switch that states which build is deployed (required with -Apply).
+    # InPackage = the SpaarkeMaster source ships the target's column security and rows (pinned by IpFieldSecurityTargetsGuardTests).
     IpRenewalRow = @{
         Pairs = @(Get-IpPair 'IpRenewalRow'); What = 'the renewal period row''s application-written columns and the right''s next renewal date'
         Confirm = @{ Switch = 'BffWritesRenewalRowAsApp'; Build = 'that writes the renewal row and the right''s next renewal date as the application and refuses these columns on every generic write (bb3a7fb971 or later)' }
@@ -354,7 +355,7 @@ $Targets = @{
         Notice = 'nobody can set a renewal instruction in this environment until the typed instruction path (task 064c) ships; the owner''s go for this target must say so'
     }
     IpRightStatus = @{
-        Pairs = @(Get-IpPair 'IpRightStatus'); What = 'the right''s stage, lifecycle and closed reason'; NeedsOntologyWriter = $true
+        Pairs = @(Get-IpPair 'IpRightStatus'); What = 'the right''s stage, lifecycle and closed reason'; NeedsOntologyWriter = $true; InPackage = $true
         Confirm = @{ Switch = 'BffStageChangeWritesAsApp'; Build = 'whose stage change checks as the person and writes the stage, lifecycle and closed reason as the application (7be44e7caf or later)' }
     }
     IpRightLastChangedBy = @{
@@ -388,7 +389,7 @@ $Columns = @($Pairs | ForEach-Object { $_.Column } | Select-Object -Unique)
 $ReaderProfileName = 'Spaarke BFF-Managed Field Readers'
 $WriterProfileName = 'Spaarke BFF-Managed Field Writers'
 # The Ontology writer's own profile (IpRightStatus and IpRightLastChangedBy): Read and Update, no Create, on the columns of the list's
-# OntologyWriterProfile block. It ships in SpaarkeMaster without rows, under this fixed id; its one member is the Ontology writer.
+# OntologyWriterProfile block. It ships in SpaarkeMaster under this fixed id, with the rows of the InPackage targets; its one member is the Ontology writer.
 $OntologyProfileName = 'Spaarke Ontology Writer IP Right Writers'
 $OntologyProfileId = '7d0c1c52-6c0b-4b6e-9a53-4f16d93f6c7f'
 $OntologyProfilePairs = @(Get-IpPair 'OntologyWriterProfile')
@@ -495,6 +496,7 @@ Write-Host ("Mode        : {0}" -f $(if ($Verify) { 'VERIFY (read-only)' } elsei
 # ── -Revert (IP targets): the target's own columns are NOT field-secured again; the profiles and their members stay as they are ──
 if ($Revert) {
     Write-Host "`nRevert (run it BEFORE a BFF build older than the one the target needs is deployed)"
+    if ($TargetSpec.InPackage) { Report 'INFO' 'the SpaarkeMaster package holds this target: its next import secures these columns again. No such import runs while a BFF build older than the one the target needs is deployed' }
     foreach ($p in $Pairs) {
         $Table = $p.Table
         try {

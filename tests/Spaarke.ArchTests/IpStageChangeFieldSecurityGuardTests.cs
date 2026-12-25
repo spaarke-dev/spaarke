@@ -16,10 +16,11 @@ namespace Spaarke.ArchTests;
 /// </summary>
 /// <remarks>
 /// <para><b>Maintenance and limit.</b> The solution source carries the IP tables since task 046, so <see cref="NoStageChangeColumnIsSecured"/>
-/// scans the real <see cref="IpRightEntityXml"/> (the ratchet that failed once when the file landed is deleted). Securing a column is a live step with its
-/// own order (BFF first, then the lock; notes/def40-c-stage-change-shape.md §11). If the check is changed, this guard and
+/// scans the real <see cref="IpRightEntityXml"/> (the ratchet that failed once when the file landed is deleted). The source secures the three columns of
+/// <see cref="ToBeSecured"/>, with their profile rows (<see cref="IpFieldSecurityTargetsGuardTests"/>). The order stays: the BFF first, then the lock
+/// (notes/def40-c-stage-change-shape.md §11). If the check is changed, this guard and
 /// <see cref="IpStageChangeAppWriteGuardTests"/> fail together: restore the check, or have uac-r2 review the change.</para>
-/// <para>The columns to be secured are three, together (uac-r2, 2026-12-22): the stage, the lifecycle and the closed reason (<see cref="ToBeSecured"/>).</para>
+/// <para>The secured columns are three, together (uac-r2, 2026-12-22): the stage, the lifecycle and the closed reason (<see cref="ToBeSecured"/>).</para>
 /// </remarks>
 public class IpStageChangeFieldSecurityGuardTests
 {
@@ -29,7 +30,7 @@ public class IpStageChangeFieldSecurityGuardTests
         "sprk_approvedbyuserid", "sprk_approvedbycontactid", "sprk_approvedtofileon", "sprk_keychangebyid",
     ];
 
-    /// <summary>The columns the live step secures in one run.</summary>
+    /// <summary>The columns that are secured together: by the script in one run, and in the solution source.</summary>
     private static readonly string[] ToBeSecured = ["sprk_closedreasonid", "sprk_lifecycle", "sprk_stageid"];
 
     /// <summary>The one decision: the columns that are secured although the stage change's writes do not require the caller's record-rights check.</summary>
@@ -78,6 +79,10 @@ public class IpStageChangeFieldSecurityGuardTests
             SecuredWithoutTheCheck(EntityXml((c, 1)), ExpectedColumns, WithTheCheck(nameof(IpStageChangeUncheckedWriteFixture)))));
         Assert.Empty(SecuredWithoutTheCheck(secured, ExpectedColumns, WithTheCheck(nameof(IpStageChangeShippedFixture))));
         Assert.Empty(SecuredWithoutTheCheck(unsecured, ExpectedColumns, WithTheCheck(nameof(IpStageChangeUncheckedWriteFixture))));
+
+        // The real source secures the three, so a write without the check fires on it.
+        Assert.Equal(ToBeSecured, SecuredWithoutTheCheck(File.ReadAllText(IpRightEntityXml), ExpectedColumns,
+            WithTheCheck(nameof(IpStageChangeUncheckedWriteFixture))).OrderBy(c => c, StringComparer.Ordinal));
     }
 
     [Fact(DisplayName = "IP stage change field security control (must fire): the scan fails when the right's source lacks a stage-change column, or points at a copy without it")]
@@ -88,9 +93,9 @@ public class IpStageChangeFieldSecurityGuardTests
         var without = File.ReadAllText(IpRightEntityXml).Replace("sprk_stageid", "sprk_renamedstage", StringComparison.Ordinal);
         Assert.Equal(["sprk_stageid"], MissingColumns(without, ExpectedColumns));
 
-        // The same scan, pointed at a file that holds none of them (an empty entity), reports all nine; and an unsecured copy of the real file is clean.
+        // The same scan, pointed at a file that holds none of them (an empty entity), reports all nine; and the real file secures exactly the three.
         Assert.Equal(ExpectedColumns.OrderBy(c => c, StringComparer.Ordinal), MissingColumns(EntityXml(("sprk_applicationnumber", 0)), ExpectedColumns).OrderBy(c => c, StringComparer.Ordinal));
-        Assert.Empty(SecuredColumns(File.ReadAllText(IpRightEntityXml), ExpectedColumns));
+        Assert.Equal(ToBeSecured, SecuredColumns(File.ReadAllText(IpRightEntityXml), ExpectedColumns).OrderBy(c => c, StringComparer.Ordinal));
     }
 
     [Fact(DisplayName = "IP stage change field security control (must fire): a secured stage-change column is reported")]

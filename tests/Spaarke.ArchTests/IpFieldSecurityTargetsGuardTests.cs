@@ -26,17 +26,32 @@ namespace Spaarke.ArchTests;
 /// <item>no target secures a column of an alternate key, and the reason <see cref="InKey"/> is given to key columns only;</item>
 /// <item>a column of a target that the SpaarkeMaster source secures has its rows there too: the reader's and the writer's, and the Ontology writer's
 /// where its profile is granted the column. A managed import keeps only the rows the package holds, and a secured column without them reads empty
-/// (DEF-51). Column by column, so the source may still secure none or some of them.</item>
+/// (DEF-51). Column by column, for every target, shipped or not;</item>
+/// <item>the source secures the targets of <see cref="ShippedTargets"/> exactly as the script does, and nothing of the other targets: every column of the
+/// targets' tables, both ways (<see cref="SourceDifferences"/>). The script's <c>InPackage</c> says the same.</item>
 /// </list>
 /// Enforced by: this guard (ArchTests, Stop hook and CI), with must-fire controls (a column generic writes may set; a writer-only column left out; a stale
 /// reason; two columns swapped between targets; a close column secured without the Ontology writer's profile; a written column without a reason; a key
-/// column) and the real list as the must-not-fire control.
+/// column; each drift of the source from the list) and the real list and source as the must-not-fire control.
 /// </summary>
 /// <remarks><b>Maintenance.</b> A new writer-only column on one of these tables fires until it is added to a block or to <see cref="NotSecured"/>. A column
 /// joins a block with uac-r2's sign-off, and the deployed build that makes it writer-only is what the target's confirmation switch states.</remarks>
 public class IpFieldSecurityTargetsGuardTests
 {
     private static readonly string[] TargetNames = ["IpRenewalInstruction", "IpRenewalRow", "IpRightLastChangedBy", "IpRightStatus"];
+
+    /// <summary>The targets that ship in the SpaarkeMaster source: <c>IsSecured</c> 1 and the profile rows. A target joins this list and the source in one
+    /// change, once the BFF build that it needs is in every environment that takes that package (DEF-51).</summary>
+    private static readonly string[] ShippedTargets = ["IpRightStatus"];
+
+    /// <summary>The secured columns of the targets' tables that another script secures; their own guards check their rows.</summary>
+    private static readonly IReadOnlyDictionary<string, string> SecuredByAnotherScript = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["sprk_ipfamily.sprk_accesspermission"] = "Set-AccessMarkerFieldSecurity.ps1 (AccessMarkerLockSourceGuardTests)",
+        ["sprk_ipfamily.sprk_issecure"] = "Set-SecureFlagFieldSecurity.ps1 (ScriptSecuredColumnsSourceGuardTests)",
+        ["sprk_ipright.sprk_accesspermission"] = "Set-AccessMarkerFieldSecurity.ps1 (AccessMarkerLockSourceGuardTests)",
+        ["sprk_ipright.sprk_issecure"] = "Set-SecureFlagFieldSecurity.ps1 (ScriptSecuredColumnsSourceGuardTests)",
+    };
 
     /// <summary>The exact columns of each target.</summary>
     private static readonly IReadOnlyDictionary<string, string[]> TargetColumns = new Dictionary<string, string[]>(StringComparer.Ordinal)
@@ -337,6 +352,200 @@ public class IpFieldSecurityTargetsGuardTests
             foreach (var left in needed)
                 Assert.Contains($"'{left.Profile}'", Assert.Single(Problems(secured with { Profiles = WithRows(bare, pair, needed.Where(n => n != left)) })));
         }
+    }
+
+    /// <summary>The rows the script grants on a column of a target, as <see cref="RowTexts"/> writes them.</summary>
+    private static List<string> ScriptRows(string pair, IReadOnlySet<string> ontologyColumns)
+    {
+        List<string> rows =
+        [
+            $"'{InvoiceFamilyFieldLockSourceGuardTests.ReaderProfileName}' read=4 create=0 update=0 unmasked=0",
+            $"'{InvoiceFamilyFieldLockSourceGuardTests.WriterProfileName}' read=4 create=4 update=4 unmasked=0",
+        ];
+        if (ontologyColumns.Contains(pair))
+            rows.Add($"'{OntologyProfileName}' read=4 create=0 update=4 unmasked=0");
+        return rows.Order(StringComparer.Ordinal).ToList();
+    }
+
+    /// <summary>Every row on a column ('table.column', lower case), of whatever profile.</summary>
+    private static ILookup<string, string> RowTexts(XDocument profiles) =>
+        profiles.Descendants("FieldSecurityProfile")
+            .SelectMany(p => p.Descendants("FieldPermission").Select(r => (
+                Pair: $"{(string?)r.Element("EntityName")}.{(string?)r.Element("AttributeName")}".ToLowerInvariant(),
+                Text: $"'{(string?)p.Attribute("name")}' read={(string?)r.Element("CanRead")} create={(string?)r.Element("CanCreate")} "
+                    + $"update={(string?)r.Element("CanUpdate")} unmasked={(string?)r.Element("CanReadUnmasked")}")))
+            .ToLookup(r => r.Pair, r => r.Text, StringComparer.Ordinal);
+
+    /// <summary>
+    /// Every difference between the source and the list, both ways, for every column of the targets' tables that no other script secures: a column of a
+    /// target in <paramref name="shipped"/> is secured and has exactly the rows the script grants, in any profile of the file; every other column is not
+    /// secured and has no row. One entry per column and kind of difference.
+    /// </summary>
+    internal static List<string> SourceDifferences(
+        IReadOnlyDictionary<string, IReadOnlySet<string>> blocks, IReadOnlyCollection<string> shipped, InvoiceFamilyFieldLockSourceGuardTests.SourceInput source)
+    {
+        var wanted = shipped.SelectMany(t => blocks[t]).ToHashSet(StringComparer.Ordinal);
+        var tables = TargetNames.SelectMany(t => blocks[t]).Select(p => p.Split('.')[0]).ToHashSet(StringComparer.Ordinal);
+        var security = tables.SelectMany(t => source.Entities[t].Descendants("attribute")
+                .Select(a => (Pair: $"{t}.{(string?)a.Element("LogicalName")}".ToLowerInvariant(), Secured: (string?)a.Element("IsSecured"))))
+            .ToLookup(a => a.Pair, a => a.Secured, StringComparer.Ordinal);
+        var rows = RowTexts(source.Profiles);
+
+        var problems = new List<string>();
+        var pairs = wanted.Concat(security.Select(a => a.Key)).Concat(rows.Select(r => r.Key).Where(p => tables.Contains(p.Split('.')[0])))
+            .Distinct(StringComparer.Ordinal).Where(p => !SecuredByAnotherScript.ContainsKey(p)).Order(StringComparer.Ordinal);
+        foreach (var pair in pairs)
+        {
+            var isWanted = wanted.Contains(pair);
+            var secured = security[pair].ToList();
+            if (isWanted && !secured.SequenceEqual(["1"]))
+                problems.Add($"{pair}: IsSecured is [{string.Join(", ", secured)}], expected one definition with 1");
+            if (!isWanted && secured.Contains("1"))
+                problems.Add($"{pair}: field-secured, but in no target that ships in the source");
+
+            var expected = isWanted ? ScriptRows(pair, blocks["OntologyWriterProfile"]) : [];
+            var actual = rows[pair].Order(StringComparer.Ordinal).ToList();
+            if (!actual.SequenceEqual(expected, StringComparer.Ordinal))
+                problems.Add($"{pair}: rows [{string.Join("; ", actual)}], expected [{string.Join("; ", expected)}]");
+        }
+
+        return problems;
+    }
+
+    private static InvoiceFamilyFieldLockSourceGuardTests.SourceInput RealSource() =>
+        InvoiceFamilyFieldLockSourceGuardTests.LoadSource(Targeted(ListText()).Select(p => p.Split('.')[0]));
+
+    /// <summary><paramref name="source"/> with one column's <c>IsSecured</c> set.</summary>
+    private static InvoiceFamilyFieldLockSourceGuardTests.SourceInput WithSecured(
+        InvoiceFamilyFieldLockSourceGuardTests.SourceInput source, string pair, string value)
+    {
+        var entity = new XDocument(source.Entities[pair.Split('.')[0]]);
+        entity.Descendants("attribute").Single(a => (string?)a.Element("LogicalName") == pair.Split('.')[1]).SetElementValue("IsSecured", value);
+        return source with { Entities = new Dictionary<string, XDocument>(source.Entities, StringComparer.Ordinal) { [pair.Split('.')[0]] = entity } };
+    }
+
+    /// <summary><paramref name="source"/> with one change to the rows of a profile on a column.</summary>
+    private static InvoiceFamilyFieldLockSourceGuardTests.SourceInput WithRow(
+        InvoiceFamilyFieldLockSourceGuardTests.SourceInput source, string profile, string pair, Action<XElement> change)
+    {
+        var profiles = new XDocument(source.Profiles);
+        change(Assert.Single(RowsOf(profiles, profile, pair)));
+        return source with { Profiles = profiles };
+    }
+
+    private static XElement Row(string pair, string create, string update) => new("FieldPermission",
+        new XElement("EntityName", pair.Split('.')[0]), new XElement("AttributeName", pair.Split('.')[1]), new XElement("CanRead", "4"),
+        new XElement("CanUpdate", update), new XElement("CanCreate", create), new XElement("CanReadUnmasked", "0"));
+
+    private static InvoiceFamilyFieldLockSourceGuardTests.SourceInput WithNewRow(
+        InvoiceFamilyFieldLockSourceGuardTests.SourceInput source, string profile, string pair, string create, string update)
+    {
+        var profiles = new XDocument(source.Profiles);
+        profiles.Descendants("FieldSecurityProfile").Single(p => (string?)p.Attribute("name") == profile).Element("FieldPermissions")!.Add(Row(pair, create, update));
+        return source with { Profiles = profiles };
+    }
+
+    [Fact(DisplayName = "IP field security: the solution source secures the right's stage, lifecycle and closed reason as the script does, and no column of another target")]
+    public void TheSourceShipsExactlyTheShippedTargets()
+    {
+        var problems = SourceDifferences(Blocks(ListText()), ShippedTargets, RealSource());
+        Assert.True(problems.Count == 0,
+            "The SpaarkeMaster source (Entity.xml IsSecured, Other/FieldSecurityProfiles.xml) and scripts/common/IpRenewalExpectedSecuredColumns.psd1 disagree. "
+            + "To ship another target, add it to ShippedTargets, with every column's rows, in the same change:\n  " + string.Join("\n  ", problems));
+
+        // The script says which targets ship: its -Revert text depends on it.
+        var engine = Script("Set-DocumentPointerFieldSecurity.ps1");
+        Assert.Equal(ShippedTargets, TargetNames.Where(t => InPackage(engine, t)));
+        Assert.Empty(TargetNames.Where(t => InPackage(engine.Replace("InPackage = $true", "", StringComparison.Ordinal), t)));
+    }
+
+    /// <summary>Whether the engine's entry of the target (to the line that closes it) says <c>InPackage = $true</c>.</summary>
+    private static bool InPackage(string engine, string target)
+    {
+        var entry = Regex.Match(engine, $@"^    {target} = @\{{(?<b>.*?)^    \}}", RegexOptions.Multiline | RegexOptions.Singleline);
+        Assert.True(entry.Success, $"The engine has no entry for {target}.");
+        return Regex.IsMatch(entry.Groups["b"].Value, @"\bInPackage = \$true\b");
+    }
+
+    [Fact(DisplayName = "IP field security source control (must fire): a shipped column unsecured, or a row missing, extra or different in any profile")]
+    public void AShippedColumn_WithEachDrift_IsReported()
+    {
+        var blocks = Blocks(ListText());
+        var source = RealSource();
+        void Fires(string pair, string part, InvoiceFamilyFieldLockSourceGuardTests.SourceInput changed)
+        {
+            var problem = Assert.Single(SourceDifferences(blocks, ShippedTargets, changed));
+            Assert.StartsWith($"{pair}: {part}", problem, StringComparison.Ordinal);
+        }
+
+        var shipped = ShippedTargets.SelectMany(t => blocks[t]).ToList();
+        Assert.Equal(3, shipped.Count);
+        foreach (var pair in shipped)
+        {
+            Fires(pair, "IsSecured is [0]", WithSecured(source, pair, "0"));
+            foreach (var profile in new[] { InvoiceFamilyFieldLockSourceGuardTests.ReaderProfileName, InvoiceFamilyFieldLockSourceGuardTests.WriterProfileName, OntologyProfileName })
+            {
+                Fires(pair, "rows [", WithRow(source, profile, pair, row => row.Remove()));
+                Fires(pair, "rows [", WithRow(source, profile, pair, row => row.AddAfterSelf(new XElement(row))));
+                foreach (var right in new[] { "CanRead", "CanCreate", "CanUpdate", "CanReadUnmasked" })
+                    Fires(pair, "rows [", WithRow(source, profile, pair, row => row.SetElementValue(right, (string?)row.Element(right) == "4" ? "0" : "4")));
+            }
+
+            Fires(pair, "rows [", WithNewRow(source, "Spaarke Access Marker Writers", pair, "0", "4"));
+        }
+    }
+
+    [Fact(DisplayName = "IP field security source control (must fire): a column of another target, or of no target, that is secured or has a row")]
+    public void AnUnshippedColumn_InTheSource_IsReported()
+    {
+        var blocks = Blocks(ListText());
+        var source = RealSource();
+        var others = TargetNames.Except(ShippedTargets).SelectMany(t => blocks[t]).Append("sprk_ipright.sprk_st27state").Append("sprk_iprenewal.sprk_basisdate").ToList();
+        Assert.Contains("sprk_ipright.sprk_keychangebyid", others);
+        foreach (var pair in others)
+        {
+            Assert.Equal([$"{pair}: field-secured, but in no target that ships in the source"], SourceDifferences(blocks, ShippedTargets, WithSecured(source, pair, "1")));
+            foreach (var profile in new[] { InvoiceFamilyFieldLockSourceGuardTests.ReaderProfileName, InvoiceFamilyFieldLockSourceGuardTests.WriterProfileName, OntologyProfileName })
+                Assert.StartsWith($"{pair}: rows ['{profile}'", Assert.Single(SourceDifferences(blocks, ShippedTargets, WithNewRow(source, profile, pair, "0", "0"))), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact(DisplayName = "IP field security source controls: a column added to or taken from the target in the list fires; a target that ships whole does not")]
+    public void TheListAndTheSource_MoveTogether()
+    {
+        var blocks = Blocks(ListText());
+        var source = RealSource();
+        Dictionary<string, IReadOnlySet<string>> With(string target, IEnumerable<string> columns) =>
+            new(blocks, StringComparer.Ordinal) { [target] = columns.ToHashSet(StringComparer.Ordinal) };
+
+        var added = SourceDifferences(With("IpRightStatus", blocks["IpRightStatus"].Append("sprk_ipright.sprk_st27state")), ShippedTargets, source);
+        Assert.Equal(2, added.Count);
+        Assert.All(added, p => Assert.StartsWith("sprk_ipright.sprk_st27state: ", p, StringComparison.Ordinal));
+        var taken = SourceDifferences(With("IpRightStatus", blocks["IpRightStatus"].Where(c => c != "sprk_ipright.sprk_lifecycle")), ShippedTargets, source);
+        Assert.Equal(2, taken.Count);
+        Assert.All(taken, p => Assert.StartsWith("sprk_ipright.sprk_lifecycle: ", p, StringComparison.Ordinal));
+
+        // Must not fire: each further target, put in the source whole and named as shipped. Named without the source, every column fires twice.
+        foreach (var target in TargetNames.Except(ShippedTargets))
+        {
+            string[] shipped = [.. ShippedTargets, target];
+            Assert.Equal(2 * blocks[target].Count, SourceDifferences(blocks, shipped, source).Count);
+            var whole = source;
+            foreach (var pair in blocks[target])
+            {
+                whole = WithSecured(whole, pair, "1");
+                whole = WithNewRow(whole, InvoiceFamilyFieldLockSourceGuardTests.ReaderProfileName, pair, "0", "0");
+                whole = WithNewRow(whole, InvoiceFamilyFieldLockSourceGuardTests.WriterProfileName, pair, "4", "4");
+                if (blocks["OntologyWriterProfile"].Contains(pair))
+                    whole = WithNewRow(whole, OntologyProfileName, pair, "0", "4");
+            }
+
+            Assert.Empty(SourceDifferences(blocks, shipped, whole));
+        }
+
+        // The columns of the other scripts are really secured in the source; a stale entry fires here.
+        Assert.All(SecuredByAnotherScript.Keys, p => Assert.Equal("1", (string?)source.Entities[p.Split('.')[0]].Descendants("attribute")
+            .Single(a => (string?)a.Element("LogicalName") == p.Split('.')[1]).Element("IsSecured")));
     }
 
     private static XDocument WithRows(XDocument profiles, string pair, IEnumerable<(string Profile, string Create, string Update)> rows)

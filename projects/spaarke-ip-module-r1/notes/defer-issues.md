@@ -707,7 +707,7 @@ Order on DEV: onboarding's yes, then both live steps in one session on the owner
 - **`-Verify`** also proves Read for the application, for IP User and for IP Administrator with the platform's own answer, so each role needs at least one enabled holder who is not a System Administrator. It fails when a column that a change compares with the caller's own read is secured.
 - **Rollback:** `-Revert -Apply` for the target first, then the older BFF. It also removes the reverted columns' rows from the Ontology writer's profile. A revert that did not finish ends in FAIL and says to run it again.
 - **Not in a target, with the reason in the guard:** columns of an alternate key (source id and system, normalised reference numbers, filing batch and member key), because Dataverse does not allow column security on them; the other landing and reference number columns; `sprk_localfields`, which a target takes only once every writer of it writes as the application. The other columns of the renewal writer (basis date and kind, instruction deadline, original due date, rule reference and version) join target 1 once `RecordTableRules` names them writer-only, with their own sign-off.
-- **Solution source:** it keeps `IsSecured` 0 for these columns (`IpStageChangeFieldSecurityGuardTests`; def40-c-stage-change-shape.md section 11), so an environment is never locked ahead of its BFF.
+- **Solution source (2026-12-25):** it ships target 3, `IpRightStatus`: `IsSecured` 1 and the rows of the three profiles. The columns of targets 1, 2 and 4 keep `IsSecured` 0 and have no rows. `IpFieldSecurityTargetsGuardTests` pins both. What each environment needs before that import: `notes/release-order.md`.
 - **No target:** `sprk_ipclosedreason_ref.sprk_code` is seeded reference data; requirement 4 above decides it.
 
 ## DEF-46: a checked way to correct a renewal record the daily check reports (https://github.com/spaarke-dev/spaarke/issues/4474)
@@ -776,6 +776,7 @@ Found while building the DEF-40 (c) review fixes, 2026-12-22 (def40-c-notes.md, 
 - **Until then, on the development environment** (the only one where the script applies a target), a SpaarkeMaster import is one step with the script's `-Verify` and, if needed, `-Apply`, with no users working in between. The import is finished only when `-Verify` passes. `Rules:IpRenewals:Enabled` is off for that time.
 - `-Verify` names both cases an import can leave, each with what to run: a column that is no longer field-secured, and a column that is still field-secured while a profile has no row on it (users read it as empty, and the application's writes can fail).
 - **Guard:** a column of a target that the source secures has its rows in the source too: the reader's, the writer's and, where it applies, the Ontology writer's (`IpFieldSecurityTargetsGuardTests`).
+- **State 2026-12-25:** `IpRightStatus` is in the source, pinned both ways to the script's list. The other three targets are not.
 - **Done when:** the source holds the security for all four targets, the guards require it, and `-Verify` passes after an import without an `-Apply`.
 
 **Tested 2026-12-23 on the development environment:** a field-security profile without rows imports. A later managed import (stage and upgrade, overwrite unmanaged customizations, as a release does) removes profile rows that were added in the environment.

@@ -11,7 +11,17 @@ Agreed with uac-r2, provisioning-r1 and rules-engine-r1, 2026-12-25. This text g
 
 ## Releases
 - The release with the IP features is planned as **SpaarkeMaster 1.6.0.0**.
-- **No release of any number is cut from master** between the landing of the IP branch and the PR with the column security of `sprk_stageid` and `sprk_closedreasonid` (DEF-40, #4405).
+- **The IP columns and their column security come in the same release.** `sprk_stageid`, `sprk_lifecycle` and `sprk_closedreasonid` of `sprk_ipright` are field-secured in the SpaarkeMaster source, with their rows in three profiles (DEF-40, #4405). They land with the IP branch.
+- The other three targets of `scripts/Set-IpFieldSecurity.ps1` (the renewal row, the renewal instruction, the person who last changed a right) are not in the source yet. DEF-51 requires them there before a customer environment uses the IP module.
+
+### Required before the import of that release, where the IP module is in use
+1. **Build:** the running BFF contains 7be44e7caf (stage, lifecycle and closed reason are written as the application). The first build with the IP module does; the preparatory build above does not.
+2. **Spaarke BFF-Managed Field Readers:** every business unit's default team is a member, except the reserved units' (the Ontology writer's and External Collaborators), which hold no profile.
+3. **Spaarke BFF-Managed Field Writers:** the BFF's application users are members, all of them and nobody else.
+4. **Spaarke Ontology Writer IP Right Writers:** the Ontology writer's application user is the one member. The profile is in SpaarkeMaster since 1.5.0.0.
+5. The memberships are read back before the import starts; after it, `Set-IpFieldSecurity.ps1 -Target IpRightStatus -Verify` passes.
+
+An environment without the IP module follows "Customers" below: all steps in one maintenance window, and the IP roles are given last.
 
 ## DEV
 1. The build with the IP module.

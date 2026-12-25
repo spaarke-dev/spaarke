@@ -11,11 +11,12 @@
     reserved units', "Spaarke BFF-Managed Field Writers" on the BFF's application users only), the same preconditions, and the same steps:
     secure a column, grant the profiles at once, read it back, and make the column unsecured again if any of that fails.
 
-    THE ONTOLOGY WRITER has its own profile, "Spaarke Ontology Writer IP Right Writers" (fixed id, from SpaarkeMaster, shipped without
-    rows): Read and Update, no Create, on the columns of the list's OntologyWriterProfile block. IpRightStatus and IpRightLastChangedBy
-    grant it their columns as they secure them. -Apply refuses, and -Verify fails, unless it exists under its id, has the Ontology writer's
-    application user as its one member, and holds nothing else; and while the Ontology writer holds the BFF's writer profile. Its member
-    comes first; this script changes no membership. The other two targets need nothing for the Ontology writer.
+    THE ONTOLOGY WRITER has its own profile, "Spaarke Ontology Writer IP Right Writers" (fixed id, from SpaarkeMaster, which
+    ships its rows for the targets in the package): Read and Update, no Create, on the columns of the list's OntologyWriterProfile block.
+    IpRightStatus and IpRightLastChangedBy grant it their columns as they secure them. -Apply refuses, and -Verify fails, unless it exists
+    under its id, has the Ontology writer's application user as its one member, and holds nothing else; and while the Ontology writer holds
+    the BFF's writer profile. Its member comes first; this script changes no membership. The other two targets need nothing for the
+    Ontology writer.
 
     THE COLUMNS: scripts/common/IpRenewalExpectedSecuredColumns.psd1, one block per target, pinned both ways to the BFF's
     writer-only columns by tests/Spaarke.ArchTests/IpFieldSecurityTargetsGuardTests.cs.
@@ -50,7 +51,8 @@
 
     WHERE -APPLY IS FOR: the development environment, and repair. An environment that gets SpaarkeMaster by managed import receives the
     column security and the profile rows from the package (DEF-51), with -Verify afterwards. A managed import removes profile rows that a
-    script added.
+    script added. THE PACKAGE HOLDS IpRightStatus; the other three targets are not in it yet. Where the import has done the work, the dry run
+    and -Verify report every column and row OK, and -Apply writes no column and no row: it only publishes the table.
 
     AFTER EVERY SPAARKEMASTER IMPORT: run -Verify again for each target that the environment holds. It names two cases, each with the
     command to run:
@@ -58,7 +60,8 @@
       SECURED WITHOUT PERMISSIONS  the column is still field-secured, but a profile has no row on it: users read it as empty, and the
                                    application's writes can fail.
 
-    ROLLBACK, per target: -Revert -Apply FIRST, then deploy the older BFF.
+    ROLLBACK, per target: -Revert -Apply FIRST, then deploy the older BFF. The next import of a SpaarkeMaster package that holds the target
+    secures its columns again, so no such import runs while the older BFF is deployed.
 
     A RUN THAT STOPS: -Apply makes the column it was working on unsecured again, or says RECOVERY REQUIRED with the steps. Re-run -Apply: it
     does only what is left. A -Revert that ends with REVERT INCOMPLETE is re-run the same way.

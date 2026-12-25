@@ -310,6 +310,42 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             $r.Output | Should -Match ('MISSING\s+' + [regex]::Escape($w.Pairs[0]) + ' is NOT field-secured')
             $w.Writes.Count | Should -Be 0
         }
+        It 'where an import already did the work, the dry run has nothing to do, -Apply writes no column and no row, and -Verify passes' {
+            $w = Reset-World $Name 'Locked'; $w.BffAdmin = 'Direct'
+            $rows = @($w.Perms.Keys | Sort-Object)
+            $r = Invoke-Script $Name
+            $r.ExitCode | Should -Be 0
+            $r.Output | Should -Match 'DRY RUN complete'
+            $r.Output | Should -Not -Match '(?m)^\s+(WOULD|DONE|FAIL|MISSING)\s'
+            foreach ($p in $w.Pairs) { $r.Output | Should -Match ('OK\s+' + [regex]::Escape($p) + ' is field-secured') }
+            $w.Writes.Count | Should -Be 0
+            $r = Invoke-Apply $Name
+            $r.Error | Should -BeNullOrEmpty
+            $r.ExitCode | Should -Be 0
+            $r.Output | Should -Match 'PASS: '
+            $r.Output | Should -Not -Match '(?m)^\s+(WOULD|DONE|FAIL|MISSING)\s'
+            @($w.Writes) | Should -Be @('Post PublishXml')
+            $w.Writes.Clear()
+            $r = Invoke-Script $Name @{ Verify = $true }
+            $r.ExitCode | Should -Be 0
+            $r.Output | Should -Match 'PASS: '
+            $w.Writes.Count | Should -Be 0
+            @($w.Perms.Keys | Sort-Object) | Should -Be $rows
+            foreach ($p in $w.Pairs) { $w.Secured[$p] | Should -BeTrue }
+
+            # Must fire: one row short, the dry run has that one row to do.
+            $w.Perms.Remove("$($w.Reader)|$($w.Pairs[0])")
+            $r = Invoke-Script $Name
+            [regex]::Matches($r.Output, '(?m)^\s+WOULD\s').Count | Should -Be 1
+            $r.Output | Should -Match ('WOULD\s+grant Spaarke BFF-Managed Field Readers on ' + [regex]::Escape($w.Pairs[0]))
+        }
+        It '-Revert says that the next SpaarkeMaster import secures the columns again, for a target that the package holds and for no other' {
+            foreach ($state in 'Locked', 'Before') {
+                $w = Reset-World $Name $state
+                (Invoke-Script $Name @{ Revert = $true }).Output -match 'INFO\s+the SpaarkeMaster package holds this target: its next import secures these columns again' |
+                    Should -Be ($Name -eq 'IpRightStatus')
+            }
+        }
         It '-Revert is a dry run; -Revert -Apply takes back exactly this target and publishes' {
             $w = Reset-World $Name 'Locked'
             $w.Secured['sprk_matter.sprk_accesspermission'] = $true
