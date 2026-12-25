@@ -81,6 +81,7 @@
   </knowledge>
 
   <steps mode="directional">
+    <!-- 2026-12-25: SEVEN descriptors. Where this file says eight tables or names sprk_externalidentifier, the Q-O5 constraint wins. Blocked until task 012 is applied on DEV and its columns and keys are in the solution source (trigger 1). -->
     <step order="1">Read the reference-pack JSON, `CreatorPersonColumnSecuredGuardTests.cs` and the eight tables' `Entity.xml` under `src/dataverse/solutions/SpaarkeMaster/Entities/` (`sprk_Organization`, `Contact`, `sprk_Matter`, `sprk_Project`, `sprk_Event`, `sprk_Communication`, `sprk_Document`, `sprk_ExternalIdentifier`; check exact folder names). Confirm the landing columns and alternate key from task 012 are there.</step>
     <step order="2">Write `TableDescriptor` and the JSON shape; write the eight descriptors with the parent lookups each table carries (only lookups to other descriptor tables or to reference tables matter for load order).</step>
     <step order="3">Write `TableDescriptorRegistry` (embedded resources, start-up validation), the five seam interfaces with their registries, and `AddOnboardingRegistries()`; call it from task 017's `OnboardingJobModule.cs`.</step>

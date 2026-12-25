@@ -6,7 +6,8 @@
 ## NOW (2026-12-25)
 
 - **Slice 4d-4 is done on this branch** (PR 3 at 19ac6a2d5e, uac-r2 and field-mapping-r1 AGREE, complete run clean). No agent runs, nothing is uncommitted.
-- **Open owner question:** start task 030 (import table descriptions), yes / not now. Do nothing on 030 before the answer.
+- **Task 030 is STOPPED by its escalation trigger 1** (2026-12-25): the landing columns and source keys of task 012 are in no `Entity.xml`, and not on DEV. **Open owner question:** apply task 012 on DEV (`scripts/dataverse/Setup-OnboardingLandingSchema.ps1`; dry run 2026-12-25: exit 0, 46 to create, 0 changed, no conflicts; 7 tables with columns, lookup and key, `sprk_invoice` lookup only; the script waits until the keys are Active). After the owner's yes: run it, verify, sync the solution source, then 030. Starting the next task needs no approval (root CLAUDE.md section 6); this live step does.
+- **Active: task 047** (job start role in Bicep), one Opus implementer, template and tests only, uncommitted in this worktree. Next: review it, full ArchTests in turn, then uac-r2's review. If starting with an args override needs a fourth action: to uac-r2, add nothing. No what-if or deploy without the owner's go.
 - **When the IP merge lands:** design 0i (purpose key, `Reject`, IP links), then 4f. ip-module-r1 was told that its shared files fit.
 - Everything below is older detail.
 
