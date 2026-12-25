@@ -42,6 +42,7 @@
     <constraint source="uac-r2, 2026-12-22">Scope: the Restrict change. The lookups to `sprk_importbatch` on organization, contact, matter, project, event, communication, document and invoice (all RemoveLink today). Reuse `Set-LookupDeleteBehavior` and `Get-LookupDeleteGap` in `scripts/ebilling/EbillingSchema.psm1` (ip-module, branch ip-r1/import-batch-restrict, fb06562534; not on master yet, and a fix for publishing after a stopped run is still to come). Do not write a second helper. ip-module changes its own nine lookups.</constraint>
     <constraint source="owner standing rule">Scope: live changes. No `-Apply` without the owner's go for that environment.</constraint>
     <constraint source="uac-r2, 2026-12-24, slice 4d-4 PR 3">Check that no mapped field-secured column has a masking rule that applies to the migration identity: `ColumnReadProof` looks at `canread` only.</constraint>
+    <constraint source="uac-r2 2026-12-25">Scope: order in every environment, DEV included. First the BFF with task 042's void route, then the job that refuses to extract a batch with an approval (031), then this task's field security. The migration identity keeps Read only on the approval columns; the missing write right is the second lock. The live step needs the owner's go, given in uac-r2's session.</constraint>
   </constraints>
 
   <steps mode="directional">

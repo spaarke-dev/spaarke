@@ -13,3 +13,4 @@
 2. **A separate script**, `Setup-OnboardingBatchSecurity.ps1`: dry run by default, `-Apply`, `-Verify`, `-Rollback`. The schema script writes without a switch and can only secure lookups; mixing the two conventions in one file invites a live run by mistake.
 3. **`sprk_loadedby`** is created and secured by that script. Its writer is task 042.
 4. **Restrict on delete** for the eight lookups waits for the helper of ip-module-r1 (`Set-LookupDeleteBehavior`), which is not on this branch. No second helper is written.
+5. **Who voids an approval** (uac-r2, 2026-12-25): the BFF moves Approved to Staged, never the job; bound on 031, 042 and 049. The code for it is built in 042, not here.

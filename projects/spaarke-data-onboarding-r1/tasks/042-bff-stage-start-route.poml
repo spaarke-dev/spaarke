@@ -71,6 +71,13 @@
       (5) The execution is matched by the run id in its arguments, never by "the newest". Not found = shown as "start not confirmed"; nothing is started again by itself. A person's second start needs a new run and is refused while the first may still be running.
       (6) Allowed and simpler, to weigh at Step 0: start without a body and let the job take the one recorded run that is waiting; then no template is sent, (3) and (4) stay, and (5) needs another way to match the execution.
       (7) uac-r2's second pass covers the task 047 role together with this start code. Each point has a test.</constraint>
+    <constraint source="uac-r2 2026-12-25">Scope: starting an extract on an Approved batch (Approved to Staged, the approval voided). The BFF makes this move, before it starts the job.
+      (1) One write: status, time, the four emptied approval columns and the new stager, conditional on the row version. If the version changed, nothing is written and nothing starts. If the start then fails, the batch stays Staged without an approval.
+      (2) Rights first: the same check as every stage start, and only for the extract stage. The screen says beforehand that the approval is lost; the server requires that confirmation in the request for an Approved batch.
+      (3) The run is recorded before the start and names the voided approval: its Decision Record id, the two hashes and the mapping version. The Decision Record itself is never changed.
+      (4) The store's move takes an explicit BFF side that the job's composition cannot supply; a guard with a must-fire case shows that no job code reaches it.
+      (5) With the two-person rule on, the new stager cannot approve.
+      Each point has a test.</constraint>
   </constraints>
 
   <knowledge>
