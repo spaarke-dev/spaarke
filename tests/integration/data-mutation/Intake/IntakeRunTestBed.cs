@@ -64,10 +64,34 @@ internal sealed class IntakeRunTestBed
     public List<(SignalTriggerKind Kind, string Entity, Guid SubjectId, Guid SourceId)> Triggers { get; } = new();
     public Mock<SignalEvaluationTrigger> Signals { get; }
 
+    /// <summary>Owner 2026-12-11: the context evidence each trigger queued with <see cref="SignalEvaluationTrigger.EnqueueWithContextAsync"/>
+    /// carried (the approval's output and submitted documents), in order.</summary>
+    public List<IReadOnlyList<SignalEvidenceRef>> TriggerContexts { get; } = new();
+
+    /// <summary>The policy code each context-carrying trigger named (the one policy its lines belong to), parallel to <see cref="TriggerContexts"/>.</summary>
+    public List<string> TriggerContextPolicies { get; } = new();
+
+    /// <summary>Sets what <see cref="SignalEvaluationTrigger.EnqueueWithContextAsync"/> answers; a queued trigger is recorded in
+    /// <see cref="Triggers"/> (and its context in <see cref="TriggerContexts"/>) exactly as an <c>EnqueueAsync</c> one is.</summary>
+    public void QueueWithContext(bool queued) =>
+        Signals.Setup(s => s.EnqueueWithContextAsync(It.IsAny<SignalTriggerKind>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Guid>(),
+                It.IsAny<IReadOnlyList<SignalEvidenceRef>>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Callback((SignalTriggerKind kind, string entity, Guid subject, Guid source, IReadOnlyList<SignalEvidenceRef> context, string policyCode, string? _, CancellationToken _) =>
+            {
+                if (!queued) return;
+                lock (Triggers)
+                {
+                    Triggers.Add((kind, entity, subject, source));
+                    TriggerContexts.Add(context);
+                    TriggerContextPolicies.Add(policyCode);
+                }
+            })
+            .ReturnsAsync(queued);
+
     public int ClassifyCalls;
     public int TextReads;
 
-    public IntakeRunTestBed(int requestType = 100000000, double confidence = 0.93, int? intakeStage = IntakeRequestStages.Submitted)
+    public IntakeRunTestBed(int? requestType = 100000000, double confidence = 0.93, int? intakeStage = IntakeRequestStages.Submitted)
     {
         Jobs.Setup(j => j.SubmitJobAsync(It.IsAny<JobContract>(), It.IsAny<CancellationToken>()))
             .Callback((JobContract job, CancellationToken _) => { lock (Enqueued) { Enqueued.Add(job); } })
@@ -76,12 +100,18 @@ internal sealed class IntakeRunTestBed
         Signals.Setup(s => s.EnqueueAsync(It.IsAny<SignalTriggerKind>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .Callback((SignalTriggerKind kind, string entity, Guid subject, Guid source, string? _, CancellationToken _) => { lock (Triggers) { Triggers.Add((kind, entity, subject, source)); } })
             .ReturnsAsync(true);
+        QueueWithContext(queued: true);
 
         var request = new Entity(IntakeRunStore.RequestEntity, RequestId)
         {
-            [IntakeRunStore.RequestType] = new OptionSetValue(requestType),
             [IntakeRunStore.RequestChannel] = new OptionSetValue(IntakeChannels.FrontDoor),
         };
+        if (requestType is { } type)
+        {
+            // Null: an untyped request ("Let Spaarke classify"), whose sprk_requesttype is empty.
+            request[IntakeRunStore.RequestType] = new OptionSetValue(type);
+        }
+
         if (intakeStage is { } stage)
         {
             request[IntakeRunStore.RequestIntakeStage] = new OptionSetValue(stage);
@@ -446,6 +476,12 @@ internal sealed class InMemoryDataverse
     public Func<IntakeRunState, IReadOnlyDictionary<string, object>, Exception?>? RunWriteHook { get; set; }
 
     /// <summary>
+    /// Runs before every conditional update (any table) is compared and applied, with its table and id: a test can change the row here (a
+    /// concurrent writer), so the caller's version is stale and the update answers <see cref="DBConcurrencyException"/> as Dataverse does.
+    /// </summary>
+    public Action<string, Guid>? BeforeConditionalUpdate { get; set; }
+
+    /// <summary>
     /// The calling identity the platform stamps as <c>createdby</c> on every create that does not carry one (task 015: the NDA harness
     /// checks who created a row it finds at one of its ids). Null (the default) stamps nothing, as before.
     /// </summary>
@@ -547,6 +583,7 @@ internal sealed class InMemoryDataverse
         Mock.Setup(s => s.UpdateIfRowVersionMatchesAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
             .Returns((string table, Guid id, string version, Dictionary<string, object> fields, CancellationToken _) =>
             {
+                BeforeConditionalUpdate?.Invoke(table, id);
                 Apply(table, id, version, fields);
                 return Task.CompletedTask;
             });

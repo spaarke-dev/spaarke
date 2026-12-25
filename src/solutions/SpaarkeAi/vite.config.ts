@@ -1,7 +1,7 @@
 // Code Page build config from the shared factory - see ../vite.wizard.shared.ts
 // SpaarkeAi (the Console) bundles several other source trees. `extraSourceDirs` is every one of them: their bare imports resolve to
 // THIS project's node_modules and their JSX goes through the React plugin. Keep it in step with the path filter of
-// .github/workflows/deploy-spaarke-ai.yml: a folder missing there means a merged fix to it never reaches the Console (ISS-006).
+// .github/workflows/deploy-spaarke-ai.yml: a folder missing there means a merged change to it is not built with the Console (ISS-006).
 import path from "path";
 import { fileURLToPath } from "url";
 import { createCodePageViteConfig, sharedLibSrc, SINGLE_COPY_DEDUPE } from "../vite.wizard.shared";

@@ -1,0 +1,117 @@
+{
+  "schemaVersion": "golden-case-v1",
+  "id": "case-039",
+  "title": "Backward offset (minus): signed periods",
+  "category": "operator-extension",
+  "origin": {
+    "kind": "review-legacy-r6",
+    "item": "R6(a)"
+  },
+  "jurisdiction": "GENERIC",
+  "assurance": "authored-draft",
+  "status": "active",
+  "phase": 1,
+  "operatorChain": [
+    {
+      "op": "anchor",
+      "from": "anchorDate"
+    },
+    {
+      "op": "minus",
+      "period": "P3W"
+    },
+    {
+      "op": "roll",
+      "mode": "none"
+    }
+  ],
+  "inputs": {
+    "dates": {
+      "anchorDate": "2027-09-10"
+    },
+    "calendarKnownAt": "2026-12-08T00:00:00Z"
+  },
+  "calendarRefs": [],
+  "expected": {
+    "computed": "2027-08-20",
+    "rolled": "2027-08-20",
+    "rollReason": "roll none"
+  },
+  "variants": [
+    {
+      "key": "minus-1m-month-end",
+      "title": "31 March - 1 month = 28 February (clamped)",
+      "inputs": {
+        "dates": {
+          "anchorDate": "2027-03-31"
+        },
+        "calendarKnownAt": "2026-12-08T00:00:00Z"
+      },
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "anchorDate"
+        },
+        {
+          "op": "minus",
+          "period": "P1M"
+        },
+        {
+          "op": "roll",
+          "mode": "none"
+        }
+      ],
+      "expected": {
+        "computed": "2027-02-28",
+        "rolled": "2027-02-28",
+        "rollReason": "roll none"
+      }
+    },
+    {
+      "key": "minus-1y-leap",
+      "title": "29 Feb 2028 - 1 year = 28 Feb 2027",
+      "inputs": {
+        "dates": {
+          "anchorDate": "2028-02-29"
+        },
+        "calendarKnownAt": "2026-12-08T00:00:00Z"
+      },
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "anchorDate"
+        },
+        {
+          "op": "minus",
+          "period": "P1Y"
+        },
+        {
+          "op": "roll",
+          "mode": "none"
+        }
+      ],
+      "expected": {
+        "computed": "2027-02-28",
+        "rolled": "2027-02-28",
+        "rollReason": "roll none"
+      }
+    }
+  ],
+  "source": [
+    {
+      "kind": "project-spec",
+      "citation": "spec.md FR-01 (operator set, reserved operators)",
+      "evidence": "spec"
+    },
+    {
+      "kind": "project-spec",
+      "citation": "spec.md FR-02 (date library acceptance extensions)",
+      "evidence": "spec"
+    },
+    {
+      "kind": "project-spec",
+      "citation": "notes/review-legacy-rules-2026-12.md section 3, change R6",
+      "evidence": "spec"
+    }
+  ]
+}

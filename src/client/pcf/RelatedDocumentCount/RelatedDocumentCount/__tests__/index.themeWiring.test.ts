@@ -85,6 +85,17 @@ describe('RelatedDocumentCount theme wiring', () => {
     expect(element.props.children.props).toMatchObject({ documentId: 'doc-2', isDarkMode: true });
   });
 
+  it('updateView puts the color-scheme class for the stored choice on the provider (FR-06, D-046)', () => {
+    const control = new RelatedDocumentCount();
+    control.init(makeContext() as never, jest.fn(), {} as ComponentFramework.Dictionary);
+
+    localStorage.removeItem('spaarke-theme');
+    expect(control.updateView(makeContext() as never).props.className).toBe('sprk-color-scheme-light');
+    localStorage.setItem('spaarke-theme', 'dark');
+    expect(control.updateView(makeContext() as never).props.className).toBe('sprk-color-scheme-dark');
+    localStorage.removeItem('spaarke-theme');
+  });
+
   it('destroy disposes the theme host; destroy before init does nothing (negative case)', () => {
     const control = new RelatedDocumentCount();
     expect(() => control.destroy()).not.toThrow();

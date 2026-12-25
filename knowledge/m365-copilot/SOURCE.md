@@ -11,7 +11,7 @@ Provenance for every curated file in this directory. Re-curators: refresh by re-
 
 | Repo | Commit SHA | Clone URL | Notes |
 |---|---|---|---|
-| `pnp/copilot-pro-dev-samples` | `f70c9087d2dff8abca2d31aaae61e4d2727c7df4` | `https://github.com/pnp/copilot-pro-dev-samples` | **NEW canonical location.** The originally directive-listed repo `OfficeDev/microsoft-365-copilot-samples` (`Microsoft-365-Copilot-Samples`, SHA `3ea462a329c64a9e8226d88d48954f4b4cdd9b75`) was migrated by Microsoft on 2026-01-02 to this PnP community-maintained repo. The OfficeDev repo's `samples/README.md` now contains only the migration notice and will be retired on 2026-01-30. Future refreshes pull from PnP. |
+| `pnp/copilot-pro-dev-samples` | `4a9649587374b93ac9c1b09ab4b83754fb6ee820` | `https://github.com/pnp/copilot-pro-dev-samples` | **NEW canonical location.** The originally directive-listed repo `OfficeDev/microsoft-365-copilot-samples` (`Microsoft-365-Copilot-Samples`, SHA `3ea462a329c64a9e8226d88d48954f4b4cdd9b75`) was migrated by Microsoft on 2026-01-02 to this PnP community-maintained repo. The OfficeDev repo's `samples/README.md` now contains only the migration notice and will be retired on 2026-01-30. Future refreshes pull from PnP. |
 | `microsoft/copilot-camp` | `f0ebf675a85aaee81749d07670a221faf4169b31` | `https://github.com/microsoft/copilot-camp` | Hands-on labs for extending Microsoft 365 Copilot. Path E lab series covers declarative agents end-to-end. |
 
 > GAP: The directive listed `OfficeDev/microsoft-365-copilot-samples` as primary. That repo was verified reachable but is in retirement (migration banner only). We curated from the PnP follow-on, `pnp/copilot-pro-dev-samples`, which Microsoft links from the deprecated repo's README. Update the directive sources list at next senior-engineer pass.
@@ -85,8 +85,18 @@ Provenance for every curated file in this directory. Re-curators: refresh by re-
 
 | File | Source URL | Fetched |
 |---|---|---|
-| `docs/overview-declarative-agent.md` | `https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/overview-declarative-agent` | 2026-05-14 |
-| `docs/whats-new.md` | `https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/whats-new` | 2026-05-14 |
-| `docs/optimize-content-retrieval.md` | `https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/optimize-content-retrieval` | 2026-05-14 |
+| `docs/overview-declarative-agent.md` | `https://learn.microsoft.com/en-us/plugins/overview-declarative-agent` | 2026-12-11 |
+| `docs/whats-new.md` | `https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/whats-new` | 2026-12-11 |
+| `docs/optimize-content-retrieval.md` | `https://learn.microsoft.com/en-us/plugins/optimize-content-retrieval` | 2026-12-11 |
 
 All three fetched cleanly; no 404s. The `whats-new.md` page is the highest-churn reference doc in this topic — re-snapshot every refresh.
+
+---
+
+## Refresh 2026-12-11
+
+Re-cloned `pnp/copilot-pro-dev-samples` (`4a9649587374b93ac9c1b09ab4b83754fb6ee820`) and `microsoft/copilot-camp` (`937fd5b6af4c705597381dd24d5e8aa7693521ad`). Outcome: **substantive (docs), samples cosmetic**.
+
+- pnp samples: curated files identical apart from Step 2.6 edits.
+- copilot-camp Path E: `00-prerequisites.md` no longer exists in `docs/pages/extend-m365-copilot/`; `index.md` was rewritten as a bundle-based landing (Bundles A-F, labs 01-13 incl. MCP server/auth/app); labs 03 and 04 only gained presentational widgets. The curated `copilot-camp-path-e/labs/` copies remain at the `f0ebf675` snapshot and the SHA in the table above was **not** bumped for them.
+- Docs re-fetched (3); `overview-declarative-agent` and `optimize-content-retrieval` now served under `learn.microsoft.com/en-us/plugins/...`. `NOTES.md` flagged (schema 1.9).

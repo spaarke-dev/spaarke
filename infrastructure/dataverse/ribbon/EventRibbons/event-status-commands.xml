@@ -1,0 +1,160 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Event main form: Complete, Reschedule and Reassign (spaarke-mda-darkmode-theme-r3, owner decision 2026-12-11).
+  Each command calls its BFF route as the signed-in user (POST /api/v1/events/{id}/complete, PATCH .../due-assignee);
+  the client writes no status, date or owner. Deployed by the command-bar standard's add row for sprk_event
+  (infrastructure/dataverse/ribbon/ThemeSwitch/command-bar-standard.json). Source of truth: SpaarkeMaster
+  Entities/sprk_Event/RibbonDiff.xml; this fragment repeats only these three buttons, their commands, the two new
+  enable rules and their labels (sprk.Wizard.Event.Form.EnableRule is already in the table's ribbon).
+-->
+<ImportExportXml xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <Entities>
+    <Entity>
+      <Name LocalizedName="Event" OriginalName="Event">sprk_event</Name>
+      <RibbonDiffXml>
+        <CustomActions>
+    <CustomAction Id="Spaarke.Event.Complete.CustomAction" Location="Mscrm.Form.sprk_event.MainTab.Actions.Controls._children" Sequence="20">
+      <CommandUIDefinition>
+        <Button Id="Spaarke.Event.Complete.Button" Command="Spaarke.Event.Complete.Command" LabelText="$LocLabels:Spaarke.Event.Complete.LabelText" Alt="$LocLabels:Spaarke.Event.Complete.Alt" ToolTipTitle="$LocLabels:Spaarke.Event.Complete.ToolTipTitle" ToolTipDescription="$LocLabels:Spaarke.Event.Complete.ToolTipDescription" TemplateAlias="o1" ModernImage="$webresource:sprk_/icons/status/success.svg" Image16by16="$webresource:sprk_/icons/status/success.svg" Image32by32="$webresource:sprk_/icons/status/success.svg" />
+      </CommandUIDefinition>
+    </CustomAction>
+    <CustomAction Id="Spaarke.Event.Reschedule.CustomAction" Location="Mscrm.Form.sprk_event.MainTab.Actions.Controls._children" Sequence="30">
+      <CommandUIDefinition>
+        <Button Id="Spaarke.Event.Reschedule.Button" Command="Spaarke.Event.Reschedule.Command" LabelText="$LocLabels:Spaarke.Event.Reschedule.LabelText" Alt="$LocLabels:Spaarke.Event.Reschedule.Alt" ToolTipTitle="$LocLabels:Spaarke.Event.Reschedule.ToolTipTitle" ToolTipDescription="$LocLabels:Spaarke.Event.Reschedule.ToolTipDescription" TemplateAlias="o1" ModernImage="$webresource:sprk_/icons/nav/events.svg" Image16by16="$webresource:sprk_/icons/nav/events.svg" Image32by32="$webresource:sprk_/icons/nav/events.svg" />
+      </CommandUIDefinition>
+    </CustomAction>
+    <CustomAction Id="Spaarke.Event.Reassign.CustomAction" Location="Mscrm.Form.sprk_event.MainTab.Actions.Controls._children" Sequence="40">
+      <CommandUIDefinition>
+        <Button Id="Spaarke.Event.Reassign.Button" Command="Spaarke.Event.Reassign.Command" LabelText="$LocLabels:Spaarke.Event.Reassign.LabelText" Alt="$LocLabels:Spaarke.Event.Reassign.Alt" ToolTipTitle="$LocLabels:Spaarke.Event.Reassign.ToolTipTitle" ToolTipDescription="$LocLabels:Spaarke.Event.Reassign.ToolTipDescription" TemplateAlias="o1" ModernImage="$webresource:sprk_/icons/cmd/assign.svg" Image16by16="$webresource:sprk_/icons/cmd/assign.svg" Image32by32="$webresource:sprk_/icons/cmd/assign.svg" />
+      </CommandUIDefinition>
+    </CustomAction>
+        </CustomActions>
+        <Templates>
+          <RibbonTemplates Id="Mscrm.Templates"></RibbonTemplates>
+        </Templates>
+        <CommandDefinitions>
+    <CommandDefinition Id="Spaarke.Event.Complete.Command">
+      <EnableRules>
+        <EnableRule Id="sprk.Wizard.Event.Form.EnableRule" />
+        <EnableRule Id="Spaarke.Event.IsActive.EnableRule" />
+      </EnableRules>
+      <DisplayRules />
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_/scripts/bff_auth.js" FunctionName="isNaN" />
+        <JavaScriptFunction Library="$webresource:sprk_/scripts/assignedaccess_postsave.js" FunctionName="isNaN" />
+        <JavaScriptFunction Library="$webresource:sprk_event_ribbon_commands.js" FunctionName="Spaarke.Event.CompleteEvent">
+          <CrmParameter Value="PrimaryControl" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+    <CommandDefinition Id="Spaarke.Event.Reschedule.Command">
+      <EnableRules>
+        <EnableRule Id="sprk.Wizard.Event.Form.EnableRule" />
+        <EnableRule Id="Spaarke.Event.CanReschedule.EnableRule" />
+      </EnableRules>
+      <DisplayRules />
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_/scripts/bff_auth.js" FunctionName="isNaN" />
+        <JavaScriptFunction Library="$webresource:sprk_/scripts/assignedaccess_postsave.js" FunctionName="isNaN" />
+        <JavaScriptFunction Library="$webresource:sprk_event_ribbon_commands.js" FunctionName="Spaarke.Event.RescheduleEvent">
+          <CrmParameter Value="PrimaryControl" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+    <CommandDefinition Id="Spaarke.Event.Reassign.Command">
+      <EnableRules>
+        <EnableRule Id="sprk.Wizard.Event.Form.EnableRule" />
+        <EnableRule Id="Spaarke.Event.IsActive.EnableRule" />
+      </EnableRules>
+      <DisplayRules />
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_/scripts/bff_auth.js" FunctionName="isNaN" />
+        <JavaScriptFunction Library="$webresource:sprk_/scripts/assignedaccess_postsave.js" FunctionName="isNaN" />
+        <JavaScriptFunction Library="$webresource:sprk_event_ribbon_commands.js" FunctionName="Spaarke.Event.ReassignEvent">
+          <CrmParameter Value="PrimaryControl" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+        </CommandDefinitions>
+        <RuleDefinitions>
+          <TabDisplayRules />
+          <DisplayRules />
+          <EnableRules>
+      <EnableRule Id="Spaarke.Event.IsActive.EnableRule">
+        <CustomRule Library="$webresource:sprk_event_ribbon_commands.js" FunctionName="Spaarke.Event.IsEventActive" Default="false">
+          <CrmParameter Value="PrimaryControl" />
+        </CustomRule>
+      </EnableRule>
+      <EnableRule Id="Spaarke.Event.CanReschedule.EnableRule">
+        <CustomRule Library="$webresource:sprk_event_ribbon_commands.js" FunctionName="Spaarke.Event.CanReschedule" Default="false">
+          <CrmParameter Value="PrimaryControl" />
+        </CustomRule>
+      </EnableRule>
+          </EnableRules>
+        </RuleDefinitions>
+        <LocLabels>
+    <LocLabel Id="Spaarke.Event.Complete.Alt">
+      <Titles>
+        <Title description="Complete" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="Spaarke.Event.Complete.LabelText">
+      <Titles>
+        <Title description="Complete" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="Spaarke.Event.Complete.ToolTipDescription">
+      <Titles>
+        <Title description="Mark this event as completed. Spaarke records today as the completion date." languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="Spaarke.Event.Complete.ToolTipTitle">
+      <Titles>
+        <Title description="Complete" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="Spaarke.Event.Reassign.Alt">
+      <Titles>
+        <Title description="Reassign" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="Spaarke.Event.Reassign.LabelText">
+      <Titles>
+        <Title description="Reassign" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="Spaarke.Event.Reassign.ToolTipDescription">
+      <Titles>
+        <Title description="Reassign this event to its attorney, its paralegal or another person" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="Spaarke.Event.Reassign.ToolTipTitle">
+      <Titles>
+        <Title description="Reassign" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="Spaarke.Event.Reschedule.Alt">
+      <Titles>
+        <Title description="Reschedule" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="Spaarke.Event.Reschedule.LabelText">
+      <Titles>
+        <Title description="Reschedule" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="Spaarke.Event.Reschedule.ToolTipDescription">
+      <Titles>
+        <Title description="Change this event's due date" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="Spaarke.Event.Reschedule.ToolTipTitle">
+      <Titles>
+        <Title description="Reschedule" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+        </LocLabels>
+      </RibbonDiffXml>
+    </Entity>
+  </Entities>
+</ImportExportXml>

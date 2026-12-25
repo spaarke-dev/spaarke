@@ -106,7 +106,7 @@ public class SubmissionSourceEmailLinkNotFilingGuardTests
     public void OwnerResolver_DoesNotReadTheSourceEmailLinkAsAParent()
     {
         Assert.True(RecordOwnershipResolver.IsCitation(Submission, Column),
-            "sprk_invoicesubmission.sprk_sourceemaildocument must stay in RecordOwnershipResolver.CitationLookups: it points at a sprk_document, an ownership parent.");
+            "sprk_invoicesubmission.sprk_sourceemaildocument must stay in OwnershipParents.Citations: it points at a sprk_document, an ownership parent.");
         Assert.True(RecordOwnershipResolver.IsOwnershipParent(Document), "premise: a lookup to sprk_document would be read as a filing parent");
 
         var row = new Entity(Submission) { Id = Guid.NewGuid() };
@@ -178,7 +178,7 @@ public class SubmissionSourceEmailLinkNotFilingGuardTests
         "Services/Finance/Submission/InvoiceSubmissionService.cs",
         "Services/Finance/Submission/SubmitInvoiceFromEmailOperation.cs",
         "Api/Finance/InvoiceSubmissionEndpoints.cs",
-        "Services/Dataverse/RecordOwnershipResolver.cs",
+        "src/server/shared/Spaarke.Dataverse/Invariants/OwnershipParents.cs",
     ];
 
     /// <summary>Files (path relative to the BFF project, forward slashes) whose code, comments stripped, names the column.</summary>
@@ -200,7 +200,18 @@ public class SubmissionSourceEmailLinkNotFilingGuardTests
                 continue;
             yield return (Path.GetRelativePath(root, file).Replace('\\', '/'), File.ReadAllText(file));
         }
+
+        // Code that moved from the BFF to the shared library (data-onboarding task 015 slice 4d-2). A missing one fails the read.
+        foreach (var file in MovedSharedFiles)
+            yield return (file, File.ReadAllText(Path.Combine(SourceScan.RepoRoot, file.Replace('/', Path.DirectorySeparatorChar))));
     }
+
+    private static readonly string[] MovedSharedFiles =
+    [
+        "src/server/shared/Spaarke.Dataverse/CoreAncestorTaxonomy.cs",
+        "src/server/shared/Spaarke.Dataverse/PrivateContextReference.cs",
+        "src/server/shared/Spaarke.Dataverse/Invariants/OwnershipParents.cs",
+    ];
 
     [Fact(DisplayName = "095a guard: only the service, the operation, the route and the citation registration name the source-email link (not the view, the external endpoints, ExternalInvoiceVisibility or any filing file)")]
     public void NoOtherCodeNamesTheSourceEmailLink()
@@ -214,10 +225,14 @@ public class SubmissionSourceEmailLinkNotFilingGuardTests
             "Api/ExternalAccess/ExternalInvoiceSubmissionEndpoints.cs",
             "Api/Filters/FinanceAuthorizationFilter.cs",
             "Services/Dataverse/CoreAncestorResolver.cs",
+            "src/server/shared/Spaarke.Dataverse/CoreAncestorTaxonomy.cs",
         })
         {
             Assert.Contains(files, f => f.RelativePath == protectedFile);
         }
+
+        // The moved core-ancestor lists are still in the file read for them.
+        Assert.Contains("> StampSourceColumns =", files.Single(f => f.RelativePath == MovedSharedFiles[0]).Text, StringComparison.Ordinal);
 
         // The allowed files really do name it (a renamed constant would make the allow-list vacuous).
         foreach (var allowed in AllowedFiles)
@@ -230,7 +245,7 @@ public class SubmissionSourceEmailLinkNotFilingGuardTests
 
         Assert.True(offenders.Count == 0,
             "sprk_invoicesubmission.sprk_sourceemaildocument is a citation of the source .eml (task 095a): only InvoiceSubmissionService (the constant), "
-            + "SubmitInvoiceFromEmailOperation (the write), InvoiceSubmissionEndpoints (the by-email read) and RecordOwnershipResolver (its citation "
+            + "SubmitInvoiceFromEmailOperation (the write), InvoiceSubmissionEndpoints (the by-email read) and OwnershipParents (its citation "
             + "registration) may name it. The view, an external endpoint, ExternalInvoiceVisibility or a filing/lineage file that does can let the link "
             + "reach an external response or decide access. Files:\n  " + string.Join("\n  ", offenders));
     }
@@ -268,7 +283,7 @@ public class SubmissionSourceEmailLinkNotFilingGuardTests
             ("Services/Finance/Submission/InvoiceSubmissionService.cs", code),
             ("Services/Finance/Submission/SubmitInvoiceFromEmailOperation.cs", code),
             ("Api/Finance/InvoiceSubmissionEndpoints.cs", code),
-            ("Services/Dataverse/RecordOwnershipResolver.cs", code),
+            ("src/server/shared/Spaarke.Dataverse/Invariants/OwnershipParents.cs", code),
             ("Services/Dataverse/CoreAncestorResolver.cs", "class X { var y = \"sprk_sourcedocument\"; var z = \"sprk_sourceemail\"; }"),
         ]));
     }

@@ -104,8 +104,17 @@ public static class OpenAiFunctionSchemaValidator
     /// are real drift, not noise. Null/empty inputs normalise to empty string so a missing
     /// mirror diverges from a non-empty authored source (two empties are parity).
     /// </para>
+    /// <para>
+    /// <paramref name="authoredLabel"/> / <paramref name="mirrorLabel"/> name the two texts in the
+    /// message. The boot health check compares the compiled handler description with the live
+    /// row, so it passes <c>"compiled"</c> / <c>"live"</c>.
+    /// </para>
     /// </remarks>
-    public static string? FindDescriptionParityError(string? authored, string? mirror)
+    public static string? FindDescriptionParityError(
+        string? authored,
+        string? mirror,
+        string authoredLabel = "authored",
+        string mirrorLabel = "mirror")
     {
         var a = authored ?? string.Empty;
         var m = mirror ?? string.Empty;
@@ -123,7 +132,7 @@ public static class OpenAiFunctionSchemaValidator
         }
 
         return
-            $"description parity mismatch (authored length {a.Length}, mirror length {m.Length}, " +
+            $"description parity mismatch ({authoredLabel} length {a.Length}, {mirrorLabel} length {m.Length}, " +
             $"first divergence at index {firstDiff})";
     }
 

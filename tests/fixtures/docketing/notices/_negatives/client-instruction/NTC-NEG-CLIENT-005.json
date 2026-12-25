@@ -1,0 +1,32 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-NEG-CLIENT-005",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Perpetua Okonkwo-Reyes <perpetua@quillon.example>",
+    "to": [
+      "docketing@pcd-ip.example"
+    ],
+    "sentAt": "2026-06-24T10:09:00Z",
+    "subject": "Please respond to the office letter on 19 / 864,860",
+    "body": "Dear colleagues,\n\nWe have talked with our engineers and would like you to respond to the examiner's last letter on 19 / 864,860 with the arguments we discussed on the call. Please prepare a draft and send it for our review three days before the deadline.\n\nBest,\nPerpetua Okonkwo-Reyes"
+  },
+  "label": {
+    "kind": "negative",
+    "negativeCategory": "client-instruction",
+    "route": "intake",
+    "routeReason": "Client instruction to prepare a response; no office document attached, so there is nothing to classify as an office event.",
+    "lookAlikeOf": "US.PAT.OA.NONFINAL.MAILED",
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "19864860",
+      "span": {
+        "part": "email.subject",
+        "start": 39,
+        "end": 51,
+        "text": "19 / 864,860"
+      }
+    }
+  }
+}

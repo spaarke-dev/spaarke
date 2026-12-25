@@ -1,0 +1,31 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-NEG-ASSOC-003",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Imogen Tarawera-Blythe <imogen@kestrel-wren.example>",
+    "to": [
+      "docketing@tavistock-rune.example"
+    ],
+    "sentAt": "2026-11-12T12:37:00Z",
+    "subject": "Annuity paid - EP27792942",
+    "body": "Dear all,\n\nThis is to confirm that the annual renewal fee for the validated right referenced as EP27792942 has been paid in full on 28 Aug 2026. The receipt follows by post. No further action is needed from you until next year's renewal.\n\nWith best regards,\nImogen Tarawera-Blythe\nKestrel & Wren Intellectual Property (Auckland)"
+  },
+  "label": {
+    "kind": "negative",
+    "negativeCategory": "associate-report",
+    "route": "intake",
+    "routeReason": "Associate confirmation of a payment (task outcome); handled by the ip-report harness.",
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "EP27792942",
+      "span": {
+        "part": "email.subject",
+        "start": 15,
+        "end": 25,
+        "text": "EP27792942"
+      }
+    }
+  }
+}

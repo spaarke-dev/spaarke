@@ -26,8 +26,8 @@ export const BasicsStep: React.FC<BasicsStepProps> = ({ catalog, draft, onChange
     return (
       <div className={styles.step} data-testid="rule-wizard-basics">
         <Text className={styles.intro}>
-          You are writing a new version of this rule. A version changes how the rule reads, what it says and what can be done; the
-          rule's name, code and lane stay as they are.
+          You are writing a new version of this rule. A version changes how the rule reads, what it says and what can be
+          done; the rule's name, code and lane stay as they are.
         </Text>
         <Facts
           rows={[
@@ -46,10 +46,17 @@ export const BasicsStep: React.FC<BasicsStepProps> = ({ catalog, draft, onChange
   return (
     <div className={styles.step} data-testid="rule-wizard-basics">
       <Text className={styles.intro}>
-        Name the rule and say which lane it works in. The code identifies the rule and cannot be changed once it is saved.
+        Name the rule and say which lane it works in. The code identifies the rule and cannot be changed once it is
+        saved.
       </Text>
 
-      <RefusableField label="Code" field="policyCode" errors={errors} required hint="Letters, digits and hyphens. Fixed once saved.">
+      <RefusableField
+        label="Code"
+        field="policyCode"
+        errors={errors}
+        required
+        hint="Letters, digits and hyphens. Fixed once saved."
+      >
         <Input
           value={draft.policyCode}
           disabled={locked}
@@ -67,7 +74,12 @@ export const BasicsStep: React.FC<BasicsStepProps> = ({ catalog, draft, onChange
         />
       </RefusableField>
 
-      <RefusableField label="Short label" field="shortName" errors={errors} hint="Optional. Shown where the full name is too long.">
+      <RefusableField
+        label="Short label"
+        field="shortName"
+        errors={errors}
+        hint="Optional. Shown where the full name is too long."
+      >
         <Input
           value={draft.shortName}
           disabled={locked}
@@ -109,7 +121,9 @@ export const BasicsStep: React.FC<BasicsStepProps> = ({ catalog, draft, onChange
         <Select
           value={draft.severity === null ? '' : String(draft.severity)}
           disabled={locked || lane === undefined}
-          onChange={(_event, data) => onChange(d => ({ ...d, severity: data.value === '' ? null : Number(data.value) }))}
+          onChange={(_event, data) =>
+            onChange(d => ({ ...d, severity: data.value === '' ? null : Number(data.value) }))
+          }
           data-testid="rule-wizard-severity"
         >
           <option value="">Not set</option>
@@ -125,7 +139,9 @@ export const BasicsStep: React.FC<BasicsStepProps> = ({ catalog, draft, onChange
         <Select
           value={draft.workType === null ? '' : String(draft.workType)}
           disabled={locked || lane === undefined}
-          onChange={(_event, data) => onChange(d => ({ ...d, workType: data.value === '' ? null : Number(data.value) }))}
+          onChange={(_event, data) =>
+            onChange(d => ({ ...d, workType: data.value === '' ? null : Number(data.value) }))
+          }
           data-testid="rule-wizard-work-type"
         >
           <option value="">Not set</option>

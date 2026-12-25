@@ -1,0 +1,30 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "XX-TEST-TM-RENEWAL-TERM",
+  "version": 1,
+  "title": "Test fixture: a renewal filed advances the current-term expiry",
+  "description": "Test fixture (task 108). SYNTHETIC - not legal content. The FieldDerivation of design 8.8: the renewal-filed completion Action advances asset.dates.expiry by one ten-year term.",
+  "ruleType": "FieldDerivation",
+  "assurance": "authored-draft",
+  "effective": { "from": "2000-01-01" },
+  "governingDate": { "kind": "actionBaseDate" },
+  "scope": { "offices": ["US"], "ipTypes": ["TRADEMARK"] },
+  "match": { "trigger": "US.TM.RENEWAL.FILED", "tests": [] },
+  "hitPolicy": "Collect",
+  "slot": "XX-TEST-TM-RENEWAL-TERM",
+  "outcomes": [
+    {
+      "type": "UpdateField",
+      "gate": "Confirm",
+      "field": "asset.dates.expiry",
+      "valueKind": "date",
+      "formula": [
+        { "op": "anchor", "kind": "assetDate", "fact": "asset.dates.expiry" },
+        { "op": "plus", "period": "P10Y" },
+        { "op": "roll", "mode": "none" }
+      ]
+    }
+  ],
+  "sources": [{ "authorityCode": "SYNTHETIC", "part": "general", "locator": "Test fixture; no authority" }]
+}

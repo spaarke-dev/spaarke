@@ -174,7 +174,14 @@ internal static class InternalPlaneDocumentNarrowing
             return allowed;
         }
 
-        return new AuthorizationResult { IsAllowed = false, ReasonCode = HiddenReasonCode, RuleName = HiddenRuleName };
+        // The reason stays the hidden one for every reader; AnswerIncomplete says the narrowing or the caller lookup did not answer (#4489).
+        return new AuthorizationResult
+        {
+            IsAllowed = false,
+            ReasonCode = HiddenReasonCode,
+            RuleName = HiddenRuleName,
+            AnswerIncomplete = visibility.Faulted || visibility.ExternalityUnknown,
+        };
     }
 
     /// <summary>

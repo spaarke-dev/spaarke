@@ -5,6 +5,8 @@ using Sprk.Bff.Api.Infrastructure.Auth;
 using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Nodes;
+using Sprk.Bff.Api.Services.Ai.DurableWorkflows;
+using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Infrastructure.Authentication;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Errors;
@@ -162,6 +164,13 @@ public enum PlaybookRunAuthorizationOutcome
 
     /// <summary>The caller may run this playbook over these documents and parameters.</summary>
     Allowed = 6,
+
+    /// <summary>
+    /// Task 061 (FR-24a, #3659): the parameters do not match the playbook's declared arguments (missing, undeclared for this playbook,
+    /// wrong type, too long). REST: 400 <see cref="RunArgumentReasonCodes.Invalid"/>. Decided after the playbook-use check (its 404 stays
+    /// uniform) and before any record is read; nothing runs.
+    /// </summary>
+    ArgumentsInvalid = 7,
 }
 
 /// <summary>
@@ -176,13 +185,15 @@ public sealed record PlaybookRunAuthorization
         string? reasonCode,
         Guid? runUserId = null,
         string? rejectedParameterKey = null,
-        string? rejectedParameterReason = null)
+        string? rejectedParameterReason = null,
+        RunArgumentValidation? arguments = null)
     {
         Outcome = outcome;
         ReasonCode = reasonCode;
         RunUserId = runUserId;
         RejectedParameterKey = rejectedParameterKey;
         RejectedParameterReason = rejectedParameterReason;
+        ArgumentCheck = arguments;
     }
 
     /// <summary>No request context or no signed-in caller (ADR-028 A10): <see cref="DataverseUserClientErrorCodes.UserContextRequired"/>.</summary>
@@ -224,10 +235,24 @@ public sealed record PlaybookRunAuthorization
     /// <summary>On <see cref="PlaybookRunAuthorizationOutcome.ParameterRejected"/>, the policy's reason for refusing the key.</summary>
     public string? RejectedParameterReason { get; }
 
+    /// <summary>
+    /// Task 061: the start-time argument check. On <see cref="PlaybookRunAuthorizationOutcome.ArgumentsInvalid"/>, the refused argument's
+    /// name, the problem and the expected type (never a value); when allowed, the validated arguments (typed when the playbook declares
+    /// them), for the run record. <c>null</c> on every other refusal.
+    /// </summary>
+    public RunArgumentValidation? ArgumentCheck { get; }
+
     public bool IsAllowed => Outcome == PlaybookRunAuthorizationOutcome.Allowed;
 
-    internal static PlaybookRunAuthorization Allowed(Guid runUserId) =>
-        new(PlaybookRunAuthorizationOutcome.Allowed, null, runUserId);
+    internal static PlaybookRunAuthorization Allowed(Guid runUserId, RunArgumentValidation? arguments = null) =>
+        new(PlaybookRunAuthorizationOutcome.Allowed, null, runUserId, arguments: arguments);
+
+    /// <summary>Task 061: the arguments do not match the declaration (<see cref="RunArgumentReasonCodes.Invalid"/>).</summary>
+    public static PlaybookRunAuthorization ArgumentsInvalid(RunArgumentValidation check)
+    {
+        ArgumentNullException.ThrowIfNull(check);
+        return new(PlaybookRunAuthorizationOutcome.ArgumentsInvalid, RunArgumentReasonCodes.Invalid, arguments: check);
+    }
 
     internal static PlaybookRunAuthorization ParameterRejected(string? key, string? reason) =>
         new(PlaybookRunAuthorizationOutcome.ParameterRejected, PlaybookAuthorizationFilter.ParameterRejectedErrorCode,
@@ -760,6 +785,7 @@ public class PlaybookAuthorizationFilter : IEndpointFilter
         {
             case PlaybookRunAuthorizationOutcome.Allowed when decision.RunUserId is { } runUserId:
                 httpContext.Items[RunUserIdItemKey] = runUserId;
+                httpContext.Items[RunArgumentsItemKey] = decision.ArgumentCheck?.Arguments;
                 return await next(context);
             case PlaybookRunAuthorizationOutcome.DocumentIdsRequired:
                 // The execute handler's existing 400 (same constant, same ProblemDetails body), before any rights query.
@@ -767,6 +793,8 @@ public class PlaybookAuthorizationFilter : IEndpointFilter
                     StatusCodes.Status400BadRequest, PlaybookRunEndpoints.DocumentIdsRequiredMessage);
             case PlaybookRunAuthorizationOutcome.ParameterRejected:
                 return ParameterRejected(httpContext, decision.RejectedParameterKey, decision.RejectedParameterReason);
+            case PlaybookRunAuthorizationOutcome.ArgumentsInvalid:
+                return ArgumentsInvalid(httpContext, decision.ArgumentCheck);
             case PlaybookRunAuthorizationOutcome.PlaybookUnavailable:
                 return UniformPlaybookNotFound(httpContext);
             case PlaybookRunAuthorizationOutcome.RecordAccessDenied:
@@ -889,8 +917,23 @@ public class PlaybookAuthorizationFilter : IEndpointFilter
             return PlaybookRunAuthorization.PlaybookUnavailable;
         }
 
+        // The node list, read once: the declaration below and the record rights below both use it (the same source the engine runs).
+        var nodes = await TryReadNodesAsync(httpContext, playbookId, userId, ct);
+
+        // 1b. Task 061 (FR-24a, #3659): the playbook's declared arguments (its Start node's "arguments"), checked before any record is
+        // read and before anything runs. An undeclared playbook keeps step 0's global allow-list only. Names and problem codes are
+        // logged, never values (ADR-015).
+        var argumentCheck = RunArgumentValidator.Validate(DeclaredArguments(nodes, userId), RunArguments.FromStringMap(parameters));
+        if (!argumentCheck.IsValid)
+        {
+            _logger?.LogWarning(
+                "Playbook run REFUSED for caller {UserId}: argument {Argument} not accepted ({Problem})",
+                userId, argumentCheck.ArgumentName, argumentCheck.Problem);
+            return PlaybookRunAuthorization.ArgumentsInvalid(argumentCheck);
+        }
+
         // 2. Every document and every record parameter, as the caller — the record kind answers the uniform 403.
-        if (!await AreRunRecordsAllowedAsync(httpContext, playbookId, distinctDocumentIds, parameterEvaluation.RecordParameters, userId, ct))
+        if (!await AreRunRecordsAllowedAsync(httpContext, nodes, distinctDocumentIds, parameterEvaluation.RecordParameters, userId, ct))
         {
             return PlaybookRunAuthorization.RecordAccessDenied;
         }
@@ -903,11 +946,70 @@ public class PlaybookAuthorizationFilter : IEndpointFilter
             return PlaybookRunAuthorization.RunUserUnresolved;
         }
 
-        return PlaybookRunAuthorization.Allowed(resolvedRunUserId);
+        return PlaybookRunAuthorization.Allowed(resolvedRunUserId, argumentCheck);
+    }
+
+    /// <summary>
+    /// Task 061: the playbook's node list for the declaration and the record rights, or <c>null</c> when it cannot be read (no node
+    /// service, a fault). <c>null</c> leaves the playbook undeclared here, and step 2 then denies, as it did when it read the list itself.
+    /// </summary>
+    private async Task<IReadOnlyCollection<PlaybookNodeDto>?> TryReadNodesAsync(HttpContext httpContext, Guid playbookId, string userId, CancellationToken ct)
+    {
+        var nodeService = httpContext.RequestServices.GetService<INodeService>();
+        if (nodeService is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            return await nodeService.GetNodesAsync(playbookId, ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning("Playbook run for caller {UserId}: the node list could not be read ({ErrorType})", userId, ex.GetType().Name);
+            return null;
+        }
+    }
+
+    /// <summary>Task 061: the Start node's declaration; a declaration entry that cannot be declared is logged by name and left out.</summary>
+    private RunArgumentSchema DeclaredArguments(IReadOnlyCollection<PlaybookNodeDto>? nodes, string userId)
+    {
+        if (nodes is null)
+        {
+            return RunArgumentSchema.Undeclared;
+        }
+
+        var schema = RunArgumentDeclarations.FromStartNode(nodes, out var refused);
+        if (refused.Count > 0)
+        {
+            _logger?.LogWarning(
+                "Playbook run for caller {UserId}: the Start node declares {Count} argument(s) that cannot be declared ({Names})",
+                userId, refused.Count, string.Join(",", refused));
+        }
+
+        return schema;
     }
 
     /// <summary>The <see cref="HttpContext.Items"/> key under which the run mode publishes the caller's systemuserid.</summary>
     private const string RunUserIdItemKey = "Sprk.PlaybookAuthorizationFilter.RunUserId";
+
+    /// <summary>Task 061: the <see cref="HttpContext.Items"/> key under which the run mode publishes the validated run arguments.</summary>
+    private const string RunArgumentsItemKey = "Sprk.PlaybookAuthorizationFilter.RunArguments";
+
+    /// <summary>
+    /// Task 061: the run arguments the run mode validated (typed when the playbook declares them), for the handler to put on
+    /// <see cref="PlaybookRunRequest.Arguments"/>; <c>null</c> when the run-mode filter did not pass on this request.
+    /// </summary>
+    public static RunArguments? GetRunArguments(HttpContext httpContext)
+    {
+        ArgumentNullException.ThrowIfNull(httpContext);
+        return httpContext.Items.TryGetValue(RunArgumentsItemKey, out var value) ? value as RunArguments : null;
+    }
 
     /// <summary>
     /// The run's user (the caller's Dataverse systemuserid) the run mode resolved and published, for the handler to put on
@@ -936,6 +1038,22 @@ public class PlaybookAuthorizationFilter : IEndpointFilter
     /// only in <see cref="PlaybookRunAuthorization"/>.
     /// </summary>
     public const string DocumentIdsRequiredReasonCode = "playbook.document-ids-required";
+
+    /// <summary>
+    /// Task 061: the 400 for arguments that do not match the playbook's declaration (<see cref="RunArgumentReasonCodes.Invalid"/>). It names
+    /// the argument and what was expected, never the value, and does not depend on any record.
+    /// </summary>
+    private static IResult ArgumentsInvalid(HttpContext httpContext, RunArgumentValidation? check) =>
+        Results.Problem(
+            statusCode: StatusCodes.Status400BadRequest,
+            title: "Bad Request",
+            detail: RunArgumentMessages.Describe(check?.ArgumentName, check?.Problem, check?.ExpectedType),
+            type: "https://tools.ietf.org/html/rfc7231#section-6.5.1",
+            extensions: new Dictionary<string, object?>
+            {
+                ["errorCode"] = RunArgumentReasonCodes.Invalid,
+                ["correlationId"] = httpContext.TraceIdentifier,
+            });
 
     /// <summary>The parameter 400 from its two parts, so the Run mode renders a <see cref="PlaybookRunAuthorization"/> refusal unchanged.</summary>
     private static IResult ParameterRejected(HttpContext httpContext, string? rejectedKey, string? reason) =>
@@ -1151,7 +1269,7 @@ public class PlaybookAuthorizationFilter : IEndpointFilter
     /// </summary>
     private async Task<bool> AreRunRecordsAllowedAsync(
         HttpContext httpContext,
-        Guid playbookId,
+        IReadOnlyCollection<PlaybookNodeDto>? playbookNodes,
         IReadOnlyList<Guid> documentIds,
         IReadOnlyList<PlaybookParameterPolicy.RecordParameter> recordParameters,
         string userId,
@@ -1166,8 +1284,8 @@ public class PlaybookAuthorizationFilter : IEndpointFilter
                 return false;
             }
 
-            // The SAME source PlaybookOrchestrationService uses to pick the mode and dispatch each node.
-            var nodes = await nodeService.GetNodesAsync(playbookId, ct)
+            // The SAME source PlaybookOrchestrationService uses to pick the mode and dispatch each node (read once by DecideRunAsync).
+            var nodes = playbookNodes
                 ?? throw new InvalidOperationException("The playbook's node list could not be read.");
             var operation = AnalysisAuthorizationFilter.RunCanWriteDocuments(nodes) ? "write" : "read";
             var callerToken = TokenHelper.ExtractBearerTokenOrNull(httpContext);

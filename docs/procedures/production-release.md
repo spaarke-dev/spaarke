@@ -1,6 +1,7 @@
 # Production Release Procedure
 
-> **Last Updated**: 2026-04-06
+> **Last Updated**: 2026-12-23 (production deploy window)
+> **Last Reviewed**: 2026-12-12
 > **Owner**: Platform Operations
 > **Scope**: Deploying Spaarke updates to existing production environments
 >
@@ -155,9 +156,8 @@ These are built from source code and uploaded to dev before export.
 | SpeDocumentViewer | sprk_document main form |
 | VisualHost | sprk_matter, sprk_project, sprk_workassignment main forms |
 | SemanticSearchControl | sprk_matter, sprk_project, sprk_invoice, sprk_workassignment main forms |
-| UpdateRelatedButton | Views |
+| ~~UpdateRelatedButton~~ | **deleted 2026-12-16** (#4147); remove from the solution |
 | ~~EmailProcessingMonitor~~ | Forms — **deleted 2026-09-25**; remove from forms/solution |
-| ThemeEnforcer | Forms |
 | RegardingLink | sprk_event views (dataset binding) |
 | SpaarkeGridCustomizer | sprk_event and sprk_analysis home grids, as their customizer control (v1.1.1+: the regarding filing columns — the four `sprk_regarding{core}` roots, the ADR-024 pair and the non-root `sprk_regarding*` lookups, from `config/regarding-filing-columns.json` — are not editable inline; set by `scripts/Set-SpaarkeGridCustomizerOnChildGrids.ps1`, unified-access-control-r2 task 168). The grid configuration names it, so it MUST ship with SpaarkeMaster |
 
@@ -417,6 +417,48 @@ curl https://api.spaarke.com/ping        # Should return 200
 | `-HealthCheckIntervalSeconds` | int | 5 | Seconds between retries |
 
 **GATE**: BFF API health check must pass before proceeding to Dataverse deployment.
+
+### Production Deploy Window (GitHub workflows)
+
+Applies to a production deploy that runs in **GitHub Actions**: `deploy-bff-api.yml`, `deploy-promote.yml` (target `production`) and `deploy-external-spa.yml` (`prod`). It does not apply to the scripts above, which use the operator's own Azure sign-in.
+
+The workflows sign in as deploy identities that hold no Azure role. The owner opens a window for each deploy with `scripts/deploy/Open-ProdDeployWindow.ps1`: it shows the commit that is shipped, asks for a typed confirmation, waits 5 minutes, grants the role, holds it while the run deploys, and removes it. Without a window Azure refuses the run. Setup and limits: `projects/ci-self-hosting-r1/notes/prod-window-owner-steps.md`.
+
+**From when.** The window is the gate once the owner has set up the deploy identities (owner steps, step 6). Until then the workflows sign in as before. While the repository is public, the reviewer and the 5-minute timer of the GitHub environment `production` apply too, before and after that day; GitHub does not offer them for a private repository on this plan. Other documents call all of this "the production gate" and link here.
+
+Who does what: the release coordinator prepares the commit, workflow and inputs. **Only the owner opens the window**, in their own terminal. A Claude Code session is refused by the script, and stopped by a permission prompt before that.
+
+**Open first, then dispatch** (`deploy-promote.yml`, `deploy-external-spa.yml`: they reach the production step before the 5-minute wait is over):
+
+```powershell
+.\scripts\deploy\Open-ProdDeployWindow.ps1 -GitHubEnvironment production -ClientId <id> `
+    -Scope /subscriptions/<sub>/resourceGroups/<rg> -Role 'Website Contributor' `
+    -Workflow deploy-promote.yml -Commit <full sha of the build to deploy, on master> `
+    -LogPath projects\release-coordinator\notes\deploy-log.md
+# When it says the window is OPEN, wait about 2 minutes, then dispatch the workflow. For deploy-promote.yml:
+gh workflow run deploy-promote.yml --ref master -f target_environment=production -f artifact_sha=<the same sha>
+```
+
+`deploy-promote.yml` ships a **stored build**, not the commit it is dispatched on. A production run therefore needs `artifact_sha`, the commit of that build. The run fails before the sign-in if the build is not the `master` build of that commit, and the window closes at once if a production run names another commit than the one you confirmed. To put an earlier build back, use its commit in both places. Builds are kept for 30 days.
+
+For the external SPA: `-GitHubEnvironment external-spa-prod -Role 'Key Vault Secrets User'` with the one secret as `-Scope` (`.../vaults/<vault>/secrets/<name>`).
+
+**Dispatch first, then open** (`deploy-bff-api.yml`: its build and tests take longer than the wait): dispatch, then run the same command with `-RunId <run id>` instead of `-Workflow` and `-Commit`. The window closes when that run completes. If its production job was refused before the window opened, the run has failed: open a new window with `-Workflow` and `-Commit`, and re-run the failed jobs while it is open.
+
+| Exit code | Meaning | Do |
+|---|---|---|
+| 0 | The run succeeded and the role is gone | Nothing |
+| 1 | Refused; nothing was granted | Read the message |
+| 2 | The window is closed, but the run failed, timed out or was cancelled | Check production, then open a new window with `-Workflow` and `-Commit` and re-run the failed jobs in it |
+| 3 | **The removal is not confirmed; the role may still be in place** | At once: `az login`, then the `-CloseOnly` command it prints. An expired sign-in is a common cause and stops `-CloseOnly` too |
+
+- **Leave the terminal open until it says CLOSED.** If the terminal is closed, the process is killed or the machine loses power while the window is open, the role stays in place until someone removes it. Run the script with `-CloseOnly` (same `-GitHubEnvironment`, `-ClientId`, `-Scope`) as soon as you can.
+- Start no other production run while a window is open: the window opens a time, not one run. A second window for the same identity is refused while the first may be open (any role younger than 135 minutes). If the first one crashed, run `-CloseOnly` first.
+- After a run you did not expect, removing the role is not enough: see section 5 of the owner steps for what to reset.
+- Ctrl+C closes the window. The removal then runs to its end, however often you press it, and shows nothing until it is done: wait for CLOSED.
+- If the machine sleeps during the wait, the script grants nothing when it wakes more than 2 minutes late: start again. If it sleeps while the window is open, the role stays during the sleep and is removed first when it wakes. Keep the machine awake.
+- The window lasts at most 60 minutes (`-MaxMinutes`, up to 120). An automatic rollback needs it too: if the window closes first, roll back by hand (see [Rollback Procedures](#rollback-procedures)).
+- `deploy-spaarke-ai.yml` to production is **not** covered: Dataverse does not use Azure roles. Keep `SPAARKE_DATAVERSE_PROD_URL` unset until it is.
 
 ---
 

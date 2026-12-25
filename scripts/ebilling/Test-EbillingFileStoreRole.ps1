@@ -37,7 +37,8 @@
     Object id of the BFF managed identity the module granted (dev: mi-bff-api-dev).
 
 .PARAMETER ContainerNames
-    The file-store containers. Default: procedures, invoice-files, billing-exports.
+    The file-store containers. Default: procedures, invoice-files, billing-exports, rules-files
+    (the last added by spaarke-rules-engine-r1 task 210; it reports FAIL on a stamp until that container is deployed).
 
 .EXAMPLE
     ./scripts/ebilling/Test-EbillingFileStoreRole.ps1 -SubscriptionId <sub> -ResourceGroup <rg> -StorageAccountName <account> -PrincipalId <object id>
@@ -53,7 +54,7 @@ param(
     [Parameter(Mandatory)] [string]$ResourceGroup,
     [Parameter(Mandatory)] [string]$StorageAccountName,
     [Parameter(Mandatory)] [string]$PrincipalId,
-    [string[]]$ContainerNames = @('procedures', 'invoice-files', 'billing-exports')
+    [string[]]$ContainerNames = @('procedures', 'invoice-files', 'billing-exports', 'rules-files')
 )
 
 Set-StrictMode -Version Latest

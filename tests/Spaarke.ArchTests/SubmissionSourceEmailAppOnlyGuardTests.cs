@@ -1,5 +1,6 @@
 using System.Reflection;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Invariants;
 using Sprk.Bff.Api.Api.Finance;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Finance.Submission;
@@ -39,8 +40,12 @@ public sealed class SubmissionSourceEmailAppOnlyGuardTests
     [
         typeof(SubmitInvoiceFromEmailOperation), // WRITER (from-email intake): sets it on the create via ITrackingNumberAllocator (app-only)
         typeof(InvoiceSubmissionEndpoints), // READER (GET /invoice-submissions?internetMessageId=): the attempt query by the column, IGenericEntityService (app-only); the caller's own Read is asked per record afterwards
-        typeof(RecordOwnershipResolver), // registration: the column is a citation (CitationLookups); it reads rows only through IGenericEntityService (app-only)
     ];
+
+    /// <summary>The reviewed types that only list the column and read nothing: the citation registration (<c>OwnershipParents.IsCitation</c>),
+    /// moved from <see cref="RecordOwnershipResolver"/> to the shared library (data-onboarding task 015 slice 4d-4). They have no identity to
+    /// review, so C3 asks the opposite of them: no Dataverse seam at all.</summary>
+    private static readonly Type[] DataOnlyTypes = [typeof(OwnershipParents)];
 
     /// <summary>The assemblies whose types may reach Dataverse: the BFF and its data layer.</summary>
     private static readonly Assembly[] Scanned = [typeof(InvoiceSubmissionService).Assembly, typeof(IGenericEntityService).Assembly];
@@ -50,8 +55,8 @@ public sealed class SubmissionSourceEmailAppOnlyGuardTests
     {
         var naming = TypesNamingTheColumn(Scanned.SelectMany(a => a.GetTypes()));
 
-        var unreviewed = naming.Except(ReviewedTypes).Select(t => t.FullName).ToList();
-        var stale = ReviewedTypes.Except(naming).Select(t => t.FullName).ToList();
+        var unreviewed = naming.Except(ReviewedTypes).Except(DataOnlyTypes).Select(t => t.FullName).ToList();
+        var stale = ReviewedTypes.Concat(DataOnlyTypes).Except(naming).Select(t => t.FullName).ToList();
         Assert.True(unreviewed.Count == 0,
             $"These types name {Column} but are not in the reviewed list: {string.Join(", ", unreviewed)}. The column is field-secured to the BFF "
             + "application user, so a read or write as the caller returns null or is refused. Use IGenericEntityService (app-only), record the "
@@ -62,7 +67,7 @@ public sealed class SubmissionSourceEmailAppOnlyGuardTests
     [Fact(DisplayName = "095a F2 C2: no reviewed type that names sprk_sourceemaildocument calls a caller-identity Dataverse seam")]
     public void TheReviewedTypesCallNoCallerIdentitySeam()
     {
-        var violations = CallerIdentityCalls(ReviewedTypes).ToList();
+        var violations = CallerIdentityCalls(ReviewedTypes.Concat(DataOnlyTypes)).ToList();
 
         Assert.True(violations.Count == 0,
             $"A type that names {Column} calls a caller-identity Dataverse seam. The column is field-secured to the BFF application user, so a "
@@ -77,6 +82,9 @@ public sealed class SubmissionSourceEmailAppOnlyGuardTests
             Assert.True(UsesAppOnlySeam(type),
                 $"{type.FullName} names {Column} but references no IGenericEntityService or ITrackingNumberAllocator member: the scan cannot see its identity");
         }
+
+        foreach (var type in DataOnlyTypes)
+            Assert.False(UsesAppOnlySeam(type), $"{type.FullName} is listed as data only, and reaches Dataverse: review its identity and move it to ReviewedTypes");
     }
 
     // ── Controls (the call shapes are the sibling guard's fixtures: they name sprk_resubmissionof, which these rules do not depend on) ──

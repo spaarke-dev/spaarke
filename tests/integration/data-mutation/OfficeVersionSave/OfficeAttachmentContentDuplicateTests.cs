@@ -3,7 +3,6 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
-using Microsoft.AspNetCore.TestHost;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Tests.AccessControl;
@@ -11,6 +10,7 @@ using Sprk.Bff.Api.Tests.Api.Office;
 using Sprk.Bff.Api.Tests.Services.Ai.Handlers;
 using Sprk.Bff.Api.Tests.Shared.Office;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
@@ -28,7 +28,13 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 /// </remarks>
 [Trait("status", "task-143-word-add-in-r1")]
 public class OfficeAttachmentContentDuplicateTests
+    : SharedHostTest<OfficeVersionSaveNarrowingHost>, IClassFixture<OfficeVersionSaveNarrowingHost>
 {
+    public OfficeAttachmentContentDuplicateTests(OfficeVersionSaveNarrowingHost fixture)
+        : base(fixture)
+    {
+    }
+
     private const string ExistingDrive = "b!doc-drive";
     private const string ExistingName = "Exhibit A — Signed Lease";
 
@@ -49,23 +55,29 @@ public class OfficeAttachmentContentDuplicateTests
     };
 
     /// <summary>The Office host, with the caller and the narrowing's app-only world stated.</summary>
+    /// <remarks>bff-test-host-sharing-r1 task 010: a view of the class's shared host for one test — a fresh world and a fresh
+    /// stated caller (internal, nothing narrowed) set on the fixture, and a client of its own. Disposing it disposes the client only.</remarks>
     private sealed class Host : IDisposable
     {
-        private readonly Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> _factory;
+        private readonly OfficeVersionSaveNarrowingHost.NarrowingState _narrowing = new();
 
-        public Host()
+        public Host(OfficeVersionSaveNarrowingHost fixture)
         {
-            _factory = new OfficeVersionSaveTestWebAppFactory(World).WithWebHostBuilder(builder =>
-                builder.ConfigureTestServices(services => services.AddStatedNarrowingCaller(() => Mode, () => AppOnly)));
-            Client = _factory.CreateClient();
+            World = fixture.UseNewWorld();
+            fixture.Narrowing.Set(_narrowing);
+            Client = fixture.CreateClient();
             Client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "test-caller-token");
         }
 
-        public OfficeVersionSaveWorld World { get; } = new();
+        public OfficeVersionSaveWorld World { get; }
 
-        public AppOnlyDocumentWorld AppOnly { get; } = new();
+        public AppOnlyDocumentWorld AppOnly => _narrowing.AppOnly;
 
-        public NarrowingCallerMode Mode { get; set; } = NarrowingCallerMode.Internal;
+        public NarrowingCallerMode Mode
+        {
+            get => _narrowing.Mode;
+            set => _narrowing.Mode = value;
+        }
 
         public HttpClient Client { get; }
 
@@ -73,11 +85,7 @@ public class OfficeAttachmentContentDuplicateTests
         public Guid SeedExisting(AccessRights rights = AccessRights.Read | AccessRights.Write, string? documentName = ExistingName) =>
             World.SeedDocument(ExistingDrive, "Exhibit A.pdf", ExhibitBytes, rights: rights, documentName: documentName).DocumentId;
 
-        public void Dispose()
-        {
-            Client.Dispose();
-            _factory.Dispose();
-        }
+        public void Dispose() => Client.Dispose();
     }
 
     private static async Task<JsonElement> SaveAsync(Host host, SaveRequest request)
@@ -116,7 +124,7 @@ public class OfficeAttachmentContentDuplicateTests
     [Fact(DisplayName = "Task 143 A1: a content-duplicate attachment save names the existing document to a caller who may read it")]
     public async Task ContentDuplicate_CallerWithRead_InternalCaller_NamesTheExistingDocument()
     {
-        using var host = new Host();
+        using var host = new Host(Fixture);
         var existingId = host.SeedExisting();
 
         var body = await SaveAsync(host, AttachmentSave(ExhibitBytes));
@@ -133,7 +141,7 @@ public class OfficeAttachmentContentDuplicateTests
     [Fact(DisplayName = "Task 143 A1: an external caller with Read on a document the narrowing shows is told its name")]
     public async Task ContentDuplicate_ExternalCaller_VisibleDocument_NamesIt()
     {
-        using var host = new Host();
+        using var host = new Host(Fixture);
         var existingId = host.SeedExisting();
         host.AppOnly.Document(existingId);
         host.Mode = NarrowingCallerMode.External;
@@ -147,7 +155,7 @@ public class OfficeAttachmentContentDuplicateTests
     [Fact(DisplayName = "Task 143 A1: without Read on the existing document, its identity is withheld; \"already in Spaarke\" stays")]
     public async Task ContentDuplicate_CallerWithoutRead_WithholdsTheIdentity()
     {
-        using var host = new Host();
+        using var host = new Host(Fixture);
         var existingId = host.SeedExisting(rights: AccessRights.None);
 
         var body = await SaveAsync(host, AttachmentSave(ExhibitBytes));
@@ -162,7 +170,7 @@ public class OfficeAttachmentContentDuplicateTests
     [MemberData(nameof(HiddenDocumentCases.All), MemberType = typeof(HiddenDocumentCases))]
     public async Task ContentDuplicate_ExternalCaller_HiddenDocument_WithholdsTheIdentity(string @case)
     {
-        using var host = new Host();
+        using var host = new Host(Fixture);
         var existingId = host.SeedExisting();
         host.Mode = HiddenDocumentCases.Arrange(host.AppOnly, existingId, @case);
 
@@ -177,7 +185,7 @@ public class OfficeAttachmentContentDuplicateTests
     [Fact(DisplayName = "Task 143 A1: an access check that throws withholds the identity (fail closed)")]
     public async Task ContentDuplicate_AccessCheckThrows_WithholdsTheIdentity()
     {
-        using var host = new Host();
+        using var host = new Host(Fixture);
         var existingId = host.SeedExisting();
         host.World.FaultingAccessChecks.Add(existingId);
 
@@ -191,7 +199,7 @@ public class OfficeAttachmentContentDuplicateTests
     [Fact(DisplayName = "Task 143 A1: when the existing document's name cannot be read, the answer is the bare \"already in Spaarke\"")]
     public async Task ContentDuplicate_ExistingDocumentHasNoName_SaysAlreadyInSpaarkeOnly()
     {
-        using var host = new Host();
+        using var host = new Host(Fixture);
         var existingId = host.SeedExisting(documentName: null);
 
         var body = await SaveAsync(host, AttachmentSave(ExhibitBytes));
@@ -203,7 +211,7 @@ public class OfficeAttachmentContentDuplicateTests
     [Fact(DisplayName = "Task 143 A1: re-saving a content-duplicate attachment (answered through the job key) still says contentDuplicate, naming nothing")]
     public async Task ReSaveOfAContentDuplicate_AnsweredByTheKey_SaysContentDuplicate_WithoutIdentity()
     {
-        using var host = new Host();
+        using var host = new Host(Fixture);
         var existingId = host.SeedExisting();
         var request = AttachmentSave(ExhibitBytes);
 
@@ -224,7 +232,7 @@ public class OfficeAttachmentContentDuplicateTests
     [Fact(DisplayName = "Task 143 A1: the same re-save of a content duplicate by an external caller names nothing and asks no narrowing")]
     public async Task ReSaveOfAContentDuplicate_ExternalCaller_NamesNothing_AsksNoNarrowing()
     {
-        using var host = new Host();
+        using var host = new Host(Fixture);
         var existingId = host.SeedExisting();
         host.AppOnly.Document(existingId);
         host.Mode = NarrowingCallerMode.External;
@@ -244,7 +252,7 @@ public class OfficeAttachmentContentDuplicateTests
     [Fact(DisplayName = "Task 143 A1: must not fire — an attachment save that is not a duplicate carries neither field and asks no access check")]
     public async Task NotADuplicate_CarriesNoContentDuplicateFields()
     {
-        using var host = new Host();
+        using var host = new Host(Fixture);
         host.SeedExisting();
 
         var body = await SaveAsync(host, AttachmentSave(OtherBytes));
@@ -258,7 +266,7 @@ public class OfficeAttachmentContentDuplicateTests
     [Fact(DisplayName = "Task 143 A1: must not fire — re-saving an attachment that was NOT a content duplicate is the plain duplicate answer")]
     public async Task ReSaveOfANormalAttachment_AnsweredByTheKey_CarriesNoContentDuplicateFields()
     {
-        using var host = new Host();
+        using var host = new Host(Fixture);
         host.SeedExisting();
         var request = AttachmentSave(OtherBytes);
         var first = await SaveAsync(host, request);

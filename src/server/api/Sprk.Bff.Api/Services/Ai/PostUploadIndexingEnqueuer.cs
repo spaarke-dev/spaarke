@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.Extensions.Options;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Infrastructure.Graph;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Jobs.Handlers;
@@ -9,9 +10,12 @@ using Sprk.Bff.Api.Services.Dataverse;
 namespace Sprk.Bff.Api.Services.Ai;
 
 /// <summary>
-/// Default implementation of <see cref="IPostUploadIndexingEnqueuer"/>.
-/// Dispatches RAG indexing synchronously in the OBO request scope via
-/// <see cref="IFileIndexingService.IndexFileAsync"/>.
+/// Default implementation of <see cref="IPostUploadIndexingEnqueuer"/>. Two paths:
+/// <see cref="EnqueueIfApplicableAsync"/> indexes synchronously in the request scope via
+/// <see cref="IFileIndexingService.IndexFileAsync"/>, which reads app-only after the document-pointer check when the
+/// request names a <c>sprk_document</c> and OBO only when it names none; <see cref="EnqueueAppOnlyIfApplicableAsync"/>
+/// queues the app-only <c>RagIndexing</c> job (the Create wizards' attach route among its callers, bff-performance-r1
+/// FR-02). The paragraphs below up to "Since task 171" describe the 2026-06-08 state and are kept as history.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -117,8 +121,8 @@ public sealed class PostUploadIndexingEnqueuer : IPostUploadIndexingEnqueuer
         {
             _logger.LogInformation(
                 "Skipping RAG indexing: feature flag Indexing:PostUploadEnqueueEnabled is off " +
-                "(File={FileName} Source={Source} CorrelationId={CorrelationId})",
-                request.FileName, request.Source, request.CorrelationId);
+                "(ItemId={ItemId} Extension={Extension} Source={Source} CorrelationId={CorrelationId})",
+                request.ItemId, UploadSessionManager.ExtensionOf(request.FileName), request.Source, request.CorrelationId);
             return PostUploadIndexingResult.Skipped("FeatureFlagDisabled");
         }
 
@@ -127,8 +131,8 @@ public sealed class PostUploadIndexingEnqueuer : IPostUploadIndexingEnqueuer
         {
             _logger.LogError(
                 "Skipping RAG indexing: TenantId is missing — likely misconfigured upload path " +
-                "(File={FileName} DriveId={DriveId} ItemId={ItemId} Source={Source} CorrelationId={CorrelationId})",
-                request.FileName, request.DriveId, request.ItemId, request.Source, request.CorrelationId);
+                "(Extension={Extension} DriveId={DriveId} ItemId={ItemId} Source={Source} CorrelationId={CorrelationId})",
+                UploadSessionManager.ExtensionOf(request.FileName), request.DriveId, request.ItemId, request.Source, request.CorrelationId);
             return PostUploadIndexingResult.Skipped("MissingTenantId");
         }
 
@@ -137,8 +141,8 @@ public sealed class PostUploadIndexingEnqueuer : IPostUploadIndexingEnqueuer
         {
             _logger.LogWarning(
                 "Skipping RAG indexing: DriveId or ItemId is empty " +
-                "(File={FileName} DriveId={DriveId} ItemId={ItemId} Source={Source} CorrelationId={CorrelationId})",
-                request.FileName, request.DriveId, request.ItemId, request.Source, request.CorrelationId);
+                "(Extension={Extension} DriveId={DriveId} ItemId={ItemId} Source={Source} CorrelationId={CorrelationId})",
+                UploadSessionManager.ExtensionOf(request.FileName), request.DriveId, request.ItemId, request.Source, request.CorrelationId);
             return PostUploadIndexingResult.Skipped("MissingSpeIdentifiers");
         }
 
@@ -149,8 +153,8 @@ public sealed class PostUploadIndexingEnqueuer : IPostUploadIndexingEnqueuer
             {
                 _logger.LogInformation(
                     "Skipping RAG indexing: file is empty " +
-                    "(File={FileName} Source={Source} CorrelationId={CorrelationId})",
-                    request.FileName, request.Source, request.CorrelationId);
+                    "(ItemId={ItemId} Extension={Extension} Source={Source} CorrelationId={CorrelationId})",
+                    request.ItemId, UploadSessionManager.ExtensionOf(request.FileName), request.Source, request.CorrelationId);
                 return PostUploadIndexingResult.Skipped("EmptyFile");
             }
 
@@ -158,8 +162,8 @@ public sealed class PostUploadIndexingEnqueuer : IPostUploadIndexingEnqueuer
             {
                 _logger.LogInformation(
                     "Skipping RAG indexing: file exceeds MaxIndexableBytes " +
-                    "(File={FileName} SizeBytes={SizeBytes} MaxBytes={MaxBytes} Source={Source} CorrelationId={CorrelationId})",
-                    request.FileName, request.FileSizeBytes.Value, opts.MaxIndexableBytes, request.Source, request.CorrelationId);
+                    "(ItemId={ItemId} Extension={Extension} SizeBytes={SizeBytes} MaxBytes={MaxBytes} Source={Source} CorrelationId={CorrelationId})",
+                    request.ItemId, UploadSessionManager.ExtensionOf(request.FileName), request.FileSizeBytes.Value, opts.MaxIndexableBytes, request.Source, request.CorrelationId);
                 return PostUploadIndexingResult.Skipped("FileTooLarge");
             }
         }
@@ -169,8 +173,8 @@ public sealed class PostUploadIndexingEnqueuer : IPostUploadIndexingEnqueuer
         {
             _logger.LogInformation(
                 "Skipping RAG indexing: content type / extension is non-indexable " +
-                "(File={FileName} ContentType={ContentType} Source={Source} CorrelationId={CorrelationId})",
-                request.FileName, request.ContentType ?? "(null)", request.Source, request.CorrelationId);
+                "(ItemId={ItemId} Extension={Extension} ContentType={ContentType} Source={Source} CorrelationId={CorrelationId})",
+                request.ItemId, UploadSessionManager.ExtensionOf(request.FileName), request.ContentType ?? "(null)", request.Source, request.CorrelationId);
             return PostUploadIndexingResult.Skipped("NonIndexableContentType");
         }
 
@@ -208,10 +212,10 @@ public sealed class PostUploadIndexingEnqueuer : IPostUploadIndexingEnqueuer
             };
 
             _logger.LogInformation(
-                "[PostUploadIndexingEnqueuer] Starting sync OBO indexing for {FileName} " +
+                "[PostUploadIndexingEnqueuer] Starting sync OBO indexing for a file of extension {Extension} " +
                 "(DriveId={DriveId} ItemId={ItemId} DocumentId={DocumentId} " +
                 "Source={Source} TenantId={TenantId} CorrelationId={CorrelationId})",
-                request.FileName,
+                UploadSessionManager.ExtensionOf(request.FileName),
                 request.DriveId,
                 request.ItemId,
                 request.DocumentId ?? "(none)",
@@ -230,11 +234,12 @@ public sealed class PostUploadIndexingEnqueuer : IPostUploadIndexingEnqueuer
             if (result.Success)
             {
                 _logger.LogInformation(
-                    "[PostUploadIndexingEnqueuer] OBO indexing succeeded for {FileName} — {ChunksIndexed} chunks in {DurationMs} ms " +
-                    "(DocumentId={DocumentId} Source={Source} CorrelationId={CorrelationId})",
-                    request.FileName,
+                    "[PostUploadIndexingEnqueuer] OBO indexing succeeded for a file of extension {Extension} — {ChunksIndexed} chunks in {DurationMs} ms " +
+                    "(ItemId={ItemId} DocumentId={DocumentId} Source={Source} CorrelationId={CorrelationId})",
+                    UploadSessionManager.ExtensionOf(request.FileName),
                     result.ChunksIndexed,
                     (int)result.Duration.TotalMilliseconds,
+                    request.ItemId,
                     request.DocumentId ?? "(none)",
                     request.Source,
                     request.CorrelationId);
@@ -246,29 +251,139 @@ public sealed class PostUploadIndexingEnqueuer : IPostUploadIndexingEnqueuer
                 return PostUploadIndexingResult.Submitted(Guid.NewGuid());
             }
 
+            // Identifiers only (ADR-015): the result's message can carry file text or names, so it is returned to the caller
+            // below and never logged here.
             _logger.LogWarning(
-                "[PostUploadIndexingEnqueuer] OBO indexing returned failure for {FileName}: {Error} " +
-                "(Source={Source} CorrelationId={CorrelationId})",
-                request.FileName,
-                result.ErrorMessage ?? "(no message)",
+                "[PostUploadIndexingEnqueuer] Inline indexing returned failure " +
+                "(DocumentId={DocumentId} DriveId={DriveId} ItemId={ItemId} Source={Source} CorrelationId={CorrelationId})",
+                request.DocumentId ?? "(none)",
+                request.DriveId,
+                request.ItemId,
                 request.Source,
                 request.CorrelationId);
+            await QueueRetryJobAsync(request).ConfigureAwait(false);
             return PostUploadIndexingResult.Failed(result.ErrorMessage ?? "IndexingFailed");
         }
         catch (Exception ex)
         {
-            // Non-fatal: log + swallow. The SPE upload already succeeded; indexing is best-effort.
-            // Operator can re-trigger manually via POST /api/ai/rag/send-to-index (the ribbon command).
-            _logger.LogWarning(ex,
-                "[PostUploadIndexingEnqueuer] OBO indexing threw for {FileName} " +
-                "(DriveId={DriveId} ItemId={ItemId} Source={Source} CorrelationId={CorrelationId}): {Error}",
-                request.FileName,
+            // Non-fatal: the SPE upload already succeeded and indexing is best-effort, so this never reaches the caller as an
+            // exception. The attempt is handed to the queue as a retry (consolidation-r1 task 043, #3657) instead of being left to
+            // a manual Send to Index. Identifiers and the exception type only (ADR-015): a message can carry file text.
+            _logger.LogWarning(
+                "[PostUploadIndexingEnqueuer] Inline indexing threw {ExceptionType} " +
+                "(DocumentId={DocumentId} DriveId={DriveId} ItemId={ItemId} Source={Source} CorrelationId={CorrelationId})",
+                ex.GetType().Name,
+                request.DocumentId ?? "(none)",
                 request.DriveId,
                 request.ItemId,
                 request.Source,
-                request.CorrelationId,
-                ex.Message);
+                request.CorrelationId);
+            await QueueRetryJobAsync(request).ConfigureAwait(false);
             return PostUploadIndexingResult.Failed(ex.GetType().Name);
+        }
+    }
+
+    /// <summary>
+    /// The most the retry (the enqueue and the queued stamp together) may add to the request: it runs after the request's own token may
+    /// have been cancelled, and a send normally takes well under a second. A queue that cannot take the job in this time leaves the
+    /// document to the catch-up, which is better than a slow upload response.
+    /// </summary>
+    private static readonly TimeSpan RetryQueueBudget = TimeSpan.FromSeconds(5);
+
+    /// <summary>The <c>Source</c> the retry job carries in its payload (telemetry and logs), in place of the caller's.</summary>
+    internal const string RetrySource = "PostUploadIndexRetry";
+
+    /// <summary>
+    /// Hands a failed inline index attempt to <see cref="RagIndexingJobHandler"/> as a retryable job (GitHub #3657). Never throws and
+    /// never changes the result the caller gets: the upload succeeded, and a document whose retry cannot be queued either is left for
+    /// <c>UnindexedDocumentCatchUpJob</c>, which finds it by its missing <c>sprk_searchindexcompletedon</c>.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Only for a request that names a document.</b> <see cref="IFileIndexingService.IndexFileAsync"/> reads app-only when
+    /// the request names a <c>sprk_document</c> (task 171), so the handler reads the file the same way and cannot 403 where the inline
+    /// attempt did not. A request with no document id is read as the user (OBO), which a queued job cannot repeat, and the catch-up
+    /// has no row to find it by: it is logged and left, as before.</para>
+    /// <para><b>Idempotency key.</b> Per document item and per attempt: the item's key with this request's correlation id appended (a
+    /// fresh id when the caller sent none), so the handler's 7-day completion marker from an earlier index or retry of the same item
+    /// never turns this retry into a no-op, while the same attempt always yields the same key. The payload carries identifiers only
+    /// (ADR-004).</para>
+    /// <para><b>Lifecycle.</b> Once the job is queued the document's <c>sprk_searchindexqueuedon</c> is set (the producer-side stamp
+    /// of the document lifecycle), which also keeps the catch-up from queueing a second job for the same file while this one is
+    /// still in flight. A failed stamp is logged and changes nothing else.</para>
+    /// </remarks>
+    private async Task QueueRetryJobAsync(PostUploadIndexingRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(request.DocumentId))
+        {
+            _logger.LogWarning(
+                "[PostUploadIndexingEnqueuer] No retry job: the request names no document, so a queued job cannot read the file " +
+                "(DriveId={DriveId} ItemId={ItemId} Source={Source} CorrelationId={CorrelationId})",
+                request.DriveId, request.ItemId, request.Source, request.CorrelationId);
+            return;
+        }
+
+        try
+        {
+            using var budget = new CancellationTokenSource(RetryQueueBudget);
+            var retry = request with
+            {
+                Source = RetrySource,
+                VersionDiscriminator = string.IsNullOrWhiteSpace(request.CorrelationId)
+                    ? $"retry-{Guid.NewGuid():N}"
+                    : $"retry-{request.CorrelationId}",
+            };
+
+            var outcome = await EnqueueAppOnlyIfApplicableAsync(retry, budget.Token).ConfigureAwait(false);
+
+            if (outcome.JobSubmitted)
+            {
+                _logger.LogInformation(
+                    "[PostUploadIndexingEnqueuer] Retry indexing job {JobId} queued after a failed inline attempt " +
+                    "(DocumentId={DocumentId} ItemId={ItemId} Source={Source} CorrelationId={CorrelationId})",
+                    outcome.JobId, request.DocumentId, request.ItemId, request.Source, request.CorrelationId);
+
+                try
+                {
+                    await _documentService.UpdateDocumentAsync(
+                        request.DocumentId,
+                        new UpdateDocumentRequest { SearchIndexQueuedOn = DateTime.UtcNow },
+                        budget.Token).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(
+                        "[PostUploadIndexingEnqueuer] The retry job was queued but the document could not be stamped queued ({ExceptionType}) " +
+                        "(DocumentId={DocumentId} ItemId={ItemId} CorrelationId={CorrelationId})",
+                        ex.GetType().Name, request.DocumentId, request.ItemId, request.CorrelationId);
+                }
+
+                return;
+            }
+
+            if (outcome.FailureReason is { } failure)
+            {
+                // The queue refused the job (the enqueue logged the exception type). The document has no completion stamp, so the
+                // catch-up finds it.
+                _logger.LogWarning(
+                    "[PostUploadIndexingEnqueuer] The retry indexing job could not be queued ({FailureReason}); the document is left for " +
+                    "the unindexed-document catch-up (DocumentId={DocumentId} ItemId={ItemId} Source={Source} CorrelationId={CorrelationId})",
+                    failure, request.DocumentId, request.ItemId, request.Source, request.CorrelationId);
+                return;
+            }
+
+            // Skipped for a reason of its own (a type with no text, too large, empty, indexing off): a job would not index it either.
+            _logger.LogInformation(
+                "[PostUploadIndexingEnqueuer] No retry job queued ({SkipReason}) " +
+                "(DocumentId={DocumentId} ItemId={ItemId} Source={Source} CorrelationId={CorrelationId})",
+                outcome.SkipReason ?? "unknown", request.DocumentId, request.ItemId, request.Source, request.CorrelationId);
+        }
+        catch (Exception ex)
+        {
+            // Never fails the upload.
+            _logger.LogWarning(
+                "[PostUploadIndexingEnqueuer] The retry indexing job could not be queued ({ExceptionType}); the document is left for " +
+                "the unindexed-document catch-up (DocumentId={DocumentId} ItemId={ItemId} Source={Source} CorrelationId={CorrelationId})",
+                ex.GetType().Name, request.DocumentId, request.ItemId, request.Source, request.CorrelationId);
         }
     }
 
@@ -285,22 +400,22 @@ public sealed class PostUploadIndexingEnqueuer : IPostUploadIndexingEnqueuer
         if (!opts.PostUploadEnqueueEnabled)
         {
             _logger.LogInformation(
-                "Skipping app-only RAG enqueue: feature flag disabled (File={FileName} Source={Source})",
-                request.FileName, request.Source);
+                "Skipping app-only RAG enqueue: feature flag disabled (ItemId={ItemId} Extension={Extension} Source={Source})",
+                request.ItemId, UploadSessionManager.ExtensionOf(request.FileName), request.Source);
             return PostUploadIndexingResult.Skipped("FeatureFlagDisabled");
         }
         if (string.IsNullOrWhiteSpace(request.TenantId))
         {
             _logger.LogError(
-                "Skipping app-only RAG enqueue: TenantId missing (File={FileName} Source={Source})",
-                request.FileName, request.Source);
+                "Skipping app-only RAG enqueue: TenantId missing (ItemId={ItemId} Extension={Extension} Source={Source})",
+                request.ItemId, UploadSessionManager.ExtensionOf(request.FileName), request.Source);
             return PostUploadIndexingResult.Skipped("MissingTenantId");
         }
         if (string.IsNullOrWhiteSpace(request.DriveId) || string.IsNullOrWhiteSpace(request.ItemId))
         {
             _logger.LogWarning(
-                "Skipping app-only RAG enqueue: missing SPE identifiers (File={FileName} Source={Source})",
-                request.FileName, request.Source);
+                "Skipping app-only RAG enqueue: missing SPE identifiers (ItemId={ItemId} Extension={Extension} Source={Source})",
+                request.ItemId, UploadSessionManager.ExtensionOf(request.FileName), request.Source);
             return PostUploadIndexingResult.Skipped("MissingSpeIdentifiers");
         }
         if (request.FileSizeBytes.HasValue)
@@ -341,6 +456,8 @@ public sealed class PostUploadIndexingEnqueuer : IPostUploadIndexingEnqueuer
                 ParentEntity = request.ParentEntity,
                 Source = request.Source,
                 EnqueuedAt = DateTimeOffset.UtcNow,
+                UploaderObjectId = string.IsNullOrWhiteSpace(request.UploaderObjectId) ? null : request.UploaderObjectId,
+                FirstIndex = request.FirstIndex,
             };
 
             var job = new JobContract
@@ -361,9 +478,9 @@ public sealed class PostUploadIndexingEnqueuer : IPostUploadIndexingEnqueuer
             await _jobSubmissionService.SubmitJobAsync(job, ct);
 
             _logger.LogInformation(
-                "[PostUploadIndexingEnqueuer] Enqueued app-only RAG indexing job {JobId} for {FileName} " +
+                "[PostUploadIndexingEnqueuer] Enqueued app-only RAG indexing job {JobId} for a file of extension {Extension} " +
                 "(DriveId={DriveId} ItemId={ItemId} DocumentId={DocumentId} Source={Source})",
-                job.JobId, request.FileName, request.DriveId, request.ItemId,
+                job.JobId, UploadSessionManager.ExtensionOf(request.FileName), request.DriveId, request.ItemId,
                 request.DocumentId ?? "(none)", request.Source);
 
             // NOTE: do NOT stamp the sprk_document search-index completion fields here. This is the
@@ -378,9 +495,11 @@ public sealed class PostUploadIndexingEnqueuer : IPostUploadIndexingEnqueuer
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex,
-                "[PostUploadIndexingEnqueuer] Failed to enqueue app-only RAG indexing for {FileName}: {Error}",
-                request.FileName, ex.Message);
+            // Identifiers and the exception type only (ADR-015, task 043): the message and the file name can carry file text.
+            _logger.LogWarning(
+                "[PostUploadIndexingEnqueuer] Failed to enqueue app-only RAG indexing: {ExceptionType} " +
+                "(DocumentId={DocumentId} DriveId={DriveId} ItemId={ItemId} Source={Source})",
+                ex.GetType().Name, request.DocumentId ?? "(none)", request.DriveId, request.ItemId, request.Source);
             return PostUploadIndexingResult.Failed(ex.GetType().Name);
         }
     }

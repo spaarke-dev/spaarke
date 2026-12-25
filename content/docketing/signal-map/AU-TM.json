@@ -1,0 +1,29 @@
+{
+  "schemaVersion": "1.0",
+  "signalMapId": "AU-TM",
+  "description": "Draft - not counsel-verified. The one IP Australia trademark code of the task 203 draft map (ADV, adverse examination report), unverified (task 512, G512-02). The Action is the task 203 draft Action, copied to catalog/AU-TM.json unchanged (G512-01). The total provisional refusal notice has a catalog Action but no known code or title (G512-04). Capped at yellow.",
+  "assurance": "authored-draft",
+  "gaps": ["G512-01", "G512-02", "G512-04", "G512-08"],
+  "entries": [
+    {
+      "id": "AU-TM-0001",
+      "source": "OFFICE_AU",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "ADV",
+      "scope": {
+        "offices": ["AU"],
+        "ipTypes": ["TRADEMARK"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_ADVERSE_EXAMINATION_REPORT_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/AU/email-signals-au/EML-AU-007", "email/AU/email-signals-au/EML-AU-008"],
+      "migratedFrom": [3785]
+    }
+  ]
+}

@@ -1,0 +1,453 @@
+{
+  "schemaVersion": "1.0",
+  "catalogId": "MIGRATED-UM",
+  "description": "Draft - not counsel-verified. Migrated catalog for the UM area: the Action and Task types the migrated drafts use, proposed from the legacy names. Migrated by task 203; codes, kinds and categories are proposals.",
+  "assurance": "migrated-draft",
+  "gaps": [
+    "MG-08"
+  ],
+  "actionTypes": [
+    {
+      "code": "ACTION.CERTIFICATE_OF_OAPI_REGISTRATION_RECEIVED",
+      "label": "Certificate of OAPI Registration Received",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "OA"
+        ],
+        "ipTypes": [
+          "UTILITY_MODEL",
+          "DESIGN"
+        ]
+      },
+      "migratedFrom": [
+        2256,
+        2743
+      ]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_REFUSAL_1_MO_DUE_DATE",
+      "label": "Notice of Refusal - 1 Mo. Due Date",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "ANY"
+        ],
+        "ipTypes": [
+          "UTILITY_MODEL",
+          "DESIGN",
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        1541,
+        1548,
+        2116,
+        2283,
+        2842,
+        2857
+      ]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_REFUSAL_2_MO_DUE_DATE",
+      "label": "Notice of Refusal - 2 Mo. Due Date",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "ANY"
+        ],
+        "ipTypes": [
+          "UTILITY_MODEL",
+          "DESIGN",
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        1542,
+        1549,
+        2114,
+        2289,
+        2844,
+        2851
+      ]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_REFUSAL_30_DAY_DUE_DATE",
+      "label": "Notice of Refusal - 30 Day Due Date",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "ANY"
+        ],
+        "ipTypes": [
+          "UTILITY_MODEL",
+          "DESIGN",
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        1546,
+        1554,
+        2111,
+        2284,
+        2847,
+        2856
+      ]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_REFUSAL_3_MO_DUE_DATE",
+      "label": "Notice of Refusal - 3 Mo. Due Date",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "ANY"
+        ],
+        "ipTypes": [
+          "UTILITY_MODEL",
+          "DESIGN",
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        1543,
+        1550,
+        2115,
+        2288,
+        2843,
+        2852
+      ]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_REFUSAL_4_MO_DUE_DATE",
+      "label": "Notice of Refusal - 4 Mo. Due Date",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "ANY"
+        ],
+        "ipTypes": [
+          "UTILITY_MODEL",
+          "DESIGN",
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        1544,
+        1551,
+        2113,
+        2287,
+        2845,
+        2853
+      ]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_REFUSAL_5_MO_DUE_DATE",
+      "label": "Notice of Refusal - 5 Mo. Due Date",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "ANY"
+        ],
+        "ipTypes": [
+          "UTILITY_MODEL",
+          "DESIGN",
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        1545,
+        1552,
+        2112,
+        2286,
+        2846,
+        2854
+      ]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_REFUSAL_60_DAY_DUE_DATE",
+      "label": "Notice of Refusal - 60 Day Due Date",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "ANY"
+        ],
+        "ipTypes": [
+          "UTILITY_MODEL",
+          "DESIGN",
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        1547,
+        1555,
+        2110,
+        2290,
+        2848,
+        2850
+      ]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_REFUSAL_6_MO_DUE_DATE",
+      "label": "Notice of Refusal - 6 Mo. Due Date",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "ANY"
+        ],
+        "ipTypes": [
+          "UTILITY_MODEL",
+          "DESIGN",
+          "TRADEMARK"
+        ]
+      },
+      "migratedFrom": [
+        1553,
+        1921,
+        2109,
+        2285,
+        2849,
+        2855
+      ]
+    },
+    {
+      "code": "ACTION.NOTIFICATION_OF_LOSS_OF_RIGHTS",
+      "label": "Notification of Loss of Rights",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "AL",
+          "AP",
+          "AT",
+          "CN",
+          "CV",
+          "CZ",
+          "DE",
+          "DK",
+          "EE",
+          "EM",
+          "ES",
+          "FI",
+          "FR",
+          "HU",
+          "IT",
+          "MD",
+          "MU",
+          "MZ",
+          "PL",
+          "PT",
+          "RO",
+          "SK"
+        ],
+        "ipTypes": [
+          "UTILITY_MODEL",
+          "DESIGN"
+        ]
+      },
+      "migratedFrom": [
+        2151,
+        2152,
+        2166,
+        2167,
+        2862,
+        2863
+      ]
+    },
+    {
+      "code": "ACTION.NOTIFICATION_OF_LOSS_OF_RIGHTS_RECEIVED",
+      "label": "Notification of Loss of Rights Received",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "AL",
+          "AT",
+          "CN",
+          "CV",
+          "CZ",
+          "DE",
+          "DK",
+          "EE",
+          "EM",
+          "ES",
+          "FI",
+          "FR",
+          "HU",
+          "IT",
+          "MD",
+          "MZ",
+          "OA",
+          "PL",
+          "PT",
+          "RO",
+          "SK"
+        ],
+        "ipTypes": [
+          "UTILITY_MODEL",
+          "DESIGN"
+        ]
+      },
+      "migratedFrom": [
+        2152,
+        2239,
+        2240,
+        2863
+      ]
+    },
+    {
+      "code": "ACTION.PUBLICATION_OF_REGISTRATION",
+      "label": "Publication of Registration",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "AE",
+          "AG",
+          "AL",
+          "AM",
+          "AO",
+          "AP",
+          "AR",
+          "AS",
+          "AT",
+          "AZ",
+          "BF",
+          "BG",
+          "BI",
+          "BJ",
+          "BO",
+          "BR",
+          "BW",
+          "BY",
+          "BZ",
+          "CF",
+          "CG",
+          "CI",
+          "CL",
+          "CM",
+          "CN",
+          "CO",
+          "CR",
+          "CU",
+          "CV",
+          "CZ",
+          "DE",
+          "DK",
+          "DM",
+          "DO",
+          "EC",
+          "EE",
+          "EG",
+          "EH",
+          "ES",
+          "ET",
+          "FI",
+          "FO",
+          "FR",
+          "GA",
+          "GE",
+          "GH",
+          "GL",
+          "GM",
+          "GN",
+          "GQ",
+          "GR",
+          "GT",
+          "GW",
+          "HN",
+          "HR",
+          "HU",
+          "IQ",
+          "IT",
+          "JP",
+          "KE",
+          "KG",
+          "KH",
+          "KM",
+          "KN",
+          "KP",
+          "KR",
+          "KW",
+          "LA",
+          "LS",
+          "MD",
+          "ML",
+          "MN",
+          "MO",
+          "MR",
+          "MU",
+          "MV",
+          "MX",
+          "MY",
+          "MZ",
+          "NE",
+          "NI",
+          "OA",
+          "OM",
+          "PA",
+          "PE",
+          "PH",
+          "PL",
+          "PT",
+          "PY",
+          "RO",
+          "RU",
+          "RW",
+          "SC",
+          "SK",
+          "SL",
+          "SM",
+          "SN",
+          "ST",
+          "SV",
+          "SY",
+          "TD",
+          "TG",
+          "TH",
+          "TO",
+          "TR",
+          "TT",
+          "TW",
+          "TZ",
+          "UA",
+          "UG",
+          "UY",
+          "UZ",
+          "VC",
+          "VE",
+          "VN",
+          "WO",
+          "WS",
+          "YE",
+          "ZN"
+        ],
+        "ipTypes": [
+          "UTILITY_MODEL"
+        ]
+      },
+      "migratedFrom": [
+        2767,
+        2771
+      ]
+    }
+  ],
+  "taskTypes": [
+    {
+      "code": "TASK.FILE_RESPONSE_TO_OFFICE_ACTION_FOR_REQUESTED_PRIORITIZED_EXAMINATION",
+      "label": "File Response to Office Action for Requested Prioritized Examination",
+      "category": "response",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [
+        2404,
+        2405
+      ]
+    }
+  ]
+}

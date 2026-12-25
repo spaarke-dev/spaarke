@@ -114,7 +114,10 @@ describe('resolveCandidateDisplayValues', () => {
       { entity: 'sprk_matter', id: M2 },
     ]);
 
-    expect(values.get(candidateDisplayKey('sprk_matter', M1))).toEqual({ name: 'Alpha Matter', recordNumber: undefined });
+    expect(values.get(candidateDisplayKey('sprk_matter', M1))).toEqual({
+      name: 'Alpha Matter',
+      recordNumber: undefined,
+    });
     // A record the name-only read does not return is still unreadable (fails closed).
     expect(values.get(candidateDisplayKey('sprk_matter', M2))).toBeNull();
     const reads = api.retrieveMultipleRecords.mock.calls.filter(([e]) => e === 'sprk_matter');
@@ -123,7 +126,10 @@ describe('resolveCandidateDisplayValues', () => {
   });
 
   it('when the name-only retry also fails, the records stay unreadable (no further reads)', async () => {
-    const api = webApi({ sprk_matter: { [M1]: { sprk_mattername: 'Alpha Matter' } } }, entity => entity === 'sprk_matter');
+    const api = webApi(
+      { sprk_matter: { [M1]: { sprk_mattername: 'Alpha Matter' } } },
+      entity => entity === 'sprk_matter'
+    );
 
     const result = await resolveCandidateDisplayValuesDetailed(api, [{ entity: 'sprk_matter', id: M1 }]);
 

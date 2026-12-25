@@ -314,6 +314,7 @@ public class SpeWriteSinkContainerProvenanceGuardTests
     //   Services/Communication/IncomingCommunicationProcessor.cs:921   UploadSmallAsync               record
     //   Services/Communication/IncomingCommunicationProcessor.cs:1093  UploadSmallAsync               record
     //   Services/Communication/MessageAttachmentMaterializer.cs        UploadSmallAsync               record
+    //   Services/Communication/MessageAttachmentMaterializer.cs        DeleteFileAsync                record  <-- #3924
     //          (file was DELETED 2026-08-28 and RESTORED 2026-08-29 — see the entry in AllowList for why
     //           the "Dead" classification it was deleted under did not hold)
     //   Services/Compose/ComposeService.cs:442                    ReplaceFileContentAsUserAsync       CLIENT
@@ -867,6 +868,23 @@ public class SpeWriteSinkContainerProvenanceGuardTests
             + "as this call's immediately before it (task 166 g, owner round 54 item 2: a move that lost its lock "
             + "stops). The drive is never caller-named."),
 
+        new SinkSite("Services/Documents/StagedDocumentPersistService.cs", "UploadSmallAsync", 1,
+            Provenance.ServerDerivedRecord, "",
+            "RecordContainerResolver.ResolveForRecordAsync(table, request.RecordId) -> decision.ContainerId",
+            "spaarkeai-mcp-bff-api-r3 task 022: the server-side save of a Copilot-staged file to an existing matter or project, "
+            + "composing the record-keyed upload route's steps. The record is decided first as the caller "
+            + "(RecordRouteAccessAuthorizationFilter.DecideRouteRecordAsync, entity.associate_document), and the container is "
+            + "derived from THAT record with the two-argument overload (no fallback; a secure record with no container throws "
+            + "secure_record_container_missing). Nothing in the request names a container or drive (ADR-003; ADR-007)."),
+
+        new SinkSite("Services/Documents/StagedDocumentPersistService.cs", "DeleteFileAsync", 1,
+            Provenance.ServerDerivedRecord, "",
+            "the (driveId, item.Id) THIS call just uploaded — driveId from the record's server-derived container, item.Id from "
+            + "Graph's upload response",
+            "Task 022: best-effort cleanup of the item this same call created under conflictBehavior=rename when no document keeps "
+            + "it (attribution not recorded, row not created, or file not attached) — never a caller-named item, so no file "
+            + "is left that belongs to no document (ADR-003; ADR-007). Same shape as the OBO route's DeleteFileAsync #1."),
+
         // ── ADDED 2026-08-28, and NOT by the change that brought me here. ────────────────────────────
         // These two sites were UNDECLARED on work/unified-access-control-r2, so Rule A was already RED
         // before the folder-removal change touched anything: task 076 added the record-keyed upload pair
@@ -1001,6 +1019,15 @@ public class SpeWriteSinkContainerProvenanceGuardTests
             + "using the shared archive container, which is the CLAUDE.md §10 F.1 asymmetric-registration "
             + "trap being avoided rather than fallen into. Its upload also lands FLAT with the "
             + "communication id folded into a SANITIZED filename, so it can no longer mint folders."),
+
+        new SinkSite("Services/Communication/MessageAttachmentMaterializer.cs", "DeleteFileAsync", 1,
+            Provenance.ServerDerivedRecord, "",
+            "the (driveId, fileHandle.Id) THIS MaterializeAsync call just uploaded: the resolver-decided drive and "
+            + "the item id the upload returned",
+            "#3924 compensation (messaging-communication-app-r4): when the sprk_document or link-row create after "
+            + "the upload fails, the item this same call created is deleted, and only once no row points at it "
+            + "(the document was never created, or its delete succeeded). Best-effort, never the caller's own "
+            + "item (ADR-003; ADR-007); the OfficeStorageUploader cleanup above is the same shape."),
 
         // ---------------------------------------------------------------------------------------------
         // Dead — expected to be deleted, not classified forever. None today: the last entry

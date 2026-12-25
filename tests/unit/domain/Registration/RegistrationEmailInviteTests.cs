@@ -139,16 +139,40 @@ public class RegistrationEmailInviteTests
         storedBody.Should().NotContain(invite.Code).And.NotContain("invite=");
         storedBody.Should().Be(sent.Body.Replace(encodedLink, RegistrationEmailService.RemovedInviteLinkText),
             "the stored body is the sent email with only the link replaced");
-        _enrichment.Verify(
-            e => e.EnrichAsync(It.IsAny<Guid>(), It.IsAny<CommunicationDirection>(), It.IsAny<NormalizedMessage>(),
-                It.IsAny<Guid?>(), It.IsAny<CancellationToken>()),
-            Times.Never);
+        // Either EnrichAsync overload (bff-performance-r1 task 010: the send calls the one that carries the owner lookups).
+        _enrichment.Invocations.Should().NotContain(i => i.Method.Name == nameof(ICommunicationEnrichmentService.EnrichAsync));
 
         // No log line carries the code or its hash.
         _log.Lines.Should().NotBeEmpty();
         _log.Lines.Should().NotContain(line => line.Contains(invite.Code, StringComparison.Ordinal)
             || line.Contains(invite.Stored, StringComparison.Ordinal)
             || line.Contains("invite=", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// #4448: the demo welcome email is system mail too. The recipient alone gets the temporary password: it is not stored, not
+    /// enriched, not logged, and not copied to the system mailbox.
+    /// </summary>
+    [Fact]
+    public async Task TheWelcomeEmail_IsStoredWithoutThePassword_AndSentToTheRecipientAlone()
+    {
+        const string password = "Tmp-7f3!<Qx>";
+
+        await Sut().SendWelcomeEmailAsync(
+            Recipient, "Pat", "pat@demo.test", password, "https://demo.test/?a=1", DateTimeOffset.UtcNow.AddDays(14), "Demo");
+
+        var sent = _channel.LastRequest.Should().NotBeNull().And.Subject.As<ChannelSendRequest>().Communication;
+        var encoded = System.Net.WebUtility.HtmlEncode(password);
+        sent.Body.Should().Contain(encoded).And.NotContain("{{", "every placeholder is filled");
+        sent.To.Should().Equal(Recipient);
+        (sent.Cc ?? []).Should().BeEmpty();
+        (sent.Bcc ?? []).Should().BeEmpty("a copy to the system mailbox would carry the password");
+
+        _stored.Should().NotBeNull().And.Subject.As<Entity>().GetAttributeValue<string>("sprk_body")
+            .Should().Be(sent.Body.Replace(encoded, RegistrationEmailService.RemovedPasswordText));
+        _enrichment.Invocations.Should().NotContain(i => i.Method.Name == nameof(ICommunicationEnrichmentService.EnrichAsync));
+        _log.Lines.Should().NotContain(line => line.Contains(password, StringComparison.Ordinal)
+            || line.Contains(encoded, StringComparison.Ordinal));
     }
 
     /// <summary>

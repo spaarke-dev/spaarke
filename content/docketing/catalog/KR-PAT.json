@@ -1,0 +1,20 @@
+{
+  "schemaVersion": "1.0",
+  "catalogId": "KR-PAT",
+  "description": "Draft - not counsel-verified. Action types the task 512 signal maps map to, copied unchanged (code, label, kind, scope, migratedFrom) from the task 203 draft catalog drafts/catalog/MIGRATED-PAT.json, so the maps validate against the release catalog (G512-01).  Codes and labels are legacy-derived proposals; identity is by code and labels are display only.",
+  "assurance": "migrated-draft",
+  "gaps": ["G512-01", "MG-08"],
+  "actionTypes": [
+    {
+      "code": "ACTION.NOTICE_OF_PRELIMINARY_REJECTION_RECEIVED",
+      "label": "Notice of Preliminary Rejection Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["KR"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [2424, 2425]
+    }
+  ],
+  "taskTypes": []
+}

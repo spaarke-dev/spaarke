@@ -187,7 +187,9 @@ public static partial class ProblemDetailsHelper
     /// <param name="reasonCode">Stable machine-readable deny code, <c>{domain}.{area}.{action}.{reason}</c>.</param>
     /// <param name="detail">
     /// Optional. What was actually checked and what would grant it. Defaults to "Access denied", which
-    /// tells the user nothing — supply a real explanation wherever the denying code knows one.
+    /// tells the user nothing — supply a real explanation wherever the denying code knows one. A system failure
+    /// (<see cref="Spaarke.Core.Auth.AuthorizationResult.SystemFailureReasonCode"/>) defaults to <see cref="SystemFailureDetail"/>:
+    /// nobody was denied, the check could not be made (#4489).
     /// <b>It MUST NOT name a cause the denying code did not establish</b>; an authorization layer that
     /// cannot observe a permission must not claim the caller lacks it (spec FR-B03).
     /// </param>
@@ -211,10 +213,14 @@ public static partial class ProblemDetailsHelper
         return Results.Problem(
             title: "Forbidden",
             statusCode: 403,
-            detail: string.IsNullOrWhiteSpace(detail) ? "Access denied" : detail,
+            detail: !string.IsNullOrWhiteSpace(detail) ? detail
+                : reasonCode == Spaarke.Core.Auth.AuthorizationResult.SystemFailureReasonCode ? SystemFailureDetail : "Access denied",
             extensions: extensions
         );
     }
+
+    /// <summary>What a 403 system failure tells the person: one text for every record and every fault, on a read and on a write.</summary>
+    internal const string SystemFailureDetail = "Your permission to do this could not be checked. Try again.";
 
     /// <summary>
     /// The ONE 409 for a record-owner refusal (unified-access-control-r2 task 146): the write was not made because no
@@ -246,6 +252,9 @@ public static partial class ProblemDetailsHelper
                 StringComparison.Ordinal)
                 || string.Equals(refusalCode, Sprk.Bff.Api.Services.Communication.Access.PrivateMessageWriteGuard.CheckUnavailable,
                     StringComparison.Ordinal)
+                // rules-engine task 408b: the engine-event lock's read fault is retryable too.
+                || string.Equals(refusalCode, Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.CheckUnavailable,
+                    StringComparison.Ordinal)
                 ? StatusCodes.Status503ServiceUnavailable
                 : StatusCodes.Status409Conflict,
             detail: $"The {noun} was not saved: {reason ?? "no owner could be resolved"}.",
@@ -261,6 +270,9 @@ public static partial class ProblemDetailsHelper
     {
         Sprk.Bff.Api.Services.Dataverse.RecordOwnerRefusal.PrivateMessageNotFileable => "Private message cannot be filed",
         Sprk.Bff.Api.Services.Communication.Access.PrivateMessageWriteGuard.CheckUnavailable => "Private message check unavailable",
+        // rules-engine task 408b: the engine-event lock is not about an owner either.
+        Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.LockedReasonCode => "Event right and type are fixed",
+        Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.CheckUnavailable => "Event lock check unavailable",
         _ => "Record owner unresolved",
     };
 

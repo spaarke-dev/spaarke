@@ -129,7 +129,8 @@ public class I2_AiSearchTenantIdFilterTests
     /// <para>
     /// <b>Why waive rather than partially fix.</b> Neither call path can supply a tenant today:
     /// the endpoint path reads no claims, and the background path's <c>JobContract</c> has no
-    /// tenant field at all (3 call sites in <c>AttachmentClassificationJobHandler</c>). Filtering
+    /// tenant field at all (its one caller, the attachment-classification job, was deleted by
+    /// spaarke-ai-platform-consolidation-r1 task 032, leaving this service with no caller). Filtering
     /// only the path that happens to have a tenant would turn this assertion green while the job
     /// path still returned unscoped results — a silenced alarm, which is strictly worse than an
     /// honest red. Threading tenant through the job spine is the real fix and is tracked

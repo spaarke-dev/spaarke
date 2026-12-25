@@ -10,7 +10,7 @@
 
 .DESCRIPTION
     The table list and each table's expected state are infrastructure/dataverse/ribbon/NativeCreateRibbons/native-create-surfaces.json
-    (the 22 sprk_ tables of RecordTableRules.All the task 050 decision names, plus sprk_procedureversion). For each table it reads:
+    (the 22 sprk_ tables of RecordTableRules.All the task 050 decision names, plus sprk_procedureversion, sprk_playbookrun, sprk_processingjob, sprk_notificationoutbox, sprk_policy, sprk_policyversion and sprk_rulesimulation). For each table it reads:
 
       QUICK CREATE   GET EntityDefinitions(LogicalName='<t>')?$select=IsQuickCreateEnabled. Expected false on every table.
       ASSIGN         RetrieveEntityRibbon(<t>, All): the EFFECTIVE ribbon, i.e. the platform ribbon with every solution's RibbonDiff
@@ -286,6 +286,9 @@ if ($Verify -and $InputJson) { [Console]::Error.WriteLine('-Verify and -InputJso
 if ($Verify -and [string]::IsNullOrWhiteSpace($EnvironmentUrl)) { [Console]::Error.WriteLine('-Verify needs -EnvironmentUrl.'); exit 2 }
 
 $cfg = Get-Content -Raw -LiteralPath $Config | ConvertFrom-Json
+# A table that is on no environment yet has no surfaces to check (config field 'live').
+foreach ($e in @($cfg.tables | Where-Object { $_.live -eq $false })) { Write-Host "SKIPPED $($e.table): not live yet." }
+$cfg.tables = @($cfg.tables | Where-Object { $_.live -ne $false })
 $observations = @{}
 
 if ($InputJson) {

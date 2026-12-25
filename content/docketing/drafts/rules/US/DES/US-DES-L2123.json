@@ -1,0 +1,101 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "US-DES-L2123",
+  "version": 1,
+  "title": "File Information Disclosure Statement (migrated legacy rule 2123)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [
+    208,
+    2123
+  ],
+  "migrationConfidence": "low",
+  "gaps": [
+    "MG-03",
+    "MG-08",
+    "MG-12",
+    "MS-15"
+  ],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "actionBaseDate"
+  },
+  "scope": {
+    "offices": [
+      "US"
+    ],
+    "ipTypes": [
+      "DESIGN"
+    ]
+  },
+  "match": {
+    "trigger": "ACTION.PUBLICATION_OF_INTERNATIONAL_REGISTRATION",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": [
+          "US-DES-APP",
+          "US-DES-CON",
+          "US-DES-DIV"
+        ]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "US-DES-L2123",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "TASK.FILE_INFORMATION_DISCLOSURE_STATEMENT",
+      "class": "Mandatory",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P3M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "USPTO"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "MAIN",
+      "policy": "each",
+      "closeGate": "Confirm",
+      "closingActions": [
+        {
+          "actionTypeCode": "ACTION.DOCUMENT_IDS",
+          "closeOutcome": "Completed",
+          "target": "allOpen"
+        },
+        {
+          "actionTypeCode": "ACTION.EXAMINATION_SUPPORT_DOCUMENTATION_FILED",
+          "closeOutcome": "Completed",
+          "target": "allOpen"
+        }
+      ],
+      "inferred": true
+    }
+  ],
+  "sources": []
+}

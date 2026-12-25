@@ -495,6 +495,137 @@ public sealed class InterStepState
     public IList<ProvisionedUserRecord>? ProvisionedUsers { get; set; }
 
     /// <summary>
+    /// P2 B (H11b, the Model 1 guest external flag): <c>true</c> only when H11b completed a Model 1 pass with no
+    /// unresolved guest left for review, no H11 guest without a systemuser and no refusal — every guest whose home
+    /// directory is not a customer directory then holds <c>sprk_isexternal = true</c>, read back. <c>false</c> on a
+    /// Model 2 skip and on every H11b stop (gate or failure), so a stale <c>true</c> never survives a later stop. Null
+    /// until H11b first runs. Consumers read it through <c>GuestExternalFlagCleanPass.IsClean(run)</c>, which also
+    /// requires H11b in <see cref="ProvisioningRun.CompletedPhases"/>.
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (same discipline as <see cref="ProvisionedUsers"/>).</remarks>
+    [JsonPropertyName("externalFlagCleanPass")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H11b)]
+    public bool? ExternalFlagCleanPass { get; set; }
+
+    /// <summary>
+    /// P2-C (H11b): the systemuser ids (GUID "D") on which H11b wrote <c>sprk_isexternal = true</c> in THIS run, in any
+    /// pass — kept across gate re-runs so a later pass still knows the run flagged someone. On a stamp not proven fresh a
+    /// non-empty list makes §7.7 step 8 a condition of the owner-go re-check (#3943). Ids only (D15). Recorded and saved
+    /// BEFORE each write is attempted (fail closed: a write that committed but answered an error is still counted). Null
+    /// until H11b first has a flag to write.
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (same discipline as <see cref="ProvisionedUsers"/>).</remarks>
+    [JsonPropertyName("externalFlagWrittenSystemUserIds")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H11b)]
+    public IList<string>? ExternalFlagWrittenSystemUserIds { get; set; }
+
+    /// <summary>
+    /// P2 B (H11b), stamps not proven fresh: the home directory ids (GUID "D") of guests H11b would flag that are not
+    /// customer directories and that no operator has approved in this run — exactly the ids the pending manual gate
+    /// <c>h11b-other-tenant-guests-review</c> lists. Set when that gate is written Pending; null once the operator's
+    /// advance approves them (they move to <see cref="ExternalFlagApprovedOtherTenantIds"/>) or the gate's condition no
+    /// longer holds. Directory ids only (D15).
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (same discipline as <see cref="ProvisionedUsers"/>).</remarks>
+    [JsonPropertyName("externalFlagOtherTenantsUnderReview")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H11b)]
+    public IList<string>? ExternalFlagOtherTenantsUnderReview { get; set; }
+
+    /// <summary>
+    /// P2 B (H11b), stamps not proven fresh: the home directory ids (GUID "D") an operator approved in this run by
+    /// advancing <c>h11b-other-tenant-guests-review</c> (only an advance of that gate, recorded on its
+    /// <see cref="GateEntry.AdvanceRequestedAt"/>, approves). H11b flags a guest of such a directory without asking
+    /// again; a guest of any other non-customer directory stops the run at the gate again. Kept across passes; null until
+    /// the first approval. Directory ids only (D15).
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (same discipline as <see cref="ProvisionedUsers"/>).</remarks>
+    [JsonPropertyName("externalFlagApprovedOtherTenantIds")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H11b)]
+    public IList<string>? ExternalFlagApprovedOtherTenantIds { get; set; }
+
+    /// <summary>
+    /// P2 (H7b, S30): the id (GUID "D") of the External Collaborators business unit H7b CREATED in this run. A resume after
+    /// a partial write finishes that unit (removes the roles Dataverse gave its new default team) instead of quarantining
+    /// it; a unit H7b did not create keeps the quarantine. Null when this run created none.
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (same discipline as <see cref="ProvisionedUsers"/>).</remarks>
+    [JsonPropertyName("externalCollaboratorsCreatedUnitId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H7b)]
+    public string? ExternalCollaboratorsCreatedUnitId { get; set; }
+
+    /// <summary>
+    /// P2 (H7b, S30): the id (GUID "D") of the External Collaborator role H7b CREATED in this run. A resume after a partial
+    /// write finishes that role (adds the missing declared privileges, removes the injected extras) instead of quarantining
+    /// it; a role H7b did not create keeps the quarantine. Null when this run created none.
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (same discipline as <see cref="ProvisionedUsers"/>).</remarks>
+    [JsonPropertyName("externalCollaboratorsCreatedRoleId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H7b)]
+    public string? ExternalCollaboratorsCreatedRoleId { get; set; }
+
+    /// <summary>
+    /// H2a: the NAMES (never a value) of the app settings production held when H2a FIRST read them in this run, before any
+    /// redeploy. Written once and never replaced: a repeated H2a, and H13 at the end, compare with this list, because the value
+    /// of a setting that is gone cannot be read again. Empty = there was no App Service yet; null = H2a has not read them.
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (#4645).</remarks>
+    [JsonPropertyName("productionAppSettingNames")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H2a)]
+    public List<string>? ProductionAppSettingNames { get; set; }
+
+    /// <summary>
+    /// H2a: the NAMES of the app settings production held whose value the customer template changed (the template's own names
+    /// win). Null = not known yet, or an attempt stopped before it could compare.
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (#4645).</remarks>
+    [JsonPropertyName("appSettingNamesChangedByTemplate")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H2a)]
+    public List<string>? AppSettingNamesChangedByTemplate { get; set; }
+
+    /// <summary>
+    /// H4b: the settings lists it wrote whole in this run (the base names it passes as exclusive lists). It removes every other
+    /// setting under them on purpose, so those names do not count as missing.
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (#4645).</remarks>
+    [JsonPropertyName("rewrittenAppSettingLists")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H4b)]
+    public List<string>? RewrittenAppSettingLists { get; set; }
+
+    /// <summary>
+    /// H7c: the id (GUID "D") of the Direct-message business unit H7c CREATED in this run and has not verified yet, saved the
+    /// moment the create returned. A resume finishes that unit instead of refusing it; a unit H7c did not create keeps the
+    /// refusal. Null when there is none, and again once H7c completes.
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (same discipline as <see cref="ExternalCollaboratorsCreatedUnitId"/>).</remarks>
+    [JsonPropertyName("directMessageCreatedUnitId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H7c)]
+    public string? DirectMessageCreatedUnitId { get; set; }
+
+    /// <summary>H7c: as <see cref="DirectMessageCreatedUnitId"/>, for the Direct-message owner team.</summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (same discipline as <see cref="ExternalCollaboratorsCreatedUnitId"/>).</remarks>
+    [JsonPropertyName("directMessageCreatedTeamId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H7c)]
+    public string? DirectMessageCreatedTeamId { get; set; }
+
+    /// <summary>H7c: as <see cref="DirectMessageCreatedUnitId"/>, for the Direct-message owner role (the root role).</summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (same discipline as <see cref="ExternalCollaboratorsCreatedUnitId"/>).</remarks>
+    [JsonPropertyName("directMessageCreatedRoleId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H7c)]
+    public string? DirectMessageCreatedRoleId { get; set; }
+
+    /// <summary>
     /// The stamp's own BFF base URL — the production slot H9 deployed to and health-probed
     /// (<c>https://{appServiceName}.azurewebsites.net</c>, no <c>/api</c> suffix). Task 245b: H7 writes it
     /// as <c>sprk_BffApiBaseUrl</c>, H13 probes it.
@@ -514,4 +645,47 @@ public sealed class InterStepState
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     [ProducedBy(HandlerIds.H9)]
     public string? BffBuildId { get; set; }
+
+    /// <summary>
+    /// P3 (uac-r2 ruling 5): the commit the deployed BFF build was made from — the CI artifact manifest's <c>sha</c>
+    /// (publish-bff-artifact.yml SOURCE_SHA). Written by H9 with <see cref="BffBuildId"/>; H11c requires it.
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (P3, 2026-12-10).</remarks>
+    [JsonPropertyName("bffSourceSha")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H9)]
+    public string? BffSourceSha { get; set; }
+
+    /// <summary>
+    /// P3 (uac-r2 ruling 5): the deployed build's manifest <c>requiredAncestors</c> map — name → { sha, isAncestor }, computed
+    /// by CI from config/bff-required-ancestors.json. Written by H9 on every successful deploy (null when the manifest has
+    /// no map: a build published before P3), so a later deploy never leaves an older build's map behind. H11c refuses at a
+    /// named manual gate unless the "placement-job-3786" entry is present, matches the file's sha and is an ancestor.
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (P3, 2026-12-10).</remarks>
+    [JsonPropertyName("bffRequiredAncestors")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [Newtonsoft.Json.JsonConverter(typeof(NewtonsoftVerbatimKeysDictionaryConverter<BffRequiredAncestor>), false, true)] // names verbatim (task 165); null stays null
+    [ProducedBy(HandlerIds.H9)]
+    public IDictionary<string, BffRequiredAncestor>? BffRequiredAncestors { get; set; }
+
+    /// <summary>
+    /// #4203 (H9b): what this run leaves for a person to do, although it completes. A run with an entry here is reported as
+    /// "completed, N item(s) owed", never as a plain success: H13 logs it and the hand-off report lists it. Null when nothing
+    /// is owed; every later run works it out again.
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (#4203, 2026-12-23).</remarks>
+    [JsonPropertyName("owedItems")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H9b)]
+    public IList<OwedItem>? OwedItems { get; set; }
+
+    /// <summary>
+    /// Fields of the stored document this build does not know, written by a newer one: read and written back unchanged, so a
+    /// host that is one release behind does not drop them. Cosmos's own <c>_</c> fields are not kept. Null when there are none.
+    /// </summary>
+    [JsonIgnore]
+    [Newtonsoft.Json.JsonExtensionData]
+    [NoProducer("Fields of a newer build, carried through unread.")]
+    public IDictionary<string, Newtonsoft.Json.Linq.JToken>? UnknownFields { get; set; }
 }

@@ -1,0 +1,126 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-CTNF-006",
+  "synthetic": true,
+  "channel": "emailWithAttachment",
+  "email": {
+    "from": "USPTO Patent Center Notices <no-reply@notices.uspto.example>",
+    "to": [
+      "docketing@tavistock-rune.example"
+    ],
+    "sentAt": "2026-02-23T07:29:00Z",
+    "subject": "Non-Final Rejection - Application 18/461975",
+    "body": "Please find attached the official communication for application 18/461975.\nThe full text is in the attached PDF. No further action has been taken on our side.\n\nDocket system notice, do not reply."
+  },
+  "attachments": [
+    {
+      "fileName": "communication-006.pdf",
+      "contentType": "application/pdf",
+      "textSource": "pdfText",
+      "text": "United States Patent and Trademark Office\nNon-Final Rejection\nDocument Code: CTNF\nMail Date: 20 Feb 2026\nApplication No.: 18/461975\nExaminer: Isolde Brannock    Art Unit: 2944\nApplicant: Quillon Drift Analytics Inc.\nAttorney Docket No.: TSM-8582\n\nClaims 1-9, 13 are rejected for the reasons given in the detailed action below. This action is not made final.\n\nApplicant is given 3 months from the date this action was mailed to file a complete reply. Extensions may be purchased under the fee schedule, but the reply cannot be filed later than SIX MONTHS from the mailing date. A reply that leaves a ground of rejection unaddressed may be treated as non-responsive.\n\nThis application is a continuation of earlier application 16/643,425, which is not the subject of this action.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+    }
+  ],
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.OA.NONFINAL.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "documentCode",
+      "signals": [
+        {
+          "kind": "ifwDocumentCode",
+          "value": "CTNF",
+          "span": {
+            "part": "attachment.0",
+            "start": 77,
+            "end": 81,
+            "text": "CTNF"
+          }
+        },
+        {
+          "kind": "titlePhrase",
+          "value": "Non-Final Rejection",
+          "span": {
+            "part": "email.subject",
+            "start": 0,
+            "end": 19,
+            "text": "Non-Final Rejection"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-02-20",
+      "span": {
+        "part": "attachment.0",
+        "start": 93,
+        "end": 104,
+        "text": "20 Feb 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "attachment.0",
+          "start": 378,
+          "end": 386,
+          "text": "3 months"
+        }
+      },
+      {
+        "name": "statutoryMax",
+        "value": "P6M",
+        "span": {
+          "part": "attachment.0",
+          "start": 543,
+          "end": 553,
+          "text": "SIX MONTHS"
+        }
+      },
+      {
+        "name": "claimsRejected",
+        "value": [
+          "1-9",
+          "13"
+        ],
+        "span": {
+          "part": "attachment.0",
+          "start": 254,
+          "end": 261,
+          "text": "1-9, 13"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "18461975",
+      "span": {
+        "part": "email.subject",
+        "start": 34,
+        "end": 43,
+        "text": "18/461975"
+      },
+      "distractors": [
+        {
+          "numberKind": "applicationNumber",
+          "normalised": "16643425",
+          "span": {
+            "part": "attachment.0",
+            "start": 724,
+            "end": 734,
+            "text": "16/643,425"
+          }
+        }
+      ]
+    },
+    "variant": [
+      "multi-number",
+      "day-month-date",
+      "attachment"
+    ]
+  }
+}

@@ -129,7 +129,7 @@ public sealed class InvoiceResolutionService : IInvoiceResolutionService
             }
 
             var versionIds = chosenByDate.Values.SelectMany(v => v.Keys).Distinct().ToList();
-            rates = versionIds.Count > 0 ? await ReadRatesAsync(rateFirm, versionIds, dated.Min(), dated.Max(), ct) : [];
+            rates = versionIds.Count > 0 ? await ReadRatesAsync(_entities, rateFirm, versionIds, dated.Min(), dated.Max(), ct) : [];
         }
 
         // ── Assemble: per line, per field. ──────────────────────────────────────────────────────────────────
@@ -281,7 +281,7 @@ public sealed class InvoiceResolutionService : IInvoiceResolutionService
         query.AddOrder("sprk_timekeeperid", OrderType.Ascending);
 
         var rows = new List<RosterEntry>();
-        await foreach (var row in PagesAsync(query, ct))
+        await foreach (var row in PagesAsync(_entities, query, ct))
         {
             rows.Add(new RosterEntry(
                 row.Id,
@@ -301,13 +301,14 @@ public sealed class InvoiceResolutionService : IInvoiceResolutionService
         Dictionary<DateOnly, IReadOnlyDictionary<Guid, ProcedureRank>> chosenByDate, DateOnly? date) =>
         date is { } d && chosenByDate.TryGetValue(d, out var chosen) ? chosen : new Dictionary<Guid, ProcedureRank>();
 
-    private async Task<IReadOnlyList<RateRow>> ReadRatesAsync(
-        Guid firmId, IReadOnlyCollection<Guid> procedureVersionIds, DateOnly earliest, DateOnly latest, CancellationToken ct)
+    /// <summary>The Published rates of the given versions, read as billing reads them; the publishes ask it too (ISS-083).</summary>
+    internal static async Task<IReadOnlyList<RateRow>> ReadRatesAsync(
+        IGenericEntityService entities, Guid firmId, IReadOnlyCollection<Guid> procedureVersionIds, DateOnly earliest, DateOnly latest, CancellationToken ct)
     {
         var query = BuildRateQuery(firmId, procedureVersionIds, earliest, latest);
 
         var rows = new List<RateRow>();
-        await foreach (var row in PagesAsync(query, ct))
+        await foreach (var row in PagesAsync(entities, query, ct))
         {
             rows.Add(new RateRow(
                 RateId: row.Id,
@@ -380,13 +381,13 @@ public sealed class InvoiceResolutionService : IInvoiceResolutionService
         return overlap;
     }
 
-    private async IAsyncEnumerable<Entity> PagesAsync(
-        QueryExpression query, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    private static async IAsyncEnumerable<Entity> PagesAsync(
+        IGenericEntityService entities, QueryExpression query, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
     {
         while (true)
         {
             ct.ThrowIfCancellationRequested();
-            var page = await _entities.RetrieveMultipleAsync(query, ct);
+            var page = await entities.RetrieveMultipleAsync(query, ct);
             foreach (var entity in page.Entities)
             {
                 yield return entity;

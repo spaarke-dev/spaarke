@@ -22,10 +22,10 @@ export interface ICommunicationAttachmentsHostProps {
 }
 
 export const CommunicationAttachmentsHost: React.FC<ICommunicationAttachmentsHostProps> = ({ context, version }) => {
-  const { theme, isDark } = usePcfTheme(context);
+  const { theme, colorSchemeClassName } = usePcfTheme(context);
 
   return (
-    <FluentProvider theme={theme} style={{ height: '100%', width: '100%', colorScheme: isDark ? 'dark' : 'light' }}>
+    <FluentProvider theme={theme} className={colorSchemeClassName} style={{ height: '100%', width: '100%' }}>
       <CommunicationAttachmentsApp context={context} version={version} />
     </FluentProvider>
   );

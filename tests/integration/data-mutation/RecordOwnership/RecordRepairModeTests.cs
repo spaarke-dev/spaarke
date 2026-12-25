@@ -6,6 +6,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.FieldMapping;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Ai.Membership;
 using Sprk.Bff.Api.Services.Ai.Membership.Events;
@@ -647,6 +648,37 @@ public sealed partial class RecordRepairModeTests
             .Which.ReasonCode.Should().Be(RecordRepairReason.MappingUnavailable);
     }
 
+    /// <summary>uac-r2 condition 4.8: when the shared mapping member itself stops, Repair says the row could not be mapped, never that
+    /// there was nothing to map, and asks again.</summary>
+    [Fact]
+    public async Task WhenTheSharedMappingStops_RepairSaysTheRowCouldNotBeMapped()
+    {
+        var id = _world.EventUnderTheMatter(clientName: null, practiceArea: null, priority: null, indexed: true);
+        _world.Map("sprk_matter", "sprk_event", RepairWorld.CopyLookup("sprk_person", "sprk_link", 1));
+        _world.Directory.Row("sprk_matter", RepairWorld.Matter)["sprk_person"] = new EntityReference("contact", Guid.NewGuid());
+        _world.ColumnOverrides[("sprk_event", "sprk_link")] = RepairWorld.Typed("sprk_link", "Lookup") with { Targets = new Unreadable() };
+
+        var outcome = await _world.RepairAsync("sprk_event", id);
+
+        var mapping = outcome.Fields.Should().ContainSingle(f => f.Part == RecordRepairPart.Mapping).Subject;
+        (mapping.State, mapping.ReasonCode).Should().Be((RecordRepairFieldState.Skipped, RecordRepairReason.MappingUnavailable));
+        outcome.Warnings.Should().Contain(RecordCreationService.MappingFaulted);
+        outcome.NeedsRetry.Should().BeTrue();
+        _world.Writes.SelectMany(w => w.Fields.Keys).Should().NotContain("sprk_link");
+    }
+
+    /// <summary>A list that cannot be read: it faults the shared member, outside any one rule.</summary>
+    private sealed class Unreadable : IReadOnlyList<string>
+    {
+        public int Count => throw new InvalidOperationException("Test: the member stops.");
+
+        public string this[int index] => throw new InvalidOperationException("Test: the member stops.");
+
+        public IEnumerator<string> GetEnumerator() => throw new InvalidOperationException("Test: the member stops.");
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
     [Fact]
     public async Task ALeafRowInAnotherBusinessUnit_IsReOwned_NoRowInheritsAccessThroughIt()
     {
@@ -980,6 +1012,57 @@ public sealed partial class RecordRepairModeTests
             .Should().Be(InheritedAccessPermission.AppOnlyDocumentLinkWriteReasonCode);
     }
 
+    /// <summary>A lookup that counts for the Secure decision only is no filing parent: a copy filed under a matter maps from the
+    /// matter, and one that holds only that lookup maps nothing.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ADocumentHoldingASecureOnlyLookup_MapsFromItsFilingParentOnly(bool filedUnderTheMatter)
+    {
+        _world.Map("sprk_matter", "sprk_document", RepairWorld.DefaultText("sprk_documentdescription", "From the matter", 1));
+        _world.Map("sprk_document", "sprk_document", RepairWorld.DefaultText("sprk_documentdescription", "From the document", 1));
+        var id = _world.DocumentCopyOf(_world.DocumentUnderTheMatter(indexName: null, index: null), filedUnderTheMatter);
+
+        var outcome = await _world.RepairAsync("sprk_document", id);
+
+        if (filedUnderTheMatter)
+        {
+            _world.Writes.Should().ContainSingle().Which.Fields["sprk_documentdescription"].Should().Be("From the matter");
+            Field(outcome, RecordRepairPart.Mapping, "sprk_documentdescription").State.Should().Be(RecordRepairFieldState.Repaired);
+        }
+        else
+        {
+            _world.Writes.SelectMany(w => w.Fields.Keys).Should().NotContain("sprk_documentdescription");
+            outcome.Fields.Should().ContainSingle(f => f.Part == RecordRepairPart.Mapping)
+                .Which.State.Should().Be(RecordRepairFieldState.Skipped);
+        }
+    }
+
+    /// <summary>The lookup that is no filing parent still counts for the Secure decision: a document filed under an ordinary matter
+    /// whose canonical is Secure gets nothing mapped until the Secure team owns it, then it maps from the matter.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ADocumentWithASecureCanonical_MapsFromItsMatter_OnlyOnceTheSecureTeamOwnsIt(bool ownedByTheSecureTeam)
+    {
+        _world.Map("sprk_matter", "sprk_document", RepairWorld.DefaultText("sprk_documentdescription", "From the matter", 1));
+        var id = _world.DocumentCopyOf(_world.SecureDocument(), filedUnderTheMatter: true, ownedByTheSecureTeam);
+
+        var outcome = await _world.RepairAsync("sprk_document", id);
+
+        if (ownedByTheSecureTeam)
+        {
+            _world.Writes.Should().ContainSingle().Which.Fields["sprk_documentdescription"].Should().Be("From the matter");
+            Field(outcome, RecordRepairPart.Mapping, "sprk_documentdescription").State.Should().Be(RecordRepairFieldState.Repaired);
+        }
+        else
+        {
+            _world.Writes.SelectMany(w => w.Fields.Keys).Should().NotContain("sprk_documentdescription");
+            outcome.Fields.Should().ContainSingle(f => f.Part == RecordRepairPart.Mapping)
+                .Which.ReasonCode.Should().Be(RecordRepairReason.MappingSourceSecure);
+        }
+    }
+
     [Fact]
     public async Task ADocumentsAccessPermission_IsStillRefusedByRepair_TheCreateTimeFillOnlyExemptionDoesNotLeak()
     {
@@ -1069,6 +1152,11 @@ public sealed partial class RecordRepairModeTests
     [Fact]
     public async Task AMappingRuleTargetingTheSearchIndex_IsNeverApplied_AndRepairWritesNoIndex()
     {
+        // Data-onboarding task 015 slice 4c: Repair protects the shared set (RecordColumnSets.SearchIndexColumns), and this test
+        // maps a rule onto every member of it.
+        Spaarke.Dataverse.Invariants.RecordColumnSets.SearchIndexColumns
+            .Should().BeEquivalentTo(["sprk_searchindexname", "sprk_ai_search_index"], "the rules below target every shared index column");
+
         var matter = _world.Directory.Row("sprk_matter", RepairWorld.Matter);
         matter["sprk_searchindexname"] = RepairWorld.GeneralIndexName;
         matter["sprk_ai_search_index"] = new EntityReference("sprk_aisearchindex", RepairWorld.GeneralIndex);
@@ -1551,6 +1639,17 @@ internal sealed partial class RepairWorld
         return id;
     }
 
+    /// <summary>A row of <paramref name="table"/> filed under the matter, owned by the child unit's team.</summary>
+    public Guid UnderTheMatter(string table)
+    {
+        var id = Guid.NewGuid();
+        Directory.WithRecord(table, id, Directory.ChildBu, owningTeam: Directory.ChildTeam, extra: new Dictionary<string, object>
+        {
+            [table == "sprk_document" ? "sprk_matter" : "sprk_regardingmatter"] = new EntityReference("sprk_matter", Matter),
+        });
+        return id;
+    }
+
     /// <summary>A document filed under the matter, owned by the child unit's team, with the search-index values given.</summary>
     public Guid DocumentUnderTheMatter(string? indexName, Guid? index)
     {
@@ -1561,6 +1660,28 @@ internal sealed partial class RepairWorld
         if (index is { } catalog)
             extra["sprk_ai_search_index"] = new EntityReference("sprk_aisearchindex", catalog);
         Directory.WithRecord("sprk_document", id, Directory.ChildBu, owningTeam: Directory.ChildTeam, extra: extra);
+        return id;
+    }
+
+    /// <summary>A document that holds the Secure-only link to <paramref name="canonical"/>, owned by the child unit's team.</summary>
+    public Guid DocumentCopyOf(Guid canonical, bool filedUnderTheMatter, bool ownedByTheSecureTeam = false)
+    {
+        var id = Guid.NewGuid();
+        var extra = new Dictionary<string, object> { ["sprk_canonicaldocument"] = new EntityReference("sprk_document", canonical) };
+        if (filedUnderTheMatter)
+            extra["sprk_matter"] = new EntityReference("sprk_matter", Matter);
+        Directory.WithRecord("sprk_document", id, ownedByTheSecureTeam ? Directory.SecureBu : Directory.ChildBu,
+            owningTeam: ownedByTheSecureTeam ? Directory.SecureNamedTeam : Directory.ChildTeam, extra: extra);
+        return id;
+    }
+
+    /// <summary>A document filed under the secure matter and owned by the Secure team.</summary>
+    public Guid SecureDocument()
+    {
+        var id = Guid.NewGuid();
+        Directory.WithSecureRoot("sprk_matter", SecureMatter)
+            .WithRecord("sprk_document", id, Directory.SecureBu, owningTeam: Directory.SecureNamedTeam,
+                extra: new Dictionary<string, object> { ["sprk_matter"] = new EntityReference("sprk_matter", SecureMatter) });
         return id;
     }
 
@@ -1883,6 +2004,7 @@ internal sealed partial class RepairWorld
                 ?? CascadeChildAnswer(query) // task 052f: a per-row Assign-cascade child read
                 ?? SecureUnitAnswer(query) // task 052g: the guard's read of the Secure Record unit, when a test faults it
                 ?? PrivateMessageReadAnswer(query) // fm task 056: the private-message guard's read, when a test faults it
+                ?? EngineEventLockReadAnswer(query) // rules-engine task 408b: the engine-event lock's origin read, when a test faults it
                 ?? (ThreadReadFault is { } threadFault && query.EntityName == RecordThreadFiling.ThreadTable
                     ? Task.FromException<EntityCollection>(threadFault)
                     : Task.FromResult(Directory.Answer(query))));
@@ -2098,6 +2220,8 @@ internal sealed partial class RepairWorld
                     {
                         if (row.Attributes.TryGetValue(column, out var value))
                             copy[column] = value;
+                        if (row.FormattedValues.TryGetValue(column, out var label))
+                            copy.FormattedValues[column] = label; // a choice's label comes back with it
                     }
 
                     return copy;

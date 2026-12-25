@@ -140,52 +140,6 @@ export interface ParentEntityContext {
 }
 
 /**
- * Request payload for `SdapApiClient.indexFile()` / `IndexFileOperation`.
- * Triggers sync OBO indexing of a SPE-resident file into Azure AI Search.
- *
- * Pattern: writer-identity matching (Pattern 4) — the same user who wrote the
- * file via OBO MUST be the caller indexing it via OBO. Used by wizards after
- * a successful PUT to `/api/obo/records/{entityLogicalName}/{recordId}/files/{path}` (or
- * `/api/obo/me/files/{path}`). The container-keyed route this used to name was deleted by task 076.
- */
-export interface IndexFileRequest {
-  /** SPE drive ID (NOT the container ID — these are different). */
-  driveId: string;
-
-  /** SPE drive item ID (returned from a prior upload). */
-  itemId: string;
-
-  /** File name with extension — used for format detection. */
-  fileName: string;
-
-  /** Tenant ID for multi-tenant index routing. */
-  tenantId: string;
-
-  /** Optional Dataverse `sprk_document` record GUID linked to this file. */
-  documentId?: string;
-
-  /** Optional parent entity context for entity-scoped search. */
-  parentEntity?: ParentEntityContext;
-
-  // No search index is named here: the server's index-file request has no such member and the index follows the
-  // document's content type (field-mapping-server-write-path-r1 FR-40). A client that names one is a regression.
-}
-
-/**
- * Result returned by `SdapApiClient.indexFile()`.
- */
-export interface IndexFileResult {
-  /** True when indexing succeeded end-to-end (chunks written to AI Search). */
-  success: boolean;
-
-  /** Number of chunks indexed (when `success` is true). */
-  chunksIndexed?: number;
-
-  /** Error message when `success` is false. */
-  errorMessage?: string;
-}
-
-/**
  * Result returned by `SdapApiClient.attachDocumentFile()` — the pointer the BFF stamped on the
  * document (unified-access-control-r2 task 166 f1).
  */

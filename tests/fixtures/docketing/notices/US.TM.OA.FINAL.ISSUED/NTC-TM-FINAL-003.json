@@ -1,0 +1,95 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-FINAL-003",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Odalys Pemberton-Ng <odalys@tavistock-rune.example>",
+    "to": [
+      "docketing@tavistock-rune.example"
+    ],
+    "sentAt": "2026-07-20T19:18:00Z",
+    "subject": "FW: Final Office Action - Serial 97/403,193",
+    "body": "FYI\n\nForwarding for docketing, please process.\n\nOdalys Pemberton-Ng\nTavistock Rune IP Group\n\n---------- Forwarded message ----------\nFrom: USPTO Trademark Notices <no-reply@tmnotices.uspto.example>\nDate: July 20, 2026\nSubject: Official communication\n\nUnited States Patent and Trademark Office\nFinal Office Action\nSerial Number: 97/403,193\nMark: PLINTHORPE\nIssue Date: July 17, 2026\nApplicant: Sablecrest Diagnostics Inc.\nAttorney Docket No.: OKR-5780\n\nFinal Office Action\n\nThe refusals and requirements made in the earlier action are continued and made final: the identification of goods is indefinite; a disclaimer of descriptive wording is required.\n\nThe applicant must respond, by request for reconsideration or by appeal, within three (3) months of the issue date. Failure to respond will result in abandonment.\n\nGoods and services: Class 30: roasted coffee and tea blends.\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.OA.FINAL.ISSUED",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Final Office Action",
+          "span": {
+            "part": "email.subject",
+            "start": 4,
+            "end": 23,
+            "text": "Final Office Action"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-07-17",
+      "span": {
+        "part": "email.body",
+        "start": 368,
+        "end": 381,
+        "text": "July 17, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "email.body",
+          "start": 733,
+          "end": 749,
+          "text": "three (3) months"
+        }
+      },
+      {
+        "name": "refusalGrounds",
+        "value": [
+          "IDENTIFICATION_INDEFINITE",
+          "DISCLAIMER_REQUIRED"
+        ],
+        "span": {
+          "part": "email.body",
+          "start": 560,
+          "end": 650,
+          "text": "the identification of goods is indefinite; a disclaimer of descriptive wording is required"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "PLINTHORPE",
+        "span": {
+          "part": "email.body",
+          "start": 345,
+          "end": 355,
+          "text": "PLINTHORPE"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97403193",
+      "span": {
+        "part": "email.subject",
+        "start": 33,
+        "end": 43,
+        "text": "97/403,193"
+      }
+    },
+    "variant": [
+      "forwarded-paste",
+      "title-only"
+    ]
+  }
+}

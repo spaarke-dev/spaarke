@@ -9,6 +9,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IDataverseClient } from '@spaarke/ui-components/services/IDataverseClient';
 import { CachingDataverseClient } from '../src/services/cachingDataverseClient';
+import { hostGridMetadataFor } from '../src/api/hostGridMetadata';
 
 const CONFIG_ID = '3F2504E0-4F89-11D3-9A0C-0305E82C3301';
 const COLS = ['sprk_name', 'sprk_configjson'];
@@ -328,5 +329,32 @@ describe('gridDataverseClient — the cache is wired into the adapter', () => {
     clearGridClientCache();
     await gridDataverseClient.retrieveEntityMetadata('sprk_matter');
     expect(adapter.urls).toHaveLength(3);
+  });
+
+  it('host-described entities (sprk_event, sprk_storedfile) are answered from the host with the cache in place: no BFF call, before and after sign-out, while a Dataverse entity beside them is still cached once', async () => {
+    const { gridDataverseClient, clearGridClientCache } = await import('../src/services/gridDataverseClient');
+    const hostCalls = (): string[] =>
+      adapter.urls.filter(u => u.includes('/metadata/sprk_event') || u.includes('/metadata/sprk_storedfile'));
+    const count = (needle: string) => adapter.urls.filter(u => u.includes(needle)).length;
+
+    for (let visit = 0; visit < 2; visit++) {
+      // Must-fire: the host's own typed definition, not a BFF answer (the fake BFF answers an empty attribute set).
+      expect(await gridDataverseClient.retrieveEntityMetadata('sprk_event')).toEqual(hostGridMetadataFor('sprk_event'));
+      expect(await gridDataverseClient.retrieveEntityMetadata('sprk_storedfile', ['sprk_name'])).toEqual(
+        hostGridMetadataFor('sprk_storedfile')
+      );
+      // Must-not-fire pair: a Dataverse entity is still read through the session cache (one request over both visits).
+      await gridDataverseClient.retrieveEntityMetadata('sprk_matter');
+    }
+    expect(hostCalls()).toEqual([]);
+    expect(count('/api/dataverse/metadata/sprk_matter')).toBe(1);
+
+    // Sign-out empties the cache; the host answers need no backend, token or cache, so they are unchanged, and the Dataverse entity
+    // is fetched again.
+    clearGridClientCache();
+    expect(await gridDataverseClient.retrieveEntityMetadata('sprk_event')).toEqual(hostGridMetadataFor('sprk_event'));
+    await gridDataverseClient.retrieveEntityMetadata('sprk_matter');
+    expect(hostCalls()).toEqual([]);
+    expect(count('/api/dataverse/metadata/sprk_matter')).toBe(2);
   });
 });

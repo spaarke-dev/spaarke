@@ -97,7 +97,7 @@ Spaarke.Document.Config = {
     },
 
     // Version
-    version: "1.28.3",
+    version: "1.28.4",
 
     // Document Status Codes (statuscode field values)
     statusCode: {
@@ -1776,9 +1776,12 @@ Spaarke.Document.canDownload = function(primaryControl) {
 // =============================================================================
 
 /**
- * Refresh form and ribbon - called from ribbon button
- * Simple wrapper for form refresh with ribbon update
+ * Refresh form and ribbon - called from the form's Refresh button (the only Refresh on the Document form: the platform
+ * Refresh is hidden there, command-bar decision 14). A user who refreshes a form with unsaved edits wants them gone, not
+ * saved, so this asks first ("Discard and refresh" / "Cancel") and refreshes WITHOUT saving; refreshForm (refresh(true),
+ * used after check-in/check-out) is not used here.
  * @param {object} primaryControl - Form context
+ * @returns {Promise} Settles when the refresh is done or cancelled
  */
 Spaarke.Document.refreshDocument = function(primaryControl) {
     var formContext = primaryControl;
@@ -1787,14 +1790,36 @@ Spaarke.Document.refreshDocument = function(primaryControl) {
         var docInfo = Spaarke.Document.Utils.getDocumentInfo(formContext);
         console.log("[Spaarke.Document] Refresh requested for:", docInfo.id, docInfo.name);
 
-        // Clear checkout status cache to get fresh data
-        Spaarke.Document.clearCheckoutStatusCache(docInfo.id);
+        var dirty = false;
+        try {
+            dirty = !!(formContext.data && formContext.data.getIsDirty && formContext.data.getIsDirty());
+        } catch (e) {
+            dirty = false;
+        }
+        var proceed = dirty
+            ? Promise.resolve(Xrm.Navigation.openConfirmDialog({
+                title: "Unsaved changes",
+                text: "This document has unsaved changes. Refreshing discards them.",
+                confirmButtonLabel: "Discard and refresh",
+                cancelButtonLabel: "Cancel"
+            })).then(function(result) { return !!(result && result.confirmed); }, function() { return false; })
+            : Promise.resolve(true);
 
-        // Refresh form data and ribbon
-        Spaarke.Document.refreshForm(formContext, docInfo.id);
+        return proceed.then(function(go) {
+            if (!go) return;
+            // Clear checkout status cache to get fresh data
+            Spaarke.Document.clearCheckoutStatusCache(docInfo.id);
+            return Promise.resolve(formContext.data.refresh(false)).then(function() {
+                formContext.ui.refreshRibbon();
+            }, function(refreshError) {
+                console.warn("[Spaarke.Document] Refresh failed; reopening the record:", refreshError);
+                Xrm.Navigation.navigateTo({ pageType: "entityrecord", entityName: "sprk_document", entityId: docInfo.id });
+            });
+        });
 
     } catch (error) {
         console.error("[Spaarke.Document] Refresh error:", error);
+        return Promise.resolve();
     }
 };
 

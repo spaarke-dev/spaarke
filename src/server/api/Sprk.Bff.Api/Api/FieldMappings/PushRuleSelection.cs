@@ -1,4 +1,5 @@
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.FieldMapping;
 using Sprk.Bff.Api.Services.Ai.Membership;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse.FieldMapping;
@@ -132,9 +133,13 @@ internal static class PushRuleSelection
 
     /// <summary>DI-053: the warning naming a rule skipped for its typed-writer target: the target column and the refusal code,
     /// never a value. The create's wording for the same skip.</summary>
+    /// <remarks>Task 015 slice 4b commit 3: a target refused as malformed is not "managed by the server"; it gets its own words
+    /// (<see cref="Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.MalformedMappingTargetSkipped"/>).</remarks>
     internal static string TypedWriterTargetWarning(string targetField, string refusalCode) =>
-        $"Field-mapping rule targeting \"{targetField}\" was skipped: that field is managed by the server and cannot be " +
-        $"set by a field-mapping rule ({refusalCode}).";
+        refusalCode == Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.ColumnKeyMalformedReasonCode
+            ? Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.MalformedMappingTargetSkipped(targetField)
+            : $"Field-mapping rule targeting \"{targetField}\" was skipped: that field is managed by the server and cannot be " +
+              $"set by a field-mapping rule ({refusalCode}).";
 
     /// <summary>The warning naming a Copy rule skipped because its Sync Mode is not Manual Refresh: the target column only,
     /// never a value, with fixed text.</summary>

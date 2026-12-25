@@ -1,0 +1,146 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="502" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>USPTO ODP poller</title>
+    <phase>1 Phase 1 intake and auto docketing (workstream E)</phase>
+    <gate>startable after 209 and 500; poll schedule waits for U-12</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags include bff-api and job; a new external-API scheduled job with a Key Vault secret and rate-limit handling.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Single connector with an explicit job reference and fully specified behaviour; no cross-cutting change.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W10c</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>209, 500</deps>
+    <tags>bff-api, job</tags>
+    <estimated-effort>6-8 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add an IScheduledJob that polls the USPTO Open Data Portal for the patent application events of watched US rights. Application numbers are normalised with IpNumberNormalizer. Events map through the signal map (tasks 209 and 115) to yellow candidates (task 500). This is the first Connect-shaped poller (design section 9.3): a cursor per right, rate-limit-aware backoff, and an API key from Key Vault (task 704).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in ASP.NET Core Minimal APIs, .NET 10, Dataverse write paths and background jobs.</role>
+  <goal>Services/Rules/Connectors/Odp/ and Services/Rules/Connectors/ConnectorCursor.cs exist; RulesModule.Connectors.cs registers the job behind a feature flag that ships disabled; tests with recorded synthetic responses under tests/fixtures/docketing/signals/odp/ cover the criteria below.</goal>
+
+  <context>
+    <background>FR-30. US patent events are not docketed automatically without it. The schedule and rate limits come from configuration with conservative defaults until U-12 is answered. The poller ships disabled behind a feature flag; task 704 enables it. The key is read from Key Vault and never logged. ADR-001 Path C: the Power Platform USPTO connector is not used; BFF pollers instead.</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Rules/Connectors/Odp/ (OdpPollerJob, OdpClient, OdpEventMapper)</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Rules/Connectors/ConnectorCursor.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/RulesModule.Connectors.cs</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Connectors/Odp/</file>
+      <file role="new">tests/fixtures/docketing/signals/odp/ (recorded synthetic responses)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Access/SecureRootInheritanceJob.cs (scheduled job)</file>
+      <file role="canonical-reference">the IP module&apos;s IpNumberNormalizer</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/design.md section 9.3 (Connect contract)</file>
+      <file role="canonical-reference">USPTO ODP API documentation (via the researcher subagent)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="209" status="pending">US signal map and catalog curation.</dependency>
+      <dependency task="500" status="pending">Candidate contract; the poller creates yellow candidates only.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="bff-extensions">Scope: this task&apos;s PR and notes. State the Placement Justification (the BFF, design section 16.3: execution needs the Dataverse write path, OBO and app identities, the ADR-004 and ADR-036 job infrastructure and the U-01 seams, all of which live in the BFF; pure logic stays in Spaarke.Rules), citing .claude/constraints/bff-extensions.md. Record the publish-size delta measured against a fresh master build (&gt;= +5 MB needs written justification, &gt;= 55 MB total triggers an architecture review, &gt;= 60 MB is a hard stop) and the dotnet list package --vulnerable scan (no new HIGH CVE). Run /conflict-check before the PR.</constraint>
+    <constraint source="ADR-010">Scope: DI registrations. Register only in this task&apos;s own src/server/api/Sprk.Bff.Api/Infrastructure/DI/RulesModule.Connectors.cs (the stub task 210 created). Do not edit another area&apos;s RulesModule.* file. Concrete registrations, no new abstractions without a second implementation.</constraint>
+    <constraint source="ADR-002">Scope: every write to sprk_event or any Dataverse table. Writes go through the server-side write path that task 305 extends. No plugins, no plugin-backed Custom APIs, one owner per invariant (docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md).</constraint>
+    <constraint source="ADR-015">Scope: logs, errors, job payloads, diagnostics. Ids only (canonical GUIDs per ADR-044); never rule text, document text, email bodies or fact values containing client data.</constraint>
+    <constraint source="ADR-038">Scope: tests this task adds. Unit tests in tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Connectors/; auth tests in tests/integration/auth/Rules/ (ADR-038 KEEP paths, docs/adr/ADR-038-testing-strategy.md). Never under tests/unit/domain/**.</constraint>
+    <constraint source="ADR-004">Scope: queue work. An IJobHandler with ids-only payload, deterministic idempotency key and CorrelationId; a retry reuses its run and creates nothing new.</constraint>
+    <constraint source="ADR-036">Scope: scheduled work. IScheduledJob registered with AddScheduledJob, RedisScheduledJobLease, injected clock, paged queries, per-unit claims. No hand-rolled BackgroundService (ADR-052).</constraint>
+    <constraint source="ADR-018">Scope: the poller. It ships disabled behind a feature flag; with the flag off the job does nothing; task 704 enables it.</constraint>
+    <constraint source="ADR-016">Scope: the ODP client. Rate-limit-aware: a 429 response backs off and retries later; schedule and rate limits come from configuration with conservative defaults until U-12 is answered.</constraint>
+    <constraint source="ADR-028">Scope: the API key. Read from Key Vault, never logged and never in config files; the owner enters the secret value (task 704); before any secret work read .claude/constraints/provisioning.md &quot;KV credential lifecycle&quot;.</constraint>
+    <constraint source="project">Scope: candidates. Events map through the signal map to yellow candidates only; never green; an event for an unwatched number is ignored; re-polling the same event creates nothing new (cursor per right).</constraint>
+    <constraint source="project">Scope: terms of use. If the USPTO terms forbid commercial polling (U-12), STOP and escalate.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/adr/ADR-044-dataverse-guid-canonicalization.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/data.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/CAPABILITY-INDEX.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>.claude/adr/ADR-004-job-contract.md</file>
+      <file>.claude/adr/ADR-017-job-status.md</file>
+      <file>.claude/adr/ADR-036-background-job-infrastructure.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/patterns/api/background-workers.md</file>
+      <file>.claude/patterns/api/scheduled-jobs.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/task-briefs.md</file>
+      <file>.claude/adr/ADR-018-feature-flags.md</file>
+      <file>.claude/adr/ADR-016-ai-rate-limits.md</file>
+      <file>.claude/adr/ADR-001-minimal-api.md</file>
+      <file>.claude/constraints/provisioning.md</file>
+      <file>.claude/constraints/config.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read design section 9.3 and the SecureRootInheritanceJob pattern; confirm 209 and 500 are merged. Use the researcher subagent for the ODP API documentation.</step>
+    <step order="2">Write ConnectorCursor and the ODP client with backoff.</step>
+    <step order="3">Write the event mapper through the signal map to yellow candidates (IpNumberNormalizer for application numbers).</step>
+    <step order="4">Write the scheduled job behind the flag (default off) and register in RulesModule.Connectors.cs only.</step>
+    <step order="5">Write recorded synthetic fixtures and the tests, including a log-sink test that the key never appears.</step>
+    <step order="6">Run the verify commands: dotnet build src/server/api/Sprk.Bff.Api/, dotnet test tests/unit/Sprk.Bff.Api.Tests --filter FullyQualifiedName~Rules, and the ArchTests. All must exit 0. Record the publish-size delta (fresh master build) and the dotnet list package --vulnerable result in the task notes.</step>
+    <step order="7">Run /conflict-check, then update TASK-INDEX.md: change this task's status cell to ✅ [done] (the bracketed ASCII token is mandatory), then run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="8">If any deviation from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (restate the Placement Justification there).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the USPTO terms forbid commercial polling (U-12), STOP and escalate.</trigger>
+    <trigger>If no Connect contract exists in the code, STOP and escalate.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>none (discovery found no Connect-shaped poller).</existing>
+    <extension>n/a.</extension>
+    <cost-of-doing-nothing>US patent events are not docketed automatically (FR-30).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test .NET projects</tool>
+    <tool name="terminal">Run shell commands (PowerShell or Git Bash; never python heredocs)</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Rules/Connectors/Odp/</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Rules/Connectors/ConnectorCursor.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Infrastructure/DI/RulesModule.Connectors.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Connectors/Odp/</output>
+    <output type="test">tests/fixtures/docketing/signals/odp/</output>
+    <output type="docs">projects/spaarke-rules-engine-r1/notes/ (task notes: Placement Justification, publish-size delta, CVE scan)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">A fixture event for a watched right produces one yellow candidate with the resolved code.</criterion>
+    <criterion testable="true">Re-polling the same event produces nothing new (cursor).</criterion>
+    <criterion testable="true">A 429 response backs off and retries later.</criterion>
+    <criterion testable="true">Negative: an event for an unwatched number is ignored.</criterion>
+    <criterion testable="true">Negative: with the flag off, the job does nothing.</criterion>
+    <criterion testable="true">Negative: the key value never appears in logs (test with a log sink).</criterion>
+    <criterion testable="true">Verify (BFF-COMMON): dotnet build src/server/api/Sprk.Bff.Api/ exits 0; dotnet test tests/unit/Sprk.Bff.Api.Tests --filter FullyQualifiedName~Rules exits 0; the ArchTests are green; the task notes record the publish-size delta (fresh master build, under 60 MB total, under +5 MB or justified) and a clean dotnet list package --vulnerable scan.</criterion>
+    <criterion testable="true">The PR description states the Placement Justification (citing .claude/constraints/bff-extensions.md) and /conflict-check was run with no unresolved overlap.</criterion>
+  </acceptance-criteria>
+
+  <notes>Source brief: projects/spaarke-rules-engine-r1/notes/task-briefs.md section 502. Spec: projects/spaarke-rules-engine-r1/spec.md (FR/NFR cited in the background). All judgment is already made in the brief; do not widen scope.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

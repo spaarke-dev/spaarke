@@ -136,7 +136,7 @@ effect; `isNaN()` is true, so an AND-ed CustomRule is unaffected) → `access_ri
 
 The project and matter form commands are split across several checked-in sources (Push Updates in
 `ProjectRibbons/Entities/sprk_Project/RibbonDiff.xml` / `MatterRibbons/Entities/sprk_Matter/RibbonDiff.xml`; the wizard
-buttons in `ProjectRibbons/customizations.xml` / `MatterRibbons/customizations.xml`; Create To Do in
+buttons in `ProjectRibbons/customizations.xml` (Matter's are in SpaarkeMaster's `sprk_Matter` RibbonDiff); Create To Do in
 `ProjectRibbons/createtodo-button.xml`; Dark Mode in `ThemeSwitch/`), and the work-assignment form ribbon is not in
 source control at all (`WorkAssignmentRibbons/` holds only a merge snippet). An import replaces the entity's
 RibbonDiffXml **for the importing solution**, so the merge must start from what is LIVE. `Merge-AccessRibbon.ps1`:

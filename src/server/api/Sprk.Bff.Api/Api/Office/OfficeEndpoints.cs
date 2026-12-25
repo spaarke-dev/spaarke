@@ -10,6 +10,7 @@ using Sprk.Bff.Api.Infrastructure.Auth;
 using Sprk.Bff.Api.Infrastructure.Authentication;
 using Sprk.Bff.Api.Infrastructure.Errors;
 using Sprk.Bff.Api.Infrastructure.Exceptions;
+using Sprk.Bff.Api.Infrastructure.Graph;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Services.Ai.Membership.Events;
 using Sprk.Bff.Api.Services.Office;
@@ -350,7 +351,8 @@ public static class OfficeEndpoints
                     "Save failed for {ContentType}: {ErrorCode} - {ErrorMessage}",
                     request.ContentType,
                     response.Error?.Code,
-                    response.Error?.Message);
+                    // The name-collision message names the file for the user; the log does not (task 168).
+                    UploadSessionManager.WithoutFileName(response.Error?.Message, response.Error?.FileName));
 
                 // Task 055 (#1005): withhold the colliding document's identity from a caller who cannot read
                 // it. The service resolved it in-process (one lookup, no second round trip); this is the only
@@ -359,7 +361,7 @@ public static class OfficeEndpoints
                     response.Error, userId, context, authorizationService, logger, cancellationToken);
 
                 // Map service errors to ProblemDetails
-                return MapSaveErrorToProblem(error, traceId);
+                return MapSaveErrorToProblem(error, traceId, request.TargetEntity?.EntityType);
             }
         }
         catch (Exception ex)
@@ -639,10 +641,10 @@ public static class OfficeEndpoints
         }
 
         logger.LogInformation(
-            "Collision refusal for {FileName}: the caller holds no Read on the owning document (or the external "
+            "Collision refusal (extension {Extension}, existing document {ExistingDocumentId}): the caller holds no Read on the owning document (or the external "
             + "document narrowing hides it), so its name "
             + "and id are withheld. The pane offers \"Keep both\" only.",
-            error.FileName);
+            UploadSessionManager.ExtensionOf(error.FileName), collidingDocumentId);
 
         return error with { ExistingDocumentId = null, ExistingDocumentName = null, CanSaveAsVersion = false };
     }
@@ -811,7 +813,12 @@ public static class OfficeEndpoints
     /// <summary>
     /// Maps a SaveError to an appropriate ProblemDetails response.
     /// </summary>
-    internal static IResult MapSaveErrorToProblem(SaveError? error, string correlationId)
+    /// <param name="targetEntityType">
+    /// Task 155b-2: the request's pick type as the request named it. An OFFICE_009 refusal whose <see cref="SaveError.Details"/> is
+    /// <see cref="EntityAccessFilter.InsufficientRightsReasonCode"/> answers the filter's own 403 naming this type — never a record
+    /// of the communication's filing the caller may not read.
+    /// </param>
+    internal static IResult MapSaveErrorToProblem(SaveError? error, string correlationId, string? targetEntityType = null)
     {
         if (error is null)
         {
@@ -823,6 +830,12 @@ public static class OfficeEndpoints
                 {
                     ["correlationId"] = correlationId
                 });
+        }
+
+        if (error.Code == "OFFICE_009"
+            && string.Equals(error.Details, EntityAccessFilter.InsufficientRightsReasonCode, StringComparison.Ordinal))
+        {
+            return EntityAccessFilter.InsufficientRightsProblem(targetEntityType, correlationId);
         }
 
         // Map known error codes to appropriate ProblemDetails responses
@@ -2084,10 +2097,9 @@ public static class OfficeEndpoints
             }
 
             logger.LogInformation(
-                "Quick create succeeded: EntityType={EntityType}, Id={Id}, Name={Name}, CorrelationId={CorrelationId}",
+                "Quick create succeeded: EntityType={EntityType}, Id={Id}, CorrelationId={CorrelationId}",
                 response.EntityType,
                 response.Id,
-                response.Name,
                 traceId);
 
             // Return 201 Created with location header

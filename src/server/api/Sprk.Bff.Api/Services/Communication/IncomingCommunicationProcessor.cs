@@ -360,8 +360,14 @@ public sealed class IncomingCommunicationProcessor
         // surface shows ONE email, not the archive document + this communication as two rows. The reverse order
         // (capture-then-upload) is linked from OfficeDocumentPersistence when the document is created. Idempotent
         // (single-valued lookup) + non-fatal (NFR-04, contract-first onto the existing sprk_relatedcommunication lookup).
-        await CrossPathLink.FindAndLinkArchiveDocumentsAsync(
-            _genericEntityService, message.InternetMessageId, communicationId, _logger, ct);
+        // Task 155d: a linked archive of a Resolved C (and its children) is handed to task 158's filing machinery.
+        var linkedArchiveIds = new List<Guid>();
+        using (var linkScope = _scopeFactory.CreateScope())
+        {
+            await CrossPathLink.FindAndLinkArchiveDocumentsAsync(
+                _genericEntityService, message.InternetMessageId, communicationId, _logger, ct,
+                linkScope.ServiceProvider.GetService<EmailDocumentFilingMirror>(), linkedArchiveIds);
+        }
 
         _logger.LogInformation(
             "Created sprk_communication record | CommunicationId: {CommunicationId}, " +
@@ -370,6 +376,17 @@ public sealed class IncomingCommunicationProcessor
 
         // ── Steps 4.5 and 4.6 (with 4.6b) ──
         await FileAndThreadNewRecordAsync(communicationId, envelope, graphMessageId, decision, filingFields, inquiryReply, ct);
+
+        // Task 155d (decision b): the link above ran before step 4.5, so a capture that keeps its creator had no status then and
+        // its archives got no filing entry. Now that C's status is known, the archives that link step linked are handed over
+        // again (a Resolved C gets the entries; anything else writes nothing). Idempotent and never fails the processing.
+        if (linkedArchiveIds.Count > 0)
+        {
+            using var handOverScope = _scopeFactory.CreateScope();
+            await CrossPathLink.HandOverLinkedArchivesAsync(
+                _genericEntityService, handOverScope.ServiceProvider.GetService<EmailDocumentFilingMirror>(), communicationId,
+                linkedArchiveIds, _logger, ct);
+        }
 
         // ── Step 4.7: Participant index (task 050 / FR-08 / ADR-048) — best-effort, non-fatal + idempotent ──
         // Write one sprk_communicationparticipant row per (message × person/address × role {From,To,Cc}) so the
@@ -850,8 +867,8 @@ public sealed class IncomingCommunicationProcessor
         // ── Step 4.6: Thread resolution (task 040 / FR-06) — best-effort, non-fatal (NFR-02) ──
         // Runs AFTER association (4.5) so the resolver can anchor a new thread to the message's resolved
         // regarding (ADR-024 reuse). Reuses the SAME In-Reply-To/References ancestry the ThreadContinuityRung
-        // walks (email strategy) to join the parent's thread or create a new one. Same shared seam the chat
-        // inbound path (MessagingIngestor) and the outbound send path (CommunicationService) call. A resolver
+        // walks (email strategy) to join the parent's thread or create a new one. Same shared seam the
+        // outbound send path (CommunicationService) calls. A resolver
         // failure MUST NOT fail capture — the record already exists (without sprk_communicationthread).
         await ResolveThreadAndShareabilityAsync(communicationId, envelope, graphMessageId, ct, keepInternalOnly: inquiryReply);
     }
@@ -899,7 +916,7 @@ public sealed class IncomingCommunicationProcessor
         // thread key strategy finds it) is explicitly shareable. A reply to an internal-only, unflagged or unreadable
         // parent, a Private thread, or an unresolved thread keeps it internal-only. Partners then see the email through the
         // record it is filed to (the external read filters by regarding record and access), not by default.
-        // Cancellation is caught here, like MessagingIngestor does (fix round 5): the row exists, so it stays internal-only
+        // Cancellation is caught here (fix round 5): the row exists, so it stays internal-only
         // (true) and processing completes. Letting it escape made the retry dedup on the Graph message id and return early,
         // and nothing would ever lower the row.
         if (resolvedThreadId is not null && keepInternalOnly)

@@ -52,6 +52,8 @@ describe('redirectPage (#3691)', () => {
     ['empty', '', true, ORG],
     ['no window origin', ORG, true, ''],
   ])('leaves the configured value alone for %s', (_label, configured, inDataverse, origin) => {
-    expect(resolveRedirectUri(configured as string, '5.12.0', inDataverse as boolean, origin as string)).toBe(configured);
+    expect(resolveRedirectUri(configured as string, '5.12.0', inDataverse as boolean, origin as string)).toBe(
+      configured
+    );
   });
 });

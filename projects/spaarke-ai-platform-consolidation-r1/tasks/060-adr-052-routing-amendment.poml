@@ -4,7 +4,7 @@
     <title>ADR-052 amendment: two durable hosts and the routing rule</title>
     <phase>6 Durable</phase>
     <gate>startable</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>ADR amendment: changes a platform-wide placement rule that other projects and a drift test depend on.</rigor-reason>
     <model-tier>opus</model-tier>

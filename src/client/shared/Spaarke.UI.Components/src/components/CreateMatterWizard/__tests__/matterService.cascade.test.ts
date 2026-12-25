@@ -134,9 +134,9 @@ describe('MatterService — no BU cascade is written onto the matter (task 021)'
   });
 });
 
-// Fix round 1 (task 021, finding 4): the server's FileIndexRequest has no searchIndexName (FR-40: the index follows the
-// content type), so the wizard no longer names an index when it indexes the uploaded files.
-describe('MatterService — file indexing names no search index (task 021 fix round 1)', () => {
+// bff-performance-r1 (FR-02): the server queues indexing when a file is attached, so Finish sends no `index-file` request
+// and its result carries no per-file indexing warning. (Before, task 021 fix round 1 checked the call named no index.)
+describe('MatterService — Finish sends no index-file request (bff-performance-r1 FR-02)', () => {
   beforeEach(() => {
     jest.spyOn(console, 'info').mockImplementation(() => undefined);
     jest.spyOn(console, 'warn').mockImplementation(() => undefined);
@@ -147,31 +147,37 @@ describe('MatterService — file indexing names no search index (task 021 fix ro
     jest.restoreAllMocks();
   });
 
-  it('calls indexUploadedFiles with no search index argument (the index follows the content type)', async () => {
-    const file = { id: 'item-1', name: 'a.pdf', size: 10, webUrl: 'https://x/a.pdf', driveId: 'b!drive' };
-    jest.spyOn(EntityCreationService.prototype, 'uploadFilesToSpe').mockResolvedValue({
-      success: true,
-      successCount: 1,
-      failureCount: 0,
-      uploadedFiles: [file],
-      errors: [],
-    } as never);
-    jest
-      .spyOn(EntityCreationService.prototype, 'createDocumentRecords')
-      .mockResolvedValue({ success: true, linkedCount: 1, createdDocumentIds: ['doc-1'], warnings: [] });
-    const index = jest.spyOn(EntityCreationService.prototype, 'indexUploadedFiles').mockResolvedValue([]);
+  it('uploads and links two files without posting index-file, and adds no indexing warning', async () => {
+    const files = [
+      { id: 'item-1', name: 'a.pdf', size: 10, webUrl: 'https://x/a.pdf', driveId: 'b!drive' },
+      { id: 'item-2', name: 'b.pdf', size: 10, webUrl: 'https://x/b.pdf', driveId: 'b!drive' },
+    ];
+    // One chain per file (bff-performance-r1 FR-03, task 033): upload, document and attach behind one call.
+    const link = jest.spyOn(EntityCreationService.prototype, 'uploadAndCreateDocuments').mockResolvedValue({
+      upload: { success: true, successCount: 2, failureCount: 0, uploadedFiles: files, errors: [] },
+      documents: { success: true, linkedCount: 2, createdDocumentIds: ['doc-1', 'doc-2'], warnings: [] },
+      documentProfile: Promise.resolve(),
+    });
+    const fetchMock = makeFetch();
 
     const result = await new MatterService(
       makeDataService(),
-      makeFetch(),
+      fetchMock,
       BFF_BASE,
       MOCK_CONTAINER_ID,
       'tenant-1'
-    ).createMatter(makeForm(), [{ id: 'u1', name: 'a.pdf' } as unknown as IUploadedFile], {});
+    ).createMatter(
+      makeForm(),
+      [
+        { id: 'u1', name: 'a.pdf' },
+        { id: 'u2', name: 'b.pdf' },
+      ] as unknown as IUploadedFile[],
+      {}
+    );
 
     expect(result.status).not.toBe('error');
-    expect(index).toHaveBeenCalledTimes(1);
-    const args = index.mock.calls[0];
-    expect(args).toHaveLength(4);
+    expect(link).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('index-file'))).toHaveLength(0);
+    expect(result.warnings.filter(w => /index/i.test(w))).toEqual([]);
   });
 });

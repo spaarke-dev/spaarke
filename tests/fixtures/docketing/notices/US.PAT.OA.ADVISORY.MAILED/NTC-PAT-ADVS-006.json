@@ -1,0 +1,113 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-ADVS-006",
+  "synthetic": true,
+  "channel": "emailWithAttachment",
+  "email": {
+    "from": "USPTO Patent Center Notices <no-reply@notices.uspto.example>",
+    "to": [
+      "docketing@pcd-ip.example"
+    ],
+    "sentAt": "2026-08-03T14:32:00Z",
+    "subject": "Advisory Action Before the Filing of an Appeal Brief - Application 16/502364",
+    "body": "Please find attached the official communication for application 16/502364.\nThe full text is in the attached PDF. No further action has been taken on our side.\n\nDocket system notice, do not reply."
+  },
+  "attachments": [
+    {
+      "fileName": "communication-006.pdf",
+      "contentType": "application/pdf",
+      "textSource": "pdfText",
+      "text": "United States Patent and Trademark Office\nAdvisory Action Before the Filing of an Appeal Brief\nDocument Code: ADVS\nMail Date: 30 Jul 2026\nApplication No.: 16/502364\nExaminer: Tavish Ormerod    Art Unit: 3247\nApplicant: Peverell Sound Labs Inc.\nAttorney Docket No.: BRX-4884\n\nApplicant's after-final reply of record does not place the application in condition for allowance. The final rejection dated 17 Jun 2026 is maintained. The statutory period of THREE MONTHS measured from the final rejection is not restarted by this advisory action.\n\nParent application: 16/537,473.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+    }
+  ],
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.OA.ADVISORY.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "documentCode",
+      "signals": [
+        {
+          "kind": "ifwDocumentCode",
+          "value": "ADVS",
+          "span": {
+            "part": "attachment.0",
+            "start": 110,
+            "end": 114,
+            "text": "ADVS"
+          }
+        },
+        {
+          "kind": "titlePhrase",
+          "value": "Advisory Action Before the Filing of an Appeal Brief",
+          "span": {
+            "part": "email.subject",
+            "start": 0,
+            "end": 52,
+            "text": "Advisory Action Before the Filing of an Appeal Brief"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-07-30",
+      "span": {
+        "part": "attachment.0",
+        "start": 126,
+        "end": 137,
+        "text": "30 Jul 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "finalActionDate",
+        "value": "2026-06-17",
+        "span": {
+          "part": "attachment.0",
+          "start": 400,
+          "end": 411,
+          "text": "17 Jun 2026"
+        }
+      },
+      {
+        "name": "responsePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "attachment.0",
+          "start": 451,
+          "end": 463,
+          "text": "THREE MONTHS"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "16502364",
+      "span": {
+        "part": "email.subject",
+        "start": 67,
+        "end": 76,
+        "text": "16/502364"
+      },
+      "distractors": [
+        {
+          "numberKind": "applicationNumber",
+          "normalised": "16537473",
+          "span": {
+            "part": "attachment.0",
+            "start": 561,
+            "end": 571,
+            "text": "16/537,473"
+          }
+        }
+      ]
+    },
+    "variant": [
+      "multi-number",
+      "day-month-date",
+      "attachment"
+    ]
+  }
+}

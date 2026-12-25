@@ -5,6 +5,7 @@ using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Services.Office;
 using Sprk.Bff.Api.Tests.Api.Office;
 using Sprk.Bff.Api.Tests.Shared.Office;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
@@ -29,7 +30,15 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 /// </remarks>
 [Trait("status", "repaired")]
 public class OfficeVersionSaveOneRowTests
+    : SharedHostTest<OfficeVersionSaveSharedHost>, IClassFixture<OfficeVersionSaveSharedHost>
 {
+    // bff-test-host-sharing-r1 task 014: one host for the class; each test takes a fresh world (Fixture.UseNewWorld()), and the
+    // fixture empties the caches and the ownership double between tests, so a test reads nothing an earlier one wrote.
+    public OfficeVersionSaveOneRowTests(OfficeVersionSaveSharedHost fixture)
+        : base(fixture)
+    {
+    }
+
     private const string DocumentDrive = "b!doc-drive";
 
     // FR-02 (task 014): REAL minimal .docx bytes. A bare PK signature classifies CORRUPT once the save path
@@ -43,14 +52,13 @@ public class OfficeVersionSaveOneRowTests
     [Fact]
     public async Task VersionSave_LeavesExactlyOneRow_AndAddsOneVersionToTheSameDriveItem()
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (documentId, itemId) = world.SeedDocument(DocumentDrive, "Brief.docx", Original);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
 
         var rowsBefore = world.Documents.Count;
         var itemsBefore = world.SpeItems.Count;
 
-        var response = await factory.CreateClient().PostAsJsonAsync(
+        var response = await Fixture.CreateClient().PostAsJsonAsync(
             "/api/office/save", OfficeVersionSaveWorld.VersionSave(documentId, SecondDraft));
 
         response.StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -100,10 +108,9 @@ public class OfficeVersionSaveOneRowTests
         // Before task 023's idempotency change, the second revision of the same document produced the SAME
         // server idempotency key as the first, and the persistent job lookup answered it "Duplicate" — the new
         // bytes were silently never written.
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (documentId, itemId) = world.SeedDocument(DocumentDrive, "Brief.docx", Original);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var client = Fixture.CreateClient();
 
         // The SAME target record on every revision, as the add-in sends it — only the bytes change.
         var target = new SaveEntityReference { EntityType = "matter", EntityId = Guid.NewGuid() };
@@ -135,14 +142,13 @@ public class OfficeVersionSaveOneRowTests
         // Content dedup on the version path = task 028's graduate-on-divergence ONLY. The row is a hash-linked
         // copy of another canonical; the new version's bytes differ, so the link is severed and the row
         // becomes its own canonical. The suppress mode never runs: nothing is deleted, nothing is redirected.
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var canonical = Guid.NewGuid();
         var (documentId, itemId) = world.SeedDocument(
             DocumentDrive, "Brief.docx", Original,
             linkedToCanonical: canonical, linkedHash: OfficeVersionSaveWorld.Hash(Original));
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
 
-        var response = await factory.CreateClient().PostAsJsonAsync(
+        var response = await Fixture.CreateClient().PostAsJsonAsync(
             "/api/office/save", OfficeVersionSaveWorld.VersionSave(documentId, SecondDraft));
 
         response.StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -173,14 +179,13 @@ public class OfficeVersionSaveOneRowTests
         // why the owner accepted it on 2026-09-17 (spec NFR-08 as amended). What must NOT change is everything
         // else this test guards: the version is still written, nothing is deleted, no row is created, and the
         // user stays on THEIR document rather than being redirected to a canonical.
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var canonical = Guid.NewGuid();
         var (documentId, itemId) = world.SeedDocument(
             DocumentDrive, "Brief.docx", SecondDraft,
             linkedToCanonical: canonical, linkedHash: OfficeVersionSaveWorld.Hash(SecondDraft));
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
 
-        var response = await factory.CreateClient().PostAsJsonAsync(
+        var response = await Fixture.CreateClient().PostAsJsonAsync(
             "/api/office/save", OfficeVersionSaveWorld.VersionSave(documentId, SecondDraft));
 
         response.StatusCode.Should().Be(HttpStatusCode.Accepted);

@@ -679,16 +679,8 @@ Email-to-Document automation converts Dataverse email records to documents store
 | `EmailProcessing__WebhookSigningKey` | Yes | Shared secret for webhook validation | — |
 | `EmailProcessing__DefaultContainerId` | Yes | SPE Container ID for email storage | — |
 | `EmailProcessing__EnablePolling` | No | Enable backup polling for missed emails | `true` |
-| `EmailProcessing__AutoIndexToRag` | No | Auto-queue emails for RAG indexing | `false` |
 
-### 7.3 RAG Integration
-
-When `EmailProcessing__AutoIndexToRag=true`:
-- Archived emails (.eml files) are queued for RAG indexing
-- Email attachments are separately indexed
-- Both use the `RagIndexingJobHandler` via Service Bus
-
-### 7.4 Verify Email Processing
+### 7.3 Verify Email Processing
 
 ```bash
 # Check Service Bus queue for pending jobs
@@ -1011,7 +1003,6 @@ curl https://{api-url}/healthz
 | `EmailProcessing__WebhookSigningKey` | (configured) | Webhook validation secret |
 | `EmailProcessing__DefaultContainerId` | (configured) | SPE Container for emails |
 | `EmailProcessing__EnablePolling` | `true` | Enable backup polling |
-| `EmailProcessing__AutoIndexToRag` | `false` | Auto-queue for RAG (set to `true` for testing) |
 
 ### Dataverse
 

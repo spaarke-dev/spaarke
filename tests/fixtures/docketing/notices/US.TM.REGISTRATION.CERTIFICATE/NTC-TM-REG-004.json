@@ -1,0 +1,91 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-REG-004",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-tm-reg-004.pdf",
+    "text": "United States Patent and Trademark Offlce\nNotice of Registration\nSerial Number: 97 / 617,241\nMark: TORQUILLA\nRegistration Date: 03/30/2026\nApp1icant: Marrowby Optics Ltd\nAttorney Docl<et No.: BRX-4906\n\nRegistered: 03/30/2026, Registration No. 6,989,128. The owner should docket tl1e maintenance filings required for this registration.\n\nGoods and services: Class 25: knitted outerwear and headwear.\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.REGISTRATION.CERTIFICATE",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Notice of Registration",
+          "span": {
+            "part": "document",
+            "start": 42,
+            "end": 64,
+            "text": "Notice of Registration"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "documentDate",
+      "value": "2026-03-30",
+      "span": {
+        "part": "document",
+        "start": 128,
+        "end": 138,
+        "text": "03/30/2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "registrationDate",
+        "value": "2026-03-30",
+        "span": {
+          "part": "document",
+          "start": 214,
+          "end": 224,
+          "text": "03/30/2026"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "TORQUILLA",
+        "span": {
+          "part": "document",
+          "start": 99,
+          "end": 108,
+          "text": "TORQUILLA"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97617241",
+      "span": {
+        "part": "document",
+        "start": 80,
+        "end": 92,
+        "text": "97 / 617,241"
+      },
+      "alternates": [
+        {
+          "numberKind": "registrationNumber",
+          "normalised": "6989128",
+          "span": {
+            "part": "document",
+            "start": 243,
+            "end": 252,
+            "text": "6,989,128"
+          }
+        }
+      ]
+    },
+    "variant": [
+      "pdf-ocr-noise",
+      "numeric-date",
+      "number-spaced-slash",
+      "title-only"
+    ]
+  }
+}

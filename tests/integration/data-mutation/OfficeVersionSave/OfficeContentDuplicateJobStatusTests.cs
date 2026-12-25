@@ -3,7 +3,6 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
-using Microsoft.AspNetCore.TestHost;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Tests.AccessControl;
@@ -11,6 +10,7 @@ using Sprk.Bff.Api.Tests.Api.Office;
 using Sprk.Bff.Api.Tests.Services.Ai.Handlers;
 using Sprk.Bff.Api.Tests.Shared.Office;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
@@ -31,7 +31,13 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 /// </remarks>
 [Trait("status", "task-143-word-add-in-r1")]
 public class OfficeContentDuplicateJobStatusTests
+    : SharedHostTest<OfficeVersionSaveNarrowingHost>, IClassFixture<OfficeVersionSaveNarrowingHost>
 {
+    public OfficeContentDuplicateJobStatusTests(OfficeVersionSaveNarrowingHost fixture)
+        : base(fixture)
+    {
+    }
+
     private const string ExistingDrive = "b!doc-drive";
 
     private static readonly byte[] ExhibitBytes = { 0x25, 0x50, 0x44, 0x46, 0x2D, 0x31, 0x2E, 0x37 };
@@ -76,31 +82,33 @@ public class OfficeContentDuplicateJobStatusTests
     }
 
     /// <summary>The Office host, with the caller and the narrowing's app-only world stated.</summary>
+    /// <remarks>bff-test-host-sharing-r1 task 010: a view of the class's shared host for one test — a fresh world and a fresh
+    /// stated caller (internal, nothing narrowed) set on the fixture, and a client of its own. Disposing it disposes the client only.</remarks>
     private sealed class Host : IDisposable
     {
-        private readonly Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> _factory;
+        private readonly OfficeVersionSaveNarrowingHost.NarrowingState _narrowing = new();
 
-        public Host()
+        public Host(OfficeVersionSaveNarrowingHost fixture)
         {
-            _factory = new OfficeVersionSaveTestWebAppFactory(World).WithWebHostBuilder(builder =>
-                builder.ConfigureTestServices(services => services.AddStatedNarrowingCaller(() => Mode, () => AppOnly)));
-            Client = _factory.CreateClient();
+            World = fixture.UseNewWorld();
+            fixture.Narrowing.Set(_narrowing);
+            Client = fixture.CreateClient();
             Client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "test-caller-token");
         }
 
-        public OfficeVersionSaveWorld World { get; } = new();
+        public OfficeVersionSaveWorld World { get; }
 
-        public AppOnlyDocumentWorld AppOnly { get; } = new();
+        public AppOnlyDocumentWorld AppOnly => _narrowing.AppOnly;
 
-        public NarrowingCallerMode Mode { get; set; } = NarrowingCallerMode.Internal;
+        public NarrowingCallerMode Mode
+        {
+            get => _narrowing.Mode;
+            set => _narrowing.Mode = value;
+        }
 
         public HttpClient Client { get; }
 
-        public void Dispose()
-        {
-            Client.Dispose();
-            _factory.Dispose();
-        }
+        public void Dispose() => Client.Dispose();
     }
 
     public enum ReadPath { Poll, Stream }
@@ -192,7 +200,7 @@ public class OfficeContentDuplicateJobStatusTests
     [InlineData(ReadPath.Stream, DuplicateSave.Attachment)]
     public async Task ContentDuplicateJob_CallerWithRead_InternalCaller_NamesTheExistingDocument(ReadPath path, DuplicateSave kind)
     {
-        using var host = new Host();
+        using var host = new Host(Fixture);
         var (jobId, existingId) = await SaveDuplicateAsync(host, kind);
 
         var (documentId, status, webUrl) = await ReadJobAsync(host, jobId, path);
@@ -209,7 +217,7 @@ public class OfficeContentDuplicateJobStatusTests
     [InlineData(ReadPath.Stream)]
     public async Task ContentDuplicateJob_ExternalCaller_VisibleDocument_NamesIt(ReadPath path)
     {
-        using var host = new Host();
+        using var host = new Host(Fixture);
         var (jobId, existingId) = await SaveDuplicateAsync(host, DuplicateSave.Email);
         host.AppOnly.Document(existingId);
         host.Mode = NarrowingCallerMode.External;
@@ -227,7 +235,7 @@ public class OfficeContentDuplicateJobStatusTests
     [InlineData(ReadPath.Stream, DuplicateSave.Attachment)]
     public async Task ContentDuplicateJob_CallerWithoutRead_WithholdsTheArtifact(ReadPath path, DuplicateSave kind)
     {
-        using var host = new Host();
+        using var host = new Host(Fixture);
         var (jobId, existingId) = await SaveDuplicateAsync(host, kind);
         host.World.AccessByDocumentId[existingId] = AccessRights.None;
 
@@ -254,7 +262,7 @@ public class OfficeContentDuplicateJobStatusTests
     [MemberData(nameof(HiddenOnBothPaths))]
     public async Task ContentDuplicateJob_ExternalCaller_HiddenDocument_WithholdsTheArtifact(string @case, ReadPath path)
     {
-        using var host = new Host();
+        using var host = new Host(Fixture);
         var (jobId, existingId) = await SaveDuplicateAsync(host, DuplicateSave.Email);
         host.Mode = HiddenDocumentCases.Arrange(host.AppOnly, existingId, @case);
 
@@ -283,7 +291,7 @@ public class OfficeContentDuplicateJobStatusTests
     [InlineData(ReadPath.Stream)]
     public async Task ContentDuplicateJob_AccessCheckThrows_WithholdsTheArtifact(ReadPath path)
     {
-        using var host = new Host();
+        using var host = new Host(Fixture);
         var (jobId, existingId) = await SaveDuplicateAsync(host, DuplicateSave.Email);
         host.World.FaultingAccessChecks.Add(existingId);
 
@@ -301,7 +309,7 @@ public class OfficeContentDuplicateJobStatusTests
     [InlineData(ReadPath.Stream)]
     public async Task NotADuplicateJob_NamesTheCreatedDocument_WithoutAnAccessCheck(ReadPath path)
     {
-        using var host = new Host();
+        using var host = new Host(Fixture);
         var seededId = host.World.SeedDocument(ExistingDrive, "Existing copy.bin", ExhibitBytes).DocumentId;
         var jobId = await SaveAsync(host, AttachmentSave(OtherBytes));
         host.World.DocumentCreates.Should().Be(1, "precondition: a new document was created");

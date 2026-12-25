@@ -26,7 +26,7 @@ public class PolicyRuleDomainsParityTests
     internal const string ControlPlaneFile = "src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/AppConfigSeed/PolicyRuleDomains.cs";
 
     /// <summary>The constants both <c>RuleDomains</c> classes declare and must agree on.</summary>
-    internal static readonly IReadOnlyList<string> SharedConstants = new[] { "PolicyDomainColumn", "PolicyDomainBilling", "PolicyDomainOntology" };
+    internal static readonly IReadOnlyList<string> SharedConstants = new[] { "PolicyDomainColumn", "PolicyDomainBilling", "PolicyDomainOntology", "PolicyDomainDocketing" };
 
     private static readonly Regex ConstLine = new(
         @"\bconst\s+(?:string|int)\s+(?<name>\w+)\s*=\s*(?<value>""[^""]*""|-?\d+)\s*;", RegexOptions.Compiled);
@@ -53,6 +53,7 @@ public class PolicyRuleDomainsParityTests
                 public const string PolicyDomainColumn = "sprk_domain";
                 public const int PolicyDomainBilling = 100000000;
                 public const int PolicyDomainOntology = 100000001;
+                public const int PolicyDomainDocketing = 100000002;
             }
             """;
         var bff = Constants(sanctioned);
@@ -65,6 +66,11 @@ public class PolicyRuleDomainsParityTests
         Assert.NotEmpty(Mismatches(bff, Constants(sanctioned.Replace("\"sprk_domain\"", "\"sprk_policydomain\""))));
         Assert.NotEmpty(Mismatches(bff, Constants(sanctioned.Replace("public const int PolicyDomainBilling = 100000000;", ""))));
         Assert.NotEmpty(Mismatches(Constants(sanctioned.Replace("public const int PolicyDomainOntology = 100000001;", "")), bff));
+
+        // spaarke-rules-engine-r1 task 302: Docketing removed from either list, or renumbered on one side, fails.
+        Assert.NotEmpty(Mismatches(bff, Constants(sanctioned.Replace("public const int PolicyDomainDocketing = 100000002;", ""))));
+        Assert.NotEmpty(Mismatches(Constants(sanctioned.Replace("public const int PolicyDomainDocketing = 100000002;", "")), bff));
+        Assert.NotEmpty(Mismatches(bff, Constants(sanctioned.Replace("PolicyDomainDocketing = 100000002;", "PolicyDomainDocketing = 100000003;"))));
     }
 
     /// <summary>The <c>const</c> declarations of a source text, by name (code text only; comments stripped).</summary>

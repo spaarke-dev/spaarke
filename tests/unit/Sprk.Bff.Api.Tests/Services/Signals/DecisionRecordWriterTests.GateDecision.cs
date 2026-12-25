@@ -200,6 +200,41 @@ public sealed partial class DecisionRecordWriterTests
         h.Log.Entries.Should().Contain(e => e.Level == LogLevel.Warning && e.Message.Contains("D-37"));
     }
 
+    [Fact]
+    public async Task Gate_AServiceRequestFiledUnderTheMatter_YieldsToTheMatter_SameRuleAsTheSignal_D243()
+    {
+        // D-243 (#4111): a reply to a budget inquiry is filed under the matter and the inquiry's service request, which sits under that
+        // matter. The gate record groups under the matter, as SignalWriter does (one CoreRecordTieBreak), and both stamps stay.
+        var serviceRequest = Guid.NewGuid();
+        var h = FiledCommunication(("sprk_regardingmatter", "sprk_matter", MatterId), ("sprk_regardingservicerequest", "sprk_servicerequest", serviceRequest));
+        h.Rows[("sprk_servicerequest", serviceRequest)] = new Entity("sprk_servicerequest", serviceRequest)
+        {
+            ["sprk_regardingmatter"] = new EntityReference("sprk_matter", MatterId),
+        };
+
+        await h.Writer.WriteGateDecisionAsync(Gate());
+
+        h.Row.GetAttributeValue<string>("sprk_corerecordid").Should().Be(MatterId.ToString("D").ToLowerInvariant());
+        h.Row.GetAttributeValue<EntityReference>("sprk_matter").Id.Should().Be(MatterId);
+        h.Row.GetAttributeValue<EntityReference>("sprk_regardingservicerequest").Id.Should().Be(serviceRequest, "queryable per service request through the stamp");
+        h.Log.Entries.Should().NotContain(e => e.Level == LogLevel.Warning && e.Message.Contains("D-37"));
+    }
+
+    [Fact]
+    public async Task Gate_ATieBreakReadFault_IsAFilingFailure_NeverARecordWithoutACorePair_D243()
+    {
+        // Must-not-fire on a fault: a read of the candidate rows that faults never writes the record without its core pair.
+        var serviceRequest = Guid.NewGuid();
+        var h = FiledCommunication(("sprk_regardingmatter", "sprk_matter", MatterId), ("sprk_regardingservicerequest", "sprk_servicerequest", serviceRequest));
+        h.Entities.Setup(e => e.RetrieveAsync("sprk_servicerequest", serviceRequest, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("simulated Dataverse read failure"));
+
+        var act = () => h.Writer.WriteGateDecisionAsync(Gate());
+
+        (await act.Should().ThrowAsync<DecisionRecordRefusedException>()).Which.Reason.Should().Be(DecisionRecordRefusalReason.FilingFailed);
+        h.Created.Should().BeEmpty();
+    }
+
     private static readonly Guid CommunicationOwner = Guid.Parse("c0a1e000-0000-4000-8000-0000000000a1");
     private static readonly Guid BasicColleague = Guid.Parse("c0a1e000-0000-4000-8000-0000000000b2");
 

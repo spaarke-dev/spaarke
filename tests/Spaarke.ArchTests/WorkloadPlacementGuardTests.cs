@@ -59,7 +59,7 @@ public class WorkloadPlacementGuardTests
     //   shared library the BFF registers, is not inventoried — none exists today (task-102 code review). Review
     //   catches those; widen the scan if one appears.
     // =============================================================================================
-    private const int TimerServiceBaseline = 9; // 14 → 13: TodoGenerationService (UAC-r2 task 152); 13 → 12: SpeDashboardSyncService (UAC-r2 task 165); 12 → 11: DemoExpirationService → DemoExpirationJob (#1363); 11 → 10: InboundPollingBackupService (#2749); 10 → 9: RecordSyncJob (#3321) — all migrated to IScheduledJob
+    private const int TimerServiceBaseline = 8; // 9 → 8: MembershipReconcileSweepService deleted with the ACS removal (messaging-communication-app-r4 task 023); 14 → 13: TodoGenerationService (UAC-r2 task 152); 13 → 12: SpeDashboardSyncService (UAC-r2 task 165); 12 → 11: DemoExpirationService → DemoExpirationJob (#1363); 11 → 10: InboundPollingBackupService (#2749); 10 → 9: RecordSyncJob (#3321) — all migrated to IScheduledJob
 
     private const int OtherServiceBaseline = 10; // 9 → 10: IntakeEngineCompletionProcessor (spaarke-intake-pipeline-r1 task 014)
 
@@ -68,7 +68,6 @@ public class WorkloadPlacementGuardTests
         ["ScheduledRagIndexingService"] = "PeriodicTimer RAG re-index loop. Migrates to IScheduledJob when next touched (ADR-052 §1, ADR-036).",
         ["SessionFileRetentionJob"] = "PeriodicTimer (TimeProvider) session-file retention loop. Migrates when next touched (ADR-052 §1, ADR-036).",
         ["SessionFilesCleanupJob"] = "PeriodicTimer session-files cleanup loop. Migrates when next touched (ADR-052 §1, ADR-036).",
-        ["MembershipReconcileSweepService"] = "Task.Delay sweep loop for communication membership. Migrates when next touched (ADR-052 §1, ADR-036).",
         ["MailboxDeltaReconciliationService"] = "PeriodicTimer mailbox delta reconciliation. Migrates when next touched (ADR-052 §1, ADR-036).",
         ["GraphSubscriptionManager"] = "PeriodicTimer Graph subscription renewal. Migrates when next touched (ADR-052 §1, ADR-036).",
         ["StaleCheckoutSweeperHostedService"] = "Task.Delay (TimeProvider) stale-checkout sweep loop. Migrates when next touched (ADR-052 §1, ADR-036).",

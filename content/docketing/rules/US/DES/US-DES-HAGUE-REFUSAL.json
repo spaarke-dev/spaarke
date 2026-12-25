@@ -1,0 +1,81 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "US-DES-HAGUE-REFUSAL",
+  "version": 1,
+  "title": "Hague designation of the US: watch the 12-month US refusal period",
+  "description": "Draft - not counsel-verified. Authored by task 208 from the cited authorities (design 6.3 and 6.6: the Hague refusal window closes silently, so it is a Watch with the period as a per-Contracting-Party parameter). The USPTO must notify any refusal of the effects of an international registration designating the United States within 12 months of the publication of the international registration (US declaration under Rule 18(1)(b) of the Common Regulations; parameter US.DES.HAGUE.REFUSAL_PERIOD). In the US the refusal carries the examiner's rejection and is answered like an Office action (MPEP 2920.05); a restriction requirement is also notified as a refusal. Created on the publication of the international registration; closed as confirmed when a refusal (as a non-final Office action or a restriction requirement), a notice of allowance or the grant is recorded, and as lapsed when the period passes with none of them. The lapse date is the last day of the Office's period, not a day to act, so it is not rolled. What a lapse without refusal means for the US designation is not stated here (G208-07). The legacy WO-DES-L2078 (12-month refusal time limit on the international registration itself) belongs to the WO pack.",
+  "ruleType": "Watch",
+  "assurance": "authored-draft",
+  "gaps": ["G208-07", "G208-12", "G208-13"],
+  "effective": {
+    "from": "2015-05-13"
+  },
+  "governingDate": {
+    "kind": "actionBaseDate"
+  },
+  "scope": {
+    "offices": ["US"],
+    "ipTypes": ["DESIGN"]
+  },
+  "match": {
+    "trigger": "US.DES.HAGUE.IR.PUBLISHED",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": ["XX-DES-HD"]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "US-DES-HAGUE-REFUSAL",
+  "watch": {
+    "taskType": "DES.HAGUE.REFUSAL_PERIOD.WATCH",
+    "class": "Recommended",
+    "gate": "Auto",
+    "closeMode": "quick",
+    "formula": [
+      {
+        "op": "anchor",
+        "kind": "actionBaseDate"
+      },
+      {
+        "op": "plus",
+        "param": "US.DES.HAGUE.REFUSAL_PERIOD"
+      },
+      {
+        "op": "roll",
+        "mode": "none"
+      }
+    ],
+    "confirmingActions": [
+      "US.PAT.OA.NONFINAL.MAILED",
+      "US.PAT.OA.RESTRICTION.MAILED",
+      "US.PAT.NOA.MAILED",
+      "US.DES.GRANTED"
+    ]
+  },
+  "sources": [
+    {
+      "authorityCode": "HAGUE-CR-R18",
+      "part": "offset",
+      "locator": "Common Regulations under the 1999 Act and the 1960 Act of the Hague Agreement, Rule 18(1)(a), (b)"
+    },
+    {
+      "authorityCode": "HAGUE-1999-ART12",
+      "part": "general",
+      "locator": "Geneva Act of the Hague Agreement, Article 12"
+    },
+    {
+      "authorityCode": "35USC389",
+      "part": "general",
+      "locator": "35 U.S.C. 389"
+    },
+    {
+      "authorityCode": "MPEP-2920.05",
+      "part": "general",
+      "locator": "MPEP 2920.05"
+    }
+  ]
+}

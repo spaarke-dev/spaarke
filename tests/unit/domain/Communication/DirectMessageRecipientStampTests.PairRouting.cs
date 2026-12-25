@@ -4,6 +4,7 @@ using Microsoft.Xrm.Sdk;
 using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Access;
+using Sprk.Bff.Api.Infrastructure.Exceptions;
 using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Communication.Models;
 using Sprk.Bff.Api.Services.Communication.Threads;
@@ -372,18 +373,21 @@ public partial class DirectMessageRecipientStampTests
 
     /// <summary>
     /// The pair's thread is found or created, then the filing write faults: the explicit join's best-effort catch keeps the
-    /// message as it was — no owner change, no recipient, no grant — and the send still succeeds. The empty Direct thread is
-    /// left behind.
+    /// message as it was — no owner change, no recipient, no grant. Filed under no record and into no thread, nobody could read
+    /// it, so the send fails with the 503 and the message is removed (#4212). The pair's Direct thread stays: it is the pair's
+    /// conversation, and a retry finds it.
     /// </summary>
     [Fact]
-    public async Task WhenTheFilingFaultsAfterThePairThreadIsFound_TheMessageKeepsItsOwner_AndGetsNoRecipient()
+    public async Task WhenTheFilingFaultsAfterThePairThreadIsFound_TheSendFails_AndTheMessageIsRemoved()
     {
         NoThreadStoredYet();
         _messageUpdateFault = fields => fields.ContainsKey(ThreadLookup) ? new HttpRequestException("simulated 500 from Dataverse") : null;
 
-        var response = await RoutingService().SendAsync(MessageTo(OtherAddress), Caller(), CancellationToken.None);
+        var act = () => RoutingService().SendAsync(MessageTo(OtherAddress), Caller(), CancellationToken.None);
 
-        response.CommunicationId.Should().Be(MessageId);
+        (await act.Should().ThrowAsync<SdapProblemException>()).Which.Code.Should().Be(CommunicationService.MessageNotSavedCode);
+        _entities.Verify(e => e.DeleteAsync("sprk_communication", MessageId, CancellationToken.None), Times.Once);
+        _entities.Verify(e => e.DeleteAsync("sprk_communicationthread", It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
         _pairThreadsCreated.Should().Be(1);
         _messageUpdates.Should().BeEmpty("the filing write did not land");
         _messageUpdateAttempts.SelectMany(u => u.Keys).Should().NotContain("ownerid").And.NotContain("owningteam");
@@ -472,7 +476,7 @@ public partial class DirectMessageRecipientStampTests
             pairThreadAsked ? Times.Once() : Times.Never());
 
         var thread = _created.Should().ContainSingle(e => e.LogicalName == "sprk_communicationthread").Which;
-        thread.Contains("ownerid").Should().BeFalse("today's create names no owner");
+        thread.GetAttributeValue<EntityReference>("ownerid")!.Id.Should().Be(Sender, "r4 task 022 (owner, 2026-12-11): an unrouted send's new thread is owned by its sender");
         _shares.Verify(
             s => s.GrantAccessAsync("sprk_communicationthreads", It.IsAny<Guid>(), It.IsAny<DataversePrincipalRef>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
             Times.Never);

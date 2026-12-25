@@ -7,6 +7,7 @@ using FluentAssertions;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Tests.Api.Office;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
@@ -23,7 +24,15 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 /// </remarks>
 [Trait("status", "task-143-word-add-in-r1")]
 public class OfficeEmailAttachmentsAddUnfiledEmlTests
+    : SharedHostTest<OfficeVersionSaveSharedHost>, IClassFixture<OfficeVersionSaveSharedHost>
 {
+    // bff-test-host-sharing-r1 task 011: one host for the class; each test takes a fresh world (Fixture.UseNewWorld()), and the
+    // fixture empties the distributed cache between tests, so the IdempotencyFilter replays nothing an earlier test cached.
+    public OfficeEmailAttachmentsAddUnfiledEmlTests(OfficeVersionSaveSharedHost fixture)
+        : base(fixture)
+    {
+    }
+
     private const string RfcId = "<CAF0-143-unfiled@mail.example.com>";
     private const string A = "Settlement terms.pdf";
     private const string B = "Exhibit A.pdf";
@@ -46,9 +55,8 @@ public class OfficeEmailAttachmentsAddUnfiledEmlTests
     [Fact]
     public async Task AddWithNoRecord_UnderAnEmlFiledToNoRecord_QueuesTheNamedAttachments()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var emlId = await FirstSave(client, world, target: null, A);
 
         var response = await client.SendAsync(Add(emlId, new[] { B }, target: null, "add-unfiled"));
@@ -63,9 +71,8 @@ public class OfficeEmailAttachmentsAddUnfiledEmlTests
     [Fact]
     public async Task AddWithNoRecord_UnderAnEmlFiledToAMatter_IsRefused_AndQueuesNothing()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var emlId = await FirstSave(client, world, MatterA, A);
         var jobsBefore = world.Jobs.Count;
 
@@ -81,9 +88,8 @@ public class OfficeEmailAttachmentsAddUnfiledEmlTests
     [Fact]
     public async Task AddWithNoRecord_UnderAnEmlFiledOnlyThroughItsRelatedMatter_IsRefused()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var emlId = await FirstSave(client, world, target: null, A);
         world.Documents[emlId].RelatedMatterId = MatterB.EntityId; // filed since, through the second family
 
@@ -96,9 +102,8 @@ public class OfficeEmailAttachmentsAddUnfiledEmlTests
     [Fact]
     public async Task AddNamingMatterA_UnderAnEmlFiledToMatterB_IsStillRefused()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var emlId = await FirstSave(client, world, MatterB, A);
 
         var response = await client.SendAsync(Add(emlId, new[] { B }, MatterA, "add-a-under-b"));
@@ -112,9 +117,8 @@ public class OfficeEmailAttachmentsAddUnfiledEmlTests
     public async Task AddNamingARecord_UnderAnEmlFiledToNoRecord_IsRefused()
     {
         // The add never files the .eml: naming a record it is not filed to is refused, as in task 141.
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var emlId = await FirstSave(client, world, target: null, A);
 
         var response = await client.SendAsync(Add(emlId, new[] { B }, MatterA, "add-record-under-unfiled"));
@@ -126,9 +130,8 @@ public class OfficeEmailAttachmentsAddUnfiledEmlTests
     [Fact]
     public async Task AddWithNoRecord_WithoutWriteOnTheEml_IsRefused_AndQueuesNothing()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var emlId = await FirstSave(client, world, target: null, A);
         world.AccessByDocumentId[emlId] = AccessRights.Read;
 
@@ -142,9 +145,8 @@ public class OfficeEmailAttachmentsAddUnfiledEmlTests
     [Fact]
     public async Task AddWithNoRecord_WhenTheCallersDocumentsAreKeptElsewhere_IsRefused_AndQueuesNothing()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var emlId = await FirstSave(client, world, target: null, A);
         // The .eml is kept in another container than the one a no-record save of this caller goes to.
         world.Documents[emlId].DriveId = "b!another-container-143";
@@ -159,9 +161,8 @@ public class OfficeEmailAttachmentsAddUnfiledEmlTests
     [Fact]
     public async Task AddWithNoRecord_WithoutAttachmentNames_IsStillRefusedByTheValidator()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var emlId = await FirstSave(client, world, target: null, A);
 
         var response = await client.SendAsync(Add(emlId, Array.Empty<string>(), target: null, "add-no-names"));

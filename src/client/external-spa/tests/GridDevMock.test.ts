@@ -89,10 +89,15 @@ describe('grid reads outside mock mode', () => {
     await gridDataverseClient.retrieveMultipleRecords('sprk_matter', '<fetch><entity name="sprk_matter"/></fetch>');
 
     expect(h.acquire).toHaveBeenCalledTimes(1);
-    expect(h.acquire.mock.calls[0][0]).toMatchObject({ plane: 'ciam', bffScope: `api://${BACKEND.bffAppId}/user_impersonation` });
+    expect(h.acquire.mock.calls[0][0]).toMatchObject({
+      plane: 'ciam',
+      bffScope: `api://${BACKEND.bffAppId}/user_impersonation`,
+    });
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(fetchSpy.mock.calls[0][0]).toBe('https://bff-acme.example.test/api/v1/external/api/dataverse/fetch');
-    expect((fetchSpy.mock.calls[0][1] as RequestInit).headers).toMatchObject({ Authorization: 'Bearer token-for-acme' });
+    expect((fetchSpy.mock.calls[0][1] as RequestInit).headers).toMatchObject({
+      Authorization: 'Bearer token-for-acme',
+    });
   });
 
   it('must-not-fire: a built bundle given the mock flag (DEV false) still acquires the token', async () => {
@@ -110,7 +115,9 @@ describe('grid reads outside mock mode', () => {
     vi.stubEnv('DEV', true);
     vi.stubEnv('VITE_DEV_MOCK', 'false');
 
-    await expect(gridDataverseClient.retrieveSavedQueriesForEntity('sprk_matter')).rejects.toThrow(/No backend is active/);
+    await expect(gridDataverseClient.retrieveSavedQueriesForEntity('sprk_matter')).rejects.toThrow(
+      /No backend is active/
+    );
     expect(h.acquire).not.toHaveBeenCalled();
     expect(fetchSpy).not.toHaveBeenCalled();
   });

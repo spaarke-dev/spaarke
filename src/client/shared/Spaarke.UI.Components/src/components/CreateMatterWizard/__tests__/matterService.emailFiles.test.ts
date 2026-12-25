@@ -82,21 +82,24 @@ const uploaded = (...ids: string[]) =>
   ids.map(id => ({ id: `item-${id}`, name: `${id}.bin`, size: 1, driveId: 'b!d', clientFileId: id }));
 
 function doubleUploads(uploadedFiles: ReturnType<typeof uploaded>, documentIdByClientFileId: Record<string, string>) {
-  jest.spyOn(EntityCreationService.prototype, 'uploadFilesToSpe').mockResolvedValue({
-    success: uploadedFiles.length > 0,
-    successCount: uploadedFiles.length,
-    failureCount: WIZARD_FILES.length - uploadedFiles.length,
-    uploadedFiles,
-    errors: [],
-  } as never);
-  jest.spyOn(EntityCreationService.prototype, 'createDocumentRecords').mockResolvedValue({
-    success: true,
-    linkedCount: Object.keys(documentIdByClientFileId).length,
-    createdDocumentIds: Object.values(documentIdByClientFileId),
-    documentIdByClientFileId,
-    warnings: [],
+  // One chain per file (bff-performance-r1 FR-03, task 033): upload, document and attach behind one call.
+  jest.spyOn(EntityCreationService.prototype, 'uploadAndCreateDocuments').mockResolvedValue({
+    upload: {
+      success: uploadedFiles.length > 0,
+      successCount: uploadedFiles.length,
+      failureCount: WIZARD_FILES.length - uploadedFiles.length,
+      uploadedFiles,
+      errors: [],
+    },
+    documents: {
+      success: true,
+      linkedCount: Object.keys(documentIdByClientFileId).length,
+      createdDocumentIds: Object.values(documentIdByClientFileId),
+      documentIdByClientFileId,
+      warnings: [],
+    },
+    documentProfile: Promise.resolve(),
   });
-  jest.spyOn(EntityCreationService.prototype, 'indexUploadedFiles').mockResolvedValue([]);
 }
 
 describe('MatterService Finish: the email attaches the wizard files the user kept (#3897)', () => {

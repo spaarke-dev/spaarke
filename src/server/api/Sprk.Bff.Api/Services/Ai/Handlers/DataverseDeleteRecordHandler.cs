@@ -47,13 +47,19 @@ public sealed partial class DataverseDeleteRecordHandler : IToolHandler
 
     private readonly IDataverseUserClient _dataverse;
     private readonly ILogger<DataverseDeleteRecordHandler> _logger;
+    private readonly IHttpContextAccessor? _requests;
 
+    /// <param name="requests">bff-performance-r1 task 011: the request whose table-metadata reads are shared
+    /// (<see cref="ChatToolMetadataReads"/>). Registered by AddToolFramework (AddHttpContextAccessor); optional so a test
+    /// composition keeps compiling — absent, each call keeps a memo of its own.</param>
     public DataverseDeleteRecordHandler(
         IDataverseUserClient dataverse,
-        ILogger<DataverseDeleteRecordHandler> logger)
+        ILogger<DataverseDeleteRecordHandler> logger,
+        IHttpContextAccessor? requests = null)
     {
         _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _requests = requests;
     }
 
     /// <inheritdoc />
@@ -129,7 +135,14 @@ public sealed partial class DataverseDeleteRecordHandler : IToolHandler
         ChatMessageFor(RecordTableRules.Find(tablename)?.Table ?? tablename);
 
     private static string ChatMessageFor(string tablename) =>
-        $"'{tablename}' records can't be removed from chat — this request was REJECTED and nothing was removed. They are changed " +
+        tablename is "sprk_policy" or "sprk_policyversion"
+            // spaarke-rules-engine-r1 task 418 (uac-r2): a policy or its version decides which rule is in force; it is removed only on its
+            // administration page (RecordTableRule.GenericDeleteOnlyRefused), never through a generic path.
+            ? $"'{tablename}' records can't be removed from chat — this request was REJECTED and nothing was removed. Policies and policy " +
+              "versions are changed only on their administration pages (docketing settings, billing rules, ontology policies). Do NOT retry " +
+              $"this request — {tablename} is blocked on this tool unconditionally, with or without user approval, and no argument change makes " +
+              $"it valid; make the change on its administration page instead ({RecordTableRules.RemovedOnlyByItsWriterReasonCode})."
+            : $"'{tablename}' records can't be removed from chat — this request was REJECTED and nothing was removed. They are changed " +
         "only by Spaarke itself: a signal by its evaluation and its lifecycle, a decision record or a budget revision when a " +
         $"decision is committed. Do NOT retry this request — {tablename} is blocked on this tool unconditionally, with or without " +
         $"user approval, and no argument change makes it valid; work from the signal or its decision instead ({RecordTableRules.RemovedOnlyByItsWriterReasonCode}).";
@@ -170,9 +183,10 @@ public sealed partial class DataverseDeleteRecordHandler : IToolHandler
         try
         {
             // Entity-set resolution under the USER's token (read-handler pattern): a table
-            // invisible to the user 404s here, BEFORE any delete is attempted.
-            var metaResponse = await _dataverse.GetAsync(
-                $"EntityDefinitions(LogicalName='{tablename}')?$select=EntitySetName",
+            // invisible to the user 404s here, BEFORE any delete is attempted. Task 011: asked once per request
+            // (ChatToolMetadataReads; the same path the describe and update tools read, so they share it).
+            var metaResponse = await ChatToolMetadataReads.For(_dataverse, _requests).GetAsync(
+                $"EntityDefinitions(LogicalName='{tablename}')?$select=EntitySetName,PrimaryIdAttribute",
                 cancellationToken).ConfigureAwait(false);
             if (!metaResponse.IsSuccess)
             {

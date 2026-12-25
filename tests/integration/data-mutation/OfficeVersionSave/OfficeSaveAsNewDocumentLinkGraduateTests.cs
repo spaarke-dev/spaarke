@@ -5,6 +5,7 @@ using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Services.Office;
 using Sprk.Bff.Api.Tests.Api.Office;
 using Sprk.Bff.Api.Tests.Shared.Office;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
@@ -43,7 +44,15 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 /// </remarks>
 [Trait("status", "repaired")]
 public class OfficeSaveAsNewDocumentLinkGraduateTests
+    : SharedHostTest<OfficeVersionSaveSharedHost>, IClassFixture<OfficeVersionSaveSharedHost>
 {
+    // bff-test-host-sharing-r1 task 014: one host for the class; each test takes a fresh world (Fixture.UseNewWorld()), and the
+    // fixture empties the caches and the ownership double between tests, so a test reads nothing an earlier one wrote.
+    public OfficeSaveAsNewDocumentLinkGraduateTests(OfficeVersionSaveSharedHost fixture)
+        : base(fixture)
+    {
+    }
+
     private const string DocumentDrive = "b!doc-drive";
 
     // FR-02 (task 014): REAL minimal .docx bytes. A bare PK signature classifies CORRUPT and every save here
@@ -56,11 +65,10 @@ public class OfficeSaveAsNewDocumentLinkGraduateTests
     [Fact]
     public async Task SaveAsNewDocument_ByteIdenticalToTheIdentifiedDocument_CreatesOneNewRow_AndIsNeverSuppressed()
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (originalId, originalItemId) = world.SeedDocument(DocumentDrive, "Brief.docx", Original);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
 
-        var response = await factory.CreateClient().PostAsJsonAsync(
+        var response = await Fixture.CreateClient().PostAsJsonAsync(
             "/api/office/save", OfficeVersionSaveWorld.NewDocumentSave("Brief.docx", Original));
 
         response.StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -110,10 +118,9 @@ public class OfficeSaveAsNewDocumentLinkGraduateTests
     {
         // The override's output must be a normal, independently versionable document: the pane resolves it as
         // the open document, so its DEFAULT next save is a version of IT — not of the record it was copied from.
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (originalId, originalItemId) = world.SeedDocument(DocumentDrive, "Brief.docx", Original);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var client = Fixture.CreateClient();
 
         (await client.PostAsJsonAsync("/api/office/save", OfficeVersionSaveWorld.NewDocumentSave("Brief.docx", Original)))
             .StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -144,11 +151,10 @@ public class OfficeSaveAsNewDocumentLinkGraduateTests
     public async Task SaveAsNewDocument_WithDifferentBytes_CreatesAnUnlinkedDocumentThatIsItsOwnCanonical()
     {
         // Unchanged by task 014: differing content was never linked, so this case has no amendment.
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (originalId, _) = world.SeedDocument(DocumentDrive, "Brief.docx", Original);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
 
-        var response = await factory.CreateClient().PostAsJsonAsync(
+        var response = await Fixture.CreateClient().PostAsJsonAsync(
             "/api/office/save", OfficeVersionSaveWorld.NewDocumentSave("Brief.docx", Edited));
 
         response.StatusCode.Should().Be(HttpStatusCode.Accepted);

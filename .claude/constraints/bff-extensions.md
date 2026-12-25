@@ -226,9 +226,9 @@ DO NOT collapse fixture-config gaps into "upstream cluster fix subsumes it" — 
 
 1. **Production deploys go through PR-to-master only**. Master is protected; no direct push. Status checks (Build, Trivy, actionlint, Security Scan, Client Quality) must pass. This means production cannot be deployed by accident or by uncoordinated dev action.
 
-2. **`spaarke-bff-dev` is shared state**. Any project's `workflow_dispatch` to dev — or manual `Deploy-BffApi.ps1` from a worktree — overwrites the running deployment. Last write wins. **MUST coordinate dev deploys** when multiple projects are actively iterating:
-   - **Prefer**: trigger dev deploys via `gh workflow run deploy-bff-api.yml -f environment=dev` so the queue is visible in `gh run list`
-   - **Avoid**: ad-hoc `Deploy-BffApi.ps1` from a worktree when another project is mid-test — confirm in team channel first
+2. **`spaarke-bff-dev` is shared state**. A `Deploy-BffApi.ps1` run from any worktree overwrites the running deployment. Last write wins. **MUST coordinate dev deploys** when multiple projects are actively iterating:
+   - Deploy dev with `scripts/Deploy-BffApi.ps1` (default target `spaarke-bff-dev`). Do not use `deploy-bff-api.yml` for dev: every job in it targets `spaarke-bff-prod`
+   - **Avoid**: ad-hoc `Deploy-BffApi.ps1` from a worktree from a project session at all: send the request to the release coordinator, the only session that deploys (`docs/procedures/release-coordination.md`)
 
 3. **For active worktree projects with BFF changes**: until merge, the project's BFF changes are dev-only. **Don't deploy from the worktree branch close to another project's smoke window.** Use dry-run / build verification (`dotnet build` + `dotnet test`) for as much validation as possible without deploying.
 

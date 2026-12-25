@@ -22,6 +22,18 @@ namespace Sprk.Bff.Api.Infrastructure.Graph;
 public interface ISpeFileOperations
 {
     /// <summary>
+    /// Deletes one drive item (app-only); <see langword="false"/> when it is already gone. Exposes
+    /// <see cref="SpeFileStore.DeleteFileAsync"/>, which implements it. messaging-communication-app-r4 (#3924) added it
+    /// for <c>MessageAttachmentMaterializer</c>'s compensation: it deletes only the item that same call just uploaded.
+    /// </summary>
+    /// <remarks>The default body exists only so that test doubles implementing this interface by hand still compile.
+    /// The production implementation is <see cref="SpeFileStore"/>, and its public member takes precedence over the
+    /// default. A caller of a double without the member gets <see cref="NotSupportedException"/>; the compensation
+    /// catches and logs it.</remarks>
+    Task<bool> DeleteFileAsync(string driveId, string itemId, CancellationToken ct = default)
+        => throw new NotSupportedException("This ISpeFileOperations implementation does not delete items.");
+
+    /// <summary>
     /// Get file metadata including name and size (app-only auth).
     /// </summary>
     Task<FileHandleDto?> GetFileMetadataAsync(

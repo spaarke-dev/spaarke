@@ -135,7 +135,6 @@ const configFor = (parentEntityName: string) =>
         dataverseClient,
         entityConfigResolver: defaultEntityConfigResolver,
         parentContext: { parentEntityName, parentRecordId: "rec-1", parentDisplayName: "Parent" },
-        tenantId: "tenant-1",
         logger,
     }) as unknown as Parameters<typeof orchestrateUpload>[1];
 

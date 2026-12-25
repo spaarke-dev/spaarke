@@ -130,10 +130,13 @@ jobs:
   # cheap sleeping job. Push to master and merge_group start at once.
   classify:
     name: Classify Diff
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci-light' || 'ubuntu-latest' }}
     timeout-minutes: 12
     env:
-      PR_START_DELAY_SECONDS: 300
+      # Default 90 s since 2026-12-23 (300 s before; ci-self-hosting-r1 task 011). The repository variable
+      # CI_PR_START_DELAY_SECONDS overrides it with a whole number from 0 to 600; anything else gets the default.
+      PR_START_DELAY_DEFAULT: 90
+      PR_START_DELAY_SECONDS: ${{ vars.CI_PR_START_DELAY_SECONDS }}
     outputs:
       bff: ${{ steps.filter.outputs.bff }}
       dotnet_tests: ${{ steps.filter.outputs.dotnet_tests }}
@@ -146,7 +149,14 @@ jobs:
       - name: Start delay (pull requests only; a newer push cancels this run cheaply)
         if: github.event_name == 'pull_request'
         shell: bash
-        run: sleep "$PR_START_DELAY_SECONDS"
+        run: |
+          delay="${PR_START_DELAY_SECONDS:-$PR_START_DELAY_DEFAULT}"
+          if [[ ! "$delay" =~ ^(0|[1-9][0-9]{0,2})$ ]] || (( delay > 600 )); then
+            echo "::warning::CI_PR_START_DELAY_SECONDS is not a whole number from 0 to 600; using $PR_START_DELAY_DEFAULT."
+            delay="$PR_START_DELAY_DEFAULT"
+          fi
+          echo "Waiting $delay seconds."
+          sleep "$delay"
 
       - name: Checkout
         uses: actions/checkout@v6
@@ -230,6 +240,12 @@ jobs:
               - 'scripts/provisioning-prereqs/**'
               - '.claude/skills/provision-environment/**'
               - '.github/workflows/ci-router.yml'
+              # The recipe tests and the sources they compare the recipes with.
+              - 'tests/scripts/Prereqs-Recipes.Tests.ps1'
+              - 'infrastructure/bicep/customer.bicep'
+              - 'src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/RuntimeReferences/PinnedModelCatalog.cs'
+              - 'src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/ControlPlaneGraphAppRoles.cs'
+              - 'src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/SubscriptionReadiness/**'
 
       # ----------------------------------------------------------------------
       # CHANGED 2026-10-06 (ontology task 081 round 8, PR #1309) — owner-approved
@@ -333,8 +349,10 @@ jobs:
     name: Tier 1 (Blocking)
     needs: classify
     if: needs.classify.outputs.docs_only != 'true' && github.event.pull_request.draft != true
+    # No `secrets:` key: neither tier reads a repository secret, so none is passed (ci-self-hosting-r1 task 023, FR-11).
+    # GITHUB_TOKEN needs no entry. If a tier job ever needs a secret, name that one here AND declare it under
+    # `on.workflow_call.secrets` in the tier with `required: true`: an undeclared one is an empty string, not an error.
     uses: ./.github/workflows/ci-tier1-blocking.yml
-    secrets: inherit
     with:
       bff_changed: ${{ needs.classify.outputs.bff }}
       spaarke_ai_changed: ${{ needs.classify.outputs.spaarke_ai }}
@@ -353,8 +371,8 @@ jobs:
     name: Provisioning prerequisites
     needs: classify
     if: needs.classify.outputs.provisioning_prereqs == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci-light' || 'ubuntu-latest' }}
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -374,12 +392,90 @@ jobs:
             -c ajv-formats \
             -s scripts/provisioning-prereqs/intake.schema.json
 
+      # Runs every check recipe against fake az / curl / pac and proves it exits 1 on the defect it exists to catch.
+      # Pester 4.10.1: it reads the file's 3.4 syntax and, unlike 3.4 (Get-WmiObject), runs on Linux.
+      - name: Recipe tests (Pester)
+        shell: pwsh
+        run: |
+          Install-Module Pester -RequiredVersion 4.10.1 -Scope CurrentUser -Force -SkipPublisherCheck
+          Import-Module Pester -RequiredVersion 4.10.1
+          $r = Invoke-Pester tests/scripts/Prereqs-Recipes.Tests.ps1 -PassThru
+          if ($r.FailedCount -gt 0 -or $r.PassedCount -eq 0) { exit 1 }
+          exit 0   # the last test runs a command that is meant to fail; its exit code must not become the step's
+
+  # ==========================================================================
+  # JOB 2c — secret-scan: gitleaks over the commits of this change (BLOCKING via the Router)
+  # ==========================================================================
+  # ci-self-hosting-r1 task 021 (spec FR-09). GitHub's secret scanning and push
+  # protection end when the repository goes private.
+  # No `needs` and no `if`: it runs for every pull request (drafts and docs-only
+  # diffs included, a secret can sit in a markdown file), master push and merge
+  # group, so it can never be skipped. It is here and not in
+  # ci-tier1-blocking.yml because the whole Tier 1 call is skipped for docs-only
+  # and draft changes.
+  # ==========================================================================
+  secret-scan:
+    name: Secret scan (gitleaks)
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci-light' || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      # Pinned release; the SHA-256 is the linux_x64 line of its checksums file. Keep the version in step with
+      # nightly-health.yml and scripts/quality/install-gitleaks.ps1.
+      GITLEAKS_VERSION: '8.30.1'
+      GITLEAKS_SHA256: '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0   # the scan reads every commit between the base and the head
+
+      - name: Install gitleaks (pinned release, checksum verified)
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -sSfL --retry 3 -o "$RUNNER_TEMP/$archive" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${archive}"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/$archive" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/gitleaks"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/gitleaks" gitleaks
+          echo "$RUNNER_TEMP/gitleaks" >> "$GITHUB_PATH"
+
+      - name: Scanner controls (must fire, must not fire)
+        shell: bash
+        env:
+          SECRET_SCAN_REQUIRE_GITLEAKS: '1'
+        run: python3 -m unittest discover -s scripts/quality/tests -p test_secret_scan.py -v
+
+      - name: Scan the commits of this change
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+          MERGE_GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          case "$EVENT" in
+            # The checkout is the PR's merge commit: first parent is the base branch, second is the PR head.
+            pull_request) base=$(git rev-parse --verify 'HEAD^1'); head=$(git rev-parse --verify 'HEAD^2') ;;
+            merge_group)  base="$MERGE_GROUP_BASE"; head="$MERGE_GROUP_HEAD" ;;
+            push)         base="$PUSH_BEFORE"; head="$PUSH_AFTER" ;;
+            *)            echo "::error::secret-scan: no commit range is defined for event '$EVENT'"; exit 2 ;;
+          esac
+          # Fails (never passes without scanning) when the range is empty or a commit cannot be resolved.
+          sh scripts/quality/secret-scan.sh range "$base" "$head"
+
   # ==========================================================================
   # JOB 3 — tier2: Advisory checks (format, lint, full tests, ADR, etc.)
   # ==========================================================================
   # Reusable workflow call. Skipped on docs_only diffs. Tier 2 is ADVISORY
-  # (non-blocking) per spec FR-A03 — handled by `allowed-skips: tier2` in
-  # the router-result gate below, so Tier 2 failures or skips DO NOT block.
+  # (non-blocking) per spec FR-A03 — it is left out of the router-result
+  # adjudication below, so Tier 2 failures or skips DO NOT block. One exception:
+  # a unit-test verdict of `fail` (router-result, "Unit-test verdict" step).
   # Per spec NFR-02: p95 ≤ 8 min.
   #
   # COST TRIM (2026-12-09, owner decision after the repo went private and Actions minutes
@@ -398,8 +494,8 @@ jobs:
     name: Tier 2 (Advisory)
     needs: classify
     if: needs.classify.outputs.docs_only != 'true' && github.event.pull_request.draft != true
+    # No secret is passed: see `tier1`.
     uses: ./.github/workflows/ci-tier2-advisory.yml
-    secrets: inherit
     with:
       # Map router classification → tier2's `run-*` toggles per its workflow_call contract.
       # docs_only diffs never reach here (see `if:` above). For everything else, default-on.
@@ -443,15 +539,16 @@ jobs:
   #   - failure     -> FAIL (this fails the required check)
   #   - cancelled   -> FAIL
   #
-  # `allowed-skips: tier2` means tier2's status (success OR failure OR skipped)
-  # does not affect the router result. tier1 failures DO fail the router.
+  # tier2's status (success OR failure OR skipped) does not affect the router
+  # result, except its unit-test verdict: `fail` fails the router (see below).
+  # tier1 failures DO fail the router.
   # classify failure DOES fail the router (since classify is unconditional).
   # ==========================================================================
   router-result:
     name: Router
     if: always()
-    needs: [classify, tier1, prereqs, tier2]
-    runs-on: ubuntu-latest
+    needs: [classify, tier1, prereqs, secret-scan, tier2]
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci-light' || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       # ----------------------------------------------------------------------
@@ -479,6 +576,17 @@ jobs:
       #
       # tier2 stays in `needs:` so the Router still sequences after it and the
       # decision summary below still reports its real result.
+      #
+      # ONE EXCEPTION (2026-12-23, owner decision; narrows FR-A03): the unit-test
+      # verdict. `needs.tier2.outputs.unit-tests-result == 'fail'` fails this gate
+      # in the "Unit-test verdict" step below. `fail` means a test failed twice in
+      # both passes of the run and is not in tests/.known-unit-test-failures.json,
+      # the tests could not be built or run, or a verdict was lost. An empty value
+      # when tests were due is also a failure. Every other Tier 2 job stays advisory.
+      # 2026-12-25 (owner decision): `no-verdict` and `cancelled` (a unit-test shard was cancelled or timed
+      # out) fail the gate too, because tests that did not run are not a pass. The way out is "re-run failed
+      # jobs". The other Tier 2 jobs still cannot fail the gate by being cancelled: only the verdict counts.
+      # Controls that run this step's script: tests/scripts/Unit-Test-Verdict.Tests.ps1.
       # ----------------------------------------------------------------------
       - name: Build adjudication set (tier2 excluded — advisory per FR-A03)
         id: adjudicate
@@ -487,9 +595,9 @@ jobs:
           # Shape mirrors `toJSON(needs)` exactly — including the empty `outputs`
           # object — so alls-green sees the structure it would normally receive.
           # Only `result` participates in adjudication.
-          printf 'json={"classify":{"result":"%s","outputs":{}},"tier1":{"result":"%s","outputs":{}},"prereqs":{"result":"%s","outputs":{}}}\n' \
-            '${{ needs.classify.result }}' '${{ needs.tier1.result }}' '${{ needs.prereqs.result }}' >> "$GITHUB_OUTPUT"
-          echo "classify=${{ needs.classify.result }} tier1=${{ needs.tier1.result }} prereqs=${{ needs.prereqs.result }} tier2=${{ needs.tier2.result }} (tier2 not adjudicated)"
+          printf 'json={"classify":{"result":"%s","outputs":{}},"tier1":{"result":"%s","outputs":{}},"prereqs":{"result":"%s","outputs":{}},"secret-scan":{"result":"%s","outputs":{}}}\n' \
+            '${{ needs.classify.result }}' '${{ needs.tier1.result }}' '${{ needs.prereqs.result }}' '${{ needs.secret-scan.result }}' >> "$GITHUB_OUTPUT"
+          echo "classify=${{ needs.classify.result }} tier1=${{ needs.tier1.result }} prereqs=${{ needs.prereqs.result }} secret-scan=${{ needs.secret-scan.result }} tier2=${{ needs.tier2.result }} (tier2 not adjudicated)"
 
       - name: Aggregate tier results
         # Pinned to a tagged release (v1.2.2) per supply-chain hygiene.
@@ -503,6 +611,35 @@ jobs:
           # prerequisites manifest or skill. A skipped job counts as success.
           allowed-skips: tier1,prereqs
 
+      - name: Unit-test verdict (a new, repeated test failure blocks)
+        if: always()
+        shell: bash
+        env:
+          UNIT_TESTS: ${{ needs.tier2.outputs.unit-tests-result }}
+          TESTS_EXPECTED: ${{ needs.classify.outputs.dotnet_tests }}
+          TIER2_RESULT: ${{ needs.tier2.result }}
+        run: |
+          case "$UNIT_TESTS" in
+            fail)
+              echo "::error::Full Unit Tests (Debug) verdict is fail. A test failed in both passes of this run and is not a known failure, or the tests did not build or run, or a shard's verdict was lost. See the 'Full Unit Tests (Debug) / <shard>' logs ('Test verdict' step). Fix the test or the code, or delete the test if what it covers is gone, and push. If the cause was the runner (checkout, SDK setup, restore), re-run ALL jobs: 're-run failed jobs' re-runs only this check."
+              exit 1 ;;
+            no-verdict|cancelled)
+              echo "::error::Full Unit Tests (Debug): $UNIT_TESTS — a shard was cancelled or timed out, so its tests did not finish. Use 're-run failed jobs' on this run. If the same shard times out again, look at the step where it stopped: a test that hangs is a defect to fix."
+              exit 1 ;;
+            pass) echo "Full Unit Tests (Debug): pass" ;;
+            '')
+              # Tests were due (classify) and Tier 2 ran, yet no result came back: the
+              # aggregating job died before it reported. Not "not run".
+              if [ "$TESTS_EXPECTED" = "true" ] && [ "$TIER2_RESULT" != "skipped" ]; then
+                echo "::error::Full Unit Tests (Debug) were due for this change but reported no result (the 'Full Unit Tests (Debug)' job did not finish). Re-run all jobs."
+                exit 1
+              fi
+              echo "Full Unit Tests (Debug): not run for this change" ;;
+            *)
+              echo "::error::Unknown unit-test verdict '$UNIT_TESTS' — ci-tier2-advisory.yml and this step are out of sync"
+              exit 1 ;;
+          esac
+
       - name: Router decision summary
         if: always()
         shell: bash
@@ -515,8 +652,10 @@ jobs:
             echo "| classify | ${{ needs.classify.result }} |"
             echo "| tier1 (blocking) | ${{ needs.tier1.result }} |"
             echo "| prereqs (blocking) | ${{ needs.prereqs.result }} |"
+            echo "| secret-scan (blocking) | ${{ needs.secret-scan.result }} |"
             echo "| tier2 (advisory) | ${{ needs.tier2.result }} |"
+            echo "| unit-test verdict (anything but pass is blocking when tests were due) | ${{ needs.tier2.outputs.unit-tests-result || 'not run' }} |"
             echo ""
-            echo "Tier 2 is **advisory** — its result does NOT block merge (per spec FR-A03)."
-            echo "Tier 1, prereqs or classify failure DOES fail the required check \`CI / Router\`."
+            echo "Tier 2 is **advisory** — its result does NOT block merge (per spec FR-A03) — except the unit tests: \`fail\`, a cancelled or timed-out shard, or no result when they were due."
+            echo "Tier 1, prereqs, secret-scan or classify failure DOES fail the required check \`CI / Router\`."
           } >> "$GITHUB_STEP_SUMMARY"

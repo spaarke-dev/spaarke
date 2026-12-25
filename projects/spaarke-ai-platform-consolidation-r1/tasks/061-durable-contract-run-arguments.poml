@@ -4,7 +4,7 @@
     <title>Host-neutral durable-workflow contract and run arguments</title>
     <phase>6 Durable</phase>
     <gate>after 013; tell mcp-r2 first</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include bff-api and api; new contract types and a changed facade signature.</rigor-reason>
     <model-tier>opus</model-tier>

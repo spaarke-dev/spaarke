@@ -1,0 +1,57 @@
+{
+  "schemaVersion": "golden-case-v1",
+  "id": "case-014",
+  "title": "The statutory maximum itself lands on a closed day (US 6-month date on a Sunday)",
+  "category": "closed-days",
+  "origin": {
+    "kind": "research-3.3",
+    "item": "14"
+  },
+  "jurisdiction": "US",
+  "assurance": "authored-draft",
+  "status": "active",
+  "phase": 1,
+  "operatorChain": [
+    {
+      "op": "anchor",
+      "from": "actionBaseDate"
+    },
+    {
+      "op": "plus",
+      "period": "P6M"
+    },
+    {
+      "op": "roll",
+      "mode": "forward",
+      "calendar": "FIX-USPTO"
+    }
+  ],
+  "inputs": {
+    "dates": {
+      "actionBaseDate": "2027-01-11"
+    },
+    "calendarKnownAt": "2026-12-08T00:00:00Z"
+  },
+  "calendarRefs": [
+    "FIX-USPTO"
+  ],
+  "expected": {
+    "computed": "2027-07-11",
+    "rolled": "2027-07-12",
+    "rollReason": "Sunday"
+  },
+  "source": [
+    {
+      "kind": "statute",
+      "citation": "35 U.S.C. 133",
+      "evidence": "K"
+    },
+    {
+      "kind": "statute",
+      "citation": "35 U.S.C. 21(b); 37 CFR 1.7(a)",
+      "evidence": "K",
+      "url": "https://www.law.cornell.edu/uscode/text/35/21",
+      "note": "Saturday, Sunday or Federal holiday within the District of Columbia: next succeeding business day."
+    }
+  ]
+}

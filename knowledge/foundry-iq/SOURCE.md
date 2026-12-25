@@ -24,7 +24,7 @@ on knowledge bases curated under `foundry-iq/`.
 
 | Repo | Commit SHA (2026-05-14) | Notes |
 |---|---|---|
-| [`microsoft/iq-series`](https://github.com/microsoft/iq-series) | `4e0c79e0692f7d5e5669f76a880af35435928389` | **Canonical first-party Foundry IQ learning series.** Three episode cookbooks (Jupyter): (1) KB over AI Search index + agent wiring; (2) data pipeline with multiple knowledge source types (Blob, Web); (3) querying multi-source KBs. Maintained by Microsoft, premiered March 2026. |
+| [`microsoft/iq-series`](https://github.com/microsoft/iq-series) | `af68eb05b03e9684e944fb19e7a76caea99ea869` | **Canonical first-party Foundry IQ learning series.** Three episode cookbooks (Jupyter): (1) KB over AI Search index + agent wiring; (2) data pipeline with multiple knowledge source types (Blob, Web); (3) querying multi-source KBs. Maintained by Microsoft, premiered March 2026. |
 | [`Azure-Samples/sharepoint-foundryIQ-secure-sync`](https://github.com/Azure-Samples/sharepoint-foundryIQ-secure-sync) | `2afa0beed107671e1fc4c39afb4ccfda5ae8c1dd` | First-party sample for the SharePoint→Blob ACL-aware ingestion path **plus** a doc explaining indexed-vs-remote SharePoint knowledge sources with code blocks for both. The "remote" approach is the Copilot Retrieval API path the directive calls out. |
 | [`MSFT-Innovation-Hub-India/FoundryIQ-kb-Sample1`](https://github.com/MSFT-Innovation-Hub-India/FoundryIQ-kb-Sample1) | `f809a547f6a12520e5060a66c9b69e96fcea824d` | Microsoft Innovation Hub (India) sample. Crisp, narrow Python scripts for `create_knowledge_sources.py` and `create_kb.py` plus a `kb_query_service.py` with reference/citation handling. The cleanest standalone KB-over-AI-Search example we found. |
 | [`RobertEichenseer/AgenticAI.FoundryIQ`](https://github.com/RobertEichenseer/AgenticAI.FoundryIQ) | `46be5e8b744efcc8e1060ab8cc6f6ca7f066ca7c` | Community sample (Microsoft employee). **C# / .NET polyglot notebook** showing the agentic grounding wiring. Included to cover the .NET side; all other curated samples are Python. |
@@ -77,7 +77,7 @@ foundry-iq/
 
 ### `samples/kb-over-blob-and-web/`
 
-- **Source**: `microsoft/iq-series` at `4e0c79e069`, path `2-Foundry-IQ-Building-the-Data-Pipeline-with-Knowledge-Sources/cookbook/`
+- **Source**: `microsoft/iq-series` at `af68eb05b0`, path `2-Foundry-IQ-Building-the-Data-Pipeline-with-Knowledge-Sources/cookbook/`
 - **Demonstrates** (deliverable: *KB over Azure Blob (indexed source)*):
   - Notebook walks through (1) Understanding KS types (indexed vs. remote); (2) Creating a search index and uploading sample product data; (3) Creating an indexed KS over AI Search; (4) Creating a **Blob Storage KS** with the automated indexer pipeline; (5) Creating a **Web KS** (real-time public info via Bing); (6) Combining sources in one KB; (7) Querying across sources and inspecting the activity log; (8) Security/governance.
   - This is the canonical first-party example of `azureBlob` as a knowledge source — Foundry IQ auto-generates the data source, skillset, indexer, and index from the KS definition alone.
@@ -95,7 +95,7 @@ foundry-iq/
 ### `samples/agent-grounding-wiring/`
 
 - **Sources**:
-  - Python notebook: `microsoft/iq-series` at `4e0c79e069`, path `1-Foundry-IQ-Unlocking-Knowledge-for-Agents/cookbook/`
+  - Python notebook: `microsoft/iq-series` at `af68eb05b0`, path `1-Foundry-IQ-Unlocking-Knowledge-for-Agents/cookbook/`
   - C# notebook: `RobertEichenseer/AgenticAI.FoundryIQ` at `46be5e8b74`, path `src/FoundryIq.ipynb`
 - **Demonstrates** (deliverable: *Wiring a knowledge base into an agent's grounding config*):
   - **Python** (`foundry-iq-cookbook.ipynb`) — episode 1 walkthrough: (1) Create KS over AI Search index; (2) Create KB pairing data with an LLM for agentic retrieval; (3) Query KB and inspect synthesized answers with citations; (4) Connect Foundry IQ to Foundry Agent Service so an agent grounds responses in your data. Uses `AIProjectClient` from `azure.ai.projects`.
@@ -126,3 +126,13 @@ foundry-iq/
   - Standalone `remoteSharePoint` KS sample if Microsoft publishes one.
   - OneLake KS sample.
   - `Azure-Samples/sharepoint-foundryIQ-secure-sync` — check for new `samples/` subdirectories specific to native Purview sensitivity label enforcement (preview).
+
+---
+
+## Refresh 2026-12-11
+
+Re-cloned `microsoft/iq-series` at `af68eb05b03e9684e944fb19e7a76caea99ea869`. `Azure-Samples/sharepoint-foundryIQ-secure-sync`, `MSFT-Innovation-Hub-India/FoundryIQ-kb-Sample1` and `RobertEichenseer/AgenticAI.FoundryIQ` HEADs unchanged. Outcome: **substantive**.
+
+- Python cookbooks in `samples/agent-grounding-wiring/` and `samples/kb-over-blob-and-web/` and their READMEs re-copied: `azure-search-documents` pin `11.7.0b2` -> `12.1.0b1`, `KnowledgeRetrievalOutputMode` now imported from `azure.search.documents.knowledgebases.models`, default model `gpt-5.4-mini`, new troubleshooting cell (Search Index Data Reader role for the project identity), deployment now seeds sample data via a managed-identity Container Apps runner.
+- `samples/kb-over-ai-search/requirements.txt` (from FoundryIQ-kb-Sample1) still pins `11.7.0b2`.
+- Docs re-fetched (3); Learn pages now titled "Foundry IQ (Azure AI Search)"; `what-is-foundry-iq` URL moved `ai-foundry/` -> `foundry/`. `NOTES.md` flagged.

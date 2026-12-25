@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="051" project="bff-test-host-sharing-r1">
+  <metadata>
+    <title>Tier A leftovers and DI registration hosts</title>
+    <phase>5 Tier C, Tier A, final</phase>
+    <gate>after 050 completes</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies test code under tests/**</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Per-test judgment whether a zero-request host proves the production DI graph (stays on a host) or can become a ServiceCollection test (Tier A) without becoming a B3 DI-registration test</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>May touch classes 050 grouped; serial after it</parallel-reason>
+    <deps>050</deps>
+    <tags>testing, integration-test, refactoring</tags>
+    <estimated-effort>3-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Classify every remaining zero-request BFF host from the latest ledger: tests that prove the production DI graph (registration, lifetimes, options binding) stay on a host (moved to a class host where the class has one); others become tests over a ServiceCollection built from the production module registration (FR-07). Also handle the Infrastructure.DI and TestInfrastructure host-per-test classes.</prompt>
+  <role>SPAARKE platform developer. Expert in ASP.NET Core DI module registration and ADR-038's B3/B5 bans.</role>
+  <goal>Every zero-request host in the latest ledger is classified in notes; eligible tests are Tier A over the production module registration; DI-graph tests stay on a host; nothing is deleted.</goal>
+
+  <context>
+    <background>FR-07, design section 4.2, spec assumption: Infrastructure.DI.*RegistrationTests (10 zero-request hosts, B3-shaped) stay as they are — moved to a class host if their class gets one, never deleted. Keeps-own-host by design: TestInfrastructure.TestHostReleaseTests, TestOutboundNetworkGuardTests, IdentityModelLoggerIsolationTests (start-up/hosting behaviour, FR-05). Baseline zero-request list: notes/baseline-2026-12-09.md.</background>
+    <relevant-files>
+      <file role="modify">tests/unit/Sprk.Bff.Api.Tests/Infrastructure/DI/RefileWriterReconcilerRegistrationTests.cs</file>
+      <file role="modify">tests/unit/Sprk.Bff.Api.Tests/Infrastructure/DI/AssignTaskNotifierRegistrationTests.cs</file>
+      <file role="modify">tests/unit/Sprk.Bff.Api.Tests/Infrastructure/DI/EmailDocumentCreateShareeMirrorRegistrationTests.cs</file>
+      <file role="modify">tests/unit/Sprk.Bff.Api.Tests/Infrastructure/DI/GateDecisionRecordSharingRegistrationTests.cs</file>
+      <file role="modify">tests/unit/Sprk.Bff.Api.Tests/Infrastructure/DI/BillingDecisionRecorderRegistrationTests.cs</file>
+      <file role="modify">other classes from the latest ledger's zero-request list (listed in the PR)</file>
+      <file role="modify">tests/Spaarke.ArchTests/WithWebHostBuilderRatchetTests.cs</file>
+      <file role="canonical-reference">tests/unit/Sprk.Bff.Api.Tests/TestInfrastructure/TestHostReleaseTests.cs</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="050" status="pending">Tier C decisions</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">No file under src/** is changed by this task (spec Out of Scope). A needed production seam is an escalation, not a change.</constraint>
+    <constraint source="ADR-038">No test in this task's classes is deleted, renamed, skipped or re-parameterised, and no assertion, [Theory] row or [Fact]/[Theory] attribute changes; only arrange code and fixtures change (NFR-02). An exception needs the owner's explicit OK in the PR.</constraint>
+    <constraint source="project">Every fixture added or changed in this task creates only in-memory TestServer hosts: no fixed port or UseUrls, no named Mutex/Semaphore/EventWaitHandle, no MemoryMappedFile, no fixed path under Path.GetTempPath() (NFR-01, FR-10).</constraint>
+    <constraint source="project">This task does not edit tests/unit/Sprk.Bff.Api.Tests/host-budget.json; it writes its proposed rows to projects/bff-test-host-sharing-r1/notes/host-budget/051.md. In the WithWebHostBuilder ratchet baseline it removes only the entries for files it converted and never removes the blank separator lines (conversion-procedure section 5).</constraint>
+    <constraint source="ADR-038">Every file changed in this task stays at its current KEEP path; no test file is moved or deleted (ADR-038 Amendment A3).</constraint>
+    <constraint source="ADR-038">No new DI-registration test (B3) and no hand-wired service graph (B5) is written: a Tier A test builds its ServiceCollection from the production module registration (services.AddXModule(config)) and asserts behaviour (FR-07).</constraint>
+    <constraint source="ADR-038">Tests that prove registration, lifetimes or options binding stay on a host; Infrastructure.DI.*RegistrationTests are never deleted (spec assumption); any deletion needs the owner's OK in the PR.</constraint>
+    <constraint source="project">Tests whose assertion is about start-up itself keep their own host with a one-line reason (FR-05).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>.claude/patterns/testing/integration-tests.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>tests/CLAUDE.md</file>
+      <file>projects/bff-test-host-sharing-r1/CLAUDE.md</file>
+      <file>projects/bff-test-host-sharing-r1/spec.md</file>
+      <file>projects/bff-test-host-sharing-r1/notes/conversion-procedure.md</file>
+      <file>projects/bff-test-host-sharing-r1/design.md</file>
+      <file>projects/bff-test-host-sharing-r1/notes/baseline-2026-12-09.md</file>
+      <file>.claude/skills/conflict-check/SKILL.md</file>
+      <file>.claude/FAILURE-MODES.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+    </files>
+    <patterns>
+      <pattern name="one host per class with a fixture reset" location="tests/integration/contract/Api/Communication/CommunicationRecordAuthorizationHost.cs">Class fixture owns one host; Reset() (line 86) restores per-test state before each test.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Run the ledger over the full suite (or use the latest nightly ledger) and list every bff host with zero requests; write notes/tier-a-classification.md: test, what it asserts, verdict (DI-graph → class host; start-up → keeps own host; behaviour over resolved services → Tier A).</step>
+    <step order="2">Convert Tier A tests to ServiceCollection + production module registration; move DI-graph tests to a class host where the class has one; mark keeps-own-host tests.</step>
+    <step order="3">Evidence per conversion-procedure sections 1, 3, 4 for every changed class; remove the changed files' ratchet entries.</step>
+    <step order="4">Open the PR with the classification table.</step>
+    <step order="5">Update tasks/TASK-INDEX.md in the project worktree: change this task's status cell to ✅ [done] (the bracketed ASCII token is mandatory) and set this POML's status to completed; run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="6">If anything deviated from this POML, record it in projects/bff-test-host-sharing-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If converting any test needs a production (src/**) seam, STOP and escalate (root CLAUDE.md section 6) rather than adding it.</trigger>
+    <trigger>If a test could only be converted by deleting, weakening, renaming or changing an assertion, STOP: keep that test on its own host with a one-line comment, or escalate for the owner's OK; never change the assertion.</trigger>
+    <trigger>If the leak check (normal / reversed / each test alone) gives different results and the cause is not a missing reset in the fixture, STOP and escalate rather than adding ordering or retries.</trigger>
+    <trigger>If a seeded regression fails a different set of tests after the conversion than before, STOP and escalate; do not adjust the seed or the tests to make the lists match.</trigger>
+    <trigger>If a Tier A conversion would need a hand-wired graph because the module registration needs production configuration the test cannot supply, keep the test on a host instead.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="dotnet">Build and test Sprk.Bff.Api.Tests and Spaarke.ArchTests</tool>
+    <tool name="pwsh">Leak-check runner, drift check, POML lint</tool>
+    <tool name="gh">PR creation and CI run history</tool>
+    <tool name="terminal">git (no checkout/stash in the project worktree), ledger counting</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/bff-test-host-sharing-r1/notes/tier-a-classification.md</output>
+    <output type="docs">projects/bff-test-host-sharing-r1/notes/host-budget/051.md</output>
+    <output type="code">converted classes listed in the PR</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Every zero-request bff host in the latest ledger appears in notes/tier-a-classification.md with a verdict and reason.</criterion>
+    <criterion testable="true">Tier A tests build their ServiceCollection from the production module registration; none asserts only that a service resolves (no B3) or wires collaborators by hand (no B5).</criterion>
+    <criterion testable="true">Negative: no Infrastructure.DI.*RegistrationTests or other test is deleted; test count and names per changed class unchanged (TRX).</criterion>
+    <criterion testable="true">Leak check and three seeds per changed class as in the conversion procedure; SharedHost guards and the ratchet green; no src/** change.</criterion>
+    <criterion testable="true">Test scope: existing tests of the changed classes only; no new test methods.</criterion>
+  </acceptance-criteria>
+
+  <notes>Expected size small (design 4.2: 84 zero-request hosts at baseline, many already absorbed by Tier B).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist. Conversion tasks follow projects/bff-test-host-sharing-r1/notes/conversion-procedure.md.</protocol>
+  </execution>
+</task>

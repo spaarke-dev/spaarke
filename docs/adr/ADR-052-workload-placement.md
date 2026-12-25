@@ -4,7 +4,7 @@
 |-------|-------|
 | Status | **Accepted** (2026-09-13) — owner-approved direction 2026-09-12 (decisions D1–D7) and identity wording 2026-09-13; lands with `unified-access-control-r2` (PR #950) |
 | Date | 2026-09-12 |
-| Updated | 2026-09-13 (identity wording: ADR-028 A4 app-only row; app-registration-bound access named; ArchTest coverage of Functions projects stated exactly) · 2026-09-15 (Dataverse impersonation permitted under conditions — owner-accepted; §5 MUST NOT narrowed to the caller's token) |
+| Updated | 2026-09-13 (identity wording: ADR-028 A4 app-only row; app-registration-bound access named; ArchTest coverage of Functions projects stated exactly) · 2026-09-15 (Dataverse impersonation permitted under conditions — owner-accepted; §5 MUST NOT narrowed to the caller's token) · 2026-11-26 (detached caller run, accepted) · 2026-12-08 (§7: durable workflows, two hosts, one contract, routing by shape — owner decision 2026-12-06; `spaarke-ai-platform-consolidation-r1` task 060) |
 | Authors | Spaarke Engineering — `unified-access-control-r2` task 102 |
 | Supersedes | ADR-001's Azure Functions and Durable Functions provisions (ADR-001 Amendment A1); ADR-004's Durable Functions prohibition (ADR-004 Amendment A1) |
 | Amends | ADR-013 (placement pointers), ADR-036 (placement statement + runtime rules) |
@@ -13,6 +13,46 @@
 > **Single source of truth.** This ADR is the ONLY place the placement rule is stated in full. Every other
 > document states it by a one-line summary and a link here. `tests/Spaarke.ArchTests/WorkloadPlacementDocDriftTests.cs`
 > fails the build when a contradicting phrasing reappears outside a marked historical region.
+
+---
+
+## ✅ AMENDMENT 2026-12-08 — durable workflows: two hosts, one contract, routing by shape (§7)
+
+> **Path**: CLAUDE.md §6.5 **path B**. **Source**: owner decision 2026-12-06 ("two hosts, one contract"), recorded in
+> `projects/spaarke-ai-platform-consolidation-r1/notes/decisions.md#durable-host` and design §5.6; routing by shape
+> settled in that project's spec interview the same day (FR-26). Takes effect when the PR that carries it merges on the
+> owner's go, before or with the first runner PR (consolidation-r1 task 063).
+> **Scope**: §7 only. The placement decision, the signals, §5 and §6 are **unchanged**. Durable Task still runs in its
+> own host, never inside `Sprk.Bff.Api`.
+
+**Why.** §7 permitted Durable Task for multi-step orchestration and allowed a hand-rolled Service Bus + state machine
+only with a written reason. Intake's BFF runner is such a state machine: it runs NDA intake on dev today, with about
+450 tests, as ADR-004 job handlers. The owner decided that the BFF keeps the multi-step work it runs most efficiently,
+and that Durable Task takes the high-volume and complex work. This amendment is the written reason, and the rule that
+keeps two hosts from becoming two engines.
+
+**The rule.**
+- **One contract.** A multi-step durable workflow runs under the host-neutral durable-workflow contract (steps,
+  declared arguments, waits, cancel, results). Each workflow declares its host; moving it is configuration plus a
+  parity test, not a rewrite.
+- **Routing by shape.** A workflow runs on the **BFF durable runner** if its steps run one after another, with no
+  fan-out and no durable timers, and it stays under the volume cap ({cap: set by consolidation-r1 task 067}, from a dev
+  measurement). **Waits of any length are allowed**: a waiting run costs a stored row, so intake's attorney-approval
+  wait stays on the runner. **Anything else** (fan-out/fan-in, durable timers, volume above the cap) runs on
+  **Durable Task** in its own host. Steps that need BFF code still execute in the BFF as job handlers: Durable
+  orchestrates, the BFF executes.
+- **The BFF runner is frozen at the contract.** Arguments, cancel and the run record, nothing beyond. Its steps are
+  ADR-004 job handlers (job type 7 with `sprk_harnesskey`, ADR-036 path C); no document content in run payloads. A
+  workflow that needs fan-out, timers or a new kind of wait moves to Durable Task; the runner does not grow.
+- **One run record and one status API.** Both hosts write `sprk_playbookrun` through `PlaybookRunRecordStore`, with the
+  same failure categories and the same cancel. A caller cannot tell which host ran a workflow.
+- **No third host.** No other durable or multi-step workflow runtime inside `Sprk.Bff.Api`; a shrink-only ArchTest
+  stops new ones. Single-step or batch ADR-004 work (including chunked job handlers) is not a durable workflow, and the
+  §3 signals place it as before.
+
+**Unchanged.** Durable Task needs owner approval for any Durable Task Scheduler resource (§10) and a task hub per
+customer stamp (2026-09-28 amendment). No user token leaves its request (§5); the 2026-11-26 detached caller run is a
+separate exception and is not a durable workflow host.
 
 ---
 
@@ -319,6 +359,14 @@ hub keyed on `tenantId` cannot separate Model 1 customers, who all present Spaar
 Hand-rolled orchestration (Service Bus plus a state machine) remains permitted but needs a written reason in the
 Placement Justification.
 
+**Durable workflows: two hosts, one contract** (*amended 2026-12-08, see the amendment above*). A multi-step durable
+workflow runs under the host-neutral durable-workflow contract on one of two hosts, chosen by shape: the **BFF durable
+runner** when its steps run one after another with no fan-out and no durable timers and it stays under the volume cap
+({cap: set by consolidation-r1 task 067}) — waits of any length allowed — and **Durable Task** in its own host for
+everything else. The BFF runner is the written reason for its own state machine; its features are frozen at the
+contract (arguments, cancel, run record). Both hosts write one run record and answer one status and cancel API. No
+third durable or multi-step workflow runtime inside `Sprk.Bff.Api`.
+
 ### 8. Container Apps Jobs
 
 For heavy or long-running work that needs a custom runtime, OS tooling or execution beyond Functions limits —
@@ -332,6 +380,8 @@ including scheduled jobs. Identity, tenancy, deployment and observability rules 
 | A Dataverse change feed projected into AI Search, independent of any user request | F1, F2 | Azure Functions (Service Bus trigger) |
 | CPU-heavy processing of files the managed identity wrote | F2, F4 | Azure Functions — or the BFF while volume is low (tie-breaker) |
 | A multi-day provisioning run with manual gates | F5; fleet-scoped | Durable Task in the platform subscription |
+| An NDA intake: sequential steps and a wait for an attorney's approval, at moderate volume | Sequential, no fan-out, no timers, under the cap (§7, 2026-12-08) | The BFF durable runner |
+| Analysing a data room of hundreds of documents, then aggregating | Fan-out/fan-in (§7, 2026-12-08) | Durable Task; each document's AI step a BFF job |
 | Chat streaming | B1, B4 | BFF |
 
 The inventory of current workloads and their assessed placement lives in the evidence note, not here, so this ADR
@@ -390,6 +440,7 @@ does not go stale as the inventory changes.
 | `WorkloadPlacementGuardTests` — timer ratchet | No new hand-rolled timer `BackgroundService`; the allow-listed existing set may only shrink |
 | `WorkloadPlacementGuardTests` — host-neutrality | `IScheduledJob` implementations do not depend on `ScheduledJobHost`, `IBackgroundJobStore` or `ScheduledJobRegistry` |
 | `WorkloadPlacementGuardTests` — Functions projects | A project referencing the Functions worker SDK lives under `src/server/functions/`, does not reference `Sprk.Bff.Api`, uses no confidential-client, client-assertion, certificate-credential or OBO types, and impersonates only through the shared `Spaarke.Dataverse` helper |
+| `NoThirdDurableHostGuardTests` (2026-12-08 amendment) | No third durable runtime in the BFF: only intake's runner (`IntakeRunJobHandler` and its engine completion and timeout handlers) continues a run across job deliveries; the named baseline is empty and only shrinks. The BFF durable runner extraction (consolidation-r1 task 063) updates the allowed list in the same change |
 | Credential guards and I2/I3 tenant-isolation ArchTests | Cover Functions projects automatically, because they scan `src/server/**`. As of 2026-09-13, I4–I6 scan BFF and shared paths and are widened by the first Function's setup (§10) |
 | Placement Justification + `code-review` / `adr-check` | Host recorded with signals and costs; routing to ADR-052 / ADR-036 / ADR-004 |
 

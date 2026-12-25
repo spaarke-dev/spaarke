@@ -73,9 +73,9 @@ In `docs/`, captured with WebFetch on 2026-05-14:
 | Local file | Source URL | Notes |
 |---|---|---|
 | `learn-overview.md` | `https://learn.microsoft.com/en-us/sharepoint/dev/embedded/overview` | Stable; light revisions expected |
-| `learn-knowledge-source.md` | `https://learn.microsoft.com/en-us/sharepoint/dev/embedded/development/declarative-agent/sharepoint-embedded-knowledge-source` | **Preview status** — re-pull every refresh until GA |
+| `learn-knowledge-source.md` | `https://learn.microsoft.com/en-us/sharepoint/dev/embedded/build/sharepoint-embedded-knowledge-source` | **Preview status** — re-pull every refresh until GA |
 | `learn-containers.md` | _Original URL 404'd_ → fallback `https://learn.microsoft.com/en-us/sharepoint/dev/embedded/development/app-architecture` | The directive's `concepts/app-concepts/containers` URL has been retired/moved; the app-architecture page covers the same container/container-type/owning-app concepts. |
-| `learn-containertypes.md` | `https://learn.microsoft.com/en-us/sharepoint/dev/embedded/getting-started/containertypes` | Supplemental — captured because it covers container type creation (the gateway concept) which the missing containers/ page also discussed |
+| `learn-containertypes.md` | `https://learn.microsoft.com/en-us/sharepoint/dev/embedded/build/create-container-type` | Supplemental — captured because it covers container type creation (the gateway concept) which the missing containers/ page also discussed |
 | `learn-semantic-index.md` | `https://learn.microsoft.com/en-us/microsoftsearch/semantic-index-for-copilot` | Stable but content-heavy; re-pull quarterly minimum |
 
 ---
@@ -92,3 +92,13 @@ In `docs/`, captured with WebFetch on 2026-05-14:
 ## Licence
 
 All curated files originate from MIT-licensed Microsoft repositories. Original copyright headers preserved where present; the project's `LICENSE` files are not duplicated here (link from this index instead).
+
+---
+
+## Refresh 2026-12-11
+
+Re-cloned `microsoft/SharePoint-Embedded-Samples` (HEAD `4454ff2c917dcaf0b5761e6cd0cf1d1b64218a1a`) and `microsoft/SharePoint-Embedded-VS-Code-Extension` (HEAD `359f0cc492324e89e5c9cdc0f969967d8c8588ee`). Outcome: **substantive (docs)**; the SHAs in the table above were **not** bumped because part of the curated set no longer exists upstream.
+
+- 8 curated sample files identical; `MSGraphService.excerpt.cs` still matches upstream apart from error-message wording.
+- Upstream restructure: `AI/mcp-server` was renamed `AI/mcp-server-deprecated` (so `mcp-server-permissions.ts` is now from a deprecated sample); `AI/prompts/contoso-legal-agent.md` and the `react-client/src/providers/Chat*.ts` files are no longer present at HEAD. The curated embedded-chat copies are now the only copies - treat as historical.
+- Docs: `learn-containertypes.md` moved to `build/create-container-type` (Microsoft fixed the delegated-vs-application wording, so the inline correction was dropped); `learn-containers.md` stand-in page moved to `plan/app-tenant-architecture`; `learn-knowledge-source.md` moved to `build/sharepoint-embedded-knowledge-source`; `learn-overview.md` and `learn-semantic-index.md` re-fetched. The 2026-08 R2 sections after the first rule in the three hybrid files were preserved. A v1.0 reference page for Create fileStorageContainerType now exists; the create-role conflict is still unresolved.

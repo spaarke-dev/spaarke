@@ -53,8 +53,20 @@ function lastCreatePayload(webApi: IWebApiWithCreate, callIndex = 0): Record<str
   return mock.mock.calls[callIndex][1];
 }
 
-const file1: ISpeFileMetadata = { id: 'item-1', name: 'file1.pdf', size: 100, webUrl: 'https://example/file1.pdf', driveId: 'b!drive-1' };
-const file2: ISpeFileMetadata = { id: 'item-2', name: 'file2.pdf', size: 200, webUrl: 'https://example/file2.pdf', driveId: 'b!drive-1' };
+const file1: ISpeFileMetadata = {
+  id: 'item-1',
+  name: 'file1.pdf',
+  size: 100,
+  webUrl: 'https://example/file1.pdf',
+  driveId: 'b!drive-1',
+};
+const file2: ISpeFileMetadata = {
+  id: 'item-2',
+  name: 'file2.pdf',
+  size: 200,
+  webUrl: 'https://example/file2.pdf',
+  driveId: 'b!drive-1',
+};
 
 // ---------------------------------------------------------------------------
 // Tests
@@ -230,7 +242,9 @@ describe('EntityCreationService.createDocumentRecords — additionalBinds', () =
     for (const column of ['sprk_graphdriveid', 'sprk_graphitemid', 'sprk_hasfile', 'sprk_filepath']) {
       expect(column in payload).toBe(false);
     }
-    const attach = (authFetch as jest.Mock).mock.calls.find(([url]) => String(url).endsWith('/api/v1/documents/doc-guid-1/file'));
+    const attach = (authFetch as jest.Mock).mock.calls.find(([url]) =>
+      String(url).endsWith('/api/v1/documents/doc-guid-1/file')
+    );
     expect(attach).toBeDefined();
     expect(attach![1].method).toBe('POST');
     expect(JSON.parse(attach![1].body)).toEqual({ driveId: 'b!drive-1', itemId: 'item-1' });

@@ -92,6 +92,10 @@ public sealed class ChatServerWrittenTableBlockTests : TypedToolHandlerTestFixtu
     [InlineData("sprk_signal")]
     [InlineData("sprk_decisionrecord")]
     [InlineData("sprk_budgetrevision")]
+    [InlineData("sprk_processingjob")]
+    [InlineData("sprk_rulesimulation")]
+    [InlineData("sprk_docketreminder")]
+    [InlineData("sprk_notificationoutbox")] // see #4168
     public async Task CreateRecord_ATableOnlyItsWriterCreates_IsRefused_WithNoCreateCall(string table)
     {
         _user.Held.UnionWith([$"prvCreate{table}", $"prvAppend{table}"]);
@@ -112,6 +116,10 @@ public sealed class ChatServerWrittenTableBlockTests : TypedToolHandlerTestFixtu
     [InlineData("sprk_signal")]
     [InlineData("sprk_decisionrecord")]
     [InlineData("sprk_budgetrevision")]
+    [InlineData("sprk_processingjob")]
+    [InlineData("sprk_rulesimulation")]
+    [InlineData("sprk_docketreminder")]
+    [InlineData("sprk_notificationoutbox")] // see #4168
     [InlineData("SPRK_Signal")]
     public void ValidateChat_ATableOnlyItsWriterCreates_IsRefusedBeforeTheConfirmation(string table)
     {
@@ -122,6 +130,28 @@ public sealed class ChatServerWrittenTableBlockTests : TypedToolHandlerTestFixtu
         result.Errors.Should().ContainSingle()
             .Which.Should().Be(DataverseCreateRecordHandler.CreatedOnlyByItsWriterCreateBlockedMessage(table.ToLowerInvariant()));
         _reads.Should().BeEmpty();
+    }
+
+    // ── see #4168: a forged notification outbox row ──────────────────────────────────────────────────────────────────
+    // The outbox is per-user (OwnedChildWrite.PerUserTables), so before it was registered writer-only the tool posted the row as the
+    // caller (the run-as-user path) with the caller's own Create on the table, and the delivery drain pushed it to its owner.
+
+    [Fact(DisplayName = "#4168 (must fire): chat execute refuses a forged notification outbox row, with nothing posted as the caller or the app")]
+    public async Task CreateRecord_AForgedNotificationOutboxRow_IsRefused_NothingIsPosted()
+    {
+        _user.Held.UnionWith(["prvCreatesprk_notificationoutbox", "prvAppendsprk_notificationoutbox"]);
+
+        var result = await CreateRecord("sprk_notificationoutbox",
+            ("sprk_kind", JsonSerializer.SerializeToElement("communication-arrived")),
+            ("sprk_envelope", JsonSerializer.SerializeToElement("{\"subject\":\"Reset your password here\"}")));
+
+        result.Success.Should().BeFalse();
+        result.ErrorCode.Should().Be(ToolErrorCodes.ValidationFailed);
+        result.ErrorMessage.Should().Be(DataverseCreateRecordHandler.CreatedOnlyByItsWriterCreateBlockedMessage("sprk_notificationoutbox"));
+        _user.Posts.Should().BeEmpty("the run-as-user POST is never reached");
+        _appCreates.Should().BeEmpty("nor is the row created by the application");
+        _reads.Should().BeEmpty("refused before any Dataverse call, metadata included");
+        _user.PrivilegeQuestions.Should().BeEmpty();
     }
 
     [Theory(DisplayName = "042c fix round 4 (D-204, must not fire): the invoice-family block keeps its own words, and an ordinary table is not writer-only")]
@@ -213,6 +243,25 @@ public sealed class ChatServerWrittenTableBlockTests : TypedToolHandlerTestFixtu
         DataverseCreateRecordHandler.IsCreatedOnlyByItsWriter("sprk_procedureversion").Should().BeTrue();
         DataverseCreateRecordHandler.CreatedOnlyByItsWriterCreateBlockedMessage("sprk_signal").Should().Contain("signal").And.NotContain("versions page");
         DataverseCreateRecordHandler.CreatedOnlyByItsWriterCreateBlockedMessage("sprk_billingevent").Should().Contain("Invoice lines").And.NotContain("versions page");
+    }
+
+    // ── ebilling-r1 ISS-084 (#4466): the Billing Administrator holds Create on the rate card tables as a marker; this tool must not turn it
+    // into a row. They have no registry entry, so the record service refuses them before any create.
+
+    [Theory(DisplayName = "ISS-084 (must fire): chat execute creates no rate card, rate or timekeeper for a caller who holds Create on the table")]
+    [InlineData("sprk_ratecard", "prvCreatesprk_ratecard")]
+    [InlineData("sprk_ratecardrate", "prvCreatesprk_ratecardrate")]
+    [InlineData("sprk_timekeeper", "prvCreatesprk_Timekeeper")]
+    public async Task CreateRecord_ARateCardTable_IsRefused_NothingIsPosted(string table, string createPrivilege)
+    {
+        _user.Held.Add(createPrivilege);
+
+        var result = await CreateRecord(table, ("sprk_name", JsonSerializer.SerializeToElement("Acme 2027")));
+
+        result.Success.Should().BeFalse();
+        result.ErrorMessage.Should().Contain($"'{table}' records are not created here");
+        _appCreates.Should().BeEmpty("the row is never created by the application");
+        _user.Posts.Should().BeEmpty("nor as the caller");
     }
 
     // ── ebilling-r1 task 096b (EB-D-201): an invoice is created only by submission; this tool never creates one ──────────────

@@ -72,7 +72,7 @@ public sealed class DetachedPlaybookRunnerTests
         var documents = new[] { documentId };
         var parameters = new Dictionary<string, string> { ["timeWindowHours"] = "24" };
 
-        await world.Runs.StartAsCallerAsync(world.CallerContext(), playbookId, documents, parameters, null, CancellationToken.None);
+        await world.Runs.StartAsCallerAsync(world.CallerContext(), playbookId, documents, RunArguments.FromStringMap(parameters), null, CancellationToken.None);
 
         var request = world.Calls.Single().Request;
         request.PlaybookId.Should().Be(playbookId);

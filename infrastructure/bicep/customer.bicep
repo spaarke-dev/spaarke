@@ -114,17 +114,6 @@ param signalrEnabled bool = false
 @allowed(['Free_F1', 'Standard_S1', 'Premium_P1'])
 param signalrSku string = 'Free_F1'
 
-// --- ACS messaging options (messaging-communication-app-r1, task 012, FR-18) ---
-
-@description('Deploy the per-boundary ACS resource + Event Grid system topic/subscription (messaging). Default false — existing customer provisioning is unchanged until messaging is enabled for the boundary.')
-param deployAcsMessaging bool = false
-
-@description('ACS data location for this boundary. IMMUTABLE at create time (design §8.7 / D-01) — residency is achieved by a separate ACS resource per boundary. Choose deliberately at onboarding.')
-param acsDataLocation string = 'UnitedStates'
-
-@description('BFF inbound webhook URL the Event Grid chat-event subscription delivers to (task 030 ingress). Required when deployAcsMessaging is true.')
-param acsWebhookEndpointUrl string = ''
-
 // --- App Service options (Phase C — customer-provisioning-orchestration-r1, task 127) ---
 
 @description('SKU for the BFF App Service Plan. Default S1 (Standard) per design.md §7.2 Resource Catalog row 7.')
@@ -158,10 +147,25 @@ param intakeEngineRegistryName string = ''
 @description('Grant the intake engine identity AcrPull on intakeEngineRegistryName. Set false when the registry is elsewhere and the grant is made there (controlplane-acr.bicep).')
 param intakeEngineGrantAcrPull bool = true
 
+// --- Rules job (spaarke-rules-engine-r1 piece 414b) ---
+
+@description('Deploy the rules engine job: its own Container Apps environment, identity, storage account and two queues. Default false: nothing changes on a stamp until provisioning opts in.')
+param deployRulesJob bool = false
+
+@description('Rules job image pinned by digest. Empty = deploy everything except the job, so provisioning can grant the new identity AcrPull first; then deploy again with the image.')
+param rulesJobImage string = ''
+
+@description('Login server of the platform registry that holds the rules job image.')
+param rulesJobRegistryLoginServer string = ''
+
 // --- eBilling (customer-provisioning-orchestration-r1; closes #2232 and #1915 / ebilling-r1 DEF-001) ---
 
 @description('Deploy the eBilling resources: a separate file-store storage account wired through modules/ebilling-file-store.bicep (custom least-privilege role granted to the stamp UAMI per container; Defender malware scanning on prod stamps) and an Azure Content Understanding account with its model deployments. Default false: a stamp without eBilling is unchanged. Sent by H2a from intake `ebillingEnabled` (Model 1 only; POST /api/runs refuses it for Model 2).')
 param deployEbilling bool = false
+
+@description('Every app setting production holds now (name: value). H2a reads them before a redeploy and sends them here, because an upgrade keeps the existing app settings: the template joins them to its own names, which win. Empty = a new environment. Deploying this template by hand onto an environment in use without them leaves only the names of this template.')
+@secure()
+param existingAppSettings object = {}
 
 // --- Tags ---
 
@@ -207,9 +211,6 @@ param keyVaultName string = take('sprk-${customerId}-${environmentName}-kv', 24)
 // Service Bus: spaarke-{customer}-{env}-sbus (Note: '-sb' suffix is reserved by Azure)
 var serviceBusName = 'spaarke-${customerId}-${environmentName}-sbus'
 
-// ACS resource: sprk-{customer}-{env}-acs (per boundary; data location immutable — D-01)
-var acsResourceName = 'sprk-${customerId}-${environmentName}-acs'
-
 // Cosmos DB account: spaarke-{customer}-{env}-cosmos (per-customer; max 44 chars per naming convention)
 // Serverless SQL API; hosts the `spaarke-ai` database (sessions/prompts/audit/memory/feedback) per
 // docs/architecture/AZURE-RESOURCE-NAMING-CONVENTION.md. BFF is per-customer's dedicated data plane.
@@ -242,14 +243,16 @@ var contentSafetyName = 'sprk-${customerId}-${environmentName}-contentsafety'
 // Lowercase, no hyphens, max 24 chars (sprk + 8 + 'staging' + 'bill' = 23).
 var ebillingStorageAccountName = take(toLower(replace('${baseName}bill', '-', '')), 24)
 
+// Rules job account (deployRulesJob only): sprk{customer}{env}rule. Its runs can name restricted rights, so it is
+// neither the stamp's main account nor intake's. Same length limit as above.
+var rulesStorageAccountName = take(toLower(replace('${baseName}rule', '-', '')), 24)
+var rulesStorageSoftDeleteDays = 7
+
 // Azure Content Understanding (deployEbilling only): sprk-{customer}-{env}-cu (also the custom subdomain).
 var contentUnderstandingName = 'sprk-${customerId}-${environmentName}-cu'
 
 // Azure Managed Redis: sprk-{customer}-{env}-redis (task 128b naming; Managed Redis since task 242).
 var redisCacheName = 'sprk-${customerId}-${environmentName}-redis'
-
-// Dead-letter blob container for the ACS Event Grid subscription (task 012 / §8.3).
-var acsDeadLetterContainerName = 'acs-eventgrid-deadletter'
 
 // Containers the stamp UAMI is granted Storage Blob Data Contributor on, each at container scope
 // (owner 2026-10-21, ebilling-r1 re-plan Q5: no account-scope data role). Inventory in
@@ -259,10 +262,7 @@ var acsDeadLetterContainerName = 'acs-eventgrid-deadletter'
 var bffBlobContainerNames = ['ai-chunks']
 
 // The granted containers always exist, even if a caller overrides storageContainers without them.
-// When messaging is enabled for the boundary, ensure the dead-letter container exists in the
-// customer Storage account (reuse — §11 default-to-reuse; no separate storage account).
-var baseStorageContainers = union(storageContainers, bffBlobContainerNames)
-var effectiveStorageContainers = deployAcsMessaging ? union(baseStorageContainers, [acsDeadLetterContainerName]) : baseStorageContainers
+var effectiveStorageContainers = union(storageContainers, bffBlobContainerNames)
 
 // ============================================================================
 // RESOURCE GROUP
@@ -320,6 +320,18 @@ module uamiIntakeEngine 'modules/uami.bicep' = if (deployIntakeEngine) {
   name: 'uami-intake-engine-${baseName}'
   params: {
     name: 'mi-spaarke-${customerId}-${environmentName}-intake-engine'
+    location: location
+    tags: tags
+  }
+}
+
+// Rules job identity (spaarke-rules-engine-r1): its own, never the stamp UAMI. Everything it can reach is listed in
+// modules/rules-job.bicep. Not attached to the BFF.
+module uamiRulesJob 'modules/uami.bicep' = if (deployRulesJob) {
+  scope: rg
+  name: 'uami-rules-job-${baseName}'
+  params: {
+    name: 'mi-spaarke-${customerId}-${environmentName}-rules-job'
     location: location
     tags: tags
   }
@@ -397,9 +409,7 @@ module storage 'modules/storage-account.bicep' = {
     userAssignedIdentityPrincipalId: uami.outputs.principalId
     userAssignedIdentityContainerNames: bffBlobContainerNames
     // Keyless (owner D13, task 244): no shared-key access. Any caller uses the blob endpoint with an
-    // identity — the stamp UAMI holds Storage Blob Data Contributor on its containers (above); Event
-    // Grid dead-letters with its system topic's identity, granted on the dead-letter container only
-    // (acs-communication.bicep).
+    // identity — the stamp UAMI holds Storage Blob Data Contributor on its containers (above).
     disableSharedKeyAccess: true
     tags: tags
   }
@@ -648,30 +658,6 @@ module membershipTopic 'modules/membership-topic.bicep' = {
 }
 
 // ============================================================================
-// ACS MESSAGING (messaging-communication-app-r1 — task 012 / FR-18)
-// Per-boundary ACS resource + Event Grid system topic + chat-event subscription
-// -> BFF webhook + dead-letter Storage. EXTENSION of the ADR-027 per-customer
-// orchestrator (mirrors membership-topic module), gated per boundary.
-// Data location is IMMUTABLE at create (D-01) — the residency mechanism.
-// ============================================================================
-
-module acsCommunication 'modules/acs-communication.bicep' = if (deployAcsMessaging) {
-  scope: rg
-  name: 'acs-${baseName}'
-  params: {
-    acsResourceName: acsResourceName
-    acsDataLocation: acsDataLocation
-    webhookEndpointUrl: acsWebhookEndpointUrl
-    deadLetterStorageAccountResourceId: storage.outputs.storageAccountId
-    deadLetterContainerName: acsDeadLetterContainerName
-    tags: tags
-  }
-  dependsOn: [
-    storage
-  ]
-}
-
-// ============================================================================
 // SIGNALR (OPTIONAL — per ADR-032 Null-Object Kill-Switch pattern)
 // Per-customer Azure SignalR Service for the ADR-034 notifications spine.
 //   - Feature-gated on `signalrEnabled` (default false). When false, NO SignalR
@@ -813,6 +799,7 @@ module bffApi 'modules/app-service.bicep' = {
       // gives the staging slot the same value (L46).
       WEBSITES_CONTAINER_START_TIME_LIMIT: '600'
     }
+    existingAppSettings: existingAppSettings
     tags: tags
   }
 }
@@ -934,6 +921,58 @@ module intakeEngineJob 'modules/intake-engine-job.bicep' = if (deployIntakeEngin
     stagingContainerName: intakeStagingStorage!.outputs.containerName
     // Same source and value the BFF gets as its APPLICATIONINSIGHTS_CONNECTION_STRING app setting.
     appInsightsConnectionString: monitoring.outputs.connectionString
+    tags: tags
+  }
+}
+
+// ============================================================================
+// RULES JOB (spaarke-rules-engine-r1 piece 414b, D-DK-19, ADR-052)
+// Impact previews and docket builds run here, outside the BFF. Off by default.
+// ============================================================================
+
+module rulesStorage 'modules/storage-account.bicep' = if (deployRulesJob) {
+  scope: rg
+  name: 'rulesStorage-${baseName}'
+  params: {
+    storageAccountName: rulesStorageAccountName
+    location: location
+    sku: storageSku
+    containers: []
+    enableTestDocumentLifecycle: false
+    disableSharedKeyAccess: true
+    blobSoftDeleteRetentionDays: rulesStorageSoftDeleteDays
+    tags: tags
+  }
+}
+
+module rulesRunStorage 'modules/rules-run-storage.bicep' = if (deployRulesJob) {
+  scope: rg
+  name: 'rulesRunStorage-${baseName}'
+  params: {
+    storageAccountName: rulesStorage!.outputs.storageAccountName
+    softDeleteDays: rulesStorageSoftDeleteDays
+    jobPrincipalId: uamiRulesJob!.outputs.principalId
+    bffPrincipalId: uami.outputs.principalId
+    logAnalyticsWorkspaceId: monitoring.outputs.logAnalyticsId
+  }
+}
+
+module rulesJob 'modules/rules-job.bicep' = if (deployRulesJob) {
+  scope: rg
+  name: 'rules-job-${baseName}'
+  params: {
+    environmentName: 'sprk-${customerId}-${environmentName}-rules-cae'
+    jobName: 'sprk-${customerId}-${environmentName}-rules-job'
+    location: location
+    logAnalyticsWorkspaceId: monitoring.outputs.logAnalyticsId
+    serviceBusNamespaceName: serviceBus.outputs.serviceBusName
+    identityResourceId: uamiRulesJob!.outputs.id
+    identityPrincipalId: uamiRulesJob!.outputs.principalId
+    identityClientId: uamiRulesJob!.outputs.clientId
+    bffPrincipalId: uami.outputs.principalId
+    registryLoginServer: rulesJobRegistryLoginServer
+    image: rulesJobImage
+    runsContainerUrl: rulesRunStorage!.outputs.containerUrl
     tags: tags
   }
 }
@@ -1080,14 +1119,6 @@ output redisEndpoint string = redisCache.outputs.redisEndpoint
 output membershipTopicName string = membershipTopic.outputs.topicName
 output membershipReconSubscriptionName string = membershipTopic.outputs.subscriptionName
 
-// --- ACS messaging (task 012 / FR-18) — populated only when deployAcsMessaging=true ---
-output acsMessagingDeployed bool = deployAcsMessaging
-output acsResourceId string = deployAcsMessaging ? acsCommunication.outputs.acsResourceId : ''
-output acsHostName string = deployAcsMessaging ? acsCommunication.outputs.acsHostName : ''
-output acsDataLocation string = deployAcsMessaging ? acsCommunication.outputs.acsDataLocation : ''
-output acsSystemTopicName string = deployAcsMessaging ? acsCommunication.outputs.systemTopicName : ''
-output acsEventSubscriptionName string = deployAcsMessaging ? acsCommunication.outputs.eventSubscriptionName : ''
-
 // --- SignalR (optional; task 027 / ADR-032 / ADR-034) — populated only when signalrEnabled=true ---
 // Uses Bicep null-safe access + coalesce to satisfy BCP318 on conditional module outputs.
 output signalrEnabled bool = signalrEnabled
@@ -1122,3 +1153,11 @@ output intakeEngineCompletionQueueName string = intakeEngineJob.?outputs.complet
 output intakeEngineIdentityObjectId string = uamiIntakeEngine.?outputs.principalId ?? ''
 output intakeEngineIdentityClientId string = uamiIntakeEngine.?outputs.clientId ?? ''
 output intakeStagingContainerName string = intakeStagingStorage.?outputs.containerName ?? ''
+
+// --- Rules job (414b). Empty strings when deployRulesJob is false. ---
+output rulesJobName string = rulesJob.?outputs.jobName ?? ''
+output rulesJobRequestQueueName string = rulesJob.?outputs.requestQueueName ?? ''
+output rulesJobCompletionQueueName string = rulesJob.?outputs.completionQueueName ?? ''
+output rulesJobRunsContainerUrl string = rulesRunStorage.?outputs.containerUrl ?? ''
+// Provisioning grants this principal AcrPull on the platform registry.
+output rulesJobIdentityObjectId string = uamiRulesJob.?outputs.principalId ?? ''

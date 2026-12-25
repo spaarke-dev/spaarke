@@ -1,0 +1,63 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "US-TM-OA-RESPONSE-MADRID",
+  "description": "Draft - not counsel-verified. Office action on a US Madrid extension of protection, Section 66(a) (task 207). Synthetic facts (no client data); expected dates computed by hand from the cited authority on the USPTO calendar and checked with an independent script, not with the engine.",
+  "asOf": "2026-12-08",
+  "calendarKnownAt": "2026-12-08T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "US",
+    "asset.ipType": "TRADEMARK",
+    "asset.filingType.code": "XX-TM-MD",
+    "asset.filingType.routeCode": "MADRID_DESIGNATION"
+  },
+  "cases": [
+    {
+      "key": "madrid-oa-six-months-roll",
+      "title": "Section 71/66(a) Madrid designation: Office action issued 2027-03-05, 6 months ends Sunday 2027-09-05, Labor Day 2027-09-06, rolls to 2027-09-07; no extension",
+      "source": "37 CFR 2.62(a) (6 months for a Section 66(a) application, no extension); 15 U.S.C. 1141h; 37 CFR 2.196; TMEP 711, 1904.02",
+      "action": { "typeCode": "US.TM.OA.ISSUED", "baseDate": "2027-03-05" },
+      "expect": {
+        "tasks": [
+          {
+            "member": "response",
+            "taskType": "TM.RESP.OA.MADRID",
+            "class": "Mandatory",
+            "computed": "2027-09-05",
+            "due": "2027-09-07"
+          }
+        ]
+      }
+    },
+    {
+      "key": "response-filed-completes",
+      "title": "A response filed completes the block",
+      "source": "rule US-TM-OA-RESPONSE-MADRID closing Action",
+      "action": { "typeCode": "US.TM.OA.RESPONSE.FILED", "baseDate": "2027-06-01" },
+      "openBlocks": [{ "blockId": "blk-tm-md-oa-1", "ruleKey": "US-TM-OA-RESPONSE-MADRID", "ruleVersion": 1 }],
+      "expect": {
+        "tasks": [],
+        "closes": [{ "taskTypes": ["TM.RESP.OA.MADRID"], "outcome": "Completed", "gate": "Confirm" }]
+      }
+    },
+    {
+      "key": "abandoned-not-applicable",
+      "title": "A notice of abandonment closes the open block as not applicable",
+      "source": "37 CFR 2.65(a); rule US-TM-OA-RESPONSE-MADRID block closing Action",
+      "action": { "typeCode": "US.TM.ABANDONED.NOTICE", "baseDate": "2027-10-01" },
+      "openBlocks": [{ "blockId": "blk-tm-md-oa-1", "ruleKey": "US-TM-OA-RESPONSE-MADRID", "ruleVersion": 1 }],
+      "expect": {
+        "tasks": [],
+        "closes": [{ "taskTypes": ["TM.RESP.OA.MADRID"], "outcome": "NotApplicable", "gate": "Confirm" }]
+      }
+    },
+    {
+      "key": "neg-national-application",
+      "title": "Not applicable: an Office action on a national Section 1 application is not this rule's (US-TM-OA-RESPONSE takes it)",
+      "source": "37 CFR 2.62(a); TMEP 711",
+      "action": { "typeCode": "US.TM.OA.ISSUED", "baseDate": "2027-03-05" },
+      "facts": { "asset.filingType.code": "US-TM-APP" },
+      "omitFacts": ["asset.filingType.routeCode"],
+      "expect": { "tasks": [] }
+    }
+  ]
+}

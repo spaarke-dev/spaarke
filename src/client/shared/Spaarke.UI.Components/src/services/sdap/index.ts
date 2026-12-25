@@ -31,7 +31,5 @@ export type {
   Container,
   AuthenticatedFetchFn,
   ParentEntityContext,
-  IndexFileRequest,
-  IndexFileResult,
   AttachDocumentFileResult,
 } from './types';

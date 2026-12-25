@@ -2,6 +2,10 @@
  * One rule set under review (ebilling-r1 task 077, FR-28): its rules in a grid beside the selected rule and the clause it was drafted
  * from; Accept / Reject / Edit per rule, Publish, assignment and "visible to firms". Drafting is started from a Procedure Version, not here (116).
  *
+ * Which write controls show is the server's answer (ISS-076): the rule set read carries the caller's write flags (`permissions`), one per
+ * write route family; a control shows only when its flag is true, and none shows before the first read, after a failed read, or
+ * after a billing-admin 403 (`writeControls`, `effectivePermissions`). The write routes still decide.
+ *
  * Every state change is a BFF call and is followed by a reload of the rule set, so what the admin sees is what the server stored. A
  * decision names the version of the rule that was displayed; when it is refused because the rule changed, the page reloads, says what
  * changed and decides nothing (`decideProposal`, 076 re-check K3).
@@ -23,6 +27,7 @@ import {
 import { ArrowLeftRegular, ArrowClockwiseRegular } from '@fluentui/react-icons';
 import { PanelSplitter, useTwoPanelLayout } from '@spaarke/ui-components';
 import { AssignmentPanel } from './AssignmentPanel';
+import { hasNoDraftVersion, isProcedureSet, type ProcedureLinks, type ProcedureOf } from '../services/procedureLinks';
 import { NoticeBar, RuleSetStatusBadge, failureNotice, type Notice } from './Notices';
 import { ProposalDetailPane } from './ProposalDetailPane';
 import { ProposalsGrid } from './ProposalsGrid';
@@ -36,14 +41,19 @@ import {
   decideProposal,
   saveEdit,
 } from '../services/reviewActions';
-import type {
-  ApiFailure,
-  NotConvertedClause,
-  ProposalView,
-  RuleEdit,
-  RuleSetApi,
-  RuleSetDetail,
-  RuleSetScope,
+import {
+  effectivePermissions,
+  publishButtonShown,
+  writeControls,
+  type ApiFailure,
+  type NotConvertedClause,
+  type PageAccess,
+  type ProposalView,
+  type RuleEdit,
+  type RuleSetApi,
+  type RuleSetDetail,
+  type RuleSetPermissions,
+  type RuleSetScope,
 } from '../services/ruleSetApi';
 
 const useStyles = makeStyles({
@@ -69,25 +79,35 @@ const useStyles = makeStyles({
 export interface RuleSetDetailViewProps {
   api: RuleSetApi;
   firmLookup: FirmLookup;
+  procedureLinks: ProcedureLinks;
   ruleSetId: string;
-  /** False after a 403: the controls that write are hidden. */
-  canWrite: boolean;
+  /** The page's access: after a billing-admin 403 (`readOnly`) every write control is hidden, whatever the flags say. */
+  access: PageAccess;
   onBack: () => void;
   /** Every failure is reported up, so a 403 turns the page read-only and a disabled eBilling flag shows its notice. */
   onFailure: (failure: ApiFailure) => void;
   /** The list is out of date (a rule set was published, assigned ...). */
   onListChanged: () => void;
+  /** The open rule set's write flags as last read, or null while they are not known (loading, a failed read): the page's banner. */
+  onPermissions?: (permissions: RuleSetPermissions | null) => void;
+  /** Test seam: the rule set as already read, so a render without effects (server rendering) shows the loaded view. The page never sets it. */
+  initialDetail?: RuleSetDetail;
+  /** Test seam, with `initialDetail`: its Procedure as already read. */
+  initialProcedure?: ProcedureOf;
 }
 
 export const RuleSetDetailView: React.FC<RuleSetDetailViewProps> = ({
-  api, firmLookup, ruleSetId, canWrite, onBack, onFailure, onListChanged,
+  api, firmLookup, procedureLinks, ruleSetId, access, onBack, onFailure, onListChanged, onPermissions, initialDetail, initialProcedure = 'unknown',
 }) => {
   const s = useStyles();
   const layout = useTwoPanelLayout({ defaultDetailWidth: 640, minPrimaryWidth: 360, minDetailWidth: 420, storageKey: 'ebilling-rulereview-panels' });
 
-  const [detail, setDetail] = React.useState<RuleSetDetail | null>(null);
-  const [loading, setLoading] = React.useState(true);
-  const [selected, setSelected] = React.useState<string | null>(null);
+  const [detail, setDetail] = React.useState<RuleSetDetail | null>(initialDetail ?? null);
+  const [procedure, setProcedure] = React.useState<ProcedureOf>(initialProcedure);
+  const [loading, setLoading] = React.useState(initialDetail === undefined);
+  // The last read of the rule set failed: what is shown is from before, so its flags are not trusted and no write is offered.
+  const [readFailed, setReadFailed] = React.useState(false);
+  const [selected, setSelected] = React.useState<string | null>(initialDetail?.proposals[0]?.policyId ?? null);
   const [notice, setNotice] = React.useState<Notice | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [publishOpen, setPublishOpen] = React.useState(false);
@@ -96,7 +116,10 @@ export const RuleSetDetailView: React.FC<RuleSetDetailViewProps> = ({
   // The server's refusals of a rule's firm description (422), by rule: shown under the field until the admin edits it or tries again.
   const [refusals, setRefusals] = React.useState<RefusalState>(NO_REFUSALS);
   const mounted = React.useRef(true);
-  const firmNames = useFirmNames(firmLookup, [detail?.ruleSet.firmId ?? null]);
+  const firmNames = useFirmNames(firmLookup, [
+    detail?.ruleSet.firmId ?? null,
+    procedure !== 'unknown' ? (procedure?.firmId ?? null) : null,
+  ]);
 
   React.useEffect(() => {
     mounted.current = true;
@@ -121,12 +144,15 @@ export const RuleSetDetailView: React.FC<RuleSetDetailViewProps> = ({
 
   const load = React.useCallback(async (): Promise<void> => {
     setLoading(true);
-    const result = await api.get(ruleSetId);
+    // Shown together, so the rule set's older scope is never shown first for a Procedure's set (#4531).
+    const [result, owner] = await Promise.all([api.get(ruleSetId), procedureLinks.of(ruleSetId)]);
     if (!mounted.current) return;
     setLoading(false);
+    setReadFailed(!result.ok);
+    setProcedure(owner);
     if (result.ok) apply(result.value);
     else fail(result.failure, 'The rule set could not be loaded');
-  }, [api, ruleSetId, apply, fail]);
+  }, [api, procedureLinks, ruleSetId, apply, fail]);
 
   React.useEffect(() => {
     setDetail(null);
@@ -134,9 +160,17 @@ export const RuleSetDetailView: React.FC<RuleSetDetailViewProps> = ({
     void load();
   }, [load]);
 
+  const permissions = effectivePermissions(detail, readFailed);
+  React.useEffect(() => {
+    onPermissions?.(permissions);
+  }, [onPermissions, permissions]);
+  const controls = writeControls(access, permissions);
+
   const counts = detail ? countProposals(detail) : null;
   const proposal = detail?.proposals.find(p => p.policyId === selected) ?? null;
   const retired = detail?.ruleSet.status === 'Retired';
+  const noDraftVersion = hasNoDraftVersion(procedure);
+  const procedureSet = isProcedureSet(procedure);
 
   // ── Accept / Reject ────────────────────────────────────────────────────────
   const decide = async (shown: ProposalView, accept: boolean, reason = ''): Promise<void> => {
@@ -297,7 +331,7 @@ export const RuleSetDetailView: React.FC<RuleSetDetailViewProps> = ({
         </div>
         <RuleSetStatusBadge status={summary.status} />
         <Button icon={<ArrowClockwiseRegular />} appearance="subtle" disabled={loading || busy} onClick={() => void load()} aria-label="Reload the rule set" />
-        {canWrite && !retired && (
+        {publishButtonShown(controls, retired) && !procedureSet && (
           <Button
             appearance="primary"
             disabled={busy || (counts?.toPublish ?? 0) === 0}
@@ -314,11 +348,20 @@ export const RuleSetDetailView: React.FC<RuleSetDetailViewProps> = ({
 
       {notice && <NoticeBar notice={notice} onDismiss={() => setNotice(null)} />}
 
+      {publishButtonShown(controls, retired) && procedureSet && !noDraftVersion && (
+        <Text size={200} className={s.muted} data-testid="publish-in-procedures">
+          These rules take effect when the Procedure&apos;s Draft version is published in the Procedures page.
+        </Text>
+      )}
+
       <AssignmentPanel
         ruleSet={summary}
+        procedure={procedure}
+        firmNames={firmNames}
         firmName={summary.firmId ? (firmNames[summary.firmId.toLowerCase()] ?? null) : null}
         firmLookup={firmLookup}
-        canWrite={canWrite}
+        canAssign={controls.canAssign}
+        canSetVisibility={controls.canSetVisibility}
         busy={busy}
         onAssign={(scope, firmId) => void assign(scope, firmId)}
         onVisibility={visible => void setVisibility(visible)}
@@ -346,8 +389,10 @@ export const RuleSetDetailView: React.FC<RuleSetDetailViewProps> = ({
         <div className={s.detail} style={{ width: layout.detailWidth }}>
           <ProposalDetailPane
             proposal={proposal}
-            canWrite={canWrite}
-            editable={!retired}
+            canEdit={controls.canEditRule}
+            canDecide={controls.canDecideRule}
+            editable={!retired && !noDraftVersion}
+            noDraftVersion={noDraftVersion && !retired}
             busy={busy || loading}
             ruleSetName={summary.name}
             firmRefusals={proposal ? refusals.byRule[proposal.policyId] : undefined}

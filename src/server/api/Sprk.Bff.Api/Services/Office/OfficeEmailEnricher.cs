@@ -244,8 +244,8 @@ public class OfficeEmailEnricher
         try
         {
             _logger.LogInformation(
-                "Fetching attachment content from Graph API for attachment {FileName} from message {MessageId}",
-                request.Attachment.FileName,
+                "Fetching attachment content from Graph API for an attachment (extension {Extension}) of message {MessageId}",
+                UploadSessionManager.ExtensionOf(request.Attachment.FileName),
                 request.Attachment.ParentEmailId);
 
             // Get Graph client with OBO auth
@@ -284,8 +284,8 @@ public class OfficeEmailEnricher
             if (matchingAttachment?.ContentBytes == null)
             {
                 _logger.LogWarning(
-                    "Attachment {FileName} not found in message {MessageId} or has no content",
-                    request.Attachment.FileName,
+                    "The attachment (extension {Extension}) was not found in message {MessageId} or has no content",
+                    UploadSessionManager.ExtensionOf(request.Attachment.FileName),
                     request.Attachment.ParentEmailId);
                 return (request, parentEmail);
             }
@@ -294,8 +294,8 @@ public class OfficeEmailEnricher
             var contentBase64 = Convert.ToBase64String(matchingAttachment.ContentBytes);
 
             _logger.LogInformation(
-                "Retrieved attachment content from Graph API: {FileName}, Size={Size} bytes",
-                request.Attachment.FileName,
+                "Retrieved attachment content from Graph API: Extension={Extension}, Size={Size} bytes",
+                UploadSessionManager.ExtensionOf(request.Attachment.FileName),
                 matchingAttachment.ContentBytes.Length);
 
             // Return updated request with attachment content
@@ -312,8 +312,8 @@ public class OfficeEmailEnricher
         {
             _logger.LogError(
                 ex,
-                "Failed to fetch attachment content from Graph API for {FileName} from message {MessageId}",
-                request.Attachment?.FileName,
+                "Failed to fetch attachment content from Graph API (extension {Extension}) from message {MessageId}",
+                UploadSessionManager.ExtensionOf(request.Attachment?.FileName),
                 request.Attachment?.ParentEmailId);
 
             // Don't throw - return error to user

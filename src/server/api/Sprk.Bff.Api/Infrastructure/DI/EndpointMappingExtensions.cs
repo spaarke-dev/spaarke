@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api;
 using Sprk.Bff.Api.Api.Admin;
+using Sprk.Bff.Api.Api.AgentProfiles;
 using Sprk.Bff.Api.Api.Ai;
 using Sprk.Bff.Api.Api.Events;
 using Sprk.Bff.Api.Api.Signals;
@@ -282,6 +283,8 @@ public static class EndpointMappingExtensions
             // §F.1 asymmetric-registration rule): AnalysisResultPersistence (this endpoint's
             // dependency) is registered only when this gate is ON (AnalysisServicesModule.cs).
             app.MapReviewMemoEndpoints();
+            // specialist-legal-agents-contracts-r2 task 030: the profile page. Inside the SAME compound gate: AgentProfileWriter is registered by AiModule.
+            app.MapAgentProfileEndpoints();
             app.MapPlaybookEndpoints();
             // MapAiPlaybookBuilderEndpoints removed 2026-07-07 (redesign-r1 task 050, FR-P4-04 server
             // leg): /api/ai/playbook-builder/* had zero client callers after task 053 deleted the
@@ -356,8 +359,9 @@ public static class EndpointMappingExtensions
 
         // POST /api/ai/document-intelligence/match-records and /associate-record (RecordMatchEndpoints) were
         // REMOVED by unified-access-control-r2 task 164 (owner round 10 item 1): no caller in the repo and not
-        // in any published API description (sweep findings #31 and #32). RecordMatchService stays — the
-        // background AttachmentClassificationJobHandler uses it with fixed arguments.
+        // in any published API description (sweep findings #31 and #32). RecordMatchService stayed for the background
+        // attachment-classification job, which spaarke-ai-platform-consolidation-r1 task 032 (#3653) then deleted; the
+        // service now has no caller, and its removal is a follow-up.
         if (app.Configuration.GetValue<bool>("DocumentIntelligence:RecordMatchingEnabled"))
         {
             app.MapRecordMatchingAdminEndpoints();
@@ -434,11 +438,6 @@ public static class EndpointMappingExtensions
         // registered unconditionally (real or Null-Object) by AddNotificationsModule, so metadata
         // generation succeeds at startup with SignalR OFF (ADR-032 — no asymmetric registration).
         app.MapNotificationsEndpoints();
-
-        // ACS Event Grid inbound ingress (messaging-communication-app-r1 task 030 / FR-02). Public webhook
-        // (AllowAnonymous — Event Grid presents no OAuth token); authenticity enforced inside the ingress
-        // service (subscription-validation handshake + fail-closed topic allow-list + optional ?sig= secret).
-        app.MapAcsEventGridEndpoints();
 
         // Insights Engine admin endpoints (/api/insights/admin/*) — manual SME authoring
         // of Precedents (D-P3 Phase 1 mode of D-61). Zone B per SPEC §3.5 — consumes

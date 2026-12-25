@@ -1,0 +1,7101 @@
+{
+  "schemaVersion": "1.0",
+  "task": "spaarke-rules-engine-r1/013",
+  "decision": "D-DK-17",
+  "run": "jps-gpt41mini-given-type",
+  "arm": "jps-structured-outputs",
+  "mode": "given-type",
+  "backend": "live (scored from recording)",
+  "deployment": "gpt-4o-mini",
+  "modelReported": [
+    "gpt-4.1-mini-2025-04-14"
+  ],
+  "apiVersion": "2024-10-21",
+  "request": {
+    "temperature": 0,
+    "seed": 13,
+    "maxTokens": 1200,
+    "timeoutSeconds": 60,
+    "maxRetries": 3,
+    "maxRetryWaitSeconds": 30
+  },
+  "promptFile": "tests/eval/docketing-extraction/docket-extract.jps.json",
+  "promptVersion": "sha256:ce9c3b5669a03a6e",
+  "catalogVersion": "probe-1",
+  "corpus": {
+    "path": "tests/fixtures/docketing/notices",
+    "sha256": "4cb191a68b15305c5a4a4d83b3262accdce55fb746dc9cc8b8c3824b7579cdf6",
+    "items": 184,
+    "positives": 144,
+    "negatives": 40,
+    "scored": 144,
+    "synthetic": true
+  },
+  "scoredAt": "2026-12-08T09:38:37Z",
+  "failedCalls": 0,
+  "summary": {
+    "allFieldsMicro": {
+      "labelled": 628,
+      "correct": 617,
+      "accuracy": 0.9825,
+      "effectiveAccuracy": 0.9809
+    },
+    "declaredFactsMicro": {
+      "labelled": 340,
+      "correct": 329,
+      "accuracy": 0.9676,
+      "effectiveAccuracy": 0.9647
+    },
+    "baseDate": {
+      "accuracy": 1.0,
+      "effectiveAccuracy": 1.0,
+      "groundingRate": 1.0
+    },
+    "assetNumber": {
+      "accuracy": 1.0,
+      "effectiveAccuracy": 1.0,
+      "groundingRate": 1.0,
+      "distractorPicked": 0
+    },
+    "spanGrounding": 0.9984,
+    "costPerItemUsd": 0.000627,
+    "latencyMs": {
+      "p50": 2019.6,
+      "p95": 2902.8
+    }
+  },
+  "fields": {
+    "abandonmentReason": {
+      "labelled": 16,
+      "present": 16,
+      "correct": 16,
+      "grounded": 16,
+      "correctAndGrounded": 16,
+      "located": 16,
+      "distractorPicked": 0,
+      "accuracy": 1.0,
+      "effectiveAccuracy": 1.0,
+      "groundingRate": 1.0
+    },
+    "affectedFiling": {
+      "labelled": 7,
+      "present": 6,
+      "correct": 6,
+      "grounded": 6,
+      "correctAndGrounded": 6,
+      "located": 6,
+      "distractorPicked": 0,
+      "accuracy": 0.8571,
+      "effectiveAccuracy": 0.8571,
+      "groundingRate": 1.0
+    },
+    "allowedClaims": {
+      "labelled": 7,
+      "present": 7,
+      "correct": 7,
+      "grounded": 7,
+      "correctAndGrounded": 7,
+      "located": 7,
+      "distractorPicked": 0,
+      "accuracy": 1.0,
+      "effectiveAccuracy": 1.0,
+      "groundingRate": 1.0
+    },
+    "assetNumber": {
+      "labelled": 144,
+      "present": 144,
+      "correct": 144,
+      "grounded": 144,
+      "correctAndGrounded": 144,
+      "located": 76,
+      "distractorPicked": 0,
+      "accuracy": 1.0,
+      "effectiveAccuracy": 1.0,
+      "groundingRate": 1.0
+    },
+    "baseDate": {
+      "labelled": 144,
+      "present": 144,
+      "correct": 144,
+      "grounded": 144,
+      "correctAndGrounded": 144,
+      "located": 144,
+      "distractorPicked": 0,
+      "accuracy": 1.0,
+      "effectiveAccuracy": 1.0,
+      "groundingRate": 1.0
+    },
+    "claimsCount": {
+      "labelled": 8,
+      "present": 8,
+      "correct": 8,
+      "grounded": 8,
+      "correctAndGrounded": 8,
+      "located": 8,
+      "distractorPicked": 0,
+      "accuracy": 1.0,
+      "effectiveAccuracy": 1.0,
+      "groundingRate": 1.0
+    },
+    "claimsRejected": {
+      "labelled": 14,
+      "present": 14,
+      "correct": 14,
+      "grounded": 14,
+      "correctAndGrounded": 14,
+      "located": 14,
+      "distractorPicked": 0,
+      "accuracy": 1.0,
+      "effectiveAccuracy": 1.0,
+      "groundingRate": 1.0
+    },
+    "dueDate": {
+      "labelled": 8,
+      "present": 8,
+      "correct": 8,
+      "grounded": 8,
+      "correctAndGrounded": 8,
+      "located": 8,
+      "distractorPicked": 0,
+      "accuracy": 1.0,
+      "effectiveAccuracy": 1.0,
+      "groundingRate": 1.0
+    },
+    "entitySize": {
+      "labelled": 7,
+      "present": 7,
+      "correct": 7,
+      "grounded": 7,
+      "correctAndGrounded": 7,
+      "located": 7,
+      "distractorPicked": 0,
+      "accuracy": 1.0,
+      "effectiveAccuracy": 1.0,
+      "groundingRate": 1.0
+    },
+    "feeStage": {
+      "labelled": 8,
+      "present": 8,
+      "correct": 8,
+      "grounded": 7,
+      "correctAndGrounded": 7,
+      "located": 7,
+      "distractorPicked": 0,
+      "accuracy": 1.0,
+      "effectiveAccuracy": 0.875,
+      "groundingRate": 0.875
+    },
+    "filingDate": {
+      "labelled": 8,
+      "present": 8,
+      "correct": 8,
+      "grounded": 8,
+      "correctAndGrounded": 8,
+      "located": 8,
+      "distractorPicked": 0,
+      "accuracy": 1.0,
+      "effectiveAccuracy": 1.0,
+      "groundingRate": 1.0
+    },
+    "finalActionDate": {
+      "labelled": 8,
+      "present": 8,
+      "correct": 8,
+      "grounded": 8,
+      "correctAndGrounded": 8,
+      "located": 8,
+      "distractorPicked": 0,
+      "accuracy": 1.0,
+      "effectiveAccuracy": 1.0,
+      "groundingRate": 1.0
+    },
+    "graceEnd": {
+      "labelled": 7,
+      "present": 7,
+      "correct": 7,
+      "grounded": 7,
+      "correctAndGrounded": 7,
+      "located": 7,
+      "distractorPicked": 0,
+      "accuracy": 1.0,
+      "effectiveAccuracy": 1.0,
+      "groundingRate": 1.0
+    },
+    "issueDate": {
+      "labelled": 8,
+      "present": 8,
+      "correct": 8,
+      "grounded": 8,
+      "correctAndGrounded": 8,
+      "located": 8,
+      "distractorPicked": 0,
+      "accuracy": 1.0,
+      "effectiveAccuracy": 1.0,
+      "groundingRate": 1.0
+    },
+    "issueFeePeriod": {
+      "labelled": 8,
+      "present": 8,
+      "correct": 8,
+      "grounded": 8,
+      "correctAndGrounded": 8,
+      "located": 8,
+      "distractorPicked": 0,
+      "accuracy": 1.0,
+      "effectiveAccuracy": 1.0,
+      "groundingRate": 1.0
+    },
+    "markText": {
+      "labelled": 56,
+      "present": 46,
+      "correct": 46,
+      "grounded": 46,
+      "correctAndGrounded": 46,
+      "located": 46,
+      "distractorPicked": 0,
+      "accuracy": 0.8214,
+      "effectiveAccuracy": 0.8214,
+      "groundingRate": 1.0
+    },
+    "missingItems": {
+      "labelled": 8,
+      "present": 8,
+      "correct": 8,
+      "grounded": 8,
+      "correctAndGrounded": 8,
+      "located": 8,
+      "distractorPicked": 0,
+      "accuracy": 1.0,
+      "effectiveAccuracy": 1.0,
+      "groundingRate": 1.0
+    },
+    "oppositionPeriod": {
+      "labelled": 8,
+      "present": 8,
+      "correct": 8,
+      "grounded": 8,
+      "correctAndGrounded": 8,
+      "located": 8,
+      "distractorPicked": 0,
+      "accuracy": 1.0,
+      "effectiveAccuracy": 1.0,
+      "groundingRate": 1.0
+    },
+    "publicationDate": {
+      "labelled": 8,
+      "present": 8,
+      "correct": 8,
+      "grounded": 8,
+      "correctAndGrounded": 8,
+      "located": 8,
+      "distractorPicked": 0,
+      "accuracy": 1.0,
+      "effectiveAccuracy": 1.0,
+      "groundingRate": 1.0
+    },
+    "referencedActionDate": {
+      "labelled": 15,
+      "present": 15,
+      "correct": 15,
+      "grounded": 15,
+      "correctAndGrounded": 15,
+      "located": 15,
+      "distractorPicked": 0,
+      "accuracy": 1.0,
+      "effectiveAccuracy": 1.0,
+      "groundingRate": 1.0
+    },
+    "refusalGrounds": {
+      "labelled": 14,
+      "present": 14,
+      "correct": 14,
+      "grounded": 14,
+      "correctAndGrounded": 14,
+      "located": 14,
+      "distractorPicked": 0,
+      "accuracy": 1.0,
+      "effectiveAccuracy": 1.0,
+      "groundingRate": 1.0
+    },
+    "registrationDate": {
+      "labelled": 8,
+      "present": 8,
+      "correct": 8,
+      "grounded": 8,
+      "correctAndGrounded": 8,
+      "located": 1,
+      "distractorPicked": 0,
+      "accuracy": 1.0,
+      "effectiveAccuracy": 1.0,
+      "groundingRate": 1.0
+    },
+    "responsePeriod": {
+      "labelled": 64,
+      "present": 64,
+      "correct": 64,
+      "grounded": 64,
+      "correctAndGrounded": 64,
+      "located": 64,
+      "distractorPicked": 0,
+      "accuracy": 1.0,
+      "effectiveAccuracy": 1.0,
+      "groundingRate": 1.0
+    },
+    "restrictionGroups": {
+      "labelled": 7,
+      "present": 7,
+      "correct": 7,
+      "grounded": 7,
+      "correctAndGrounded": 7,
+      "located": 7,
+      "distractorPicked": 0,
+      "accuracy": 1.0,
+      "effectiveAccuracy": 1.0,
+      "groundingRate": 1.0
+    },
+    "statementOfUsePeriod": {
+      "labelled": 8,
+      "present": 8,
+      "correct": 8,
+      "grounded": 8,
+      "correctAndGrounded": 8,
+      "located": 8,
+      "distractorPicked": 0,
+      "accuracy": 1.0,
+      "effectiveAccuracy": 1.0,
+      "groundingRate": 1.0
+    },
+    "statusCheckPeriod": {
+      "labelled": 8,
+      "present": 8,
+      "correct": 8,
+      "grounded": 8,
+      "correctAndGrounded": 8,
+      "located": 8,
+      "distractorPicked": 0,
+      "accuracy": 1.0,
+      "effectiveAccuracy": 1.0,
+      "groundingRate": 1.0
+    },
+    "statutoryMax": {
+      "labelled": 14,
+      "present": 14,
+      "correct": 14,
+      "grounded": 14,
+      "correctAndGrounded": 14,
+      "located": 14,
+      "distractorPicked": 0,
+      "accuracy": 1.0,
+      "effectiveAccuracy": 1.0,
+      "groundingRate": 1.0
+    },
+    "suspensionReason": {
+      "labelled": 8,
+      "present": 8,
+      "correct": 8,
+      "grounded": 8,
+      "correctAndGrounded": 8,
+      "located": 8,
+      "distractorPicked": 0,
+      "accuracy": 1.0,
+      "effectiveAccuracy": 1.0,
+      "groundingRate": 1.0
+    }
+  },
+  "spanGrounding": {
+    "returnedValues": 617,
+    "grounded": 616,
+    "groundingRate": 0.9984,
+    "ungroundedByName": {
+      "feeStage": 1
+    }
+  },
+  "located": {
+    "returned": 617,
+    "located": 541
+  },
+  "spurious": {
+    "items": 0,
+    "byName": {}
+  },
+  "baseDateKindAccuracy": {
+    "present": 144,
+    "kindCorrect": 144,
+    "rate": 1.0
+  },
+  "cost": {
+    "pricing": {
+      "inputPer1M": 0.44,
+      "cachedInputPer1M": 0.11,
+      "outputPer1M": 1.76,
+      "source": "Azure retail prices API (prices.azure.com), eastus, meters 'gpt 4.1 mini Inp regnl', 'gpt 4.1 mini cached Inp regnl', 'gpt 4.1 mini Outp regnl', read 2026-12-08. The DEV deployment named gpt-4o-mini runs model gpt-4.1-mini 2025-04-14 on SKU Standard (regional)."
+    },
+    "tokens": {
+      "prompt": 206795,
+      "cached": 117376,
+      "completion": 21625
+    },
+    "totalUsd": 0.090316,
+    "perItemUsd": 0.000627,
+    "per1000ItemsUsd": 0.6272
+  },
+  "latencyMs": {
+    "calls": 144,
+    "p50": 2019.6,
+    "p95": 2902.8,
+    "max": 4046.1,
+    "mean": 2096.8,
+    "serviceP50": 1302.0,
+    "serviceP95": 1840.0,
+    "note": "p50/p95/max/mean: wall clock per call, sequential, from this workstation (includes network, TLS and token). serviceP50/P95: the service's own time to last token (usage.latency_checkpoint.service_ttlt_ms) when the API returns it."
+  },
+  "byChannel": {
+    "email": {
+      "items": 54,
+      "fieldsMicro": {
+        "labelled": 223,
+        "correct": 221,
+        "accuracy": 0.991,
+        "effectiveAccuracy": 0.991
+      },
+      "grounding": 1.0,
+      "typeAccuracy": 1.0,
+      "latencyP50": 1926.4
+    },
+    "emailWithAttachment": {
+      "items": 36,
+      "fieldsMicro": {
+        "labelled": 162,
+        "correct": 159,
+        "accuracy": 0.9815,
+        "effectiveAccuracy": 0.9815
+      },
+      "grounding": 1.0,
+      "typeAccuracy": 1.0,
+      "latencyP50": 2046.2
+    },
+    "pdfText": {
+      "items": 54,
+      "fieldsMicro": {
+        "labelled": 243,
+        "correct": 237,
+        "accuracy": 0.9753,
+        "effectiveAccuracy": 0.9712
+      },
+      "grounding": 0.9958,
+      "typeAccuracy": 1.0,
+      "latencyP50": 2034.8
+    }
+  },
+  "byRecognition": {
+    "documentCode": {
+      "items": 32,
+      "fieldsMicro": {
+        "labelled": 129,
+        "correct": 129,
+        "accuracy": 1.0,
+        "effectiveAccuracy": 1.0
+      },
+      "grounding": 1.0,
+      "typeAccuracy": 1.0,
+      "latencyP50": 1904.5
+    },
+    "interpreter": {
+      "items": 36,
+      "fieldsMicro": {
+        "labelled": 162,
+        "correct": 159,
+        "accuracy": 0.9815,
+        "effectiveAccuracy": 0.9815
+      },
+      "grounding": 1.0,
+      "typeAccuracy": 1.0,
+      "latencyP50": 2019.6
+    },
+    "titlePhrase": {
+      "items": 76,
+      "fieldsMicro": {
+        "labelled": 337,
+        "correct": 329,
+        "accuracy": 0.9763,
+        "effectiveAccuracy": 0.9733
+      },
+      "grounding": 0.997,
+      "typeAccuracy": 1.0,
+      "latencyP50": 2034.8
+    }
+  },
+  "sampleSize": {
+    "method": "One-sided exact (Clopper-Pearson) 95% lower bound on precision at the high threshold.",
+    "table": [
+      {
+        "precisionLowerBound": 0.95,
+        "errorsAllowed": 0,
+        "confidence": 0.95,
+        "minItems": 59
+      },
+      {
+        "precisionLowerBound": 0.95,
+        "errorsAllowed": 1,
+        "confidence": 0.95,
+        "minItems": 93
+      },
+      {
+        "precisionLowerBound": 0.95,
+        "errorsAllowed": 2,
+        "confidence": 0.95,
+        "minItems": 124
+      },
+      {
+        "precisionLowerBound": 0.99,
+        "errorsAllowed": 0,
+        "confidence": 0.95,
+        "minItems": 299
+      },
+      {
+        "precisionLowerBound": 0.99,
+        "errorsAllowed": 1,
+        "confidence": 0.95,
+        "minItems": 473
+      },
+      {
+        "precisionLowerBound": 0.99,
+        "errorsAllowed": 2,
+        "confidence": 0.95,
+        "minItems": 628
+      },
+      {
+        "precisionLowerBound": 0.995,
+        "errorsAllowed": 0,
+        "confidence": 0.95,
+        "minItems": 598
+      },
+      {
+        "precisionLowerBound": 0.995,
+        "errorsAllowed": 1,
+        "confidence": 0.95,
+        "minItems": 947
+      },
+      {
+        "precisionLowerBound": 0.995,
+        "errorsAllowed": 2,
+        "confidence": 0.95,
+        "minItems": 1258
+      }
+    ],
+    "thisCorpusPerActionType": {
+      "items": 8,
+      "lowerBoundAtZeroErrors": 0.6877
+    },
+    "thisCorpusPooledPositives": {
+      "items": 144,
+      "lowerBoundAtZeroErrors": 0.9794
+    }
+  },
+  "items": [
+    {
+      "id": "NTC-PAT-ABN-001",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "documentCode",
+      "expectedType": "US.PAT.ABANDONED.NOTICE",
+      "predictedType": "US.PAT.ABANDONED.NOTICE",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 4046.1,
+      "costUsd": 0.0008822,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "referencedActionDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "abandonmentReason": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-ABN-002",
+      "kind": "positive",
+      "channel": "emailWithAttachment",
+      "recognition": "documentCode",
+      "expectedType": "US.PAT.ABANDONED.NOTICE",
+      "predictedType": "US.PAT.ABANDONED.NOTICE",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1700.3,
+      "costUsd": 0.000572,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "referencedActionDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "abandonmentReason": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-ABN-003",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "titlePhrase",
+      "expectedType": "US.PAT.ABANDONED.NOTICE",
+      "predictedType": "US.PAT.ABANDONED.NOTICE",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2424.3,
+      "costUsd": 0.0005848,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "referencedActionDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "abandonmentReason": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-ABN-004",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "titlePhrase",
+      "expectedType": "US.PAT.ABANDONED.NOTICE",
+      "predictedType": "US.PAT.ABANDONED.NOTICE",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1719.3,
+      "costUsd": 0.0005144,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "referencedActionDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "abandonmentReason": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-ABN-005",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "interpreter",
+      "expectedType": "US.PAT.ABANDONED.NOTICE",
+      "predictedType": "US.PAT.ABANDONED.NOTICE",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1602.6,
+      "costUsd": 0.00055,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "referencedActionDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "abandonmentReason": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-ABN-006",
+      "kind": "positive",
+      "channel": "emailWithAttachment",
+      "recognition": "documentCode",
+      "expectedType": "US.PAT.ABANDONED.NOTICE",
+      "predictedType": "US.PAT.ABANDONED.NOTICE",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1904.5,
+      "costUsd": 0.0005579,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "referencedActionDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "abandonmentReason": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-ABN-007",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "documentCode",
+      "expectedType": "US.PAT.ABANDONED.NOTICE",
+      "predictedType": "US.PAT.ABANDONED.NOTICE",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1584.8,
+      "costUsd": 0.0004875,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "referencedActionDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "abandonmentReason": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-ABN-008",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "interpreter",
+      "expectedType": "US.PAT.ABANDONED.NOTICE",
+      "predictedType": "US.PAT.ABANDONED.NOTICE",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1580.2,
+      "costUsd": 0.0005144,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "referencedActionDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "abandonmentReason": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-FILING-001",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "documentCode",
+      "expectedType": "US.PAT.FILING.RECEIPT",
+      "predictedType": "US.PAT.FILING.RECEIPT",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2175.9,
+      "costUsd": 0.0008694,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "filingDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "entitySize": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "claimsCount": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-FILING-002",
+      "kind": "positive",
+      "channel": "emailWithAttachment",
+      "recognition": "documentCode",
+      "expectedType": "US.PAT.FILING.RECEIPT",
+      "predictedType": "US.PAT.FILING.RECEIPT",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1924.2,
+      "costUsd": 0.000579,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "filingDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "entitySize": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "claimsCount": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-FILING-003",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "titlePhrase",
+      "expectedType": "US.PAT.FILING.RECEIPT",
+      "predictedType": "US.PAT.FILING.RECEIPT",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1873.0,
+      "costUsd": 0.0005795,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "filingDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "entitySize": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "claimsCount": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-FILING-004",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "titlePhrase",
+      "expectedType": "US.PAT.FILING.RECEIPT",
+      "predictedType": "US.PAT.FILING.RECEIPT",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2027.8,
+      "costUsd": 0.0005315,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "filingDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "entitySize": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "claimsCount": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-FILING-005",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "interpreter",
+      "expectedType": "US.PAT.FILING.RECEIPT",
+      "predictedType": "US.PAT.FILING.RECEIPT",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1887.8,
+      "costUsd": 0.0005632,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "filingDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "entitySize": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "claimsCount": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-FILING-006",
+      "kind": "positive",
+      "channel": "emailWithAttachment",
+      "recognition": "documentCode",
+      "expectedType": "US.PAT.FILING.RECEIPT",
+      "predictedType": "US.PAT.FILING.RECEIPT",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1869.1,
+      "costUsd": 0.0005795,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "filingDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "entitySize": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "claimsCount": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-FILING-007",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "documentCode",
+      "expectedType": "US.PAT.FILING.RECEIPT",
+      "predictedType": "US.PAT.FILING.RECEIPT",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1940.0,
+      "costUsd": 0.0004704,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "filingDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "claimsCount": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-FILING-008",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "interpreter",
+      "expectedType": "US.PAT.FILING.RECEIPT",
+      "predictedType": "US.PAT.FILING.RECEIPT",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1866.8,
+      "costUsd": 0.0005271,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "filingDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "entitySize": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "claimsCount": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-ISSUE-001",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "documentCode",
+      "expectedType": "US.PAT.ISSUE.NOTIFICATION",
+      "predictedType": "US.PAT.ISSUE.NOTIFICATION",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1701.0,
+      "costUsd": 0.0007916,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "issueDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-ISSUE-002",
+      "kind": "positive",
+      "channel": "emailWithAttachment",
+      "recognition": "documentCode",
+      "expectedType": "US.PAT.ISSUE.NOTIFICATION",
+      "predictedType": "US.PAT.ISSUE.NOTIFICATION",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2098.7,
+      "costUsd": 0.0008136,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "issueDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-ISSUE-003",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "titlePhrase",
+      "expectedType": "US.PAT.ISSUE.NOTIFICATION",
+      "predictedType": "US.PAT.ISSUE.NOTIFICATION",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1722.3,
+      "costUsd": 0.00051,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "issueDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-ISSUE-004",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "titlePhrase",
+      "expectedType": "US.PAT.ISSUE.NOTIFICATION",
+      "predictedType": "US.PAT.ISSUE.NOTIFICATION",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1769.3,
+      "costUsd": 0.0007718,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "issueDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-ISSUE-005",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "interpreter",
+      "expectedType": "US.PAT.ISSUE.NOTIFICATION",
+      "predictedType": "US.PAT.ISSUE.NOTIFICATION",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1735.0,
+      "costUsd": 0.0004765,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "issueDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-ISSUE-006",
+      "kind": "positive",
+      "channel": "emailWithAttachment",
+      "recognition": "documentCode",
+      "expectedType": "US.PAT.ISSUE.NOTIFICATION",
+      "predictedType": "US.PAT.ISSUE.NOTIFICATION",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1703.8,
+      "costUsd": 0.0004818,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "issueDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-ISSUE-007",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "documentCode",
+      "expectedType": "US.PAT.ISSUE.NOTIFICATION",
+      "predictedType": "US.PAT.ISSUE.NOTIFICATION",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1764.8,
+      "costUsd": 0.0004167,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "issueDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-ISSUE-008",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "interpreter",
+      "expectedType": "US.PAT.ISSUE.NOTIFICATION",
+      "predictedType": "US.PAT.ISSUE.NOTIFICATION",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1671.1,
+      "costUsd": 0.0004374,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "issueDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-MAINT-001",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "titlePhrase",
+      "expectedType": "US.PAT.MAINTFEE.REMINDER.MAILED",
+      "predictedType": "US.PAT.MAINTFEE.REMINDER.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2140.4,
+      "costUsd": 0.0009174,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "feeStage": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "dueDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "graceEnd": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-MAINT-002",
+      "kind": "positive",
+      "channel": "emailWithAttachment",
+      "recognition": "titlePhrase",
+      "expectedType": "US.PAT.MAINTFEE.REMINDER.MAILED",
+      "predictedType": "US.PAT.MAINTFEE.REMINDER.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2902.8,
+      "costUsd": 0.0006459,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "feeStage": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "dueDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "graceEnd": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-MAINT-003",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "titlePhrase",
+      "expectedType": "US.PAT.MAINTFEE.REMINDER.MAILED",
+      "predictedType": "US.PAT.MAINTFEE.REMINDER.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2281.3,
+      "costUsd": 0.000638,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "feeStage": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "dueDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "graceEnd": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-MAINT-004",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "titlePhrase",
+      "expectedType": "US.PAT.MAINTFEE.REMINDER.MAILED",
+      "predictedType": "US.PAT.MAINTFEE.REMINDER.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2457.1,
+      "costUsd": 0.0005848,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "feeStage": {
+          "correct": true,
+          "grounded": false,
+          "located": false,
+          "present": true
+        },
+        "dueDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "graceEnd": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-MAINT-005",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "interpreter",
+      "expectedType": "US.PAT.MAINTFEE.REMINDER.MAILED",
+      "predictedType": "US.PAT.MAINTFEE.REMINDER.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1907.5,
+      "costUsd": 0.0006107,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "feeStage": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "dueDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "graceEnd": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-MAINT-006",
+      "kind": "positive",
+      "channel": "emailWithAttachment",
+      "recognition": "titlePhrase",
+      "expectedType": "US.PAT.MAINTFEE.REMINDER.MAILED",
+      "predictedType": "US.PAT.MAINTFEE.REMINDER.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2236.1,
+      "costUsd": 0.0006402,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "feeStage": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "dueDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "graceEnd": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-MAINT-007",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "titlePhrase",
+      "expectedType": "US.PAT.MAINTFEE.REMINDER.MAILED",
+      "predictedType": "US.PAT.MAINTFEE.REMINDER.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1933.0,
+      "costUsd": 0.0005016,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "feeStage": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "dueDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-MAINT-008",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "interpreter",
+      "expectedType": "US.PAT.MAINTFEE.REMINDER.MAILED",
+      "predictedType": "US.PAT.MAINTFEE.REMINDER.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 3562.8,
+      "costUsd": 0.0005874,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "feeStage": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "dueDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "graceEnd": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-MISSING-001",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "titlePhrase",
+      "expectedType": "US.PAT.MISSINGPARTS.MAILED",
+      "predictedType": "US.PAT.MISSINGPARTS.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2169.5,
+      "costUsd": 0.0008804,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "missingItems": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-MISSING-002",
+      "kind": "positive",
+      "channel": "emailWithAttachment",
+      "recognition": "titlePhrase",
+      "expectedType": "US.PAT.MISSINGPARTS.MAILED",
+      "predictedType": "US.PAT.MISSINGPARTS.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2364.9,
+      "costUsd": 0.000565,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "missingItems": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-MISSING-003",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "titlePhrase",
+      "expectedType": "US.PAT.MISSINGPARTS.MAILED",
+      "predictedType": "US.PAT.MISSINGPARTS.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2082.7,
+      "costUsd": 0.0009319,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "missingItems": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-MISSING-004",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "titlePhrase",
+      "expectedType": "US.PAT.MISSINGPARTS.MAILED",
+      "predictedType": "US.PAT.MISSINGPARTS.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2034.8,
+      "costUsd": 0.0005227,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "missingItems": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-MISSING-005",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "interpreter",
+      "expectedType": "US.PAT.MISSINGPARTS.MAILED",
+      "predictedType": "US.PAT.MISSINGPARTS.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2182.2,
+      "costUsd": 0.0005878,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "missingItems": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-MISSING-006",
+      "kind": "positive",
+      "channel": "emailWithAttachment",
+      "recognition": "titlePhrase",
+      "expectedType": "US.PAT.MISSINGPARTS.MAILED",
+      "predictedType": "US.PAT.MISSINGPARTS.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1846.2,
+      "costUsd": 0.000557,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "missingItems": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-MISSING-007",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "titlePhrase",
+      "expectedType": "US.PAT.MISSINGPARTS.MAILED",
+      "predictedType": "US.PAT.MISSINGPARTS.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1776.5,
+      "costUsd": 0.0005025,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "missingItems": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-MISSING-008",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "interpreter",
+      "expectedType": "US.PAT.MISSINGPARTS.MAILED",
+      "predictedType": "US.PAT.MISSINGPARTS.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2846.7,
+      "costUsd": 0.0005227,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "missingItems": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-NOA-001",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "documentCode",
+      "expectedType": "US.PAT.NOA.MAILED",
+      "predictedType": "US.PAT.NOA.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1747.6,
+      "costUsd": 0.0008448,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "issueFeePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "allowedClaims": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-NOA-002",
+      "kind": "positive",
+      "channel": "emailWithAttachment",
+      "recognition": "documentCode",
+      "expectedType": "US.PAT.NOA.MAILED",
+      "predictedType": "US.PAT.NOA.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1843.9,
+      "costUsd": 0.0005271,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "issueFeePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "allowedClaims": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-NOA-003",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "titlePhrase",
+      "expectedType": "US.PAT.NOA.MAILED",
+      "predictedType": "US.PAT.NOA.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1913.5,
+      "costUsd": 0.0005812,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "issueFeePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "allowedClaims": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-NOA-004",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "titlePhrase",
+      "expectedType": "US.PAT.NOA.MAILED",
+      "predictedType": "US.PAT.NOA.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1797.5,
+      "costUsd": 0.0008272,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "issueFeePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "allowedClaims": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-NOA-005",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "interpreter",
+      "expectedType": "US.PAT.NOA.MAILED",
+      "predictedType": "US.PAT.NOA.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1793.8,
+      "costUsd": 0.0005368,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "issueFeePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "allowedClaims": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-NOA-006",
+      "kind": "positive",
+      "channel": "emailWithAttachment",
+      "recognition": "documentCode",
+      "expectedType": "US.PAT.NOA.MAILED",
+      "predictedType": "US.PAT.NOA.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1581.3,
+      "costUsd": 0.0005298,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "issueFeePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "allowedClaims": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-NOA-007",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "documentCode",
+      "expectedType": "US.PAT.NOA.MAILED",
+      "predictedType": "US.PAT.NOA.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1362.3,
+      "costUsd": 0.0004127,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "issueFeePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-NOA-008",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "interpreter",
+      "expectedType": "US.PAT.NOA.MAILED",
+      "predictedType": "US.PAT.NOA.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2096.9,
+      "costUsd": 0.0005003,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "issueFeePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "allowedClaims": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-ADVS-001",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "documentCode",
+      "expectedType": "US.PAT.OA.ADVISORY.MAILED",
+      "predictedType": "US.PAT.OA.ADVISORY.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2644.6,
+      "costUsd": 0.0008589,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "finalActionDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-ADVS-002",
+      "kind": "positive",
+      "channel": "emailWithAttachment",
+      "recognition": "documentCode",
+      "expectedType": "US.PAT.OA.ADVISORY.MAILED",
+      "predictedType": "US.PAT.OA.ADVISORY.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1885.4,
+      "costUsd": 0.0005694,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "finalActionDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-ADVS-003",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "titlePhrase",
+      "expectedType": "US.PAT.OA.ADVISORY.MAILED",
+      "predictedType": "US.PAT.OA.ADVISORY.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2383.1,
+      "costUsd": 0.0005742,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "finalActionDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-ADVS-004",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "titlePhrase",
+      "expectedType": "US.PAT.OA.ADVISORY.MAILED",
+      "predictedType": "US.PAT.OA.ADVISORY.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1927.5,
+      "costUsd": 0.0005218,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "finalActionDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-ADVS-005",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "interpreter",
+      "expectedType": "US.PAT.OA.ADVISORY.MAILED",
+      "predictedType": "US.PAT.OA.ADVISORY.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1942.3,
+      "costUsd": 0.0005606,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "finalActionDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-ADVS-006",
+      "kind": "positive",
+      "channel": "emailWithAttachment",
+      "recognition": "documentCode",
+      "expectedType": "US.PAT.OA.ADVISORY.MAILED",
+      "predictedType": "US.PAT.OA.ADVISORY.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1824.4,
+      "costUsd": 0.0009077,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "finalActionDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-ADVS-007",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "documentCode",
+      "expectedType": "US.PAT.OA.ADVISORY.MAILED",
+      "predictedType": "US.PAT.OA.ADVISORY.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1885.1,
+      "costUsd": 0.0004954,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "finalActionDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-ADVS-008",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "interpreter",
+      "expectedType": "US.PAT.OA.ADVISORY.MAILED",
+      "predictedType": "US.PAT.OA.ADVISORY.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2106.3,
+      "costUsd": 0.0005232,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "finalActionDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-CTFR-001",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "documentCode",
+      "expectedType": "US.PAT.OA.FINAL.MAILED",
+      "predictedType": "US.PAT.OA.FINAL.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 3273.9,
+      "costUsd": 0.00095,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "statutoryMax": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "claimsRejected": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-CTFR-002",
+      "kind": "positive",
+      "channel": "emailWithAttachment",
+      "recognition": "documentCode",
+      "expectedType": "US.PAT.OA.FINAL.MAILED",
+      "predictedType": "US.PAT.OA.FINAL.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2006.4,
+      "costUsd": 0.0006142,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "statutoryMax": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "claimsRejected": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-CTFR-003",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "titlePhrase",
+      "expectedType": "US.PAT.OA.FINAL.MAILED",
+      "predictedType": "US.PAT.OA.FINAL.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1864.9,
+      "costUsd": 0.0006389,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "statutoryMax": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "claimsRejected": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-CTFR-004",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "titlePhrase",
+      "expectedType": "US.PAT.OA.FINAL.MAILED",
+      "predictedType": "US.PAT.OA.FINAL.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2099.1,
+      "costUsd": 0.0005826,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "statutoryMax": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "claimsRejected": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-CTFR-005",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "interpreter",
+      "expectedType": "US.PAT.OA.FINAL.MAILED",
+      "predictedType": "US.PAT.OA.FINAL.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2180.7,
+      "costUsd": 0.0006059,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "statutoryMax": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "claimsRejected": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-CTFR-006",
+      "kind": "positive",
+      "channel": "emailWithAttachment",
+      "recognition": "documentCode",
+      "expectedType": "US.PAT.OA.FINAL.MAILED",
+      "predictedType": "US.PAT.OA.FINAL.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2182.4,
+      "costUsd": 0.0006186,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "statutoryMax": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "claimsRejected": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-CTFR-007",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "documentCode",
+      "expectedType": "US.PAT.OA.FINAL.MAILED",
+      "predictedType": "US.PAT.OA.FINAL.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2071.1,
+      "costUsd": 0.00044,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-CTFR-008",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "interpreter",
+      "expectedType": "US.PAT.OA.FINAL.MAILED",
+      "predictedType": "US.PAT.OA.FINAL.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 3488.8,
+      "costUsd": 0.0005773,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "statutoryMax": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "claimsRejected": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-CTNF-001",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "documentCode",
+      "expectedType": "US.PAT.OA.NONFINAL.MAILED",
+      "predictedType": "US.PAT.OA.NONFINAL.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2333.9,
+      "costUsd": 0.0009522,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "statutoryMax": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "claimsRejected": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-CTNF-002",
+      "kind": "positive",
+      "channel": "emailWithAttachment",
+      "recognition": "documentCode",
+      "expectedType": "US.PAT.OA.NONFINAL.MAILED",
+      "predictedType": "US.PAT.OA.NONFINAL.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2111.9,
+      "costUsd": 0.0006464,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "statutoryMax": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "claimsRejected": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-CTNF-003",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "titlePhrase",
+      "expectedType": "US.PAT.OA.NONFINAL.MAILED",
+      "predictedType": "US.PAT.OA.NONFINAL.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2363.7,
+      "costUsd": 0.0010292,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "statutoryMax": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "claimsRejected": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-CTNF-004",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "titlePhrase",
+      "expectedType": "US.PAT.OA.NONFINAL.MAILED",
+      "predictedType": "US.PAT.OA.NONFINAL.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2260.1,
+      "costUsd": 0.0006116,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "statutoryMax": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "claimsRejected": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-CTNF-005",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "interpreter",
+      "expectedType": "US.PAT.OA.NONFINAL.MAILED",
+      "predictedType": "US.PAT.OA.NONFINAL.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2199.0,
+      "costUsd": 0.0006182,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "statutoryMax": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "claimsRejected": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-CTNF-006",
+      "kind": "positive",
+      "channel": "emailWithAttachment",
+      "recognition": "documentCode",
+      "expectedType": "US.PAT.OA.NONFINAL.MAILED",
+      "predictedType": "US.PAT.OA.NONFINAL.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2601.7,
+      "costUsd": 0.0006675,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "statutoryMax": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "claimsRejected": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-CTNF-007",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "documentCode",
+      "expectedType": "US.PAT.OA.NONFINAL.MAILED",
+      "predictedType": "US.PAT.OA.NONFINAL.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1578.9,
+      "costUsd": 0.0004462,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-CTNF-008",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "interpreter",
+      "expectedType": "US.PAT.OA.NONFINAL.MAILED",
+      "predictedType": "US.PAT.OA.NONFINAL.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2370.5,
+      "costUsd": 0.000576,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "statutoryMax": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "claimsRejected": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-CTRS-001",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "documentCode",
+      "expectedType": "US.PAT.OA.RESTRICTION.MAILED",
+      "predictedType": "US.PAT.OA.RESTRICTION.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2602.8,
+      "costUsd": 0.0009293,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "restrictionGroups": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-CTRS-002",
+      "kind": "positive",
+      "channel": "emailWithAttachment",
+      "recognition": "documentCode",
+      "expectedType": "US.PAT.OA.RESTRICTION.MAILED",
+      "predictedType": "US.PAT.OA.RESTRICTION.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2164.8,
+      "costUsd": 0.0005865,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "restrictionGroups": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-CTRS-003",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "titlePhrase",
+      "expectedType": "US.PAT.OA.RESTRICTION.MAILED",
+      "predictedType": "US.PAT.OA.RESTRICTION.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2238.1,
+      "costUsd": 0.0006371,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "restrictionGroups": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-CTRS-004",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "titlePhrase",
+      "expectedType": "US.PAT.OA.RESTRICTION.MAILED",
+      "predictedType": "US.PAT.OA.RESTRICTION.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2312.0,
+      "costUsd": 0.0008897,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "restrictionGroups": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-CTRS-005",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "interpreter",
+      "expectedType": "US.PAT.OA.RESTRICTION.MAILED",
+      "predictedType": "US.PAT.OA.RESTRICTION.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2129.0,
+      "costUsd": 0.0005892,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "restrictionGroups": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-CTRS-006",
+      "kind": "positive",
+      "channel": "emailWithAttachment",
+      "recognition": "documentCode",
+      "expectedType": "US.PAT.OA.RESTRICTION.MAILED",
+      "predictedType": "US.PAT.OA.RESTRICTION.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2007.5,
+      "costUsd": 0.0005852,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "restrictionGroups": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-CTRS-007",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "documentCode",
+      "expectedType": "US.PAT.OA.RESTRICTION.MAILED",
+      "predictedType": "US.PAT.OA.RESTRICTION.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1798.3,
+      "costUsd": 0.0004343,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-PAT-CTRS-008",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "interpreter",
+      "expectedType": "US.PAT.OA.RESTRICTION.MAILED",
+      "predictedType": "US.PAT.OA.RESTRICTION.MAILED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2036.2,
+      "costUsd": 0.0005491,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "restrictionGroups": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-ABN-001",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "titlePhrase",
+      "expectedType": "US.TM.ABANDONED.NOTICE",
+      "predictedType": "US.TM.ABANDONED.NOTICE",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2061.6,
+      "costUsd": 0.0009187,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "referencedActionDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "abandonmentReason": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "markText": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-ABN-002",
+      "kind": "positive",
+      "channel": "emailWithAttachment",
+      "recognition": "titlePhrase",
+      "expectedType": "US.TM.ABANDONED.NOTICE",
+      "predictedType": "US.TM.ABANDONED.NOTICE",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2234.9,
+      "costUsd": 0.0006292,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "referencedActionDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "abandonmentReason": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "markText": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-ABN-003",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "titlePhrase",
+      "expectedType": "US.TM.ABANDONED.NOTICE",
+      "predictedType": "US.TM.ABANDONED.NOTICE",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2132.0,
+      "costUsd": 0.0006257,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "referencedActionDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "abandonmentReason": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "markText": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-ABN-004",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "titlePhrase",
+      "expectedType": "US.TM.ABANDONED.NOTICE",
+      "predictedType": "US.TM.ABANDONED.NOTICE",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1936.3,
+      "costUsd": 0.0005658,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "referencedActionDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "abandonmentReason": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "markText": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-ABN-005",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "interpreter",
+      "expectedType": "US.TM.ABANDONED.NOTICE",
+      "predictedType": "US.TM.ABANDONED.NOTICE",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2290.2,
+      "costUsd": 0.0009715,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "referencedActionDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "abandonmentReason": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "markText": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-ABN-006",
+      "kind": "positive",
+      "channel": "emailWithAttachment",
+      "recognition": "titlePhrase",
+      "expectedType": "US.TM.ABANDONED.NOTICE",
+      "predictedType": "US.TM.ABANDONED.NOTICE",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2046.2,
+      "costUsd": 0.0009632,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "referencedActionDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "abandonmentReason": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "markText": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-ABN-007",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "titlePhrase",
+      "expectedType": "US.TM.ABANDONED.NOTICE",
+      "predictedType": "US.TM.ABANDONED.NOTICE",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1722.3,
+      "costUsd": 0.0004466,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "abandonmentReason": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-ABN-008",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "interpreter",
+      "expectedType": "US.TM.ABANDONED.NOTICE",
+      "predictedType": "US.TM.ABANDONED.NOTICE",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1973.2,
+      "costUsd": 0.0005663,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "referencedActionDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "abandonmentReason": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "markText": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-NOA-001",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "titlePhrase",
+      "expectedType": "US.TM.NOA.ISSUED",
+      "predictedType": "US.TM.NOA.ISSUED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1698.9,
+      "costUsd": 0.000876,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "statementOfUsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "markText": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-NOA-002",
+      "kind": "positive",
+      "channel": "emailWithAttachment",
+      "recognition": "titlePhrase",
+      "expectedType": "US.TM.NOA.ISSUED",
+      "predictedType": "US.TM.NOA.ISSUED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1933.8,
+      "costUsd": 0.0005491,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "statementOfUsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "markText": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-NOA-003",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "titlePhrase",
+      "expectedType": "US.TM.NOA.ISSUED",
+      "predictedType": "US.TM.NOA.ISSUED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2200.6,
+      "costUsd": 0.0005971,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "statementOfUsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "markText": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-NOA-004",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "titlePhrase",
+      "expectedType": "US.TM.NOA.ISSUED",
+      "predictedType": "US.TM.NOA.ISSUED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1983.0,
+      "costUsd": 0.000843,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "statementOfUsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "markText": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-NOA-005",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "interpreter",
+      "expectedType": "US.TM.NOA.ISSUED",
+      "predictedType": "US.TM.NOA.ISSUED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1893.5,
+      "costUsd": 0.0005658,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "statementOfUsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "markText": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-NOA-006",
+      "kind": "positive",
+      "channel": "emailWithAttachment",
+      "recognition": "titlePhrase",
+      "expectedType": "US.TM.NOA.ISSUED",
+      "predictedType": "US.TM.NOA.ISSUED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1792.0,
+      "costUsd": 0.0005531,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "statementOfUsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "markText": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-NOA-007",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "titlePhrase",
+      "expectedType": "US.TM.NOA.ISSUED",
+      "predictedType": "US.TM.NOA.ISSUED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1529.7,
+      "costUsd": 0.0004312,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "statementOfUsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-NOA-008",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "interpreter",
+      "expectedType": "US.TM.NOA.ISSUED",
+      "predictedType": "US.TM.NOA.ISSUED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1796.4,
+      "costUsd": 0.0005223,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "statementOfUsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "markText": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-FINAL-001",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "titlePhrase",
+      "expectedType": "US.TM.OA.FINAL.ISSUED",
+      "predictedType": "US.TM.OA.FINAL.ISSUED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2215.7,
+      "costUsd": 0.0009275,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "refusalGrounds": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "markText": {
+          "correct": false,
+          "grounded": false,
+          "located": false,
+          "present": false
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-FINAL-002",
+      "kind": "positive",
+      "channel": "emailWithAttachment",
+      "recognition": "titlePhrase",
+      "expectedType": "US.TM.OA.FINAL.ISSUED",
+      "predictedType": "US.TM.OA.FINAL.ISSUED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2156.9,
+      "costUsd": 0.0006358,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "refusalGrounds": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "markText": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-FINAL-003",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "titlePhrase",
+      "expectedType": "US.TM.OA.FINAL.ISSUED",
+      "predictedType": "US.TM.OA.FINAL.ISSUED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2066.6,
+      "costUsd": 0.0006296,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "refusalGrounds": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "markText": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-FINAL-004",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "titlePhrase",
+      "expectedType": "US.TM.OA.FINAL.ISSUED",
+      "predictedType": "US.TM.OA.FINAL.ISSUED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2471.8,
+      "costUsd": 0.0005892,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "refusalGrounds": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "markText": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-FINAL-005",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "interpreter",
+      "expectedType": "US.TM.OA.FINAL.ISSUED",
+      "predictedType": "US.TM.OA.FINAL.ISSUED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2210.5,
+      "costUsd": 0.0005733,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "refusalGrounds": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "markText": {
+          "correct": false,
+          "grounded": false,
+          "located": false,
+          "present": false
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-FINAL-006",
+      "kind": "positive",
+      "channel": "emailWithAttachment",
+      "recognition": "titlePhrase",
+      "expectedType": "US.TM.OA.FINAL.ISSUED",
+      "predictedType": "US.TM.OA.FINAL.ISSUED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2039.7,
+      "costUsd": 0.0006164,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "refusalGrounds": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "markText": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-FINAL-007",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "titlePhrase",
+      "expectedType": "US.TM.OA.FINAL.ISSUED",
+      "predictedType": "US.TM.OA.FINAL.ISSUED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1715.2,
+      "costUsd": 0.0004277,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-FINAL-008",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "interpreter",
+      "expectedType": "US.TM.OA.FINAL.ISSUED",
+      "predictedType": "US.TM.OA.FINAL.ISSUED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2071.3,
+      "costUsd": 0.0005491,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "refusalGrounds": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "markText": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-OA-001",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "titlePhrase",
+      "expectedType": "US.TM.OA.NONFINAL.ISSUED",
+      "predictedType": "US.TM.OA.NONFINAL.ISSUED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 3683.2,
+      "costUsd": 0.0010375,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "refusalGrounds": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "markText": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-OA-002",
+      "kind": "positive",
+      "channel": "emailWithAttachment",
+      "recognition": "titlePhrase",
+      "expectedType": "US.TM.OA.NONFINAL.ISSUED",
+      "predictedType": "US.TM.OA.NONFINAL.ISSUED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2078.2,
+      "costUsd": 0.0005755,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "refusalGrounds": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "markText": {
+          "correct": false,
+          "grounded": false,
+          "located": false,
+          "present": false
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-OA-003",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "titlePhrase",
+      "expectedType": "US.TM.OA.NONFINAL.ISSUED",
+      "predictedType": "US.TM.OA.NONFINAL.ISSUED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2275.8,
+      "costUsd": 0.0006437,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "refusalGrounds": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "markText": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-OA-004",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "titlePhrase",
+      "expectedType": "US.TM.OA.NONFINAL.ISSUED",
+      "predictedType": "US.TM.OA.NONFINAL.ISSUED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2024.8,
+      "costUsd": 0.0005324,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "refusalGrounds": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "markText": {
+          "correct": false,
+          "grounded": false,
+          "located": false,
+          "present": false
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-OA-005",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "interpreter",
+      "expectedType": "US.TM.OA.NONFINAL.ISSUED",
+      "predictedType": "US.TM.OA.NONFINAL.ISSUED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1945.1,
+      "costUsd": 0.0005839,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "refusalGrounds": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "markText": {
+          "correct": false,
+          "grounded": false,
+          "located": false,
+          "present": false
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-OA-006",
+      "kind": "positive",
+      "channel": "emailWithAttachment",
+      "recognition": "titlePhrase",
+      "expectedType": "US.TM.OA.NONFINAL.ISSUED",
+      "predictedType": "US.TM.OA.NONFINAL.ISSUED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2873.3,
+      "costUsd": 0.0006851,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "refusalGrounds": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "markText": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-OA-007",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "titlePhrase",
+      "expectedType": "US.TM.OA.NONFINAL.ISSUED",
+      "predictedType": "US.TM.OA.NONFINAL.ISSUED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1744.0,
+      "costUsd": 0.0004448,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-OA-008",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "interpreter",
+      "expectedType": "US.TM.OA.NONFINAL.ISSUED",
+      "predictedType": "US.TM.OA.NONFINAL.ISSUED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2030.8,
+      "costUsd": 0.0009469,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "refusalGrounds": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "markText": {
+          "correct": false,
+          "grounded": false,
+          "located": false,
+          "present": false
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-POSTREG-001",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "titlePhrase",
+      "expectedType": "US.TM.POSTREG.OA.ISSUED",
+      "predictedType": "US.TM.POSTREG.OA.ISSUED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2198.8,
+      "costUsd": 0.0009209,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "affectedFiling": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "markText": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-POSTREG-002",
+      "kind": "positive",
+      "channel": "emailWithAttachment",
+      "recognition": "titlePhrase",
+      "expectedType": "US.TM.POSTREG.OA.ISSUED",
+      "predictedType": "US.TM.POSTREG.OA.ISSUED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2684.9,
+      "costUsd": 0.0005276,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "affectedFiling": {
+          "correct": false,
+          "grounded": false,
+          "located": false,
+          "present": false
+        },
+        "markText": {
+          "correct": false,
+          "grounded": false,
+          "located": false,
+          "present": false
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-POSTREG-003",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "titlePhrase",
+      "expectedType": "US.TM.POSTREG.OA.ISSUED",
+      "predictedType": "US.TM.POSTREG.OA.ISSUED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2009.7,
+      "costUsd": 0.0006446,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "affectedFiling": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "markText": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-POSTREG-004",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "titlePhrase",
+      "expectedType": "US.TM.POSTREG.OA.ISSUED",
+      "predictedType": "US.TM.POSTREG.OA.ISSUED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1754.9,
+      "costUsd": 0.0005262,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "affectedFiling": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "markText": {
+          "correct": false,
+          "grounded": false,
+          "located": false,
+          "present": false
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-POSTREG-005",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "interpreter",
+      "expectedType": "US.TM.POSTREG.OA.ISSUED",
+      "predictedType": "US.TM.POSTREG.OA.ISSUED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1987.1,
+      "costUsd": 0.0006164,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "affectedFiling": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "markText": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-POSTREG-006",
+      "kind": "positive",
+      "channel": "emailWithAttachment",
+      "recognition": "titlePhrase",
+      "expectedType": "US.TM.POSTREG.OA.ISSUED",
+      "predictedType": "US.TM.POSTREG.OA.ISSUED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2186.7,
+      "costUsd": 0.0009596,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "affectedFiling": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "markText": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-POSTREG-007",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "titlePhrase",
+      "expectedType": "US.TM.POSTREG.OA.ISSUED",
+      "predictedType": "US.TM.POSTREG.OA.ISSUED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1707.0,
+      "costUsd": 0.0004624,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-POSTREG-008",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "interpreter",
+      "expectedType": "US.TM.POSTREG.OA.ISSUED",
+      "predictedType": "US.TM.POSTREG.OA.ISSUED",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1843.2,
+      "costUsd": 0.0005689,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "responsePeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "affectedFiling": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "markText": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-PUB-001",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "titlePhrase",
+      "expectedType": "US.TM.PUBLICATION.NOTICE",
+      "predictedType": "US.TM.PUBLICATION.NOTICE",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1923.4,
+      "costUsd": 0.0008796,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "publicationDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "oppositionPeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "markText": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-PUB-002",
+      "kind": "positive",
+      "channel": "emailWithAttachment",
+      "recognition": "titlePhrase",
+      "expectedType": "US.TM.PUBLICATION.NOTICE",
+      "predictedType": "US.TM.PUBLICATION.NOTICE",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2371.1,
+      "costUsd": 0.0009178,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "publicationDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "oppositionPeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "markText": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-PUB-003",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "titlePhrase",
+      "expectedType": "US.TM.PUBLICATION.NOTICE",
+      "predictedType": "US.TM.PUBLICATION.NOTICE",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1926.4,
+      "costUsd": 0.0006015,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "publicationDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "oppositionPeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "markText": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-PUB-004",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "titlePhrase",
+      "expectedType": "US.TM.PUBLICATION.NOTICE",
+      "predictedType": "US.TM.PUBLICATION.NOTICE",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 3786.7,
+      "costUsd": 0.0004985,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "publicationDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "oppositionPeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "markText": {
+          "correct": false,
+          "grounded": false,
+          "located": false,
+          "present": false
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-PUB-005",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "interpreter",
+      "expectedType": "US.TM.PUBLICATION.NOTICE",
+      "predictedType": "US.TM.PUBLICATION.NOTICE",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2103.4,
+      "costUsd": 0.0005804,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "publicationDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "oppositionPeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "markText": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-PUB-006",
+      "kind": "positive",
+      "channel": "emailWithAttachment",
+      "recognition": "titlePhrase",
+      "expectedType": "US.TM.PUBLICATION.NOTICE",
+      "predictedType": "US.TM.PUBLICATION.NOTICE",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 3573.9,
+      "costUsd": 0.000576,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "publicationDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "oppositionPeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "markText": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-PUB-007",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "titlePhrase",
+      "expectedType": "US.TM.PUBLICATION.NOTICE",
+      "predictedType": "US.TM.PUBLICATION.NOTICE",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1744.9,
+      "costUsd": 0.0004633,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "publicationDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "oppositionPeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-PUB-008",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "interpreter",
+      "expectedType": "US.TM.PUBLICATION.NOTICE",
+      "predictedType": "US.TM.PUBLICATION.NOTICE",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2019.6,
+      "costUsd": 0.0005408,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "publicationDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "oppositionPeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "markText": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-REG-001",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "titlePhrase",
+      "expectedType": "US.TM.REGISTRATION.CERTIFICATE",
+      "predictedType": "US.TM.REGISTRATION.CERTIFICATE",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1717.5,
+      "costUsd": 0.000814,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "registrationDate": {
+          "correct": true,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "markText": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-REG-002",
+      "kind": "positive",
+      "channel": "emailWithAttachment",
+      "recognition": "titlePhrase",
+      "expectedType": "US.TM.REGISTRATION.CERTIFICATE",
+      "predictedType": "US.TM.REGISTRATION.CERTIFICATE",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2129.3,
+      "costUsd": 0.00051,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "registrationDate": {
+          "correct": true,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "markText": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-REG-003",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "titlePhrase",
+      "expectedType": "US.TM.REGISTRATION.CERTIFICATE",
+      "predictedType": "US.TM.REGISTRATION.CERTIFICATE",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2194.7,
+      "costUsd": 0.0005346,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "registrationDate": {
+          "correct": true,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "markText": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-REG-004",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "titlePhrase",
+      "expectedType": "US.TM.REGISTRATION.CERTIFICATE",
+      "predictedType": "US.TM.REGISTRATION.CERTIFICATE",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1641.2,
+      "costUsd": 0.0004712,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "registrationDate": {
+          "correct": true,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "markText": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-REG-005",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "interpreter",
+      "expectedType": "US.TM.REGISTRATION.CERTIFICATE",
+      "predictedType": "US.TM.REGISTRATION.CERTIFICATE",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1883.1,
+      "costUsd": 0.0005196,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "registrationDate": {
+          "correct": true,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "markText": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-REG-006",
+      "kind": "positive",
+      "channel": "emailWithAttachment",
+      "recognition": "titlePhrase",
+      "expectedType": "US.TM.REGISTRATION.CERTIFICATE",
+      "predictedType": "US.TM.REGISTRATION.CERTIFICATE",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1866.5,
+      "costUsd": 0.0005157,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "registrationDate": {
+          "correct": true,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "markText": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-REG-007",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "titlePhrase",
+      "expectedType": "US.TM.REGISTRATION.CERTIFICATE",
+      "predictedType": "US.TM.REGISTRATION.CERTIFICATE",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1637.7,
+      "costUsd": 0.0004127,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "registrationDate": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-REG-008",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "interpreter",
+      "expectedType": "US.TM.REGISTRATION.CERTIFICATE",
+      "predictedType": "US.TM.REGISTRATION.CERTIFICATE",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1632.5,
+      "costUsd": 0.0004792,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "registrationDate": {
+          "correct": true,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "markText": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-SUSP-001",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "titlePhrase",
+      "expectedType": "US.TM.SUSPENSION.NOTICE",
+      "predictedType": "US.TM.SUSPENSION.NOTICE",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1979.7,
+      "costUsd": 0.0008716,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "suspensionReason": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "statusCheckPeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "markText": {
+          "correct": false,
+          "grounded": false,
+          "located": false,
+          "present": false
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-SUSP-002",
+      "kind": "positive",
+      "channel": "emailWithAttachment",
+      "recognition": "titlePhrase",
+      "expectedType": "US.TM.SUSPENSION.NOTICE",
+      "predictedType": "US.TM.SUSPENSION.NOTICE",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1746.5,
+      "costUsd": 0.0005887,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "suspensionReason": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "statusCheckPeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "markText": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-SUSP-003",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "titlePhrase",
+      "expectedType": "US.TM.SUSPENSION.NOTICE",
+      "predictedType": "US.TM.SUSPENSION.NOTICE",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2026.1,
+      "costUsd": 0.0006257,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "suspensionReason": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "statusCheckPeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "markText": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-SUSP-004",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "titlePhrase",
+      "expectedType": "US.TM.SUSPENSION.NOTICE",
+      "predictedType": "US.TM.SUSPENSION.NOTICE",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2011.4,
+      "costUsd": 0.0005632,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "suspensionReason": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "statusCheckPeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "markText": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-SUSP-005",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "interpreter",
+      "expectedType": "US.TM.SUSPENSION.NOTICE",
+      "predictedType": "US.TM.SUSPENSION.NOTICE",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2060.8,
+      "costUsd": 0.0006147,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "suspensionReason": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "statusCheckPeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "markText": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-SUSP-006",
+      "kind": "positive",
+      "channel": "emailWithAttachment",
+      "recognition": "titlePhrase",
+      "expectedType": "US.TM.SUSPENSION.NOTICE",
+      "predictedType": "US.TM.SUSPENSION.NOTICE",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2254.7,
+      "costUsd": 0.0006107,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "suspensionReason": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "statusCheckPeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "markText": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-SUSP-007",
+      "kind": "positive",
+      "channel": "email",
+      "recognition": "titlePhrase",
+      "expectedType": "US.TM.SUSPENSION.NOTICE",
+      "predictedType": "US.TM.SUSPENSION.NOTICE",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 1771.5,
+      "costUsd": 0.0005003,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": false,
+          "present": true
+        },
+        "suspensionReason": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "statusCheckPeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    },
+    {
+      "id": "NTC-TM-SUSP-008",
+      "kind": "positive",
+      "channel": "pdfText",
+      "recognition": "interpreter",
+      "expectedType": "US.TM.SUSPENSION.NOTICE",
+      "predictedType": "US.TM.SUSPENSION.NOTICE",
+      "typeCorrect": true,
+      "confidence": 1,
+      "logprobConfidence": null,
+      "latencyMs": 2702.4,
+      "costUsd": 0.000572,
+      "spurious": [],
+      "callFailed": false,
+      "fields": {
+        "baseDate": {
+          "correct": true,
+          "kindCorrect": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "assetNumber": {
+          "correct": true,
+          "distractorPicked": false,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "suspensionReason": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "statusCheckPeriod": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        },
+        "markText": {
+          "correct": true,
+          "grounded": true,
+          "located": true,
+          "present": true
+        }
+      }
+    }
+  ]
+}

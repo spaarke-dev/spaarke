@@ -38,6 +38,7 @@ public class EmailChannelSenderSendOutcomeTests
         transport.SendMailRequests.Should().Be(1, "Graph may already have delivered it, so it is never sent again");
         failure.Code.Should().Be("GRAPH_SEND_FAILED");
         failure.Extensions![EmailChannelSender.SendOutcomeExtension].Should().Be(EmailChannelSender.SendOutcomeUnknown);
+        failure.Detail.Should().StartWith("The mail service did not confirm that the email was sent.", "it may have gone out, so it is never called unsent");
     }
 
     /// <summary>Task 191 fix round 2: the request left and the connection broke or timed out with no answer. Graph may have
@@ -59,6 +60,7 @@ public class EmailChannelSenderSendOutcomeTests
         transport.SendMailRequests.Should().Be(1, "a request that may have reached Graph is never sent again");
         failure.Code.Should().Be("GRAPH_SEND_FAILED");
         failure.Extensions![EmailChannelSender.SendOutcomeExtension].Should().Be(EmailChannelSender.SendOutcomeUnknown);
+        failure.Detail.Should().StartWith("The mail service did not confirm that the email was sent.", "it may have gone out, so it is never called unsent");
     }
 
     [Theory]

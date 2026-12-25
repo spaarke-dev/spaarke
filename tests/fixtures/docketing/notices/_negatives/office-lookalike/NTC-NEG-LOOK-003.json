@@ -1,0 +1,32 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-NEG-LOOK-003",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Brand Directory Publications <sales@intl-brand-directory.example>",
+    "to": [
+      "docketing@tavistock-rune.example"
+    ],
+    "sentAt": "2026-09-18T08:35:00Z",
+    "subject": "Publication notice - register your mark in the International Brand Directory",
+    "body": "Congratulations: your trademark application, serial 97/611,333, qualifies for publication in our directory. Publication is optional and is not part of the official examination process. Fee: as per the attached offer."
+  },
+  "label": {
+    "kind": "negative",
+    "negativeCategory": "office-lookalike",
+    "route": "ignore",
+    "routeReason": "Solicitation imitating an office notice, or a non-docketable office administrative message.",
+    "lookAlikeOf": "US.TM.PUBLICATION.NOTICE",
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97611333",
+      "span": {
+        "part": "email.body",
+        "start": 52,
+        "end": 62,
+        "text": "97/611,333"
+      }
+    }
+  }
+}

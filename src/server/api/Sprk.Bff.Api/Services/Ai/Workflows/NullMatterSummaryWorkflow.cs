@@ -1,4 +1,5 @@
 using Sprk.Bff.Api.Configuration;
+using Sprk.Bff.Api.Services.Ai.PublicContracts;
 
 namespace Sprk.Bff.Api.Services.Ai.Workflows;
 
@@ -10,6 +11,7 @@ namespace Sprk.Bff.Api.Services.Ai.Workflows;
 /// this peer the DI graph would not validate. It is the same workflow identity (it inherits <c>WorkflowClassRef</c>, so the
 /// scan does not register it separately) and throws <see cref="FeatureDisabledException"/> on first use.
 /// </summary>
+[WorkflowHost(WorkflowHost.InRequest)] // Task 061 (FR-26): the AI-off stand-in runs where its base runs.
 public sealed class NullMatterSummaryWorkflow : MatterSummaryWorkflow
 {
     private const string ErrorCode = "ai.matter-summary.disabled";

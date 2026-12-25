@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="511" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Docketing intake harness</title>
+    <phase>2 Auto docketing from email and documents</phase>
+    <gate>intake-pipeline-r1 (harness only)</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Production BFF code in a folder owned by another project (intake-pipeline-r1); FULL.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>A new harness that copies the NdaIntakeHarness reference with a one-line registry change.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W12a</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>409, 500</deps>
+    <tags>bff-api</tags>
+  </metadata>
+
+  <prompt>Add a docketing harness to the intake pipeline (spaarke-intake-pipeline-r1). Foreign-associate reports and client instructions become intake runs that produce candidates (500), using extraction (506) where it is available.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in ASP.NET Core and the Spaarke intake harness framework.</role>
+  <goal>A docketing harness under Services/Intake/Harnesses/Docketing/ is registered with one line in IntakeHarnessRegistry and wired in RulesModule.IntakeHarness.cs; a fixture associate report produces an intake run and a yellow candidate; a client instruction routes to the harness; the NDA harness tests still pass.</goal>
+
+  <context>
+    <background>FR-35. Associate reports are not captured without it. Services/Intake/** belongs to intake-pipeline-r1: run /conflict-check and confine the edit to the harness folder plus the single registry line.</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Intake/Harnesses/Docketing/*.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Intake/IntakeHarnessRegistry.cs (one registration line only; locate with Grep)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/RulesModule.IntakeHarness.cs (stub created by task 210)</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/IntakeHarness/*.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Intake/Harnesses/Nda/NdaIntakeHarness.cs</file>
+      <file role="canonical-reference">The IntakeHarnessRegistry and IntakeRunStore (Grep under Services/Intake/)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="409" status="pending">Task 409: Closure endpoints: quick, bulk quick, confirm.</dependency>
+      <dependency task="500" status="pending">Task 500: Candidate Action contract, confirmation gate and dispositions.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: Services/Intake/** belongs to spaarke-intake-pipeline-r1. Edit only the new Docketing harness folder and add exactly one line to IntakeHarnessRegistry; run /conflict-check first. Scope: all edits under Services/Intake/.</constraint>
+    <constraint source="project">Extraction (506) is used only when available; when the extraction flag is off the harness still produces a candidate from the unextracted report (no extracted fields). Scope: the harness mapping.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-intake-pipeline-r1/README.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Run /conflict-check against Services/Intake/** and record the result. Read NdaIntakeHarness.cs, IntakeHarnessRegistry and IntakeRunStore.</step>
+    <step order="2">Create the Docketing harness folder: harness class, mapping from intake run output to a 500 candidate (yellow band), and the routing rule for associate reports and client instructions.</step>
+    <step order="3">Add the one registration line to IntakeHarnessRegistry and register services in RulesModule.IntakeHarness.cs.</step>
+    <step order="4">Write unit tests: fixture associate report produces a run and a yellow candidate; client instruction routes to the harness; run the existing NDA harness tests unchanged.</step>
+    <step order="5">Run dotnet build and the Rules and Intake tests; measure publish size; run the CVE scan; record in the task notes.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` - the bracketed ASCII token is mandatory, the emoji alone is not greppable; then run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="7">If anything deviated from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the registry needs a change beyond one line, STOP and escalate per CLAUDE.md section 6 to the intake-pipeline-r1 owner.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>The intake harness framework (NdaIntakeHarness, IntakeHarnessRegistry, IntakeRunStore).</existing>
+    <extension>Reused as-is; this adds a new harness through the framework's registry.</extension>
+    <cost-of-doing-nothing>Foreign-associate reports and client instructions are not captured as candidates (FR-35).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Intake/Harnesses/Docketing/*.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/IntakeHarness/*.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">A fixture associate report produces an intake run and a yellow candidate.</criterion>
+    <criterion testable="true">A client instruction routes to the Docketing harness.</criterion>
+    <criterion testable="true">The NDA harness tests still pass unchanged.</criterion>
+    <criterion testable="true">Negative: git diff shows no change under Services/Intake/ other than the new Docketing folder and one line in IntakeHarnessRegistry.</criterion>
+  </acceptance-criteria>
+
+  <notes>Brief section 511. Cross-project dependency: intake-pipeline-r1.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

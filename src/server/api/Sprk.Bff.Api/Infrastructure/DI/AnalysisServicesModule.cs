@@ -59,9 +59,9 @@ public static class AnalysisServicesModule
         // ISearchIndexNameResolver (since task 041, FR-40: only the G-9 default index name) is consumed by
         // RagIndexingJobHandler, PostUploadIndexingEnqueuer and the RAG endpoints, which are registered or mapped
         // unconditionally. Registered HERE at the top of the module (above the documentIntelligence/analysis
-        // conditionals) so it resolves correctly on BOTH AI-ON and AI-OFF paths. Lifetime: scoped (matches consumer
-        // expectations).
-        services.AddScoped<ISearchIndexNameResolver, SearchIndexNameResolver>();
+        // conditionals) so it resolves correctly on BOTH AI-ON and AI-OFF paths. Lifetime: singleton. It holds only the
+        // options value, and the singleton DeliverToIndexNodeExecutor reads it (GitHub #2539).
+        services.AddSingleton<ISearchIndexNameResolver, SearchIndexNameResolver>();
 
         // R6 Pillar 7 (task 065, D-C-18) — IPinnedContextRepository.
         // **Hotfix moved out of compound (Analysis:Enabled && DocumentIntelligence:Enabled) gate**
@@ -153,6 +153,17 @@ public static class AnalysisServicesModule
             services,
             Sprk.Bff.Api.Services.Ai.Jobs.StaleIndexNameReindexJob.DefaultCronSchedule,
             enabled: configuration.GetSection(Sprk.Bff.Api.Services.Ai.Jobs.StaleIndexNameReindexOptions.SectionName).GetValue("Enabled", true));
+
+        // GitHub #3657 (consolidation-r1 task 043, FR-21) — queues an indexing job, through the same enqueuer, for each document that
+        // has a file and no search-index completion stamp after the grace period (an upload whose index attempt and retry both failed).
+        // Same shape: UNCONDITIONAL, skips the run when AI search is absent; hourly; OFF by default (task 044 turns it on per
+        // environment), kill switch UnindexedDocumentCatchUp:Enabled.
+        services.Configure<Sprk.Bff.Api.Services.Ai.Jobs.UnindexedDocumentCatchUpOptions>(
+            configuration.GetSection(Sprk.Bff.Api.Services.Ai.Jobs.UnindexedDocumentCatchUpOptions.SectionName));
+        Spaarke.Scheduling.ScheduledJobServiceCollectionExtensions.AddScheduledJob<Sprk.Bff.Api.Services.Ai.Jobs.UnindexedDocumentCatchUpJob>(
+            services,
+            Sprk.Bff.Api.Services.Ai.Jobs.UnindexedDocumentCatchUpJob.DefaultCronSchedule,
+            enabled: configuration.GetSection(Sprk.Bff.Api.Services.Ai.Jobs.UnindexedDocumentCatchUpOptions.SectionName).GetValue("Enabled", false));
 
         // unified-access-control-r2 task 166 f1-v1 (owner round 37 item 1) — the PublicContracts facade through which
         // DocumentContainerRelocator (CRUD code, ADR-013) re-indexes a MOVED file and removes the old item's chunks.
@@ -508,6 +519,14 @@ public static class AnalysisServicesModule
         // Registered here (not a new module) per CLAUDE.md §11 — mirrors the NotificationService B1
         // promotion above (same "CRUD-only deps happen to live near AI/chat consumers" shape).
         services.AddSingleton<Sprk.Bff.Api.Services.Notifications.OutboxService>();
+
+        // spaarkeai-mcp-bff-api-r3 task 041 (FR-13) — RecordUpdateService: the ONE owner of the rules of a caller's update of an existing
+        // record, extracted from the chat update tool (DataverseUpdateRecordHandler, which composes the same service from its own
+        // dependencies) for the Copilot update tools (tasks 042/043). Concrete (ADR-010). Scoped: it holds the caller's IDataverseUserClient
+        // (OBO, ADR-028). Its dependencies — IDataverseUserClient (AddSpaarkeCore), CoreAncestorAfterWriteRestamp, IRecordOwnershipResolver
+        // and SecureRootFilingGate (AddDataverseMetadataServices → AddCoreAncestorResolver, Program.cs) — are all unconditional, so it is
+        // registered here, outside the compound AI gate (CLAUDE.md §10 F.1).
+        services.AddScoped<Sprk.Bff.Api.Services.Records.RecordUpdateService>();
 
         // spaarkeai-mcp-bff-api-r2 issue #3232 — DailyDigestPreferenceReader: the caller's saved Daily Digest preferences, read as the
         // caller through IImpersonatedCommunicationQuery (CommunicationModule, unconditional singleton). Resolved from request services by

@@ -1,0 +1,130 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="703" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Deploy the Phase 1 client surfaces (Console + code pages)</title>
+    <phase>1 Official-rule spine</phase>
+    <gate>owner OK (live DEV change)</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Deployment of merged client code plus running the UI tests; no new code.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Existing deploy paths (SpaarkeAi deploy, code-page-deploy) and the ui-test skill; fixed procedure.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W15</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Live DEV change that runs the UI tests against the deployed surfaces; must run alone.</parallel-reason>
+    <deps>600, 601, 602, 603, 606, 607, 608, 707</deps>
+    <tags>deploy, frontend</tags>
+  </metadata>
+
+  <prompt>Deploy the Console widgets (600, 601, 602, 603) through the SpaarkeAi deploy path (scripts/Deploy-SpaarkeAi.ps1 or deploy-spaarke-ai.yml, whichever the SpaarkeAi guide says) and the code pages (606, 607, 608) through code-page-deploy. Then run the UI tests from the 600-608 briefs with the ui-test skill.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Spaarke client deployment (SpaarkeAi deploy path, code-page-deploy) and browser UI testing with the ui-test skill.</role>
+  <goal>The Console widgets and the three code pages are deployed on DEV; every UI test from tasks 600-608 is recorded, all passing or failing with a filed issue and a fix task; the Navigator side pane is registered on both code pages; the owner OK is recorded in notes/deploy-703-phase1-client-surfaces.md.</goal>
+
+  <context>
+    <background>FR-19, FR-36, FR-37, FR-39, NFR-13. Task 707 (BFF drop 2) must be live first because the surfaces call its endpoints. If the ribbon or app feed is stale, the owner regenerates the ribbon metadata (Command Checker); do not re-import.</background>
+    <relevant-files>
+      <file role="canonical-reference">scripts/Deploy-SpaarkeAi.ps1</file>
+      <file role="canonical-reference">.claude/skills/code-page-deploy/SKILL.md and .claude/skills/ui-test/SKILL.md</file>
+      <file role="canonical-reference">The UI tests of tasks 600, 601, 602, 603, 606, 607 and 608 (their POMLs under tasks/)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="600" status="pending">Task 600: Console docket review queue and three-part review card.</dependency>
+      <dependency task="601" status="pending">Task 601: Right and family timeline with provenance panel.</dependency>
+      <dependency task="602" status="pending">Task 602: Closing UI: quick, bulk and confirm.</dependency>
+      <dependency task="603" status="pending">Task 603: Decision wizard flows (PCT national phase, pay-or-abandon).</dependency>
+      <dependency task="606" status="pending">Task 606: Rules browser code page.</dependency>
+      <dependency task="607" status="pending">Task 607: Docketing administration code page.</dependency>
+      <dependency task="608" status="pending">Task 608: Docket build review and apply UI.</dependency>
+      <dependency task="707" status="pending">Task 707: Deploy Phase 1 BFF drop 2 (IP integration, decisions, preview, build, simulate).</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: deploy only the surfaces built by 600-608 (Console widgets from Spaarke.AI.Widgets and Spaarke.UI.Components; code pages RulesBrowser and DocketingAdmin). The Console is a hot path: no unrelated Console change ships in this deploy. Scope: what is deployed.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>docs/standards/MODAL-DESIGN-SYSTEM.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">live DEV change: needs owner OK before executing. State what will be deployed (Console, RulesBrowser, DocketingAdmin) and wait for the owner's yes in chat.</step>
+    <step order="2">Deploy the Console through the SpaarkeAi deploy path named in the SpaarkeAi guide and read it back.</step>
+    <step order="3">Deploy the code pages RulesBrowser and DocketingAdmin through code-page-deploy and read them back.</step>
+    <step order="4">Run each task's UI tests (600-608) with the ui-test skill and record pass or fail per test in the notes.</step>
+    <step order="5">File an issue and a fix task for every failing test; fix it in its own task scope before 705.</step>
+    <step order="6">Run context-handoff and record what changed, where and when in notes/deploy-703-phase1-client-surfaces.md.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` - the bracketed ASCII token is mandatory, the emoji alone is not greppable; then run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="8">If anything deviated from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If any UI test fails, file it and fix it in its task scope before 705; do not waive it.</trigger>
+    <trigger>If the ribbon or app feed is stale, STOP and ask the owner to regenerate the ribbon metadata; do not re-import.</trigger>
+  </escalation>
+
+  <ui-tests>
+    <test name="Review queue and timeline">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={spaarke-console-app-id}</url>
+      <steps>
+        <step>Open the Console and the docket review queue</step>
+        <step>Confirm a yellow item</step>
+        <step>Open a right timeline and its provenance panel</step>
+      </steps>
+      <expected>Review queue, Tasks and provenance render without console errors</expected>
+    </test>
+    <test name="Closing and decision flows">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={spaarke-console-app-id}</url>
+      <steps>
+        <step>Quick-close a Task</step>
+        <step>Bulk-close three Tasks</step>
+        <step>Run the PCT flow with 3 countries and pay or abandon</step>
+      </steps>
+      <expected>Closures and flows complete; consequence text and preview counts are shown</expected>
+    </test>
+    <test name="Code pages">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={spaarke-console-app-id}</url>
+      <steps>
+        <step>Open the Rules browser and the Docketing administration page</step>
+        <step>Check the Navigator side pane on both</step>
+        <step>Disable and re-enable a non-mandatory rule with preview</step>
+        <step>Apply a build subset</step>
+      </steps>
+      <expected>Both pages load, the Navigator is registered and the admin actions work</expected>
+    </test>
+    <test name="Console and dark-mode compliance (ADR-021)">
+      <steps>
+        <step>Open the surface and check the browser console for errors</step>
+        <step>Switch the host theme to dark mode</step>
+        <step>Verify background and text colours adapt (no white panels, no black text on dark) and icons use currentColor</step>
+        <step>Resize to 1280x720 and 1440x900 and confirm no clipped controls or horizontal scroll</step>
+      </steps>
+      <expected>No console errors; every colour comes from Fluent UI v9 semantic tokens (ADR-021); layout holds at the floor and baseline resolutions</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+    <tool name="pwsh">SpaarkeAi deploy and read-back</tool>
+    <tool name="ui-test">Run the UI tests from tasks 600-608</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/spaarke-rules-engine-r1/notes/deploy-703-phase1-client-surfaces.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The owner OK is recorded.</criterion>
+    <criterion testable="true">Every UI test from 600-608 is recorded, all passing, or failing with a filed issue and a fix task.</criterion>
+    <criterion testable="true">The Navigator side pane is registered on both code pages.</criterion>
+  </acceptance-criteria>
+
+  <notes>Brief section 703. The notes file path is derived. Dark-mode and resolution checks are included from the standard ui-test set.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -770,7 +770,8 @@ Describe 'the repository sources (T6)' {
     It 'PB-013 is gone from the playbook seed (which still parses and keeps its other playbooks) and its verify script is retired' {
         $seed = Join-Path $script:RepoRoot 'scripts' 'seed-data' 'playbooks.json'
         $json = Get-Content -LiteralPath $seed -Raw | ConvertFrom-Json
-        @($json.playbooks | ForEach-Object { $_.id }) | Should -Be @('PB-001', 'PB-002', 'PB-011', 'PB-010', 'PB-012')
+        # consolidation-r1 task 066 (#3661): the ids are the deployed sprk_playbookcode values (one id per playbook across the seed files).
+        @($json.playbooks | ForEach-Object { $_.id }) | Should -Be @('PB-001', 'PB-004', 'PB-002', 'PB-007', 'PB-003')
         (Get-Content -LiteralPath $seed -Raw) | Should -Not -Match 'PB-013|sprk_extractionstatus|sprk_extractedjson|Finance Invoice Processing'
         Test-Path -LiteralPath (Join-Path $script:RepoRoot 'scripts' 'seed-data' 'Verify-Finance-Playbook.ps1') | Should -BeFalse
     }

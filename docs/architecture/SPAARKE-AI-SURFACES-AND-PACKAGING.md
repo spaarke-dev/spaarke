@@ -1,6 +1,7 @@
 # Spaarke AI Surfaces and Packaging Architecture
 
-> **Last Updated**: 2026-11-25
+> **Last Updated**: 2026-12-23 (one Spaarke agent; server-side first drafts)
+> **Read first**: [SPAARKE-AI-PLATFORM-MODEL.md](SPAARKE-AI-PLATFORM-MODEL.md) §0, the binding architecture. This page covers packaging per surface.
 > **Purpose**: What Spaarke builds for each AI surface (Copilot Chat, Cowork, Word, declarative agents, Spaarke's own apps), and how one capability reaches all of them.
 
 ---
@@ -18,7 +19,7 @@ The user model **Ask / Do / Practice** says what the attorney wants. This docume
 |---|---|---|
 | **Ask** | "Help me understand" | Copilot Chat |
 | **Do** | "Carry this out for me" | Copilot Cowork |
-| **Practice** | "Do this the firm's way, correctly" | A named Spaarke practice-area agent, or the Spaarke Console |
+| **Practice** | "Do this the firm's way, correctly" | The Spaarke agent, or the Spaarke Console |
 
 The key decision: **one MCP server in the BFF is the capability layer for every Microsoft host and every Spaarke agent.** Spaarke's own apps (Console, PCF, Office add-ins, External Access) keep calling BFF services over REST, or in process. They don't go through MCP.
 
@@ -29,7 +30,7 @@ This document replaces the April 2026 `M365-COPILOT-INTEGRATION-ARCHITECTURE.md`
 | Who orchestrates | Surfaces | What Spaarke ships | Intent | Billing |
 |---|---|---|---|---|
 | **Microsoft Copilot** | Chat, Cowork (incl. the Office-in-Copilot Word canvas), Word | **MCP connector tools** (tenant connector "Spaarke MCP") + **skills** in a **plugin package**. **No agent.** | Ask, Do | Chat: licence. Cowork: credits per step |
-| **Microsoft Copilot, under Spaarke's instructions** | Chat, Word, Teams (`@Spaarke Patents`) | One **coded declarative agent per practice area**, with its own MCP action, generated from the persona definition | Practice | Licence |
+| **Microsoft Copilot, under Spaarke's instructions** | Chat, Word, Teams (`@Spaarke`) | **One coded declarative agent, "Spaarke"**, with its own MCP action. Practice areas are functions of it, filtered by the attorney's profile | Practice | Licence |
 | **Spaarke** | Console chat (SprkChat); optionally a Spaarke runtime agent in Chat and Teams | Nothing new: the existing governed agent loop, JPS playbooks, confirmation gate and Decision Record | Practice, where the profile must be enforced in code | Spaarke's Azure OpenAI spend |
 
 All three call the same BFF functions. An engine, its golden set and its output contract are written once; only the orchestrator and the packaging differ.
@@ -67,10 +68,10 @@ The capability matrix was researched on 2026-11-23 and changes quickly; re-verif
 2. Copilot calls `POST /mcp/{area}` with the attorney's token. The tool calls the BFF service on the attorney's behalf, under the same rules as the Console.
 3. The tool returns text, structured content and, optionally, a widget; a write asks for approval on Copilot's card first.
 
-**Practice, in a practice-area declarative agent:**
-1. The attorney opens `@Spaarke {Area}`. The agent's instructions are the **same for every user** (one manifest).
-2. The agent calls a tool that returns that attorney's **compiled profile**: archetype, firm policy, their own positions, and the matter overlay. Personalisation comes from the server, not from the manifest.
-3. The agent runs the area's functions as tools. The BFF applies the gates and records the run.
+**Practice, in the Spaarke agent:**
+1. The attorney opens `@Spaarke`. The agent's instructions are the **same for every user** (one manifest).
+2. The agent calls the function the attorney asked for. The **server** resolves that attorney's compiled profile (firm, role, person, matter) and applies it; the agent never fetches or applies it (D-A7, 2026-12-04).
+3. The BFF applies the gates and records the run. Long work returns a run number, and the agent reports its status.
 
 **Practice, in the Spaarke Console:**
 1. SprkChat runs the governed loop in process. Tools are `AIFunction`s over the same services; there is no MCP hop.
@@ -83,7 +84,7 @@ The capability matrix was researched on 2026-11-23 and changes quickly; re-verif
 | Depends on | MCP server | `/mcp/{area}` | Every Microsoft host and Spaarke agent reaches Spaarke here |
 | Depends on | Auth | ADR-028 (A10 for MCP tokens) | Tools run as the caller; no app-only path from Copilot |
 | Depends on | AI platform | [AI-ARCHITECTURE.md](AI-ARCHITECTURE.md), [chat-architecture.md](chat-architecture.md) | Playbooks, engines and the agent loop are the capability |
-| Consumed by | Specialist legal agents | Persona definition → generated agent + skills | One archetype per practice area; the attorney profile tunes it |
+| Consumed by | Specialist legal agents | Functions on the one agent + skills | One archetype per practice area, held as profile data; the attorney profile tunes it |
 | Consumed by | Intake pipeline | BFF services, not MCP | Email and form intake run server-side, with no Copilot in the loop |
 
 ## Design Decisions
@@ -95,10 +96,10 @@ The capability matrix was researched on 2026-11-23 and changes quickly; re-verif
 | Where REST stays | Spaarke's own apps, server-to-server work, webhooks, intake | No model in the loop, so MCP adds nothing |
 | Connector granularity | **One server; one route and connector per product area** (`/mcp/legal-operations`, later `/mcp/patents`, …) | Copilot's tool choice degrades as one list grows; admins enable what was bought; one Connect per area |
 | Per-agent connectors | **No** | An agent is configuration over shared functions; a per-agent connector would copy each function into every agent |
-| When to create an agent | Only where Spaarke adds a **governed professional method** (playbook, profile, gates, verification); **one per practice area** | Data, search and CRUD are tools on the connector. A general "ask Spaarke" agent is an anti-pattern |
-| Role (partner, associate) | A **profile setting**, not a separate agent | Avoids an area × role catalogue in the `@` picker |
-| Personalisation | **Server-side profile**, returned by a tool and versioned per run | A declarative agent's manifest is shared by all users and capped at 8,000 characters of instructions |
-| Long-form drafting (e.g. patent applications) | **Cowork** (with its Word canvas) and/or a practice-area agent session; plain Word is not the preferred surface (owner, 2026-11-25) | Cowork can produce and edit documents; a declarative agent in Word can only advise |
+| When to create an agent | Only where Spaarke adds a **governed professional method** (playbook, profile, gates, verification). **There is one, "Spaarke"**; practice areas are functions of it (owner, 2026-12-23; platform model §6.1) | Data, search and CRUD are tools on the connector. A general "ask Spaarke" agent is an anti-pattern |
+| Role (partner, associate) | A **profile setting**, not a separate agent | Avoids a catalogue of agents in the `@` picker |
+| Personalisation | **Server-side profile**, applied by the server and versioned per run | A declarative agent's manifest is shared by all users and capped at 8,000 characters of instructions |
+| Long-form drafting (e.g. patent applications) | **A server workflow produces the first complete draft**; the attorney starts it from Copilot and refines the result in Word or Cowork (owner, 2026-12-23; replaces the 2026-11-25 choice of Cowork or an agent session) | The steps, the attorney's rules, the prior-art record and the review must happen every time and be provable. Cowork and Word are good at editing with a person |
 | Legacy "Spaarke AI" agent | **Removed now** (owner, 2026-11-25): tenant registration first, then code and bot infrastructure in mcp-r2 | It isn't needed in the interim, and running it beside the new MCP tools risks the same request being answered twice. Its 28 REST functions are the Ask tool checklist for MCP |
 | Document grounding | Copilot **does not ground directly on SharePoint Embedded content**; documents reach Copilot only through BFF tools with per-record authorization | Carried forward from the April 2026 design; keeps Spaarke's access rules the only path to content. The April design relied on containers being non-discoverable; no code in the repo sets that, so confirm the container-type setting before relying on it |
 
@@ -107,7 +108,7 @@ The capability matrix was researched on 2026-11-23 and changes quickly; re-verif
 1. Does Microsoft own the function? Then feed it Spaarke content (positions, data); don't compete.
 2. Is the outcome an answer? Make it a **tool** (and a skill if it needs a procedure). → Ask
 3. Is it delegated multi-step work? Make it **skills + tools**. → Do
-4. Must it follow a prescribed method? Make it part of a **practice-area persona**. → Practice
+4. Must it follow a prescribed method? Make it a **function of the Spaarke agent**, backed by a server workflow. → Practice
 5. Does it need control that Copilot's orchestrator can't give (profile enforced in code, state, gates)? Use the **Spaarke runtime**.
 6. Is it only search or CRUD? It is **not an agent**.
 
@@ -116,7 +117,7 @@ The capability matrix was researched on 2026-11-23 and changes quickly; re-verif
 - **MUST**: implement a capability once, in BFF services; MCP tools, `AIFunction`s and REST endpoints are adapters over it.
 - **MUST**: expose Spaarke to Microsoft hosts and Spaarke agents through the one MCP server, as a tool on the right `/mcp/{area}` route.
 - **MUST NOT**: add a second MCP server, a per-agent connector, or a new OpenAPI plugin action for Copilot.
-- **MUST NOT**: create an agent to expose data, search or CRUD.
+- **MUST NOT**: create an agent to expose data, search or CRUD, or a second agent for a practice area, role or person.
 - **MUST**: load per-user behaviour from the server-side profile, not from per-user agent manifests.
 - **MUST**: put engines that must run on every surface in the BFF; a Cowork-only Python engine is acceptable only for the file-based accelerator tiers.
 - **MUST NOT**: route Spaarke's own apps or server-side intake through MCP.

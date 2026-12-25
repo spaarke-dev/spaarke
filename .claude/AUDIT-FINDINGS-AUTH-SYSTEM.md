@@ -72,10 +72,10 @@ Inventory of 17 distinct consumer surfaces. **Snapshot-prone (12)**:
 | SprkChat hooks (3 of them) | [SprkChat/hooks/](../src/client/shared/Spaarke.UI.Components/src/components/SprkChat/hooks/) | Receives `accessToken` prop, captures in closure for async fetch |
 | SpaarkeAi App.tsx | [App.tsx:76-90](../src/solutions/SpaarkeAi/src/App.tsx#L76-L90) | One-shot `useEffect` snapshots token at mount |
 | PlaybookBuilder Code Page | aiPlaybookService.ts:279 | Raw fetch + `Bearer ${accessToken}` |
-| DocumentRelationshipViewer | [VisualizationApiService.ts:40](../src/client/code-pages/DocumentRelationshipViewer/src/services/VisualizationApiService.ts#L40) | Direct header assignment |
+| DocumentRelationshipViewer | [VisualizationApiService.ts](../src/client/shared/Spaarke.UI.Components/src/components/DocumentRelationshipGraph/VisualizationApiService.ts) (moved to the shared library 2026-11-25, #3132) | Direct header assignment |
 | Office Add-in SseClient | [SseClient.ts:78](../src/client/office-addins/shared/taskpane/services/SseClient.ts#L78) | EventSource cannot auto-retry on 401 |
 | Office Add-in SaveFlow | [useSaveFlow.ts:526,864](../src/client/office-addins/shared/taskpane/hooks/useSaveFlow.ts#L526) | Raw fetch from hook closure |
-| BFF adapter docs | [bffDataServiceAdapter.ts](../src/client/shared/Spaarke.UI.Components/src/utils/adapters/bffDataServiceAdapter.ts) | Example code teaches the bad pattern |
+| BFF adapter docs | `bffDataServiceAdapter.ts` (deleted 2026-11-26, unused) | Example code teaches the bad pattern |
 | AnalysisWorkspace (partial) | `src/client/code-pages/AnalysisWorkspace/` | Mixed — some paths correct, some snapshot |
 
 **Already correct (per-request token, 8)**:
@@ -472,7 +472,7 @@ Workstreams A and B can run in parallel after A1-A2 land. Workstream C is indepe
 | # | Task | Hours |
 |---|---|---|
 | B1 | **SpaarkeAi** (~10 files): `App.tsx`, `AiSessionProvider`, `ThreePaneShell`, `ConversationPane`, `WelcomePanel`, `ChatHistoryPanel`, `WorkspaceLandingWidget`, `ChatPanel`, `FeedbackButtons`. Stop snapshotting; use `useAuth()`. `SprkChat` API change: drop `accessToken`, require `authenticatedFetch` + `getAccessToken`. `useSseStream` calls `getAccessToken()` per-stream-open. | 5 |
-| B2 | **Other Code Pages**: PlaybookBuilder (aiPlaybookService.ts:279), DocumentRelationshipViewer ([VisualizationApiService.ts:40](../src/client/code-pages/DocumentRelationshipViewer/src/services/VisualizationApiService.ts#L40)), AnalysisWorkspace (mixed paths). Same pattern. | 4 |
+| B2 | **Other Code Pages**: PlaybookBuilder (aiPlaybookService.ts:279), DocumentRelationshipViewer ([VisualizationApiService.ts](../src/client/shared/Spaarke.UI.Components/src/components/DocumentRelationshipGraph/VisualizationApiService.ts) (moved to the shared library 2026-11-25, #3132)), AnalysisWorkspace (mixed paths). Same pattern. | 4 |
 | B3 | **PCFs** verification: confirm UniversalDatasetGrid, UniversalQuickCreate, SpeDocumentViewer, all others use `authenticatedFetch`. Rebuild + redeploy each (INV-8). | 2 |
 | B4 | **Office Add-ins**: register `OfficeNaaStrategy` with `@spaarke/auth`. Fix `SseClient.ts:78` and `useSaveFlow.ts:526,864` (raw Bearer snapshots). Existing `ApiClient` per-request pattern stays correct. | 4 |
 | B5 | **Shared components**: update `bffDataServiceAdapter` example/docs to function-based. Delete duplicate `buildBffApiUrl` from `src/client/pcf/shared/utils/environmentVariables.ts:265-280`; import from `@spaarke/auth`. | 1 |

@@ -1,6 +1,7 @@
 using Azure.Monitor.OpenTelemetry.AspNetCore;      // R7-S7: UseAzureMonitor() extension
 using Sprk.Bff.Api.Api.Membership;                 // R3 task 035 — AddMembershipApi() pairing
 using Sprk.Bff.Api.Api.Reporting;
+using Sprk.Bff.Api.Api.Rules;                      // spaarke-rules-engine-r1 task 210 — MapRulesEndpoints()
 using Sprk.Bff.Api.Api.Dataverse;                  // Dataverse passthrough endpoints (Phase B)
 using Sprk.Bff.Api.Endpoints.Onboarding;           // task 042 — H0.5 consent-callback (customer-provisioning-r1)
 using Sprk.Bff.Api.Infrastructure.DI;
@@ -113,6 +114,10 @@ builder.Services.AddCommunicationModule(builder.Configuration);
 // resolution building block; no endpoints, no background work — pure domain code consumed by future
 // in-BFF callers (the predicate compiler / Signal writer / evaluator, tasks 021/030/031/032).
 builder.Services.AddSignalsModule();
+
+// Docketing rules engine module (spaarke-rules-engine-r1 task 210, FR-13): one registration slot per area, each filled in its own
+// RulesModule.{Area}.cs by the task that owns the area (ADR-010). This line never changes again.
+builder.Services.AddRulesModule();
 
 // MCP host (spaarkeai-mcp-bff-api-r1 task 020, FR-01, ADR-010): the stateless ModelContextProtocol.AspNetCore transport, the
 // attribute-discovered tool catalog and the Mcp:Enabled kill switch (ADR-032 null object, default off). Registered
@@ -271,6 +276,9 @@ app.UseSpaarkeMiddleware();
 
 // ---- Endpoint Groups ----
 app.MapSpaarkeEndpoints();
+
+// Docketing rules engine routes (spaarke-rules-engine-r1 task 210, FR-13): /api/rules, one slot per area in Api/Rules/Rules{Area}Endpoints.cs.
+app.MapRulesEndpoints();
 
 // Dataverse passthrough endpoints (Spaarke DataGrid Framework R1, Phase B)
 app.MapSavedQueryEndpoints();   // task 011: GET /api/dataverse/savedquery/{id} + GET /api/dataverse/savedqueries/{entity}

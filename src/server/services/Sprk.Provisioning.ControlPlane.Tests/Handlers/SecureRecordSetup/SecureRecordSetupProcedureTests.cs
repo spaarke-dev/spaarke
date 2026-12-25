@@ -290,8 +290,10 @@ public sealed class SecureRecordSetupProcedureTests
         var dv = await ConfiguredEnvAsync();
         dv.ProfileTeams[dv.LinkReaderProfileId].Clear();
         dv.ProfileUsers[dv.LinkWriterProfileId].Clear();
-        // Every default team but the ontology writer unit's (task 267: it is in no profile).
-        var defaultTeams = dv.Teams.Where(t => t.IsDefault && t.Id != dv.WriterDefaultTeamId).Select(t => t.Id).ToArray();
+        // Every default team but the ontology writer unit's (task 267) and the External Collaborators unit's (S30): those are
+        // in no profile.
+        var defaultTeams = dv.Teams.Where(t => t.IsDefault && t.Id != dv.WriterDefaultTeamId && !dv.IsExternalCollaboratorsTeam(t))
+            .Select(t => t.Id).ToArray();
 
         var outcome = await RunAsync(dv);
 
@@ -329,8 +331,8 @@ public sealed class SecureRecordSetupProcedureTests
         dv.Writes.Should().BeEmpty();
         plan.Should().OnlyContain(a => a.EndsWith($"'{SecureRecordSetupProcedure.IdentityLinkReaderProfileName}'", StringComparison.Ordinal)
                                        || a.EndsWith($"'{SecureRecordSetupProcedure.IdentityLinkWriterProfileName}'", StringComparison.Ordinal));
-        plan.Should().HaveCount(dv.Teams.Count(t => t.IsDefault && t.Id != dv.WriterDefaultTeamId) + 2,
-            "every default team but the ontology writer unit's (task 267), and the BFF's two users");
+        plan.Should().HaveCount(dv.Teams.Count(t => t.IsDefault && t.Id != dv.WriterDefaultTeamId && !dv.IsExternalCollaboratorsTeam(t)) + 2,
+            "every default team but the ontology writer unit's (task 267) and the External Collaborators unit's (S30), and the BFF's two users");
     }
 
     [Fact]
@@ -498,6 +500,7 @@ public sealed class SecureRecordSetupProcedureTests
     public async Task Verify_RefusesWhenTheGrantDidNotStick()
     {
         var dv = NewEnv();
+        dv.AddProductContentOwnerSetup();   // S31 configured: its own add (which would also not stick) refuses before S9 otherwise
         dv.AddPrivilegesIsIgnored = true;
 
         Refused(await RunAsync(dv), SecureRecordSetupRejectionCodes.VerifyFailed, FailureClass.Resumable)
@@ -1582,7 +1585,9 @@ public sealed class SecureRecordSetupProcedureTests
             applied.State.Notes.Should().ContainSingle(n => n.Contains(column, StringComparison.Ordinal)
                                                            && n.Contains(CodeHashAbsentNote, StringComparison.Ordinal));
         }
-        dv.Writes.Should().NotContain(w => w.Contains("external", StringComparison.OrdinalIgnoreCase), "S22 verifies, never writes");
+        // (S30's writes name the External Collaborators unit and role; none names a column.)
+        dv.Writes.Should().NotContain(w => SecureRecordSetupProcedure.BffOnlyColumns.Append(SecureRecordSetupProcedure.AccessRemovedOnColumn)
+            .Any(c => w.Contains(c, StringComparison.OrdinalIgnoreCase)), "S22 verifies, never writes");
     }
 
     [Fact]
@@ -1849,9 +1854,28 @@ public sealed class SecureRecordSetupProcedureTests
 
     private static readonly string FieldWriters = SecureRecordSetupProcedure.OntologyWriterFieldWritersProfileName;
     private static readonly string FirmReasonWriters = SecureRecordSetupProcedure.OntologyWriterFirmReasonProfileName;
+    private static readonly string IpRightWriters = SecureRecordSetupProcedure.OntologyWriterIpRightProfileName;
 
     [Fact]
-    public async Task S24_GivesTheWriterExactlyTheOntologyRole_AndBothProfiles_AndVerifiesIt()
+    public void S24_TheWriterProfileNames_AreExactlyTheOntologyWriterProfilesSpaarkeMasterShips()
+    {
+        // A profile the package ships and S24 does not name is never given its member; one S24 names and the package does not
+        // ship stops every new environment.
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !Directory.Exists(Path.Combine(dir.FullName, "src", "dataverse", "solutions", "SpaarkeMaster")))
+        {
+            dir = dir.Parent;
+        }
+        var shipped = System.Xml.Linq.XDocument
+            .Load(Path.Combine(dir!.FullName, "src", "dataverse", "solutions", "SpaarkeMaster", "Other", "FieldSecurityProfiles.xml"))
+            .Descendants("FieldSecurityProfile").Select(p => (string)p.Attribute("name")!)
+            .Where(n => n.StartsWith("Spaarke Ontology Writer ", StringComparison.Ordinal));
+
+        SecureRecordSetupProcedure.OntologyWriterProfileNames.Should().BeEquivalentTo(shipped);
+    }
+
+    [Fact]
+    public async Task S24_GivesTheWriterExactlyTheOntologyRole_AndItsThreeProfiles_AndVerifiesIt()
     {
         var dv = NewEnv();
 
@@ -1863,6 +1887,7 @@ public sealed class SecureRecordSetupProcedureTests
         dv.UserUnit[dv.WriterAppUser].Should().Be(dv.WriterUnitId, "H7b never moves a user");
         dv.ProfileUsers[dv.OntologyWriterFieldWritersProfileId].Should().BeEquivalentTo(new[] { dv.WriterAppUser });
         dv.ProfileUsers[dv.OntologyWriterFirmReasonProfileId].Should().BeEquivalentTo(new[] { dv.WriterAppUser });
+        dv.ProfileUsers[dv.OntologyWriterIpRightProfileId].Should().BeEquivalentTo(new[] { dv.WriterAppUser });
         dv.TeamRoles[dv.WriterDefaultTeamId].Should().BeEmpty("the writer unit's default team holds no role");
         dv.ProfileTeams.Values.Should().NotContain(teams => teams.Contains(dv.WriterDefaultTeamId),
             "S11/S16 skip the writer unit's default team: it is in no field-security profile");
@@ -1871,10 +1896,11 @@ public sealed class SecureRecordSetupProcedureTests
             $"give ontology writer user {dv.WriterAppUser} the role '{OntologyRole}' (its unit's copy {dv.WriterOntologyRoleId})",
             $"add ontology writer user {dv.WriterAppUser} to '{FieldWriters}'",
             $"add ontology writer user {dv.WriterAppUser} to '{FirmReasonWriters}'",
+            $"add ontology writer user {dv.WriterAppUser} to '{IpRightWriters}'",
         });
         foreach (var profile in new[] { dv.WriterProfileId, dv.LinkWriterProfileId, dv.StandingGrantProfileId })
         {
-            dv.ProfileUsers[profile].Should().NotContain(dv.WriterAppUser, "the writer joins only its own two profiles");
+            dv.ProfileUsers[profile].Should().NotContain(dv.WriterAppUser, "the writer joins only its own three profiles");
         }
     }
 
@@ -1889,18 +1915,19 @@ public sealed class SecureRecordSetupProcedureTests
     }
 
     [Fact]
-    public async Task S24_AsTheAcmeHandApplyLeftIt_AddsOnlyTheMissingFirmReasonMembership()
+    public async Task S24_AnEnvironmentConfiguredBeforeTheThirdProfile_GetsOnlyThatMembership()
     {
-        // Role and "Field Writers" already applied by hand; only "Firm Reason Writers" is missing.
+        // The role and the first two memberships are already in place; only "IP Right Writers" is new.
         var dv = NewEnv();
         dv.UserRoles[dv.WriterAppUser] = [dv.WriterOntologyRoleId];
         dv.ProfileUsers[dv.OntologyWriterFieldWritersProfileId].Add(dv.WriterAppUser);
+        dv.ProfileUsers[dv.OntologyWriterFirmReasonProfileId].Add(dv.WriterAppUser);
 
         (await RunAsync(dv)).Should().BeOfType<SecureRecordSetupOutcome.Applied>();
 
         dv.Writes.Should().NotContain(w => w.Contains(dv.WriterAppUser.ToString(), StringComparison.Ordinal)
-                                           && !w.StartsWith($"AssociateProfileUser {dv.OntologyWriterFirmReasonProfileId}", StringComparison.Ordinal));
-        dv.Writes.Should().ContainSingle(w => w.StartsWith($"AssociateProfileUser {dv.OntologyWriterFirmReasonProfileId}", StringComparison.Ordinal));
+                                           && !w.StartsWith($"AssociateProfileUser {dv.OntologyWriterIpRightProfileId}", StringComparison.Ordinal));
+        dv.Writes.Should().ContainSingle(w => w.StartsWith($"AssociateProfileUser {dv.OntologyWriterIpRightProfileId}", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -1911,7 +1938,8 @@ public sealed class SecureRecordSetupProcedureTests
         var plan = (await RunAsync(dv, dryRun: true)).Should().BeOfType<SecureRecordSetupOutcome.Planned>().Subject.Actions;
 
         plan.Should().Contain($"give ontology writer user {dv.WriterAppUser} the role '{OntologyRole}' (its unit's copy {dv.WriterOntologyRoleId})")
-            .And.Contain($"add ontology writer user {dv.WriterAppUser} to '{FirmReasonWriters}'");
+            .And.Contain($"add ontology writer user {dv.WriterAppUser} to '{FirmReasonWriters}'")
+            .And.Contain($"add ontology writer user {dv.WriterAppUser} to '{IpRightWriters}'");
         dv.Writes.Should().BeEmpty();
     }
 
@@ -2140,17 +2168,18 @@ public sealed class SecureRecordSetupProcedureTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task S24_AWriterProfileMissing_IsResumable_NamingTheSpaarkeMasterRelease_AndWritesNothing(bool firmReason)
+    [InlineData("Spaarke Ontology Writer Field Writers")]
+    [InlineData("Spaarke Ontology Writer Firm Reason Writers")]
+    [InlineData("Spaarke Ontology Writer IP Right Writers")]
+    public async Task S24_AWriterProfileMissing_IsResumable_NamingTheSpaarkeMasterRelease_AndWritesNothing(string profile)
     {
-        // An environment on SpaarkeMaster 1.2.3.1 (ACME): "Firm Reason Writers" is not there yet.
+        // An environment on an older SpaarkeMaster: 1.4.0.1 has no "IP Right Writers", 1.2.3.1 no "Firm Reason Writers".
         var dv = NewEnv();
-        dv.Profiles.Remove(firmReason ? FirmReasonWriters : FieldWriters);
+        dv.Profiles.Remove(profile).Should().BeTrue();
 
         var refused = Refused(await RunAsync(dv), SecureRecordSetupRejectionCodes.OntologyWriterProfileUnresolved, FailureClass.Resumable);
 
-        refused.Diagnostic.Should().Contain(firmReason ? FirmReasonWriters : FieldWriters).And.Contain("1.3.0.0").And.Contain("H6");
+        refused.Diagnostic.Should().Contain($"'{profile}': found 0").And.Contain("1.3.0.0").And.Contain("1.5.0.0").And.Contain("H6");
         dv.Writes.Should().BeEmpty();
     }
 
@@ -2166,13 +2195,15 @@ public sealed class SecureRecordSetupProcedureTests
     }
 
     [Theory]
-    [InlineData(true, false)]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    public async Task S24_AWriterProfileWithAnotherMember_IsQuarantined_NamingIt_AndNothingIsRemoved(bool firmReason, bool team)
+    [InlineData("Spaarke Ontology Writer Field Writers", false)]
+    [InlineData("Spaarke Ontology Writer Field Writers", true)]
+    [InlineData("Spaarke Ontology Writer Firm Reason Writers", false)]
+    [InlineData("Spaarke Ontology Writer IP Right Writers", false)]
+    [InlineData("Spaarke Ontology Writer IP Right Writers", true)]
+    public async Task S24_AWriterProfileWithAnotherMember_IsQuarantined_NamingIt_AndNothingIsRemoved(string profileName, bool team)
     {
         var dv = NewEnv();
-        var profile = firmReason ? dv.OntologyWriterFirmReasonProfileId : dv.OntologyWriterFieldWritersProfileId;
+        var profile = dv.Profiles[profileName].Single();
         var stranger = Guid.NewGuid();
         if (team)
         {
@@ -2243,14 +2274,17 @@ public sealed class SecureRecordSetupProcedureTests
     // ------------------------------------------------------------ S24 / S11 / S16: the External Collaborators unit (#3780, OQ-1 a)
 
     [Fact]
-    public async Task ExternalCollaborators_NoSuchUnit_BehaviourUnchanged_EveryDefaultTeamButTheWritersReads()
+    public async Task ExternalCollaborators_NoSuchUnit_S30CreatesIt_AndItsTeamJoinsNoProfile()
     {
-        // Must-not-fire: most stamps (ACME today) have no External Collaborators unit; nothing changes there.
+        // S30: a stamp without the unit gains it; S11/S16 still leave its default team out of every profile.
         var dv = NewEnv();
 
         (await RunAsync(dv)).Should().BeOfType<SecureRecordSetupOutcome.Applied>();
 
-        var readers = dv.Teams.Where(t => t.IsDefault && t.Id != dv.WriterDefaultTeamId).Select(t => t.Id).ToArray();
+        var externalTeam = dv.Teams.Should().ContainSingle(t => dv.IsExternalCollaboratorsTeam(t)).Subject;
+        dv.ProfileTeams.Values.Should().NotContain(teams => teams.Contains(externalTeam.Id));
+        var readers = dv.Teams.Where(t => t.IsDefault && t.Id != dv.WriterDefaultTeamId && t.Id != externalTeam.Id)
+            .Select(t => t.Id).ToArray();
         readers.Should().HaveCount(3, "the root's, the customer unit's and the Secure Record unit's default teams");
         dv.ProfileTeams[dv.ReaderProfileId].Should().BeEquivalentTo(readers);
         dv.ProfileTeams[dv.LinkReaderProfileId].Should().BeEquivalentTo(readers);
@@ -2372,19 +2406,29 @@ public sealed class SecureRecordSetupProcedureTests
     [Fact]
     public async Task S24_ExternalCollaboratorsUnitCreatedDuringTheRun_ItsTeamAddedByS11_IsRefusedAtTheReRead()
     {
-        // Must-fire (review F1): an operator runs Set-ExternalCollaboratorRole.ps1 -Apply while H7b runs. The unit did not
-        // exist at the read, so S11/S16 take its team for an ordinary default team; the re-read finds it by name again.
+        // Must-fire (review F1): an operator replaces the unit while H7b runs (deletes it and re-runs
+        // Set-ExternalCollaboratorRole.ps1 -Apply). The new unit did not exist at the read, so S11/S16 take its team for an
+        // ordinary default team; the re-read finds it by name again.
         var dv = NewEnv();
+        var (readUnit, readTeam, _) = dv.AddExternalCollaboratorsSetup();
         Guid? externalTeam = null;
-        dv.OnWrite = _ => externalTeam ??= dv.AddExternalCollaboratorsUnit().DefaultTeamId;
+        dv.OnWrite = _ =>
+        {
+            if (externalTeam is null)
+            {
+                dv.Units.RemoveAll(u => u.Id == readUnit);
+                dv.Teams.RemoveAll(x => x.Id == readTeam);
+                externalTeam = dv.AddExternalCollaboratorsUnit().DefaultTeamId;
+            }
+        };
 
         var refused = Refused(await RunAsync(dv), SecureRecordSetupRejectionCodes.ExternalCollaboratorsTeamHoldsProfile,
             FailureClass.QuarantineRequired);
 
-        externalTeam.Should().NotBeNull("the unit is created on the run's first write, after the read");
+        externalTeam.Should().NotBeNull("the unit is replaced on the run's first write, after the read");
         refused.Diagnostic.Should().Contain(externalTeam!.Value.ToString())
             .And.Contain($"'{SecureRecordSetupProcedure.ReaderProfileName}' {dv.ReaderProfileId}")
-            .And.Contain("did not exist when H7b read the environment");
+            .And.Contain("is not the one H7b read or created");
         dv.ProfileTeams[dv.ReaderProfileId].Should().Contain(externalTeam.Value, "nothing is removed here");
     }
 
@@ -2481,15 +2525,17 @@ public sealed class SecureRecordSetupProcedureTests
         refused.Diagnostic.Should().Contain(dv.WriterAppUser.ToString()).And.Contain(OntologyRole);
     }
 
-    [Fact]
-    public async Task S24_ProfileAssociationThatDoesNotStick_FailsTheStep_WithTheWriterCode()
+    [Theory]
+    [InlineData("Spaarke Ontology Writer Firm Reason Writers")]
+    [InlineData("Spaarke Ontology Writer IP Right Writers")]
+    public async Task S24_ProfileAssociationThatDoesNotStick_FailsTheStep_WithTheWriterCode(string profile)
     {
         var dv = NewEnv();
-        dv.ProfileAssociationsIgnored.Add(dv.OntologyWriterFirmReasonProfileId);
+        dv.ProfileAssociationsIgnored.Add(dv.Profiles[profile].Single());
 
         var refused = Refused(await RunAsync(dv), SecureRecordSetupRejectionCodes.OntologyWriterNotConfigured, FailureClass.Resumable);
 
-        refused.Diagnostic.Should().Contain(FirmReasonWriters);
+        refused.Diagnostic.Should().Contain(profile);
     }
 
     // ------------------------------------------------------------ S25 (task 267, #2618): Basic User on the customer default team

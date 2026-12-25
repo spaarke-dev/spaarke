@@ -10,7 +10,9 @@ namespace Spaarke.ArchTests;
 /// field-mapping-server-write-path-r1 task 048 fix round 2 (owner decision 2026-11-05, D-204 extended to the general delete path):
 /// a Signal, a Decision Record and a Budget Revision are changed only by their writers, so the general delete path refuses those
 /// tables through <see cref="RecordTableRules.RefuseWriterOnlyTableDelete"/>, which reads the same registry flag the create and
-/// update refusals read (<see cref="RecordTableRule.CreatedOnlyByItsWriter"/>). Sibling of <see cref="WriterOnlyTablesUpdateGuardTests"/>.
+/// update refusals read (<see cref="RecordTableRule.CreatedOnlyByItsWriter"/>). Sibling of <see cref="WriterOnlyTablesUpdateGuardTests"/>. Task 418 (uac-r2, 2026-12-12): the
+/// delete refusal reads <see cref="RecordTableRule.GenericDeleteRefused"/>: every table refused on update is refused on delete, and the tables
+/// refused on delete only are the explicit <see cref="DeleteOnlyRefusedTables"/>.
 /// </summary>
 /// <remarks>
 /// <para><b>Which paths.</b> The only delete whose table a caller (or a playbook's configuration) chooses is the chat delete tool
@@ -34,6 +36,17 @@ namespace Spaarke.ArchTests;
 /// </remarks>
 public class WriterOnlyTablesDeleteGuardTests
 {
+    /// <summary>
+    /// spaarke-rules-engine-r1 task 418 (uac-r2 ruling A.1, guard split approved 2026-12-12): the tables whose GENERIC DELETE is refused
+    /// although their update is not (<see cref="RecordTableRule.GenericDeleteOnlyRefused"/>). Explicit and closed: a registry row refused on
+    /// delete but not on update must be listed here, and every listed table must be such a row.
+    /// </summary>
+    internal static readonly IReadOnlyDictionary<string, string> DeleteOnlyRefusedTables = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+    {
+        ["sprk_policy"] = "task 418 (uac-r2 A.1): a policy decides which rule is in force; its rule columns are writer-only, its rows are removed only on its administration page.",
+        ["sprk_policyversion"] = "task 418 (uac-r2 A.1): removing a version changes which rule is in force as surely as rewriting its columns.",
+    };
+
     /// <summary>Members that send a delete through a scanned API without the check, each with the reason its table is fixed in code.</summary>
     private static readonly IReadOnlyList<(Type Type, string Method, string Reason)> FixedTableDeletes = new[]
     {
@@ -52,6 +65,24 @@ public class WriterOnlyTablesDeleteGuardTests
             "Removes a row of the route's own constant entity set (the SPE admin environment table)."),
         (typeof(Sprk.Bff.Api.Services.Access.SecureRootInheritance), "CompleteIsolatedCreateAsync",
             "Removes the work assignment or project this call was just handed after creating it into isolation; its table comes from the create path, which refuses the three tables."),
+        (typeof(Sprk.Bff.Api.Services.Communication.MessageAttachmentMaterializer), "CompensateAsync",
+            "Rolls back the sprk_document row THIS MaterializeAsync call just created when its link-row create fails; the table is the "
+            + "literal \"sprk_document\" (messaging-communication-app-r4, #3924)."),
+        (typeof(Sprk.Bff.Api.Services.Communication.MessageAttachmentMaterializer), "UndoAsync",
+            "Undoes one attachment THIS Message send stored when the send fails after its materialize step: the literal "
+            + "\"sprk_communicationattachment\" link row, then CompensateAsync's sprk_document (messaging-communication-app-r4, #4114)."),
+        (typeof(Sprk.Bff.Api.Services.Communication.CommunicationService), "UndoUnreadableMessageAsync",
+            "Removes the sprk_communication row THIS Message send just created, when its sender could not read it: filed under no record and "
+            + "into no thread, or its sender cannot read it; first the sprk_communicationparticipant rows THIS send's participant "
+            + "index wrote for it (a Direct pair send checked after the owner step). The tables are the literals "
+            + "\"sprk_communication\" and \"sprk_communicationparticipant\" (messaging-communication-app-r4, #4114, #4211, #4212, #4654)."),
+        (typeof(Sprk.Bff.Api.Services.Communication.CommunicationService), "DeleteThreadIfEmptyAsync",
+            "Removes the new Direct sprk_communicationthread of a sender-only Message send THIS send failed, after its message is "
+            + "deleted, and only when no other message is filed into it; the table is the literal \"sprk_communicationthread\" "
+            + "(messaging-communication-app-r4, #4211)."),
+        (typeof(Sprk.Bff.Api.Services.Communication.ThreadResolver), "DeleteUnfiledDirectThreadAsync",
+            "Removes the Direct sprk_communicationthread THIS resolve call just created when filing the message into it failed; the "
+            + "table is the literal \"sprk_communicationthread\" (messaging-communication-app-r4, #4114)."),
         (typeof(Sprk.Bff.Api.Services.Ai.Membership.MembershipJunctionUpdater), "HandleAsync",
             "Removes rows of its own junction table (JunctionEntityLogicalName)."),
         (typeof(Sprk.Bff.Api.Services.Finance.Files.StoredFileReconcileJob), "DeleteRowAsync",
@@ -65,7 +96,7 @@ public class WriterOnlyTablesDeleteGuardTests
             + "ADR-002: no plugin cleans up after a core-record delete, so the BFF's scheduled sweep does; uac-r2 core-record-delete design §14 "
             + "(projects/unified-access-control-r2/notes/core-record-delete-design.md) assigns this delete to ebilling's O-17 sweep."),
         (typeof(Sprk.Bff.Api.Services.Finance.RateCardImportService), "CompensateAsync",
-            "Rolls back rate-card rows this import just created; the tables are the import's own."),
+            "Removes the Pending sprk_timekeeper rows (TimekeeperEntity) a failed import just created; its card goes through DeleteOnRowVersion below."),
         (typeof(Sprk.Bff.Api.Services.Finance.RuleSetService), "CreateDraftRuleAsync",
             "Rolls back the rule rows it just created; fixed finance tables."),
         (typeof(Sprk.Bff.Api.Services.Finance.RuleSetService), "DeleteIfPresentAsync",
@@ -74,8 +105,28 @@ public class WriterOnlyTablesDeleteGuardTests
             "Rolls back the invoice submission row it just created (SubmissionEntity)."),
         (typeof(Sprk.Bff.Api.Services.Finance.Submission.SubmissionCommitGate), "DeleteIfPresentAsync",
             "Private helper whose callers pass the approval, line and invoice entities of the submission."),
+        // spaarke-rules-engine-r1 task 402: the executor's compensation releases the claim row THIS run created (re-read first: it must still hold
+        // the intent key and this run id). sprk_event is not a writer-only table; the table is the constant EngineEventColumns.Table.
+        (typeof(Sprk.Bff.Api.Services.Rules.Execution.EngineEventCreator), "ReleaseClaimAsync",
+            "Removes the sprk_event claim row (EngineEventColumns.Table) this engine run just created, after a re-read shows it still holds this intent key and run id."),
         (typeof(Sprk.Bff.Api.Services.Workspace.WorkspaceLayoutService), "DeleteLayoutAsync",
             "Removes a workspace layout row (EntityName); a fixed table."),
+    };
+
+    /// <summary>
+    /// ISS-083 (uac-r2 2026-12-23): members that build a <c>DeleteRequest</c> for a Dataverse transaction, which the scan of
+    /// <c>DeleteAsync</c> does not see. Closed list; each table is fixed in code.
+    /// </summary>
+    private static readonly IReadOnlyList<(Type Type, string Method, string Reason)> TransactionDeletes = new[]
+    {
+        (typeof(Sprk.Bff.Api.Services.Finance.RateCardImportService), "DeleteOnRowVersion",
+            "Removes ONE Draft sprk_ratecard (RateCardEntity), on the row version it was read as a Draft with; its rates go with it. Private helper of "
+            + "DeleteDraftAsync (a card a billing administrator no longer needs; owner decision and uac-r2 2026-12-23) and of CompensateAsync (the card a "
+            + "failed import just created; uac-r2 F1 2026-12-23). Both refuse a card that is not a Draft."),
+        (typeof(Sprk.Bff.Api.Services.Finance.Procedures.ProcedureAssignmentService), "RemoveAsync",
+            "Removes one sprk_procedureassignment row (AssignmentTable): the override taken off a record, in the transaction that records the decision."),
+        (typeof(Sprk.Bff.Api.Services.Finance.Submission.SubmissionCommitGate), "CompensateAsync",
+            "Undoes a failed commit: the stored file rows (StoredFileSchema.Entity) and the sprk_invoice (InvoiceEntity) this submission created."),
     };
 
     private static readonly IReadOnlyList<(Type Type, string Method)> DeleteTools = new[]
@@ -125,9 +176,10 @@ public class WriterOnlyTablesDeleteGuardTests
         foreach (var rule in RecordTableRules.All)
         {
             var refused = RecordTableRules.RefuseWriterOnlyTableDelete(rule.Table);
-            Assert.True((refused is not null) == rule.CreatedOnlyByItsWriter, $"{rule.Table}: the delete refusal disagrees with the registry flag.");
-            Assert.True((refused is not null) == (RecordTableRules.RefuseWriterOnlyTableUpdate(rule.Table) is not null),
-                $"{rule.Table}: the delete refusal disagrees with the update refusal.");
+            // Task 418 (guard split, uac-r2 2026-12-12): the delete refusal reads its own flag; the update refusal the writer-only flag.
+            Assert.True((refused is not null) == rule.GenericDeleteRefused, $"{rule.Table}: the delete refusal disagrees with its registry flag.");
+            Assert.True((RecordTableRules.RefuseWriterOnlyTableUpdate(rule.Table) is not null) == rule.CreatedOnlyByItsWriter,
+                $"{rule.Table}: the update refusal disagrees with the writer-only flag.");
             // ebilling-r1 task 164a-1 (uac-r2 Q6): the chat create refuses every table the delete refuses, and the create-only
             // tables besides (RecordTableRule.GenericCreateRefused; an invoice line's delete is not refused).
             var createRefused = Sprk.Bff.Api.Services.Ai.Handlers.DataverseCreateRecordHandler.IsCreatedOnlyByItsWriter(rule.Table);
@@ -149,10 +201,126 @@ public class WriterOnlyTablesDeleteGuardTests
         Assert.Null(RecordTableRules.RefuseWriterOnlyTableDelete("sprk_notregisteredfixture"));
         Assert.Null(RecordTableRules.RefuseWriterOnlyTableDelete(null));
 
-        Assert.True(WriterOnlyTablesUpdateGuardTests.ReadsTheWriterOnlyFlag(typeof(RecordTableRules).GetMethod(
+        Assert.True(ReadsTheDeleteFlag(typeof(RecordTableRules).GetMethod(
                 nameof(RecordTableRules.RefuseWriterOnlyTableDelete), BindingFlags.Static | BindingFlags.NonPublic)!),
-            "RecordTableRules.RefuseWriterOnlyTableDelete must read RecordTableRule.CreatedOnlyByItsWriter, so create, update and delete refuse one list.");
+            "RecordTableRules.RefuseWriterOnlyTableDelete must read RecordTableRule.GenericDeleteRefused (the writer-only flag or the delete-only flag).");
+        Assert.True(WriterOnlyTablesUpdateGuardTests.ReadsTheWriterOnlyFlag(typeof(RecordTableRule).GetProperty(
+                nameof(RecordTableRule.GenericDeleteRefused))!.GetMethod!),
+            "RecordTableRule.GenericDeleteRefused must include CreatedOnlyByItsWriter, so every table refused on update is refused on delete.");
     }
+
+    [Fact(DisplayName = "ISS-083 (uac-r2): every BFF member that builds a DeleteRequest is listed with its fixed table; the control is found")]
+    public void EveryDeleteRequest_IsListed()
+    {
+        Assert.Equal(
+            TransactionDeletes.Select(p => $"{p.Type.FullName}.{p.Method}").Order(StringComparer.Ordinal),
+            DeleteRequestBuildersOf(BffTypes.Value).Select(m => $"{m.Type.FullName}.{m.Method}").Order(StringComparer.Ordinal));
+
+        // Must fire: a member that builds one and is not listed.
+        Assert.Equal([(typeof(WriterOnlyDeleteControlRequest), "Delete")], DeleteRequestBuildersOf([typeof(WriterOnlyDeleteControlRequest)]));
+    }
+
+    [Fact(DisplayName = "ISS-083 (uac-r2): only its rates refer to a rate card, and nothing refers to a rate, so the delete of a Draft card takes nothing else")]
+    public void OnlyTheRates_ReferToARateCard()
+    {
+        var folder = Path.Combine(SourceScan.RepoRoot, "src", "dataverse", "solutions", "SpaarkeMaster", "Other", "Relationships");
+        var toThem = Directory.EnumerateFiles(folder, "*.xml")
+            .SelectMany(path => System.Xml.Linq.XDocument.Load(path).Descendants("EntityRelationship"))
+            .Where(r => ((string?)r.Element("ReferencedEntityName"))?.ToLowerInvariant() is "sprk_ratecard" or "sprk_ratecardrate")
+            .Select(r => $"{(string?)r.Element("ReferencingEntityName")} -> {(string?)r.Element("ReferencedEntityName")}: {(string?)r.Element("CascadeDelete")}".ToLowerInvariant())
+            .ToList();
+
+        Assert.Equal(["sprk_ratecardrate -> sprk_ratecard: cascade"], toThem);
+    }
+
+    internal static IReadOnlyList<(Type Type, string Method)> DeleteRequestBuildersOf(IEnumerable<Type> types) =>
+        IlCallScan.MethodReferences(types)
+            .Where(r => r.Target.IsConstructor && r.Target.DeclaringType == typeof(Microsoft.Xrm.Sdk.Messages.DeleteRequest))
+            .Select(r => (IlCallScan.Outermost(r.Caller), CoreRecordPairUpdateCheckGuardTests.SourceMember(r.Caller, r.CallerMethod)))
+            .Distinct().ToList();
+
+    [Fact(DisplayName = "418 guard split (uac-r2 2026-12-12): refused on update implies refused on delete; the delete-only tables are exactly the explicit list")]
+    public void RefusedOnUpdate_IsRefusedOnDelete_AndTheDeleteOnlyTablesAreListed()
+    {
+        var problems = DeleteSplitProblems(RegistryRows(), DeleteOnlyRefusedTables.Keys);
+
+        Assert.True(problems.Count == 0,
+            "The delete and update refusals disagree with the split (a table refused on update must be refused on delete; a table refused on "
+            + "delete only must be in DeleteOnlyRefusedTables with its reason, and every listed table must be such a registry row):\n  "
+            + string.Join("\n  ", problems));
+        Assert.All(DeleteOnlyRefusedTables, entry => Assert.False(string.IsNullOrWhiteSpace(entry.Value), $"{entry.Key}: no reason."));
+    }
+
+    [Fact(DisplayName = "418 guard split control: an update-only refusal and an unregistered listed table are found; the current set is not")]
+    public void DeleteSplit_MustFireAndMustNotFire()
+    {
+        // Must fire: a table refused on update but not on delete; a listed delete-only table that is not in the registry; a listed table
+        // whose delete is not refused; a delete-only refusal that is not listed.
+        var rows = new[]
+        {
+            ("sprk_fixture_updateonly", true, false),
+            ("sprk_fixture_listednotrefused", false, false),
+            ("sprk_fixture_unlisted", false, true),
+            ("sprk_fixture_both", true, true),
+        };
+        var problems = DeleteSplitProblems(rows, ["sprk_fixture_notregistered", "sprk_fixture_listednotrefused"]);
+
+        Assert.Equal(4, problems.Count);
+        Assert.Contains(problems, p => p.StartsWith("sprk_fixture_updateonly: refused on update but not on delete", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.StartsWith("sprk_fixture_notregistered: listed as delete-only but not in the registry", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.StartsWith("sprk_fixture_listednotrefused: listed as delete-only but its delete is not refused", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.StartsWith("sprk_fixture_unlisted: refused on delete only but not listed", StringComparison.Ordinal));
+
+        // Must not fire: the current registry and list.
+        Assert.Empty(DeleteSplitProblems(RegistryRows(), DeleteOnlyRefusedTables.Keys));
+        Assert.Contains(RegistryRows(), r => r.Table == "sprk_policy" && !r.UpdateRefused && r.DeleteRefused);
+        Assert.Contains(RegistryRows(), r => r.Table == "sprk_signal" && r.UpdateRefused && r.DeleteRefused);
+
+        // The delete-flag read: a hand-written list is not the flag; the flag read is.
+        Assert.False(ReadsTheDeleteFlag(typeof(WriterOnlyDeleteControlFlagReads).GetMethod(
+            nameof(WriterOnlyDeleteControlFlagReads.HandWrittenList), BindingFlags.Static | BindingFlags.NonPublic)!));
+        Assert.True(ReadsTheDeleteFlag(typeof(WriterOnlyDeleteControlFlagReads).GetMethod(
+            nameof(WriterOnlyDeleteControlFlagReads.ReadsTheFlag), BindingFlags.Static | BindingFlags.NonPublic)!));
+    }
+
+    /// <summary>Each registry row with what the update and delete refusals answer for it.</summary>
+    private static IReadOnlyList<(string Table, bool UpdateRefused, bool DeleteRefused)> RegistryRows() =>
+        RecordTableRules.All
+            .Select(rule => (rule.Table, RecordTableRules.RefuseWriterOnlyTableUpdate(rule.Table) is not null,
+                RecordTableRules.RefuseWriterOnlyTableDelete(rule.Table) is not null))
+            .ToList();
+
+    /// <summary>The split's checker: refused on update implies refused on delete; the delete-only rows are exactly the listed tables.</summary>
+    internal static IReadOnlyList<string> DeleteSplitProblems(
+        IEnumerable<(string Table, bool UpdateRefused, bool DeleteRefused)> rows, IEnumerable<string> deleteOnlyListed)
+    {
+        var all = rows.ToList();
+        var listed = new HashSet<string>(deleteOnlyListed, StringComparer.OrdinalIgnoreCase);
+        var problems = new List<string>();
+        foreach (var (table, updateRefused, deleteRefused) in all)
+        {
+            if (updateRefused && !deleteRefused)
+                problems.Add($"{table}: refused on update but not on delete.");
+            if (!updateRefused && deleteRefused && !listed.Contains(table))
+                problems.Add($"{table}: refused on delete only but not listed in DeleteOnlyRefusedTables.");
+        }
+
+        foreach (var table in listed.Order(StringComparer.Ordinal))
+        {
+            var row = all.FirstOrDefault(r => string.Equals(r.Table, table, StringComparison.OrdinalIgnoreCase));
+            if (row.Table is null)
+                problems.Add($"{table}: listed as delete-only but not in the registry.");
+            else if (!row.DeleteRefused || row.UpdateRefused)
+                problems.Add($"{table}: listed as delete-only but its delete is not refused, or its update is refused too.");
+        }
+
+        return problems;
+    }
+
+    /// <summary>Whether <paramref name="method"/>'s compiled body reads <see cref="RecordTableRule.GenericDeleteRefused"/>.</summary>
+    internal static bool ReadsTheDeleteFlag(MethodInfo method) =>
+        IlCallScan.ReferencedMethods(IlCallScan.CompiledBody(method)).Any(m =>
+            m.DeclaringType == typeof(RecordTableRule) && m.Name == "get_" + nameof(RecordTableRule.GenericDeleteRefused));
 
     [Fact(DisplayName = "048 fix 2 control: a member that deletes without the check is found; one that asks it, or is listed, is not")]
     public void Detector_MustFireAndMustNotFire()
@@ -275,6 +443,13 @@ internal static class WriterOnlyDeleteControlNoCheck
     internal static Task Delete(IGenericEntityService entities, string table, Guid id) => entities.DeleteAsync(table, id);
 }
 
+/// <summary>MUST FIRE: builds a delete for a transaction and is not listed.</summary>
+internal static class WriterOnlyDeleteControlRequest
+{
+    internal static object Delete(string table, Guid id) =>
+        new Microsoft.Xrm.Sdk.Messages.DeleteRequest { Target = new Microsoft.Xrm.Sdk.EntityReference(table, id) };
+}
+
 /// <summary>MUST FIRE: deletes through the Web API client without the check.</summary>
 internal static class WriterOnlyDeleteControlWebApiNoCheck
 {
@@ -356,4 +531,12 @@ internal static class WriterOnlyDeleteControlWithCheck
             return;
         await user.DeleteAsync(path, CancellationToken.None);
     }
+}
+
+/// <summary>Control fixture for <see cref="WriterOnlyTablesDeleteGuardTests.DeleteSplit_MustFireAndMustNotFire"/>: never run; only its IL is read.</summary>
+internal static class WriterOnlyDeleteControlFlagReads
+{
+    internal static bool HandWrittenList(string table) => table is "sprk_policy" or "sprk_signal";
+
+    internal static bool ReadsTheFlag(string table) => RecordTableRules.Find(table) is { GenericDeleteRefused: true };
 }

@@ -172,18 +172,6 @@ public class EmailProcessingOptions
     public int MaxEmlFileNameLength { get; set; } = 100;
 
     /// <summary>
-    /// Whether to automatically queue documents for AI processing.
-    /// </summary>
-    public bool AutoEnqueueAi { get; set; } = true;
-
-    /// <summary>
-    /// Whether to automatically index email documents to RAG knowledge base.
-    /// When enabled, processed emails are queued for RAG indexing after document creation.
-    /// Default is false for safety - RAG indexing is opt-in.
-    /// </summary>
-    public bool AutoIndexToRag { get; set; } = false;
-
-    /// <summary>
     /// Whether to automatically classify email attachments using the finance classification system.
     /// When enabled, attachment documents are queued for classification after creation.
     /// Default is false - classification is opt-in via feature flag.

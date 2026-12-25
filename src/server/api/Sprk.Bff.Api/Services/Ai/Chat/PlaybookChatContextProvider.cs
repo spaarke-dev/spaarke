@@ -403,37 +403,42 @@ public class PlaybookChatContextProvider : IChatContextProvider
         string? documentSummary = null;
         IReadOnlyDictionary<string, string>? analysisMetadata = null;
 
-        try
+        // Task 055 (#4235): a turn with no document passes an empty id; skip the lookup (as the
+        // generic branch above does) instead of throwing FormatException inside GetDocumentAsync.
+        if (!string.IsNullOrWhiteSpace(documentId))
         {
-            var document = await _documentService.GetDocumentAsync(documentId, cancellationToken);
-            if (document != null)
+            try
             {
-                // Use the TL;DR or Summary field if populated from prior analysis
-                documentSummary = document.Summary ?? document.Tldr;
-
-                if (!string.IsNullOrWhiteSpace(documentSummary))
+                var document = await _documentService.GetDocumentAsync(documentId, cancellationToken);
+                if (document != null)
                 {
-                    _logger.LogDebug(
-                        "Loaded document summary ({Length} chars) for document {DocumentId}",
-                        documentSummary.Length, documentId);
-                }
+                    // Use the TL;DR or Summary field if populated from prior analysis
+                    documentSummary = document.Summary ?? document.Tldr;
 
-                // Collect lightweight metadata for context
-                var metadata = new Dictionary<string, string>();
-                if (!string.IsNullOrWhiteSpace(document.DocumentType))
-                    metadata["documentType"] = document.DocumentType;
-                if (!string.IsNullOrWhiteSpace(document.Name))
-                    metadata["documentName"] = document.Name;
-                if (metadata.Count > 0)
-                    analysisMetadata = metadata;
+                    if (!string.IsNullOrWhiteSpace(documentSummary))
+                    {
+                        _logger.LogDebug(
+                            "Loaded document summary ({Length} chars) for document {DocumentId}",
+                            documentSummary.Length, documentId);
+                    }
+
+                    // Collect lightweight metadata for context
+                    var metadata = new Dictionary<string, string>();
+                    if (!string.IsNullOrWhiteSpace(document.DocumentType))
+                        metadata["documentType"] = document.DocumentType;
+                    if (!string.IsNullOrWhiteSpace(document.Name))
+                        metadata["documentName"] = document.Name;
+                    if (metadata.Count > 0)
+                        analysisMetadata = metadata;
+                }
             }
-        }
-        catch (Exception ex)
-        {
-            // Soft failure — document context is optional; agent can still run without it
-            _logger.LogWarning(ex,
-                "Failed to load document summary for {DocumentId}; continuing without document context",
-                documentId);
+            catch (Exception ex)
+            {
+                // Soft failure — document context is optional; agent can still run without it
+                _logger.LogWarning(ex,
+                    "Failed to load document summary for {DocumentId}; continuing without document context",
+                    documentId);
+            }
         }
 
         return new ChatContext(

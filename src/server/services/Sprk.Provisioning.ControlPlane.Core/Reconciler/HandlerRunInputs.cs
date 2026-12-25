@@ -164,6 +164,7 @@ public static class HandlerRunInputs
                 RunInput.Output(nameof(InterStepState.SignalRHostName), required: false),   // ISS-022: Notifications__SignalR__* (only when SignalR deployed)
                 // eBilling (#2232 / #1915): Ebilling__*, Finance__FileStore__*, ContentUnderstanding__Endpoint — only when deployed,
                 // and only after step (5b) set up the Content Understanding defaults + analyzers on ContentUnderstandingEndpoint.
+                RunInput.Intake(IntakeParameterCatalog.EbillingEnabled, required: false),   // an explicit "false" writes the two Ebilling__* switches as "false"
                 RunInput.Output(nameof(InterStepState.EbillingDeployed), required: false),
                 RunInput.Output(nameof(InterStepState.EbillingFileStoreBlobEndpoint), required: false),
                 RunInput.Output(nameof(InterStepState.ContentUnderstandingEndpoint), required: false),
@@ -220,7 +221,7 @@ public static class HandlerRunInputs
                 // T259 (ISS-010): the customer's business unit H10 created — H7b checks it is a direct child of the root
                 // and that both application users are in it (INCOMING-145 §6 T1/T3).
                 RunInput.Output(nameof(InterStepState.CustomerBusinessUnitId)),
-                // T266 S24 (#2605): the ontology writer's App User (H10) — role and the two writer profiles.
+                // T266 S24 (#2605): the ontology writer's App User (H10) — role and the three writer profiles.
                 RunInput.Output(nameof(InterStepState.OntologyWriterSystemUserId)),
                 // T267 (#2618): the ontology writer's own business unit (H10) — S24 checks it by id and resolves the role there.
                 RunInput.Output(nameof(InterStepState.OntologyWriterBusinessUnitId)),
@@ -260,6 +261,16 @@ public static class HandlerRunInputs
                 RunInput.Output(nameof(InterStepState.AppServiceName)),
                 RunInput.Output(nameof(InterStepState.AppServiceStagingSlotName), required: false),
             ],
+            [HandlerIds.H9b] =
+            [
+                Tenant, Subscription,
+                // The environment whose documents it reads, as the L2 Worker.
+                RunInput.Output(nameof(InterStepState.DataverseEnvUrl)),
+                // The stamp BFF whose two settings it reads and writes, and whose health it checks.
+                RunInput.Output(nameof(InterStepState.ResourceGroupName)),
+                RunInput.Output(nameof(InterStepState.AppServiceName)),
+                RunInput.Output(nameof(InterStepState.BffApiUrl)),
+            ],
             [HandlerIds.H10] =
             [
                 Tenant,
@@ -285,6 +296,48 @@ public static class HandlerRunInputs
                 RunInput.Output(nameof(InterStepState.DataverseEnvUrl)),
                 // T259 (ISS-010): every guest is placed in the customer's business unit (H10), never the root.
                 RunInput.Output(nameof(InterStepState.CustomerBusinessUnitId)),
+            ],
+            [HandlerIds.H11b] =
+            [
+                // The stamp's own directory (a Model 1 stamp's tenantId) — refused as a customer directory; also the tenant
+                // the Worker signs in to for Graph and Dataverse.
+                Tenant,
+                // The customer directories (T255, validated at POST /api/runs; H4b writes them as the BFF's
+                // WorkforceIdentity__CustomerTenantIds__N) — a guest whose home directory is listed is never flagged.
+                RunInput.Intake(IntakeParameterCatalog.CustomerWorkforceTenantIds),
+                // Optional: guests a person confirmed are customer staff (the script's -InternalUserIds) — never flagged,
+                // never reviewed as unresolved (CustomerStaffSystemUsersRule, validated at POST /api/runs).
+                RunInput.Intake(IntakeParameterCatalog.CustomerStaffSystemUserIds, required: false),
+                // The environment H5 adopted, where H11 made each guest a systemuser.
+                RunInput.Output(nameof(InterStepState.DataverseEnvUrl)),
+                // H11's own guest list — every one must have a systemuser, never only the #EXT# rows found.
+                RunInput.Output(nameof(InterStepState.ProvisionedUsers)),
+                // P2-C: the stamp BFF whose external-access switches H11b writes (proven-fresh stamp) or reads (re-run gate).
+                Subscription,
+                RunInput.Output(nameof(InterStepState.ResourceGroupName)),
+                RunInput.Output(nameof(InterStepState.AppServiceName)),
+                // P2-C: set on a run against a provisioned stamp — never proven fresh, so no switch is written.
+                RunInput.Intake("provisionedOn", required: false),
+                // P2-C: either key marks a run against an existing stamp (as in H2a and POST /api/runs) — never fresh.
+                RunInput.Intake(IntakeParameterCatalog.UpgradeOfProvisionedOn, required: false),
+            ],
+            [HandlerIds.H11c] =
+            [
+                // The stamp's directory: the tenant the Worker and the BFF app registration sign in to.
+                Tenant,
+                // The stamp BFF whose flagged-user placement setting check 4 reads (production slot, name only).
+                Subscription,
+                RunInput.Output(nameof(InterStepState.ResourceGroupName)),
+                RunInput.Output(nameof(InterStepState.AppServiceName)),
+                // The environment whose roles it checks and edits, as the BFF app registration (H7b's identity).
+                RunInput.Output(nameof(InterStepState.DataverseEnvUrl)),
+                RunInput.Output(nameof(InterStepState.BffAppRegId)),
+                // Absent or false = skipped (eBilling not deployed): never a missing-input failure.
+                RunInput.Output(nameof(InterStepState.EbillingDeployed), required: false),
+                // uac-r2 ruling 5: the deployed build's commit and required-ancestors map (H9). Absent = the ancestry gate.
+                RunInput.Output(nameof(InterStepState.BffSourceSha), required: false),
+                RunInput.Output(nameof(InterStepState.BffRequiredAncestors), required: false),
+                RunInput.Output(nameof(InterStepState.BffBuildId), required: false),   // evidence only
             ],
             [HandlerIds.H12a] =
             [
@@ -321,6 +374,7 @@ public static class HandlerRunInputs
                 RunInput.Intake(IntakeParameterCatalog.ContainerTypeId, required: false),
                 RunInput.Output(nameof(InterStepState.BffBuildId)),   // T245b: idempotency key + sprk_bffversion
                 RunInput.Output(nameof(InterStepState.BffApiUrl)),    // T245b: health / E2E target
+                RunInput.Output(nameof(InterStepState.OwedItems), required: false),   // #4203: reported with the completion
                 RunInput.Output(nameof(InterStepState.ImportedSolutions), required: false),   // T245b: sprk_solutionversion
                 RunInput.Output(nameof(InterStepState.ResourceGroupName)),
                 RunInput.Output(nameof(InterStepState.AppServiceName)),
@@ -348,6 +402,10 @@ public static class HandlerRunInputs
                 // (absent → T7 / T3 Failed, not an H13 rejection).
                 RunInput.Output(nameof(InterStepState.OntologyWriterClientId), required: false),
                 RunInput.Output(nameof(InterStepState.OntologyWriterObjectId), required: false),
+                // #4645 step 7k: the production app-setting names from before H2a's redeploy, and the lists H4b wrote whole
+                // (absent → H2a recorded nothing to compare).
+                RunInput.Output(nameof(InterStepState.ProductionAppSettingNames), required: false),
+                RunInput.Output(nameof(InterStepState.RewrittenAppSettingLists), required: false),
                 // #2429 step 7e: the customer owner teams check refuses the writer's unit as a customer unit (absent → by name only).
                 RunInput.Output(nameof(InterStepState.OntologyWriterBusinessUnitId), required: false),
             ],

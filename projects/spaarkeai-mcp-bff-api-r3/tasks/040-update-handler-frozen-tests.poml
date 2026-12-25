@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="040" project="spaarkeai-mcp-bff-api-r3">
+  <metadata>
+    <title>Frozen-bytes tests for DataverseUpdateRecordHandler</title>
+    <phase>2 Update (runs early, wave 1)</phase>
+    <gate>startable (merge origin/master into the branch first)</gate>
+    <status>completed</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Test-only task (tags testing, unit-test); runs code-review + adr-check regardless (root CLAUDE.md §8: modifies tests/**)</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Characterization tests of one existing handler with an existing fixture to copy; no production code</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>A</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <parallel-reason>Adds one new test file under tests/integration/regression/RecordUpdate/; touches no production file and no file of 001, 002, 003, 010, 011</parallel-reason>
+    <deps>none</deps>
+    <tags>testing, unit-test</tags>
+    <estimated-effort>3-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Before task 041 extracts RecordUpdateService, pin the Console chat update handler's observable behaviour byte for byte: every ValidateChat refusal, the ValidateChatBeforeConfirmAsync refusal, the execute-time checks, the exact calls it makes at the IDataverseUserClient boundary (overload, path, body JSON) and its result payloads and reason codes. The tests must pass on today's code unchanged.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in characterization (golden) testing of C# services.</role>
+  <goal>tests/integration/regression/RecordUpdate/DataverseUpdateRecordHandlerFrozenBytesTests.cs exists, passes against the current DataverseUpdateRecordHandler with no production change, and fails if the handler's refusals, PATCH call or result bytes change.</goal>
+
+  <context>
+    <background>Spec FR-13a ("the chat handler's behaviour is unchanged, proved by frozen-bytes tests written before the move"), plan risk R6, Success Criterion 8. Handler: src/server/api/Sprk.Bff.Api/Services/Ai/Handlers/DataverseUpdateRecordHandler.cs — ValidateChat :195 (TenantId required; TryParseArgs errors; RefuseFixedAfterCreateColumns; RefuseWriterOnlyTableUpdate; RefuseWriterOnlyColumns), ValidateChatBeforeConfirmAsync :232 (open budget-inquiry To Do close; refuses only on the definite 409), ExecuteChatAsync :316 (refusals :341-348, re-ask after the confirm dialog :383, versioned application write :445, PATCH with If-Match: * :514 via IDataverseUserClient.PatchAsync(path, body, ct) — the 3-argument overload at Infrastructure/Dataverse/IDataverseUserClient.cs:120; the versioned overload is :128). Existing tests and fixture to reuse: tests/unit/Sprk.Bff.Api.Tests/Services/Ai/Handlers/DataverseUpdateRecordHandlerTests.cs (TypedToolHandlerTestFixture, Mock&lt;IDataverseUserClient&gt;, RecordOwnershipResolverDouble, SecureRootFilingGateFixtures). tests/integration/regression/** compiles into the unit test project (Sprk.Bff.Api.Tests.csproj, regression glob). Location chosen: tests/integration/regression/RecordUpdate/ (KEEP), not beside the existing tests, so test-diet keeps them after the project.</background>
+    <relevant-files>
+      <file role="new">tests/integration/regression/RecordUpdate/DataverseUpdateRecordHandlerFrozenBytesTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/Handlers/DataverseUpdateRecordHandler.cs</file>
+      <file role="canonical-reference">tests/unit/Sprk.Bff.Api.Tests/Services/Ai/Handlers/DataverseUpdateRecordHandlerTests.cs (fixture and handler construction to copy)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Infrastructure/Dataverse/IDataverseUserClient.cs (:120, :128)</file>
+      <file role="canonical-reference">tests/unit/Sprk.Bff.Api.Tests/Sprk.Bff.Api.Tests.csproj (regression Compile glob)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="none" status="complete">No prerequisites; 041 depends on this task</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">No production code change in this task: git diff touches only tests/integration/regression/RecordUpdate/ (and the task's notes). If a behaviour cannot be observed without a production change, record it in the notes as a gap for 041 instead.</constraint>
+    <constraint source="project">"Frozen bytes" means: refusal messages compared as exact strings; reason codes exact; the IDataverseUserClient call captured (which overload, relative path, JSON body as the exact string sent) and compared to an inline expected literal; ToolResult payloads serialized and compared to inline expected JSON. No snapshot files or snapshot packages. Volatile values (timestamps, elapsed ms, generated ids) are normalized by name in one helper, and the helper's list is stated in the test's XML doc.</constraint>
+    <constraint source="project">Coverage set (closed): each ValidateChat refusal path listed in &lt;background&gt; plus the success path; ValidateChatBeforeConfirmAsync open-inquiry refusal and its pass-through cases (not an inquiry close; metadata read failure); ExecuteChatAsync for an ordinary sprk_matter update and an ordinary sprk_project update (PATCH call bytes + success payload), each execute-time refusal at :341-348 and the post-dialog re-ask at :383, a Dataverse 404 and a 412/other error mapped through MapClientError, and the path that uses the versioned application write at :445 (which overload is called).</constraint>
+    <constraint source="ADR-038">Tests live on the KEEP path tests/integration/regression/RecordUpdate/; mock only at module boundaries (IDataverseUserClient and the handler's other constructor dependencies, reusing the existing doubles); no Mock&lt;HttpMessageHandler&gt; or Mock&lt;IServiceClient&gt;.</constraint>
+    <constraint source="project">Before each push run bash scripts/quality/check-changed-cs-format.sh origin/master. CS0618 is a build error: migrate, never suppress. Merge origin/master into the branch before starting (merge, never rebase).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/spec.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/CLAUDE.md</file>
+    </files>
+    <patterns>
+      <pattern name="Handler test fixture" location="tests/unit/Sprk.Bff.Api.Tests/Services/Ai/Handlers/DataverseUpdateRecordHandlerTests.cs">Construct the handler and its doubles exactly as these tests do; capture IDataverseUserClient calls with Moq Callback.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Merge origin/master; read the handler end to end and the existing tests; list every observable outcome in the coverage set.</step>
+    <step order="2">Write the frozen-bytes tests with inline expected strings captured from the current code.</step>
+    <step order="3">Run them on unchanged code: all pass. Then run one sanity mutation (change one refusal word locally), confirm a test fails, revert; record it in the notes.</step>
+    <step order="4">Run the whole DataverseUpdateRecordHandler test filter and the regression folder.</step>
+    <step order="5">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory: task-create Step 5, FAILURE-MODES G-16), set the POML &lt;status&gt; to completed, and run pwsh scripts/check-task-status-drift.ps1</step>
+    <step order="6">If any deviations from plan, document in projects/spaarkeai-mcp-bff-api-r3/notes/ (decisions go to notes/decisions.md)</step>
+  </steps>
+
+  <escalation>
+    <trigger>If a test cannot pass on current code without changing production code, or the handler's behaviour looks wrong (a bug), STOP: do not fix it here; record it and escalate per root CLAUDE.md §6 (a fix would change the frozen baseline 041 relies on).</trigger>
+  </escalation>
+
+  <justification>
+    <existing>tests/unit/Sprk.Bff.Api.Tests/Services/Ai/Handlers/DataverseUpdateRecordHandlerTests.cs (behavioural asserts, not exact bytes); CAPABILITY-INDEX: no row (test-only; grep "FrozenBytes|characterization" under tests/ found no update-handler golden test).</existing>
+    <extension>No: the existing file asserts behaviour patterns, not exact strings and request bodies, and lives outside a KEEP path; a separate regression file keeps the baseline after test-diet.</extension>
+    <cost-of-doing-nothing>Task 041's extraction has no proof that the Console chat update is unchanged, so FR-13a and Success Criterion 8 cannot be verified.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">dotnet test tests/unit/Sprk.Bff.Api.Tests --filter DataverseUpdateRecordHandler</tool>
+  </tools>
+
+  <outputs>
+    <output type="test">tests/integration/regression/RecordUpdate/DataverseUpdateRecordHandlerFrozenBytesTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The tests cover every case in the coverage-set constraint and all pass on current code with no production change.</criterion>
+    <criterion testable="true">An ordinary sprk_matter update pins: the 3-argument PatchAsync overload is called (not the expectedVersion overload), the exact relative path and the exact JSON body string, and the exact success payload.</criterion>
+    <criterion testable="true">Each refusal pins its exact message and reason code, and asserts that no PATCH was issued.</criterion>
+    <criterion testable="true">Negative: missing TenantId and malformed arguments return their exact failure messages, not exceptions.</criterion>
+    <criterion testable="true">The sanity mutation made a test fail and is recorded in the task notes.</criterion>
+    <criterion testable="true">Existing DataverseUpdateRecordHandlerTests still pass unchanged.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named in these criteria; anything beyond that needs a one-line justification in the task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Spec FR-13a, plan R6. The If-Match: * header itself is set inside the IDataverseUserClient implementation; these tests pin the overload the handler calls. Cite in the notes the existing client test that pins the header, or record its absence as a gap for 041. No publish-size measurement needed (no BFF change).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

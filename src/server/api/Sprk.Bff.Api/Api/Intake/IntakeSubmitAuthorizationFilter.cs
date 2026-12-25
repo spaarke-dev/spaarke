@@ -11,8 +11,13 @@ using Sprk.Bff.Api.Services.Intake;
 
 namespace Sprk.Bff.Api.Api.Intake;
 
-/// <summary>The body of <c>POST /api/intake/requests</c>: the chat-session file to submit and the optional request type. Nothing else is client input.</summary>
-public sealed record IntakeSubmitRequest(Guid? SessionId, Guid? SessionFileId, int? RequestType);
+/// <summary>
+/// The body of <c>POST /api/intake/requests</c>: the chat-session file to submit and the optional request type. Nothing else is client input.
+/// The two ids are strings, parsed by the filter, because the chat store mints them in the 32-digit "N" form (<c>Guid.ToString("N")</c>, as the
+/// Console holds them) and System.Text.Json reads a <see cref="Guid"/> only in the "D" form: typed as Guid, every real Console submit was refused
+/// with a bare 400 before any gate ran (A1, 2026-12-10). Both forms are accepted; anything else is the same 404 as a missing session or file.
+/// </summary>
+public sealed record IntakeSubmitRequest(string? SessionId, string? SessionFileId, int? RequestType);
 
 /// <summary>
 /// The submit route's gates (ADR-008), in order, before anything is created: the door switch (ADR-032), the idempotency key, the request type,
@@ -58,8 +63,7 @@ public sealed class IntakeSubmitAuthorizationFilter : IEndpointFilter
         }
 
         var sessions = http.RequestServices.GetService<ChatSessionManager>();
-        if (sessions is null || body?.SessionId is not { } sessionId || body.SessionFileId is not { } fileId
-            || sessionId == Guid.Empty || fileId == Guid.Empty)
+        if (sessions is null || !TryParseId(body?.SessionId, out var sessionId) || !TryParseId(body?.SessionFileId, out var fileId))
         {
             return IntakeSubmitEndpoints.NotFound(http);
         }
@@ -74,7 +78,20 @@ public sealed class IntakeSubmitAuthorizationFilter : IEndpointFilter
         }
 
         http.Items[IntakeSubmitEndpoints.SubmitContextKey] =
-            new IntakeSubmitEndpoints.SubmitContext(session, fileId, key, body.RequestType, tenantId, oid);
+            new IntakeSubmitEndpoints.SubmitContext(session, fileId, key, body!.RequestType, tenantId, oid);
         return await next(context).ConfigureAwait(false);
+    }
+
+    /// <summary>An id in the "N" (32 digits) or "D" (hyphenated) form, not empty. Any other spelling is not an id this route issued.</summary>
+    internal static bool TryParseId(string? value, out Guid id)
+    {
+        var text = value?.Trim();
+        if (text is not null && (Guid.TryParseExact(text, "N", out id) || Guid.TryParseExact(text, "D", out id)) && id != Guid.Empty)
+        {
+            return true;
+        }
+
+        id = Guid.Empty;
+        return false;
     }
 }

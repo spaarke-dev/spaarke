@@ -1,0 +1,140 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "US-PAT-MAINT-FEE-REISSUE-NEXT",
+  "description": "Draft - not counsel-verified. Synthetic rights (no client data). Expected dates computed from the cited authority, not from the engine.",
+  "calendarKnownAt": "2026-12-09T00:00:00Z",
+  "cases": [
+    {
+      "key": "re-p3-after-p2-paid-on-reissue",
+      "title": "Reissue of a 2016-01-05 patent: period 1 paid on the original, period 2 paid on the reissue; the 11.5-year fee is next (due 2027-07-06 rolled, grace end 2028-01-05)",
+      "source": "37 CFR 1.362(h) (a reissue patent's fees are due on the schedule of the original patent); 37 CFR 1.362(d) (fee due 3.5, 7.5, 11.5 years after grant; payable from 3, 7, 11 years), 1.362(e) (grace with surcharge to the 4th, 8th, 12th anniversary of grant), 1.362(f) and 35 U.S.C. 21(b) (last day on a Saturday, Sunday or DC federal holiday moves to the next business day; USPTO closed days from calendars/USPTO.json); MPEP 2506",
+      "action": {
+        "typeCode": "US.PAT.MAINT.FEE.PAID",
+        "baseDate": "2023-06-20"
+      },
+      "asOf": "2023-06-20",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "US",
+        "asset.filingType.code": "US-PAT-RE",
+        "asset.status.stageCode": "GRANTED",
+        "asset.entitySize": "LARGE",
+        "asset.dates.grant": "2021-03-02",
+        "asset.parent.filingTypeCode": "US-PAT-UTIL",
+        "asset.parent.dates.grant": "2016-01-05",
+        "asset.parent.lastPaidPeriod": 1,
+        "asset.renewal.lastRecordedPeriod": 2,
+        "asset.renewal.lastPaidPeriod": 2,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:3/due",
+            "taskType": "PAT.MAINT.FEE",
+            "class": "Mandatory",
+            "computed": "2027-07-05",
+            "due": "2027-07-06",
+            "finalDue": "2028-01-05"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:3",
+            "period": 3,
+            "periodKind": "MAINTENANCE",
+            "basisDate": "2016-01-05",
+            "due": "2027-07-06",
+            "graceEnd": "2028-01-05",
+            "windowOpen": "2027-01-05",
+            "nextRenewal": "2027-07-06"
+          }
+        ]
+      }
+    },
+    {
+      "key": "neg-after-abandon",
+      "title": "The reissue's period 2 was abandoned: nothing more is raised",
+      "source": "37 CFR 1.362(g); IP fact contract section 3.4 step 7 (never raise after an abandon)",
+      "action": {
+        "typeCode": "US.PAT.MAINT.FEE.PAID",
+        "baseDate": "2023-06-20"
+      },
+      "asOf": "2023-06-20",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "US",
+        "asset.filingType.code": "US-PAT-RE",
+        "asset.status.stageCode": "GRANTED",
+        "asset.entitySize": "LARGE",
+        "asset.dates.grant": "2021-03-02",
+        "asset.parent.filingTypeCode": "US-PAT-UTIL",
+        "asset.parent.dates.grant": "2016-01-05",
+        "asset.parent.lastPaidPeriod": 1,
+        "asset.renewal.lastRecordedPeriod": 2,
+        "asset.renewal.lastPaidPeriod": 1,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": {
+        "tasks": [],
+        "renewals": []
+      }
+    },
+    {
+      "key": "neg-series-complete",
+      "title": "All three fees paid: nothing more",
+      "source": "35 U.S.C. 41(b)(1)",
+      "action": {
+        "typeCode": "US.PAT.MAINT.FEE.PAID",
+        "baseDate": "2027-06-01"
+      },
+      "asOf": "2027-06-01",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "US",
+        "asset.filingType.code": "US-PAT-RE",
+        "asset.status.stageCode": "GRANTED",
+        "asset.entitySize": "LARGE",
+        "asset.dates.grant": "2021-03-02",
+        "asset.parent.filingTypeCode": "US-PAT-UTIL",
+        "asset.parent.dates.grant": "2016-01-05",
+        "asset.parent.lastPaidPeriod": 1,
+        "asset.renewal.lastRecordedPeriod": 3,
+        "asset.renewal.lastPaidPeriod": 3,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": {
+        "tasks": [],
+        "renewals": []
+      }
+    },
+    {
+      "key": "neg-small-other-variant",
+      "title": "Small entity reissue: US-PAT-MAINT-FEE-REISSUE-DISCOUNTED-NEXT takes it",
+      "source": "37 CFR 1.362(d) (fee due 3.5, 7.5, 11.5 years after grant; payable from 3, 7, 11 years), 1.362(e) (grace with surcharge to the 4th, 8th, 12th anniversary of grant), 1.362(f) and 35 U.S.C. 21(b) (last day on a Saturday, Sunday or DC federal holiday moves to the next business day; USPTO closed days from calendars/USPTO.json); MPEP 2506",
+      "action": {
+        "typeCode": "US.PAT.MAINT.FEE.PAID",
+        "baseDate": "2023-06-20"
+      },
+      "asOf": "2023-06-20",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "US",
+        "asset.filingType.code": "US-PAT-RE",
+        "asset.status.stageCode": "GRANTED",
+        "asset.entitySize": "SMALL",
+        "asset.dates.grant": "2021-03-02",
+        "asset.parent.filingTypeCode": "US-PAT-UTIL",
+        "asset.parent.dates.grant": "2016-01-05",
+        "asset.parent.lastPaidPeriod": 1,
+        "asset.renewal.lastRecordedPeriod": 2,
+        "asset.renewal.lastPaidPeriod": 2,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": {
+        "tasks": [],
+        "renewals": []
+      }
+    }
+  ]
+}

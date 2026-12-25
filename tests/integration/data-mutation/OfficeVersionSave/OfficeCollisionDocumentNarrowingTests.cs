@@ -3,7 +3,6 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
-using Microsoft.AspNetCore.TestHost;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Tests.AccessControl;
@@ -11,6 +10,7 @@ using Sprk.Bff.Api.Tests.Api.Office;
 using Sprk.Bff.Api.Tests.Services.Ai.Handlers;
 using Sprk.Bff.Api.Tests.Shared.Office;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
@@ -27,7 +27,14 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 /// app-only reads of the narrowing are stated (<see cref="StatedNarrowingCaller"/>, the REAL predicate behind the real
 /// seam).</remarks>
 public class OfficeCollisionDocumentNarrowingTests
+    : SharedHostTest<OfficeVersionSaveNarrowingHost>, IClassFixture<OfficeVersionSaveNarrowingHost>
 {
+    // bff-test-host-sharing-r1 task 013: one host for the class, with the narrowing caller stated per test (OfficeVersionSaveNarrowingHost).
+    public OfficeCollisionDocumentNarrowingTests(OfficeVersionSaveNarrowingHost fixture)
+        : base(fixture)
+    {
+    }
+
     private const string SaveContainer = "b!test-office-save-drive";
     private const string FileName = "Brief.docx";
     private const string DocumentName = "Project Falcon — Termination Letter";
@@ -45,23 +52,29 @@ public class OfficeCollisionDocumentNarrowingTests
     };
 
     /// <summary>The Office host with the caller and the narrowing's app-only world stated.</summary>
+    /// <remarks>bff-test-host-sharing-r1 task 013: a view of the class's shared host for one test — a fresh world and a fresh
+    /// stated caller (internal, nothing narrowed) set on the fixture, and a client of its own. Disposing it disposes the client only.</remarks>
     private sealed class Host : IDisposable
     {
-        private readonly Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> _factory;
+        private readonly OfficeVersionSaveNarrowingHost.NarrowingState _narrowing = new();
 
-        public Host()
+        public Host(OfficeVersionSaveNarrowingHost fixture)
         {
-            _factory = new OfficeVersionSaveTestWebAppFactory(World).WithWebHostBuilder(builder =>
-                builder.ConfigureTestServices(services => services.AddStatedNarrowingCaller(() => Mode, () => AppOnly)));
-            Client = _factory.CreateClient();
+            World = fixture.UseNewWorld();
+            fixture.Narrowing.Set(_narrowing);
+            Client = fixture.CreateClient();
             Client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "test-caller-token");
         }
 
-        public OfficeVersionSaveWorld World { get; } = new();
+        public OfficeVersionSaveWorld World { get; }
 
-        public AppOnlyDocumentWorld AppOnly { get; } = new();
+        public AppOnlyDocumentWorld AppOnly => _narrowing.AppOnly;
 
-        public NarrowingCallerMode Mode { get; set; } = NarrowingCallerMode.Internal;
+        public NarrowingCallerMode Mode
+        {
+            get => _narrowing.Mode;
+            set => _narrowing.Mode = value;
+        }
 
         public HttpClient Client { get; }
 
@@ -69,11 +82,7 @@ public class OfficeCollisionDocumentNarrowingTests
         public (Guid Id, string ItemId) SeedCollidingDocument() =>
             World.SeedDocument(SaveContainer, FileName, Existing, documentName: DocumentName, matterId: Target.EntityId);
 
-        public void Dispose()
-        {
-            Client.Dispose();
-            _factory.Dispose();
-        }
+        public void Dispose() => Client.Dispose();
     }
 
     private static async Task<Dictionary<string, string?>> ReadProblemAsync(HttpResponseMessage response)
@@ -90,7 +99,7 @@ public class OfficeCollisionDocumentNarrowingTests
     [MemberData(nameof(HiddenDocumentCases.All), MemberType = typeof(HiddenDocumentCases))]
     public async Task Collision_ExternalCaller_HiddenDocument_WithholdsItsIdentity_AndWritesNothing(string @case)
     {
-        using var host = new Host();
+        using var host = new Host(Fixture);
         var (existingId, itemId) = host.SeedCollidingDocument();
         host.Mode = HiddenDocumentCases.Arrange(host.AppOnly, existingId, @case);
 
@@ -111,7 +120,7 @@ public class OfficeCollisionDocumentNarrowingTests
     [Fact(DisplayName = "Task 188 r4c (F1): the version retry over a hidden colliding document is refused by the version-save filter and writes nothing")]
     public async Task VersionRetry_ExternalCaller_HiddenDocument_IsRefused_AndWritesNothing()
     {
-        using var host = new Host();
+        using var host = new Host(Fixture);
         var (existingId, itemId) = host.SeedCollidingDocument();
         host.Mode = HiddenDocumentCases.Arrange(host.AppOnly, existingId, HiddenDocumentCases.OwnRestricted);
 
@@ -125,7 +134,7 @@ public class OfficeCollisionDocumentNarrowingTests
     [Fact(DisplayName = "Task 188 r4c (F1): must not fire — an internal caller's collision names the document and offers the version retry; no narrowing call, no app-only read")]
     public async Task Collision_InternalCaller_IsNotNarrowed()
     {
-        using var host = new Host();
+        using var host = new Host(Fixture);
         var (existingId, _) = host.SeedCollidingDocument();
         HiddenDocumentCases.Arrange(host.AppOnly, existingId, HiddenDocumentCases.OwnRestricted);
         host.Mode = NarrowingCallerMode.Internal;
@@ -142,7 +151,7 @@ public class OfficeCollisionDocumentNarrowingTests
     [Fact(DisplayName = "Task 188 r4c (F1): must not fire — an external caller's collision with a document the narrowing shows names it")]
     public async Task Collision_ExternalCaller_VisibleDocument_NamesIt()
     {
-        using var host = new Host();
+        using var host = new Host(Fixture);
         var (existingId, _) = host.SeedCollidingDocument();
         host.AppOnly.Document(existingId);
         host.Mode = NarrowingCallerMode.External;

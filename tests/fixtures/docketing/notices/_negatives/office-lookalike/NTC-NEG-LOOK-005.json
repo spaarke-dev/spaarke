@@ -1,0 +1,21 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-NEG-LOOK-005",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "USPTO Account Services <no-reply@account.uspto.example>",
+    "to": [
+      "docketing@pcd-ip.example"
+    ],
+    "sentAt": "2026-03-25T08:48:00Z",
+    "subject": "Reset your USPTO.gov account password",
+    "body": "You asked to reset your account password. Use the link below within 30 minutes. If you did not ask for this, ignore this message and contact support."
+  },
+  "label": {
+    "kind": "negative",
+    "negativeCategory": "office-lookalike",
+    "route": "ignore",
+    "routeReason": "Solicitation imitating an office notice, or a non-docketable office administrative message."
+  }
+}

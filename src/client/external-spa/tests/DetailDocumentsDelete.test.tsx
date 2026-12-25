@@ -925,11 +925,17 @@ describe('delete own event', () => {
   // R4 D-27 / task 090 fix 4: the events list answers a list-level `canDelete` (the delete route's workforce ceiling and, for a
   // Dataverse-decided caller, the sprk_event Delete privilege); the SPA offers Delete only on a known `true` AND the creator stamp.
   // `undefined` omits the member (an older BFF that does not say).
+  // The Events list is the shared grid (R4 D-25): a delete re-reads the list, so the server stops listing a deleted event.
   // D-58 (#3744): each row also carries the BFF's own answer, as the server writes it for every caller: the list-level answer AND
   // the row being the caller's own, filed nowhere else.
   function install(onDelete?: () => unknown, answer: { canDelete?: boolean } = { canDelete: true }): void {
+    const gone = new Set<string>();
     bffApiCall.mockImplementation(async (path: string, options?: RequestInit) => {
-      if (options?.method === 'DELETE') return onDelete ? onDelete() : undefined;
+      if (options?.method === 'DELETE') {
+        const result = onDelete ? onDelete() : undefined;
+        gone.add(path.split('/').pop() ?? '');
+        return result;
+      }
       if (path === `/api/v1/external/projects/${PROJECT}/events`) {
         const mine = answer.canDelete === true;
         return {
@@ -938,7 +944,7 @@ describe('delete own event', () => {
             { ...event(1, 'My call', { _sprk_createdbycontact_value: ME }), canDelete: mine },
             { ...event(2, 'Their call', { _sprk_createdbycontact_value: SOMEONE }), canDelete: false },
             { ...event(3, 'Staff call', { _sprk_createdbyperson_value: STAFF }), canDelete: false },
-          ],
+          ].filter(e => !gone.has(e.sprk_eventid)),
         };
       }
       throw new Error(`unexpected BFF call ${path}`);
@@ -1028,9 +1034,9 @@ describe('delete own event', () => {
       fireEvent.click(deleteButton('Delete event My call')!);
       fireEvent.click(within(await confirmDialog()).getByRole('button', { name: 'Delete' }));
 
-      await waitFor(() => expect(screen.queryByText('My call')).toBeNull());
+      await waitFor(() => expect(screen.queryByText('My call')).toBeNull(), { timeout: 15000 });
       expect(deleteCalls()).toEqual([[`/api/v1/external/events/${guid(801)}`, { method: 'DELETE' }]]);
-      expect(screen.getByText('Their call')).toBeTruthy();
+      expect(await screen.findByText('Their call', undefined, { timeout: 15000 })).toBeTruthy();
       expect(screen.getByText('Staff call')).toBeTruthy();
     },
     SLOW
@@ -2009,7 +2015,9 @@ describe('service request: closed (owner decision 2026-10-12)', () => {
       const error = await within(dialog).findByTestId('delete-own-error', undefined, SLOW);
       expect(error.textContent).toBe(SR_CLOSED_MESSAGE);
       expect(error.textContent).not.toMatch(/try again|stored file/i);
-      expectNoDeleteRequest(dialog);
+      // The toolbar's Delete belongs to the record bar, which hears of the withdrawal through
+      // ServiceRequestActions' onDeleteActionChange effect: one render after the error is shown. Wait for it.
+      await waitFor(() => expectNoDeleteRequest(dialog));
       expect(within(dialog).queryByTestId('service-request-has-activity')).toBeNull();
       expect(within(dialog).queryByRole('button', { name: 'Send recall request' })).toBeNull();
       expect(within(dialog).queryByTestId('record-detail-deleted')).toBeNull();

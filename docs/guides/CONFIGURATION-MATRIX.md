@@ -264,8 +264,6 @@ Options class: `EmailProcessingOptions` (`Configuration/EmailProcessingOptions.c
 | `Email:PollingBatchSize` | `100` | appsettings | Max emails per poll |
 | `Email:MinImageSizeKB` | `5` | appsettings | Min image size (skip signature images) |
 | `Email:MaxEmlFileNameLength` | `100` | appsettings | Max .eml filename length |
-| `Email:AutoEnqueueAi` | `true` | appsettings | Auto-queue for AI processing |
-| `Email:AutoIndexToRag` | `false` | appsettings | Auto-index to RAG |
 | `Email:WebhookSecret` | -- | Key Vault | ⚠️ DEPRECATED (`[Obsolete]` in `EmailProcessingOptions.cs`). Auth v2 canonical is `EmailProcessing:WebhookSigningKey` (HMAC-SHA256, 48-byte base64 — see below). |
 | `EmailProcessing:WebhookSigningKey` | -- | Key Vault | **Canonical (Auth v2 Phase C)** — HMAC-SHA256 key for Dataverse Service Endpoint webhook signature validation. Generate via `openssl rand -base64 48`. See [`auth-deployment-setup.md`](auth-deployment-setup.md) §3-§4. |
 

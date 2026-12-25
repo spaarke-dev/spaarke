@@ -190,3 +190,53 @@ describe('buildSectionSelect', () => {
     expect(buildSectionSelect(resolved.fields, null)).toEqual(['_sprk_owner_value', 'sprk_hours']);
   });
 });
+
+describe('timeline series (task 207)', () => {
+  const resolveTimeline = (timeline: unknown) =>
+    resolveRecordSection(
+      valid({ _version: '1.0', fields: [{ name: 'sprk_history', renderer: 'timeline', timeline } as never] }),
+      METADATA
+    );
+
+  it('keeps well-formed series, record-based series and the empty text', () => {
+    const timeline = {
+      series: [
+        { key: 'spend', label: 'Approved' },
+        { key: 'pending', label: 'Pending' },
+      ],
+      fieldSeries: [{ label: 'Accrued', valueField: 'sprk_accruedspend', dateField: 'sprk_accruedreportingdate' }],
+      emptyText: 'No spend in the last 12 months',
+    };
+    const resolved = resolveTimeline(timeline);
+    expect(resolved.fields[0].timeline).toEqual(timeline);
+    expect(resolved.warnings).toEqual([]);
+    expect(buildSectionSelect(resolved.fields, null)).toEqual([
+      'sprk_history',
+      'sprk_accruedspend',
+      'sprk_accruedreportingdate',
+    ]);
+  });
+
+  it('drops a series entry without a key or label, with a warning, and keeps the rest', () => {
+    const resolved = resolveTimeline({
+      series: [{ key: 'spend', label: 'Approved' }, { key: 'pending' }, 'x'],
+    });
+    expect(resolved.fields[0].timeline).toEqual({ series: [{ key: 'spend', label: 'Approved' }] });
+    expect(resolved.warnings).toHaveLength(2);
+  });
+
+  it('drops record-based series when there are no stored series, so no column is read for them', () => {
+    const resolved = resolveTimeline({
+      fieldSeries: [{ label: 'Accrued', valueField: 'sprk_accruedspend', dateField: 'sprk_accruedreportingdate' }],
+    });
+    expect(resolved.fields[0].timeline).toEqual({});
+    expect(resolved.warnings).toEqual([expect.stringMatching(/fieldSeries needs timeline\.series/)]);
+    expect(buildSectionSelect(resolved.fields, null)).toEqual(['sprk_history']);
+  });
+
+  it('ignores a series value that is not an array and a blank empty text', () => {
+    const resolved = resolveTimeline({ series: 'spend', emptyText: '  ' });
+    expect(resolved.fields[0].timeline).toEqual({});
+    expect(resolved.warnings).toEqual([expect.stringMatching(/timeline\.series is not an array/)]);
+  });
+});

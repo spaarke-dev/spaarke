@@ -193,7 +193,9 @@ public static class PlaybookRunEndpoints
                 Parameters = request.Parameters,
                 // Owner round 16 item 3 (task 164): the run acts for the authenticated caller - the systemuserid the
                 // run-mode filter resolved (WhoAmI over OBO) - never for a caller-supplied userId.
-                RunUserId = PlaybookAuthorizationFilter.GetRunUserId(context)
+                RunUserId = PlaybookAuthorizationFilter.GetRunUserId(context),
+                // Task 061 (FR-24a): the arguments the run-mode filter validated, for the run record (sprk_inputcontextjson v1).
+                Arguments = PlaybookAuthorizationFilter.GetRunArguments(context),
             };
 
             await foreach (var evt in orchestrationService.ExecuteAsync(runRequest, context, cancellationToken))

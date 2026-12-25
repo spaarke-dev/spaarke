@@ -25,12 +25,14 @@ using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Ai.Delivery;
 using Sprk.Bff.Api.Services.Communication;
+using Sprk.Bff.Api.Services.Communication.Access;
 using Sprk.Bff.Api.Services.Communication.Channels;
 using Sprk.Bff.Api.Services.Communication.Engine;
 using Sprk.Bff.Api.Services.Communication.Models;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Sprk.Bff.Api.Tests.Services.Ai.Handlers;
 using Sprk.Bff.Api.Services.Identity;
+using Sprk.Bff.Api.Services.Jobs;
 using DataverseEntity = Microsoft.Xrm.Sdk.Entity;
 
 namespace Sprk.Bff.Api.Tests.Api.Communication;
@@ -53,6 +55,7 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
     public FakeImpersonatedQuery Query { get; } = new();
     public Mock<ISystemUserIdentityResolver> Identity { get; } = new();
     public RecordingProbe Probe { get; } = new();
+    public ScriptedCoreRecords CoreRecords { get; } = new();
     public RecordingAccessDataSource Access { get; } = new();
     public Mock<IDataverseUserClient> UserClient { get; } = new();
     public RecordingChannelSender EmailSender { get; } = new(CommunicationType.Email);
@@ -62,6 +65,20 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
     public ScriptedRung Rung { get; } = new();
     public Mock<IEmailTemplateService> Templates { get; } = new();
     public Mock<IGraphClientFactory> Graph { get; } = new();
+
+    /// <summary>
+    /// #4211: the record share seam. The real one calls a Dataverse this host does not have, so every call faulted; the Message
+    /// send's sender-read check (an unfiled reply into a thread not anchored to a record) would read that fault as "could not be
+    /// checked" and fail the send. Answers Read by default: who can read the message is not this suite's subject.
+    /// </summary>
+    public Mock<Sprk.Bff.Api.Services.Access.IDataverseRecordShareService> Shares { get; } = new();
+
+    /// <summary>
+    /// The host's <see cref="Sprk.Bff.Api.Infrastructure.Cache.ITenantCache"/>: the email tool's idempotency entries and in-flight lock live here, so one test's send under a
+    /// key would otherwise make the next test's send under the same key a replay ("Email already sent with this key"). A process-local
+    /// stand-in (the real TenantCache over the in-memory distributed cache has no clear), emptied by <see cref="Reset"/>.
+    /// </summary>
+    public Sprk.Bff.Api.Tests.Infrastructure.Cache.InMemoryTenantCache TenantCache { get; } = new();
 
     /// <summary>The impersonated record-write boundary behind <c>IActionSeam.UpdateRecordAsync</c> (the Job B/C writes).</summary>
     public Mock<IFieldMappingDataverseService> FieldMapping { get; } = new();
@@ -75,6 +92,13 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
     public Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble Ownership { get; } = new();
 
     public List<(string DriveId, string ItemId)> Downloads { get; } = new();
+
+    /// <summary>
+    /// bff-performance-r1 task 021 (owner decision #d021): the job queue, a recording double that accepts every submit, as
+    /// production's queue does. An interactive email queues its post-send work (<c>CommunicationPostSend</c>); without this double the
+    /// REAL submission service on a fake namespace never answered, so every send waited the 2 s enqueue bound and ran the work inline.
+    /// </summary>
+    public System.Collections.Concurrent.ConcurrentQueue<JobContract> SubmittedJobs { get; } = new();
 
     /// <summary>
     /// Task 188 round 4b: what the BFF's app-only identity reads for THE external document narrowing (the REAL predicate
@@ -103,6 +127,7 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
 
         Query.Reset();
         Probe.Reset();
+        CoreRecords.Reset();
         Access.Reset();
         UserClient.Reset();
         EmailSender.Reset();
@@ -115,13 +140,18 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
         Templates.Reset();
         Graph.Reset();
         FieldMapping.Reset();
+        Shares.Reset();
+        Shares.Setup(s => s.GetPrincipalRightsOrUnknownAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((AccessRights?)AccessRights.Read);
+        TenantCache.Clear();
         Downloads.Clear();
+        SubmittedJobs.Clear();
         World = new AppOnlyDocumentWorld();
     }
 
     // ── Request helpers ───────────────────────────────────────────────────────────────────────
 
-    public static HttpRequestMessage Request(HttpMethod method, string url, object? body = null, bool withToken = true, bool withOid = true, bool appShaped = false)
+    public static HttpRequestMessage Request(HttpMethod method, string url, object? body = null, bool withToken = true, bool withOid = true, bool appShaped = false, bool anonymous = false)
     {
         var request = new HttpRequestMessage(method, url);
         if (withToken)
@@ -137,6 +167,11 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
         if (appShaped)
         {
             request.Headers.Add(RecordAuthTestAuthHandler.AppShapedHeader, "1");
+        }
+
+        if (anonymous)
+        {
+            request.Headers.Add(RecordAuthTestAuthHandler.AnonymousHeader, "1");
         }
 
         if (body is not null)
@@ -280,6 +315,8 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
             services.AddAuthentication("Test")
                 .AddScheme<AuthenticationSchemeOptions, RecordAuthTestAuthHandler>("Test", _ => { });
             services.AddDistributedMemoryCache();
+            services.RemoveAll<Sprk.Bff.Api.Infrastructure.Cache.ITenantCache>();
+            services.AddSingleton<Sprk.Bff.Api.Infrastructure.Cache.ITenantCache>(TenantCache);
             services.PostConfigure<AuthenticationOptions>(o =>
             {
                 o.DefaultAuthenticateScheme = "Test";
@@ -298,6 +335,13 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
             services.AddSingleton(Identity.Object);
             services.RemoveAll<CallerRecordAccessProbe>();
             services.AddSingleton<CallerRecordAccessProbe>(Probe);
+            services.RemoveAll<Sprk.Bff.Api.Services.Access.IDataverseRecordShareService>();
+            services.AddSingleton(Shares.Object);
+            // The message row this host answers names no owner and no pair, so the real grant cannot learn who reads it: as with the
+            // sender's rights above, the join's readers read back by default (the caller).
+            services.RemoveAll<IDirectThreadAccessService>();
+            services.AddSingleton<IDirectThreadAccessService>(sp =>
+                new KnownJoinReaders(ActivatorUtilities.CreateInstance<DirectThreadAccessService>(sp)));
             services.RemoveAll<IAccessDataSource>();
             services.AddSingleton<IAccessDataSource>(Access);
             services.RemoveAll<InternalRouteDocumentNarrowing>();
@@ -331,9 +375,9 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
                 sp.GetRequiredService<UserOperations>(),
                 Downloads));
 
-            // The FR-26 core-ancestor stamp probes live metadata; the in-memory resolver derives nothing.
+            // The FR-26 core-ancestor stamp probes live metadata; the in-memory resolver derives only what CoreRecords says (nothing).
             services.RemoveAll<Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver>();
-            services.AddSingleton(Sprk.Bff.Api.Tests.TestInfrastructure.CoreAncestorResolverFixtures.Inert());
+            services.AddSingleton(CoreRecords.Resolver());
 
             services.RemoveAll<Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver>();
             services.AddSingleton<Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver>(Ownership);
@@ -342,6 +386,17 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
             // not this host's subject (DocumentPointerContainerCheckTests is).
             services.RemoveAll<Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver>();
             services.AddSingleton(TestRecordContainerResolver.ForBusinessUnitContainers("b!drive-161"));
+
+            // Task 021 (#d021): the job queue answers, as production's does (see SubmittedJobs).
+            var jobs = new Mock<JobSubmissionService>(MockBehavior.Loose,
+                Options.Create(new Sprk.Bff.Api.Configuration.ServiceBusOptions { QueueName = "sdap-jobs" }),
+                NullLogger<JobSubmissionService>.Instance,
+                new Mock<Azure.Messaging.ServiceBus.ServiceBusClient>().Object);
+            jobs.Setup(j => j.SubmitJobAsync(It.IsAny<JobContract>(), It.IsAny<CancellationToken>()))
+                .Callback((JobContract job, CancellationToken _) => SubmittedJobs.Enqueue(job))
+                .Returns(Task.CompletedTask);
+            services.RemoveAll<JobSubmissionService>();
+            services.AddSingleton(jobs.Object);
 
             var dataverseServiceMock = new Mock<IDataverseService>();
             dataverseServiceMock.Setup(d => d.TestConnectionAsync()).ReturnsAsync(true);
@@ -359,6 +414,13 @@ internal sealed class RecordAuthTestAuthHandler : AuthenticationHandler<Authenti
     /// <summary>An app-only token's shape: sub == oid and an app role, no scp, no idtyp (the shape this tenant issues).</summary>
     public const string AppShapedHeader = "X-Test-App-Shaped";
 
+    /// <summary>
+    /// No authenticated caller at all (owner decision 2026-12-12, bff-test-host-sharing-r1 task 036): the handler answers
+    /// <see cref="AuthenticateResult.NoResult"/>, so the route's own challenge answers 401. Keyed on this header only, never on a missing
+    /// Authorization header: a request with no token is still authenticated here (the no-bearer-token contract case relies on it).
+    /// </summary>
+    public const string AnonymousHeader = "X-Test-Anonymous";
+
     public RecordAuthTestAuthHandler(
         IOptionsMonitor<AuthenticationSchemeOptions> options,
         ILoggerFactory logger,
@@ -367,6 +429,11 @@ internal sealed class RecordAuthTestAuthHandler : AuthenticationHandler<Authenti
 
     protected override Task<AuthenticateResult> HandleAuthenticateAsync()
     {
+        if (Request.Headers.ContainsKey(AnonymousHeader))
+        {
+            return Task.FromResult(AuthenticateResult.NoResult());
+        }
+
         var claims = new List<Claim>
         {
             new("tid", "test-tenant-id"),
@@ -457,6 +524,7 @@ public sealed class RecordingProbe : CallerRecordAccessProbe
 {
     private readonly Dictionary<(string Set, Guid Id), AccessRights> _rights = new();
     private readonly HashSet<string> _privileges = new(StringComparer.Ordinal);
+    private readonly HashSet<Guid> _unanswered = new();
 
     public RecordingProbe()
         : base(new HttpClient(), new ConfigurationBuilder().Build(), NullLogger<CallerRecordAccessProbe>.Instance)
@@ -471,6 +539,7 @@ public sealed class RecordingProbe : CallerRecordAccessProbe
     {
         _rights.Clear();
         _privileges.Clear();
+        _unanswered.Clear();
         Calls.Clear();
         ThrowOnEveryCall = null;
     }
@@ -478,6 +547,20 @@ public sealed class RecordingProbe : CallerRecordAccessProbe
     public void Grant(string set, Guid id, AccessRights rights) => _rights[(set, id)] = rights;
 
     public void Hold(string privilege) => _privileges.Add(privilege);
+
+    /// <summary>Dataverse does not answer the rights question on this record (a throttle, a time-out).</summary>
+    public void DoNotAnswer(Guid id) => _unanswered.Add(id);
+
+    public override Task<AccessRights?> GetCallerRightsForAuthorizationGateOrUnknownAsync(
+        string? callerBearerToken, string entitySet, Guid recordId, CancellationToken ct = default)
+    {
+        Calls.Add($"rights {entitySet}({recordId})");
+        return ThrowOnEveryCall is not null
+            ? Task.FromException<AccessRights?>(ThrowOnEveryCall)
+            : Task.FromResult(string.IsNullOrEmpty(callerBearerToken) || _unanswered.Contains(recordId)
+                ? (AccessRights?)null
+                : Answer(callerBearerToken, entitySet, recordId));
+    }
 
     public override Task<AccessRights> GetCallerRightsAsync(
         string? callerBearerToken, string entitySet, Guid recordId, CancellationToken ct = default)
@@ -513,6 +596,55 @@ public sealed class RecordingProbe : CallerRecordAccessProbe
 
     private AccessRights Answer(string? token, string set, Guid id) =>
         string.IsNullOrEmpty(token) ? AccessRights.None : _rights.GetValueOrDefault((set, id), AccessRights.None);
+}
+
+/// <summary>The core record (matter) a child record belongs to, as the REAL core-ancestor resolver reads it.</summary>
+public sealed class ScriptedCoreRecords
+{
+    /// <summary>Record id → the matter it belongs to. A record that is not here belongs to none.</summary>
+    public Dictionary<Guid, Guid> MatterOf { get; } = new();
+
+    /// <summary>Record id → the work assignment it belongs to.</summary>
+    public Dictionary<Guid, Guid> WorkAssignmentOf { get; } = new();
+
+    /// <summary>Thrown by every read when set.</summary>
+    public Exception? Fault { get; set; }
+
+    public List<Guid> Reads { get; } = new();
+
+    public void Reset()
+    {
+        MatterOf.Clear();
+        WorkAssignmentOf.Clear();
+        Reads.Clear();
+        Fault = null;
+    }
+
+    internal Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver Resolver()
+    {
+        var rows = new Mock<IGenericEntityService>();
+        rows.Setup(s => s.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string table, Guid id, string[] _, CancellationToken _) =>
+            {
+                Reads.Add(id);
+                if (Fault is not null) throw Fault;
+                var row = new DataverseEntity(table, id);
+                foreach (var (root, rootOf) in new[] { ("sprk_matter", MatterOf), ("sprk_workassignment", WorkAssignmentOf) })
+                {
+                    if (!rootOf.TryGetValue(id, out var rootId))
+                        continue;
+                    var column = Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver.IntermediateRootColumns[table]
+                        .First(c => c.RootEntity == root).Column;
+                    row[column] = new EntityReference(root, rootId);
+                }
+
+                return row;
+            });
+        return new Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver(
+            rows.Object,
+            CoreAncestorResolverFixtures.ProbeReturning(CoreAncestorResolverFixtures.AllRootColumns),
+            NullLogger<Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver>.Instance);
+    }
 }
 
 /// <summary>
@@ -603,6 +735,25 @@ public sealed class ScriptedRung : IAssociationRung
         Evaluations++;
         return Task.FromResult<IReadOnlyList<RungMatch>>(Matches.ToArray());
     }
+}
+
+/// <summary>The REAL Direct thread access service, whose grant at a join also answers that the message's readers were read.</summary>
+internal sealed class KnownJoinReaders(IDirectThreadAccessService inner) : IDirectThreadAccessService
+{
+    public Task<Guid> FindOrCreateDirectThreadAsync(Guid callerSystemUserId, Guid otherSystemUserId, CancellationToken ct = default) =>
+        inner.FindOrCreateDirectThreadAsync(callerSystemUserId, otherSystemUserId, ct);
+
+    public Task<IReadOnlyList<Guid>> GetParticipantSystemUserIdsAsync(Guid threadId, CancellationToken ct = default) =>
+        inner.GetParticipantSystemUserIdsAsync(threadId, ct);
+
+    public Task GrantMessageAccessAsync(Guid communicationId, ThreadAssignment assignment, CancellationToken ct = default)
+    {
+        assignment.JoinReaders?.Decide([CommunicationRecordAuthorizationHost.CallerSystemUserId]);
+        return inner.GrantMessageAccessAsync(communicationId, assignment, ct);
+    }
+
+    public Task GrantMessageAttachmentAccessAsync(Guid communicationId, ThreadAssignment assignment, CancellationToken ct = default) =>
+        inner.GrantMessageAttachmentAccessAsync(communicationId, assignment, ct);
 }
 
 /// <summary>SPE facade with the download replaced (the metadata read is served from the seeded Graph metadata cache).</summary>

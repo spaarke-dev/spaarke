@@ -22,7 +22,7 @@ namespace Sprk.Bff.Api.Tests.Services.Signals.Billing;
 /// version choice and gaps, record rules in their base rule's slot, fail-closed reads, the cost bound and the reader-facing projection.
 /// The loader, evaluator, gap finding and snapshot are 082c / 082d.
 /// </summary>
-public sealed class ProcedureResolverTests
+public sealed partial class ProcedureResolverTests
 {
     private const string Matter = SecureRootInheritance.Matter;
     private const string Project = SecureRootInheritance.Project;

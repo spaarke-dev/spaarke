@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="021" project="messaging-communication-app-r4">
+  <metadata>
+    <title>ADR-046 amendment (Path B): Spaarke-native message channel replaces the ACS transport (FR-14)</title>
+    <phase>3 Transport (ACS retirement)</phase>
+    <gate>after 020 AND the owner's written confirmation of notes/acs-transport-assessment.md</gate>
+    <status>completed</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Documentation-only change to an ADR (concise and full), but an ADR-compliance change with explicit constraints; no code.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>ADR-migration work: rewrites binding architecture rules (transport, token minting, idempotency, membership) that other projects read.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>touches .claude/ — main-session-only (permission boundary)</parallel-reason>
+    <deps>020</deps>
+    <tags>migration, backend</tags>
+    <estimated-effort>3-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Amend ADR-046 in both its concise form (.claude/adr/ADR-046-acs-messaging-channel.md) and its full form (docs/adr/ADR-046-acs-messaging-channel.md): a Spaarke-native channel replaces the ACS transport; Dataverse remains the record; the rules on ACS token minting, ACS idempotency and ACS membership retire; a live channel, if built, uses Azure Web PubSub/SignalR or the notification spine. Merge before or with task 022.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Spaarke's ADR process (root CLAUDE.md §6.5 Path B) and the communication architecture.</role>
+  <goal>Both ADR-046 files carry a dated amendment that matches the confirmed assessment, keeps the unchanged rules, and is cited by task 022's PR.</goal>
+
+  <context>
+    <background>spec.md FR-14 and "ADR Tensions" (ADR-046 Path B, approved for this project, CLAUDE.md §2). ACS Chat retires 2028-09-30 (announced 2026-09-23); owner Q5 chose the native channel. Carried over unchanged: Dataverse sprk_communication is the record; server-side policy; no native Teams chat capture. Until this merges, ADR-046's current rules hold (spec.md Applicable ADRs).</background>
+    <relevant-files>
+      <file role="modify">.claude/adr/ADR-046-acs-messaging-channel.md</file>
+      <file role="modify">docs/adr/ADR-046-acs-messaging-channel.md</file>
+      <file role="canonical-reference">projects/messaging-communication-app-r4/notes/acs-transport-assessment.md</file>
+      <file role="canonical-reference">.claude/adr/ADR-045-communication-architecture.md</file>
+      <file role="canonical-reference">.claude/adr/INDEX.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="020" status="pending">Owner-confirmed transport assessment.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="root CLAUDE.md §3">Sub-agents cannot write .claude/; the main session applies the concise-ADR edit.</constraint>
+    <constraint source="root CLAUDE.md §6.5 Path B">The amendment is concise (in .claude/adr/, AI-optimised, within the file's existing length budget) and full (in docs/adr/, with context, decision, consequences and the retirement source); it records the owner's Q5 decision and date.</constraint>
+    <constraint source="ADR-046 (kept rules)">The amendment keeps: every message persists as sprk_communication; server-side policy; no native Teams chat capture; enrichment and thread assignment best-effort and non-fatal (with ADR-045).</constraint>
+    <constraint source="project">The amendment retires: ACS Chat as transport (Decision rule 1), server-side ACS token minting, ACS idempotency/echo dedupe, ACS membership projection, and the headless @azure/communication-chat live-upgrade plan; it names the live-channel direction (Azure Web PubSub/SignalR or the notification spine) without designing it.</constraint>
+    <constraint source="project">If renaming the ADR file would break links, keep the file name and change the title/status only; update .claude/adr/INDEX.md's line for ADR-046 if its summary changes.</constraint>
+    <constraint source="project">Merges before or with task 022's PR; no code in this task.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-046-acs-messaging-channel.md</file>
+      <file>docs/adr/ADR-046-acs-messaging-channel.md</file>
+      <file>.claude/adr/ADR-045-communication-architecture.md</file>
+      <file>.claude/skills/adr-check/SKILL.md</file>
+      <file>.claude/agent-memory/researcher/acs-chat-attachments-metadata-retirement-2026-12-07.md</file>
+      <file>projects/messaging-communication-app-r4/notes/acs-transport-assessment.md</file>
+      <file>projects/messaging-communication-app-r4/design.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+    </files>
+    <patterns>
+      <pattern name="ADR amendment" location="docs/adr/ADR-038-testing-strategy.md">Amendment A1 is the in-repo precedent for a dated amendment section in a full ADR.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Confirm the owner's confirmation is recorded at the top of notes/acs-transport-assessment.md; if not, stop.</step>
+    <step order="2">Write the full amendment in docs/adr/ADR-046-acs-messaging-channel.md.</step>
+    <step order="3">Write the concise amendment in .claude/adr/ADR-046-acs-messaging-channel.md (main session) and update .claude/adr/INDEX.md if the summary changes.</step>
+    <step order="4">Grep the repo for documents quoting the retired rules (e.g. "ACS Chat is the transport", "@azure/communication-chat") and list them in notes for tasks 023/090; do not edit them here.</step>
+    <step order="5">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` — the bracketed ASCII token is mandatory, the emoji alone is not greppable (Step 5 status token table + FAILURE-MODES G-16)</step>
+    <step order="6">If any deviations from plan, document in projects/messaging-communication-app-r4/notes/task-021-notes.md</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the confirmed assessment contradicts a rule the spec says carries over (Dataverse as record, no native Teams chat), STOP and escalate (root CLAUDE.md §6.5) — that is a different amendment than the one approved.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="terminal">Grep for quotes of the retired rules</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">.claude/adr/ADR-046-acs-messaging-channel.md</output>
+    <output type="docs">docs/adr/ADR-046-acs-messaging-channel.md</output>
+    <output type="docs">projects/messaging-communication-app-r4/notes/task-021-notes.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Both files carry a dated amendment section stating the native channel, the retired rules (transport, token minting, idempotency/echo dedupe, membership projection, headless SDK plan) and the live-channel direction.</criterion>
+    <criterion testable="true">Both files still state the kept rules (sprk_communication as record, server-side policy, no native Teams chat capture, best-effort non-fatal enrichment and thread assignment).</criterion>
+    <criterion testable="true">The concise file stays within its existing length budget and the full file cites the retirement source and the owner's Q5 decision with date.</criterion>
+    <criterion testable="true">Negative: no code file changes in this task.</criterion>
+    <criterion testable="true">notes/task-021-notes.md lists every other document quoting a retired rule.</criterion>
+  </acceptance-criteria>
+
+  <notes>Main-session-only task (touches .claude/). The PR for 022 cites this amendment.
+
+COMPLETED 2026-12-07. Amendment A1 in both ADR-046 files (full: new A1 section + revision log; concise: rules rewritten to amended state, file name kept) and both ADR INDEX rows. Decision taken from the assessment's recommendation: ICommunicationChannelIngestor kept, dormant for Message (flagged to owner). Documents still quoting retired rules listed in notes/task-021-notes.md for tasks 023/025/090. Docs-only: no code changed.
+rework: none task 021</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

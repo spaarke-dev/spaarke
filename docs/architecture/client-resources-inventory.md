@@ -71,7 +71,7 @@
 > Zero matches in `systemform.formxml`, `savedquery.layoutxml`, AND `customcontroldefaultconfig.controldescriptionxml`. These PCFs may still be used via:
 > - MDA app components / sitemap entries (not queried)
 > - Field-level customControl JSON overrides on attribute metadata (rare)
-> - Globally invoked by web resources (e.g., ThemeEnforcer via app load JS)
+> - Globally invoked by web resources
 > - Deployed but not yet bound to anything (parked)
 >
 > **Action**: confirm each per row. If unused, retire and move to archive.
@@ -84,9 +84,8 @@
 | ~~**EmailProcessingMonitor**~~ | `Spaarke` | 1.1.0 | — | 2026-05-13 | **Deleted from source 2026-09-25**; remove from environments/solution |
 | **ScopeConfigEditor** | `Sprk` | 1.2.7 | Possibly field-level (column override on `sprk_aichatscope`?) | 2026-03-30 | Specialized editor — confirm binding |
 | **SpaarkeGridCustomizer** | `Spaarke.Controls` | 1.1.1 | Customizer control of the sprk_event and sprk_analysis home grids (the regarding filing columns not editable: roots, pair, non-root regarding lookups, from `config/regarding-filing-columns.json`; unified-access-control-r2 task 168, owner rounds 25 and 38), set by `scripts/Set-SpaarkeGridCustomizerOnChildGrids.ps1` — live apply is a manual gate (dev holds v1.0.0, unset) | 2026-10-05 | Deploy v1.1.1, then run the script (task 168 note §12.5 as amended by §13) |
-| **ThemeEnforcer** | `Spaarke` | 1.0.0 | Likely invoked at app load (e.g., via webresource JS), not bound on a form | 2026-03-13 | Plausibly active globally |
 | **UniversalDatasetGrid** | `Spaarke.UI.Components` | 2.3.0 | Dataset PCF — expected on subgrids in forms, but zero matches | 2026-05-13 | Confirm whether deployed but unbound |
-| **UpdateRelatedButton** | `Spaarke.Controls` | 1.0.0 | Lookup field control — expected on a form, but zero matches | 2026-05-14 | Confirm binding
+| ~~**UpdateRelatedButton**~~ | `Spaarke.Controls` | 1.0.0 | **Deleted 2026-12-16** (#4147): on no form; superseded by Push Updates / Record Family | 2026-05-14 | Remove the dev registration |
 
 ## 2. PCF Folders — Source MISSING from repo
 
@@ -224,7 +223,7 @@
 | `sprk_aichatcontextmap_ribbon.js` | 2026-03-15 | AI chat context map ribbon |
 | `sprk_playbook_commands.js` | 2026-03-13 | Playbook ribbon commands |
 | `sprk_event_sidepane_form.js` | 2026-02-09 | Event side-pane form script |
-| `sprk_updaterelated_commands.js` | 2026-02-03 | Update related records ribbon |
+| ~~`sprk_updaterelated_commands.js`~~ | 2026-02-03 | **Deleted 2026-12-16** (#4147); never deployed |
 
 ### 6.2 `src/solutions/webresources/` (KPI-related, 6 files)
 
@@ -251,7 +250,7 @@ Static Web App-deployed Microsoft 365 add-ins.
 | Folder | Type | Purpose |
 |---|---|---|
 | **SpaarkeCore** | Dataverse solution | `solution.xml`, `customizations.xml`, `entities/`, `security-roles/`, `environment-variables/` — core Dataverse schema solution (NOT a Code Page) |
-| **EventCommands** | Ribbon commands + dialogs | `EventRibbonDiffXml.xml` + `sprk_event_ribbon_commands.js` + `dialogs/` — event ribbon command bundle (not a Vite Code Page) |
+| **EventCommands** | Ribbon commands + dialogs | `sprk_event_ribbon_commands.js` + `dialogs/` — event ribbon command bundle (not a Vite Code Page); the form buttons are defined by `infrastructure/dataverse/ribbon/EventRibbons/event-status-commands.xml` |
 
 ## 9. External SPA (`src/client/external-spa/`)
 

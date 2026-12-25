@@ -12,14 +12,53 @@ using System.Text.Json;
 using FluentAssertions;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Sprk.Bff.Api.Api.Mcp;
 using Sprk.Bff.Api.Infrastructure.DI;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api.Mcp;
 
-public sealed class McpHostContractTests
+public sealed class McpHostContractTests :
+    IClassFixture<McpProgramHostFactory>,
+    IClassFixture<McpHostContractTests.McpOnHost>,
+    IClassFixture<McpHostContractTests.McpOffHost>
 {
+    // bff-test-host-sharing-r1 task 036: the two real-BFF-host tests that read the production tool catalog (the exact tools/list and the
+    // schema scan) share ONE host, the class fixture. It holds no per-test state (nothing a test sets, no cache a test writes), so the
+    // class does not derive from SharedHostTest. The kill-switch theory below shares one host per kill-switch state (McpOnHost, McpOffHost:
+    // a host configured differently is a second class fixture); the probe hosts (McpTestHost) are slim hosts, which this project leaves alone.
+    private readonly McpProgramHostFactory _factory;
+    private readonly McpOnHost _mcpOn;
+    private readonly McpOffHost _mcpOff;
+
+    public McpHostContractTests(McpProgramHostFactory factory, McpOnHost mcpOn, McpOffHost mcpOff)
+    {
+        _factory = factory;
+        _mcpOn = mcpOn;
+        _mcpOff = mcpOff;
+    }
+
+    /// <summary>The real BFF host with <c>Mcp:Enabled</c> true. UseSetting, not ConfigureAppConfiguration: AddMcpModule reads it while Program.cs registers services.</summary>
+    public sealed class McpOnHost : CustomWebAppFactory
+    {
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            base.ConfigureWebHost(builder);
+            builder.UseSetting("Mcp:Enabled", "true");
+        }
+    }
+
+    /// <summary>The real BFF host with <c>Mcp:Enabled</c> false (the kill switch off), configured like <see cref="McpOnHost"/>.</summary>
+    public sealed class McpOffHost : CustomWebAppFactory
+    {
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            base.ConfigureWebHost(builder);
+            builder.UseSetting("Mcp:Enabled", "false");
+        }
+    }
+
     private static readonly Guid CallerOne = Guid.Parse("66666666-7777-4888-9999-aaaaaaaaaaaa");
     private static readonly Guid CallerTwo = Guid.Parse("66666666-7777-4888-9999-bbbbbbbbbbbb");
 
@@ -124,40 +163,146 @@ public sealed class McpHostContractTests
         response.StatusCode.Should().Be(HttpStatusCode.NotAcceptable, "the transport needs Accept: application/json, text/event-stream");
     }
 
+    // The route's body limit (task 020, FR-17): 48 MiB so a 30 MiB file set, base64-encoded in one JSON-RPC call, reaches the tools.
+    // Over it is Kestrel's 413 before any tool runs. Auth, connector token, Origin and rate limit run BEFORE the body is read, so a refused
+    // caller gets its own refusal (401 / 403 / 429), never a 413: the four tests after the pair below pin that order.
+    // These six tests run behind the PRODUCTION pipeline (UseSpaarkeMiddleware, productionPipeline: true): Kestrel's 413 escapes the MCP SDK as a
+    // BadHttpRequestException and only the production global exception handler turns it into a 413 (without it, a 500 server_error: task 020 fix round 1).
+
     [Fact]
-    public async Task Request_BodyOverTheLimit_Returns413_AndTheLimitIs256KiB()
+    public async Task Request_BodyOneByteOverTheLimit_Returns413_AndTheLimitIs48MiB()
     {
-        await using var host = await McpTestHost.StartAsync(mcpEnabled: true);
-        McpEndpoints.MaxRequestBodyBytes.Should().Be(256 * 1024);
-        var oversized = new string('x', McpEndpoints.MaxRequestBodyBytes + 1);
-        using var request = new HttpRequestMessage(HttpMethod.Post, McpEndpoints.LegalOperationsRoute)
-        {
-            Content = new StringContent(
-                JsonSerializer.Serialize(new { jsonrpc = "2.0", id = 1, method = "tools/call", @params = new { name = "probe_echo", arguments = new { message = oversized } } }),
-                Encoding.UTF8,
-                "application/json"),
-        };
-        request.Headers.Accept.ParseAdd("application/json");
-        request.Headers.Accept.ParseAdd("text/event-stream");
-        request.Headers.Authorization = new("Bearer", McpTestHost.MintToken(CallerOne));
+        var logs = new DecisionToolsTestHost.CapturingLoggerProvider();
+        await using var host = await McpTestHost.StartAsync(mcpEnabled: true, logs: logs, productionPipeline: true);
+        McpEndpoints.MaxRequestBodyBytes.Should().Be(48 * 1024 * 1024);
+        using var request = ProbeEchoRequest(McpEndpoints.MaxRequestBodyBytes + 1, McpTestHost.MintToken(CallerOne), out _);
 
         using var response = await host.Client.SendAsync(request);
 
-        response.StatusCode.Should().Be(HttpStatusCode.RequestEntityTooLarge);
+        response.StatusCode.Should().Be(HttpStatusCode.RequestEntityTooLarge, "the production exception handler maps Kestrel's BadHttpRequestException(413); unmapped it answers 500 server_error");
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
+        using var problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        problem.RootElement.GetProperty("status").GetInt32().Should().Be(413);
+        problem.RootElement.GetProperty("extensions").GetProperty("code").GetString().Should().Be("request_rejected");
+        host.Probe.EchoInvocations.Should().Be(0, "Kestrel refuses the body before the transport runs, so no tool runs");
+        logs.Entries.Where(e => e.Message.StartsWith("Request failed")).Should().BeEmpty("the global handler logs an over-limit body as a Warning, not as the generic Request failed Error");
+        logs.Entries.Should().Contain(e => e.Level == LogLevel.Warning && e.Message.StartsWith("Request rejected"));
+    }
+
+    [Fact]
+    public async Task Request_BodyJustUnderTheLimit_ReachesTheToolWhole()
+    {
+        await using var host = await McpTestHost.StartAsync(mcpEnabled: true, productionPipeline: true);
+        using var request = ProbeEchoRequest(McpEndpoints.MaxRequestBodyBytes - 1, McpTestHost.MintToken(CallerOne), out var messageLength);
+
+        using var response = await host.Client.SendAsync(request);
+        var text = ReadEchoText(await response.Content.ReadAsStringAsync());
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, "the negative control for the 413 test: one byte under the limit is served");
+        text.Length.Should().Be(messageLength, "the whole ~48 MiB message reaches the tool");
+        host.Probe.EchoInvocations.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Request_UnauthenticatedWithAnOverLimitBody_Returns401_NotTheSizeRefusal()
+    {
+        await using var host = await McpTestHost.StartAsync(mcpEnabled: true, productionPipeline: true);
+        using var request = ProbeEchoRequest(McpEndpoints.MaxRequestBodyBytes + 1, token: null, out _);
+
+        using var response = await host.Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized, "authentication runs before the body is read");
         host.Probe.EchoInvocations.Should().Be(0);
     }
 
     [Fact]
-    public async Task Request_BodyJustUnderTheLimit_IsNotRefusedBySize()
+    public async Task Request_WithARefusedConnectorTokenAndAnOverLimitBody_Returns401_NotTheSizeRefusal()
     {
-        await using var host = await McpTestHost.StartAsync(mcpEnabled: true);
-        var envelope = JsonSerializer.Serialize(new { jsonrpc = "2.0", id = 1, method = "tools/call", @params = new { name = "probe_echo", arguments = new { message = "" } } });
-        var message = new string('x', McpEndpoints.MaxRequestBodyBytes - Encoding.UTF8.GetByteCount(envelope) - 1024);
+        await using var host = await McpTestHost.StartAsync(mcpEnabled: true, productionPipeline: true);
+        // The JwtBearer scheme accepts this token; the MCP connector-token filter refuses it (no user_impersonation scope).
+        var refused = McpTestHost.MintToken(CallerOne, claims => claims["scp"] = "Files.Read");
+        using var request = ProbeEchoRequest(McpEndpoints.MaxRequestBodyBytes + 1, refused, out _);
 
-        var result = await host.RpcAsync(
-            McpEndpoints.LegalOperationsRoute, "tools/call", new { name = "probe_echo", arguments = new { message } }, McpTestHost.MintToken(CallerOne));
+        using var response = await host.Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
 
-        result.GetProperty("content")[0].GetProperty("text").GetString()!.Length.Should().Be(message.Length, "the negative control for the 413 test");
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized, "the connector-token filter runs before the body is read");
+        host.Probe.EchoInvocations.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Request_FromADisallowedOriginWithAnOverLimitBody_Returns403OriginRefusal_NotTheSizeRefusal()
+    {
+        await using var host = await McpTestHost.StartAsync(
+            mcpEnabled: true,
+            new Dictionary<string, string?> { ["Mcp:OriginCheck:Mode"] = "Enforce", ["Mcp:OriginCheck:AllowedOrigins:0"] = "https://allowed.example.com" },
+            productionPipeline: true);
+        using var request = ProbeEchoRequest(McpEndpoints.MaxRequestBodyBytes + 1, McpTestHost.MintToken(CallerOne), out _);
+        request.Headers.TryAddWithoutValidation("Origin", "https://evil.example.com");
+
+        using var response = await host.Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden, "the Origin check runs before the body is read");
+        using var problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        problem.RootElement.GetProperty("errorCode").GetString().Should().Be(McpOriginCheckFilter.OriginRefusedErrorCode);
+        host.Probe.EchoInvocations.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Request_FromACallerOverTheMcpLimitWithAnOverLimitBody_Returns429_NotTheSizeRefusal()
+    {
+        await using var host = await McpTestHost.StartAsync(mcpEnabled: true, productionPipeline: true);
+        var flooder = McpTestHost.MintToken(CallerOne);
+        for (var i = 0; i < RateLimitingModule.McpPermitLimit; i++)
+        {
+            using var ok = await host.PostRpcAsync(McpEndpoints.LegalOperationsRoute, "tools/list", new { }, flooder);
+            ok.StatusCode.Should().Be(HttpStatusCode.OK);
+        }
+
+        using var request = ProbeEchoRequest(McpEndpoints.MaxRequestBodyBytes + 1, flooder, out _);
+        using var response = await host.Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+
+        response.StatusCode.Should().Be(HttpStatusCode.TooManyRequests, "the rate limiter runs before the body is read");
+        host.Probe.EchoInvocations.Should().Be(0);
+    }
+
+    /// <summary>
+    /// A valid <c>tools/call probe_echo</c> request whose body is exactly <paramref name="totalBodyBytes"/> bytes (ASCII filler, so no JSON
+    /// escaping); <paramref name="messageLength"/> is the length of the echoed message. <paramref name="token"/> null sends no Authorization.
+    /// </summary>
+    private static HttpRequestMessage ProbeEchoRequest(int totalBodyBytes, string? token, out int messageLength)
+    {
+        const string Prefix = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"probe_echo\",\"arguments\":{\"message\":\"";
+        const string Suffix = "\"}}}";
+        messageLength = totalBodyBytes - Prefix.Length - Suffix.Length;
+        var body = new byte[totalBodyBytes];
+        Encoding.ASCII.GetBytes(Prefix, body);
+        Array.Fill(body, (byte)'x', Prefix.Length, messageLength);
+        Encoding.ASCII.GetBytes(Suffix, 0, Suffix.Length, body, totalBodyBytes - Suffix.Length);
+        var content = new ByteArrayContent(body);
+        content.Headers.ContentType = new("application/json");
+        var request = new HttpRequestMessage(HttpMethod.Post, McpEndpoints.LegalOperationsRoute) { Content = content };
+        request.Headers.Accept.ParseAdd("application/json");
+        request.Headers.Accept.ParseAdd("text/event-stream");
+        // The client holds the ~48 MiB body back until the server asks for it (100 Continue). A refusal that answers before the body is read
+        // (401, 403, 429, 413 from Content-Length) is then received as a clean response; without this, the server closes the socket on the
+        // unread body and the client sees a connection reset instead of the status. So a refusal test also proves the body was never read.
+        request.Headers.ExpectContinue = true;
+        if (token is not null)
+        {
+            request.Headers.Authorization = new("Bearer", token);
+        }
+
+        return request;
+    }
+
+    /// <summary>The echoed text of a <c>tools/call</c> answer, from the JSON or SSE body the transport answers with.</summary>
+    private static string ReadEchoText(string body)
+    {
+        var json = body.TrimStart().StartsWith('{')
+            ? body
+            : string.Join("\n", body.Split('\n').Select(l => l.TrimEnd('\r')).Where(l => l.StartsWith("data:", StringComparison.Ordinal)).Select(l => l[5..].TrimStart()));
+        using var doc = JsonDocument.Parse(json);
+        return doc.RootElement.GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString()!;
     }
 
     [Fact]
@@ -231,10 +376,10 @@ public sealed class McpHostContractTests
     [InlineData(true)]
     public async Task RealBffHost_AnonymousRequest_Returns401_WhateverTheKillSwitch(bool mcpEnabled)
     {
-        // UseSetting, not ConfigureAppConfiguration: AddMcpModule reads Mcp:Enabled while Program.cs registers services, and a
-        // ConfigureAppConfiguration source added here arrives after that read (both rows would silently run disabled).
-        using var factory = new CustomWebAppFactory().WithWebHostBuilder(builder =>
-            builder.UseSetting("Mcp:Enabled", mcpEnabled ? "true" : "false"));
+        // One host per kill-switch state, each a class fixture (McpOnHost, McpOffHost): Mcp:Enabled is read while Program.cs registers
+        // services, so it is set with UseSetting in the fixture's ConfigureWebHost (a ConfigureAppConfiguration source arrives after that
+        // read and both rows would silently run disabled). Each row proves the registration cannot abort start-up in its state.
+        CustomWebAppFactory factory = mcpEnabled ? _mcpOn : _mcpOff;
         using var client = factory.CreateClient();
 
         // The switch picked the right catalog, and with MCP enabled the real BFF-assembly tool scan ran without throwing (an
@@ -264,7 +409,7 @@ public sealed class McpHostContractTests
     [Fact]
     public async Task RealBffHost_ToolsList_WhenEnabledWithAValidToken_IsExactlyThePinnedTools()
     {
-        using var factory = new McpProgramHostFactory();
+        var factory = _factory;
         using var client = factory.CreateClient();
         using var request = new HttpRequestMessage(HttpMethod.Post, McpEndpoints.LegalOperationsRoute)
         {
@@ -309,13 +454,33 @@ public sealed class McpHostContractTests
                 "spaarke_get_matter_summary", // r2 task 032a
                 "spaarke_compose_email", // r2 task 040
                 "spaarke_send_email", // r2 task 040 (app-only)
+                "spaarke_show_record", // r3 task 012
+                "spaarke_get_record_card", // r3 task 012 (app-only)
+                "spaarke_search_record_lookup", // r3 task 025 (app-only)
+                "spaarke_create_record", // r3 task 024
+                "spaarke_get_record_draft", // r3 task 024 (app-only)
+                "spaarke_commit_record_create", // r3 task 026 (app-only)
+                "spaarke_update_record", // r3 task 042
+                "spaarke_save_record_changes", // r3 task 043 (app-only)
+                "spaarke_compute_deadlines", // rules-engine-r1 task 604
+                "spaarke_list_applicable_rules", // rules-engine-r1 task 604
+                "spaarke_explain_deadline", // rules-engine-r1 task 604
             ],
             "FR-01: tools/list returns exactly the pinned tools (each new tool task adds its row); the paging tool is spaarke_list_decision_page (task 022)");
 
         // tools/list is judged per tool policy for THIS caller (the SDK filter hides a tool the caller may not call), so a sixth tool behind a
         // stricter policy (e.g. SystemAdmin) would be invisible above. The catalog is the unfiltered set of the area.
-        factory.Services.GetRequiredService<McpToolCatalog>().ToolsFor(McpEndpoints.LegalOperationsArea).Select(t => t.ProtocolTool.Name)
+        // A profile-governed tool (FR-16, specialist-legal-agents-contracts-r2 tasks 011 and 020) is listed only for a caller whose agent profile
+        // names it, so it is absent above for a caller with none: the catalog holds the pinned tools PLUS exactly the governed ones.
+        var catalog = factory.Services.GetRequiredService<McpToolCatalog>();
+        var all = catalog.ToolsFor(McpEndpoints.LegalOperationsArea);
+        all.Where(t => !catalog.IsProfileGoverned(t)).Select(t => t.ProtocolTool.Name)
             .Should().BeEquivalentTo(names, "the area's catalog holds exactly the pinned tools, whatever the caller may see");
+        all.Where(catalog.IsProfileGoverned).Select(t => t.ProtocolTool.Name)
+            .Should().BeEquivalentTo(
+                ["spaarke_review_agreement", "spaarke_get_agreement_review", "spaarke_summarize_redline"], // specialist-legal-agents-contracts-r2 tasks 020, 021
+                "the governed tools are the contracts agent's, each a reviewed addition to this list");
+        names.Should().NotContain(all.Where(catalog.IsProfileGoverned).Select(t => t.ProtocolTool.Name), "a caller with no profile is not offered a governed tool");
     }
 
     /// <summary>
@@ -327,7 +492,7 @@ public sealed class McpHostContractTests
     [Fact]
     public void EveryToolSchema_HasOnlyStringEnums_BecauseCopilotDropsAToolWithANumericEnum()
     {
-        using var factory = new McpProgramHostFactory();
+        var factory = _factory;
         using var client = factory.CreateClient();
 
         var tools = factory.Services.GetRequiredService<McpToolCatalog>().ToolsFor(McpEndpoints.LegalOperationsArea);

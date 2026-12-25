@@ -2,6 +2,7 @@ import { IInputs, IOutputs } from './generated/ManifestTypes';
 import * as React from 'react';
 import { FluentProvider } from '@fluentui/react-components';
 import { PcfThemeHost, PCF_HOST_PROVIDER_STYLE } from '@spaarke/ui-components/dist/utils/pcfThemeHost';
+import { getColorSchemeClassName } from '@spaarke/ui-components/dist/utils/themeStorage';
 import { RelatedDocumentCount as RelatedDocumentCountComponent } from './RelatedDocumentCount';
 import { IRelatedDocumentCountProps } from './types';
 
@@ -71,7 +72,11 @@ export class RelatedDocumentCount implements ComponentFramework.ReactControl<IIn
     const content = React.createElement(RelatedDocumentCountComponent, props);
 
     // Wrap in FluentProvider with resolved theme (ADR-021)
-    return React.createElement(FluentProvider, { theme, style: PCF_HOST_PROVIDER_STYLE }, content);
+    return React.createElement(
+      FluentProvider,
+      { theme, className: getColorSchemeClassName(), style: PCF_HOST_PROVIDER_STYLE },
+      content
+    );
   }
 
   /**

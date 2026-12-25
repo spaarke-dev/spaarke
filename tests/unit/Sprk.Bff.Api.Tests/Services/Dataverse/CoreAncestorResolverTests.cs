@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Moq;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Services.Communication.Access;
 using Sprk.Bff.Api.Services.Dataverse;
 using Xunit;
 
@@ -416,6 +417,24 @@ public class CoreAncestorResolverTests
         await resolver.ResolveStampsAsync("sprk_communication", CommId);
 
         log.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning && e.Message.Contains("carries no core-ancestor stamp"));
+    }
+
+    [Fact]
+    public async Task PrivateMessageTarget_DerivesNothing_AndWarns()
+    {
+        var message = new Entity("sprk_communication", CommId);
+        message["sprk_regardingmatter"] = new EntityReference("sprk_matter", MatterId);
+        message[PrivateContextColumns.Matter] = new EntityReference("sprk_matter", MatterId);
+        var log = new CapturingLogger();
+        var resolver = new CoreAncestorResolver(
+            EntityServiceReturning(message).Object, Probe([.. CommunicationColumns, .. PrivateContextColumns.All]), log);
+
+        var result = await resolver.ResolveStampsAsync("sprk_communication", CommId);
+
+        result.Status.Should().Be(CoreAncestorStatus.NoAncestor);
+        result.Stamps.Should().BeEmpty();
+        log.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning && e.Message.Contains("is a private message"))
+            .Which.Message.Should().Contain("sprk_communication").And.Contain("nothing is derived from it");
     }
 
     [Fact]
@@ -886,7 +905,8 @@ public class CoreAncestorResolverTests
     {
         // sprk_todo has no sprk_regardingservicerequest, so a service-request ancestor cannot be stamped.
         // That is a real hole in child inheritance and must be reported, not silently dropped.
-        var resolver = Build(EntityServiceReturning(null), Probe(TodoColumns));
+        var log = new CapturingLogger();
+        var resolver = new CoreAncestorResolver(EntityServiceReturning(null).Object, Probe(TodoColumns), log);
         var child = new Entity("sprk_todo");
         var result = new CoreAncestorResult(
             CoreAncestorStatus.Derived,
@@ -898,6 +918,35 @@ public class CoreAncestorResolverTests
 
         unstampable.Should().Equal("sprk_regardingservicerequest");
         child.Contains("sprk_regardingservicerequest").Should().BeFalse();
+        // Data-onboarding task 015 step 3: the warning stays with the resolver after the stamp rule moved to Spaarke.Dataverse.
+        log.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning)
+            .Which.Message.Should().Contain("FR-26 gap").And.Contain("sprk_todo").And.Contain("sprk_regardingservicerequest");
+    }
+
+    [Fact]
+    public void ApplyStamps_FieldDictionary_WritesSkipsAndReportsLikeTheEntityOverload()
+    {
+        // Data-onboarding task 015 step 3: the dictionary overload calls the same shared rule and logs against the named host.
+        var log = new CapturingLogger();
+        var resolver = new CoreAncestorResolver(EntityServiceReturning(null).Object, Probe(TodoColumns), log);
+        var fields = new Dictionary<string, object>();
+        var result = new CoreAncestorResult(
+            CoreAncestorStatus.Derived,
+            [
+                new CoreAncestorStamp("sprk_project", "sprk_regardingproject", Guid.NewGuid()),
+                new CoreAncestorStamp("sprk_servicerequest", "sprk_regardingservicerequest", SrId),
+                new CoreAncestorStamp("sprk_matter", "sprk_regardingmatter", MatterId),
+            ],
+            null);
+
+        var unstampable = resolver.ApplyStamps(
+            fields, "sprk_todo", result, new HashSet<string>(TodoColumns, StringComparer.OrdinalIgnoreCase), "SPRK_PROJECT");
+
+        unstampable.Should().Equal("sprk_regardingservicerequest");
+        fields.Keys.Should().Equal("sprk_regardingmatter");
+        ((EntityReference)fields["sprk_regardingmatter"]).Id.Should().Be(MatterId);
+        log.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning)
+            .Which.Message.Should().Contain("FR-26 gap").And.Contain("sprk_todo");
     }
 
     [Fact]
@@ -981,6 +1030,35 @@ public class CoreAncestorResolverTests
         outcome.Unstampable.Should().ContainSingle().Which.Should().Be("sprk_regardingservicerequest");
         child.Contains("sprk_regardingservicerequest").Should().BeFalse(
             "writing a column sprk_todo does not have would fault the whole create");
+    }
+
+    [Fact]
+    public async Task DeriveForHostAsync_WhenTheHostCannotStoreADerivedAncestor_ReportsItUnstampableAndLogs()
+    {
+        // Data-onboarding task 015 step 3: DeriveForHostAsync applies the same shared stamp rule as ApplyStamps, but
+        // returns the stamps for the caller to emit instead of writing them.
+        var row = new Entity("sprk_communication", CommId);
+        row["sprk_regardingservicerequest"] = new EntityReference("sprk_servicerequest", SrId);
+
+        var calls = 0;
+        CoreAncestorResolver.EntityColumnProbe probe = (_, _) =>
+        {
+            calls++;
+            var columns = calls == 1 ? CommunicationColumns : TodoColumns; // target, then host
+            return Task.FromResult<IReadOnlySet<string>>(
+                new HashSet<string>(columns, StringComparer.OrdinalIgnoreCase));
+        };
+
+        var log = new CapturingLogger();
+        var resolver = new CoreAncestorResolver(EntityServiceReturning(row).Object, probe, log);
+
+        var outcome = await resolver.DeriveForHostAsync("sprk_todo", "sprk_communication", CommId);
+
+        outcome.Succeeded.Should().BeTrue();
+        outcome.Stamps.Should().BeEmpty();
+        outcome.Unstampable.Should().Equal("sprk_regardingservicerequest");
+        log.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning && e.Message.Contains("FR-26 gap"))
+            .Which.Message.Should().Contain("sprk_todo");
     }
 
     // ---------------------------------------------------------------------

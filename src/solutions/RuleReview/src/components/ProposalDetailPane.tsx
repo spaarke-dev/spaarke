@@ -80,10 +80,14 @@ const useStyles = makeStyles({
 
 export interface ProposalDetailPaneProps {
   proposal: ProposalView | null;
-  /** False when a call returned 403: the controls are hidden and the rule is only shown. */
-  canWrite: boolean;
-  /** False for a retired rule set (the server refuses changes to it). */
+  /** The server's `canEditRule` for the open rule set (ISS-076): false hides the edit controls and shows the rule only. */
+  canEdit: boolean;
+  /** The server's `canDecideRule` for the open rule set (ISS-076): false hides Accept and Reject. */
+  canDecide: boolean;
+  /** False for a retired rule set, and for a Procedure's with no Draft version (the server refuses changes to both). */
   editable: boolean;
+  /** The rules are a Procedure's and it is known to have no Draft version: says where to change them (#4571). */
+  noDraftVersion?: boolean;
   busy: boolean;
   /** The rule set's name: the firm description may not contain it (the server refuses a text that does). */
   ruleSetName?: string | null;
@@ -112,10 +116,13 @@ interface FormProps extends Omit<ProposalDetailPaneProps, 'proposal'> {
   proposal: ProposalView;
 }
 
-const RuleForm: React.FC<FormProps> = ({ proposal, canWrite, editable, busy, ruleSetName, firmRefusals, onAccept, onReject, onSave }) => {
+const RuleForm: React.FC<FormProps> = ({
+  proposal, canEdit, canDecide, editable, noDraftVersion, busy, ruleSetName, firmRefusals, onAccept, onReject, onSave,
+}) => {
   const s = useStyles();
   const def = ruleTypeDef(proposal.ruleType);
-  const mayEdit = canWrite && editable;
+  const mayEdit = canEdit && editable;
+  const mayDecide = canDecide && editable;
 
   const [params, setParams] = React.useState<ParamValues>(() => (def ? toParamValues(def, proposal.ruleBody) : {}));
   const [consequence, setConsequence] = React.useState<string>(proposal.consequence ?? '');
@@ -157,9 +164,11 @@ const RuleForm: React.FC<FormProps> = ({ proposal, canWrite, editable, busy, rul
     await onSave(proposal, edit);
   };
 
-  const decidable = mayEdit && !proposal.inForce && !dirty;
+  const decidable = mayDecide && !proposal.inForce && !dirty;
   const decideHint = proposal.inForce
-    ? 'This version is in force. Edit it to draft a new version.'
+    ? mayEdit
+      ? 'This version is in force. Edit it to draft a new version.'
+      : 'This version is in force.'
     : dirty
       ? 'Save or discard your edits before deciding.'
       : null;
@@ -366,41 +375,54 @@ const RuleForm: React.FC<FormProps> = ({ proposal, canWrite, editable, busy, rul
         </section>
       </div>
 
-      {mayEdit && (
+      {(mayEdit || mayDecide) && (
         <div className={s.actions} data-testid="detail-actions">
-          <Button appearance="primary" disabled={form.saveDisabled} onClick={() => void save()} data-testid="save-edit">
-            Save changes
-          </Button>
-          <Button disabled={busy || !dirty} onClick={reset} data-testid="reset-edit">
-            Discard changes
-          </Button>
+          {mayEdit && (
+            <>
+              <Button appearance="primary" disabled={form.saveDisabled} onClick={() => void save()} data-testid="save-edit">
+                Save changes
+              </Button>
+              <Button disabled={busy || !dirty} onClick={reset} data-testid="reset-edit">
+                Discard changes
+              </Button>
+            </>
+          )}
           <span className={s.spacer} />
-          <Button
-            appearance="secondary"
-            disabled={busy || !decidable || proposal.state === 'Rejected'}
-            onClick={() => onReject(proposal)}
-            data-testid="reject"
-          >
-            Reject
-          </Button>
-          <Button
-            appearance="primary"
-            disabled={busy || !decidable || proposal.state === 'Accepted'}
-            onClick={() => onAccept(proposal)}
-            data-testid="accept"
-          >
-            Accept
-          </Button>
+          {mayDecide && (
+            <>
+              <Button
+                appearance="secondary"
+                disabled={busy || !decidable || proposal.state === 'Rejected'}
+                onClick={() => onReject(proposal)}
+                data-testid="reject"
+              >
+                Reject
+              </Button>
+              <Button
+                appearance="primary"
+                disabled={busy || !decidable || proposal.state === 'Accepted'}
+                onClick={() => onAccept(proposal)}
+                data-testid="accept"
+              >
+                Accept
+              </Button>
+            </>
+          )}
         </div>
       )}
-      {mayEdit && decideHint && (
+      {mayDecide && decideHint && (
         <Text size={200} className={s.muted}>
           {decideHint}
         </Text>
       )}
-      {!canWrite && (
+      {(canEdit || canDecide) && noDraftVersion && (
+        <Text size={200} className={s.muted} data-testid="detail-no-draft">
+          This Procedure has no Draft version, so its rules cannot be changed here. Add a version in the Procedures page, then reload.
+        </Text>
+      )}
+      {!canEdit && !canDecide && (
         <Text size={200} className={s.muted} data-testid="detail-readonly">
-          Read only: you do not have the billing administrator right, so this rule cannot be changed.
+          Read only: you do not have the rights to change or decide this rule.
         </Text>
       )}
     </div>

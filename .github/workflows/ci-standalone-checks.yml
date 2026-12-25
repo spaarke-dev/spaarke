@@ -44,6 +44,8 @@ name: CI Standalone Checks
 #                                                                 Secure Record unit refusal, the owner-decision
 #                                                                 dry-run exit code), and the NativeCreate ribbon,
 #                                                                 ThemeSwitch ribbon and solution-publish scripts.
+#   rules-script-tests      (new)                                  Pester controls for the rules engine scripts in
+#                                                                 scripts/rules/ (#4508).
 #   agent-guard-tests       (new)                                  Must-fire/must-not-fire controls for the agent
 #                                                                 hooks (scripts/quality/*.py) and
 #                                                                 Remove-WorktreeSafe.ps1. Windows: junctions.
@@ -51,13 +53,22 @@ name: CI Standalone Checks
 #                                                                 core/engines/tests): the packaging lints, the
 #                                                                 contract catalogues, golden sets and key-term
 #                                                                 columns, and the review engines (#3772).
-#   trivy-fs                Security Scan (Trivy, SARIF)           Per-change Security-tab updates; reports only.
+#   trivy-fs                Security Scan (Trivy, SARIF)           Per-change findings (job summary + artifact);
+#                                                                 reports only.
 #
 # NOT REQUIRED. The master ruleset requires `Router` and `Client lint (type-aware ratchet)`
 # only; nothing here is added to it. A red job here never blocks a merge. That is why no job
 # carries `continue-on-error`: a job that fails must SHOW as failed (on a PR, in the run's
 # summary table; on master, as a quality alert). continue-on-error would also make
 # `needs.<job>.result` read `success`, which would hide the failure from the alerts job.
+#
+# RUN ONLY WHEN A DEPENDENCY CHANGED (2026-12-25, owner-approved CI cut). On a pull request,
+# agent-guard-tests, accelerator-tests, ontology-script-tests and owner-teams-script-tests run their tests
+# only when the pull request changes a path listed in the job's `changes` step (the git diff of the merge
+# commit against its base, as the CI runner scripts step does). The job itself still runs and reports
+# success; its step summary says the tests were not run. On push to master and on every other event, and
+# when the diff cannot be worked out, the tests run. A new dependency goes into that list: enforced by
+# tests/Spaarke.ArchTests/WorkflowPathGateGuardTests.cs.
 #
 # FAILURES ARE NEVER SILENT (owner requirement 2026-10-14):
 #   - Pull requests: each job's result is in the `Summary` job's step summary.
@@ -129,12 +140,22 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      PR_START_DELAY_SECONDS: 300
+      # Default 90 s since 2026-12-23 (300 s before; ci-self-hosting-r1 task 011). The repository variable
+      # CI_PR_START_DELAY_SECONDS overrides it with a whole number from 0 to 600; anything else gets the default.
+      PR_START_DELAY_DEFAULT: 90
+      PR_START_DELAY_SECONDS: ${{ vars.CI_PR_START_DELAY_SECONDS }}
     steps:
       - name: Wait (pull requests only)
         if: github.event_name == 'pull_request'
         shell: bash
-        run: sleep "$PR_START_DELAY_SECONDS"
+        run: |
+          delay="${PR_START_DELAY_SECONDS:-$PR_START_DELAY_DEFAULT}"
+          if [[ ! "$delay" =~ ^(0|[1-9][0-9]{0,2})$ ]] || (( delay > 600 )); then
+            echo "::warning::CI_PR_START_DELAY_SECONDS is not a whole number from 0 to 600; using $PR_START_DELAY_DEFAULT."
+            delay="$PR_START_DELAY_DEFAULT"
+          fi
+          echo "Waiting $delay seconds."
+          sleep "$delay"
 
   # --------------------------------------------------------------------------
   # Dependencies audit — moved verbatim from sdap-ci.yml's Code Quality job, plus one
@@ -255,6 +276,28 @@ jobs:
       - name: Publish BFF (Release)
         run: dotnet publish src/server/api/Sprk.Bff.Api/Sprk.Bff.Api.csproj -c Release -o ./publish/api --no-restore
 
+      # BFF package size (root CLAUDE.md section 10, .claude/rules/bff-hygiene.md item 4): 55 MB or more
+      # warns (architecture review), 60 MB or more fails. Measured as the zip of the publish
+      # folder, PDBs included, like scripts/Deploy-BffApi.ps1. Added 2026-12-23: until then the
+      # limit was prose only and nothing failed above it. The per-task delta against a fresh
+      # master build stays a task-execute duty; this is the absolute backstop.
+      - name: BFF package size (fail at 60 MB)
+        shell: bash
+        run: |
+          files=$(find ./publish/api -type f | wc -l)
+          (cd ./publish/api && zip -qr "$RUNNER_TEMP/bff-package.zip" .)
+          bytes=$(stat -c %s "$RUNNER_TEMP/bff-package.zip")
+          mb=$(awk "BEGIN { printf \"%.2f\", $bytes / 1048576 }")
+          echo "BFF package: $mb MB zipped, $files files" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$files" -lt 100 ]; then
+            echo "::error::BFF publish has only $files files: the publish is incomplete, so the size means nothing"; exit 1
+          fi
+          if [ "$bytes" -ge $((60 * 1048576)) ]; then
+            echo "::error::BFF package is $mb MB, at or above the 60 MB hard stop. Roll back or extract the addition, or get an ADR-029 amendment approved first (.claude/rules/bff-hygiene.md item 4)."; exit 1
+          elif [ "$bytes" -ge $((55 * 1048576)) ]; then
+            echo "::warning::BFF package is $mb MB, at or above 55 MB: architecture review required (.claude/rules/bff-hygiene.md item 4)."
+          fi
+
       # Master pushes only, so a pull request never carries a promotable build. sdap-ci.yml also
       # uploaded on PRs; deploy-promote.yml's blank `artifact_run_id` now searches master push runs
       # only (branch: master, event: push) and fails loudly when none carries the artifact.
@@ -349,6 +392,7 @@ jobs:
           name: compose-client-jest-results
           path: src/client/shared/Spaarke.Compose.Components/compose-client-jest-results.json
           if-no-files-found: warn
+          retention-days: 7
 
   # --------------------------------------------------------------------------
   # Client typecheck — the type-checking half of sdap-ci.yml's Client Quality job
@@ -501,20 +545,74 @@ jobs:
         with:
           sparse-checkout: |
             scripts/ci
+            scripts/common
             tests/scripts
+            .github/workflows
 
+      # Auth-V4-Operator-Script-Gates.Tests.ps1 (#4538): the secret-free gate in scripts/common and source guards
+      # on three operator scripts directly under scripts/ (cone mode includes a parent directory's files). `az` is
+      # replaced by a function; no Azure login, no network. A suite that does not load is counted in
+      # FailedContainersCount, not in FailedCount, so both are checked.
       - name: Pester
         shell: pwsh
         run: |
           Install-Module Pester -MinimumVersion 5.5.0 -Scope CurrentUser -Force -SkipPublisherCheck
           Import-Module Pester -MinimumVersion 5.5.0
-          $r = Invoke-Pester -Path tests/scripts/Master-Ci-Verdict.Tests.ps1 -Output Detailed -PassThru
-          if ($r.FailedCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
+          $r = Invoke-Pester -Path tests/scripts/Master-Ci-Verdict.Tests.ps1, tests/scripts/Select-BlockingFailures.Tests.ps1, tests/scripts/Unit-Test-Verdict.Tests.ps1, tests/scripts/Auth-V4-Operator-Script-Gates.Tests.ps1, tests/scripts/Runner-Health.Tests.ps1 -Output Detailed -PassThru
+          if ($r.FailedCount -gt 0 -or $r.FailedContainersCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
 
       # The mutation-nightly verdict (scripts/ci/summarize-mutation-report.py): only mutants on changed lines count,
-      # an unreadable diff fails closed (#1821). Temp git repos, no network.
-      - name: Mutation summary controls (unittest)
+      # an unreadable diff fails closed (#1821), and scripts/ci/mutation-scope.py: split, cap and carry-over. Temp git repos, no network. Also the fix-status column of the
+      # pinned dashboard (scripts/ci/render-issues-dashboard.py, #1820): pure functions, no network. And the
+      # runner-minutes report (scripts/ci/runner-minutes.py, tests/test_runner_minutes.py): `gh` is faked.
+      - name: scripts/ci controls (unittest)
         run: python3 -m unittest discover -s scripts/ci/tests -v
+
+      # ci-self-hosting-r1 tasks 030 and 031: the CI runner scripts. Registers no runner, signs in to nothing.
+      # Always: cloud-init.yaml equals what Build-CloudInit.py makes of its sources. The tool pins it carries also come
+      # from the workflow files, so any workflow change can make it stale. The slower tests run only when the scripts,
+      # a pin file or their Pester file change, and when the change cannot be determined.
+      - name: CI runner cloud-init is up to date
+        id: runner_scripts
+        shell: bash
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          git sparse-checkout add scripts/ci-runners .github/workflows
+          python3 scripts/ci-runners/Build-CloudInit.py --check
+          base="$BEFORE_SHA"
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            git fetch -q --depth=2 origin "$GITHUB_SHA"
+            base='HEAD^1'
+          elif [ -n "$base" ]; then
+            git fetch -q --depth=1 origin "$base" || base=''
+          fi
+          if [ -n "$base" ] && git diff --quiet "$base" HEAD -- scripts/ci-runners global.json .nvmrc tests/scripts/Deploy-CiRunners.Tests.ps1; then
+            echo "CI runner scripts unchanged: only cloud-init.yaml checked." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # The container test (ubuntu:24.04, about 2 minutes) covers the hooks, slot isolation, hostile slot files, an
+      # idempotent bootstrap, token handling, backup and restore, and the systemd units (parsed, not run). The large tool downloads are stand-ins; the scripts are the real ones.
+      - name: CI runner scripts (shellcheck, unittest, container test)
+        if: steps.runner_scripts.outputs.changed == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          shellcheck --severity=error scripts/ci-runners/*.sh scripts/ci-runners/hooks/*.sh scripts/ci-runners/tests/*.sh
+          python3 -m unittest discover -s scripts/ci-runners/tests
+          bash scripts/ci-runners/tests/test_hooks.sh
+
+      - name: CI runner deploy and redeploy scripts (Pester, az mocked)
+        if: steps.runner_scripts.outputs.changed == 'true'
+        shell: pwsh
+        run: |
+          Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPublisherCheck
+          Import-Module Pester -RequiredVersion 5.7.1
+          $r = Invoke-Pester -Path tests/scripts/Deploy-CiRunners.Tests.ps1, scripts/ci-runners/tests/Redeploy-CiRunner.Tests.ps1 -Output Detailed -PassThru
+          if ($r.FailedCount -gt 0 -or $r.FailedContainersCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
 
   # --------------------------------------------------------------------------
   # ontology-script-tests: the Pester controls for scripts/Apply-DoLanePolicies.ps1 (policy lint, the
@@ -528,6 +626,7 @@ jobs:
   # Set-FeatureRolePrivileges.Tests.ps1 (field-mapping-server-write-path-r1 task 046b) runs scripts/Set-FeatureRolePrivileges.ps1 whole in a child
   # pwsh against a test double of az and Invoke-RestMethod (tests/scripts/Set-FeatureRolePrivileges.Harness.ps1): no network, no token.
   # Check-TaskStatusDrift.Tests.ps1 (ebilling-r1 ISS-047 / iss015): the task-completion drift gate scripts/check-task-status-drift.ps1 and its id grammar, run in a child pwsh over a temp repo; no network.
+  # Test-SignalWriterRoles.Tests.ps1 (field-mapping-server-write-path-r1 #2612) reads the allow-list out of the real guard test, so tests/Spaarke.ArchTests is checked out too.
   # --------------------------------------------------------------------------
   ontology-script-tests:
     needs: start-delay
@@ -545,15 +644,43 @@ jobs:
             scripts
             config
             tests/scripts
+            tests/Spaarke.ArchTests
             src/server/api/Sprk.Bff.Api/Infrastructure/Dataverse
             src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/SecureRecordSetup
 
+      - name: Did a file these tests read change?
+        id: changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          paths=(
+            .github/workflows/ci-standalone-checks.yml                                          # this job
+            .gitattributes                                                                      # line endings and LFS of the checked-out files
+            scripts                                                                             # the scripts under test and the modules they load
+            config                                                                              # policy, grid and role definitions they read
+            tests/scripts                                                                       # the suites, harnesses and fixtures
+            tests/Spaarke.ArchTests/SignalWriterRoleGuardTests.cs                               # the allow-list Test-SignalWriterRoles reads
+            src/server/api/Sprk.Bff.Api/Infrastructure/Dataverse                                # owner-team classes, Apply-DoLanePolicies.Tests
+            src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/SecureRecordSetup  # privilege list, Set-BffDecisionRecordReaderRole.Tests
+          )
+          changed=true
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            if git fetch -q --depth=2 origin "$GITHUB_SHA" \
+              && git rev-parse -q --verify 'HEAD^2' > /dev/null \
+              && git diff --quiet --no-renames 'HEAD^1' HEAD -- "${paths[@]}"; then
+              changed=false
+              echo "Tests not run: this pull request changes no file they read." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+
       - name: Pester
+        if: steps.changes.outputs.changed != 'false'
         shell: pwsh
         run: |
           Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPublisherCheck
           Import-Module Pester -RequiredVersion 5.7.1
-          $r = Invoke-Pester -Path tests/scripts/Apply-DoLanePolicies.Tests.ps1, tests/scripts/Seed-BillingSystemPolicy.Tests.ps1, tests/scripts/Invoke-OntologyStampBackfill.Tests.ps1, tests/scripts/Deploy-Release.OntologyConfig.Tests.ps1, tests/scripts/Deploy-EbillingInvoiceReviewDetailColumn.Tests.ps1, tests/scripts/Set-FeatureRolePrivileges.Tests.ps1, tests/scripts/Set-BffDecisionRecordReaderRole.Tests.ps1, tests/scripts/Deploy-EbillingRolePrivileges.Tests.ps1, tests/scripts/Check-TaskStatusDrift.Tests.ps1 -Output Detailed -PassThru
+          $r = Invoke-Pester -Path tests/scripts/Apply-DoLanePolicies.Tests.ps1, tests/scripts/Seed-BillingSystemPolicy.Tests.ps1, tests/scripts/Invoke-OntologyStampBackfill.Tests.ps1, tests/scripts/Deploy-Release.OntologyConfig.Tests.ps1, tests/scripts/Deploy-EbillingInvoiceReviewDetailColumn.Tests.ps1, tests/scripts/Set-FeatureRolePrivileges.Tests.ps1, tests/scripts/Set-BffDecisionRecordReaderRole.Tests.ps1, tests/scripts/Deploy-EbillingRolePrivileges.Tests.ps1, tests/scripts/Deploy-EbillingBillingAdminRole.Tests.ps1, tests/scripts/Check-TaskStatusDrift.Tests.ps1, tests/scripts/Test-SignalWriterRoles.Tests.ps1 -Output Detailed -PassThru
           if ($r.FailedCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
 
   # --------------------------------------------------------------------------
@@ -572,6 +699,7 @@ jobs:
   # Assign/Share/Unshare/Reparent or a Delete that is not RemoveLink, over the same kind of mock.
   # Also scripts/Migrate-DirectMessagesToOwnerTeam.ps1 (field-mapping-server-write-path-r1 task 054c): the field-security
   # precondition, the Stamp pair rule, the Move assign invariant and the Direct team checks, over the same kind of mock.
+  # Also tests/scripts/Deploy-ControlPlane.Tests.ps1: the script does not make the Worker live while production's API stays behind.
   # Also three ribbon and publish script suites that no job ran before (2026-12-08): tests/scripts/Test-NativeCreateSurfaces.Tests.ps1
   # (field-mapping-server-write-path-r1: the generator output and the surface config agree for every NativeCreate table),
   # tests/scripts/Set-ThemeSwitchRibbon.Tests.ps1 and tests/scripts/Publish-SolutionComponents.Tests.ps1 (theme and record-modal r3).
@@ -600,13 +728,82 @@ jobs:
             src/server/api/Sprk.Bff.Api/Services/RecordCreation
             projects/spaarke-mda-darkmode-theme-r3/notes/ribbon-review
 
+      - name: Did a file these tests read change?
+        id: changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          paths=(
+            .github/workflows/ci-standalone-checks.yml                  # this job
+            .gitattributes                                              # line endings and LFS of the checked-out files
+            scripts                                                     # the scripts under test, their modules, the publish lint
+            config                                                      # owner and collaborator role definitions
+            tests/scripts                                               # the suites and the publish-lint allow-list
+            infrastructure/dataverse/ribbon                             # ribbon scripts, surface configs, fixtures
+            src/dataverse/solutions/SpaarkeMaster/Entities              # ribbons checked by the ribbon suites
+            src/dataverse/solutions/SpaarkeMaster/WebResources          # web resources the ThemeSwitch suite reads
+            src/dataverse/solutions/SpaarkeMaster/Other                 # Solution.xml
+            src/client/webresources/js                                  # ribbon web resource scripts
+            src/server/api/Sprk.Bff.Api/Services/RecordCreation         # RecordTableRules.cs
+            projects/spaarke-mda-darkmode-theme-r3/notes/ribbon-review  # the approved command-bar review
+          )
+          changed=true
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            if git fetch -q --depth=2 origin "$GITHUB_SHA" \
+              && git rev-parse -q --verify 'HEAD^2' > /dev/null \
+              && git diff --quiet --no-renames 'HEAD^1' HEAD -- "${paths[@]}"; then
+              changed=false
+              echo "Tests not run: this pull request changes no file they read." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+
+      - name: Pester
+        if: steps.changes.outputs.changed != 'false'
+        shell: pwsh
+        run: |
+          Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPublisherCheck
+          Import-Module Pester -RequiredVersion 5.7.1
+          $r = Invoke-Pester -Path tests/scripts/Set-CustomerOwnerTeams.Tests.ps1, tests/scripts/Set-ExternalCollaboratorRole.Tests.ps1, tests/scripts/Set-AccessMarkerFieldSecurity.Tests.ps1, tests/scripts/Set-ThreadFlagFieldSecurity.Tests.ps1, tests/scripts/Set-PrivateContextSchema.Tests.ps1, tests/scripts/Set-DocumentFilingMarkerSchema.Tests.ps1, tests/scripts/Migrate-DirectMessagesToOwnerTeam.Tests.ps1, tests/scripts/Test-NativeCreateSurfaces.Tests.ps1, tests/scripts/Set-ThemeSwitchRibbon.Tests.ps1, tests/scripts/Publish-SolutionComponents.Tests.ps1, tests/scripts/Deploy-ControlPlane.Tests.ps1 -Output Detailed -PassThru
+          if ($r.FailedCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
+
+  # --------------------------------------------------------------------------
+  # rules-script-tests: the Pester controls for the rules engine scripts in scripts/rules/ (#4508): the schema, team and
+  # role deployments, the release import and the DEV smoke test. Dataverse, Service Bus, the BFF and az are replaced in
+  # the tests; nothing connects to an environment (the import suite uses a listener on 127.0.0.1).
+  # Besides scripts and tests/scripts, the suites read config/ (the owner-role definitions), content/docketing/releases
+  # (the checked-in release matches its manifest) and the project's notes (the smoke test's portfolio table).
+  # From task 405h, Deploy-RulesEventSchema.Tests.ps1 also reads the environment variable definitions of SpaarkeMaster
+  # and searches src/server with `git grep`, which sees only what is checked out: without src/server that check is empty.
+  # A suite that does not load is counted in FailedContainersCount, not in FailedCount, so both are checked.
+  # Pester 5.7.1, the same pin as the other Pester jobs.
+  # --------------------------------------------------------------------------
+  rules-script-tests:
+    needs: start-delay
+    if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
+    name: Rules engine script tests (Pester)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          sparse-checkout: |
+            scripts
+            config
+            tests/scripts
+            content/docketing/releases
+            projects/spaarke-rules-engine-r1/notes
+            src/dataverse/solutions/SpaarkeMaster/environmentvariabledefinitions
+            src/server
+
       - name: Pester
         shell: pwsh
         run: |
           Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPublisherCheck
           Import-Module Pester -RequiredVersion 5.7.1
-          $r = Invoke-Pester -Path tests/scripts/Set-CustomerOwnerTeams.Tests.ps1, tests/scripts/Set-ExternalCollaboratorRole.Tests.ps1, tests/scripts/Set-AccessMarkerFieldSecurity.Tests.ps1, tests/scripts/Set-ThreadFlagFieldSecurity.Tests.ps1, tests/scripts/Set-PrivateContextSchema.Tests.ps1, tests/scripts/Set-DocumentFilingMarkerSchema.Tests.ps1, tests/scripts/Migrate-DirectMessagesToOwnerTeam.Tests.ps1, tests/scripts/Test-NativeCreateSurfaces.Tests.ps1, tests/scripts/Set-ThemeSwitchRibbon.Tests.ps1, tests/scripts/Publish-SolutionComponents.Tests.ps1 -Output Detailed -PassThru
-          if ($r.FailedCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
+          $r = Invoke-Pester -Path tests/scripts/Deploy-RulesEventSchema.Tests.ps1, tests/scripts/Deploy-RulesEventTypeSchema.Tests.ps1, tests/scripts/Deploy-RulesPolicyStoreSchema.Tests.ps1, tests/scripts/Deploy-RulesProcessingJobType.Tests.ps1, tests/scripts/Deploy-RulesProductContentOwnerTeam.Tests.ps1, tests/scripts/Deploy-RulesReminderTable.Tests.ps1, tests/scripts/Deploy-RulesSimulationTable.Tests.ps1, tests/scripts/Import-RulesRelease.Tests.ps1, tests/scripts/Invoke-RulesSmokeTest.Tests.ps1 -Output Detailed -PassThru
+          if ($r.FailedCount -gt 0 -or $r.FailedContainersCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
 
   # --------------------------------------------------------------------------
   # agent-guard-tests: the controls for the Claude Code hooks in scripts/quality/ (unittest) and
@@ -627,32 +824,71 @@ jobs:
             scripts/quality
             scripts/worktree
             scripts/ai-cost
+            scripts/deploy
+            .github/workflows
             tests/scripts
 
+      - name: Did a file these tests read change?
+        id: changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          paths=(
+            .github/workflows                                                # deploy and router workflows the suites read; this job
+            .gitattributes                                                   # line endings and LFS of the checked-out files
+            scripts/quality                                                  # the hooks and their unittests
+            scripts/worktree                                                 # worktree removal and clean-up scripts
+            scripts/ai-cost                                                  # spend-report.py, loaded by test_require_agent_model
+            scripts/deploy                                                   # Open-ProdDeployWindow.ps1
+            tests/scripts/Remove-WorktreeSafe.Tests.ps1                      # Pester suite
+            tests/scripts/Clean-AgentWorktrees.Tests.ps1                     # Pester suite
+            tests/scripts/Clean-DevMachine.Tests.ps1                         # Pester suite
+            tests/scripts/Assert-SpaDeployRef.Tests.ps1                      # Pester suite
+            tests/scripts/Open-ProdDeployWindow.Tests.ps1                    # Pester suite
+            .gitleaks.toml                                                   # test_secret_scan
+            .husky                                                           # test_secret_scan names the hooks
+            tests/Spaarke.ArchTests/ProjectFolderArchivePrefix.baseline.txt  # test_secret_scan names it
+          )
+          changed=true
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            if git fetch -q --depth=2 origin "$GITHUB_SHA" \
+              && git rev-parse -q --verify 'HEAD^2' > /dev/null \
+              && git diff --quiet --no-renames 'HEAD^1' HEAD -- "${paths[@]}"; then
+              changed=false
+              echo "Tests not run: this pull request changes no file they read." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+
       - name: Set up Python
+        if: steps.changes.outputs.changed != 'false'
         uses: actions/setup-python@v6
         with:
           python-version: '3.13'
 
       - name: Git identity for the temp repos the tests create
+        if: steps.changes.outputs.changed != 'false'
         shell: pwsh
         run: |
           git config --global user.name "ci"
           git config --global user.email "ci@users.noreply.github.com"
 
       - name: Hook tests (unittest)
+        if: steps.changes.outputs.changed != 'false'
         shell: pwsh
         run: python -m unittest discover -s scripts/quality/tests -v
 
-      # Remove-WorktreeSafe / Clean-AgentWorktrees (G-20, G-25) and the external SPA deploy-ref guard (G-28).
+      # Remove-WorktreeSafe / Clean-AgentWorktrees (G-20, G-25), Clean-DevMachine, the external SPA deploy-ref guard (G-28)
+      # and the production deploy window (az mocked).
       - name: Script guards (Pester)
+        if: steps.changes.outputs.changed != 'false'
         shell: pwsh
         run: |
           # Pinned like the other Pester jobs, so a new Pester major cannot silently change this job. (-MinimumVersion
           # installed the newest; Pester 6.2.0 fails these files at load on at least one dev machine.)
           Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPublisherCheck
           Import-Module Pester -RequiredVersion 5.7.1
-          $r = Invoke-Pester -Path tests/scripts/Remove-WorktreeSafe.Tests.ps1, tests/scripts/Clean-AgentWorktrees.Tests.ps1, tests/scripts/Assert-SpaDeployRef.Tests.ps1 -Output Detailed -PassThru
+          $r = Invoke-Pester -Path tests/scripts/Remove-WorktreeSafe.Tests.ps1, tests/scripts/Clean-AgentWorktrees.Tests.ps1, tests/scripts/Clean-DevMachine.Tests.ps1, tests/scripts/Assert-SpaDeployRef.Tests.ps1, tests/scripts/Open-ProdDeployWindow.Tests.ps1 -Output Detailed -PassThru
           if ($r.FailedCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
 
   # --------------------------------------------------------------------------
@@ -679,7 +915,31 @@ jobs:
             scripts/quality
             tests/fixtures/check-quote-parity
 
+      - name: Did a file these tests read change?
+        id: changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          paths=(
+            .github/workflows/ci-standalone-checks.yml  # this job
+            .gitattributes                              # line endings and LFS of the checked-out files
+            src/accelerators                            # the suites, engines, build scripts and corpus
+            scripts/quality                             # check-copilot-packages.py, run by the build gates
+            tests/fixtures/check-quote-parity           # quote-check cases shared with the BFF
+          )
+          changed=true
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            if git fetch -q --depth=2 origin "$GITHUB_SHA" \
+              && git rev-parse -q --verify 'HEAD^2' > /dev/null \
+              && git diff --quiet --no-renames 'HEAD^1' HEAD -- "${paths[@]}"; then
+              changed=false
+              echo "Tests not run: this pull request changes no file they read." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+
       - name: Pull the accelerator LFS files
+        if: steps.changes.outputs.changed != 'false'
         shell: bash
         run: |
           set -euo pipefail
@@ -691,34 +951,37 @@ jobs:
           fi
 
       - name: Set up Python
+        if: steps.changes.outputs.changed != 'false'
         uses: actions/setup-python@v6
         with:
           python-version: '3.13'
 
       - name: Install test dependencies
+        if: steps.changes.outputs.changed != 'false'
         # Pinned to the versions the suites are run with locally; python-docx 1.2+ is required by
         # build_contract_corpus.py (Document.add_comment).
         run: python -m pip install --quiet "lxml==6.1.3" "python-docx==1.2.0" "PyYAML==6.0.3" "jsonschema==4.26.0"
 
       - name: Build tests
+        if: steps.changes.outputs.changed != 'false'
         working-directory: src/accelerators/build/tests
         run: python -B -m unittest discover -s . -v
 
       - name: Engine tests
+        if: steps.changes.outputs.changed != 'false'
         working-directory: src/accelerators/core/engines
         run: python -B -m unittest discover -s tests -v
 
   # --------------------------------------------------------------------------
-  # trivy-fs: the per-change repository-filesystem scan from sdap-ci.yml's Security Scan job,
-  # so the Security tab keeps updating per PR and per master push (settings copied from
-  # docs/archive/workflows/sdap-ci.yml). It REPORTS, it never gates: the findings backlog is
-  # known (nightly-health.yml trivy-fs counts it), so exit-code is 0 and the job fails only
-  # when the scan itself errors. That is also the only case that raises an alert.
+  # trivy-fs: the per-change repository-filesystem scan from sdap-ci.yml's Security Scan job
+  # (settings copied from docs/archive/workflows/sdap-ci.yml). It REPORTS, it never gates: the
+  # findings backlog is known (nightly-health.yml trivy-fs counts it), so exit-code is 0 and no
+  # finding fails the job. It fails when the scan, or keeping its report, errors, and only then
+  # raises an alert.
   #
-  # The SARIF category is the one the legacy job published under, so existing code-scanning
-  # alerts continue as one series and are closed by the next scan instead of going stale.
-  # Uploading needs security-events: write, which fork and Dependabot PRs do not get: the upload
-  # step is continue-on-error and warns, so a missing permission is not a red check.
+  # The findings are listed in the job summary and the SARIF report is kept as a run artifact.
+  # Nothing is sent to the Security tab: code scanning is not available to a private repository
+  # on a personal account (ci-self-hosting-r1 FR-10).
   # --------------------------------------------------------------------------
   trivy-fs:
     needs: start-delay
@@ -726,9 +989,6 @@ jobs:
     name: Trivy filesystem scan (SARIF)
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    permissions:
-      contents: read
-      security-events: write
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -748,25 +1008,27 @@ jobs:
           skip-dirs: 'knowledge'
           trivyignores: '.trivyignore'
 
-      - name: Upload Trivy scan results to GitHub Security tab
-        id: upload
-        uses: github/codeql-action/upload-sarif@v4
-        if: always()
-        continue-on-error: true
-        with:
-          sarif_file: 'trivy-results.sarif'
-          category: '.github/workflows/sdap-ci.yml:security-scan'
+      # Reporting only: a table that cannot be built warns and does not change the job's result.
+      - name: Write Trivy findings table to the job summary
+        if: always() && hashFiles('trivy-results.sarif') != ''
+        shell: bash
+        run: |
+          python3 scripts/ci/trivy-sarif-summary.py trivy-results.sarif >> "$GITHUB_STEP_SUMMARY" || echo "::warning::Could not build the Trivy findings table; the report is in the run artifact."
 
-      - name: Warn when the upload failed
-        if: always() && steps.upload.outcome == 'failure'
-        run: echo "::warning::Trivy SARIF upload failed (fork and Dependabot PRs cannot write security-events). The scan itself ran."
+      - name: Keep Trivy SARIF as a run artifact
+        uses: actions/upload-artifact@v6
+        if: always() && hashFiles('trivy-results.sarif') != ''
+        with:
+          name: trivy-fs-results
+          path: trivy-results.sarif
+          retention-days: 7
 
   # --------------------------------------------------------------------------
   # One table of every job's result, so a PR shows what failed without opening each job.
   # --------------------------------------------------------------------------
   summary:
     name: Summary
-    needs: [dependency-audit, release-build, compose-client-gate, client-typecheck, pcf-eslint, verdict-script-tests, ontology-script-tests, owner-teams-script-tests, agent-guard-tests, accelerator-tests, trivy-fs]
+    needs: [dependency-audit, release-build, compose-client-gate, client-typecheck, pcf-eslint, verdict-script-tests, ontology-script-tests, owner-teams-script-tests, rules-script-tests, agent-guard-tests, accelerator-tests, trivy-fs]
     if: (always()) && github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -782,7 +1044,7 @@ jobs:
             echo
             echo "| Check | Result |"
             echo "|---|---|"
-            for j in dependency-audit release-build compose-client-gate client-typecheck pcf-eslint verdict-script-tests ontology-script-tests owner-teams-script-tests agent-guard-tests accelerator-tests trivy-fs; do
+            for j in dependency-audit release-build compose-client-gate client-typecheck pcf-eslint verdict-script-tests ontology-script-tests owner-teams-script-tests rules-script-tests agent-guard-tests accelerator-tests trivy-fs; do
               r="$(jq -r --arg j "$j" '.[$j].result' <<<"$NEEDS_JSON")"
               case "$r" in success) icon="✅" ;; *) icon="❌" ;; esac
               echo "| \`${j}\` | ${icon} ${r} |"
@@ -800,7 +1062,7 @@ jobs:
   # --------------------------------------------------------------------------
   alerts:
     name: Alert ${{ matrix.check }}
-    needs: [dependency-audit, release-build, compose-client-gate, client-typecheck, pcf-eslint, verdict-script-tests, ontology-script-tests, owner-teams-script-tests, agent-guard-tests, accelerator-tests, trivy-fs]
+    needs: [dependency-audit, release-build, compose-client-gate, client-typecheck, pcf-eslint, verdict-script-tests, ontology-script-tests, owner-teams-script-tests, rules-script-tests, agent-guard-tests, accelerator-tests, trivy-fs]
     if: always() && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -833,11 +1095,13 @@ jobs:
             job: ontology-script-tests
           - check: ci-standalone/owner-teams-script-tests
             job: owner-teams-script-tests
+          - check: ci-standalone/rules-script-tests
+            job: rules-script-tests
           - check: ci-standalone/agent-guard-tests
             job: agent-guard-tests
           - check: ci-standalone/accelerator-tests
             job: accelerator-tests
-          # Alerts only when the SCAN errors (the job is red); findings never turn it red.
+          # Alerts only when the job is red (the scan or keeping its report errored); findings never turn it red.
           - check: ci-standalone/trivy-fs
             job: trivy-fs
     steps:

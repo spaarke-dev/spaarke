@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="010" project="bff-performance-r1">
+  <metadata>
+    <title>Widen RecordOwnerLookupCache to the send and its job run</title>
+    <phase>1 Shared reads</phase>
+    <gate>after 003 and 021; uac-r2 review before merge</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies .cs code near access configuration (tags bff-api, caching)</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Security-adjacent cache scope over owner/team resolution; plan Risk Register item; uac-r2 review</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>C</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>003, 021</deps>
+    <tags>bff-api, caching, dataverse</tags>
+    <estimated-effort>3-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Route the send's repeated owning-team-of-business-unit and by-name business-unit/team lookups through the existing `RecordOwnerLookupCache`, with one cache per send request (inline part) and one per post-send job run (queued part), so each lookup runs once (spec FR-06).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the BFF's ownership resolution and request-scoped caches.</role>
+  <goal>In one send, the owning team of a business unit and each by-name business unit/team are resolved once in the request and once in the job run; not-found and ambiguous results are never kept; a test proves the counts.</goal>
+
+  <context>
+    <background>Measured: the owning team of the same business unit was resolved 4 times in one send and the by-name lookups ran on every archive (~0.6 s). Verification §4.7: `RecordOwnerLookupCache` already caches these reads per request and is the extension point (comment at RecordOwnershipResolver.cs ~:313); a second cache would be a second mechanism for security-configuration reads.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Dataverse/RecordOwnershipResolver.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationPostSendJobHandler.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/ChildRecordEndpoints.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Access/SecureChildReconciler.cs</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="003" status="pending">Budget baseline file this task lowers</dependency>
+      <dependency task="021" status="pending">Send path with the tail in the job (file ownership of CommunicationService.cs)</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-009">The cache widened in this task holds configuration reads only, for one request or one job run; it never keeps not-found or ambiguous results and never caches an authorization decision.</constraint>
+    <constraint source="project">No new cache class, service, DI registration or ITenantCache entry: use `RecordOwnerLookupCache.ForRequest(httpContext)` in the request and `new RecordOwnerLookupCache()` per job run, as the existing consumers do.</constraint>
+    <constraint source="project">Resolution results and refusals must be exactly as before for every send (same owner, same team, same refusal); only the number of reads changes.</constraint>
+    <constraint source="project">Before merge, send the change summary to the uac-r2 session for review and record its answer in task notes; measure the publish-size delta (root CLAUDE.md §10).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/adr/ADR-009-redis-caching.md</file>
+      <file>.claude/constraints/data.md</file>
+      <file>.claude/patterns/caching/request-cache.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>projects/bff-performance-r1/notes/reuse-scan.md</file>
+    </files>
+    <patterns>
+      <pattern name="request-scoped owner lookups" location="src/server/api/Sprk.Bff.Api/Api/ChildRecordEndpoints.cs">`OwnerConfigurationReads = RecordOwnerLookupCache.ForRequest(httpContext)` (~:328).</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Map every owner/team/BU lookup in the send's inline path and in the post-send job's stages (archive, participant index); list which bypass RecordOwnerLookupCache.</step>
+    <step order="2">Pass the request's cache through the inline path and a per-run cache through the job's stages.</step>
+    <step order="3">Test: one send (inline + job) resolves each lookup once per scope; a not-found/ambiguous result is re-read on the next call; results unchanged.</step>
+    <step order="4">Update the send budget baseline (task 003) to the lower counts.</step>
+    <step order="5">Request the uac-r2 review; record it.</step>
+    <step order="6">Build; run affected tests; measure publish size.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If widening the scope would change any resolution result or refusal (not just the read count), STOP and escalate to the owner and uac-r2 (root CLAUDE.md §6).</trigger>
+    <trigger>If uac-r2 asks for a different design, STOP and bring it to the owner rather than merging.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="dotnet">Build and test</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationPostSendJobHandler.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Communication/ (lookup-count tests)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">One send resolves the owning team of its business unit once inline and at most once in the job run.</criterion>
+    <criterion testable="true">By-name business-unit/team lookups run once per scope, not per archive step.</criterion>
+    <criterion testable="true">Negative: a not-found or ambiguous lookup is not kept; the next call reads again.</criterion>
+    <criterion testable="true">Negative: owners, teams and refusals are identical to before for the existing send tests.</criterion>
+    <criterion testable="true">The send budget baseline is lowered to the new counts; budget tests pass.</criterion>
+    <criterion testable="true">uac-r2 review recorded in task notes.</criterion>
+    <criterion testable="true">Test scope: the stated counts and the not-kept rule; anything beyond that needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+
+  <notes>Completed 2026-12-09 on a parallel branch: `notes/task-010-notes.md`. Per send, R4 reads go from 2 (3 with the thread
+  create) to 1 in the request, and from 6 to 1 in the job run. Budget `communication-send.dataverse`: 22 to 10. A job run uses
+  `RecordOwnerLookupCache.ForJobRun()` (the request rule) instead of `new RecordOwnerLookupCache()`, so "not found" is never kept.
+  The uac-r2 review is still pending: the summary is in the notes, for the coordinator to send. TASK-INDEX is left to the
+  coordinator.</notes>
+</task>

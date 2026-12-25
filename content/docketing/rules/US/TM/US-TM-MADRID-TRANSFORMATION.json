@@ -1,0 +1,53 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "US-TM-MADRID-TRANSFORMATION",
+  "version": 1,
+  "title": "US Madrid extension of protection: transformation after the international registration is cancelled",
+  "description": "Draft - not counsel-verified. Authored by task 207 (no legacy rule). When the international registration is cancelled at the request of the office of origin (the basic mark ceased within its five-year dependency), the US extension of protection is cancelled with it, and the holder may transform it into an application under Section 1 or 44 that keeps the international registration date (or the date of the subsequent designation) within 3 months after the date the international registration was cancelled (15 U.S.C. 1141j(c); 37 CFR 7.31). The base date of the Action is that cancellation date. Whether to transform is the client's decision (close as Waived). The transformed application is a new right (XX-TM-TRANS, link TM_TRANSFORM_SOURCE); its own deadlines run under the national rules.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "authored-draft",
+  "gaps": ["G207-14"],
+  "effective": { "from": "2003-11-02" },
+  "governingDate": { "kind": "actionBaseDate" },
+  "scope": { "offices": ["US"], "ipTypes": ["TRADEMARK"] },
+  "match": {
+    "trigger": "US.TM.MADRID.IR.CANCELLED",
+    "tests": [{ "attr": "asset.filingType.code", "test": "in", "values": ["XX-TM-MD"] }]
+  },
+  "hitPolicy": "Unique",
+  "slot": "US-TM-MADRID-TRANSFORMATION",
+  "members": [
+    {
+      "key": "transform",
+      "taskType": "TM.MADRID.TRANSFORMATION",
+      "class": "Recommended",
+      "closureGroup": "TRANSFORM",
+      "closeMode": "confirm",
+      "activation": { "on": "trigger" },
+      "gate": "Auto",
+      "formula": [
+        { "op": "anchor", "kind": "actionBaseDate" },
+        { "op": "plus", "period": "P3M" },
+        { "op": "roll", "mode": "forward", "calendar": "USPTO" }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "TRANSFORM",
+      "policy": "firstCompletes",
+      "closeGate": "Confirm",
+      "closingActions": [
+        { "actionTypeCode": "US.TM.TRANSFORMATION.FILED", "closeOutcome": "Completed", "target": "allOpen" }
+      ]
+    }
+  ],
+  "sources": [
+    { "authorityCode": "15USC1141J", "part": "offset", "member": "transform", "locator": "15 U.S.C. 1141j(c)" },
+    { "authorityCode": "37CFR7.31", "part": "offset", "member": "transform", "locator": "37 CFR 7.31" },
+    { "authorityCode": "37CFR2.196", "part": "extension", "locator": "37 CFR 2.196" },
+    { "authorityCode": "TMEP-1904.09", "part": "general", "locator": "TMEP 1904.09" }
+  ]
+}

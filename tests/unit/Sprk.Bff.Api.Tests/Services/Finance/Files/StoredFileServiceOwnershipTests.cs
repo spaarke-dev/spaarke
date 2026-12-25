@@ -35,6 +35,8 @@ public sealed class StoredFileServiceOwnershipTests
         StoredFileParentKind.Invoice => StoredFilePurpose.InvoiceSupportingFile,
         StoredFileParentKind.ProcedureVersion => StoredFilePurpose.ProcedureSource,
         StoredFileParentKind.BillingExport => StoredFilePurpose.ExportFile,
+        StoredFileParentKind.RuleSet => StoredFilePurpose.RulesReleaseBundle,
+        StoredFileParentKind.RuleSimulation => StoredFilePurpose.RulesSimulationReport,
         _ => throw new ArgumentOutOfRangeException(nameof(kind)),
     };
 
@@ -56,7 +58,15 @@ public sealed class StoredFileServiceOwnershipTests
         var purpose = PurposeOf(parent.Kind);
         if (path == CreatePath.Upload)
         {
-            rig.Probe.Grant(parent.EntitySet, parent.Id, Spaarke.Dataverse.AccessRights.Write);
+            if (parent.Kind == StoredFileParentKind.ProcedureVersion)
+            {
+                rig.GrantVersion(parent.Id, Guid.NewGuid());
+            }
+            else
+            {
+                rig.Probe.Grant(parent.EntitySet, parent.Id, Spaarke.Dataverse.AccessRights.Write);
+            }
+
             return await rig.Service.UploadForCallerAsync(
                 StoredFileRig.Caller(), "token", purpose, parent, "a.pdf", "application/pdf", new MemoryStream(Pdf), CancellationToken.None);
         }

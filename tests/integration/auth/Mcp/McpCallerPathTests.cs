@@ -39,8 +39,8 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
-using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -330,6 +330,14 @@ public sealed class McpCallerPathTests
             ["spaarke_complete_task"] = ["idempotencyKey", "taskId"], // r2 task 036
             ["spaarke_search_documents"] = ["entityId", "entityType", "limit", "offset", "query"], // r2 task 022
             ["spaarke_find_records"] = ["limit", "offset", "query", "recordTypes"], // r2 task 022
+            ["spaarke_show_record"] = ["record", "recordType"], // r3 task 012
+            ["spaarke_get_record_card"] = ["recordId", "recordType"], // r3 task 012
+            ["spaarke_search_record_lookup"] = ["field", "query", "recordType"], // r3 task 025 (app-only)
+            ["spaarke_create_record"] = ["fields", "files", "idempotencyKey", "recordType"], // r3 task 024
+            ["spaarke_get_record_draft"] = ["draftId"], // r3 task 024 (app-only)
+            ["spaarke_commit_record_create"] = ["action", "draftId", "idempotencyKey", "payload"], // r3 task 026 (app-only)
+            ["spaarke_update_record"] = ["changes", "files", "idempotencyKey", "record", "recordType"], // r3 task 042
+            ["spaarke_save_record_changes"] = ["action", "draftId", "fields", "idempotencyKey", "lookupPicks", "saveFile"], // r3 task 043 (app-only)
             ["spaarke_get_briefing"] = ["dueWithinDays", "recencyHours"], // r2 task 034
             ["spaarke_start_analysis"] = ["documentId", "idempotencyKey", "name", "playbookId"], // r2 task 031
             ["spaarke_get_analysis"] = ["analysisId"], // r2 task 031
@@ -340,6 +348,12 @@ public sealed class McpCallerPathTests
             ["spaarke_get_matter_summary"] = ["idempotencyKey", "matterId"], // r2 tasks 032a, 032c
             ["spaarke_compose_email"] = ["body", "cc", "matterId", "subject", "suggestedDocumentIds", "to"], // r2 task 040
             ["spaarke_send_email"] = ["attachmentDocumentIds", "body", "bodyFormat", "cc", "idempotencyKey", "regardingEntityType", "regardingId", "subject", "to"], // r2 task 040 (app-only)
+            ["spaarke_review_agreement"] = ["documentId", "idempotencyKey", "practice", "side"], // specialist-legal-agents-contracts-r2 task 020 (profile-governed)
+            ["spaarke_get_agreement_review"] = ["runId"], // specialist-legal-agents-contracts-r2 task 020 (profile-governed)
+            ["spaarke_summarize_redline"] = ["documentId", "idempotencyKey", "practice", "side"], // specialist-legal-agents-contracts-r2 task 021 (profile-governed)
+            ["spaarke_compute_deadlines"] = ["actionId", "asOfDate", "familyId", "rightId"], // rules-engine-r1 task 604
+            ["spaarke_list_applicable_rules"] = ["actionId", "asOfDate", "familyId", "rightId"], // rules-engine-r1 task 604
+            ["spaarke_explain_deadline"] = ["taskId"], // rules-engine-r1 task 604
         }, options => options.WithStrictOrdering());
     }
 

@@ -160,13 +160,31 @@ internal static class CommunicationOpenThreadGate
     /// byte for byte (the query included): <see cref="ExternalVisibility"/>'s communication-node rule calls it that way.
     /// </summary>
     internal static async Task<HashSet<Guid>> ReadVisibleCommunicationIdsAsync(
-        IEnumerable<Guid> communicationIds, RowQuery query, CancellationToken ct, bool hideRestrictedAccess)
+        IEnumerable<Guid> communicationIds, RowQuery query, CancellationToken ct, bool hideRestrictedAccess) =>
+        (await ReadVisibleCommunicationIdsAsync(communicationIds, query, hideRestrictedAccess, ct).ConfigureAwait(false)).Visible;
+
+    /// <summary>
+    /// <see cref="ReadVisibleCommunicationIdsAsync(IEnumerable{Guid}, RowQuery, CancellationToken, bool)"/> that also answers
+    /// WHY a communication with the opt-in veto is not visible (messaging-communication-app-r4 task 005, decision B from
+    /// unified-access-control-r2 2026-12-09): <see cref="CommunicationVisibilityRead.Vetoed"/> holds each asked communication
+    /// whose OWN Access Permission is not NotNarrowed (Restricted or unreadable), whose re-file of its email documents is not
+    /// finished (<see cref="DocumentFilingPendingField"/> set or absent), or whose row did not come back (unreadable, including
+    /// <see cref="UnreadableLink"/>). It is decided BEFORE the internal-only test, so an internal-only communication that is also
+    /// narrowed is vetoed. A communication that is hidden only because it is internal-only or has no Open thread is not vetoed.
+    /// Without <paramref name="hideRestrictedAccess"/> the veto columns are not read and <see cref="CommunicationVisibilityRead.Vetoed"/>
+    /// is empty. The visible set, the query and the requests are exactly those of the overload above.
+    /// </summary>
+    internal static async Task<CommunicationVisibilityRead> ReadVisibleCommunicationIdsAsync(
+        IEnumerable<Guid> communicationIds, RowQuery query, bool hideRestrictedAccess, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(communicationIds);
         ArgumentNullException.ThrowIfNull(query);
 
-        var distinct = communicationIds.Where(id => id != Guid.Empty && id != UnreadableLink).Distinct().ToList();
+        var asked = communicationIds.Where(id => id != Guid.Empty).Distinct().ToList();
+        var distinct = asked.Where(id => id != UnreadableLink).ToList();
         var threadOf = new Dictionary<Guid, Guid>();
+        var returned = new HashSet<Guid>();
+        var vetoed = new HashSet<Guid>();
         var select = $"{CommunicationPkField},{CommunicationInternalOnlyFloor.InternalOnlyField},{MessageThreadLookupValue}"
                      + (hideRestrictedAccess ? $",{AccessPermissionField},{DocumentFilingPendingField}" : string.Empty);
         var communicationChunks = await ReadChunksAsync(distinct, (chunk, c) => query(CommunicationSet,
@@ -178,29 +196,53 @@ internal static class CommunicationOpenThreadGate
             foreach (var row in rows)
             {
                 if (TryGuid(row, CommunicationPkField) is not { } id || id == Guid.Empty || !chunk.Contains(id)) continue;
-                if (!(row.TryGetValue(CommunicationInternalOnlyFloor.InternalOnlyField, out var flag) && flag.ValueKind == JsonValueKind.False))
-                    continue;
+                returned.Add(id);
+                // The veto is decided BEFORE the internal-only test (decision B), so an internal-only communication that is also
+                // narrowed or filing-pending is vetoed, not merely hidden.
                 if (hideRestrictedAccess && ExternalDocumentNarrowing.AccessPermissionOf(
                         row.TryGetValue(AccessPermissionField, out var access) ? access : null) != DocumentPermission.NotNarrowed)
+                {
+                    vetoed.Add(id);
                     continue; // task 160: a Restricted or unreadable communication hides what comes from it
+                }
+
                 if (hideRestrictedAccess && !DocumentFilingFinished(row))
+                {
+                    vetoed.Add(id);
                     continue; // task 154 (R1-2): an unfinished re-file of its email documents hides them, fail closed
+                }
+
+                if (!(row.TryGetValue(CommunicationInternalOnlyFloor.InternalOnlyField, out var flag) && flag.ValueKind == JsonValueKind.False))
+                    continue;
                 if (TryGuid(row, MessageThreadLookupValue) is not { } threadId || threadId == Guid.Empty) continue;
                 threadOf[id] = threadId;
             }
         }
 
+        // Decision B: a communication whose row did not come back cannot be read, so with the veto it counts as vetoed.
+        if (hideRestrictedAccess)
+            vetoed.UnionWith(asked.Where(id => !returned.Contains(id)));
+
         if (threadOf.Count == 0)
         {
-            return new HashSet<Guid>();
+            return new CommunicationVisibilityRead(new HashSet<Guid>(), vetoed);
         }
 
         // THE 065 thread read, unchanged, once per chunk of distinct thread ids (each call is one request).
         var threadChunks = await ReadChunksAsync(threadOf.Values.Distinct().ToList(),
             (chunk, c) => ReadOpenThreadIdsAsync(chunk, (odata, c2) => query(ThreadSet, odata, c2), c), ct).ConfigureAwait(false);
         var openThreads = threadChunks.SelectMany(t => t.Result).ToHashSet();
-        return threadOf.Where(kv => openThreads.Contains(kv.Value)).Select(kv => kv.Key).ToHashSet();
+        return new CommunicationVisibilityRead(
+            threadOf.Where(kv => openThreads.Contains(kv.Value)).Select(kv => kv.Key).ToHashSet(), vetoed);
     }
+
+    /// <summary>
+    /// The answer of <see cref="ReadVisibleCommunicationIdsAsync(IEnumerable{Guid}, RowQuery, bool, CancellationToken)"/>: the
+    /// communications a non-internal caller may see (<see cref="Visible"/>, THE 065 rule plus the opt-in veto) and, among the
+    /// rest, those the opt-in veto hid (<see cref="Vetoed"/>: own Access Permission narrowed or unreadable, filing pending, or
+    /// not returned). A communication in neither set is hidden only because it is internal-only or has no Open thread.
+    /// </summary>
+    internal sealed record CommunicationVisibilityRead(HashSet<Guid> Visible, HashSet<Guid> Vetoed);
 
     /// <summary>
     /// Chunks of one read level in flight at once (unified-access-control-r2 task 188, cost round): the

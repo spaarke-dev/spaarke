@@ -1,13 +1,13 @@
 ---
-source: https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/plugin-mcp-apps-ui-guidelines
-fetched: 2026-05-14
+source: https://learn.microsoft.com/en-us/plugins/plugin-mcp-apps-ui-guidelines
+fetched: 2026-12-11
 ---
 
-# User experience guidelines for MCP apps in declarative agents for Microsoft 365 Copilot
-
-> Microsoft Learn page metadata: `ms.date: 2026-03-06`, `updated_at: 2026-05-12`, `git_commit_id: 29ee91a4caf1dc5765bfc91e81935402f308fc58`.
+# User experience guidelines for MCP apps in declarative agents for Microsoft 365 Copilot | Microsoft Learn
 
 This guide provides user experience (UX) guidance for developers building MCP-based UI experiences in Microsoft 365 Copilot. It covers patterns for creating native, coherent, and task-focused interactions that integrate smoothly into the conversational flow in Copilot.
+
+---
 
 ## UX principles
 
@@ -23,9 +23,9 @@ Building a great Copilot agent with the MCP based rich UI means delivering a foc
 
 Avoid porting your full application experience into Copilot. Instead, identify high-value, atomic capabilities that can be exposed as tools. Each capability should:
 
-- Require only the minimum necessary inputs
-- Return structured, reliable outputs
-- Enable model to confidently determine the next step
+- Require only the minimum necessary inputs.
+- Return structured, reliable outputs.
+- Enable the model to confidently determine the next step.
 
 ### Design to feel native to Copilot
 
@@ -47,6 +47,8 @@ Adapt the visual footprint of your UI to the user's immediate need.
 - Use the inline widget for glanceable summaries and high-level actions.
 - Use the expanded view for tasks where the user needs a larger real estate to work alongside the chat.
 
+---
+
 ## Chat surfaces
 
 Chat surfaces are the primary way users interact with agents built using the Copilot Apps SDK, defining how an app appears and behaves within the Copilot conversation.
@@ -61,11 +63,17 @@ When designing for Copilot, follow these core principles:
 Copilot currently supports two primary chat surfaces. Each surface serves a distinct purpose and should be chosen based on the complexity and depth of the interaction.
 
 - All apps must support **inline mode**, where inline widgets appear before the generated model response.
-- **Side-by-side mode** is an optional surface that can be used when richer interactions are needed.
+- **Side‑by‑side mode** is an optional surface that can be used when richer interactions are needed.
+
+*(image not included in this snapshot: An image comparing inline mode with side-by-side mode in Copilot chat)*
+
+---
 
 ### Inline mode
 
-Inline mode is the default, in-conversation chat surface in Copilot. Inline is not a mini-application. It enhances conversation, it does not replace it.
+Inline mode is the default, in‑conversation chat surface in Copilot. Inline is not a mini-application. It enhances conversation, it does not replace it.
+
+*(image not included in this snapshot: Examples of widgets in inline mode)*
 
 #### When to use inline mode
 
@@ -78,17 +86,25 @@ Inline is recommended for:
 
 Inline experiences should remain concise and ideally fit within a single scroll of the response.
 
+---
+
 #### Inline mode layout
+
+*(image not included in this snapshot: Inline mode layout in Copilot chat)*
 
 - **Agent header:** Identifies the responding agent and establishes context.
 - **Inline widget:** Used to display structured content, previews, or action controls.
-- **Model response:** A short, model-generated message shown after the widget to suggest edits, next steps and related actions.
+- **Model response:** A short, model-generated message shown after the widget to suggests edits, next steps and related actions.
+
+---
 
 #### Inline widget
 
 Inline widgets appear directly within the chat flow, allowing users to view information and take action without leaving the conversation. They provide quick confirmations, simple actions, or visual aids.
 
-- **Title:** Include a title if your card is document-based or contains items with a parent element.
+*(image not included in this snapshot: Widget layout inside Copilot chat)*
+
+- **Title:** Include a title if your card is document-based or contains items with a parent element
 - **Expand to side-by-side view:** Use to open a side-by-side mode if the card contains rich media or interactivity.
 - **Actions:** Limit to two actions, placed at bottom of card. Actions should perform either a conversation turn or a tool call.
 
@@ -117,7 +133,11 @@ Use side-by-side mode when the experience requires:
 - Workspace-level interaction beyond a single scroll
 - If the task can be completed in a concise, single-turn interaction, use inline mode instead.
 
+---
+
 #### Side-by-side layout
+
+*(image not included in this snapshot: Side-by-side layout in Copilot chat)*
 
 - **Conversation pane:** The Copilot chat that remains the primary source of intent and control.
 - **Chiclet card:** When side-by-side mode is active, the original inline widget collapses into a compact card in the conversation, preserving context with the expanded workspace.
@@ -130,10 +150,16 @@ Use side-by-side mode when the experience requires:
 - **Keep workspace contextual:** Side-by-side mode provides a focused, task-specific workspace - not a full application shell. Avoid global navigation, multi-tab systems, settings panels, or unrelated features. If the experience resembles your entire SaaS product, it exceeds scope.
 - **Preserve chat as primary:** The conversation remains the source of intent and control. Users must be able to continue chatting while Side-by-side mode is open, ask clarifying questions mid-task and see Copilot reasoning alongside their workspace.
 - **Scope to the active task:** Side-by-side mode should support a single coherent workflow. Avoid switching between unrelated entities and launching nested experiences. If multiple workflows are needed, split into separate surfaces or actions.
-- **Make state explicit:** Side-by-side interactions must provide clear system feedback like loading state, disabled state, success confirmation, error state with recovery option. Never rely on model text alone to communicate system status.
+- **Make state explicit:** Inline interactions must provide clear system feedback like loading state, disabled state, success confirmation, error state with recovery option. Never rely on model text alone to communicate system status.
 - **Maintain progressive escalation:** Side-by-side mode should be entered intentionally. Do not default to side-by-side for simple previews or quick confirmations.
 
+---
+
 ## Best practices
+
+*(image not included in this snapshot: A screenshot of a widget with a Download button)*
+
+*(image not included in this snapshot: A screenshot of FluentUI components in a widget)*
 
 ### ✅ Preserve conversational flow
 
@@ -143,6 +169,10 @@ Keep inline widgets lightweight and action-oriented. Support up to two primary a
 
 Inline experiences should feel like a natural extension of Copilot. Use Copilot-aligned [Fluent 2](https://fluent2.microsoft.design/) components, spacing, typography, and tokens to ensure visual and interaction consistency.
 
+*(image not included in this snapshot: A screenshot of a widget with an 'Opening Document' indicator)*
+
+*(image not included in this snapshot: A screenshot of a widget that mimics a full application)*
+
 ### ✅ Provide widget state handling
 
 Widgets must provide clear system feedback like loading state, disabled state, success confirmation, and error state with recovery option.
@@ -150,6 +180,10 @@ Widgets must provide clear system feedback like loading state, disabled state, s
 ### ❌ Don't use a widget to resemble a full application
 
 Inline mode should feel like a natural extension of chat, not an entire application embedded inside it.
+
+*(image not included in this snapshot: A screenshot of a widget with a natural language prompt)*
+
+*(image not included in this snapshot: A screenshot of a widget with multiple tabs)*
 
 ### ❌ Don't duplicate Copilot features in the widget
 
@@ -159,6 +193,10 @@ Avoid recreating chat capabilities (prompt input, suggestions, reasoning summari
 
 Widgets should not contain multiple tabs, or deeper navigation. Consider splitting these into separate cards or tool actions.
 
+*(image not included in this snapshot: A screenshot of a widget with a large scroll bar)*
+
+*(image not included in this snapshot: A screenshot of a widget that duplicates content in the model text)*
+
 ### ❌ Avoid large, scroll-heavy layouts
 
 Inline widgets should be concise and glanceable. Avoid vertical scroll within the widget. Height should feel widget-sized, not application-sized. If content requires scrolling, complex tables, or detailed editing, transition to side-by-side mode.
@@ -167,17 +205,56 @@ Inline widgets should be concise and glanceable. Avoid vertical scroll within th
 
 Do not repeat the same information in both the widget and the model message.
 
+---
+
 ## Visual design guidelines
 
 Visual and interaction consistency is critical to Copilot's user experience. Apps are expected to align with the Fluent design system so that users experience predictable behavior, familiar controls, and consistent experiences across apps. This consistency helps users build trust, move confidently between workflows, and safely take action across multiple apps within Copilot.
 
 ### Fluent Copilot theme guidelines
 
-Create beautiful, cohesive Microsoft experiences using the Fluent 2 UI kits. Built in Figma, the Fluent 2 UI kits contain design assets that map to the code libraries.
+Create beautiful, cohesive Microsoft experiences using the Fluent 2 UI kits. Built in Figma, the Fluent 2 UI kits contain design assets that map to the code libraries. That means seamless handoff from design to development.
 
-- **Color:** [Fluent 2 > Color](https://fluent2.microsoft.design/color)
-- **Button:** [Fluent 2 > Button](https://fluent2.microsoft.design/components/web/react/core/button/usage)
-- **Typography:** [Fluent 2 > Typography](https://fluent2.microsoft.design/typography)
-- **Radius:** [Fluent 2 > Shapes](https://fluent2.microsoft.design/shapes#corner-radius)
-- **Spacing:** Global padding of an app card should be 24 pixels.
-- **Iconography:** [Fluent 2 > Iconography](https://fluent2.microsoft.design/iconography)
+#### Color
+
+[Fluent 2 > Color](https://fluent2.microsoft.design/color) *(image not included in this snapshot: A screenshot of various shades of blue, labeled 60, 70, 80, 90, 100)*
+
+#### Button
+
+[Fluent 2 > Button](https://fluent2.microsoft.design/components/web/react/core/button/usage) *(image not included in this snapshot: A screenshot of various Fluent button components)*
+
+#### Typography
+
+[Fluent 2 > Typography](https://fluent2.microsoft.design/typography) *(image not included in this snapshot: A screenshot of various text sizes and styles)*
+
+#### Radius
+
+[Fluent 2 > Shapes](https://fluent2.microsoft.design/shapes#corner-radius) *(image not included in this snapshot: A screenshot of corner radiuses on a rectangle shape)*
+
+#### Spacing
+
+Global padding of an app card should be 24 pixels. *(image not included in this snapshot: A screenshot of padding around a card)*
+
+#### Iconography
+
+[Fluent 2 > Iconography](https://fluent2.microsoft.design/iconography) *(image not included in this snapshot: A screenshot of various Fluent icons)*
+
+## Related content
+
+- [Add MCP apps to declarative agents in Microsoft 365 Copilot](https://learn.microsoft.com/en-us/plugins/plugin-mcp-apps)
+- [Fluent 2](https://fluent2.microsoft.design/)
+
+---
+
+## Feedback
+
+ Was this page helpful?
+         No
+
+ Need help with this topic?
+
+ Want to try using Ask Learn to clarify or guide you through this topic?
+
+---
+
+-   Last updated on  2026-11-16

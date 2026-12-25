@@ -4,6 +4,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Tests.Api.Office;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
@@ -23,7 +24,15 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 /// </remarks>
 [Trait("status", "task-138-word-add-in-r1")]
 public class OfficeEmailReSaveNotStoredTests
+    : SharedHostTest<OfficeVersionSaveSharedHost>, IClassFixture<OfficeVersionSaveSharedHost>
 {
+    // bff-test-host-sharing-r1 task 012: one host for the class; each test takes a fresh world (Fixture.UseNewWorld()), and the
+    // fixture empties the distributed and memory caches between tests, so no idempotency replay or finalization mark leaks.
+    public OfficeEmailReSaveNotStoredTests(OfficeVersionSaveSharedHost fixture)
+        : base(fixture)
+    {
+    }
+
     private const string RfcId = "<CAF0-138-notstored@mail.example.com>";
     private const string A = "Settlement terms.pdf";
     private const string B = "Exhibit A.pdf";
@@ -38,9 +47,8 @@ public class OfficeEmailReSaveNotStoredTests
     [Fact]
     public async Task ReSave_TickingAnAttachmentTheStoredEmlLacks_NamesIt_AndQueuesNothing()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         // The first save's .eml holds only A (B could not be read then); A has its child.
         await FirstSave(client, world, inEml: new[] { A }, ticked: new[] { A });
 
@@ -58,9 +66,8 @@ public class OfficeEmailReSaveNotStoredTests
     [Fact]
     public async Task ReSave_WithOneMissingAndOneNotStored_AddsTheMissingOne_AndNamesTheOtherOnTheSameAnswer()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         // The .eml holds A and B; only A has its child. C was never in the .eml.
         await FirstSave(client, world, inEml: new[] { A, B }, ticked: new[] { A });
 
@@ -78,9 +85,8 @@ public class OfficeEmailReSaveNotStoredTests
     [Fact]
     public async Task ReSave_WhereEverythingTickedIsStored_OmitsTheProperty()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         await FirstSave(client, world, inEml: new[] { A, B }, ticked: new[] { A });
 
         var added = await client.SendAsync(Post(EmailSave(new[] { A, B }, new List<string> { A, B }), "stored-add"));
@@ -96,9 +102,8 @@ public class OfficeEmailReSaveNotStoredTests
     public async Task ReSave_OfEveryAttachment_NeverReportsNotStored()
     {
         // No selection (null) names nothing the .eml could lack: every attachment IS what the .eml holds.
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         await FirstSave(client, world, inEml: new[] { A }, ticked: new[] { A });
 
         var response = await client.SendAsync(Post(EmailSave(new[] { A, B }, selection: null), "all"));

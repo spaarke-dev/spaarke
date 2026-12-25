@@ -129,7 +129,8 @@ Mirrors of the server-side wire contract — kept in sync by hand with task 013'
 task 020's `NotificationSignal`. If the server contract changes, update this file.
 
 - `NotificationKind` — closed union: `'suggestion' | 'communication-assessed' | 'communication-arrived'`
-  (ACTIVE) `| 'job-complete' | 'share' | 'system-alert'` (RESERVED — valid values, no envelope/consumer yet).
+  (ACTIVE) `| 'job-complete' | 'share' | 'system-alert'` (RESERVED — valid values, no envelope/consumer yet)
+  `| 'document-index-failed'` (BELL — the `kind` in an appnotification bell's `data`; no envelope, never pushed or polled).
 - `CommunicationEnvelope`, `SuggestionEnvelope` — field-for-field mirrors of the C# records.
 - `NotificationSignal` — the signal-only live-push payload (`outboxRowId` + `kind`, no envelope).
 - `PendingNotificationItem` — one row from the poll endpoint (PROVISIONAL — see above).

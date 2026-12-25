@@ -507,4 +507,256 @@ public class FileIndexingServiceTests
     }
 
     #endregion
+
+    #region Party names on the files index (spaarke-ai-platform-consolidation-r1 task 041, FR-19)
+
+    // Every chunk carries the organization and people names the document profile stored on the sprk_document row, so precedent
+    // search can filter by counterparty. The doubles are the seams (Dataverse, chunking, the search write); FileIndexingService and
+    // ProfilePartyNames are real. Names are index content only (ADR-015): no log line may carry one.
+
+    private const string OrganizationsStored = "Alpha Technologies Inc., Global Enterprises LLC";
+    private const string PeopleStored = "Jane Doe, John Smith";
+
+    private static ContentIndexRequest PartyRequest(string? documentId = null) => new()
+    {
+        Content = "Mutual NDA between the parties.",
+        FileName = "nda.txt",
+        TenantId = "tenant-041",
+        SpeFileId = "spe-041",
+        DocumentId = documentId ?? TestDocumentId,
+        // A parent the caller sent keeps the matter-type resolver off the document row, so only the party read touches it.
+        ParentEntity = new ParentEntityContext("matter", Guid.Parse("0d0d0d0d-0000-4000-8000-000000000041").ToString("D"), "M"),
+    };
+
+    private (FileIndexingService Service, Mock<Spaarke.Dataverse.IGenericEntityService> Party, Func<List<KnowledgeDocument>> Written) CreatePartyService(
+        int chunkCount, ILogger<FileIndexingService>? logger = null)
+    {
+        var written = new List<KnowledgeDocument>();
+        _chunkingServiceMock
+            .Setup(c => c.ChunkTextAsync(It.IsAny<string?>(), It.IsAny<ChunkingOptions?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Enumerable.Range(0, chunkCount)
+                .Select(i => new TextChunk { Content = $"chunk {i}", Index = i, StartPosition = 0, EndPosition = 7 })
+                .ToList());
+        _ragServiceMock
+            .Setup(r => r.IndexDocumentsBatchAsync(It.IsAny<IEnumerable<KnowledgeDocument>>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Callback<IEnumerable<KnowledgeDocument>, string?, CancellationToken>((docs, _, _) => { written.Clear(); written.AddRange(docs); })
+            .ReturnsAsync(Enumerable.Range(0, chunkCount).Select(i => IndexResult.Success($"c{i}")).ToList());
+
+        var party = new Mock<Spaarke.Dataverse.IGenericEntityService>();
+        var service = new FileIndexingService(
+            _speFileOperationsMock.Object,
+            _textExtractorMock.Object,
+            _chunkingServiceMock.Object,
+            _ragServiceMock.Object,
+            logger ?? _loggerMock.Object,
+            TestRecordContainerResolver.ForBusinessUnitContainers(TestDriveId),
+            new DocumentMatterTypeResolver(Mock.Of<Spaarke.Dataverse.IGenericEntityService>(), TestDocumentIndexParentResolver.Over(), NullLogger<DocumentMatterTypeResolver>.Instance),
+            party.Object);
+        return (service, party, () => written);
+    }
+
+    private static void PartyRow(Mock<Spaarke.Dataverse.IGenericEntityService> party, string? organizations, string? people)
+    {
+        var row = new Microsoft.Xrm.Sdk.Entity("sprk_document", Guid.Parse(TestDocumentId));
+        if (organizations is not null) row["sprk_extractorganization"] = organizations;
+        if (people is not null) row["sprk_extractpeople"] = people;
+        party
+            .Setup(d => d.RetrieveAsync("sprk_document", Guid.Parse(TestDocumentId), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(row);
+    }
+
+    [Fact]
+    public async Task IndexContentAsync_DocumentRowWithExtractedParties_EveryChunkCarriesBothLists()
+    {
+        var (service, party, written) = CreatePartyService(chunkCount: 3);
+        PartyRow(party, OrganizationsStored, PeopleStored);
+
+        var result = await service.IndexContentAsync(PartyRequest());
+
+        result.Success.Should().BeTrue();
+        written().Should().HaveCount(3);
+        written().Should().OnlyContain(d =>
+            d.Organizations != null && d.Organizations.SequenceEqual(new[] { "Alpha Technologies Inc.", "Global Enterprises LLC" })
+            && d.People != null && d.People.SequenceEqual(new[] { "Jane Doe", "John Smith" }));
+        party.Verify(
+            d => d.RetrieveAsync("sprk_document", Guid.Parse(TestDocumentId),
+                It.Is<string[]>(c => c.SequenceEqual(new[] { "sprk_extractorganization", "sprk_extractpeople" })), It.IsAny<CancellationToken>()),
+            Times.Once, "one read of the two party columns per document, not per chunk");
+        System.Text.Json.JsonSerializer.Serialize(written()[0]).Should()
+            .Contain("\"organizations\":[\"Alpha Technologies Inc.\",\"Global Enterprises LLC\"]")
+            .And.Contain("\"people\":[\"Jane Doe\",\"John Smith\"]");
+    }
+
+    [Fact]
+    public async Task IndexContentAsync_EachChunkGetsItsOwnList()
+    {
+        var (service, party, written) = CreatePartyService(chunkCount: 2);
+        PartyRow(party, OrganizationsStored, PeopleStored);
+
+        await service.IndexContentAsync(PartyRequest());
+
+        written()[0].Organizations.Should().NotBeSameAs(written()[1].Organizations, "a later writer changing one chunk must not change another");
+    }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("", "")]
+    [InlineData("   ", " \r\n ")]
+    [InlineData(",; ,", "[]")]
+    public async Task IndexContentAsync_EmptyOrNullPartyColumns_ChunksCarryEmptyListsAndIndexingSucceeds(string? organizations, string? people)
+    {
+        var (service, party, written) = CreatePartyService(chunkCount: 2);
+        PartyRow(party, organizations, people);
+
+        var result = await service.IndexContentAsync(PartyRequest());
+
+        result.Success.Should().BeTrue();
+        written().Should().OnlyContain(d => d.Organizations != null && d.Organizations.Count == 0 && d.People != null && d.People.Count == 0);
+        // Empty lists reach the wire: the write is merge-or-upload, so omitting them would keep the names a previous profile left.
+        System.Text.Json.JsonSerializer.Serialize(written()[0]).Should().Contain("\"organizations\":[]").And.Contain("\"people\":[]");
+    }
+
+    [Fact]
+    public async Task IndexContentAsync_OnlyOneColumnFilled_TheOtherIsEmpty()
+    {
+        var (service, party, written) = CreatePartyService(chunkCount: 1);
+        PartyRow(party, OrganizationsStored, people: null);
+
+        await service.IndexContentAsync(PartyRequest());
+
+        written()[0].Organizations.Should().HaveCount(2);
+        written()[0].People.Should().NotBeNull().And.BeEmpty();
+    }
+
+    [Fact]
+    public async Task IndexContentAsync_NoDocumentRow_LeavesBothFieldsUnsetAndOmitsThemFromTheWrite()
+    {
+        var (service, party, written) = CreatePartyService(chunkCount: 2);
+        party
+            .Setup(d => d.RetrieveAsync("sprk_document", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Microsoft.Xrm.Sdk.Entity)null!);
+
+        var result = await service.IndexContentAsync(PartyRequest());
+
+        result.Success.Should().BeTrue();
+        written().Should().OnlyContain(d => d.Organizations == null && d.People == null);
+        System.Text.Json.JsonSerializer.Serialize(written()[0]).Should().NotContain("organizations").And.NotContain("\"people\"");
+    }
+
+    [Fact]
+    public async Task IndexContentAsync_PartyReadFails_StillIndexesLeavesFieldsUnsetAndLogsNoName()
+    {
+        var logger = new CapturingLogger<FileIndexingService>();
+        var (service, party, written) = CreatePartyService(chunkCount: 2, logger);
+        party
+            .Setup(d => d.RetrieveAsync("sprk_document", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException($"Dataverse did not answer for {OrganizationsStored} / {PeopleStored}"));
+
+        var result = await service.IndexContentAsync(PartyRequest());
+
+        result.Success.Should().BeTrue("a failed party read must never fail indexing");
+        written().Should().OnlyContain(d => d.Organizations == null && d.People == null);
+        logger.Messages.Should().Contain(m => m.Contains("could not be read") && m.Contains(TestDocumentId) && m.Contains(nameof(TimeoutException)));
+        logger.Messages.Should().NotContain(m => m.Contains("Alpha") || m.Contains("Global Enterprises") || m.Contains("Jane") || m.Contains("Smith"),
+            "the exception text is never logged, and names are never logged (ADR-015)");
+    }
+
+    [Fact]
+    public async Task IndexContentAsync_SuccessfulIndexWithParties_NoLogLineCarriesAName()
+    {
+        var logger = new CapturingLogger<FileIndexingService>();
+        var (service, party, _) = CreatePartyService(chunkCount: 2, logger);
+        PartyRow(party, OrganizationsStored, PeopleStored);
+
+        var result = await service.IndexContentAsync(PartyRequest());
+
+        result.Success.Should().BeTrue();
+        logger.Messages.Should().NotBeEmpty("the indexing run logs its metrics");
+        logger.Messages.Should().NotContain(m => m.Contains("Alpha") || m.Contains("Global Enterprises") || m.Contains("Jane") || m.Contains("Smith"));
+    }
+
+    [Fact]
+    public async Task IndexContentAsync_DocumentIdIsNotARecordId_ReadsNothingAndLeavesFieldsUnset()
+    {
+        var (service, party, written) = CreatePartyService(chunkCount: 1);
+
+        var result = await service.IndexContentAsync(PartyRequest(documentId: "test-doc-id"));
+
+        result.Success.Should().BeTrue();
+        written().Should().OnlyContain(d => d.Organizations == null && d.People == null);
+        party.Verify(d => d.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task IndexContentAsync_NoDocumentId_ReadsNothingAndLeavesFieldsUnset()
+    {
+        var (service, party, written) = CreatePartyService(chunkCount: 1);
+        var request = PartyRequest() with { DocumentId = null };
+
+        var result = await service.IndexContentAsync(request);
+
+        result.Success.Should().BeTrue();
+        written().Should().OnlyContain(d => d.Organizations == null && d.People == null);
+        party.Verify(d => d.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task IndexContentAsync_BuiltWithoutADataverseReader_IndexesWithFieldsUnset()
+    {
+        // The optional constructor argument: a caller built without one (older test doubles) indexes exactly as before.
+        var service = CreateService();
+        _chunkingServiceMock
+            .Setup(c => c.ChunkTextAsync(It.IsAny<string?>(), It.IsAny<ChunkingOptions?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<TextChunk> { new() { Content = "c", Index = 0, StartPosition = 0, EndPosition = 1 } });
+        List<KnowledgeDocument>? written = null;
+        _ragServiceMock
+            .Setup(r => r.IndexDocumentsBatchAsync(It.IsAny<IEnumerable<KnowledgeDocument>>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Callback<IEnumerable<KnowledgeDocument>, string?, CancellationToken>((docs, _, _) => written = docs.ToList())
+            .ReturnsAsync(new List<IndexResult> { IndexResult.Success("c0") });
+
+        var result = await service.IndexContentAsync(PartyRequest());
+
+        result.Success.Should().BeTrue();
+        written.Should().NotBeNull().And.OnlyContain(d => d.Organizations == null && d.People == null);
+    }
+
+    [Theory]
+    [InlineData(null, new string[0])]
+    [InlineData("", new string[0])]
+    [InlineData("Acme Corp", new[] { "Acme Corp" })]
+    [InlineData("Acme Corp,Beta LLC", new[] { "Acme Corp", "Beta LLC" })]
+    [InlineData("  Acme Corp ,  Beta LLC  ,", new[] { "Acme Corp", "Beta LLC" })]
+    [InlineData("Acme Corp; Beta LLC\nGamma Ltd\r\nDelta SA", new[] { "Acme Corp", "Beta LLC", "Gamma Ltd", "Delta SA" })]
+    [InlineData("Acme Corp, acme corp, ACME CORP, Beta LLC", new[] { "Acme Corp", "Beta LLC" })]
+    [InlineData("[\"Acme Corp\", \"Beta LLC\", 7, null, \" Acme Corp \"]", new[] { "Acme Corp", "Beta LLC" })]
+    [InlineData("[]", new string[0])]
+    [InlineData("{\"a\":1}", new[] { "{\"a\":1}" })]
+    public void ProfilePartyNames_Parse_SplitsTheStoredText(string? stored, string[] expected)
+    {
+        ProfilePartyNames.Parse(stored).Should().Equal(expected);
+    }
+
+    [Fact]
+    public void ProfilePartyNames_Parse_MalformedJsonIsReadAsAList_NeverThrows()
+    {
+        var act = () => ProfilePartyNames.Parse("[Acme Corp, Beta LLC");
+
+        act.Should().NotThrow();
+        ProfilePartyNames.Parse("[Acme Corp, Beta LLC").Should().HaveCount(2);
+    }
+
+    /// <summary>Keeps every formatted message (and exception text) a component logs, to prove none carries a party name.</summary>
+    private sealed class CapturingLogger<T> : ILogger<T>
+    {
+        public List<string> Messages { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            => Messages.Add(formatter(state, exception) + (exception is null ? string.Empty : " | " + exception));
+    }
+
+    #endregion
 }

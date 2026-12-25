@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="060" project="bff-test-host-sharing-r1">
+  <metadata>
+    <title>Tier 1 arch-tests cap 30 to 15 minutes</title>
+    <phase>6 W-ARCH close</phase>
+    <gate>NOT BEFORE 2026-12-16, and only with 7 consecutive days of measured green Tier 1 arch-tests runs (max job time at most 7.5 min) cited</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Single CI workflow setting change with explicit evidence requirement</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>One-value workflow change plus run-history evidence; mechanical</model-tier-reason>
+    <effort>medium</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>CI workflow change (hot path shared with other active projects; conflict-check first); touches no file another task touches, but runs alone</parallel-reason>
+    <deps>none</deps>
+    <tags>ci-cd</tags>
+    <estimated-effort>1 hour</estimated-effort>
+  </metadata>
+
+  <prompt>Lower the Tier 1 arch-tests job timeout-minutes from 30 to 15 in ci-tier1-blocking.yml, citing 7 consecutive days of measured green runs with a maximum job time of 7.5 minutes or less (FR-14).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Release engineer for Spaarke CI.</role>
+  <goal>ci-tier1-blocking.yml arch-tests has timeout-minutes: 15 with a dated history comment and the 7-day evidence in the PR.</goal>
+
+  <context>
+    <background>FR-14; design section 13.5. W-ARCH R1-R5 merged (#4005, #4011, #4015, #4014). Cap history is in the job's comment (5 to 10 #2009, 10 to 20 #2527, stopgap #3997 to 30).</background>
+    <relevant-files>
+      <file role="modify">.github/workflows/ci-tier1-blocking.yml</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="project">Only the arch-tests job's timeout-minutes and its history comment change; no other job or step in ci-tier1-blocking.yml changes.</constraint>
+    <constraint source="project">The evidence covers 7 consecutive calendar days ending no earlier than the PR date, every completed Tier 1 arch-tests run on master in that window green, max job duration at most 7.5 min.</constraint>
+    <constraint source="project">Run conflict-check for ci-tier1-blocking.yml first.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/skills/ci-cd/SKILL.md</file>
+      <file>.claude/skills/conflict-check/SKILL.md</file>
+      <file>projects/bff-test-host-sharing-r1/design.md</file>
+      <file>projects/bff-test-host-sharing-r1/spec.md</file>
+      <file>projects/bff-test-host-sharing-r1/CLAUDE.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Check today's date is 2026-12-16 or later; otherwise stop (gate not met).</step>
+    <step order="2">List master Tier 1 runs for the last 7 days (gh run list / gh api) and the arch-tests job durations and conclusions; if any run was cancelled or failed for time, or max exceeds 7.5 min, stop and report.</step>
+    <step order="3">Run conflict-check; change timeout-minutes 30 to 15 and add a dated history line with the evidence window and max duration.</step>
+    <step order="4">Open the PR with the run table (run id, date, duration, conclusion). Do not merge.</step>
+    <step order="5">Update tasks/TASK-INDEX.md in the project worktree: change this task's status cell to ✅ [done] (the bracketed ASCII token is mandatory) and set this POML's status to completed; run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="6">If anything deviated from this POML, record it in projects/bff-test-host-sharing-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the 7-day evidence shows any cancellation at the cap or a max above 7.5 min, STOP and report the numbers to the owner instead of lowering the cap.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="gh">run history and job durations</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">.github/workflows/ci-tier1-blocking.yml</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The arch-tests job has timeout-minutes: 15 and a dated history comment citing the evidence window.</criterion>
+    <criterion testable="true">The PR cites every master Tier 1 arch-tests run of 7 consecutive days with durations; all green; max at most 7.5 min (FR-14).</criterion>
+    <criterion testable="true">Negative: no other line of ci-tier1-blocking.yml changes; no other file changes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Independent of every other task; can run any time after the gate is met.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist. Conversion tasks follow projects/bff-test-host-sharing-r1/notes/conversion-procedure.md.</protocol>
+  </execution>
+</task>

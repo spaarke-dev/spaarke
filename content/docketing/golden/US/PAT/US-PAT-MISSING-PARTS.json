@@ -1,0 +1,322 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "US-PAT-MISSING-PARTS",
+  "description": "Draft - not counsel-verified. Notice to file missing parts (task 004 block 3). Synthetic facts; dates computed by hand on the USPTO calendar (task 204) and checked independently.",
+  "asOf": "2026-12-08",
+  "calendarKnownAt": "2026-12-08T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "US",
+    "asset.ipType": "PATENT",
+    "asset.filingType.code": "US-PAT-UTIL"
+  },
+  "cases": [
+    {
+      "key": "notice-mailed",
+      "title": "Two months to a holiday (31 May 2027), then extension months to 7 months",
+      "source": "37 CFR 1.53(f); 37 CFR 1.136(a); rule US-PAT-MISSING-PARTS",
+      "action": {
+        "typeCode": "US.PAT.MISSINGPARTS.MAILED",
+        "baseDate": "2027-03-31"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "ssp",
+            "taskType": "PAT.RESP.MISSINGPARTS",
+            "class": "Mandatory",
+            "computed": "2027-05-31",
+            "due": "2027-06-01",
+            "finalDue": "2027-11-01"
+          },
+          {
+            "member": "ext1",
+            "taskType": "PAT.RESP.MISSINGPARTS",
+            "class": "Recommended",
+            "computed": "2027-06-30",
+            "due": "2027-06-30",
+            "finalDue": "2027-11-01"
+          },
+          {
+            "member": "ext2",
+            "taskType": "PAT.RESP.MISSINGPARTS",
+            "class": "Recommended",
+            "computed": "2027-07-31",
+            "due": "2027-08-02",
+            "finalDue": "2027-11-01"
+          },
+          {
+            "member": "ext3",
+            "taskType": "PAT.RESP.MISSINGPARTS",
+            "class": "Recommended",
+            "computed": "2027-08-31",
+            "due": "2027-08-31",
+            "finalDue": "2027-11-01"
+          },
+          {
+            "member": "ext4",
+            "taskType": "PAT.RESP.MISSINGPARTS",
+            "class": "Recommended",
+            "computed": "2027-09-30",
+            "due": "2027-09-30",
+            "finalDue": "2027-11-01"
+          },
+          {
+            "member": "bar",
+            "taskType": "PAT.RESP.MISSINGPARTS",
+            "class": "Mandatory",
+            "computed": "2027-10-31",
+            "due": "2027-11-01"
+          }
+        ]
+      }
+    },
+    {
+      "key": "response-filed-closes-block",
+      "title": "The reply filed closes the block",
+      "source": "rule US-PAT-MISSING-PARTS closing Action",
+      "action": {
+        "typeCode": "US.PAT.MISSINGPARTS.RESPONSE.FILED",
+        "baseDate": "2027-05-01"
+      },
+      "openBlocks": [
+        {
+          "blockId": "blk-mp-1",
+          "ruleKey": "US-PAT-MISSING-PARTS",
+          "ruleVersion": 1
+        }
+      ],
+      "expect": {
+        "tasks": [],
+        "closes": [
+          {
+            "taskTypes": ["PAT.RESP.MISSINGPARTS"],
+            "outcome": "Completed",
+            "gate": "Confirm"
+          }
+        ]
+      }
+    },
+    {
+      "key": "design-application",
+      "title": "National design application (US-DES-APP), notice mailed Friday 2027-02-12: 4 months is Saturday 12 June (to Monday 14 June), the 7-month bar is Sunday 12 September (to Monday 13 September)",
+      "source": "37 CFR 1.53(f)(1); 37 CFR 1.151; 37 CFR 1.136(a); rule US-PAT-MISSING-PARTS (G208-14)",
+      "action": {
+        "typeCode": "US.PAT.MISSINGPARTS.MAILED",
+        "baseDate": "2027-02-12"
+      },
+      "facts": {
+        "asset.ipType": "DESIGN",
+        "asset.filingType.code": "US-DES-APP"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "ssp",
+            "taskType": "PAT.RESP.MISSINGPARTS",
+            "class": "Mandatory",
+            "computed": "2027-04-12",
+            "due": "2027-04-12",
+            "finalDue": "2027-09-13"
+          },
+          {
+            "member": "ext1",
+            "taskType": "PAT.RESP.MISSINGPARTS",
+            "class": "Recommended",
+            "computed": "2027-05-12",
+            "due": "2027-05-12",
+            "finalDue": "2027-09-13"
+          },
+          {
+            "member": "ext2",
+            "taskType": "PAT.RESP.MISSINGPARTS",
+            "class": "Recommended",
+            "computed": "2027-06-12",
+            "due": "2027-06-14",
+            "finalDue": "2027-09-13"
+          },
+          {
+            "member": "ext3",
+            "taskType": "PAT.RESP.MISSINGPARTS",
+            "class": "Recommended",
+            "computed": "2027-07-12",
+            "due": "2027-07-12",
+            "finalDue": "2027-09-13"
+          },
+          {
+            "member": "ext4",
+            "taskType": "PAT.RESP.MISSINGPARTS",
+            "class": "Recommended",
+            "computed": "2027-08-12",
+            "due": "2027-08-12",
+            "finalDue": "2027-09-13"
+          },
+          {
+            "member": "bar",
+            "taskType": "PAT.RESP.MISSINGPARTS",
+            "class": "Mandatory",
+            "computed": "2027-09-12",
+            "due": "2027-09-13"
+          }
+        ]
+      }
+    },
+    {
+      "key": "design-continuation",
+      "title": "Design continuation (US-DES-CON), notice mailed Friday 2027-06-25: 3 months Saturday 25 September (to Monday 27 September), 5 months Thanksgiving (to Friday 26 November), 6 months Saturday 25 December after Christmas observed on Friday 24 December (to Monday 27 December)",
+      "source": "37 CFR 1.53(f)(1), (f)(5); 37 CFR 1.151; 37 CFR 1.136(a); rule US-PAT-MISSING-PARTS (G208-14)",
+      "action": {
+        "typeCode": "US.PAT.MISSINGPARTS.MAILED",
+        "baseDate": "2027-06-25"
+      },
+      "facts": {
+        "asset.ipType": "DESIGN",
+        "asset.filingType.code": "US-DES-CON"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "ssp",
+            "taskType": "PAT.RESP.MISSINGPARTS",
+            "class": "Mandatory",
+            "computed": "2027-08-25",
+            "due": "2027-08-25",
+            "finalDue": "2028-01-25"
+          },
+          {
+            "member": "ext1",
+            "taskType": "PAT.RESP.MISSINGPARTS",
+            "class": "Recommended",
+            "computed": "2027-09-25",
+            "due": "2027-09-27",
+            "finalDue": "2028-01-25"
+          },
+          {
+            "member": "ext2",
+            "taskType": "PAT.RESP.MISSINGPARTS",
+            "class": "Recommended",
+            "computed": "2027-10-25",
+            "due": "2027-10-25",
+            "finalDue": "2028-01-25"
+          },
+          {
+            "member": "ext3",
+            "taskType": "PAT.RESP.MISSINGPARTS",
+            "class": "Recommended",
+            "computed": "2027-11-25",
+            "due": "2027-11-26",
+            "finalDue": "2028-01-25"
+          },
+          {
+            "member": "ext4",
+            "taskType": "PAT.RESP.MISSINGPARTS",
+            "class": "Recommended",
+            "computed": "2027-12-25",
+            "due": "2027-12-27",
+            "finalDue": "2028-01-25"
+          },
+          {
+            "member": "bar",
+            "taskType": "PAT.RESP.MISSINGPARTS",
+            "class": "Mandatory",
+            "computed": "2028-01-25",
+            "due": "2028-01-25"
+          }
+        ]
+      }
+    },
+    {
+      "key": "design-divisional",
+      "title": "Design divisional (US-DES-DIV), notice mailed Monday 2027-10-04: 2 months Saturday 4 December (to Monday 6 December), 5 months Saturday 4 March 2028 (to Monday 6 March)",
+      "source": "37 CFR 1.53(f)(1), (f)(5); 37 CFR 1.151; 37 CFR 1.136(a); rule US-PAT-MISSING-PARTS (G208-14)",
+      "action": {
+        "typeCode": "US.PAT.MISSINGPARTS.MAILED",
+        "baseDate": "2027-10-04"
+      },
+      "facts": {
+        "asset.ipType": "DESIGN",
+        "asset.filingType.code": "US-DES-DIV"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "ssp",
+            "taskType": "PAT.RESP.MISSINGPARTS",
+            "class": "Mandatory",
+            "computed": "2027-12-04",
+            "due": "2027-12-06",
+            "finalDue": "2028-05-04"
+          },
+          {
+            "member": "ext1",
+            "taskType": "PAT.RESP.MISSINGPARTS",
+            "class": "Recommended",
+            "computed": "2028-01-04",
+            "due": "2028-01-04",
+            "finalDue": "2028-05-04"
+          },
+          {
+            "member": "ext2",
+            "taskType": "PAT.RESP.MISSINGPARTS",
+            "class": "Recommended",
+            "computed": "2028-02-04",
+            "due": "2028-02-04",
+            "finalDue": "2028-05-04"
+          },
+          {
+            "member": "ext3",
+            "taskType": "PAT.RESP.MISSINGPARTS",
+            "class": "Recommended",
+            "computed": "2028-03-04",
+            "due": "2028-03-06",
+            "finalDue": "2028-05-04"
+          },
+          {
+            "member": "ext4",
+            "taskType": "PAT.RESP.MISSINGPARTS",
+            "class": "Recommended",
+            "computed": "2028-04-04",
+            "due": "2028-04-04",
+            "finalDue": "2028-05-04"
+          },
+          {
+            "member": "bar",
+            "taskType": "PAT.RESP.MISSINGPARTS",
+            "class": "Mandatory",
+            "computed": "2028-05-04",
+            "due": "2028-05-04"
+          }
+        ]
+      }
+    },
+    {
+      "key": "neg-hague-designation",
+      "title": "Negative: a Hague designation of the US (XX-DES-HD) gets no 1.53(f) missing-parts block (its US filing date is the international registration date, not one given under 1.53(b) or (d))",
+      "source": "37 CFR 1.53(f)(1); 35 U.S.C. 384(a); rule US-PAT-MISSING-PARTS match tests (G208-14)",
+      "action": {
+        "typeCode": "US.PAT.MISSINGPARTS.MAILED",
+        "baseDate": "2027-02-12"
+      },
+      "facts": {
+        "asset.ipType": "DESIGN",
+        "asset.filingType.code": "XX-DES-HD"
+      },
+      "expect": {
+        "tasks": []
+      }
+    },
+    {
+      "key": "filing-type-missing",
+      "title": "Negative: with the Hague exclusion an unknown filing type is reported missing, never guessed",
+      "source": "spec FR-03; rule US-PAT-MISSING-PARTS match tests",
+      "action": {
+        "typeCode": "US.PAT.MISSINGPARTS.MAILED",
+        "baseDate": "2027-02-12"
+      },
+      "omitFacts": ["asset.filingType.code"],
+      "expect": {
+        "tasks": [],
+        "missingFacts": ["asset.filingType.code"]
+      }
+    }
+  ]
+}

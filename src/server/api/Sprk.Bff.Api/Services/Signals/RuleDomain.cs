@@ -15,6 +15,10 @@ public enum RuleDomain
     /// <summary>eBilling: evaluated in memory per invoice; obtainable only through
     /// <see cref="PolicyVersionValidator.TryPrepareBillingRule"/>.</summary>
     Billing,
+
+    /// <summary>Docketing (spaarke-rules-engine-r1 task 302, U-06): the rules engine's domain. Never evaluated by an Ontology or Billing
+    /// consumer; its readers select it by equality (<see cref="RuleDomains.AddDomainFilter"/> / <see cref="RuleDomains.IsDomainRow"/>).</summary>
+    Docketing,
 }
 
 /// <summary>
@@ -23,8 +27,8 @@ public enum RuleDomain
 /// </summary>
 /// <remarks>
 /// <para><b>Allowlist, not "!= Billing".</b> An Ontology reader loads a policy only when its <c>sprk_domain</c> is empty
-/// (no backfill: empty reads as Ontology) or Ontology (100000001). Billing (100000000), the reserved Docketing
-/// (100000002) and any value added later are excluded without a code change here.</para>
+/// (no backfill: empty reads as Ontology) or Ontology (100000001). Billing (100000000), Docketing (100000002,
+/// spaarke-rules-engine-r1 task 302) and any value added later are excluded without a code change here.</para>
 /// <para><b>Two layers.</b> <see cref="AddOntologyPolicyAllowlist"/> narrows the Dataverse query; <see cref="IsOntologyPolicy"/>
 /// re-checks each row read (a reader must select <see cref="PolicyDomainColumn"/>), so a query that lost its filter still
 /// cannot hand a Billing row to an Ontology pass.</para>
@@ -40,6 +44,10 @@ public static class RuleDomains
     /// <summary><c>sprk_policydomain</c> Ontology (task 019, dev 2026-10-15). Empty reads as this value.</summary>
     public const int PolicyDomainOntology = 100000001;
 
+    /// <summary><c>sprk_policydomain</c> Docketing (spaarke-rules-engine-r1 task 302, U-06 approved 2026-12-09; the option has existed in
+    /// the global choice since task 019). Never in the Ontology allowlist and never closable on retirement.</summary>
+    public const int PolicyDomainDocketing = 100000002;
+
     /// <summary>The domain of every defined <see cref="RuleType"/> member. The switch is NOT compiler-exhaustive (the <c>_</c> arm
     /// satisfies it): a new member that is not added here still compiles and throws <see cref="ArgumentOutOfRangeException"/> at
     /// runtime. Every caller (<see cref="IsBilling"/> / <see cref="IsOntology"/> inside the validator's save and evaluation
@@ -53,6 +61,7 @@ public static class RuleDomains
             or RuleType.NonBillableActivity or RuleType.ExpenseRule or RuleType.InvoiceAge or RuleType.CoreRecordWindow
             or RuleType.Duplicate or RuleType.RequiredData or RuleType.AiObservation or RuleType.SubmissionIntegrity
             or RuleType.AddedFee or RuleType.Discount => RuleDomain.Billing,
+        RuleType.DocketingSettings => RuleDomain.Docketing,
         _ => throw new ArgumentOutOfRangeException(nameof(ruleType), ruleType, "Not a member of the closed RuleType set."),
     };
 
@@ -93,6 +102,41 @@ public static class RuleDomains
         return row.Attributes.TryGetValue(PolicyDomainColumn, out var value) && value is OptionSetValue { Value: PolicyDomainBilling };
     }
 
+    /// <summary>Adds <c>sprk_domain = <paramref name="domain"/></c> to <paramref name="query"/>'s criteria (AND), for a reader of
+    /// one engine domain (spaarke-rules-engine-r1 task 302): the rules engine's release-manifest and settings readers pass
+    /// <see cref="PolicyDomainDocketing"/>. The shape of <see cref="AddBillingFilter"/>: equality, a top-level condition (an <c>Or</c>
+    /// sibling cannot bypass it), and an EMPTY domain never matches (empty is Ontology). Not for Ontology readers, which keep
+    /// <see cref="AddOntologyPolicyAllowlist"/> (empty counts there): passing <see cref="PolicyDomainOntology"/> throws
+    /// <see cref="ArgumentOutOfRangeException"/>, because equality on Ontology would silently drop the empty-domain policies.</summary>
+    public static void AddDomainFilter(QueryExpression query, int domain)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        RefuseOntologyDomain(domain);
+        query.Criteria.AddCondition(PolicyDomainColumn, ConditionOperator.Equal, domain);
+    }
+
+    /// <summary>True only when the row's <c>sprk_domain</c> is exactly <paramref name="domain"/>: the per-row re-check of
+    /// <see cref="AddDomainFilter"/>. An empty value, any other value, or a value of the wrong type is not that domain's row (fail
+    /// closed), so a reader whose query lost its filter still cannot act on another domain's row. Not for Ontology readers (use
+    /// <see cref="IsOntologyPolicy"/>): passing <see cref="PolicyDomainOntology"/> throws <see cref="ArgumentOutOfRangeException"/>.</summary>
+    public static bool IsDomainRow(Entity row, int domain)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        RefuseOntologyDomain(domain);
+        return row.Attributes.TryGetValue(PolicyDomainColumn, out var value) && value is OptionSetValue optionSet && optionSet.Value == domain;
+    }
+
+    // Equality on Ontology would treat an empty domain (which reads as Ontology) as another domain's row: an Ontology reader that
+    // used the engine-domain helpers would silently lose every policy without a domain (ontology-r1 review of task 302).
+    private static void RefuseOntologyDomain(int domain)
+    {
+        if (domain == PolicyDomainOntology)
+        {
+            throw new ArgumentOutOfRangeException(nameof(domain), domain,
+                "Ontology readers use AddOntologyPolicyAllowlist / IsOntologyPolicy, where an empty domain counts as Ontology.");
+        }
+    }
+
     /// <summary>True when the row's <c>sprk_domain</c> is empty or Ontology. Any other value, or a value of the wrong
     /// type, is not an Ontology policy (fail closed).</summary>
     public static bool IsOntologyPolicy(Entity policy)
@@ -121,7 +165,7 @@ public static class RuleDomains
 
     /// <summary>True when an Off or Retired policy's open Signals are closed as <c>PolicyRetired</c>: an Ontology policy (empty or
     /// Ontology) or a Billing one (ebilling-r1 D-132 / ontology-r1 D-170, owner 2026-10-19: a billing policy that is no longer used closes
-    /// its open Signals). Docketing (reserved), any later value and a value of the wrong type are not closable (fail closed). This does NOT
+    /// its open Signals). Docketing, any later value and a value of the wrong type are not closable (fail closed). This does NOT
     /// widen <see cref="IsOntologyPolicy"/>: that gate stays Ontology-only on every evaluator path, so a Billing policy's Signals are still
     /// never evaluated, superseded or re-raised by the nightly job.</summary>
     public static bool IsClosableOnRetirement(Entity policy) => IsOntologyPolicy(policy) || IsBillingRow(policy);

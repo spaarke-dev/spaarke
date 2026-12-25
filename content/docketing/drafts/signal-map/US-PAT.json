@@ -1,0 +1,455 @@
+{
+  "schemaVersion": "1.0",
+  "signalMapId": "US-PAT",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy document rules of US; codes are proposals, every entry is capped at yellow and dated at the document date as the legacy rules did.",
+  "assurance": "migrated-draft",
+  "gaps": [
+    "MS-15",
+    "MS-17",
+    "MS-19",
+    "MS-22"
+  ],
+  "entries": [
+    {
+      "id": "US-PAT-0001",
+      "source": "USPTO_PATENTS",
+      "signalKind": "ifwDocumentCode",
+      "precedence": "structuredCode",
+      "matchMode": "exact",
+      "value": "A.QU",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "PATENT",
+          "DESIGN"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DOCUMENT_A_QU",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        577
+      ]
+    },
+    {
+      "id": "US-PAT-0002",
+      "source": "USPTO_PATENTS",
+      "signalKind": "ifwDocumentCode",
+      "precedence": "structuredCode",
+      "matchMode": "exact",
+      "value": "APCH",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "PATENT",
+          "DESIGN"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DOCUMENT_APCH",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        591
+      ]
+    },
+    {
+      "id": "US-PAT-0003",
+      "source": "USPTO_PATENTS",
+      "signalKind": "ifwDocumentCode",
+      "precedence": "structuredCode",
+      "matchMode": "exact",
+      "value": "APRB",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "PATENT",
+          "DESIGN"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DOCUMENT_APRB",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        592
+      ]
+    },
+    {
+      "id": "US-PAT-0004",
+      "source": "USPTO_PATENTS",
+      "signalKind": "ifwDocumentCode",
+      "precedence": "structuredCode",
+      "matchMode": "exact",
+      "value": "COCIN",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "PATENT",
+          "DESIGN"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DOCUMENT_COCIN",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        671
+      ]
+    },
+    {
+      "id": "US-PAT-0005",
+      "source": "USPTO_PATENTS",
+      "signalKind": "ifwDocumentCode",
+      "precedence": "structuredCode",
+      "matchMode": "exact",
+      "value": "DRW",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "PATENT",
+          "DESIGN"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DOCUMENT_DRW",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        644
+      ]
+    },
+    {
+      "id": "US-PAT-0006",
+      "source": "USPTO_PATENTS",
+      "signalKind": "ifwDocumentCode",
+      "precedence": "structuredCode",
+      "matchMode": "exact",
+      "value": "ELC.",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "PATENT",
+          "DESIGN"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DOCUMENT_ELC",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        558
+      ]
+    },
+    {
+      "id": "US-PAT-0007",
+      "source": "USPTO_PATENTS",
+      "signalKind": "ifwDocumentCode",
+      "precedence": "structuredCode",
+      "matchMode": "exact",
+      "value": "FAI.A..",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DOCUMENT_FAI_A",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        509
+      ]
+    },
+    {
+      "id": "US-PAT-0008",
+      "source": "USPTO_PATENTS",
+      "signalKind": "ifwDocumentCode",
+      "precedence": "structuredCode",
+      "matchMode": "exact",
+      "value": "FRPR",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "PATENT",
+          "DESIGN"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DOCUMENT_FRPR",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        512
+      ]
+    },
+    {
+      "id": "US-PAT-0009",
+      "source": "USPTO_PATENTS",
+      "signalKind": "ifwDocumentCode",
+      "precedence": "structuredCode",
+      "matchMode": "exact",
+      "value": "IDS",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "PATENT",
+          "DESIGN"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DOCUMENT_IDS",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        208,
+        642
+      ]
+    },
+    {
+      "id": "US-PAT-0010",
+      "source": "USPTO_PATENTS",
+      "signalKind": "ifwDocumentCode",
+      "precedence": "structuredCode",
+      "matchMode": "exact",
+      "value": "OATH",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "PATENT",
+          "DESIGN"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DOCUMENT_OATH",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        52
+      ]
+    },
+    {
+      "id": "US-PAT-0011",
+      "source": "USPTO_PATENTS",
+      "signalKind": "ifwDocumentCode",
+      "precedence": "structuredCode",
+      "matchMode": "exact",
+      "value": "PA..",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "PATENT",
+          "DESIGN"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DOCUMENT_PA",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        106
+      ]
+    },
+    {
+      "id": "US-PAT-0012",
+      "source": "USPTO_PATENTS",
+      "signalKind": "ifwDocumentCode",
+      "precedence": "structuredCode",
+      "matchMode": "exact",
+      "value": "PEFRSEQ",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "PATENT",
+          "DESIGN"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DOCUMENT_PEFRSEQ",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        752
+      ]
+    },
+    {
+      "id": "US-PAT-0013",
+      "source": "USPTO_PATENTS",
+      "signalKind": "ifwDocumentCode",
+      "precedence": "structuredCode",
+      "matchMode": "exact",
+      "value": "PET.PTA",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "PATENT",
+          "DESIGN"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DOCUMENT_PET_PTA",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        493
+      ]
+    },
+    {
+      "id": "US-PAT-0014",
+      "source": "USPTO_PATENTS",
+      "signalKind": "ifwDocumentCode",
+      "precedence": "structuredCode",
+      "matchMode": "exact",
+      "value": "RXAAF.",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "PATENT",
+          "DESIGN"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DOCUMENT_RXAAF",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        774
+      ]
+    },
+    {
+      "id": "US-PAT-0015",
+      "source": "USPTO_PATENTS",
+      "signalKind": "ifwDocumentCode",
+      "precedence": "structuredCode",
+      "matchMode": "exact",
+      "value": "SAPB",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "PATENT",
+          "DESIGN"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DOCUMENT_SAPB",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        767
+      ]
+    },
+    {
+      "id": "US-PAT-0016",
+      "source": "USPTO_PATENTS",
+      "signalKind": "ifwDocumentCode",
+      "precedence": "structuredCode",
+      "matchMode": "exact",
+      "value": "TRREISS",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "PATENT",
+          "DESIGN"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DOCUMENT_TRREISS",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        700
+      ]
+    },
+    {
+      "id": "US-PAT-0017",
+      "source": "USPTO_PATENTS",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "exact",
+      "value": "TERM,INF.RES",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DOCUMENT_TERM_INF_RES",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3397
+      ]
+    }
+  ]
+}

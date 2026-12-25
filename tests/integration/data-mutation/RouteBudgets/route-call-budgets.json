@@ -1,0 +1,21 @@
+{
+  "_readme": "Ratchet baseline of per-route call counts (bff-performance-r1 task 003, spec FR-08). Each number is the most calls one request of that route may make today, counted at the boundaries the route tests fake. A change may LOWER a number. RAISING one needs an edit to this file in the same PR (the reviewer sees it) and a stated reason. 'duplicateMetadataReads' counts reads of the same table-metadata path beyond the first.",
+  "routes": {
+    "matter-create": { "dataverse": 20, "graph": 0, "serviceBus": 0, "metadataReads": 7, "duplicateMetadataReads": 0 },
+    "document-create": {
+      "dataverse": 14,
+      "graph": 0,
+      "serviceBus": 0,
+      "metadataReads": 4,
+      "duplicateMetadataReads": 0
+    },
+    "document-attach": { "dataverse": 7, "graph": 1, "serviceBus": 1, "metadataReads": 0, "duplicateMetadataReads": 0 },
+    "communication-send": {
+      "dataverse": 10,
+      "graph": 1,
+      "serviceBus": 1,
+      "metadataReads": 0,
+      "duplicateMetadataReads": 0
+    }
+  }
+}

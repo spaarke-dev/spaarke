@@ -24,12 +24,15 @@
               IInvoiceTotalsService; Fee / Expense lines are written by the extraction pipeline, not typed) are disabled controls.
               Task 079: the sprk_matter, sprk_project and sprk_workassignment main forms get section_ebilling (sprk_billingfirm,
               sprk_billingresponsible) on their tab_billing; a form without that tab (Work Assignment) gets it appended.
+              Task 196: every field on the sprk_procedure and sprk_procedureversion main forms is disabled (they change only through the
+              Procedures page). Apply them alone with -FormsOnly -Tables sprk_procedure,sprk_procedureversion.
               Forms carry no script and no business rule (ADR-002).
       Views   Replaces the columns of each table's "Active ..." view; creates "Invoices to review" on sprk_invoice (In Review
               invoices with a Pending sprk_invoiceapproval that lists the current user's contact as an eligible approver:
               contact.sprk_systemuser equals the current user).
       Sitemap sprk_SpaarkeAdministration gets an eBilling area (settings, timekeeper, rate card, code set, rule set, and, once the
-              sprk_rulereviewpage web resource exists, "Rule Review" (task 079, D-114));
+              sprk_rulereviewpage web resource exists, "Rule Review" (task 079, D-114), and, once the sprk_procedurespage web resource exists,
+              "Procedures" (task 196, after Rule Review));
               sprk_MatterManagement gets the invoice submission and billing export entries in the Invoice navigation group (DEF-046): when
               sprk_invoice is listed in several areas, the group that also holds an invoice approval / correction / submission / export
               entry (area_finance/group_c6c6d7dd on dev); the submission goes after the invoice entry, the export after the submission. An
@@ -56,6 +59,10 @@
     (step 0b). Added by task 122 (#2235) to take sprk_findingsjson off the live sprk_invoicesubmission form, when step 3 threw on
     spaarkedev1 (2026-10-23) in the sprk_MatterManagement sitemap (sprk_invoice is listed in two areas) after step 1 had written the form
     and before step 4 published it. That crash is fixed by DEF-046 (#2312); the switch stays as the narrow way to touch forms only.
+.PARAMETER SiteMapOnly
+    Run step 3 (the two sitemaps) and the scoped publish only: no form, no view, no pending-collateral scan and no app table is read or
+    written. Added by task 196 to add the "Procedures" entry without planning the form and view spec: with -WhatIf the plan is the sitemap edits
+    alone. Cannot be combined with -Tables or -FormsOnly.
 .PARAMETER Tables
     Sync only these spec tables' forms and views (unknown names refuse); the sitemaps still run, app tables are skipped. Added by
     task 079 to apply the core-record Billing-tab entries and the Rule Review entry without rebuilding other forms: on spaarkedev1
@@ -66,6 +73,7 @@
     pwsh scripts/ebilling/Deploy-EbillingFormsViews.ps1 -WhatIf
     pwsh scripts/ebilling/Deploy-EbillingFormsViews.ps1
     pwsh scripts/ebilling/Deploy-EbillingFormsViews.ps1 -FormsOnly -WhatIf
+    pwsh scripts/ebilling/Deploy-EbillingFormsViews.ps1 -SiteMapOnly -WhatIf
 #>
 using module .\EbillingSchema.psm1
 [CmdletBinding(SupportsShouldProcess = $true)]
@@ -74,6 +82,7 @@ param(
     [string]$SolutionUniqueName = 'SpaarkeMaster',
     [switch]$AllowPendingCollateral,
     [switch]$FormsOnly,
+    [switch]$SiteMapOnly,
     [string[]]$Tables = @()
 )
 $ErrorActionPreference = 'Stop'
@@ -84,6 +93,7 @@ if ($EnvironmentUrl -notmatch 'spaarkedev1') { throw "Dev only in R1: $Environme
 $Tables = @($Tables | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 # A caller that passes -Tables with nothing in it meant a narrow run: refuse, never widen it to the whole spec.
 if ($PSBoundParameters.ContainsKey('Tables') -and $Tables.Count -eq 0) { throw '-Tables was given but names no table; omit it for a full run.' }
+if ($SiteMapOnly -and ($FormsOnly -or $Tables.Count -gt 0)) { throw '-SiteMapOnly cannot be combined with -FormsOnly or -Tables.' }
 $State = Initialize-EbillingSchema -EnvironmentUrl $EnvironmentUrl -SolutionUniqueName $SolutionUniqueName -DryRun:$WhatIfPreference
 . (Join-Path $PSScriptRoot '..' 'lib' 'Publish-SolutionComponents.ps1')
 $Ctx = Get-DataverseApiContext -EnvironmentUrl $EnvironmentUrl
@@ -97,6 +107,7 @@ $Evidence = [ordered]@{}
 # ------------------------------------------------------------------------------------------------------------------
 # Spec. Column names only; labels, control types and the grid / form plumbing come from live metadata.
 #   Form     'Replace' = the stub main form is rewritten; 'Section' = only section_ebilling on an existing main form.
+#            'Lock' = every field control already on the main form is disabled; nothing is added, removed or rebuilt.
 #   ReadOnly = every control disabled (invoicecorrection) or the listed ones.
 # ------------------------------------------------------------------------------------------------------------------
 $Spec = [ordered]@{
@@ -230,6 +241,9 @@ $Spec = [ordered]@{
         Form = 'Section'; FormName = 'Work Assignment main form'; Tab = @{ Name = 'tab_billing'; Label = 'Billing' }
         Sections = @(@{ Name = 'ebilling'; Label = 'Billing firm'; Cols = 'sprk_billingfirm', 'sprk_billingresponsible' })
     }
+    # Task 196 step 6: a Procedure and its versions change only through ProcedureService (the Procedures page), so both forms are read-only.
+    sprk_procedure         = @{ Form = 'Lock'; FormName = 'Information' }
+    sprk_procedureversion  = @{ Form = 'Lock'; FormName = 'Information' }
 }
 if ($Tables.Count -gt 0) {
     # Task 079: touch only the named tables' forms and views; the sitemaps still run (their edits are idempotent), app tables do not.
@@ -239,6 +253,8 @@ if ($Tables.Count -gt 0) {
     foreach ($k in $Spec.Keys) { if ($Tables -contains $k) { $kept[$k] = $Spec[$k] } }
     $Spec = $kept
 }
+# Task 196: -SiteMapOnly touches no table, so the spec is empty (no form, no view, no pending-collateral scan); step 3 still runs.
+if ($SiteMapOnly) { $Spec = [ordered]@{} }
 
 # ------------------------------------------------------------------------------------------------------------------
 # Plumbing
@@ -445,6 +461,17 @@ function Sync-Form([string]$Table, $S) {
         $cur = [xml]$form.formxml; $wantDoc = [xml]$want
         if ($cur.OuterXml -eq $wantDoc.OuterXml) { $Unchanged.Add("$Table form"); Write-Host "  unchanged  $Table main form" -ForegroundColor DarkGray; return }
         Write-Form $Table $form $want "main form '$($S.FormName)' rebuilt"
+        return
+    }
+    if ($S.Form -eq 'Lock') {
+        # Task 196: disable every field control the form has (header and hidden ones included); a form with none is not the form we know.
+        $doc = [xml]$form.formxml
+        $controls = @($doc.SelectNodes('//control[@datafieldname]'))
+        if ($controls.Count -eq 0) { throw "$Table '$($S.FormName)': no field control on the form. Nothing was written." }
+        $open = @($controls | Where-Object { $_.GetAttribute('disabled') -ne 'true' })
+        if ($open.Count -eq 0) { $Unchanged.Add("$Table form"); Write-Host "  unchanged  $Table '$($S.FormName)' (read-only)" -ForegroundColor DarkGray; return }
+        foreach ($c in $open) { $c.SetAttribute('disabled', 'true') }
+        Write-Form $Table $form $doc.OuterXml "main form '$($S.FormName)' made read-only: $(@($open | ForEach-Object { $_.GetAttribute('datafieldname') }) -join ', ')"
         return
     }
     # Section mode: only section_ebilling is added / refreshed; read-only flags on listed existing controls.
@@ -665,6 +692,23 @@ function Update-AdministrationSiteMap($doc, [switch]$Quiet) {
             Write-Host '  WARN  sprk_rulereviewpage is not on this environment: Rule Review entry not added (deploy the page, then re-run)' -ForegroundColor Yellow
         }
     }
+    # Task 196: "Procedures" opens the sprk_procedurespage code page (the Procedure list and detail), next to Rule Review (after it, else after the Rule Sets entry).
+    # Added only once the web resource exists, so the entry never points at nothing.
+    if (-not $doc.SelectSingleNode("//SubArea[@Id='subarea_eb_procedures']")) {
+        $wr = @((Invoke-Dv -Path "webresourceset?`$select=webresourceid&`$filter=name eq 'sprk_procedurespage'").value)
+        if ($wr.Count -eq 1) {
+            $grp = $doc.SelectSingleNode("//Area[@Id='area_ebilling']/Group[@Id='group_ebilling']")
+            if (-not $grp) { throw 'sprk_SpaarkeAdministration has no area_ebilling/group_ebilling group: cannot add the Procedures entry. Nothing was written.' }
+            $frag = $doc.CreateDocumentFragment()
+            $frag.InnerXml = '<SubArea Id="subarea_eb_procedures" Icon="/_imgs/imagestrips/transparent_spacer.gif" Url="$webresource:sprk_procedurespage" Client="All,Outlook,OutlookLaptopClient,OutlookWorkstationClient,Web" AvailableOffline="false" PassParams="false" Sku="All,OnPremise,Live,SPLA"><Titles><Title LCID="1033" Title="Procedures" /></Titles></SubArea>'
+            $after = $grp.SelectSingleNode("SubArea[@Id='subarea_eb_rulereview']")
+            if (-not $after) { $after = $grp.SelectSingleNode("SubArea[@Id='subarea_eb_ruleset']") }
+            if ($after) { [void]$grp.InsertAfter($frag, $after) } else { [void]$grp.AppendChild($frag) }
+            $dirty = $true
+        } elseif (-not $Quiet) {
+            Write-Host '  WARN  sprk_procedurespage is not on this environment: Procedures entry not added (deploy the page, then re-run)' -ForegroundColor Yellow
+        }
+    }
     return $dirty
 }
 
@@ -751,15 +795,15 @@ if ($FormsOnly) {
 } else {
 Write-Host "`n2. Views"
 foreach ($t in $Spec.Keys) { Sync-ActiveView $t $Spec[$t] }
-if ($Tables.Count -eq 0 -or $Tables -contains 'sprk_invoice') { Sync-InvoicesToReview }
+if (-not $SiteMapOnly -and ($Tables.Count -eq 0 -or $Tables -contains 'sprk_invoice')) { Sync-InvoicesToReview }
 
 Write-Host "`n3. Navigation"
 Sync-Navigation
 
-if ($Tables.Count -eq 0) {
+if ($Tables.Count -eq 0 -and -not $SiteMapOnly) {
     Sync-AppTables 'sprk_SpaarkeAdministration' @('sprk_ebillingsetting', 'sprk_timekeeper', 'sprk_ratecard', 'sprk_billingcodeset', 'sprk_ruleset')
     Sync-AppTables 'sprk_MatterManagement' @('sprk_invoicesubmission', 'sprk_billingexport')
-} else { Write-Host '  app tables skipped (-Tables)' -ForegroundColor DarkGray }
+} else { Write-Host "  app tables skipped ($(if ($SiteMapOnly) { '-SiteMapOnly' } else { '-Tables' }))" -ForegroundColor DarkGray }
 }
 
 Write-Host "`n4. Publish (entity-scoped; never a tenant-wide publish)"

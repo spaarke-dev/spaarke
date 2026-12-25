@@ -1,0 +1,92 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-FILING-003",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Linnea Arkwright-Sosa <linnea@pcd-ip.example>",
+    "to": [
+      "docketing@pcd-ip.example"
+    ],
+    "sentAt": "2026-03-05T09:45:00Z",
+    "subject": "FW: Filing Receipt - Application 17/865,889",
+    "body": "FYI\n\nForwarding for docketing, please process.\n\nLinnea Arkwright-Sosa\nPennywhistle Cray & Dunmore PC\n\n---------- Forwarded message ----------\nFrom: USPTO Patent Center Notices <no-reply@notices.uspto.example>\nDate: March 5, 2026\nSubject: Official communication\n\nUnited States Patent and Trademark Office\nFiling Receipt\nReceipt Date: March 2, 2026\nApplication No.: 17/865,889\nExaminer: Isolde Brannock    Art Unit: 1666\nApplicant: Corvane Hydrology Systems Inc.\nAttorney Docket No.: TSM-5117\n\nFiling Receipt\n\nYour application was received and accorded a filing date of February 16, 2026. Fee status: micro entity. The application contains 25 claims.\n\nPlease verify the data on this receipt and report any errors without delay.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.FILING.RECEIPT",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Filing Receipt",
+          "span": {
+            "part": "email.subject",
+            "start": 4,
+            "end": 18,
+            "text": "Filing Receipt"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-03-02",
+      "span": {
+        "part": "email.body",
+        "start": 333,
+        "end": 346,
+        "text": "March 2, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "filingDate",
+        "value": "2026-02-16",
+        "span": {
+          "part": "email.body",
+          "start": 568,
+          "end": 585,
+          "text": "February 16, 2026"
+        }
+      },
+      {
+        "name": "entitySize",
+        "value": "MICRO",
+        "span": {
+          "part": "email.body",
+          "start": 599,
+          "end": 611,
+          "text": "micro entity"
+        }
+      },
+      {
+        "name": "claimsCount",
+        "value": 25,
+        "span": {
+          "part": "email.body",
+          "start": 638,
+          "end": 640,
+          "text": "25"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "17865889",
+      "span": {
+        "part": "email.subject",
+        "start": 33,
+        "end": 43,
+        "text": "17/865,889"
+      }
+    },
+    "variant": [
+      "forwarded-paste",
+      "title-only"
+    ]
+  }
+}

@@ -23,7 +23,7 @@ sprk_procedureassignment ──> core record (sprk_matter | sprk_project | sprk_
 
 ## sprk_procedure (Procedure)
 
-User-owned, entity set `sprk_procedures`, primary name `sprk_name`, auditing on.
+User-owned, entity set `sprk_procedures`, primary name `sprk_name`, auditing on. Owner: the customer's memberless `Spaarke Restricted Content Owners` team (`RecordOwnershipContext.ForProcedure`, ISS-080), never the caller's business-unit default team, which may hold no Read here (EB-D-168); a caller homed in the root or in the Secure Record unit is refused.
 
 ### Fields
 
@@ -66,7 +66,7 @@ A Procedure has no filing lookup. Its secure-child and external-marker classific
 
 ## sprk_procedureversion (Procedure Version)
 
-User-owned, entity set `sprk_procedureversions`, primary name `sprk_name` (Text 200, application-required; for example "Version 2"), auditing on.
+User-owned, entity set `sprk_procedureversions`, primary name `sprk_name` (Text 200, application-required; for example "Version 2"), auditing on. Owner: as `sprk_procedure`.
 
 ### Fields
 
@@ -169,7 +169,7 @@ Optionally `sprk_firm` limits an override to one firm's invoices. The shapes and
 
 ### Access classification
 
-A **secure child** of the one core record it names: lineage entries on `sprk_matter`, `sprk_project` and `sprk_workassignment` (`Services/Access/SecureChildLineage.cs`, entry `sprk_procedureassignment`), so it follows that record's isolation, including a Secure record's. Its `sprk_procedure`, `sprk_pinnedversion` and `sprk_excludedpolicy` lookups cite and file nothing (`RecordOwnershipResolver.CitationLookups`). It is never visible to external callers (hard-deny marker in the registry), and the BFF routes refuse flagged-external callers before any read.
+A **secure child** of the one core record it names: lineage entries on `sprk_matter`, `sprk_project` and `sprk_workassignment` (`Services/Access/SecureChildLineage.cs`, entry `sprk_procedureassignment`), so it follows that record's isolation, including a Secure record's. Its `sprk_procedure`, `sprk_pinnedversion` and `sprk_excludedpolicy` lookups cite and file nothing (`OwnershipParents.IsCitation`). It is never visible to external callers (hard-deny marker in the registry), and the BFF routes refuse flagged-external callers before any read.
 
 ## Global choices
 

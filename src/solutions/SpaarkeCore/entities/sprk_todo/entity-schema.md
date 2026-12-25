@@ -67,6 +67,7 @@ At most ONE specific regarding lookup is populated at a time. The four resolver 
 | sprk_regardingorganization | Regarding Organization | Lookup | sprk_organization | |
 | sprk_regardingcontact | Regarding Contact | Lookup | contact (OOB) | OOB Contact. Design.md row 97 says "sprk_contact OOB" — actual OOB logical name is `contact`. |
 | sprk_regardingdocument | Regarding Document | Lookup | sprk_document | |
+| sprk_regardingreportcard | Regarding Report Card | Lookup | sprk_reportcard | Added by task 040 (SchemaName `sprk_RegardingReportCard`); a server regarding target since DI-017 (#2556), so a report-card to-do is owned by the report card's team |
 | sprk_regardingrecordtype | Regarding Record Type | Lookup | sprk_recordtype_ref | Resolver: which entity type |
 | sprk_regardingrecordid | Regarding Record Id | String | - | Resolver: normalized GUID (100 chars) |
 | sprk_regardingrecordname | Regarding Record Name | String | - | Resolver: display name (200 chars) |

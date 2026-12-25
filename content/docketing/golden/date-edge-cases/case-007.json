@@ -1,0 +1,131 @@
+{
+  "schemaVersion": "golden-case-v1",
+  "id": "case-007",
+  "title": "Week and day periods crossing a DST change: date arithmetic unaffected",
+  "category": "month-year-arithmetic",
+  "origin": {
+    "kind": "research-3.3",
+    "item": "7"
+  },
+  "jurisdiction": "US",
+  "assurance": "authored-draft",
+  "status": "active",
+  "phase": 1,
+  "operatorChain": [
+    {
+      "op": "anchor",
+      "from": "actionBaseDate"
+    },
+    {
+      "op": "plus",
+      "period": "P1W"
+    },
+    {
+      "op": "roll",
+      "mode": "forward",
+      "calendar": "FIX-USPTO"
+    }
+  ],
+  "inputs": {
+    "dates": {
+      "actionBaseDate": "2027-03-10"
+    },
+    "calendarKnownAt": "2026-12-08T00:00:00Z"
+  },
+  "calendarRefs": [
+    "FIX-USPTO"
+  ],
+  "expected": {
+    "computed": "2027-03-17",
+    "rolled": "2027-03-17"
+  },
+  "variants": [
+    {
+      "key": "30-days-spring",
+      "title": "30 days across the 14 March 2027 DST start",
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P30D"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "FIX-USPTO"
+        }
+      ],
+      "expected": {
+        "computed": "2027-04-09",
+        "rolled": "2027-04-09"
+      }
+    },
+    {
+      "key": "1-week-fall",
+      "title": "1 week across the 7 November 2027 DST end",
+      "inputs": {
+        "dates": {
+          "actionBaseDate": "2027-11-03"
+        },
+        "calendarKnownAt": "2026-12-08T00:00:00Z"
+      },
+      "expected": {
+        "computed": "2027-11-10",
+        "rolled": "2027-11-10"
+      }
+    },
+    {
+      "key": "8-days-fall-holiday",
+      "title": "8 days across DST end landing on Veterans Day",
+      "inputs": {
+        "dates": {
+          "actionBaseDate": "2027-11-03"
+        },
+        "calendarKnownAt": "2026-12-08T00:00:00Z"
+      },
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P8D"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "FIX-USPTO"
+        }
+      ],
+      "expected": {
+        "computed": "2027-11-11",
+        "rolled": "2027-11-12",
+        "rollReason": "2027-11-11 Veterans Day"
+      }
+    }
+  ],
+  "source": [
+    {
+      "kind": "office-practice",
+      "citation": "MPEP 710.01(a) (statutory period computed by calendar date from the date on the action)",
+      "evidence": "S",
+      "url": "https://www.uspto.gov/web/offices/pac/mpep/s710.html"
+    },
+    {
+      "kind": "statute",
+      "citation": "35 U.S.C. 21(b); 37 CFR 1.7(a)",
+      "evidence": "K",
+      "url": "https://www.law.cornell.edu/uscode/text/35/21",
+      "note": "Saturday, Sunday or Federal holiday within the District of Columbia: next succeeding business day."
+    },
+    {
+      "kind": "project-spec",
+      "citation": "design.md section 6.4 (deadline is a local date at the office)",
+      "evidence": "spec"
+    }
+  ]
+}

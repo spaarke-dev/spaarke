@@ -1,0 +1,202 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "EP-PAT-ART94-3-P2M",
+  "version": 1,
+  "title": "EP communication under Art. 94(3), two-month period: response block (migrated)",
+  "description": "Draft - not counsel-verified. Assembled by the migration spike (task 004) from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [
+    203,
+    916,
+    917,
+    918,
+    919,
+    3312,
+    3774
+  ],
+  "migrationConfidence": "medium",
+  "gaps": [
+    "MS-01",
+    "MS-06",
+    "MS-11",
+    "MS-14",
+    "MS-15",
+    "SV-23"
+  ],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "actionBaseDate"
+  },
+  "scope": {
+    "offices": [
+      "EP"
+    ],
+    "ipTypes": [
+      "PATENT"
+    ]
+  },
+  "match": {
+    "trigger": "EP.PAT.EXAM.ART94_3.P2M.RECEIVED",
+    "tests": []
+  },
+  "hitPolicy": "Unique",
+  "slot": "EP-PAT-ART94-3-RESPONSE",
+  "members": [
+    {
+      "key": "ssp",
+      "taskType": "PAT.RESP.EXAM",
+      "class": "Mandatory",
+      "closureGroup": "RESPONSE",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P2M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "EPO"
+        }
+      ],
+      "finalDueMember": "bar"
+    },
+    {
+      "key": "ext1",
+      "taskType": "PAT.RESP.EXAM",
+      "class": "Recommended",
+      "closureGroup": "RESPONSE",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "outcome",
+        "member": "ssp",
+        "outcome": "Extended"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P3M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "EPO"
+        }
+      ],
+      "finalDueMember": "bar"
+    },
+    {
+      "key": "ext2",
+      "taskType": "PAT.RESP.EXAM",
+      "class": "Recommended",
+      "closureGroup": "RESPONSE",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "outcome",
+        "member": "ext1",
+        "outcome": "Extended"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P4M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "EPO"
+        }
+      ],
+      "finalDueMember": "bar"
+    },
+    {
+      "key": "ext3",
+      "taskType": "PAT.RESP.EXAM",
+      "class": "Recommended",
+      "closureGroup": "RESPONSE",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "outcome",
+        "member": "ext2",
+        "outcome": "Extended"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P5M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "EPO"
+        }
+      ],
+      "finalDueMember": "bar"
+    },
+    {
+      "key": "bar",
+      "taskType": "PAT.RESP.EXAM",
+      "class": "Mandatory",
+      "closureGroup": "RESPONSE",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "outcome",
+        "member": "ext3",
+        "outcome": "Extended"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P6M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "EPO"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "RESPONSE",
+      "policy": "firstCompletes",
+      "closeGate": "Confirm",
+      "inferred": true
+    }
+  ],
+  "sources": []
+}

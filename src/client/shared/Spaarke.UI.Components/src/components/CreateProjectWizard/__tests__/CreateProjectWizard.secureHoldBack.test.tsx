@@ -37,7 +37,7 @@ const BFF = 'https://bff.example.test';
 const mockCalls: string[] = [];
 /** The arguments of every `createDocumentRecords` call, so the parent bind of the project's files can be pinned. */
 const mockDocumentCalls: unknown[][] = [];
-/** The arguments of every `indexUploadedFiles` call (task 022: no index is named, FR-40). */
+/** Every call to the removed `indexUploadedFiles` (a sentinel on the double: the wizard must never call it, FR-02). */
 const mockIndexCalls: unknown[][] = [];
 /** Task 049 fix round 2: whether the project double reports it was created secure from creation. */
 const mockCreated = { securedAtCreate: false };
@@ -59,15 +59,26 @@ jest.mock('../projectService', () => ({
 
 jest.mock('../../../services/EntityCreationService', () => ({
   EntityCreationService: jest.fn().mockImplementation(() => ({
-    uploadFilesToSpe: jest.fn().mockImplementation(async (_e: string, _id: string, files: unknown[]) => {
-      mockCalls.push('upload');
-      return { uploadedFiles: files.map((_, i) => ({ id: `f${i}` })), errors: [] };
-    }),
-    createDocumentRecords: jest.fn().mockImplementation(async (...args: unknown[]) => {
-      mockDocumentCalls.push(args);
-      mockCalls.push('document-records');
-      return { warnings: [], createdDocumentIds: [] };
-    }),
+    // One chain per file (bff-performance-r1 FR-03, task 033): upload, document and attach behind one call. It is
+    // logged as both steps so the "everything is added" lists stay as they were.
+    uploadAndCreateDocuments: jest
+      .fn()
+      .mockImplementation(
+        async (
+          _target: unknown,
+          files: unknown[],
+          link: { parentEntityName: string; parentEntityId: string; navigationProperty: string }
+        ) => {
+          mockCalls.push('upload');
+          mockDocumentCalls.push([link.parentEntityName, link.parentEntityId, link.navigationProperty]);
+          mockCalls.push('document-records');
+          return {
+            upload: { uploadedFiles: files.map((_, i) => ({ id: `f${i}` })), errors: [] },
+            documents: { warnings: [], createdDocumentIds: [] },
+            documentProfile: Promise.resolve(),
+          };
+        }
+      ),
     indexUploadedFiles: jest.fn().mockImplementation(async (...args: unknown[]) => {
       mockIndexCalls.push(args);
       return [];
@@ -267,14 +278,15 @@ describe('CreateProjectWizard — a secure-requested project whose provisioning 
   });
 
   it.each([true, false])(
-    'makes no client Assigned-To sync, and indexes the files without naming an index (task 022; secure: %s)',
+    'makes no client Assigned-To sync, and makes no index request for the files (task 022, bff-performance-r1 FR-02; secure: %s)',
     async isSecure => {
-      await finish(isSecure, bffFetch(provisioned));
+      const success = await finish(isSecure, bffFetch(provisioned));
 
       expect(mockCalls).not.toContain('assigned-access-sync');
-      // FR-40: the index follows the content type; the server's FileIndexRequest has no searchIndexName.
-      expect(mockIndexCalls).toHaveLength(1);
-      expect(mockIndexCalls[0]).toHaveLength(4);
+      // FR-02: the server queues indexing when a file is attached; the wizard asks for none and adds no indexing warning.
+      expect(mockCalls).toContain('document-records');
+      expect(mockIndexCalls).toHaveLength(0);
+      expect((success.warnings ?? []).filter(w => /index/i.test(w))).toEqual([]);
     }
   );
 

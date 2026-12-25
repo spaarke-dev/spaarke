@@ -206,7 +206,10 @@ function filedWorkAssignment(permission: number | null, extra: { secure?: boolea
     table: 'sprk_workassignment',
     permission,
     ...extra,
-    lookups: { sprk_regardingmatter: { id: `{${MATTER_ID.toUpperCase()}}`, name: 'PAT-176903' }, sprk_regardingproject: null },
+    lookups: {
+      sprk_regardingmatter: { id: `{${MATTER_ID.toUpperCase()}}`, name: 'PAT-176903' },
+      sprk_regardingproject: null,
+    },
     pairId: null,
     pairType: null,
   });
@@ -237,7 +240,12 @@ describe('the maps the .NET pin reads, and the pure helpers (task 175)', () => {
       sprk_workassignment: { sprk_regardingmatter: 'sprk_matter', sprk_regardingproject: 'sprk_project' },
     });
     expect(ns.PAIR_PARENT_TABLES).toEqual(['sprk_matter', 'sprk_project']);
-    expect(Object.keys(ns.PARENT_LOOKUPS).sort()).toEqual(['sprk_communication', 'sprk_document', 'sprk_event', 'sprk_todo']);
+    expect(Object.keys(ns.PARENT_LOOKUPS).sort()).toEqual([
+      'sprk_communication',
+      'sprk_document',
+      'sprk_event',
+      'sprk_todo',
+    ]);
   });
 
   it.each([
@@ -272,14 +280,18 @@ describe('the maps the .NET pin reads, and the pure helpers (task 175)', () => {
 
 describe('sprk_accesspermission_inherited.js 1.2.0 — the floor lock on work assignment and project (task 175)', () => {
   it('a work assignment under a Restricted matter, value Restricted: editable, "inherited" notification, the parent read once', async () => {
-    const retrieveRecord = webApi({ parents: { [`sprk_matter|${MATTER_ID}`]: { sprk_accesspermission: RESTRICTED, sprk_issecure: false } } });
+    const retrieveRecord = webApi({
+      parents: { [`sprk_matter|${MATTER_ID}`]: { sprk_accesspermission: RESTRICTED, sprk_issecure: false } },
+    });
     const ns = load(retrieveRecord);
     const f = filedWorkAssignment(RESTRICTED);
 
     ns.onLoad(f.executionContext);
     await flush();
 
-    expect(parentReads(retrieveRecord)).toEqual([['sprk_matter', MATTER_ID, '?$select=sprk_accesspermission,sprk_issecure']]);
+    expect(parentReads(retrieveRecord)).toEqual([
+      ['sprk_matter', MATTER_ID, '?$select=sprk_accesspermission,sprk_issecure'],
+    ]);
     expect(f.controls.sprk_accesspermission[0].disabled).toBe(false);
     expect(f.submit.sprk_accesspermission).toBe('dirty');
     expect(f.notifications[NOTIFICATION_ID]).toEqual({
@@ -289,7 +301,9 @@ describe('sprk_accesspermission_inherited.js 1.2.0 — the floor lock on work as
   });
 
   it('a LOOSER choice is put back to the previous value, with the warning', async () => {
-    const ns = load(webApi({ parents: { [`sprk_matter|${MATTER_ID}`]: { sprk_accesspermission: RESTRICTED, sprk_issecure: false } } }));
+    const ns = load(
+      webApi({ parents: { [`sprk_matter|${MATTER_ID}`]: { sprk_accesspermission: RESTRICTED, sprk_issecure: false } } })
+    );
     const f = filedWorkAssignment(RESTRICTED);
     ns.onLoad(f.executionContext);
     await flush();
@@ -304,7 +318,9 @@ describe('sprk_accesspermission_inherited.js 1.2.0 — the floor lock on work as
   });
 
   it('a STRICTER choice is kept: "set on this record (the minimum from … is …)"; the warning clears', async () => {
-    const ns = load(webApi({ parents: { [`sprk_matter|${MATTER_ID}`]: { sprk_accesspermission: LIMITED, sprk_issecure: false } } }));
+    const ns = load(
+      webApi({ parents: { [`sprk_matter|${MATTER_ID}`]: { sprk_accesspermission: LIMITED, sprk_issecure: false } } })
+    );
     const f = filedWorkAssignment(LIMITED);
     ns.onLoad(f.executionContext);
     await flush();
@@ -321,7 +337,9 @@ describe('sprk_accesspermission_inherited.js 1.2.0 — the floor lock on work as
   });
 
   it('an EQUAL choice is kept: back to "inherited"', async () => {
-    const ns = load(webApi({ parents: { [`sprk_matter|${MATTER_ID}`]: { sprk_accesspermission: LIMITED, sprk_issecure: false } } }));
+    const ns = load(
+      webApi({ parents: { [`sprk_matter|${MATTER_ID}`]: { sprk_accesspermission: LIMITED, sprk_issecure: false } } })
+    );
     const f = filedWorkAssignment(RESTRICTED);
     ns.onLoad(f.executionContext);
     await flush();
@@ -386,7 +404,9 @@ describe('sprk_accesspermission_inherited.js 1.2.0 — the floor lock on work as
       '?$select=sprk_regardingrecordid,_sprk_regardingrecordtype_value',
     ]);
     expect(retrieveRecord).toHaveBeenCalledWith('sprk_recordtype_ref', TYPE_MATTER, '?$select=sprk_recordlogicalname');
-    expect(parentReads(retrieveRecord)).toEqual([['sprk_matter', MATTER_ID, '?$select=sprk_accesspermission,sprk_issecure']]);
+    expect(parentReads(retrieveRecord)).toEqual([
+      ['sprk_matter', MATTER_ID, '?$select=sprk_accesspermission,sprk_issecure'],
+    ]);
     expect(f.notifications[NOTIFICATION_ID].text).toBe(
       'Access permission Restricted is inherited from Matter. Secure is inherited from Matter.'
     );
@@ -423,7 +443,13 @@ describe('sprk_accesspermission_inherited.js 1.2.0 — the floor lock on work as
   it('a pair whose type is an invoice names no parent: nothing locked, no notification, no parent read', async () => {
     const retrieveRecord = webApi({ types: { [TYPE_INVOICE]: 'sprk_invoice' } });
     const ns = load(retrieveRecord);
-    const f = form({ table: 'sprk_project', permission: STANDARD, secure: false, pairId: MATTER_ID, pairType: { id: TYPE_INVOICE, name: 'Invoice' } });
+    const f = form({
+      table: 'sprk_project',
+      permission: STANDARD,
+      secure: false,
+      pairId: MATTER_ID,
+      pairType: { id: TYPE_INVOICE, name: 'Invoice' },
+    });
 
     ns.onLoad(f.executionContext);
     await flush();
@@ -435,7 +461,13 @@ describe('sprk_accesspermission_inherited.js 1.2.0 — the floor lock on work as
 
   it('a pair whose type cannot be read names no parent (logged)', async () => {
     const ns = load(webApi({ types: { [TYPE_MATTER]: new Error('read refused') } }));
-    const f = form({ table: 'sprk_project', permission: STANDARD, secure: false, pairId: MATTER_ID, pairType: { id: TYPE_MATTER, name: 'Matter' } });
+    const f = form({
+      table: 'sprk_project',
+      permission: STANDARD,
+      secure: false,
+      pairId: MATTER_ID,
+      pairType: { id: TYPE_MATTER, name: 'Matter' },
+    });
 
     ns.onLoad(f.executionContext);
     await flush();
@@ -463,7 +495,9 @@ describe('sprk_accesspermission_inherited.js 1.2.0 — the floor lock on work as
   });
 
   it('a parent whose sprk_issecure reads empty locks too (fail safe)', async () => {
-    const ns = load(webApi({ parents: { [`sprk_matter|${MATTER_ID}`]: { sprk_accesspermission: LIMITED, sprk_issecure: null } } }));
+    const ns = load(
+      webApi({ parents: { [`sprk_matter|${MATTER_ID}`]: { sprk_accesspermission: LIMITED, sprk_issecure: null } } })
+    );
     const f = filedWorkAssignment(LIMITED);
 
     ns.onLoad(f.executionContext);
@@ -486,7 +520,9 @@ describe('sprk_accesspermission_inherited.js 1.2.0 — the floor lock on work as
   });
 
   it('sprk_issecure stays DISABLED while filed (even under a non-secure floor), and a PCF change to it is put back', async () => {
-    const ns = load(webApi({ parents: { [`sprk_matter|${MATTER_ID}`]: { sprk_accesspermission: STANDARD, sprk_issecure: false } } }));
+    const ns = load(
+      webApi({ parents: { [`sprk_matter|${MATTER_ID}`]: { sprk_accesspermission: STANDARD, sprk_issecure: false } } })
+    );
     const f = filedWorkAssignment(STANDARD, { secure: true });
     ns.onLoad(f.executionContext);
     await flush();
@@ -524,7 +560,9 @@ describe('sprk_accesspermission_inherited.js 1.2.0 — the floor lock on work as
   });
 
   it('clearing the last parent lookup: sprk_issecure re-enabled, notifications cleared, the value stays', async () => {
-    const ns = load(webApi({ parents: { [`sprk_matter|${MATTER_ID}`]: { sprk_accesspermission: RESTRICTED, sprk_issecure: true } } }));
+    const ns = load(
+      webApi({ parents: { [`sprk_matter|${MATTER_ID}`]: { sprk_accesspermission: RESTRICTED, sprk_issecure: true } } })
+    );
     const f = filedWorkAssignment(RESTRICTED, { secure: true });
     ns.onLoad(f.executionContext);
     await flush();
@@ -540,7 +578,11 @@ describe('sprk_accesspermission_inherited.js 1.2.0 — the floor lock on work as
   });
 
   it('picking a stricter parent on the form reads it; a value below the new floor says it is set on save', async () => {
-    const ns = load(webApi({ parents: { [`sprk_project|${PROJECT_ID}`]: { sprk_accesspermission: RESTRICTED, sprk_issecure: false } } }));
+    const ns = load(
+      webApi({
+        parents: { [`sprk_project|${PROJECT_ID}`]: { sprk_accesspermission: RESTRICTED, sprk_issecure: false } },
+      })
+    );
     const f = form({
       table: 'sprk_workassignment',
       permission: STANDARD,
@@ -564,7 +606,9 @@ describe('sprk_accesspermission_inherited.js 1.2.0 — the floor lock on work as
   });
 
   it('after a save the parents are read again', async () => {
-    const retrieveRecord = webApi({ parents: { [`sprk_matter|${MATTER_ID}`]: { sprk_accesspermission: LIMITED, sprk_issecure: false } } });
+    const retrieveRecord = webApi({
+      parents: { [`sprk_matter|${MATTER_ID}`]: { sprk_accesspermission: LIMITED, sprk_issecure: false } },
+    });
     const ns = load(retrieveRecord);
     const f = filedWorkAssignment(LIMITED);
     ns.onLoad(f.executionContext);

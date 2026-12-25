@@ -1,0 +1,88 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-ABN-001",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-tm-abn-001.pdf",
+    "text": "United States Patent and Trademark Office\nNotice of Abandonment\nSerial Number: 97/500,001\nMark: VELLAMARIN\nIssue Date: August 21, 2026\nApplicant: Fennimore Vale Biosciences LLC\nAttorney Docket No.: OKR-5413\n\nNotice of Abandonment\n\nThe application is abandoned because of failure to respond to the office action issued on February 6, 2026. A petition to revive may be filed if the delay was unintentional, within two months of the issue date of this notice.\n\nGoods and services: Class 9: downloadable software for fleet scheduling.\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.ABANDONED.NOTICE",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Notice of Abandonment",
+          "span": {
+            "part": "document",
+            "start": 42,
+            "end": 63,
+            "text": "Notice of Abandonment"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-08-21",
+      "span": {
+        "part": "document",
+        "start": 119,
+        "end": 134,
+        "text": "August 21, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "referencedActionDate",
+        "value": "2026-02-06",
+        "span": {
+          "part": "document",
+          "start": 321,
+          "end": 337,
+          "text": "February 6, 2026"
+        }
+      },
+      {
+        "name": "abandonmentReason",
+        "value": "NO_REPLY",
+        "span": {
+          "part": "document",
+          "start": 271,
+          "end": 310,
+          "text": "failure to respond to the office action"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "VELLAMARIN",
+        "span": {
+          "part": "document",
+          "start": 96,
+          "end": 106,
+          "text": "VELLAMARIN"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97500001",
+      "span": {
+        "part": "document",
+        "start": 79,
+        "end": 89,
+        "text": "97/500,001"
+      },
+      "fixtureRightId": "5b1c2d3e-0000-4000-8000-000000000140"
+    },
+    "variant": [
+      "clean-pdf",
+      "fixture-number"
+    ]
+  }
+}

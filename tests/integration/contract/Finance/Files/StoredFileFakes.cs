@@ -318,6 +318,23 @@ internal sealed class RecordingRightsProbe : CallerRecordAccessProbe
         return Task.FromResult(callerBearerToken is not null && Rights.TryGetValue((entitySet, recordId), out var r) ? r : AccessRights.None);
     }
 
+    /// <summary>
+    /// ISS-082: the gate variant that keeps "no answer", as the real one answers: null for no token and for every fault
+    /// (<see cref="Unknown"/>, <see cref="SingleQuestionAnswersNone"/> and a set <see cref="Fault"/>; it never throws one), None for no access
+    /// and for an unknown id; only the caller's own cancellation is thrown.
+    /// </summary>
+    public override Task<AccessRights?> GetCallerRightsForAuthorizationGateOrUnknownAsync(
+        string? callerBearerToken, string entitySet, Guid recordId, CancellationToken ct = default)
+    {
+        Calls.Enqueue((entitySet, recordId, callerBearerToken));
+        ct.ThrowIfCancellationRequested();
+        var key = (entitySet, recordId);
+        return Task.FromResult<AccessRights?>(
+            callerBearerToken is null || Fault is not null || Unknown.Contains(key) || SingleQuestionAnswersNone.Contains(key)
+                ? null
+                : Rights.TryGetValue(key, out var r) ? r : AccessRights.None);
+    }
+
     /// <summary>The unknown-keeping variant, as the real one answers: one entry per target in order, null for an unknown (recorded in <see cref="Calls"/> like the single ask).</summary>
     public override Task<IReadOnlyList<AccessRights?>> GetCallerRightsForRecordsOrUnknownAsync(
         string? callerBearerToken, IReadOnlyList<(string EntitySet, Guid RecordId)> targets, CancellationToken ct = default)
@@ -372,6 +389,9 @@ internal sealed class StoredFileDataverse
     public ConcurrentDictionary<(string Table, Guid Id), Entity> Others { get; } = new();
 
     public ConcurrentQueue<string> Calls { get; } = new();
+
+    /// <summary>ISS-082: the calls that touch the store itself: every call but the read of a version's Procedure, which decides the caller's rights.</summary>
+    public IEnumerable<string> StoreCalls => Calls.Where(c => !c.StartsWith("retrieve sprk_procedureversion ", StringComparison.Ordinal));
 
     public Exception? RetrieveFault { get; set; }
     public Exception? CreateFault { get; set; }
@@ -612,6 +632,24 @@ internal sealed class StoredFileRig
     public ServiceProvider Provider { get; }
     public StoredFileBlobs Blobs { get; }
     public StoredFileService Service { get; }
+
+    /// <summary>
+    /// ISS-082: a stored version of <paramref name="procedureId"/>, and the caller's rights as the shipped Billing Administrator role gives
+    /// them: <paramref name="rights"/> on the PROCEDURE and at most Read on the version. No role holds Write on a version.
+    /// </summary>
+    public void GrantVersion(Guid versionId, Guid procedureId, Spaarke.Dataverse.AccessRights rights = Spaarke.Dataverse.AccessRights.Read | Spaarke.Dataverse.AccessRights.Write)
+    {
+        Dataverse.AddOther("sprk_procedureversion", versionId, ("sprk_procedure", new EntityReference("sprk_procedure", procedureId)));
+        Probe.Grant(StoredFileSchema.ProcedureVersionEntitySet, versionId, rights & Spaarke.Dataverse.AccessRights.Read);
+        Probe.Grant("sprk_procedures", procedureId, rights);
+    }
+
+    /// <summary>ISS-082 (uac-r2): the version exists and the caller holds Write on its Procedure, but no Read on the version itself.</summary>
+    public void HideVersion(Guid versionId, Guid procedureId)
+    {
+        GrantVersion(versionId, procedureId);
+        Probe.Grant(StoredFileSchema.ProcedureVersionEntitySet, versionId, Spaarke.Dataverse.AccessRights.None);
+    }
 
     /// <summary>A user principal whose oid is the step-0 test caller's.</summary>
     public static System.Security.Claims.ClaimsPrincipal Caller() =>

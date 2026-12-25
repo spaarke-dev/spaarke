@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Sprk.Bff.Api.Api.Workspace.Models;
+using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
@@ -10,61 +11,51 @@ namespace Sprk.Bff.Api.Services.Workspace;
 
 /// <summary>
 /// Service that orchestrates project AI pre-fill: extracts text from the uploaded files in memory,
-/// invokes the AI Playbook platform for structured project field extraction, and
+/// runs the Action bound to the <c>project-pre-fill</c> Binding for structured project field extraction, and
 /// returns a ProjectPreFillResponse.
 /// </summary>
 /// <remarks>
-/// Follows the same pattern as MatterPreFillService but uses a project-specific playbook
+/// Follows the same pattern as MatterPreFillService but uses the project Action (ACT-024)
 /// and returns ProjectPreFillResponse with project field names.
 ///
-/// Per refined ADR-013 (2026-05-20, task 046), AI playbook execution flows through the
+/// Per refined ADR-013 (2026-05-20, task 046), AI execution flows through the
 /// <see cref="IWorkspacePrefillAi"/> public facade — no direct injection of
 /// AI-internal orchestration types.
 /// </remarks>
 public sealed class ProjectPreFillService
 {
+    /// <summary>
+    /// Stable reason code (logged as the outcome) for a <c>project-pre-fill</c> Binding that names no Action, or no
+    /// enabled Binding at all. The response is the empty result; its <see cref="ProjectPreFillResponse.OutcomeCode"/> (not
+    /// serialized) carries this code for the Copilot pre-fill job (mcp-r3 task 023).
+    /// </summary>
+    public const string NotConfiguredReasonCode = "ACTION_NOT_CONFIGURED";
+
     private readonly ITextExtractor _textExtractor;
-    private readonly IPlaybookLookupService _playbookLookup;
     private readonly IConsumerRoutingService _consumerRouting;
     private readonly IWorkspacePrefillAi? _prefillAi;
     private readonly ILogger<ProjectPreFillService> _logger;
 
-    // R7 Wave 12 Phase D + Wave 12.3 — Linear AI Consumer dispatch via the
-    // IWorkspacePrefillAi.RunPrefillActionAsync PublicContracts facade (ADR-013 / BFF §10
-    // bullet 3). See MatterPreFillService for the parallel implementation — no AI-internal
-    // primitive is injected into this CRUD service.
-
-    // FR-P3-01 hard cutover (ai-architecture-redesign-r1 task 040): the sprk_playbookconsumer
-    // Binding routing table — queried through
-    // IConsumerRoutingService.ResolveAsync(ConsumerTypes.ProjectPreFill, ...) — is the ONLY
-    // playbook-resolution source. The legacy typed-options config fallback (FR-1R-05/FR-1R-06
-    // deprecation window) was DELETED per NFR-08: no shims, no deprecation windows. When
-    // routing returns null the service fails cleanly with an empty response — the operator
-    // must seed the Binding row. Hardening (code-review S-5): use the
-    // ConsumerTypes.ProjectPreFill compile-time constant — never a literal string.
+    // Pre-fill runs only as a prompted Action in request (spaarke-ai-platform-consolidation-r1
+    // task 065, FR-28): the sprk_playbookconsumer Binding for ConsumerTypes.ProjectPreFill names
+    // the Action (sprk_action), resolved through IConsumerRoutingService.ResolveActionAsync and
+    // run through the IWorkspacePrefillAi.RunPrefillActionAsync PublicContracts facade (ADR-013 /
+    // BFF §10 bullet 3). See MatterPreFillService for the parallel implementation — no AI-internal
+    // primitive is injected into this CRUD service. The node-engine fallback is gone (ADR-039):
+    // a Binding with no Action, or no enabled Binding, returns the empty response and logs
+    // ACTION_NOT_CONFIGURED — the operator must bind the Action on the Binding row. Hardening
+    // (code-review S-5): use the ConsumerTypes.ProjectPreFill compile-time constant — never a
+    // literal string.
     //
     // FR-05 (chat-routing-redesign-r1 task 017 / Pattern A — historical): the prior
     // hardcoded "Create New Project Pre-Fill" playbook GUID
     // (fc343e9c-3460-f111-ab0b-7c1e521b425f) was removed in Phase 1.
     //
     // NFR-07 BINDING preserved: pre-fill flow signature, 45s timeout, useAiPrefill
-    // consumer contract, and $choices output shape are unchanged — only the
-    // internal playbook-ID resolution mechanism has changed.
+    // consumer contract, and $choices output shape are unchanged.
 
-    // Reuse same file constraints as MatterPreFillService (incl. task 064 E1c .eml/message/rfc822).
-    private static readonly HashSet<string> AllowedExtensions =
-        new(StringComparer.OrdinalIgnoreCase) { ".pdf", ".docx", ".xlsx", ".eml" };
-
-    private static readonly HashSet<string> AllowedContentTypes =
-        new(StringComparer.OrdinalIgnoreCase)
-        {
-            "application/pdf",
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            "message/rfc822"
-        };
-
-    private const long MaxFileSizeBytes = 10 * 1024 * 1024; // 10 MB
+    // File rules (size, extensions, content types) live in PreFillStagedFile, shared with
+    // MatterPreFillService and the Copilot staged-files path (mcp-r3 task 021).
 
     private static readonly JsonSerializerOptions AiJsonOptions = new()
     {
@@ -74,13 +65,11 @@ public sealed class ProjectPreFillService
 
     public ProjectPreFillService(
         ITextExtractor textExtractor,
-        IPlaybookLookupService playbookLookup,
         IConsumerRoutingService consumerRouting,
         ILogger<ProjectPreFillService> logger,
         IWorkspacePrefillAi? prefillAi = null)
     {
         _textExtractor = textExtractor ?? throw new ArgumentNullException(nameof(textExtractor));
-        _playbookLookup = playbookLookup ?? throw new ArgumentNullException(nameof(playbookLookup));
         _consumerRouting = consumerRouting ?? throw new ArgumentNullException(nameof(consumerRouting));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _prefillAi = prefillAi; // Nullable: AI feature flags may be disabled. RequireAi() throws at use site.
@@ -98,104 +87,130 @@ public sealed class ProjectPreFillService
     /// <summary>
     /// Validates the uploaded files against size and type constraints.
     /// </summary>
-    public static List<string> ValidateFiles(IFormFileCollection files)
-    {
-        var errors = new List<string>();
-
-        if (files == null || files.Count == 0)
-        {
-            errors.Add("At least one file must be uploaded.");
-            return errors;
-        }
-
-        foreach (var file in files)
-        {
-            if (file.Length == 0)
-            {
-                errors.Add($"File '{file.FileName}' is empty.");
-                continue;
-            }
-
-            if (file.Length > MaxFileSizeBytes)
-            {
-                errors.Add($"File '{file.FileName}' exceeds the maximum allowed size of 10 MB " +
-                            $"({file.Length / 1024 / 1024:F1} MB uploaded).");
-            }
-
-            var extension = Path.GetExtension(file.FileName)?.ToLowerInvariant() ?? string.Empty;
-            if (!AllowedExtensions.Contains(extension))
-            {
-                errors.Add($"File '{file.FileName}' has unsupported type '{extension}'. " +
-                            "Only PDF, DOCX, and XLSX files are accepted.");
-                continue;
-            }
-
-            if (!string.IsNullOrEmpty(file.ContentType) &&
-                !AllowedContentTypes.Contains(file.ContentType))
-            {
-                errors.Add($"File '{file.FileName}' has unsupported Content-Type '{file.ContentType}'.");
-            }
-        }
-
-        return errors;
-    }
+    /// <remarks>The per-file rule is <see cref="PreFillStagedFile.ValidateStagedFiles"/>'s; the messages are the route's 400 text.</remarks>
+    public static List<string> ValidateFiles(IFormFileCollection files) => PreFillStagedFile.ValidateFormFiles(files);
 
     /// <summary>
-    /// Extracts text from uploaded files, invokes the AI Playbook for structured project
-    /// field extraction, and returns a ProjectPreFillResponse.
+    /// Extracts text from uploaded files, runs the bound pre-fill Action for structured project
+    /// field extraction, and returns a ProjectPreFillResponse. With no Action bound, returns the
+    /// empty response (logged as <see cref="NotConfiguredReasonCode"/>) without calling AI.
     /// </summary>
+    /// <remarks>
+    /// The Console route's entry point. It adapts the request (uploads read into memory, the <c>tid</c> claim,
+    /// <see cref="HttpContext.TraceIdentifier"/>) and delegates to <see cref="AnalyzeStagedFilesAsync"/>, so the
+    /// route and the Copilot pre-fill job (mcp-r3 task 023) run one path.
+    /// </remarks>
     public async Task<ProjectPreFillResponse> AnalyzeFilesAsync(
         IFormFileCollection files,
         string userId,
         HttpContext httpContext,
         CancellationToken cancellationToken)
     {
+        var stagedFiles = await PreFillStagedFile.FromFormFilesAsync(files, cancellationToken);
+
+        var tenantId = httpContext.User?.FindFirst("tid")?.Value
+            ?? httpContext.User?.FindFirst("http://schemas.microsoft.com/identity/claims/tenantid")?.Value;
+
+        return await AnalyzeStagedFilesAsync(tenantId, userId, stagedFiles, httpContext.TraceIdentifier, cancellationToken);
+    }
+
+    /// <summary>
+    /// Extracts text from files already in memory, runs the bound pre-fill Action for structured project field
+    /// extraction, and returns a ProjectPreFillResponse. Needs no request, no user token and no
+    /// <see cref="HttpContext"/>, so it runs inside a job handler scope (ADR-052; mcp-r3 task 023).
+    /// With no extractable text, no Action bound (logged as <see cref="NotConfiguredReasonCode"/>), an AI
+    /// timeout (45 s) or an AI failure, returns the empty response.
+    /// </summary>
+    /// <param name="tenantId">The caller's tenant id, for model-deployment resolution; null when unknown.</param>
+    /// <param name="callerOid">The caller's opaque object id; logged as <c>UserId</c>, never resolved.</param>
+    /// <param name="files">The files, checked by the caller (<see cref="PreFillStagedFile.ValidateStagedFiles"/>).</param>
+    /// <param name="traceId">Correlation id carried to the Action's run context.</param>
+    /// <param name="cancellationToken">The caller's token; the 45 s cap is linked to it.</param>
+    /// <remarks>
+    /// Logs carry the request id, counts, text lengths and the opaque caller id; no file name, no extracted text and no
+    /// model output (ADR-015). An unparseable AI response is logged by length, shape (<c>object</c>,
+    /// <c>object-unterminated</c>, <c>text</c>, …) and parse position only.
+    /// </remarks>
+    public async Task<ProjectPreFillResponse> AnalyzeStagedFilesAsync(
+        string? tenantId,
+        string callerOid,
+        IReadOnlyList<PreFillStagedFile> files,
+        string traceId,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(files);
+
         var requestId = Guid.NewGuid();
 
         _logger.LogInformation(
             "Project AI pre-fill started. UserId={UserId}, FileCount={FileCount}, RequestId={RequestId}",
-            userId, files.Count, requestId);
+            callerOid, files.Count, requestId);
 
         var combinedText = await ExtractTextFromFilesAsync(files, requestId, cancellationToken);
 
         if (string.IsNullOrWhiteSpace(combinedText))
         {
+            // Text extraction is off in this environment (NullTextExtractor): not configured, not "nothing found".
+            if (PreFillStagedFile.NoneSupportedBy(_textExtractor, files))
+            {
+                _logger.LogWarning(
+                    "Project pre-fill not configured: text extraction reads none of the uploaded file types. Outcome={Outcome}. RequestId={RequestId}",
+                    NotConfiguredReasonCode, requestId);
+                return ProjectPreFillResponse.Empty(NotConfiguredReasonCode);
+            }
+
             _logger.LogWarning(
                 "No text could be extracted from any uploaded files. Returning empty pre-fill. " +
                 "RequestId={RequestId}",
                 requestId);
-            return ProjectPreFillResponse.Empty();
+            return ProjectPreFillResponse.Empty("NO_TEXT");
         }
 
         _logger.LogInformation(
             "Text extraction complete. TotalChars={TotalChars}. RequestId={RequestId}",
             combinedText.Length, requestId);
 
-        // R7 Wave 12 Phase D: Linear AI Consumer dispatch via the IWorkspacePrefillAi facade
-        // (see MatterPreFillService).
-        var linearActionId = (_prefillAi != null)
-            ? await _consumerRouting.ResolveActionAsync(ConsumerTypes.ProjectPreFill, cancellationToken: cancellationToken)
-                .ConfigureAwait(false)
-            : null;
-        if (linearActionId.HasValue && linearActionId.Value != Guid.Empty)
+        // No facade was passed. DI always registers one (NullWorkspacePrefillAi when AI is off, handled where it throws below), so this is
+        // the constructor's optional parameter only. The same answer as a Binding with no
+        // Action (mcp-r3 task 023 fix round 1), so the Copilot job reports not_configured rather than a failure.
+        if (_prefillAi is null)
         {
-            return await ExtractFieldsViaLinearAsync(combinedText, requestId, httpContext, cancellationToken);
+            _logger.LogWarning(
+                "Project pre-fill not configured: AI features are disabled. Outcome={Outcome}. RequestId={RequestId}",
+                NotConfiguredReasonCode, requestId);
+            return ProjectPreFillResponse.Empty(NotConfiguredReasonCode);
         }
 
-        return await ExtractFieldsViaPlaybookAsync(combinedText, requestId, httpContext, cancellationToken);
+        // Task 065 (FR-28): the Action named on the project-pre-fill Binding is the only pre-fill
+        // path (see MatterPreFillService). No Action bound (or no enabled Binding) is a
+        // configuration gap, not an engine run.
+        var actionId = await _consumerRouting
+            .ResolveActionAsync(ConsumerTypes.ProjectPreFill, cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
+        if (actionId is null || actionId.Value == Guid.Empty)
+        {
+            _logger.LogWarning(
+                "Project pre-fill not configured: no Action bound for consumerType '{ConsumerType}'. " +
+                "Outcome={Outcome}. RequestId={RequestId}",
+                ConsumerTypes.ProjectPreFill, NotConfiguredReasonCode, requestId);
+            return ProjectPreFillResponse.Empty(NotConfiguredReasonCode);
+        }
+
+        return await ExtractFieldsViaLinearAsync(combinedText, requestId, tenantId, traceId, cancellationToken);
     }
 
     /// <summary>
-    /// R7 Wave 12 Phase D — Linear AI Consumer path for Project Prefill. Mirrors
+    /// Linear AI Consumer path for Project Prefill (R7 Wave 12 Phase D). Mirrors
     /// MatterPreFillService.ExtractFieldsViaLinearAsync: resolves + runs the bound Action via
     /// the <see cref="IWorkspacePrefillAi.RunPrefillActionAsync"/> PublicContracts facade
-    /// (ADR-013 / BFF §10 bullet 3). Feeds the raw structured output through the existing
+    /// (ADR-013 / BFF §10 bullet 3). Feeds the raw structured output through
     /// ParseAiResponse so wizard fallback logic is preserved.
     /// </summary>
     private async Task<ProjectPreFillResponse> ExtractFieldsViaLinearAsync(
         string documentText,
         Guid requestId,
-        HttpContext httpContext,
+        string? tenantId,
+        string traceId,
         CancellationToken cancellationToken)
     {
         const int maxTextChars = 80_000;
@@ -212,19 +227,16 @@ public sealed class ProjectPreFillService
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeoutCts.CancelAfter(TimeSpan.FromSeconds(45));
 
-            var tenantId = httpContext.User?.FindFirst("tid")?.Value
-                ?? httpContext.User?.FindFirst("http://schemas.microsoft.com/identity/claims/tenantid")?.Value;
-
             _logger.LogInformation(
                 "Invoking Linear Project Prefill action. TextLength={TextLength}, RequestId={RequestId}",
                 documentText.Length, requestId);
 
-            var jsonElement = await _prefillAi!.RunPrefillActionAsync(
+            var jsonElement = await RequireAi().RunPrefillActionAsync(
                 ConsumerTypes.ProjectPreFill,
                 documentText,
                 "project-prefill-input",
                 tenantId,
-                httpContext.TraceIdentifier,
+                traceId,
                 timeoutCts.Token);
             var preFillJson = jsonElement.GetRawText();
 
@@ -246,18 +258,27 @@ public sealed class ProjectPreFillService
         {
             _logger.LogWarning(
                 "Linear Project Prefill request timed out after 45s. RequestId={RequestId}", requestId);
-            return ProjectPreFillResponse.Empty();
+            return ProjectPreFillResponse.Empty("TIMEOUT");
+        }
+        catch (FeatureDisabledException)
+        {
+            // How AI off looks in a running environment: DI registers NullWorkspacePrefillAi, which throws this (ADR-032).
+            _logger.LogWarning(
+                "Project pre-fill not configured: AI features are disabled. Outcome={Outcome}. RequestId={RequestId}",
+                NotConfiguredReasonCode, requestId);
+            return ProjectPreFillResponse.Empty(NotConfiguredReasonCode);
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex,
-                "Linear Project Prefill call failed. RequestId={RequestId}", requestId);
-            return ProjectPreFillResponse.Empty();
+            // The exception TYPE only (ADR-015, owner rule 2026-12-13): its message and stack can carry what the AI call echoed.
+            _logger.LogError(
+                "Linear Project Prefill call failed: {ExceptionType}. RequestId={RequestId}", ex.GetType().Name, requestId);
+            return ProjectPreFillResponse.Empty("EXCEPTION");
         }
     }
 
     private async Task<string> ExtractTextFromFilesAsync(
-        IFormFileCollection files,
+        IReadOnlyList<PreFillStagedFile> files,
         Guid requestId,
         CancellationToken cancellationToken)
     {
@@ -268,7 +289,7 @@ public sealed class ProjectPreFillService
 
         foreach (var file in files)
         {
-            var fileName = Path.GetFileName(file.FileName);
+            var fileName = Path.GetFileName(file.FileName ?? string.Empty);
             var extension = Path.GetExtension(fileName)?.ToLowerInvariant() ?? string.Empty;
 
             using var fileStream = file.OpenReadStream();
@@ -303,144 +324,6 @@ public sealed class ProjectPreFillService
         return allExtractedText.ToString();
     }
 
-    private async Task<ProjectPreFillResponse> ExtractFieldsViaPlaybookAsync(
-        string documentText,
-        Guid requestId,
-        HttpContext httpContext,
-        CancellationToken cancellationToken)
-    {
-        const int maxTextChars = 80_000;
-        if (documentText.Length > maxTextChars)
-        {
-            documentText = documentText[..maxTextChars] + "\n\n[... content truncated ...]";
-        }
-
-        // FR-P3-01 hard cutover (ai-architecture-redesign-r1 task 040): the playbook is resolved
-        // EXCLUSIVELY via IConsumerRoutingService.ResolveAsync(ConsumerTypes.ProjectPreFill),
-        // which queries sprk_playbookconsumer with 5-min TTL (ADR-014). The legacy typed-options
-        // config fallback was DELETED per NFR-08 — routing null is a clean, terminal miss.
-        // Hardening (code-review S-5): use the ConsumerTypes.ProjectPreFill compile-time
-        // constant — never a literal string.
-        //
-        // NFR-07 BINDING preserved: the 45s timeout below, useAiPrefill consumer contract, and
-        // $choices output schema are unchanged — only the internal routing mechanism has been
-        // migrated.
-        Guid? routedPlaybookId = await _consumerRouting
-            .ResolveAsync(ConsumerTypes.ProjectPreFill, cancellationToken: cancellationToken)
-            .ConfigureAwait(false);
-
-        if (routedPlaybookId is null)
-        {
-            _logger.LogError(
-                "Routing table has no enabled sprk_playbookconsumer row for consumerType " +
-                "'{ConsumerType}'; seed the row — no config fallback exists per FR-P3-01. " +
-                "RequestId={RequestId}",
-                ConsumerTypes.ProjectPreFill, requestId);
-            return ProjectPreFillResponse.Empty();
-        }
-
-        string configuredPlaybookId = routedPlaybookId.Value.ToString();
-
-        Guid playbookId;
-        try
-        {
-            var playbook = await _playbookLookup
-                .GetByIdAsync(configuredPlaybookId, cancellationToken)
-                .ConfigureAwait(false);
-            playbookId = playbook.Id;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex,
-                "Failed to resolve project pre-fill playbook by stable ID '{StableId}'. " +
-                "RequestId={RequestId}",
-                configuredPlaybookId, requestId);
-            return ProjectPreFillResponse.Empty();
-        }
-
-        _logger.LogInformation(
-            "Invoking playbook for project field extraction. PlaybookId={PlaybookId}, " +
-            "TextLength={TextLength}, RequestId={RequestId}",
-            playbookId, documentText.Length, requestId);
-
-        try
-        {
-            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeoutCts.CancelAfter(TimeSpan.FromSeconds(45));
-
-            var request = new PlaybookRunRequest
-            {
-                PlaybookId = playbookId,
-                DocumentIds = [],
-                // UserContext (#3268) is the run's user focus and now reaches the prompt: the extracted text is already the document
-                // (Document.ExtractedText below), so it is not repeated there.
-                Document = new DocumentContext
-                {
-                    DocumentId = requestId,
-                    Name = "Pre-fill upload",
-                    ExtractedText = documentText,
-                },
-                Parameters = new Dictionary<string, string>
-                {
-                    ["entity_type"] = "project",
-                    ["extraction_mode"] = "pre-fill"
-                }
-            };
-
-            string? preFillJson = null;
-            double confidence = 0;
-
-            await foreach (var evt in RequireAi().ExecutePlaybookAsync(request, httpContext, timeoutCts.Token))
-            {
-                if (evt.Type == PlaybookEventType.NodeCompleted && evt.NodeOutput != null)
-                {
-                    if (evt.NodeOutput.StructuredData.HasValue)
-                    {
-                        preFillJson = evt.NodeOutput.StructuredData.Value.GetRawText();
-                        confidence = evt.NodeOutput.Confidence ?? 0;
-                    }
-                    else if (!string.IsNullOrWhiteSpace(evt.NodeOutput.TextContent))
-                    {
-                        preFillJson = evt.NodeOutput.TextContent;
-                        confidence = evt.NodeOutput.Confidence ?? 0;
-                    }
-                }
-
-                if (evt.Type == PlaybookEventType.RunFailed)
-                {
-                    _logger.LogWarning(
-                        "Playbook execution failed for project pre-fill. Error={Error}. RequestId={RequestId}",
-                        evt.Error, requestId);
-                    return ProjectPreFillResponse.Empty();
-                }
-            }
-
-            if (string.IsNullOrWhiteSpace(preFillJson))
-            {
-                _logger.LogWarning(
-                    "Playbook completed but no pre-fill data was produced. RequestId={RequestId}",
-                    requestId);
-                return ProjectPreFillResponse.Empty();
-            }
-
-            return ParseAiResponse(preFillJson, confidence, requestId);
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            _logger.LogWarning(
-                "Playbook pre-fill request timed out after 45s. Returning empty response. RequestId={RequestId}",
-                requestId);
-            return ProjectPreFillResponse.Empty();
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex,
-                "Playbook pre-fill call failed. Returning empty response. RequestId={RequestId}",
-                requestId);
-            return ProjectPreFillResponse.Empty();
-        }
-    }
-
     private ProjectPreFillResponse ParseAiResponse(string aiResponse, double overallConfidence, Guid requestId)
     {
         var json = StripMarkdownCodeFences(aiResponse.Trim());
@@ -452,7 +335,7 @@ public sealed class ProjectPreFillService
             {
                 _logger.LogWarning(
                     "AI response deserialized to null. RequestId={RequestId}", requestId);
-                return ProjectPreFillResponse.Empty();
+                return ProjectPreFillResponse.Empty("PARSE_FAILED");
             }
 
             // Coalesce: playbook may emit "projectDescription" or "description"
@@ -482,13 +365,56 @@ public sealed class ProjectPreFillService
         }
         catch (JsonException ex)
         {
-            _logger.LogWarning(ex,
-                "Failed to parse AI JSON response. Raw response (first 500 chars): '{Response}'. RequestId={RequestId}",
-                aiResponse.Length > 500 ? aiResponse[..500] : aiResponse,
-                requestId);
-            return ProjectPreFillResponse.Empty();
+            // Content-free diagnostics only (ADR-015): the exception is not passed to the logger and its Message is
+            // never logged, because System.Text.Json quotes the offending character in it. Line, byte position and an
+            // allowlisted path say where the parse stopped.
+            _logger.LogWarning(
+                "Failed to parse AI JSON response. ResponseLength={ResponseLength}, ResponseShape={ResponseShape}, " +
+                "ErrorPath={ErrorPath}, ErrorLine={ErrorLine}, ErrorBytePosition={ErrorBytePosition}. RequestId={RequestId}",
+                json.Length, DescribeResponseShape(json), SafeErrorPath(ex.Path), ex.LineNumber, ex.BytePositionInLine, requestId);
+            return ProjectPreFillResponse.Empty("PARSE_FAILED");
         }
     }
+
+    /// <summary>
+    /// Describes the response's shape without its content, for parse-failure logs (ADR-015): <c>empty</c>,
+    /// <c>object</c> / <c>array</c> (closed by its matching bracket), <c>object-unterminated</c> /
+    /// <c>array-unterminated</c> (the usual truncation signature) or <c>text</c> (not JSON at all).
+    /// </summary>
+    private static string DescribeResponseShape(string json)
+    {
+        var trimmed = json.AsSpan().Trim();
+        if (trimmed.IsEmpty)
+        {
+            return "empty";
+        }
+
+        return trimmed[0] switch
+        {
+            '{' => trimmed[^1] == '}' ? "object" : "object-unterminated",
+            '[' => trimmed[^1] == ']' ? "array" : "array-unterminated",
+            _ => "text",
+        };
+    }
+
+    // A JsonException path is logged only when it is exactly one of the DTO's own property names; the path of
+    // arbitrary model output could carry document-derived keys.
+    private static readonly HashSet<string> KnownErrorPaths = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "$",
+        "$.projectTypeName",
+        "$.practiceAreaName",
+        "$.projectName",
+        "$.projectDescription",
+        "$.description",
+        "$.assignedAttorneyName",
+        "$.assignedParalegalName",
+        "$.assignedOutsideCounselName",
+        "$.confidence",
+    };
+
+    private static string SafeErrorPath(string? path) =>
+        path is not null && KnownErrorPaths.TryGetValue(path, out var known) ? known : "(other)";
 
     private static string? NormalizeNullableString(string? value)
         => string.IsNullOrWhiteSpace(value) ? null : value.Trim();

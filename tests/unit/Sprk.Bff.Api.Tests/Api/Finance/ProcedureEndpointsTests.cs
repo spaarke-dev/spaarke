@@ -41,13 +41,14 @@ namespace Sprk.Bff.Api.Tests.Api.Finance;
 public sealed class ProcedureEndpointsTests
 {
     private const string Base = "/api/finance/procedures";
-    private static readonly Guid ProcedureId = Guid.NewGuid();
-    private static readonly Guid VersionId = Guid.NewGuid();
+    internal static readonly Guid ProcedureId = Guid.NewGuid();
+    internal static readonly Guid VersionId = Guid.NewGuid();
     private const string ProcedureSet = "sprk_procedures";
 
     public static TheoryData<string, string> AllRoutes => new()
     {
         { "POST", Base },
+        { "GET", $"{Base}/permissions" }, // task 196: the list's create flag
         { "GET", $"{Base}/{ProcedureId}" },
         { "PATCH", $"{Base}/{ProcedureId}" },
         { "POST", $"{Base}/{ProcedureId}/versions" },
@@ -108,8 +109,16 @@ public sealed class ProcedureEndpointsTests
         public readonly Mock<Sprk.Bff.Api.Services.Jobs.JobSubmissionService> Jobs = NewJobs();
         public Sprk.Bff.Api.Tests.Finance.Files.StoredFileRig Files { get; private set; } = new();
 
+        /// <summary>ISS-074: the lock store's cache, which a test can make fault (on every key, or on the keys it names).</summary>
+        public readonly FaultableCache LockCache = new();
+
         /// <summary>Fix round 5 (F2): the drafting job's per-version lock, the real store over an in-memory cache, so a test can hold it as a run does.</summary>
-        public readonly Sprk.Bff.Api.Services.Jobs.IdempotencyService Locks = NewLocks();
+        public readonly Sprk.Bff.Api.Services.Jobs.IdempotencyService Locks;
+
+        public Host()
+        {
+            Locks = new(LockCache, NullLogger<Sprk.Bff.Api.Services.Jobs.IdempotencyService>.Instance);
+        }
 
         /// <summary>The REAL caller-rights evaluator over a recording data source (fix round 5: the /draft handler's reject-rights calls).</summary>
         internal static AuthorizationService NewAuthorization(IAccessDataSource access) => new(
@@ -225,7 +234,7 @@ public sealed class ProcedureEndpointsTests
             Access.Grant("sprk_rulesets", SetId, AccessRights.Read);
 
             // Fix round 1: the version routes ask the caller's own rights on the version first (the file store's check).
-            Files.Probe.Grant(StoredFileSchema.ProcedureVersionEntitySet, VersionId, AccessRights.Read | AccessRights.Write);
+            Files.GrantVersion(VersionId, ProcedureId, AccessRights.Read | AccessRights.Write);
         }
 
         /// <summary>Fix round 1 (F4): the request body throws the server's 413 when read, as Kestrel does past its body cap.</summary>
@@ -266,7 +275,7 @@ public sealed class ProcedureEndpointsTests
             Service.VerifyNoOtherCalls();
             RuleSets.VerifyNoOtherCalls();
             Jobs.VerifyNoOtherCalls();
-            Files.Dataverse.Calls.Should().BeEmpty();
+            Files.Dataverse.StoreCalls.Should().BeEmpty();
             Files.Gateway.StorageCalls.Should().Be(0);
         }
 
@@ -378,6 +387,38 @@ public sealed class ProcedureEndpointsTests
         var response = await host.Client.SendAsync(Req(method, url, content: BodyFor(method, url)));
 
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden, "fail closed");
+        host.VerifyNothingReached();
+    }
+
+    [Theory(DisplayName = "#4489 must-fire: when Dataverse does not answer the first question, the rights on the Procedure, the route is 403 system_failure, not a missing right")]
+    [InlineData("GET", "")]
+    [InlineData("PATCH", "")]
+    [InlineData("PUT", "file")]
+    [InlineData("POST", "draft")]
+    public async Task AnUnansweredFirstQuestion_IsSystemFailure(string method, string route)
+    {
+        await using var host = await Host.StartAsync();
+        host.Access.Grant(ProcedureSet, ProcedureId, AccessRights.None);
+        host.Access.Fault(ProcedureSet, ProcedureId);
+        var url = route switch { "file" => FileUrl, "draft" => DraftUrl, _ => $"{Base}/{ProcedureId}" };
+
+        var response = await host.Client.SendAsync(Req(method, url, content: method == "GET" ? null : route == "file" ? FileBody(10) : BodyFor(method, url)));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await Json(response))["reasonCode"]!.GetValue<string>().Should().Be(FinanceAuthorizationFilter.SystemFailureReasonCode);
+        host.VerifyNothingReached();
+    }
+
+    [Fact(DisplayName = "#4351 must-fire: an unanswered table-privilege question on create is 403 system_failure, so no page takes it for a lost billing administrator right")]
+    public async Task Create_AnUnansweredPrivilegeQuestion_IsSystemFailure()
+    {
+        await using var host = await Host.StartAsync();
+        host.Probe.FaultFor.Add(BillingAdminAuthorization.CreateProcedurePrivilege);
+
+        var response = await host.Client.SendAsync(Req("POST", Base, content: BodyFor("POST")));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await Json(response))["reasonCode"]!.GetValue<string>().Should().Be(FinanceAuthorizationFilter.SystemFailureReasonCode);
         host.VerifyNothingReached();
     }
 
@@ -633,7 +674,7 @@ public sealed class ProcedureEndpointsTests
     // Task 116 (model 5.3, 7.2, 3.2, 4.2): POST …/versions/{v}/draft and PUT …/versions/{v}/file
     // ═══════════════════════════════════════════════════════════════════════════
 
-    private static readonly Guid SetId = Guid.NewGuid();
+    internal static readonly Guid SetId = Guid.NewGuid();
     private static readonly Guid SourceFileId = Guid.NewGuid();
     private static string DraftUrl => $"{Base}/{ProcedureId}/versions/{VersionId}/draft";
     private static string FileUrl => $"{Base}/{ProcedureId}/versions/{VersionId}/file";
@@ -761,7 +802,8 @@ public sealed class ProcedureEndpointsTests
         await using var host = await Host.StartAsync();
         host.RuleSets.SetupSequence(r => r.GetDraftSourceAsync(ProcedureId, VersionId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(RuleSetOutcome<DraftSource>.Done(Source(drafted: true)))
-            .ReturnsAsync(RuleSetOutcome<DraftSource>.Done(Source()));
+            .ReturnsAsync(RuleSetOutcome<DraftSource>.Done(Source()))
+            .ReturnsAsync(RuleSetOutcome<DraftSource>.Done(Source())); // ISS-074: the re-read under both keys
         host.Jobs.Setup(j => j.SubmitJobAsync(It.IsAny<Sprk.Bff.Api.Services.Jobs.JobContract>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("simulated Service Bus outage"));
 
@@ -893,7 +935,7 @@ public sealed class ProcedureEndpointsTests
         response.StatusCode.Should().Be(HttpStatusCode.RequestEntityTooLarge);
         (await Json(response))["errorCode"]!.GetValue<string>().Should().Be(ProcedureEndpoints.CodeFileTooLarge);
         host.Service.Verify(s => s.ResetDraftedStateIfDraftAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
-        host.Files.Dataverse.Calls.Should().BeEmpty();
+        host.Files.Dataverse.StoreCalls.Should().BeEmpty();
         host.Files.Gateway.StorageCalls.Should().Be(0);
     }
 
@@ -907,7 +949,7 @@ public sealed class ProcedureEndpointsTests
 
         response.StatusCode.Should().Be(HttpStatusCode.RequestEntityTooLarge);
         (await Json(response))["errorCode"]!.GetValue<string>().Should().Be(ProcedureEndpoints.CodeFileTooLarge);
-        host.Files.Dataverse.Calls.Should().BeEmpty();
+        host.Files.Dataverse.StoreCalls.Should().BeEmpty();
         host.Files.Gateway.StorageCalls.Should().Be(0);
     }
 
@@ -925,7 +967,7 @@ public sealed class ProcedureEndpointsTests
 
         ((int)response.StatusCode).Should().Be(status);
         (await Json(response))["errorCode"]!.GetValue<string>().Should().Be(code);
-        host.Files.Dataverse.Calls.Should().BeEmpty();
+        host.Files.Dataverse.StoreCalls.Should().BeEmpty();
         host.Files.Gateway.StorageCalls.Should().Be(0);
     }
 
@@ -934,7 +976,7 @@ public sealed class ProcedureEndpointsTests
     {
         await using var host = await Host.StartAsync();
         TheVersionIsADraft(host);
-        host.Files.Probe.Grant(StoredFileSchema.ProcedureVersionEntitySet, VersionId, AccessRights.Read | AccessRights.Write);
+        host.Files.GrantVersion(VersionId, ProcedureId, AccessRights.Read | AccessRights.Write);
         var earlier = Guid.NewGuid();
         host.Files.SeedFile(earlier, VersionParent, new byte[] { 1 }, purpose: StoredFilePurpose.ProcedureSource);
 
@@ -954,7 +996,7 @@ public sealed class ProcedureEndpointsTests
     {
         await using var host = await Host.StartAsync();
         TheVersionIsADraft(host);
-        host.Files.Probe.Grant(StoredFileSchema.ProcedureVersionEntitySet, VersionId, AccessRights.Read | AccessRights.Write);
+        host.Files.GrantVersion(VersionId, ProcedureId, AccessRights.Read | AccessRights.Write);
         var earlier = Guid.NewGuid();
         host.Files.SeedFile(earlier, VersionParent, new byte[] { 1 }, purpose: StoredFilePurpose.ProcedureSource);
         host.Files.Dataverse.Mock.Setup(e => e.UpdateIfRowVersionMatchesAsync(
@@ -970,12 +1012,12 @@ public sealed class ProcedureEndpointsTests
         Status(host, created).Should().Be(StoredFileStatus.Removed);
     }
 
-    [Fact(DisplayName = "116 must-fire: PUT /file without the caller's own Write on the VERSION is 403 insufficient_rights from the file store; nothing stored")]
-    public async Task File_WithoutWriteOnTheVersion_Is403_AndStoresNothing()
+    [Fact(DisplayName = "116 must-fire: PUT /file without the caller's own Write on the version's Procedure (ISS-082) is 403 insufficient_rights from the file store; nothing stored")]
+    public async Task File_WithoutWriteOnTheVersionsProcedure_Is403_AndStoresNothing()
     {
         await using var host = await Host.StartAsync();
         TheVersionIsADraft(host);
-        host.Files.Probe.Grant(StoredFileSchema.ProcedureVersionEntitySet, VersionId, AccessRights.Read);
+        host.Files.GrantVersion(VersionId, ProcedureId, AccessRights.Read);
 
         var response = await host.Client.SendAsync(Req("PUT", FileUrl, content: FileBody(10)));
 
@@ -983,6 +1025,157 @@ public sealed class ProcedureEndpointsTests
         (await Json(response))["reasonCode"]!.GetValue<string>().Should().Be(FinanceAuthorizationFilter.InsufficientRightsReasonCode);
         host.Files.Dataverse.Writes.Should().Be(0);
         host.Files.Gateway.StorageCalls.Should().Be(0);
+    }
+
+    [Theory(DisplayName = "ISS-082 must-fire: when the rights question on the version or its Procedure gets no answer, PUT /file and /draft are 403 system_failure, and nothing is read or written")]
+    [InlineData("PUT", "the version")]
+    [InlineData("PUT", "its Procedure")]
+    [InlineData("POST", "the version")]
+    [InlineData("POST", "its Procedure")]
+    public async Task VersionRoutes_AnUnansweredRightsQuestion_IsSystemFailure(string method, string question)
+    {
+        await using var host = await Host.StartAsync();
+        host.Files.Probe.Unknown.Add(question == "the version" ? (StoredFileSchema.ProcedureVersionEntitySet, VersionId) : (ProcedureSet, ProcedureId));
+
+        var response = await host.Client.SendAsync(Req(method, method == "PUT" ? FileUrl : DraftUrl, content: method == "PUT" ? FileBody(10) : BodyFor("POST")));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await Json(response))["reasonCode"]!.GetValue<string>().Should().Be(FinanceAuthorizationFilter.SystemFailureReasonCode);
+        host.VerifyNothingReached();
+    }
+
+    [Fact(DisplayName = "ISS-082 must-fire: during a rights fault PUT /file answers a known and an unknown version id alike, before the version is read")]
+    public async Task File_DuringARightsFault_AKnownAndAnUnknownId_AnswerAlike()
+    {
+        async Task<(HttpStatusCode, string)> Ask(Guid version)
+        {
+            await using var host = await Host.StartAsync();
+            host.Files.Probe.Fault = new HttpRequestException("simulated Dataverse fault");
+            var response = await host.Client.SendAsync(Req("PUT", FileUrl.Replace(VersionId.ToString(), version.ToString()), content: FileBody(10)));
+            host.VerifyNothingReached();
+            var body = await Json(response);
+            return (response.StatusCode, $"{body["reasonCode"]}|{body["errorCode"]}|{body["detail"]}");
+        }
+
+        var known = await Ask(VersionId);
+
+        known.Item1.Should().Be(HttpStatusCode.Forbidden);
+        (await Ask(Guid.NewGuid())).Should().Be(known);
+    }
+
+    [Theory(DisplayName = "ISS-082 must-fire: when the file store's own re-check gets no answer, or finds the right gone, after the route found it, PUT /file is 403 system_failure, never a missing right; nothing stored")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task File_TheStoresReCheckFails_IsSystemFailure(bool noAnswer)
+    {
+        await using var host = await Host.StartAsync();
+        TheVersionIsADraft(host);
+        host.Service.Setup(s => s.ResetDraftedStateIfDraftAsync(VersionId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() =>
+            {
+                if (noAnswer)
+                {
+                    host.Files.Probe.Unknown.Add((ProcedureSet, ProcedureId));
+                }
+                else
+                {
+                    host.Files.GrantVersion(VersionId, ProcedureId, AccessRights.Read);
+                }
+
+                return true;
+            });
+
+        var response = await host.Client.SendAsync(Req("PUT", FileUrl, content: FileBody(10)));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await Json(response))["reasonCode"]!.GetValue<string>().Should().Be(FinanceAuthorizationFilter.SystemFailureReasonCode);
+        host.Files.Dataverse.Writes.Should().Be(0);
+        host.Files.Gateway.StorageCalls.Should().Be(0);
+    }
+
+    [Fact(DisplayName = "ISS-082 must-fire: a Dataverse timeout reading the version for the rights is 403 system_failure, not an unhandled cancellation")]
+    public async Task File_ATimeoutReadingTheVersionForTheRights_IsSystemFailure()
+    {
+        await using var host = await Host.StartAsync();
+        host.Files.Dataverse.RetrieveFault = new TaskCanceledException("simulated Dataverse timeout");
+
+        var response = await host.Client.SendAsync(Req("PUT", FileUrl, content: FileBody(10)));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await Json(response))["reasonCode"]!.GetValue<string>().Should().Be(FinanceAuthorizationFilter.SystemFailureReasonCode);
+        host.Service.VerifyNoOtherCalls();
+    }
+
+    [Fact(DisplayName = "ISS-082 must-fire: PUT /file without Read on the version is the 404 before the version is read, though the caller holds Write on its Procedure")]
+    public async Task File_NoReadOnTheVersion_IsAnsweredBeforeTheVersionIsRead()
+    {
+        await using var host = await Host.StartAsync();
+        TheVersionIsADraft(host);
+        NoRightsOnTheVersion(host);
+
+        var response = await host.Client.SendAsync(Req("PUT", FileUrl, content: FileBody(10)));
+
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        host.Service.VerifyNoOtherCalls();
+    }
+
+    [Theory(DisplayName = "ISS-082 must-fire: a Dataverse timeout while PUT /file checks the store, resets the drafted state or stores the file is 500 file_write_failed, not an unhandled cancellation; no file row is written")]
+    [InlineData("check")]
+    [InlineData("reset")]
+    [InlineData("store")]
+    public async Task File_ATimeoutBeforeTheRowIsWritten_IsTheRoutesWriteFailure(string step)
+    {
+        var timeout = new TaskCanceledException("simulated Dataverse timeout");
+        await using var host = step == "check"
+            ? await Host.StartAsync(organizationId: _ => Task.FromException<Guid>(timeout))
+            : await Host.StartAsync();
+        TheVersionIsADraft(host);
+        if (step == "reset")
+        {
+            host.Service.Setup(s => s.ResetDraftedStateIfDraftAsync(VersionId, It.IsAny<CancellationToken>())).ThrowsAsync(timeout);
+        }
+        else if (step == "store")
+        {
+            host.Files.Dataverse.QueryFault = timeout;
+        }
+
+        var response = await host.Client.SendAsync(Req("PUT", FileUrl, content: FileBody(10)));
+
+        response.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+        (await Json(response))["errorCode"]!.GetValue<string>().Should().Be(ProcedureEndpoints.CodeFileWriteFailed);
+        host.Service.Verify(s => s.ResetDraftedStateIfDraftAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), step == "check" ? Times.Never : Times.Once);
+        host.Files.Dataverse.Writes.Should().Be(0);
+    }
+
+    [Fact(DisplayName = "ISS-082 must-fire: a timeout queueing the drafting job is 503 ruleset.draft_not_queued and frees both keys")]
+    public async Task Draft_ATimeoutQueueing_Is503_AndFreesTheKeys()
+    {
+        await using var host = await Host.StartAsync();
+        host.RuleSets.Setup(r => r.GetDraftSourceAsync(ProcedureId, VersionId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(RuleSetOutcome<DraftSource>.Done(Source()));
+        host.Jobs.Setup(j => j.SubmitJobAsync(It.IsAny<Sprk.Bff.Api.Services.Jobs.JobContract>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TaskCanceledException("simulated Service Bus timeout"));
+
+        var response = await host.Client.SendAsync(Req("POST", DraftUrl, content: BodyFor("POST")));
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await Json(response))["errorCode"]!.GetValue<string>().Should().Be(ProcedureEndpoints.CodeDraftNotQueued);
+        (await IsFreeAsync(host, PendingKey)).Should().BeTrue();
+        (await IsFreeAsync(host, RunKey)).Should().BeTrue();
+    }
+
+    [Fact(DisplayName = "ISS-082 must-fire: a timeout finding the Procedure's rule set for /draft's rights is 403 system_failure; nothing is queued")]
+    public async Task Draft_ATimeoutFindingTheRuleSet_IsSystemFailure()
+    {
+        await using var host = await Host.StartAsync();
+        host.RuleSets.Setup(r => r.ProcedureRuleSetIdAsync(ProcedureId, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TaskCanceledException("simulated Dataverse timeout"));
+
+        var response = await host.Client.SendAsync(Req("POST", DraftUrl, content: BodyFor("POST")));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await Json(response))["reasonCode"]!.GetValue<string>().Should().Be(FinanceAuthorizationFilter.SystemFailureReasonCode);
+        host.Jobs.VerifyNoOtherCalls();
     }
 
     [Fact(DisplayName = "116: PUT /file with no file part is 400 procedure_version.file_missing")]
@@ -995,7 +1188,7 @@ public sealed class ProcedureEndpointsTests
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         (await Json(response))["errorCode"]!.GetValue<string>().Should().Be(ProcedureEndpoints.CodeFileMissing);
-        host.Files.Dataverse.Calls.Should().BeEmpty();
+        host.Files.Dataverse.StoreCalls.Should().BeEmpty();
     }
 
     [Fact(DisplayName = "116: PUT /file stores the media type derived from the file name, never the client's claimed Content-Type")]
@@ -1003,7 +1196,7 @@ public sealed class ProcedureEndpointsTests
     {
         await using var host = await Host.StartAsync();
         TheVersionIsADraft(host);
-        host.Files.Probe.Grant(StoredFileSchema.ProcedureVersionEntitySet, VersionId, AccessRights.Read | AccessRights.Write);
+        host.Files.GrantVersion(VersionId, ProcedureId, AccessRights.Read | AccessRights.Write);
         var body = new MultipartFormDataContent();
         var part = new ByteArrayContent(new byte[] { 1, 2, 3 });
         part.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("text/html");
@@ -1024,8 +1217,8 @@ public sealed class ProcedureEndpointsTests
         host.Service.Setup(s => s.GetDraftVersionForFileAsync(ProcedureId, VersionId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(RuleSetOutcome<ProcedureVersionView>.Refused(404, ProcedureService.CodeVersionNotFound, "The version was not found in this Procedure."));
 
-    private static void NoRightsOnTheVersion(Host host, AccessRights rights = AccessRights.None) =>
-        host.Files.Probe.Grant(StoredFileSchema.ProcedureVersionEntitySet, VersionId, rights);
+    /// <summary>No Read on the version while the caller holds Write on its Procedure (ISS-082).</summary>
+    private static void NoRightsOnTheVersion(Host host) => host.Files.HideVersion(VersionId, ProcedureId);
 
     [Theory(DisplayName = "116 fix 1 must-fire: PUT /file on a version the caller cannot read answers exactly as an unknown version, for a non-Draft version and an oversize body")]
     [InlineData("not-draft")]
@@ -1054,7 +1247,7 @@ public sealed class ProcedureEndpointsTests
         unknown.StatusCode.Should().Be(HttpStatusCode.NotFound);
         hidden.StatusCode.Should().Be(unknown.StatusCode);
         (await hidden.Content.ReadAsStringAsync()).Should().Be(await unknown.Content.ReadAsStringAsync());
-        host.Files.Dataverse.Calls.Should().BeEmpty();
+        host.Files.Dataverse.StoreCalls.Should().BeEmpty();
         host.Files.Gateway.StorageCalls.Should().Be(0);
     }
 
@@ -1064,22 +1257,22 @@ public sealed class ProcedureEndpointsTests
         await using var host = await Host.StartAsync();
         host.Service.Setup(s => s.GetDraftVersionForFileAsync(ProcedureId, VersionId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(RuleSetOutcome<ProcedureVersionView>.Refused(409, RuleSetService.CodeVersionNotDraft, "A file can be stored only on a Draft version."));
-        NoRightsOnTheVersion(host, AccessRights.Read);
+        host.Files.GrantVersion(VersionId, ProcedureId, AccessRights.Read);
 
         var response = await host.Client.SendAsync(Req("PUT", FileUrl, content: FileBody(10)));
 
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await Json(response))["reasonCode"]!.GetValue<string>().Should().Be(FinanceAuthorizationFilter.InsufficientRightsReasonCode);
-        host.Files.Dataverse.Calls.Should().BeEmpty();
+        host.Files.Dataverse.StoreCalls.Should().BeEmpty();
     }
 
-    [Fact(DisplayName = "116 fix 1 must-fire: /draft without Write on the version is 403 and queues nothing")]
-    public async Task Draft_WithoutWriteOnTheVersion_Is403()
+    [Fact(DisplayName = "116 fix 1 must-fire: /draft without Write on the version's Procedure (ISS-082) is 403 and queues nothing")]
+    public async Task Draft_WithoutWriteOnTheVersionsProcedure_Is403()
     {
         await using var host = await Host.StartAsync();
         host.RuleSets.Setup(r => r.GetDraftSourceAsync(ProcedureId, VersionId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(RuleSetOutcome<DraftSource>.Done(Source()));
-        NoRightsOnTheVersion(host, AccessRights.Read);
+        host.Files.GrantVersion(VersionId, ProcedureId, AccessRights.Read);
 
         var response = await host.Client.SendAsync(Req("POST", DraftUrl, content: BodyFor("POST")));
 
@@ -1184,7 +1377,7 @@ public sealed class ProcedureEndpointsTests
 
         response.StatusCode.Should().Be(HttpStatusCode.RequestEntityTooLarge);
         (await Json(response))["errorCode"]!.GetValue<string>().Should().Be(ProcedureEndpoints.CodeFileTooLarge);
-        host.Files.Dataverse.Calls.Should().BeEmpty();
+        host.Files.Dataverse.StoreCalls.Should().BeEmpty();
     }
 
     [Fact(DisplayName = "ISS-043 must-fire: PUT /file whose multipart body has no closing boundary is 400 file_missing, not a 500")]
@@ -1197,7 +1390,7 @@ public sealed class ProcedureEndpointsTests
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest, await response.Content.ReadAsStringAsync());
         (await Json(response))["errorCode"]!.GetValue<string>().Should().Be(ProcedureEndpoints.CodeFileMissing);
-        host.Files.Dataverse.Calls.Should().BeEmpty("nothing is stored");
+        host.Files.Dataverse.StoreCalls.Should().BeEmpty("nothing is stored");
     }
 
     [Fact(DisplayName = "ISS-043 must-fire: PUT /file whose body stream fails with an IOException (token not cancelled) is 400 file_missing")]
@@ -1224,7 +1417,7 @@ public sealed class ProcedureEndpointsTests
         var act = async () => await host.Client.SendAsync(Req("PUT", FileUrl, content: FileBody(10)));
 
         (await act.Should().ThrowAsync<Exception>()).Which.Should().Match(e => e is IOException || e is OperationCanceledException);
-        host.Files.Dataverse.Calls.Should().BeEmpty();
+        host.Files.Dataverse.StoreCalls.Should().BeEmpty();
     }
 
     [Fact(DisplayName = "ISS-043 fix round 1 (F1): PUT /file logs the 400 for a body stream fault at Warning with the exception type and HResult, never the message")]
@@ -1254,7 +1447,7 @@ public sealed class ProcedureEndpointsTests
         var act = async () => await host.Client.SendAsync(Req("PUT", FileUrl, content: FileBody(10)));
 
         await act.Should().ThrowAsync<Microsoft.AspNetCore.Connections.ConnectionResetException>();
-        host.Files.Dataverse.Calls.Should().BeEmpty();
+        host.Files.Dataverse.StoreCalls.Should().BeEmpty();
     }
 
     [Fact(DisplayName = "116 fix 1 (F4): PUT /file carries the submission routes' body cap, above the server's 30 MB default")]
@@ -1291,7 +1484,7 @@ public sealed class ProcedureEndpointsTests
         asksAfterFile.Should().Be(1, "PUT /file asks the version rights before acting on the 404");
         asksAfterDraft.Should().Be(2, "/draft asks them too");
         host.Jobs.VerifyNoOtherCalls();
-        host.Files.Dataverse.Calls.Should().BeEmpty();
+        host.Files.Dataverse.StoreCalls.Should().BeEmpty();
     }
 
     [Fact(DisplayName = "116 fix 2 (item 3) must-fire: PUT /file with a name the store refuses is 400 before the drafted state is reset; nothing is written")]
@@ -1305,7 +1498,7 @@ public sealed class ProcedureEndpointsTests
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         (await Json(response))["errorCode"]!.GetValue<string>().Should().Be(ProcedureEndpoints.CodeFileMissing);
         host.Service.Verify(s => s.ResetDraftedStateIfDraftAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
-        host.Files.Dataverse.Calls.Should().BeEmpty();
+        host.Files.Dataverse.StoreCalls.Should().BeEmpty();
         host.Files.Gateway.StorageCalls.Should().Be(0);
     }
 
@@ -1320,7 +1513,7 @@ public sealed class ProcedureEndpointsTests
         response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
         (await Json(response))["errorCode"]!.GetValue<string>().Should().Be(StoredFileRefusal.NotConfigured);
         host.Service.Verify(s => s.ResetDraftedStateIfDraftAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
-        host.Files.Dataverse.Calls.Should().BeEmpty();
+        host.Files.Dataverse.StoreCalls.Should().BeEmpty();
     }
 
     // ═══════════════════════════════════════════════════════════════════════════
@@ -1380,6 +1573,8 @@ public sealed class ProcedureEndpointsTests
         unreadable.EntityReads.Should().Equal(unknown.EntityReads, "the same Dataverse reads, in number and order");
         unreadable.RightsAsked.Should().Equal(unknown.RightsAsked, "the same rights questions, in number and order");
         unreadable.FileStoreCalls.Should().Equal(unknown.FileStoreCalls);
+        unreadable.EntityReads.Should().BeEmpty("the no-Read answer is returned before the rule set or the version is read");
+        unreadable.RightsAsked.Should().Equal(StoredFileSchema.ProcedureVersionEntitySet);
     }
 
     [Fact(DisplayName = "116 fix 3 (item 3) must-not-fire: /draft with Read but no Write on a version of another Procedure still reads the version first and answers 404")]
@@ -1388,7 +1583,7 @@ public sealed class ProcedureEndpointsTests
         await using var host = await Host.StartAsync();
         host.RuleSets.Setup(r => r.GetDraftSourceAsync(ProcedureId, VersionId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(RuleSetOutcome<DraftSource>.Refused(404, ProcedureService.CodeVersionNotFound, "The Procedure Version was not found."));
-        NoRightsOnTheVersion(host, AccessRights.Read);
+        host.Files.GrantVersion(VersionId, ProcedureId, AccessRights.Read);
 
         var response = await host.Client.SendAsync(Req("POST", DraftUrl, content: BodyFor("POST")));
 
@@ -1399,20 +1594,30 @@ public sealed class ProcedureEndpointsTests
 
     /// <summary>
     /// Fix round 3 (item 3): the /draft handler over the REAL rule set service and file store (their Dataverse doubles record every read),
-    /// for a caller with no rights on the version: an id that names nothing, or a Draft version of a Billing Procedure with one source file.
+    /// for a caller with no Read on the version who holds Read on the rule set and Write on the Procedure: an id that names nothing, or a Draft version of a Billing Procedure with one source file.
     /// </summary>
     private static async Task<(int Status, string Answer, string[] EntityReads, string[] RightsAsked, string[] FileStoreCalls)> DraftAgainstTheStoreDouble(bool versionExists)
     {
         var h = new Sprk.Bff.Api.Tests.Services.Finance.RuleSetServiceTests.Harness();
         var d = h.DraftVersion();
         var versionId = versionExists ? d.Version : Guid.NewGuid();
-        var rig = new Sprk.Bff.Api.Tests.Finance.Files.StoredFileRig(); // grants nothing on either id
-        var http = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        var rig = new Sprk.Bff.Api.Tests.Finance.Files.StoredFileRig();
+        rig.Probe.Grant(ProcedureSet, d.Procedure, AccessRights.Read | AccessRights.Write);
+        if (versionExists)
+        {
+            rig.HideVersion(versionId, d.Procedure);
+        }
+
+        // ISS-082 (uac-r2 pass 2): every right the later steps ask, so only the no-Read answer returned at once can stop the handler.
+        var access = new FinAuth.RecordingAccessDataSource();
+        access.Grant("sprk_rulesets", d.RuleSet, AccessRights.Read);
+        access.Grant(ProcedureSet, d.Procedure, AccessRights.Read | AccessRights.Write);
+        var http = new Microsoft.AspNetCore.Http.DefaultHttpContext { User = Sprk.Bff.Api.Tests.Finance.Files.StoredFileRig.Caller() };
         http.Request.Headers.Authorization = "Bearer caller-token";
         var jobs = Host.NewJobs();
 
         var result = await ProcedureEndpoints.DraftVersionRules(
-            d.Procedure, versionId, h.Service(), jobs.Object, rig.Service, Host.NewAuthorization(new FinAuth.RecordingAccessDataSource()), Host.NewLocks(),
+            d.Procedure, versionId, h.Service(), jobs.Object, rig.Service, Host.NewAuthorization(access), Host.NewLocks(),
             http, NullLogger<RuleSetService>.Instance, CancellationToken.None);
 
         jobs.VerifyNoOtherCalls();
@@ -1424,4 +1629,568 @@ public sealed class ProcedureEndpointsTests
             rig.Probe.Calls.Select(c => c.Set).ToArray(),
             rig.Dataverse.Calls.ToArray());
     }
+
+    // ═══════════════════════════════════════════════════════════════════════════
+    // ISS-074 (#4284): publish refused while drafting is pending or running
+    // ═══════════════════════════════════════════════════════════════════════════
+
+    private static string PublishUrl => $"{Base}/{ProcedureId}/versions/{VersionId}/publish";
+    private static string RunKey => Sprk.Bff.Api.Services.Jobs.Handlers.BillingRuleDraftJobHandler.LockKeyFor(VersionId);
+    private static string PendingKey => Sprk.Bff.Api.Services.Jobs.Handlers.BillingRuleDraftJobHandler.PendingKeyFor(VersionId);
+
+    private static ProcedureVersionPublished Published() =>
+        new(new ProcedureVersionView(VersionId, 2, "Active", new DateOnly(2027, 1, 1), null, null), null, Array.Empty<PublishedRuleVersion>(), 0);
+
+    /// <summary>The publish write, recorded; a 409 path reads the version under the Procedure first (it is ours: a Draft).</summary>
+    private static void PublishWrites(Host host)
+    {
+        host.Service.Setup(s => s.PublishVersionAsync(ProcedureId, VersionId, It.IsAny<DateOnly?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(RuleSetOutcome<ProcedureVersionPublished>.Done(Published()));
+        host.Service.Setup(s => s.GetDraftVersionForFileAsync(ProcedureId, VersionId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(RuleSetOutcome<ProcedureVersionView>.Done(new ProcedureVersionView(VersionId, 2, "Draft", null, null, null)));
+    }
+
+    private static void VerifyNothingPublished(Host host) =>
+        host.Service.Verify(s => s.PublishVersionAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<DateOnly?>(), It.IsAny<CancellationToken>()), Times.Never);
+
+    private static async Task AssertDraftingInProgressAsync(HttpResponseMessage response)
+    {
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        var body = await Json(response);
+        body["errorCode"]!.GetValue<string>().Should().Be("ruleset.drafting_in_progress");
+        body["detail"]!.GetValue<string>().Should().Be(
+            "Rules are still being drafted for this Procedure Version. Nothing was published; publish when drafting has finished.");
+    }
+
+    /// <summary>Another owner can take the key now (nobody holds it); the probe lock is released again.</summary>
+    private static async Task<bool> IsFreeAsync(Host host, string key)
+    {
+        if (!await host.Locks.TryAcquireProcessingLockAsync(key, "probe:test", TimeSpan.FromSeconds(30), CancellationToken.None))
+        {
+            return false;
+        }
+
+        await host.Locks.ReleaseProcessingLockAsync(key, "probe:test", CancellationToken.None);
+        return true;
+    }
+
+    /// <summary>The REAL drafting job over the host's lock store; its version read answers as <paramref name="source"/>.</summary>
+    private static Sprk.Bff.Api.Services.Jobs.Handlers.BillingRuleDraftJobHandler Job(Host host, RuleSetOutcome<DraftSource> source)
+    {
+        host.RuleSets.Setup(r => r.GetDraftSourceAsync(VersionId, It.IsAny<CancellationToken>())).ReturnsAsync(source);
+        return new(
+            host.RuleSets.Object, Mock.Of<Sprk.Bff.Api.Services.Ai.PublicContracts.IInvoiceAi>(MockBehavior.Strict), host.Files.Service,
+            Mock.Of<Sprk.Bff.Api.Services.Ai.ITextExtractor>(MockBehavior.Strict), host.Locks,
+            NullLogger<Sprk.Bff.Api.Services.Jobs.Handlers.BillingRuleDraftJobHandler>.Instance);
+    }
+
+    [Fact(DisplayName = "ISS-074 must-fire: draft queued, then a transient run, then publish: 409 drafting_in_progress, nothing published; the terminal run frees publish")]
+    public async Task Publish_WhileADraftIsQueued_Is409_StillAfterATransientRun_AndAllowedOnceTheRunEnds()
+    {
+        await using var host = await Host.StartAsync();
+        PublishWrites(host);
+        host.RuleSets.Setup(r => r.GetDraftSourceAsync(ProcedureId, VersionId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(RuleSetOutcome<DraftSource>.Done(Source()));
+        Sprk.Bff.Api.Services.Jobs.JobContract? queued = null;
+        host.Jobs.Setup(j => j.SubmitJobAsync(It.IsAny<Sprk.Bff.Api.Services.Jobs.JobContract>(), It.IsAny<CancellationToken>()))
+            .Callback((Sprk.Bff.Api.Services.Jobs.JobContract job, CancellationToken _) => queued = job)
+            .Returns(Task.CompletedTask);
+
+        var draft = await host.Client.SendAsync(Req("POST", DraftUrl, content: BodyFor("POST")));
+        draft.StatusCode.Should().Be(HttpStatusCode.Accepted);
+        var whileQueued = await host.Client.SendAsync(Req("POST", PublishUrl, content: BodyFor("POST")));
+
+        // A transient delivery (a 5xx read) keeps the pending key.
+        var transient = await Job(host, RuleSetOutcome<DraftSource>.Refused(500, RuleSetService.CodeWriteFailed, "write"))
+            .ProcessAsync(queued!, CancellationToken.None);
+        var afterTransient = await host.Client.SendAsync(Req("POST", PublishUrl, content: BodyFor("POST")));
+        VerifyNothingPublished(host);
+
+        // The redelivery finds the version drafted: a terminal no-op, which releases the key.
+        var terminal = await Job(host, RuleSetOutcome<DraftSource>.Done(Source(drafted: true))).ProcessAsync(queued!, CancellationToken.None);
+        var afterTerminal = await host.Client.SendAsync(Req("POST", PublishUrl, content: BodyFor("POST")));
+
+        await AssertDraftingInProgressAsync(whileQueued);
+        transient.Status.Should().Be(Sprk.Bff.Api.Services.Jobs.JobStatus.Failed);
+        await AssertDraftingInProgressAsync(afterTransient);
+        terminal.Status.Should().Be(Sprk.Bff.Api.Services.Jobs.JobStatus.Completed);
+        afterTerminal.StatusCode.Should().Be(HttpStatusCode.OK);
+        host.Service.Verify(s => s.PublishVersionAsync(ProcedureId, VersionId, It.IsAny<DateOnly?>(), It.IsAny<CancellationToken>()), Times.Once);
+        (await IsFreeAsync(host, RunKey)).Should().BeTrue("publish released the run lock after its write");
+        (await IsFreeAsync(host, PendingKey)).Should().BeTrue();
+    }
+
+    [Theory(DisplayName = "ISS-074 must-fire: a run holding the version's lock refuses publish 409 (also once the pending key has expired), nothing published")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Publish_WhileARunHoldsTheLock_Is409_AndPublishesNothing(bool pendingKeyStillHeld)
+    {
+        await using var host = await Host.StartAsync();
+        PublishWrites(host);
+        const string run = "billing-rule-draft-run:job:delivery";
+        (await host.Locks.TryAcquireProcessingLockAsync(RunKey, run, TimeSpan.FromMinutes(20), CancellationToken.None)).Should().BeTrue();
+        if (pendingKeyStillHeld)
+        {
+            (await host.Locks.TryAcquireProcessingLockAsync(PendingKey, "draft-pending:job", TimeSpan.FromHours(4), CancellationToken.None)).Should().BeTrue();
+        }
+
+        var response = await host.Client.SendAsync(Req("POST", PublishUrl, content: BodyFor("POST")));
+
+        await AssertDraftingInProgressAsync(response);
+        VerifyNothingPublished(host);
+        (await host.Locks.RenewProcessingLockAsync(RunKey, run, TimeSpan.FromMinutes(20), CancellationToken.None)).Should().BeTrue("the run's lock is untouched");
+    }
+
+    [Fact(DisplayName = "ISS-074 must-fire: a pending key alone (a queued run) refuses publish 409 and is left to its owner")]
+    public async Task Publish_WhileThePendingKeyIsHeld_Is409_AndLeavesTheKey()
+    {
+        await using var host = await Host.StartAsync();
+        PublishWrites(host);
+        (await host.Locks.TryAcquireProcessingLockAsync(PendingKey, "draft-pending:job", TimeSpan.FromHours(4), CancellationToken.None)).Should().BeTrue();
+
+        var response = await host.Client.SendAsync(Req("POST", PublishUrl, content: BodyFor("POST")));
+
+        await AssertDraftingInProgressAsync(response);
+        VerifyNothingPublished(host);
+        (await host.Locks.RenewProcessingLockAsync(PendingKey, "draft-pending:job", TimeSpan.FromHours(4), CancellationToken.None)).Should().BeTrue();
+        (await IsFreeAsync(host, RunKey)).Should().BeTrue("the refused publish released its run lock");
+    }
+
+    [Theory(DisplayName = "ISS-074 must-fire (fail closed): a cache fault is 503 drafting_state_unknown and nothing is published; the run lock is released")]
+    [InlineData("every key")]
+    [InlineData("pending key only")]
+    public async Task Publish_OnACacheFault_Is503_PublishesNothing_AndReleasesTheRunLock(string faulting)
+    {
+        await using var host = await Host.StartAsync();
+        PublishWrites(host);
+        host.LockCache.FaultWhen = faulting == "every key" ? _ => true : key => key.Contains("billing-rule-draft-pending:", StringComparison.Ordinal);
+
+        var response = await host.Client.SendAsync(Req("POST", PublishUrl, content: BodyFor("POST")));
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await Json(response))["errorCode"]!.GetValue<string>().Should().Be(ProcedureEndpoints.CodeDraftingStateUnknown);
+        VerifyNothingPublished(host);
+        host.LockCache.FaultWhen = null;
+        (await IsFreeAsync(host, RunKey)).Should().BeTrue("the 503 path released the run lock");
+    }
+
+    [Fact(DisplayName = "ISS-074 must-not-fire: with nothing held publish goes ahead under the run lock and releases it; a /draft during the write is 409 and queues nothing")]
+    public async Task Publish_HoldsTheRunLockThroughItsWrite_AndADraftMeanwhileIs409()
+    {
+        await using var host = await Host.StartAsync();
+        PublishWrites(host);
+        host.RuleSets.Setup(r => r.GetDraftSourceAsync(ProcedureId, VersionId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(RuleSetOutcome<DraftSource>.Done(Source()));
+        HttpResponseMessage? draftDuringPublish = null;
+        var runLockHeld = false;
+        host.Service.Setup(s => s.PublishVersionAsync(ProcedureId, VersionId, It.IsAny<DateOnly?>(), It.IsAny<CancellationToken>()))
+            .Returns(async () =>
+            {
+                runLockHeld = !await IsFreeAsync(host, RunKey);
+                draftDuringPublish = await host.Client.SendAsync(Req("POST", DraftUrl, content: BodyFor("POST")));
+                return RuleSetOutcome<ProcedureVersionPublished>.Done(Published());
+            });
+
+        var response = await host.Client.SendAsync(Req("POST", PublishUrl, content: BodyFor("POST")));
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        runLockHeld.Should().BeTrue();
+        draftDuringPublish!.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await Json(draftDuringPublish))["errorCode"]!.GetValue<string>().Should().Be(ProcedureEndpoints.CodeDraftingInProgress);
+        host.Jobs.VerifyNoOtherCalls();
+        host.RuleSets.Verify(r => r.PlanRedraftAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+        (await IsFreeAsync(host, PendingKey)).Should().BeTrue("the refused /draft released the pending key it took");
+        (await IsFreeAsync(host, RunKey)).Should().BeTrue("publish released the run lock after its write");
+    }
+
+    [Fact(DisplayName = "ISS-074 must-fire: a publish whose write throws (a cancellation) still releases the run lock")]
+    public async Task Publish_WhoseWriteIsCancelled_ReleasesTheRunLock()
+    {
+        await using var host = await Host.StartAsync();
+        PublishWrites(host);
+        host.Service.Setup(s => s.PublishVersionAsync(ProcedureId, VersionId, It.IsAny<DateOnly?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new OperationCanceledException("the caller went away"));
+
+        try
+        {
+            await host.Client.SendAsync(Req("POST", PublishUrl, content: BodyFor("POST")));
+        }
+        catch (Exception)
+        {
+            // The test server surfaces the handler's exception; only the lock matters here.
+        }
+
+        host.Service.Verify(s => s.PublishVersionAsync(ProcedureId, VersionId, It.IsAny<DateOnly?>(), It.IsAny<CancellationToken>()), Times.Once);
+        (await IsFreeAsync(host, RunKey)).Should().BeTrue();
+    }
+
+    [Fact(DisplayName = "ISS-074 (uac-r2 condition 1) must-fire: a caller without Write on the Procedure gets the usual 403 while a run is queued, never the 409")]
+    public async Task Publish_ByAnUnauthorizedCaller_WhileDrafting_IsTheUsual403()
+    {
+        await using var host = await Host.StartAsync();
+        (await host.Locks.TryAcquireProcessingLockAsync(PendingKey, "draft-pending:job", TimeSpan.FromHours(4), CancellationToken.None)).Should().BeTrue();
+        (await host.Locks.TryAcquireProcessingLockAsync(RunKey, "billing-rule-draft-run:x", TimeSpan.FromMinutes(20), CancellationToken.None)).Should().BeTrue();
+        host.Access.Grant(ProcedureSet, ProcedureId, AccessRights.Read);
+
+        var response = await host.Client.SendAsync(Req("POST", PublishUrl, content: BodyFor("POST")));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await response.Content.ReadAsStringAsync()).Should().NotContain("drafting");
+        host.VerifyNothingReached();
+    }
+
+    [Theory(DisplayName = "ISS-074 (review of c904322c37) must-fire: a version that is not under this Procedure is the uniform 404 BEFORE any lock: none taken or read, nothing published, the other Procedure's run lock untouched")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Publish_AnotherProceduresVersion_IsThe404_AndTakesNoLock(bool drafting)
+    {
+        await using var host = await Host.StartAsync();
+        host.Service.Setup(s => s.GetDraftVersionForFileAsync(ProcedureId, VersionId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(RuleSetOutcome<ProcedureVersionView>.Refused(404, "procedure.version_not_found", "The version was not found in this Procedure."));
+        if (drafting)
+        {
+            (await host.Locks.TryAcquireProcessingLockAsync(PendingKey, "draft-pending:job", TimeSpan.FromHours(4), CancellationToken.None)).Should().BeTrue();
+        }
+
+        var lockCalls = 0;
+        host.LockCache.OnAccess = _ => Interlocked.Increment(ref lockCalls);
+
+        var response = await host.Client.SendAsync(Req("POST", PublishUrl, content: BodyFor("POST")));
+
+        host.LockCache.OnAccess = null;
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await Json(response))["errorCode"]!.GetValue<string>().Should().Be("procedure.version_not_found");
+        lockCalls.Should().Be(0, "no lock is acquired, renewed, read or released for a version outside this Procedure");
+        VerifyNothingPublished(host);
+        (await IsFreeAsync(host, RunKey)).Should().BeTrue("the other Procedure's version stays free for its own /draft and runs");
+    }
+
+    [Fact(DisplayName = "ISS-074 (uac-r2 K3) must-fire: a non-Draft version is the 409 not_draft BEFORE any lock, even with a faulting cache: not a 503, no lock touched, nothing published")]
+    public async Task Publish_ANonDraftVersion_IsThe409_BeforeAnyLock_EvenOnACacheFault()
+    {
+        await using var host = await Host.StartAsync();
+        host.Service.Setup(s => s.GetDraftVersionForFileAsync(ProcedureId, VersionId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(RuleSetOutcome<ProcedureVersionView>.Refused(409, RuleSetService.CodeVersionNotDraft, "A file can be stored only on a Draft version."));
+        var lockCalls = 0;
+        host.LockCache.OnAccess = _ => Interlocked.Increment(ref lockCalls);
+        host.LockCache.FaultWhen = _ => true;
+
+        var response = await host.Client.SendAsync(Req("POST", PublishUrl, content: BodyFor("POST")));
+
+        host.LockCache.OnAccess = null;
+        host.LockCache.FaultWhen = null;
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await Json(response))["errorCode"]!.GetValue<string>().Should().Be(RuleSetService.CodeVersionNotDraft);
+        lockCalls.Should().Be(0, "no lock is acquired, renewed, read or released for a version that is not a Draft");
+        VerifyNothingPublished(host);
+    }
+
+    [Fact(DisplayName = "ISS-074 (uac-r2 K2) must-fire: /draft whose run lock cannot be read back is refused 503 drafting_state_unknown; nothing planned or queued, the pending key released")]
+    public async Task Draft_WhoseRunLockCannotBeConfirmed_IsRefused_QueuesNothing_AndReleasesThePendingKey()
+    {
+        await using var host = await Host.StartAsync();
+        host.RuleSets.Setup(r => r.GetDraftSourceAsync(ProcedureId, VersionId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(RuleSetOutcome<DraftSource>.Done(Source()));
+        // The run key faults: the acquire answers "taken" (it fails open), the read-back does not confirm it. The pending key works.
+        host.LockCache.FaultWhen = key => key.Contains("billing-rule-draft:", StringComparison.Ordinal);
+
+        var response = await host.Client.SendAsync(Req("POST", DraftUrl, content: BodyFor("POST")));
+
+        host.LockCache.FaultWhen = null;
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await Json(response))["errorCode"]!.GetValue<string>().Should().Be(ProcedureEndpoints.CodeDraftingStateUnknown);
+        host.RuleSets.Verify(r => r.PlanRedraftAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+        host.RuleSets.Verify(r => r.DeactivateSupersededDraftsAsync(It.IsAny<Guid>(), It.IsAny<RedraftPlan>(), It.IsAny<CancellationToken>()), Times.Never);
+        host.Jobs.VerifyNoOtherCalls();
+        (await IsFreeAsync(host, PendingKey)).Should().BeTrue("the refused /draft released the pending key it took");
+        (await IsFreeAsync(host, RunKey)).Should().BeTrue();
+    }
+
+    [Fact(DisplayName = "ISS-074 must-fire: /draft takes the pending key under the queued job's owner before it sends the job")]
+    public async Task Draft_TakesThePendingKey_UnderTheJobsOwner_BeforeTheSend()
+    {
+        await using var host = await Host.StartAsync();
+        host.RuleSets.Setup(r => r.GetDraftSourceAsync(ProcedureId, VersionId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(RuleSetOutcome<DraftSource>.Done(Source()));
+        Sprk.Bff.Api.Services.Jobs.JobContract? queued = null;
+        var heldAtSend = false;
+        host.Jobs.Setup(j => j.SubmitJobAsync(It.IsAny<Sprk.Bff.Api.Services.Jobs.JobContract>(), It.IsAny<CancellationToken>()))
+            .Returns(async (Sprk.Bff.Api.Services.Jobs.JobContract job, CancellationToken _) =>
+            {
+                queued = job;
+                heldAtSend = await host.Locks.RenewProcessingLockAsync(
+                    PendingKey, Sprk.Bff.Api.Services.Jobs.Handlers.BillingRuleDraftJobHandler.PendingOwnerFor(job.JobId), TimeSpan.FromHours(4), CancellationToken.None);
+            });
+
+        var response = await host.Client.SendAsync(Req("POST", DraftUrl, content: BodyFor("POST")));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Accepted);
+        heldAtSend.Should().BeTrue("the key is the job's before the job exists on the queue");
+        (await Json(response))["jobId"]!.GetValue<Guid>().Should().Be(queued!.JobId);
+        (await IsFreeAsync(host, PendingKey)).Should().BeFalse("the queued job holds it until it ends");
+    }
+
+    [Fact(DisplayName = "ISS-074 must-fire: /draft whose queueing fails releases the pending key (503 draft_not_queued)")]
+    public async Task Draft_AQueueFault_ReleasesThePendingKey()
+    {
+        await using var host = await Host.StartAsync();
+        host.RuleSets.Setup(r => r.GetDraftSourceAsync(ProcedureId, VersionId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(RuleSetOutcome<DraftSource>.Done(Source()));
+        host.Jobs.Setup(j => j.SubmitJobAsync(It.IsAny<Sprk.Bff.Api.Services.Jobs.JobContract>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("simulated Service Bus outage"));
+
+        var response = await host.Client.SendAsync(Req("POST", DraftUrl, content: BodyFor("POST")));
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await Json(response))["errorCode"]!.GetValue<string>().Should().Be(ProcedureEndpoints.CodeDraftNotQueued);
+        (await IsFreeAsync(host, PendingKey)).Should().BeTrue();
+        (await IsFreeAsync(host, RunKey)).Should().BeTrue();
+    }
+
+    [Fact(DisplayName = "ISS-074 must-fire: /draft while a run is already queued is 409 drafting_in_progress; nothing planned or queued, the queued run's key untouched")]
+    public async Task Draft_WhileARunIsQueued_Is409_AndLeavesItsKey()
+    {
+        await using var host = await Host.StartAsync();
+        host.RuleSets.Setup(r => r.GetDraftSourceAsync(ProcedureId, VersionId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(RuleSetOutcome<DraftSource>.Done(Source()));
+        (await host.Locks.TryAcquireProcessingLockAsync(PendingKey, "draft-pending:earlier", TimeSpan.FromHours(4), CancellationToken.None)).Should().BeTrue();
+
+        var response = await host.Client.SendAsync(Req("POST", DraftUrl, content: BodyFor("POST")));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await Json(response))["errorCode"]!.GetValue<string>().Should().Be(ProcedureEndpoints.CodeDraftingInProgress);
+        host.RuleSets.Verify(r => r.PlanRedraftAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+        host.Jobs.VerifyNoOtherCalls();
+        (await host.Locks.RenewProcessingLockAsync(PendingKey, "draft-pending:earlier", TimeSpan.FromHours(4), CancellationToken.None)).Should().BeTrue();
+    }
+
+    [Fact(DisplayName = "ISS-074 (ontology-r1 A) must-fire: a version published between the first read and the keys is re-read under them: 409 not_draft, nothing queued, the key released")]
+    public async Task Draft_AVersionPublishedMeanwhile_IsReReadUnderTheKeys()
+    {
+        await using var host = await Host.StartAsync();
+        host.RuleSets.SetupSequence(r => r.GetDraftSourceAsync(ProcedureId, VersionId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(RuleSetOutcome<DraftSource>.Done(Source()))
+            .ReturnsAsync(RuleSetOutcome<DraftSource>.Refused(409, "procedure_version.not_draft", "Rules are drafted only for a Draft version."));
+
+        var response = await host.Client.SendAsync(Req("POST", DraftUrl, content: BodyFor("POST")));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await Json(response))["errorCode"]!.GetValue<string>().Should().Be("procedure_version.not_draft");
+        host.RuleSets.Verify(r => r.PlanRedraftAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+        host.Jobs.VerifyNoOtherCalls();
+        (await IsFreeAsync(host, PendingKey)).Should().BeTrue();
+        (await IsFreeAsync(host, RunKey)).Should().BeTrue();
+    }
+
+    [Fact(DisplayName = "ISS-074 must-fire (fail closed): /draft whose pending key cannot be recorded (a cache fault) is 503 drafting_state_unknown and queues nothing")]
+    public async Task Draft_OnACacheFault_Is503_AndQueuesNothing()
+    {
+        await using var host = await Host.StartAsync();
+        host.RuleSets.Setup(r => r.GetDraftSourceAsync(ProcedureId, VersionId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(RuleSetOutcome<DraftSource>.Done(Source()));
+        host.LockCache.FaultWhen = _ => true;
+
+        var response = await host.Client.SendAsync(Req("POST", DraftUrl, content: BodyFor("POST")));
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await Json(response))["errorCode"]!.GetValue<string>().Should().Be(ProcedureEndpoints.CodeDraftingStateUnknown);
+        host.RuleSets.Verify(r => r.PlanRedraftAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+        host.Jobs.VerifyNoOtherCalls();
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════════
+    // Task 196 (B1): a version's source file on GET /procedures/{id}
+    // ═══════════════════════════════════════════════════════════════════════════
+
+    private static readonly Guid OtherVersionId = Guid.NewGuid();
+
+    private static ProcedureView ViewWith(params ProcedureVersionView[] versions) => View() with { Versions = versions };
+
+    private static void SeedSource(Host host, Guid fileId, Guid versionId, string name, DateTime createdOn, StoredFileStatus status = StoredFileStatus.Servable)
+    {
+        var row = host.Files.SeedFile(fileId, new StoredFileParent(StoredFileParentKind.ProcedureVersion, versionId), new byte[] { 1, 2, 3 },
+            status: status, purpose: StoredFilePurpose.ProcedureSource);
+        row[StoredFileSchema.Name] = name;
+        row[StoredFileSchema.CreatedOn] = createdOn;
+    }
+
+    private static async Task<JsonArray> GetVersionsAsync(Host host, params ProcedureVersionView[] versions)
+    {
+        host.Service.Setup(s => s.GetAsync(ProcedureId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(RuleSetOutcome<ProcedureView>.Done(ViewWith(versions)));
+        var response = await host.Client.SendAsync(Req("GET", $"{Base}/{ProcedureId}"));
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        return (await Json(response))["versions"]!.AsArray();
+    }
+
+    private static ProcedureVersionView Version(Guid id, int number) => new(id, number, "Draft", null, null, null);
+
+    [Theory(DisplayName = "196 B1 must-fire: a version's Servable source file is on the version (id and name); another version's rows never are, whatever the read returned")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Get_AVersionWithAFile_CarriesItsIdAndName_AndNeverAnotherVersionsFile(bool queryFilters)
+    {
+        await using var host = await Host.StartAsync();
+        host.Files.Dataverse.ApplyQueryFilters = queryFilters;
+        var mine = Guid.NewGuid();
+        var others = Guid.NewGuid();
+        SeedSource(host, mine, VersionId, "ocg-2027.pdf", new DateTime(2027, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        SeedSource(host, others, OtherVersionId, "other.pdf", new DateTime(2027, 6, 1, 0, 0, 0, DateTimeKind.Utc)); // newer, but not this version's
+
+        var versions = await GetVersionsAsync(host, Version(VersionId, 2), Version(OtherVersionId, 1), Version(Guid.NewGuid(), 3));
+
+        versions[0]!["fileId"]!.GetValue<Guid>().Should().Be(mine);
+        versions[0]!["fileName"]!.GetValue<string>().Should().Be("ocg-2027.pdf");
+        versions[1]!["fileId"]!.GetValue<Guid>().Should().Be(others);
+        versions[2]!["fileId"].Should().BeNull("rows of the other versions are never this version's");
+        versions[2]!["fileName"].Should().BeNull();
+    }
+
+    [Fact(DisplayName = "196 B1 must-not-fire: a version with no Servable source file (none, or only a Removed one) carries null for both fields")]
+    public async Task Get_AVersionWithNoFile_CarriesNull()
+    {
+        await using var host = await Host.StartAsync();
+        SeedSource(host, Guid.NewGuid(), VersionId, "removed.pdf", DateTime.UtcNow, StoredFileStatus.Removed);
+
+        var versions = await GetVersionsAsync(host, Version(VersionId, 1));
+
+        versions[0]!["fileId"].Should().BeNull();
+        versions[0]!["fileName"].Should().BeNull();
+    }
+
+    [Fact(DisplayName = "196 B1 must-fire: two Servable files on one version (a race) give the newest by createdon")]
+    public async Task Get_TwoFilesOnAVersion_GiveTheNewest()
+    {
+        await using var host = await Host.StartAsync();
+        var older = Guid.NewGuid();
+        var newer = Guid.NewGuid();
+        SeedSource(host, newer, VersionId, "new.pdf", new DateTime(2027, 3, 1, 0, 0, 0, DateTimeKind.Utc));
+        SeedSource(host, older, VersionId, "old.pdf", new DateTime(2027, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+
+        var versions = await GetVersionsAsync(host, Version(VersionId, 1));
+
+        versions[0]!["fileId"]!.GetValue<Guid>().Should().Be(newer);
+        versions[0]!["fileName"]!.GetValue<string>().Should().Be("new.pdf");
+    }
+
+    // ── ISS-074 (ontology-r1 point C): whether drafting is queued or running, per Draft version, read without taking anything ──────────
+
+    [Fact(DisplayName = "196 C must-fire: a Draft version's flag is true while its pending key or run lock is held, false when neither; a non-Draft version is null; the GET takes no lock")]
+    public async Task Get_TheDraftingFlag_ReadsTheStatePublishChecks_AndTakesNothing()
+    {
+        await using var host = await Host.StartAsync();
+        var queuedVersion = Guid.NewGuid();
+        var runningVersion = Guid.NewGuid();
+        var idleVersion = Guid.NewGuid();
+        var activeVersion = Guid.NewGuid();
+        (await host.Locks.TryAcquireProcessingLockAsync(Sprk.Bff.Api.Services.Jobs.Handlers.BillingRuleDraftJobHandler.PendingKeyFor(queuedVersion), "draft-pending:a", TimeSpan.FromHours(4), CancellationToken.None)).Should().BeTrue();
+        (await host.Locks.TryAcquireProcessingLockAsync(Sprk.Bff.Api.Services.Jobs.Handlers.BillingRuleDraftJobHandler.LockKeyFor(runningVersion), "billing-rule-draft-run:b", TimeSpan.FromMinutes(20), CancellationToken.None)).Should().BeTrue();
+        (await host.Locks.TryAcquireProcessingLockAsync(Sprk.Bff.Api.Services.Jobs.Handlers.BillingRuleDraftJobHandler.PendingKeyFor(activeVersion), "draft-pending:c", TimeSpan.FromHours(4), CancellationToken.None)).Should().BeTrue();
+        var writesBefore = host.LockCache.Writes;
+
+        var versions = await GetVersionsAsync(host,
+            Version(queuedVersion, 1), Version(runningVersion, 2), Version(idleVersion, 3), Version(activeVersion, 4) with { Status = "Active" });
+
+        versions[0]!["draftingInProgress"]!.GetValue<bool>().Should().BeTrue("a queued run (pending key)");
+        versions[1]!["draftingInProgress"]!.GetValue<bool>().Should().BeTrue("a running run (run lock)");
+        versions[2]!["draftingInProgress"]!.GetValue<bool>().Should().BeFalse();
+        versions[3]!["draftingInProgress"].Should().BeNull("a non-Draft version is not read");
+        host.LockCache.Writes.Should().Be(writesBefore, "the GET only reads: no acquire, renewal or release");
+    }
+
+    [Fact(DisplayName = "196 C must-fire: a lock-store fault gives null (never a guess), unless the other read says held")]
+    public async Task Get_TheDraftingFlag_OnACacheFault_IsNull()
+    {
+        await using var host = await Host.StartAsync();
+        var runningVersion = Guid.NewGuid();
+        (await host.Locks.TryAcquireProcessingLockAsync(Sprk.Bff.Api.Services.Jobs.Handlers.BillingRuleDraftJobHandler.LockKeyFor(runningVersion), "billing-rule-draft-run:b", TimeSpan.FromMinutes(20), CancellationToken.None)).Should().BeTrue();
+        host.LockCache.FaultWhen = key => key.Contains("billing-rule-draft-pending:", StringComparison.Ordinal);
+
+        var versions = await GetVersionsAsync(host, Version(VersionId, 1), Version(runningVersion, 2));
+
+        versions[0]!["draftingInProgress"].Should().BeNull("the pending key could not be read and the run lock is free");
+        versions[1]!["draftingInProgress"]!.GetValue<bool>().Should().BeTrue("a held run lock is held whatever the other read did");
+    }
+
+    [Fact(DisplayName = "196 C: the lock store's read answers held / not held / null on a fault, and writes nothing")]
+    public async Task IsProcessingLockHeld_IsARead()
+    {
+        var cache = new FaultableCache();
+        var locks = new Sprk.Bff.Api.Services.Jobs.IdempotencyService(cache, NullLogger<Sprk.Bff.Api.Services.Jobs.IdempotencyService>.Instance);
+        (await locks.TryAcquireProcessingLockAsync("k", "owner", TimeSpan.FromMinutes(1), CancellationToken.None)).Should().BeTrue();
+        var writes = cache.Writes;
+
+        var held = await locks.IsProcessingLockHeldAsync("k");
+        var free = await locks.IsProcessingLockHeldAsync("other");
+        cache.FaultWhen = _ => true;
+        var faulted = await locks.IsProcessingLockHeldAsync("k");
+
+        held.Should().BeTrue();
+        free.Should().BeFalse();
+        faulted.Should().BeNull();
+        cache.Writes.Should().Be(writes);
+    }
+
+    [Fact(DisplayName = "196 B1: the file read runs only after the service found the Procedure; a 404 reads no file")]
+    public async Task Get_AnUnknownProcedure_ReadsNoFile()
+    {
+        await using var host = await Host.StartAsync();
+        host.Service.Setup(s => s.GetAsync(ProcedureId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(RuleSetOutcome<ProcedureView>.Refused(404, "procedure.not_found", "The Procedure was not found."));
+
+        var response = await host.Client.SendAsync(Req("GET", $"{Base}/{ProcedureId}"));
+
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        host.Files.Dataverse.StoreCalls.Should().BeEmpty();
+    }
+}
+
+/// <summary>ISS-074: an in-memory distributed cache that throws on the keys <see cref="FaultWhen"/> names (a Redis outage), for the lock store.</summary>
+internal sealed class FaultableCache : Microsoft.Extensions.Caching.Distributed.IDistributedCache
+{
+    private readonly Microsoft.Extensions.Caching.Distributed.MemoryDistributedCache _inner = new(
+        Microsoft.Extensions.Options.Options.Create(new Microsoft.Extensions.Caching.Memory.MemoryDistributedCacheOptions()));
+
+    public Func<string, bool>? FaultWhen { get; set; }
+
+    /// <summary>Every write (set, refresh, remove), so a test can show a read took nothing.</summary>
+    public int Writes;
+
+    private void Write(string key)
+    {
+        Interlocked.Increment(ref Writes);
+        Check(key);
+    }
+
+    /// <summary>Called on every read or write, so a test can show a route touched no lock at all.</summary>
+    public Action<string>? OnAccess { get; set; }
+
+    private void Check(string key)
+    {
+        OnAccess?.Invoke(key);
+        if (FaultWhen?.Invoke(key) == true)
+        {
+            throw new InvalidOperationException("simulated cache outage");
+        }
+    }
+
+    public byte[]? Get(string key) { Check(key); return _inner.Get(key); }
+
+    public Task<byte[]?> GetAsync(string key, CancellationToken token = default) { Check(key); return _inner.GetAsync(key, token); }
+
+    public void Set(string key, byte[] value, Microsoft.Extensions.Caching.Distributed.DistributedCacheEntryOptions options) { Write(key); _inner.Set(key, value, options); }
+
+    public Task SetAsync(string key, byte[] value, Microsoft.Extensions.Caching.Distributed.DistributedCacheEntryOptions options, CancellationToken token = default)
+    {
+        Write(key);
+        return _inner.SetAsync(key, value, options, token);
+    }
+
+    public void Refresh(string key) { Write(key); _inner.Refresh(key); }
+
+    public Task RefreshAsync(string key, CancellationToken token = default) { Write(key); return _inner.RefreshAsync(key, token); }
+
+    public void Remove(string key) { Write(key); _inner.Remove(key); }
+
+    public Task RemoveAsync(string key, CancellationToken token = default) { Write(key); return _inner.RemoveAsync(key, token); }
 }

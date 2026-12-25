@@ -140,9 +140,9 @@ on:
       # (ci-gated-suites.txt needs no entry — 'src/client/office-addins/**' covers it.)
       - '.github/workflows/office-addins-tests.yml'
       # ── SERVER PATHS, added by task 070 ────────────────────────────────────
-      # The `server-tests` job below runs C# suites that cover this surface. Without
-      # these entries a BFF-only PR would change the code under test and this
-      # workflow would not fire — the tests would exist, be selected, and never run.
+      # The `server-tests` job below runs C# suites that cover this surface. For most
+      # server changes the router runs those tests and the legs are skipped (see
+      # `start-delay`); these entries cover the cases where it does not.
       # Scoped to the Office/Documents surface this project owns rather than all of
       # `src/server/**`: this workflow must not quietly become a repo-wide BFF gate.
       - 'src/server/api/Sprk.Bff.Api/Api/Office/**'
@@ -224,24 +224,125 @@ jobs:
   # while it is still only this cheap sleeping job, instead of after the expensive jobs
   # have run for many minutes. Push to master and workflow_dispatch start at once. Same
   # delay as ci-router.yml's classify job.
+  #
+  # It also decides whether `server-tests` runs (ci-self-hosting-r1 task 013). The router's Tier 1 seam job and
+  # Tier 2 shards run every test of those legs, and their failure fails the required `Router` check, so the legs
+  # run only when the router does not. The two classify steps copy ci-router.yml `classify` (same action, file
+  # list and path lists); TestShardFilterSyncGuardTests holds the copy equal. Anything undecided runs the legs.
   # --------------------------------------------------------------------------
   start-delay:
     name: Start delay
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci-light' || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: read   # dorny/paths-filter lists a PR's files through the API
+    outputs:
+      # 'true' only when the router is known to run the unit tests for this event and commit.
+      router_runs_unit_tests: ${{ steps.router.outputs.runs_unit_tests }}
     env:
-      PR_START_DELAY_SECONDS: 300
+      # Default 90 s since 2026-12-23 (300 s before; ci-self-hosting-r1 task 011). The repository variable
+      # CI_PR_START_DELAY_SECONDS overrides it with a whole number from 0 to 600; anything else gets the default.
+      PR_START_DELAY_DEFAULT: 90
+      PR_START_DELAY_SECONDS: ${{ vars.CI_PR_START_DELAY_SECONDS }}
     steps:
       - name: Wait (pull requests only)
         if: github.event_name == 'pull_request'
         shell: bash
-        run: sleep "$PR_START_DELAY_SECONDS"
+        run: |
+          delay="${PR_START_DELAY_SECONDS:-$PR_START_DELAY_DEFAULT}"
+          if [[ ! "$delay" =~ ^(0|[1-9][0-9]{0,2})$ ]] || (( delay > 600 )); then
+            echo "::warning::CI_PR_START_DELAY_SECONDS is not a whole number from 0 to 600; using $PR_START_DELAY_DEFAULT."
+            delay="$PR_START_DELAY_DEFAULT"
+          fi
+          echo "Waiting $delay seconds."
+          sleep "$delay"
+
+      - name: Checkout (a push compares commits; a pull request's files come from the API)
+        if: github.event_name == 'push'
+        continue-on-error: true
+        timeout-minutes: 8
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      # Not run on workflow_dispatch or on a PR that does not target master: the router does not run there.
+      - name: Classify changed paths as the router does
+        id: filter
+        if: github.event_name == 'push' || (github.base_ref == 'master' && github.event.pull_request.draft != true)
+        continue-on-error: true
+        uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3.0.4
+        with:
+          filters: |
+            dotnet_tests:
+              - 'src/server/**'
+              - 'tests/unit/**'
+              - 'tests/integration/**'
+              - 'tests/Insights/**'
+              - 'tests/fixtures/**'
+              - 'infrastructure/bicep/**'
+              - 'config/**'
+              - 'src/dataverse/**'
+              - 'scripts/**'
+              - 'Directory.Packages.props'
+              - 'Directory.Build.props'
+              - 'Spaarke.sln'
+              - 'global.json'
+              - '.github/workflows/ci-router.yml'
+              - '.github/workflows/ci-tier2-advisory.yml'
+            docs:
+              - 'docs/**'
+              - 'projects/**'
+              - '**.md'
+              - '.claude/**'
+              - 'knowledge/**'
+              - 'memory/**'
+              - 'CHANGELOG*'
+              - 'CODEOWNERS'
+              - 'LICENSE*'
+
+      - name: Classify non-documentation changes as the router does
+        id: non-docs
+        if: steps.filter.outcome == 'success'
+        continue-on-error: true
+        uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3.0.4
+        with:
+          predicate-quantifier: 'every'
+          filters: |
+            non_docs:
+              - '**'
+              - '!docs/**'
+              - '!projects/**'
+              - '!**/*.md'
+              - '!.claude/**'
+              - '!knowledge/**'
+              - '!memory/**'
+              - '!CHANGELOG*'
+              - '!CODEOWNERS'
+              - '!LICENSE*'
+
+      # The router runs the unit tests when `dotnet_tests` matches and the diff is not docs-only (its `docs_only`).
+      - name: Does the router run the server tests?
+        id: router
+        if: steps.non-docs.outcome == 'success'
+        continue-on-error: true
+        shell: bash
+        env:
+          DOTNET_TESTS: ${{ steps.filter.outputs.dotnet_tests }}
+          DOCS: ${{ steps.filter.outputs.docs }}
+          NON_DOCS: ${{ steps.non-docs.outputs.non_docs }}
+          CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
+        run: |
+          if [[ "$DOTNET_TESTS" == "true" ]] && [[ "$DOCS" == "false" || "$NON_DOCS" == "true" || "${CHANGED_FILES:-0}" -gt 3000 ]]; then
+            echo "runs_unit_tests=true" >> "$GITHUB_OUTPUT"
+            echo "\`server-tests\` is skipped: the router runs these tests for this commit. A skip is not a pass; see the \`Router\` check." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   gated-jest:
     needs: start-delay
     if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
     name: Gated jest suites (office-addins)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci' || 'ubuntu-latest' }}
     # The gated set runs in ~16s on a cold from-scratch tree. 15 minutes is a
     # hang guard, not a budget.
     timeout-minutes: 15
@@ -256,7 +357,7 @@ jobs:
           # a scoped promotion of. Same Node in both places means the gate and
           # the baseline can never disagree about a suite for toolchain reasons.
           node-version: '20'
-          cache: 'npm'
+          cache: ${{ vars.CI_SELF_HOSTED != 'true' && 'npm' || '' }}
           cache-dependency-path: src/client/office-addins/package-lock.json
 
       - name: Install dependencies
@@ -448,7 +549,7 @@ jobs:
     needs: start-delay
     if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
     name: Production typecheck (office-addins)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci' || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - name: Checkout
@@ -460,7 +561,7 @@ jobs:
           # Node 20, matching gated-jest above and client-tests.yml, so the gate
           # and the nightly baseline can never disagree for toolchain reasons.
           node-version: '20'
-          cache: 'npm'
+          cache: ${{ vars.CI_SELF_HOSTED != 'true' && 'npm' || '' }}
           cache-dependency-path: src/client/office-addins/package-lock.json
 
       # `@spaarke/auth` MUST be built before tsc runs. It is a
@@ -482,7 +583,7 @@ jobs:
       # while this job failed. It surfaced only once the errexit defect below was
       # fixed and the classifier could finally run.
       #
-      # Mirrors deploy-office-addins.yml:47-51, the established pattern. Must stay
+      # Mirrors deploy-office-addins.yml:87-93, the established pattern. Must stay
       # AHEAD of the add-in install: npm resolves the file: link at install time.
       - name: "Build @spaarke/auth (file: dependency — dist/ is gitignored)"
         working-directory: src/client/shared/Spaarke.Auth
@@ -638,37 +739,10 @@ jobs:
   # ============================================================================
   # Server-side C# suites (task 070 - Fable review 2026-09-21 section 1)
   # ============================================================================
-  # WHY THIS EXISTS
-  # ---------------
-  # This project added 46 C# test files and NO COMPLETING PR-TIME JOB RAN THEM.
-  #
-  #   - `ci-tier1-blocking.yml` runs `Sprk.Bff.Api.Tests` only with
-  #     `Category=GoldenUtteranceEval` / `FidelityGate`. None of these tests carry
-  #     either category, so Tier 1 runs none of them.
-  #   - `ci-tier2-advisory.yml` is `continue-on-error: true` with a 30-minute cap.
-  #     Its test step was CANCELLED in 6 of 6 recent runs on this branch and its
-  #     verdict step never executed. Measured cause: the equivalent `sdap-ci.yml`
-  #     "Build & Test" job takes 23-34 minutes (runs 36434557427 = 32.6 min,
-  #     36431157503 = 34.4 min, 36162831641 = 22.8 min), so a 30-minute cap sits
-  #     below the real cost of the whole assembly. The cap is not the defect - the
-  #     SCOPE is.
-  #   - The only runner that completes is legacy `sdap-ci.yml`, and another
-  #     project's task 077 deletes it. It still exists as of 2026-09-28, so the gap
-  #     is PROSPECTIVE, not yet live. That is the honest framing.
-  #
-  # After that deletion the `POST /api/office/save` contract tests this project
-  # un-skipped as a deliverable, and NFR-02's 11-test per-row authorization suite
-  # (`VisualizationRowAuthorizationContractTests`), would run on NO PR check.
-  #
-  # WHY IT LIVES HERE AND NOT IN TIER 1
-  # -----------------------------------
-  # Tier 1 was the natural home but was frozen under the shadow-comparison window (the
-  # no-edit rule on the tier files, confirmed open 2026-09-28). That window has closed and the
-  # rule was lifted 2026-10-15, so the migration below is now possible; it has NOT been done
-  # here, because Tier 1 carries a p95 <= 3 min budget this job must be measured against first.
-  #
-  # MIGRATE THIS JOB INTO TIER 1 (or a Tier 2 shard) AND DELETE IT HERE.
-  # Leaving it in both places is duplication, not defence in depth.
+  # WHEN THESE LEGS RUN (ci-self-hosting-r1 task 013): only when ci-router.yml does not run the unit tests for
+  # the same event and commit (client-only diffs, docs-only diffs, this workflow alone, a PR that does not target
+  # master, workflow_dispatch). Otherwise its Tier 1 seam job and Tier 2 shards run every one of these tests.
+  # `start-delay` decides, and the legs run when it cannot. A skipped leg is neither a failure nor a pass.
   #
   # SELECTION MECHANISM: an explicit namespace-prefix filter (in the step below)
   # ---------------------------------------------------------------------------
@@ -694,9 +768,9 @@ jobs:
   # `/api/ai/visualization/related`, `/api/ai/rag/send-to-index`, `/api/communications/send`,
   # the file-access broker, and the save authorization they depend on (the share-link
   # route and its suites were retired 2026-10-16, #1350).
-  # Everything dropped still runs in Tier 2 (`ci-tier2-advisory.yml`: the four shards
-  # `Api.Office.`, `Api.Insights.|Integration.`, `Api.|Seam.`, and everything else
-  # partition the whole of `Sprk.Bff.Api.Tests`). Selection at #1748: 1,239 tests
+  # Everything dropped still runs on a PR: the Tier 2 shards of `ci-tier2-advisory.yml`
+  # and Tier 1's `bff-seam-tests` together partition the whole of `Sprk.Bff.Api.Tests`.
+  # Selection at #1748: 1,239 tests
   # (1,231 passed / 8 skipped / 0 failed locally); #1782 added back rag send-to-index,
   # the file-access broker and communications-send authorization (+202), giving 1,441.
   #
@@ -727,9 +801,11 @@ jobs:
   # ============================================================================
   server-tests:
     needs: start-delay
-    if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
+    # Not on draft PRs (cost), and not when the router runs these tests. `!cancelled()`: if `start-delay` failed,
+    # the legs run.
+    if: ${{ !cancelled() && github.event.pull_request.draft != true && needs.start-delay.outputs.router_runs_unit_tests != 'true' }}
     name: Server tests (office scope) (${{ matrix.leg }})
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci' || 'ubuntu-latest' }}
     strategy:
       # Both legs report even when one fails: a red `api-office` must not hide
       # whether `rest` is also red.
@@ -937,7 +1013,7 @@ jobs:
     needs: start-delay
     if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
     name: ESLint (office-addins)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci-light' || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - name: Checkout
@@ -948,7 +1024,7 @@ jobs:
         with:
           # Node 20, matching every other job in this workflow.
           node-version: '20'
-          cache: 'npm'
+          cache: ${{ vars.CI_SELF_HOSTED != 'true' && 'npm' || '' }}
           cache-dependency-path: src/client/office-addins/package-lock.json
 
       - name: Install dependencies

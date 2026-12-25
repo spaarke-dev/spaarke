@@ -1,0 +1,84 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-CTNF-005",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Corinne Mallory <corinne@lindenmoor.example>",
+    "to": [
+      "docketing@tavistock-rune.example"
+    ],
+    "sentAt": "2026-01-21T19:14:00Z",
+    "subject": "FW: letter from the patent office",
+    "body": "Hello,\n\nWe received the letter below on January 21, 2026 and we are not sure what it means for us. Can you tell us what has to happen and by when?\n\nThanks,\nCorinne Mallory\n\n---------- Forwarded letter ----------\n\nUnited States Patent and Trademark Office\nOffice Communication\nMail Date: January 19, 2026\nApplication No.: 17/755,427\nExaminer: Philippa Strand-Keogh    Art Unit: 2939\nApplicant: Lindenmoor Aerospace Components Ltd\nAttorney Docket No.: BRX-7891\n\nThe examiner has reviewed the claims and does not find them patentable over earlier publications. Claims 1-6 are refused. This is not the examiner's last word: the applicant may amend the claims or argue. A reply is expected within three (3) months of January 19, 2026, and no later than six (6) months after that date even with paid extensions.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.OA.NONFINAL.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "interpreter",
+      "signals": []
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-01-19",
+      "span": {
+        "part": "email.body",
+        "start": 287,
+        "end": 303,
+        "text": "January 19, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "email.body",
+          "start": 692,
+          "end": 708,
+          "text": "three (3) months"
+        }
+      },
+      {
+        "name": "statutoryMax",
+        "value": "P6M",
+        "span": {
+          "part": "email.body",
+          "start": 748,
+          "end": 762,
+          "text": "six (6) months"
+        }
+      },
+      {
+        "name": "claimsRejected",
+        "value": [
+          "1-6"
+        ],
+        "span": {
+          "part": "email.body",
+          "start": 565,
+          "end": 568,
+          "text": "1-6"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "17755427",
+      "span": {
+        "part": "email.body",
+        "start": 321,
+        "end": 331,
+        "text": "17/755,427"
+      }
+    },
+    "variant": [
+      "interpreter-only",
+      "forwarded-by-client",
+      "no-code-no-title"
+    ]
+  }
+}

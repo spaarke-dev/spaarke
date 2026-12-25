@@ -267,6 +267,7 @@ public sealed class RecordProcedureDecisionJobHandler : IJobHandler
             [RecordOwnerRefusal.DirectTeamUnavailable] = RecordProcedureRefusalClass.Retryable,
             [RecordOwnerRefusal.CustomerContactTeamUnresolved] = RecordProcedureRefusalClass.Retryable,
             [RecordOwnerRefusal.PrivateMessageNotFileable] = RecordProcedureRefusalClass.Retryable,          // a communication re-file's code; not raised on a create
+            [RecordOwnerRefusal.ProductContentOwnerTeamUnresolved] = RecordProcedureRefusalClass.Retryable,  // an Official rules release's owner team (rules-engine-r1 Q-700-1); configuration an administrator clears
         };
 
     private static readonly JsonSerializerOptions PayloadOptions = new() { PropertyNameCaseInsensitive = true };

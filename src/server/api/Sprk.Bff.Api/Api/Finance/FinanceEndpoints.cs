@@ -99,7 +99,8 @@ public static class FinanceEndpoints
             .WithSummary("Get financial summary for a matter")
             .WithDescription(
                 "Returns aggregated financial data for a matter: counted spend, budget, variance, month-to-date velocity " +
-                "and recent invoices. activeSignals is empty until task 201. Results are cached for performance.")
+                "and recent invoices. activeSignals is always empty: spend and budget alerts are per caller and are offered only by the " +
+                "spaarke_get_matter_finance MCP tool. Results are cached for performance.")
             .Produces<FinanceSummaryDto>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status401Unauthorized)

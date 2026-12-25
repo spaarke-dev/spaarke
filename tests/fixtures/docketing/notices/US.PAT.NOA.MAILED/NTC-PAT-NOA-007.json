@@ -1,0 +1,83 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-NOA-007",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "USPTO Patent Center Notices <no-reply@notices.uspto.example>",
+    "to": [
+      "docketing@tavistock-rune.example"
+    ],
+    "sentAt": "2026-02-26T13:43:00Z",
+    "subject": "[NOA] Application 19592618 - Notice of Allowability and Fees Due",
+    "body": "A new communication has been issued for application 19592618.\nType: Notice of Allowability and Fees Due\nDocument code: NOA\nDate: 2026-02-25\nIssue fee due within THREE MONTHS.\n\nThis message was generated automatically. The official document is available in your account."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.NOA.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "documentCode",
+      "signals": [
+        {
+          "kind": "ifwDocumentCode",
+          "value": "NOA",
+          "span": {
+            "part": "email.subject",
+            "start": 1,
+            "end": 4,
+            "text": "NOA"
+          }
+        },
+        {
+          "kind": "titlePhrase",
+          "value": "Notice of Allowability and Fees Due",
+          "span": {
+            "part": "email.subject",
+            "start": 29,
+            "end": 64,
+            "text": "Notice of Allowability and Fees Due"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-02-25",
+      "span": {
+        "part": "email.body",
+        "start": 129,
+        "end": 139,
+        "text": "2026-02-25"
+      }
+    },
+    "fields": [
+      {
+        "name": "issueFeePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "email.body",
+          "start": 161,
+          "end": 173,
+          "text": "THREE MONTHS"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "19592618",
+      "span": {
+        "part": "email.subject",
+        "start": 18,
+        "end": 26,
+        "text": "19592618"
+      }
+    },
+    "variant": [
+      "notification-email",
+      "iso-date",
+      "number-gap-noise"
+    ]
+  }
+}

@@ -39,7 +39,13 @@ const fee = (over: Partial<ClassificationCategory> = {}): ClassificationCategory
   enabled: true,
   version: 27482664,
   volume30Days: 1,
-  recall: { status: 'MeetsFloor', recall: 88.89, labelledSetSize: 92, measuredOn: '2026-10-10', measuredBeforeLastEdit: false },
+  recall: {
+    status: 'MeetsFloor',
+    recall: 88.89,
+    labelledSetSize: 92,
+    measuredOn: '2026-10-10',
+    measuredBeforeLastEdit: false,
+  },
   readBy: [
     {
       policyId: 'p1',
@@ -70,7 +76,13 @@ const invoice = (over: Partial<ClassificationCategory> = {}): ClassificationCate
   enabled: false,
   version: 26666194,
   volume30Days: 0,
-  recall: { status: 'NotMeasured', recall: null, labelledSetSize: null, measuredOn: null, measuredBeforeLastEdit: false },
+  recall: {
+    status: 'NotMeasured',
+    recall: null,
+    labelledSetSize: null,
+    measuredOn: null,
+    measuredBeforeLastEdit: false,
+  },
   readBy: [],
   ...over,
 });
@@ -88,8 +100,20 @@ function fakeService(initial: ClassificationList = list()): jest.Mocked<Classifi
   return {
     list: jest.fn(async () => initial),
     create: jest.fn(async r => ({ id: 'new', name: r.name, guidance: r.guidance, enabled: false, version: 1 })),
-    update: jest.fn(async (id, r) => ({ id, name: r.name, guidance: r.guidance, enabled: true, version: r.version + 1 })),
-    setEnabled: jest.fn(async (id, enabled, version) => ({ id, name: 'x', guidance: null, enabled, version: version + 1 })),
+    update: jest.fn(async (id, r) => ({
+      id,
+      name: r.name,
+      guidance: r.guidance,
+      enabled: true,
+      version: r.version + 1,
+    })),
+    setEnabled: jest.fn(async (id, enabled, version) => ({
+      id,
+      name: 'x',
+      guidance: null,
+      enabled,
+      version: version + 1,
+    })),
   };
 }
 
@@ -109,7 +133,9 @@ describe('ClassificationArea list', () => {
     expect(within(row).getByText('A change to rates or fees.')).toBeInTheDocument();
     expect(within(row).getByRole('switch', { name: 'Fee / rate change is On' })).toBeChecked();
     // one rule, listed once, though two of its versions name the category
-    expect(within(screen.getByTestId(`classification-readers-${FEE}`)).getAllByText('POL-COMMIT-BUDGET')).toHaveLength(1);
+    expect(within(screen.getByTestId(`classification-readers-${FEE}`)).getAllByText('POL-COMMIT-BUDGET')).toHaveLength(
+      1
+    );
     expect(screen.getByTestId(`classification-volume-${FEE}`)).toHaveTextContent('1');
     const recall = screen.getByTestId(`classification-recall-${FEE}`);
     expect(recall).toHaveTextContent('Meets floor');
@@ -122,13 +148,23 @@ describe('ClassificationArea list', () => {
       fakeService({
         ...list(),
         categories: [
-          fee({ recall: { status: 'MeetsFloor', recall: 88.89, labelledSetSize: 92, measuredOn: '2026-10-10', measuredBeforeLastEdit: true } }),
+          fee({
+            recall: {
+              status: 'MeetsFloor',
+              recall: 88.89,
+              labelledSetSize: 92,
+              measuredOn: '2026-10-10',
+              measuredBeforeLastEdit: true,
+            },
+          }),
           invoice(),
         ],
       })
     );
 
-    expect(await screen.findByTestId(`classification-recall-stale-${FEE}`)).toHaveTextContent('Measured before the last edit');
+    expect(await screen.findByTestId(`classification-recall-stale-${FEE}`)).toHaveTextContent(
+      'Measured before the last edit'
+    );
     expect(screen.queryByTestId(`classification-recall-stale-${INVOICE}`)).not.toBeInTheDocument();
   });
 
@@ -154,7 +190,11 @@ describe('ClassificationArea list', () => {
   it('warns that an empty "Read by" is not an answer when the references could not be read, and shows a dash for an unknown volume', async () => {
     renderArea(
       fakeService(
-        list({ referencesAvailable: false, volumeAvailable: false, categories: [fee({ readBy: [], volume30Days: null })] })
+        list({
+          referencesAvailable: false,
+          volumeAvailable: false,
+          categories: [fee({ readBy: [], volume30Days: null })],
+        })
       )
     );
 
@@ -191,7 +231,9 @@ describe('ClassificationArea create', () => {
     await userEvent.type(screen.getByTestId('classification-form-guidance'), 'An offer to settle.');
     await userEvent.click(screen.getByTestId('classification-form-save'));
 
-    await waitFor(() => expect(service.create).toHaveBeenCalledWith({ name: 'Settlement', guidance: 'An offer to settle.' }));
+    await waitFor(() =>
+      expect(service.create).toHaveBeenCalledWith({ name: 'Settlement', guidance: 'An offer to settle.' })
+    );
     expect(await screen.findByTestId('classification-notice')).toHaveTextContent('Settlement was created Off');
     expect(screen.queryByTestId('classification-form')).not.toBeInTheDocument();
     expect(service.list).toHaveBeenCalledTimes(2);
@@ -200,7 +242,11 @@ describe('ClassificationArea create', () => {
   it('keeps the form and shows the server message when the name is taken', async () => {
     const service = fakeService();
     service.create.mockRejectedValueOnce(
-      new ClassificationRequestError('Another triage category already has this name.', 409, 'ontology.admin.classification.name_taken')
+      new ClassificationRequestError(
+        'Another triage category already has this name.',
+        409,
+        'ontology.admin.classification.name_taken'
+      )
     );
     renderArea(service);
     await screen.findByTestId('classification-table');
@@ -262,14 +308,22 @@ describe('ClassificationArea edit', () => {
     const error = await screen.findByTestId('classification-form-error');
     expect(error).toHaveTextContent('Rename refused');
     expect(error).toHaveTextContent('POL-COMMIT-BUDGET');
-    expect(screen.getByTestId('classification-form-blockers')).toHaveTextContent('POL-COMMIT-BUDGET (Budget variance): version 2 (in force), version 1 (earlier version)');
+    expect(screen.getByTestId('classification-form-blockers')).toHaveTextContent(
+      'POL-COMMIT-BUDGET (Budget variance): version 2 (in force), version 1 (earlier version)'
+    );
     expect(screen.getByTestId('classification-form-name')).toHaveValue('Fee change');
     expect(service.list).toHaveBeenCalledTimes(1); // nothing was saved, so nothing reloaded
   });
 
   it.each([
-    ['ontology.admin.classification.rename_unverifiable', 'Whether a rule reads this category cannot be checked from your business unit, so it cannot be renamed here.'],
-    ['ontology.admin.classification.rename_routed', 'This category cannot be renamed while the routing configuration names it (Communication:CategoryRouting:CategoryToTeam).'],
+    [
+      'ontology.admin.classification.rename_unverifiable',
+      'Whether a rule reads this category cannot be checked from your business unit, so it cannot be renamed here.',
+    ],
+    [
+      'ontology.admin.classification.rename_routed',
+      'This category cannot be renamed while the routing configuration names it (Communication:CategoryRouting:CategoryToTeam).',
+    ],
   ])('shows the server refusal %s as a refused rename and keeps what was typed', async (reasonCode, message) => {
     const service = fakeService();
     service.update.mockRejectedValueOnce(new ClassificationRequestError(message, 409, reasonCode));
@@ -290,9 +344,14 @@ describe('ClassificationArea edit', () => {
   it('shows the field message for a bad value', async () => {
     const service = fakeService();
     service.update.mockRejectedValueOnce(
-      new ClassificationRequestError('One or more validation errors occurred.', 400, 'ontology.admin.classification.invalid', {
-        guidance: ['Guidance can be at most 2000 characters.'],
-      })
+      new ClassificationRequestError(
+        'One or more validation errors occurred.',
+        400,
+        'ontology.admin.classification.invalid',
+        {
+          guidance: ['Guidance can be at most 2000 characters.'],
+        }
+      )
     );
     renderArea(service);
     await userEvent.click(await screen.findByTestId(`classification-edit-${INVOICE}`));
@@ -335,7 +394,9 @@ describe('ClassificationArea On/Off', () => {
     expect(confirm).toHaveTextContent('Turn Fee / rate change Off?');
     // new emails stop being classified as X; the rule still matches emails ALREADY classified as X (it does not "stop matching")
     expect(confirm).toHaveTextContent('New emails will no longer be classified as Fee / rate change.');
-    expect(confirm).toHaveTextContent('POL-COMMIT-BUDGET still matches emails already classified as Fee / rate change.');
+    expect(confirm).toHaveTextContent(
+      'POL-COMMIT-BUDGET still matches emails already classified as Fee / rate change.'
+    );
     expect(confirm).not.toHaveTextContent('cannot match');
     expect(service.setEnabled).not.toHaveBeenCalled();
     expect(screen.getByRole('switch', { name: 'Fee / rate change is On' })).toBeChecked();
@@ -350,7 +411,9 @@ describe('ClassificationArea On/Off', () => {
 
     await waitFor(() => expect(service.setEnabled).toHaveBeenCalledWith(FEE, false, 27482664));
     const notice = await screen.findByTestId('classification-notice');
-    expect(notice).toHaveTextContent('Fee / rate change is Off. New emails will no longer be classified as Fee / rate change.');
+    expect(notice).toHaveTextContent(
+      'Fee / rate change is Off. New emails will no longer be classified as Fee / rate change.'
+    );
     expect(notice).toHaveTextContent('POL-COMMIT-BUDGET still matches emails already classified as Fee / rate change.');
     expect(notice).not.toHaveTextContent('cannot match');
     expect(screen.queryByTestId('classification-confirm-off')).not.toBeInTheDocument();
@@ -414,7 +477,11 @@ describe('ClassificationArea On/Off', () => {
   it('shows the server message when Dataverse refuses the change (a Console User)', async () => {
     const service = fakeService();
     service.setEnabled.mockRejectedValueOnce(
-      new ClassificationRequestError('You do not have permission to change triage categories.', 403, 'ontology.admin.classification.not_permitted')
+      new ClassificationRequestError(
+        'You do not have permission to change triage categories.',
+        403,
+        'ontology.admin.classification.not_permitted'
+      )
     );
     renderArea(service);
 
@@ -427,34 +494,65 @@ describe('ClassificationArea On/Off', () => {
 describe('classificationView', () => {
   it('judges recall against the floor and never shows a figure for an unmeasured category', () => {
     const floor = { percent: 80, minItems: 50 };
-    expect(describeRecall({ status: 'BelowFloor', recall: 70, labelledSetSize: 92, measuredOn: '2026-10-10', measuredBeforeLastEdit: false }, floor)).toMatchObject({
+    expect(
+      describeRecall(
+        {
+          status: 'BelowFloor',
+          recall: 70,
+          labelledSetSize: 92,
+          measuredOn: '2026-10-10',
+          measuredBeforeLastEdit: false,
+        },
+        floor
+      )
+    ).toMatchObject({
       label: 'Below floor',
       tone: 'critical',
     });
-    expect(describeRecall({ status: 'SetTooSmall', recall: 95, labelledSetSize: 30, measuredOn: null, measuredBeforeLastEdit: false }, floor)).toMatchObject({
+    expect(
+      describeRecall(
+        { status: 'SetTooSmall', recall: 95, labelledSetSize: 30, measuredOn: null, measuredBeforeLastEdit: false },
+        floor
+      )
+    ).toMatchObject({
       label: 'Set too small',
       tone: 'warning',
       detail: '95.0% on 30 items (floor 80% on 50 items)',
     });
-    expect(describeRecall({ status: 'NotMeasured', recall: null, labelledSetSize: null, measuredOn: null, measuredBeforeLastEdit: false }, floor)).toEqual({
+    expect(
+      describeRecall(
+        { status: 'NotMeasured', recall: null, labelledSetSize: null, measuredOn: null, measuredBeforeLastEdit: false },
+        floor
+      )
+    ).toEqual({
       label: 'Not measured',
       tone: 'neutral',
       detail: null,
       staleNote: null,
     });
     // a status that claims a measurement but carries no figure is not shown as one
-    expect(describeRecall({ status: 'MeetsFloor', recall: null, labelledSetSize: 92, measuredOn: null, measuredBeforeLastEdit: false }, floor).label).toBe('Not measured');
+    expect(
+      describeRecall(
+        { status: 'MeetsFloor', recall: null, labelledSetSize: 92, measuredOn: null, measuredBeforeLastEdit: false },
+        floor
+      ).label
+    ).toBe('Not measured');
   });
 
   it('marks a recall measured before the category was last edited, and only then', () => {
     const floor = { percent: 80, minItems: 50 };
     const measured = { status: 'MeetsFloor' as const, recall: 88.89, labelledSetSize: 92, measuredOn: '2026-10-10' };
 
-    expect(describeRecall({ ...measured, measuredBeforeLastEdit: true }, floor).staleNote).toBe('Measured before the last edit');
+    expect(describeRecall({ ...measured, measuredBeforeLastEdit: true }, floor).staleNote).toBe(
+      'Measured before the last edit'
+    );
     expect(describeRecall({ ...measured, measuredBeforeLastEdit: false }, floor).staleNote).toBeNull();
     // a category never measured has no figure to be stale, whatever the flag says
     expect(
-      describeRecall({ status: 'NotMeasured', recall: null, labelledSetSize: null, measuredOn: null, measuredBeforeLastEdit: true }, floor).staleNote
+      describeRecall(
+        { status: 'NotMeasured', recall: null, labelledSetSize: null, measuredOn: null, measuredBeforeLastEdit: true },
+        floor
+      ).staleNote
     ).toBeNull();
   });
 
@@ -472,7 +570,8 @@ describe('classificationView', () => {
 
 describe('createClassificationService', () => {
   const ok = (json: unknown, status = 200) => ({ ok: true, status, json: async () => json }) as unknown as Response;
-  const refused = (status: number, json: unknown) => ({ ok: false, status, json: async () => json }) as unknown as Response;
+  const refused = (status: number, json: unknown) =>
+    ({ ok: false, status, json: async () => json }) as unknown as Response;
   const base = 'https://bff.example/';
   const root = `https://bff.example${ONTOLOGY_ADMIN_CLASSIFICATION_ROUTE}`;
 
@@ -547,7 +646,13 @@ describe('createClassificationService', () => {
           id: FEE,
           name: 'Fee / rate change',
           version: 1,
-          recall: { status: 'MeetsFloor', recall: 90, labelledSetSize: 60, measuredOn: '2026-10-10', measuredBeforeLastEdit: flag },
+          recall: {
+            status: 'MeetsFloor',
+            recall: 90,
+            labelledSetSize: 60,
+            measuredOn: '2026-10-10',
+            measuredBeforeLastEdit: flag,
+          },
         },
       ],
     });
@@ -560,11 +665,15 @@ describe('createClassificationService', () => {
 
   it('carries the field errors of a 400', async () => {
     const service = createClassificationService({
-      fetch: jest.fn(async () => refused(400, { errors: { name: ['Name is required.'] }, reasonCode: 'ontology.admin.classification.invalid' })),
+      fetch: jest.fn(async () =>
+        refused(400, { errors: { name: ['Name is required.'] }, reasonCode: 'ontology.admin.classification.invalid' })
+      ),
       baseUrl: base,
     });
 
-    const err = (await service.create({ name: '', guidance: '' }).catch((e: unknown) => e)) as ClassificationRequestError;
+    const err = (await service
+      .create({ name: '', guidance: '' })
+      .catch((e: unknown) => e)) as ClassificationRequestError;
 
     expect(err.fieldErrors.name).toEqual(['Name is required.']);
   });
@@ -579,10 +688,18 @@ describe('createClassificationService', () => {
 
   it('reads a recall it cannot understand as Not measured, never as a figure', () => {
     const parsed = parseClassificationList({
-      categories: [{ id: FEE, name: 'Fee', version: 1, recall: { status: 'Surprising', recall: 99 }, readBy: [{ junk: true }] }],
+      categories: [
+        { id: FEE, name: 'Fee', version: 1, recall: { status: 'Surprising', recall: 99 }, readBy: [{ junk: true }] },
+      ],
     });
 
-    expect(parsed.categories[0].recall).toEqual({ status: 'NotMeasured', recall: null, labelledSetSize: null, measuredOn: null, measuredBeforeLastEdit: false });
+    expect(parsed.categories[0].recall).toEqual({
+      status: 'NotMeasured',
+      recall: null,
+      labelledSetSize: null,
+      measuredOn: null,
+      measuredBeforeLastEdit: false,
+    });
     expect(parsed.categories[0].readBy).toEqual([]);
   });
 

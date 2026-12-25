@@ -24,7 +24,7 @@ namespace Sprk.Bff.Api.Services.Communication.Access;
 /// proven in this codebase (<c>PlaybookSharingService</c>); a generic Web API singleton
 /// (<c>DataverseWebApiService</c>) already hosts the messaging read path's HTTP plumbing. (2) Extension —
 /// this service is the ONE place the "who are this Direct thread's two participants" computation lives;
-/// it is consumed by <see cref="Membership.IThreadExplicitParticipantReader"/> (ACS reconcile projection),
+/// it is consumed by <see cref="Membership.IThreadExplicitParticipantReader"/> (the derived authorized set),
 /// the find-or-create endpoint (dedup), AND the message-grant hook — one component, three call sites, no
 /// duplicated POA logic. (3) Cost-of-doing-nothing — without it, a Direct thread has no membership source
 /// (FR-09 fails) and a sent Direct-thread message is unreadable by its own participants (the CRITICAL RISK
@@ -48,7 +48,7 @@ public interface IDirectThreadAccessService
     /// Returns the thread's explicit Direct-topology participants (<c>ownerid</c> ∪ POA-shared systemuser
     /// principals). Returns EMPTY for a non-Direct (or unknown) thread — this is the topology gate that
     /// keeps Open/record-anchored threads unaffected (they derive membership from ADR-034, not this seam).
-    /// uac-r2 198 pass 2 item 7: a POA share counts only with the Read bit, and a share-read fault THROWS (the ACS
+    /// uac-r2 198 pass 2 item 7: a POA share counts only with the Read bit, and a share-read fault THROWS (the former ACS
     /// membership reconcile retries rather than removing the other participant).
     /// </summary>
     Task<IReadOnlyList<Guid>> GetParticipantSystemUserIdsAsync(Guid threadId, CancellationToken ct = default);
@@ -65,4 +65,17 @@ public interface IDirectThreadAccessService
     /// logged and swallowed — the message already persisted; a missed grant degrades to "not yet visible".
     /// </summary>
     Task GrantMessageAccessAsync(Guid communicationId, ThreadAssignment assignment, CancellationToken ct = default);
+
+    /// <summary>
+    /// #4501: grants Read on the stored attachments (the <c>sprk_communicationattachment</c> rows and their <c>sprk_document</c>
+    /// copies) of a Direct-joined message the Direct-message owner team does NOT own, to the users who hold Read on the message
+    /// itself. A message that team owns is covered by <see cref="GrantMessageAccessAsync"/>, so nothing is done for it here, nor for
+    /// a secure message or a join that is not Direct. Call it once the message's owner is settled (after the owner step).
+    /// Best-effort / non-fatal: no job repeats it, so each fault is retried once here and a file left unshared is logged as an Error.
+    /// </summary>
+    /// <remarks>Component Justification (CLAUDE.md §11): (1) Existing — <see cref="GrantMessageAccessAsync"/> shares only the
+    /// message row when the Direct team does not own it. (2) Extension — it also runs at the join, before the owner is settled,
+    /// when the thread's list is wider than the message's pair; sharing files there would leave those shares behind after the
+    /// message moves to the Direct team. (3) Cost of doing nothing — nobody, the sender included, can open the message's files.</remarks>
+    Task GrantMessageAttachmentAccessAsync(Guid communicationId, ThreadAssignment assignment, CancellationToken ct = default);
 }

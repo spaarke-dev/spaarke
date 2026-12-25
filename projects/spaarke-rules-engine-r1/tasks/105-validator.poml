@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="105" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Validator</title>
+    <phase>1 Core and US content</phase>
+    <gate>startable after 101 and 102</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>New C# code (the load and publish validator); modifies code files.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Single-component code with a diagnostic-style reference (RuleBodySchemaValidator) and a clear must-fire/must-not-fire test rule (brief: sonnet/high).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W03a</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>101, 102</deps>
+    <tags>backend, unit-test</tags>
+    <estimated-effort>6-8 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Implement the load and publish validator: JSON Schema conformance, the reserved-operator ban, closed-set membership, existence of every referenced code, fact and parameter, and the required parts for each rule type. It returns structured diagnostics with a stable code (`RV001`...), severity, rule key and JSON pointer (FR-01).</prompt>
+  <role>SPAARKE .NET developer. Expert in pure, deterministic C# libraries, NodaTime and xUnit. Follow the design, spec and ADRs literally.</role>
+  <goal>`src/server/shared/Spaarke.Rules/Validation/*.cs` including `DiagnosticCodes.cs`, and `tests/unit/Spaarke.Rules.Tests/Validation/` with a must-fire and a must-not-fire test per diagnostic code.</goal>
+
+  <context>
+    <background>Spec FR-01..FR-09 and NFR-01; design section 6. All workstream A tasks use the pure-core rules: no I/O, no clock, no Dataverse, byte-identical output. Tests live in `tests/unit/Spaarke.Rules.Tests/`.</background>
+    <relevant-files>
+      <file role="new">src/server/shared/Spaarke.Rules/Validation/*.cs including DiagnosticCodes.cs</file>
+      <file role="new">tests/unit/Spaarke.Rules.Tests/Validation/</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Signals/RuleBodySchemaValidator.cs (diagnostic style) and PolicyVersionValidator.cs (validate-then-save)</file>
+      <file role="canonical-reference">content/docketing/schema/ and examples/ (task 001)</file>
+      <file role="canonical-reference">Directory.Packages.props (existing JSON Schema library, if any)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="101" status="pending">The rule model and canonical JSON.</dependency>
+      <dependency task="102" status="pending">The catalog, signal-map and parameter models.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="task 101">Scope: rule-level validation. Start from Model/RuleMarkers.Find(RuleDocument) (reserved operator / anchor kind / outcome, unknown domain, unknown trigger, RFC 6901 pointers). Still yours: pattern rules and non-cycle conditional rules (e.g. governingDate with assetDate needs fact). Cycle conditionals already fail at load (RuleModelException). No C# JSON Schema validator package is chosen: Directory.Packages.props is untouched, so adding one needs an escalation (ADR-029). Decide whether the four STJ-bound duplicates (RuleEffective/ContentEffective, RuleScope/ContentScope, RuleSourceCitation/ContentSourceCitation, RuleRollMode/ParametersCycleRollMode) merge, or record why they stay (CLAUDE.md section 11).</constraint>
+    <constraint source="task 102">Scope: cross-file validation. Load catalogs with Model/CatalogSet.Load, then run Model/SignalMapCatalogCheck.Check (unknown target Action types, undeclared facts, SV-24). Rules-to-catalog checks (a rule trigger or member Task type exists) are not written yet: write them here using CatalogSet.FindActionType / FindTaskType (ordinal, case-sensitive). Also flag overlapping signal-map entries for the same signal (notes/task-102-content-models.md CM-2) and a code used as both an Action code and a Task code (CM-6), or record why not. Match diagnostics on Id, never on the message.</constraint>
+    <constraint source="task 008">Scope: validator. The "rules never read Task status" check (FR-06/FR-08) applies to the Docketing domain only: key it on the domain, do not hard-code it for every domain (notes/todo-rules-fit.md TF-5).</constraint>
+    <constraint source="NFR-01 (ADR-012)">Scope: every file under `src/server/shared/Spaarke.Rules/**`. Pure core: no reference to the Dataverse SDK, `Spaarke.Dataverse`, ASP.NET, `HttpClient`, `System.IO.File`, `DateTime.Now`, `DateTimeOffset.UtcNow` or `Environment`. Time enters only as a NodaTime `LocalDate` or `Instant` argument. The purity ArchTest from task 100 enforces this.</constraint>
+    <constraint source="FR-02 (design section 6.4)">Scope: every file under `src/server/shared/Spaarke.Rules/**`. Dates are NodaTime `LocalDate` with an explicit office time zone. No `DateTime` arithmetic.</constraint>
+    <constraint source="FR-01 / FR-03 (design section 6)">Scope: every file under `src/server/shared/Spaarke.Rules/**`. Determinism: the same inputs give byte-identical output, with no dictionary-order or culture dependence. Use `CultureInfo.InvariantCulture` and ordinal comparers.</constraint>
+    <constraint source="ADR-029 (root CLAUDE.md section 10)">Scope: `Spaarke.Rules.csproj` and `Directory.Packages.props`. NodaTime is the only new package unless an escalation approves another.</constraint>
+    <constraint source="ADR-038">Scope: tests this task adds. Tests go in `tests/unit/Spaarke.Rules.Tests/{Area}/`. Never put them under `tests/unit/domain/**`, which compiles into `Sprk.Bff.Api.Tests.csproj` (project CLAUDE.md gotcha). Reference: `docs/standards/TEST-ARCHITECTURE.md`.</constraint>
+    <constraint source="ADR-012">Scope: `src/server/shared/`. The new shared project is sanctioned by ADR tension row 2 (Spaarke.Rules, Path C). Do not add any other project to the shared set.</constraint>
+    <constraint source="FR-01">Scope: `Validation/DiagnosticCodes.cs`. Diagnostic codes are stable and all listed there.</constraint>
+    <constraint source="ADR-029 (root CLAUDE.md section 10)">Scope: the JSON Schema dependency. Use a JSON Schema library already in `Directory.Packages.props`; if there is none, STOP and escalate before adding one.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>src/server/shared/CLAUDE.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/schema-v1.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Write the diagnostics model and `DiagnosticCodes.cs`.</step>
+    <step order="2">Write the schema pass using an existing JSON Schema library.</step>
+    <step order="3">Write the semantic passes (reserved operators, closed sets, referenced codes, facts and parameters, required parts per rule type).</step>
+    <step order="4">Write a must-fire and a must-not-fire test per diagnostic code.</step>
+    <step order="5">Update TASK-INDEX.md: change this task status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable. Then run `pwsh scripts/check-task-status-drift.ps1`.</step>
+    <step order="6">If anything deviated from the plan, document it in `projects/spaarke-rules-engine-r1/notes/` (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the task needs I/O, a clock or a Dataverse type inside the core, STOP and escalate (root CLAUDE.md section 6).</trigger>
+    <trigger>If the task needs a package other than NodaTime, STOP and escalate before adding it.</trigger>
+    <trigger>If a golden or edge-case expectation looks legally wrong, record it in the task notes and escalate. Never change the expectation to match the code.</trigger>
+    <trigger>If a JSON Schema package must be added to `Directory.Packages.props`, STOP and escalate.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>`Services/Signals/RuleBodySchemaValidator.cs` is Signals-shaped and BFF-bound.</existing>
+    <extension>Not possible: the core is pure and shared with the CLI (task 200), so it cannot reference the BFF validator.</extension>
+    <cost-of-doing-nothing>Invalid rules load (FR-01) and the content CI has nothing to gate on.</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">src/server/shared/Spaarke.Rules/Validation/</output>
+    <output type="test">tests/unit/Spaarke.Rules.Tests/Validation/</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Every diagnostic code has must-fire and must-not-fire tests.</criterion>
+    <criterion testable="true">Valid 001 examples give no errors.</criterion>
+    <criterion testable="true">Invalid examples give their expected diagnostic code.</criterion>
+    <criterion testable="true">Negative: an unknown catalog code gives the unknown-code diagnostic with its JSON pointer.</criterion>
+    <criterion testable="true">Negative: a reserved operator is rejected with its diagnostic.</criterion>
+    <criterion testable="true">CORE-COMMON verify: `dotnet build src/server/shared/Spaarke.Rules` exits 0 with 0 warnings, `dotnet test tests/unit/Spaarke.Rules.Tests` exits 0, and the purity ArchTest (`dotnet test tests/Spaarke.ArchTests --filter RulesPurity`) is green.</criterion>
+  </acceptance-criteria>
+
+  <notes>Section 11: extension of RuleBodySchemaValidator is not possible (BFF-bound). Done: see notes/task-105-validator.md (no JSON Schema package added; deviations and open questions OQ-1..3 there).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

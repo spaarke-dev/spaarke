@@ -1,0 +1,1979 @@
+{
+  "schemaVersion": "1.0",
+  "synthetic": true,
+  "channel": "email",
+  "jurisdiction": "EP",
+  "feed": "signals read from an email or a PDF text layer (draft, not counsel-verified; task 512)",
+  "shapeNote": "Synthetic signals as the document detector hands them to the map: a form number or a title, with the source, each optional. No client data.",
+  "cases": [
+    {
+      "id": "EML-EP-001",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1040",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1040",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-002",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "  1040  ",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1040",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      },
+      "note": "folded or padded variant of the same signal"
+    },
+    {
+      "id": "EML-EP-003",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1042",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.INVITATION_TO_REMEDY_DEFICIENCIES_FOR_THE_ACCORDANCE_OF_THE_FILING_DATE_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-004",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "  1042  ",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.INVITATION_TO_REMEDY_DEFICIENCIES_FOR_THE_ACCORDANCE_OF_THE_FILING_DATE_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      },
+      "note": "folded or padded variant of the same signal"
+    },
+    {
+      "id": "EML-EP-005",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1043A",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1043A",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-006",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1044",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1044",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-007",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1045",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.COMM_PURSUANT_TO_ARTICLE_90_3_AND_RULE_60_EPC_DEFICIENCIES_CONCERNING_DESIGNATION_OF_INVENTOR",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-008",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1047",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_RULE_55",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-009",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1050P",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.COMM_PURSUANT_TO_R_163_4_EPC_EXAMINATION_AS_TO_FORMAL_REQUIREMENTS_EPO_FORM_1050P",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-010",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1050T",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.INVIT_TO_REMEDY_DEFICIENCIES_IN_THE_APPLN_DOCS_R159_AND_R58_EPC_EPO_FORM_1050T",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-011",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1051",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.COMMUNICATION_TO_FILE_CORRECTED_DECLARATION_OF_PRIORITY_UNDER_RULE_52_EPC",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-012",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1052",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.ACKNOWLEDGEMENT_OF_RECEIPT_OF_DOCUMENTS_UNDER_RULE_25_EPO_1052",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-013",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1054",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTICE_OF_DEFICIENCIES_CONCERNING_THE_DEPOSIT_OF_BIOLOGICAL_MATERIALS_UNDER_RULE_31_2",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-014",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1059",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.INVITATION_TO_REMEDY_DEFICIENCIES_PURSUANT_TO_RULE_58_EPC_EPO_FORM_1059",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-015",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1060",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1060",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-016",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1064A",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.COMMUNICATION_CONCERNING_THE_PRIORITY_DOCUMENT_UNDER_RULE_53_1_EPC",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-017",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1064B",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.COMMUNICATION_CONCERNING_THE_PRIORITY_DOCUMENT",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-018",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1066",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1066",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-019",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1068",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.INVITATION_TO_FILE_CLAIMS_AND_PAY_FEE_UNDER_RULE_45_EPC",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-020",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1070P",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1070P",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-021",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1078",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1078",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-022",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1081",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.REMINDER_TO_PAY_EXAM_AND_DES_FEES_RECEIVED_EPO_FORM_1081",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-023",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1082A",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.COMMUNICATION_TO_PROCEED_WITH_EXAMINATION_UNDER_RULE_70_2",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-024",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1087",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1087",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-025",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1088",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.DECISION_TO_REFUSE_EUROPEAN_PATENT_APPLICATION_PURSUANT_TO_ARTICLE_90_5_EPO_FORM_1088_1088A",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-026",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1088A",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.DECISION_TO_REFUSE_EUROPEAN_PATENT_APPLICATION_PURSUANT_TO_ARTICLE_90_5_EPC_EPO_FORM_1088A",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-027",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1088P",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.DECISION_TO_REFUSE_EUROPEAN_PATENT_APPLICATION_PURSUANT_TO_RULE_163_6_EPO_FORM_1088P",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-028",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1088S",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.DECISION_TO_REFUSE_EP_PATENT_APPLN_PURSUANT_TO_ART_90_5_AND_RULE_30_3_163_3_EPO_FORM_1088S",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-029",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1090",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1090",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-030",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1091",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1091",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-031",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1092",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1092",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-032",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1093",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.COMM_PURSUANT_TO_RULE_58_EPC_INVITATION_TO_SUBMIT_TRANSLATION_OF_APPLICATION_EPO_FORM_1093",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-033",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1095N",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.DECISION_TO_REFUSE_EP_PATENT_APPLN_PURSUANT_TO_ART_90_5_OR_RULE_163_3_EPC_EPO_FORM_1095N",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-034",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1096",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1096",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-035",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1097",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1097",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-036",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1099",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1099",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-037",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1100",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1100",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-038",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1103A",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.INVITATION_TO_CORRECT_DEFICIENCIES_R_135_1",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-039",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1103B",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.COMMUNICATION_UNDER_ARTICLE_113_1_EPO_FORM_1103B_2017B",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-040",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1107A",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_RULES_56_3_OR_5",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-041",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1107N",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_RULES_56_2_3_OR_5",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-042",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1108A",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.DEC_PURSUANT_TO_RULE_56_4_6_DIVS_MISSING_PARTS_OF_THE_DESC_AND_OR_DRAWINGS_EPO_FORM_1108A",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-043",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1108N",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.DEC_PURSUANT_TO_RULE_56_4_6_MISSING_PARTS_OF_THE_DESC_AND_OR_DRAWINGS_EPO_FORM_1108N",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-044",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1114",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_RULE_43_1",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-045",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1115",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.REQUEST_TO_FILE_AUTHORISATION_R_152_1_TO_3_EPC_EPO_FORM_1115",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-046",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1116",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.COMMUNICATION_ON_INVALID_DESIGNATION_EXTENSION_OF_STATES",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-047",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1117",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_RULE_19_1",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-048",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1121",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.REQUEST_TO_FILE_AUTHORISATION_R_58_R_152_1_TO_3_AND_R_163_5_EPC_EPO_FORM_1121",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-049",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1122",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.REQUEST_TO_NOTIFY_THE_APPT_OF_A_REP_PURSUANT_TO_RULE_58_OR_RULE_163_5_EPC_EPO_FORM_1122",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-050",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1128",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.INVITATION_TO_REMEDY_DEFICIENCIES_PURSUANT_TO_RULE_30_3_RULE_163_3_EPO_FORM_1128",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-051",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1133",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTIFICATION_OF_EUROPEAN_PUBLICATION_NUMBER_UNDER_ARTICLE_67_3",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-052",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1139",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.COMMUNICATION_REGARDING_OBSERVATIONS_BY_THIRD_PARTIES_UNDER_RULE_114_2_EPC",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-053",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1144",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.DECISION_ON_THE_REQUEST_FOR_FURTHER_PROCESSING_UNDER_RULE_135_3",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-054",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1145",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.DECISION_TO_ALLOW_THE_REQUEST_FOR_RE_ESTABLISHMENT_OF_RIGHTS",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-055",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1145P",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.DECISION_TO_ALLOW_A_REQUEST_FOR_RESTORATION_OF_THE_RIGHT_OF_PRIORITY_R_49TER_2_PCT",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-056",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1146",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_RULE_50_3",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-057",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1148",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.DOCUMENTS_DISCOVERED_AFTER_DISPATCH_OF_EUROPEAN_SEARCH_REPORT",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-058",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1180",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.REQUEST_FOR_RECTIFICATION_OF_THE_DESIGNATION_OF_INVENTOR",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-059",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1187",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.REVISED_REQUEST_FOR_GRANT_FORM",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-060",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1191",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.CORRECTION_TO_THE_PUBLISHED_EUROPEAN_PATENT_APPLICATION",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-061",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1192",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.CANCELLATION_OF_THE_EUROPEAN_PATENT_BULLETIN_OF_THE_PUBLICATION_OF_THE_SEARCH_REPORT",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-062",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1193",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_RULE_144_D",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-063",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1203",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTIFICATION_OF_PUBLICATION_UNDER_OF_ARTICLE_67_3",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-064",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1205A",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1205A",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-065",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1205N",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1205N",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-066",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1206",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_RULE_159_1_A_AND_RULE_49_5_PCT",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-067",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1212",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_RULE_163_1_DEFICIENCIES_CONCERNING_DESIGNATION_OF_INVENTOR",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-068",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1219",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.COMMUNICATION_OF_EUROPEAN_PUBLICATION_UNDER_ARTICLE_67_3",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-069",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1221",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.REVISED_FORM_1200_FOR_ENTRY_INTO_NATIONAL_PHASE_1221",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-070",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1222",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_RULE13BIS_4_PCT_AND_RULE_31_2",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-071",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1224",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_RULES_70_2_AND_70A_2_EPC",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-072",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1226A",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_RULES_161_1_AND_162_EPO_FORM_1226A_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-073",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1226B",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_RULES_161_1_AND_162_EPO_FORM_1226B_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-074",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1226C",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_RULES_161_1_AND_162_EPO_FORM_1226C_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-075",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1226CC",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_RULES_161_2_AND_162_EPO_FORM_1226CC_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-076",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1227",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.INVITATION_TO_FILE_OBSERVATIONS_PURSUANT_TO_RULE_49TER_1_D_AND_E_PCT",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-077",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1227A",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.CONFIRMATION_RESTORATION_PRIORITY_RIGHT_R_49TER_1_PCT",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-078",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1229",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1229",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-079",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1230",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.INFORMATION_RELATING_TO_THE_FILING_OF_A_VOLUNTARY_DIVISIONAL_APPLICATION",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-080",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1507",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.COMMUNICATION_REGARDING_TRANSMISSION_OF_THE_EUROPEAN_SEARCH_REPORT_RULE_61_63",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-081",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1507N",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.COMMUNICATION_TRANSMISSION_EUROPEAN_SEARCH_REPORT_EPO_FORM_1507N",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-082",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2001L",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_ARTICLE_105B_1_AND_RULE_95_2",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-083",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2002",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.COMMUNICATION_UNDER_RULE_164_2_A",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-084",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2004",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.ANNEX_TO_EPO_FORM_2004_COMMUNICATION_PURSUANT_TO_RULE_71_3",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-085",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2004G",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.ANNEX_TO_EPO_FORM_2004_COMMUNICATION_PURSUANT_TO_RULE_71_3",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-086",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2007",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.DECISION_TO_REFUSE_APPLICATION",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-087",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2007A",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.DECISION_TO_REFUSE_EUROPEAN_PATENT_APPLICATION_PURSUANT_TO_ARTICLE_97_2_EPO_FORM_2007A",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-088",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2010",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.DECISION_TO_ALLOW_FURTHER_PROCESSING_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-089",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2014",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.DECISION_TO_ALLOW_THE_REQUEST_FOR_RE_ESTABLISHMENT_OF_RIGHTS_R_136_4",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-090",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2015C",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_2015C",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-091",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2017A",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.INVITATION_TO_CORRECT_DEFICIENCIES_R_135_1",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-092",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2022",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_RULE_114_2",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-093",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2039",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.CANCELLATION_OF_PUBLISHED_SEARCH_REPORT",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-094",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2050",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.REFUSAL_OF_REQUEST_FOR_CORRECTION_AFTER_GRANT",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-095",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2050A",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.COMMUNICATION_CONCERNING_REQUEST_FOR_AMENDMENT_APPLICATION_2S",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-096",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2050AO",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.COMM_CONCERNING_REQUEST_FOR_CORRECTION_OF_ERRORS_IN_DOCUMENTS_FILED_WITH_THE_EPO_EPO_27CA864B",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-097",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2050B",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.REFUSAL_OF_REQUEST_FOR_CORRECTION_AFTER_GRANT",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-098",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2050BO",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.COMM_REQ_TO_CORRECT_DOCUMENT_ERRORS_AFTER_PATENT_MAINTAINED_IN_AMENDED_FORM_EPO_FORM_2050BO",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-099",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2052",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.CORRECTION_OF_A_DECISION_UNDER_RULE_140_2052",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-100",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2053A",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.COMMUNICATION_CONCERNING_REQUEST_FOR_CORRECTION_UNDER_RULE_140",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-101",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2053BO",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.DECISION_REFUSING_REQ_FOR_CORR_OF_TEXT_OF_PATENT_MAINTAINED_IN_AMENDED_FORM_EPO_FORM_2053BO",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-102",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2054",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.COMMUNICATION_CONCERNING_CORRECTIONS_OF_THE_PATENT_SPECIFICATION_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-103",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2056",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.ANNEX_TO_EPO_FORM_2004_COMMUNICATION_PURSUANT_TO_RULE_71_3",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-104",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2061",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.DECISION_TO_REFUSE_THE_EUROPEAN_PATENT_APPLICATION_ART_97_2_EPC_EPO_FORM_2061",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-105",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2062C",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.RECTIFICATION_TO_THE_DESIGNATION_OF_THE_INVENTOR_UNDER_RULE_21",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-106",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2062P",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.CORRECTION_OF_PUBLICATION_ERRORS_IN_THE_EUROPEAN_PATENT_SPECIFICATION",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-107",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2077",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.ACKNOWLEDGEMENT_OF_WITHDRAWAL_OF_THE_EUROPEAN_PATENT_APPLICATION",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-108",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2079",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.SURRENDER_OF_THE_EUROPEAN_PATENT_EPO_FORM_2079",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-109",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2093",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.INVITATION_UNDER_ARTICLE_94_3_TO_FILE_OBSERVATIONS",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-110",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2093A",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.INVITATION_TO_FILE_TRANSLATIONS_OF_THE_CLAIMS_AS_COMMUNICATED_UNDER_RULE_71_3",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-111",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2094",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.COMMUNICATION_IN_RESPONSE_TO_A_REQUEST_TO_CORRECT_OR_AMEND_APPLICATION_DOCUMENTS",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-112",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2111",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.CANCELLATION_OF_COMMUNICATION_UNDER_RULE_112_1",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-113",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2310",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.SUMMONS_TO_ATTEND_ORAL_PROCEEDINGS_RECEIVED_EPO_FORM_2911O_OR_2310Z",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-114",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2320",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.REQUEST_FOR_WRITTEN_EVIDENCE_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-115",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2327",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.INTERLOCUTORY_DECISION_IN_OPPOSITION_PROCEEDINGS_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-116",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2331",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.DECISION_REVOKING_THE_EUROPEAN_PATENT_ART_101_3_B_EPC_EPO_FORM_2331",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-117",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2333O",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.DECISION_REVOKING_THE_EUROPEAN_PATENT_R_82_2_AND_3_EPC_EPO_FORM_2333O",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-118",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2345",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.DECISION_REVOKING_THE_EUROPEAN_PATENT_ART_101_2_EPC_EPO_FORM_2345",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-119",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2384A",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_2384A",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-120",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2388V",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.DECISION_TO_REVOKE_THE_EP_PATENT_PURSUANT_TO_ARTICLE_105B_2_AND_RULE_95_1_EPC_EPO_FORM_2388V",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-121",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2502B",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.INVITATION_TO_GIVE_NOTICE_OF_APPOINTMENT_OF_A_PROFESSIONAL_REPRESENTATIVE",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-122",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2532G",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.COMMUNICATION_TO_FILE_A_TRANSLATION_OF_THE_EARLIER_APPLICATION_R_53_3_EPO_FORM_2532G",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-123",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2561",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_2561",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-124",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2569",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.DEFICIENCIES_CONCERNING_THE_REQUEST_FOR_ACCELERATED_PROSECUTION_PACE",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-125",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2593",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_2593",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-126",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2594",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_2594",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-127",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2597",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.COMMUNICATION_CONFIRMING_WITHDRAWAL_FROM_REPRESENTATION",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-128",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2598",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.COMMUNICATION_IN_RESPONSE_TO_CORRECT_OR_AMEND_APPLICATION_DOCUMENTS_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-129",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2710",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.RECTIFICATION_ART_109_1",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-130",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2904",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.INVITATION_TO_PROVIDE_INFORMATION_ON_PRIOR_ART_PURSUANT_TO_ARTICLE_124_AND_RULE_141",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-131",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1507.3",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.COMMUNICATION_PARTIAL_SEARCH_REPORT_EPO_FORM_1507_3",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-132",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "3011-1",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.SUMMONS_TO_ATTEND_ORAL_PROCEEDINGS_RECEIVED_EPO_FORM_3011_1_OR_3011_2",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-133",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "3011.1",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.SUMMONS_TO_ATTEND_ORAL_PROCEEDINGS_RECEIVED_EPO_FORM_3011_1_OR_3011_2",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-134",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "3011.2",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.SUMMONS_TO_ATTEND_ORAL_PROCEEDINGS_RECEIVED_EPO_FORM_3011_1_OR_3011_2",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EP-135",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2001",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": null,
+        "reason": "Art 94(3) communication: the catalog has four Actions by response period (3 to 6 months) and the form does not say which (G512-03)"
+      }
+    },
+    {
+      "id": "EML-EP-136",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2006A",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": null,
+        "reason": "decision to grant: no EP catalog Action (G512-04)"
+      }
+    },
+    {
+      "id": "EML-EP-137",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1503",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": null,
+        "reason": "search report: no EP catalog Action (G512-04)"
+      }
+    },
+    {
+      "id": "EML-EP-138",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "2911",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": null,
+        "reason": "generic 'brief communication' letter; legacy mapping dropped (G512-10)"
+      }
+    },
+    {
+      "id": "EML-EP-139",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "1067",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": null,
+        "reason": "legacy mapping dropped: label does not fit the EPO title (G512-10)"
+      }
+    },
+    {
+      "id": "EML-EP-140",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "Brief communication to applicant/representative",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": null,
+        "reason": "generic title; legacy title entries dropped (G512-10)"
+      }
+    },
+    {
+      "id": "EML-EP-141",
+      "ipType": "PATENT",
+      "signal": {
+        "formNumber": "9999",
+        "source": "EPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": null,
+        "reason": "not an EPO form number"
+      }
+    }
+  ]
+}

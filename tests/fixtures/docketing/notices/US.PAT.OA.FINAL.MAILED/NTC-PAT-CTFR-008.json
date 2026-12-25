@@ -1,0 +1,81 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-CTFR-008",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-pat-ctfr-008.pdf",
+    "text": "United States Patent and Trademark Office\nOffice Communication\nMail Date: 11/24/2026\nApplication No.: 18/743,368\nExaminer: Wystan Pell    Art Unit: 2782\nApplicant: Halvorsen Pellam Materials Co.\nAttorney Docket No.: FVB-3034\n\nAfter considering the applicant's last reply, the examiner still refuses claims 1-12 and 18 and says this is the last action on the merits unless something changes. The applicant should answer within 3 months of 11/24/2026; paid extensions end at SIX MONTHS from the same date.\n\n[scan quality: reduced; page 1 of 1]\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.OA.FINAL.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "interpreter",
+      "signals": []
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-11-24",
+      "span": {
+        "part": "document",
+        "start": 74,
+        "end": 84,
+        "text": "11/24/2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "document",
+          "start": 426,
+          "end": 434,
+          "text": "3 months"
+        }
+      },
+      {
+        "name": "statutoryMax",
+        "value": "P6M",
+        "span": {
+          "part": "document",
+          "start": 473,
+          "end": 483,
+          "text": "SIX MONTHS"
+        }
+      },
+      {
+        "name": "claimsRejected",
+        "value": [
+          "1-12",
+          "18"
+        ],
+        "span": {
+          "part": "document",
+          "start": 306,
+          "end": 317,
+          "text": "1-12 and 18"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "18743368",
+      "span": {
+        "part": "document",
+        "start": 102,
+        "end": 112,
+        "text": "18/743,368"
+      }
+    },
+    "variant": [
+      "interpreter-only",
+      "scan-pdf",
+      "numeric-date",
+      "no-code-no-title"
+    ]
+  }
+}

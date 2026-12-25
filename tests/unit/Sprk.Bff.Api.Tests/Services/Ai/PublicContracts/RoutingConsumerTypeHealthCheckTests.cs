@@ -405,10 +405,11 @@ public sealed class RoutingConsumerTypeHealthCheckTests
         // The LLM-facing description is authored ONCE in the seed-row JSON and PATCHed
         // live by Seed-TypedHandlers.ps1; the compiled handler Metadata.Description is the
         // in-code mirror. A hand-edit to the LIVE row that the seed would silently revert
-        // must surface as drift (Unhealthy), not pass unnoticed.
+        // must surface as drift (Unhealthy), not pass unnoticed. Only seed-managed rows
+        // (SYS- name prefix) are in scope — see the legacy-row test below.
         SetupBindingRows(BindingRowsForAllConstants());
         SetupToolRows(ToolRow(
-            "Alpha Tool", "AlphaHandler", "dataverse.alpha",
+            "SYS-Alpha Tool", "AlphaHandler", "dataverse.alpha",
             description: "a hand-edited live description that drifts from the compiled mirror"));
         var sut = CreateSut(handlerIds: new[] { "AlphaHandler" });
 
@@ -416,7 +417,66 @@ public sealed class RoutingConsumerTypeHealthCheckTests
 
         result.Status.Should().Be(HealthStatus.Unhealthy);
         result.Description.Should().Contain("diverges from the compiled handler Metadata.Description");
-        result.Description.Should().Contain("Alpha Tool");
+        result.Description.Should().Contain("SYS-Alpha Tool");
+    }
+
+    [Fact]
+    public async Task CheckHealthAsync_SeededSingleRowWithDifferentDescription_WithoutToolId_IsStillDrift()
+    {
+        // Many authored seed rows (e.g. citation-verify, date-extractor) carry no sprk_toolid, so
+        // the seed-managed signal is the SYS- name prefix, not the tool id. The message labels the
+        // compiled text "compiled" and the live text "live".
+        SetupBindingRows(BindingRowsForAllConstants());
+        SetupToolRows(ToolRow(
+            "SYS-Citation Verification", "VerifyCitationsHandler", toolId: null,
+            description: "a hand-edited live description"));
+        var sut = CreateSut(handlerIds: new[] { "VerifyCitationsHandler" });
+
+        var result = await CheckAsync(sut);
+
+        result.Status.Should().Be(HealthStatus.Unhealthy);
+        result.Description.Should().Contain("SYS-Citation Verification (sprk_handlerclass=VerifyCitationsHandler)");
+        result.Description.Should().Contain($"compiled length {FakeHandlerDescription.Length}");
+        result.Description.Should().Contain($"live length {"a hand-edited live description".Length}");
+        result.Description.Should().NotContain("authored length").And.NotContain("mirror length");
+        result.Description.Should().Contain("re-seed");
+    }
+
+    [Fact]
+    public async Task CheckHealthAsync_LegacySingleRowWithDifferentDescription_IsNotDrift()
+    {
+        // The dev-BFF boot shape: legacy rows (TL-004/006/008/010 — no SYS- prefix, no sprk_toolid,
+        // no authored row JSON) are the only active row for their handler. Seed-TypedHandlers.ps1
+        // never touches them, so "re-seed to restore parity" cannot apply: their text is not drift.
+        SetupBindingRows(BindingRowsForAllConstants());
+        SetupToolRows(
+            ToolRow("Document Classifier", "DocumentClassifierHandler", toolId: null,
+                description: "a legacy description that differs from the compiled handler text"),
+            ToolRow("Summary Generator", "SummaryHandler", toolId: null,
+                description: "another legacy description"));
+        var sut = CreateSut(handlerIds: new[] { "DocumentClassifierHandler", "SummaryHandler" });
+
+        var result = await CheckAsync(sut);
+
+        result.Status.Should().Be(HealthStatus.Healthy,
+            "legacy rows outside the seed are not in the description-parity scope");
+        result.Description.Should().NotContain("description parity mismatch");
+    }
+
+    [Fact]
+    public async Task CheckHealthAsync_LegacyAndSeededRowsTogether_ReportsOnlyTheSeededRow()
+    {
+        SetupBindingRows(BindingRowsForAllConstants());
+        SetupToolRows(
+            ToolRow("General Analysis", "GenericAnalysisHandler", toolId: null, description: "legacy text"),
+            ToolRow("SYS-Date Extractor", "DateExtractorHandler", toolId: null, description: "hand-edited text"));
+        var sut = CreateSut(handlerIds: new[] { "GenericAnalysisHandler", "DateExtractorHandler" });
+
+        var result = await CheckAsync(sut);
+
+        result.Status.Should().Be(HealthStatus.Unhealthy);
+        result.Description.Should().Contain("SYS-Date Extractor");
+        result.Description.Should().NotContain("General Analysis");
     }
 
     [Fact]

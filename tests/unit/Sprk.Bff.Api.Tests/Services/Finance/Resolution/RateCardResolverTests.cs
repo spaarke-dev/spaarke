@@ -450,4 +450,28 @@ public sealed class RateCardResolverTests
     {
         RateRankLabel.Of(new ProcedureRank(level, distance, firmSpecific)).Should().Be(expected);
     }
+
+    [Fact(DisplayName = "#4465 (uac-r2 F2): asked for one card, only the conflicts it takes part in count, from the day it does, and they name its own rate")]
+    public void CheckVersion_OfOneCard_NamesItsOwnRateAndDay()
+    {
+        var version = VersionOf(AllRecords);
+        var (from, july, to) = (new DateOnly(2026, 1, 1), new DateOnly(2026, 7, 1), new DateOnly(2026, 12, 31));
+        var first = Row(800m, Tk, rateFrom: from, rateTo: new DateOnly(2026, 6, 30));
+        var second = Row(900m, Tk, rateFrom: from);
+        var own = Row(850m, Tk, rateFrom: july);
+        var bystander = Row(500m, OtherTk, rateFrom: from);
+        RateRow[] rows = [first, second, own, bystander];
+
+        var all = RateCardResolver.CheckVersion(rows, Firm, version, from, to);
+        var ofOwn = RateCardResolver.CheckVersion(rows, Firm, version, from, to, own.CardId);
+        var ofBystander = RateCardResolver.CheckVersion(rows, Firm, version, from, to, bystander.CardId);
+
+        all.Conflicts.Should().ContainSingle().Which.From.Should().Be(from);
+        var conflict = ofOwn.Conflicts.Should().ContainSingle().Subject;
+        conflict.From.Should().Be(july);
+        conflict.RateId.Should().Be(own.RateId);
+        conflict.CardIds.Should().BeEquivalentTo(new[] { second.CardId, own.CardId }, "the first card's rate has ended");
+        ofBystander.Conflicts.Should().BeEmpty();
+        ofBystander.AnyRate.Should().BeTrue();
+    }
 }

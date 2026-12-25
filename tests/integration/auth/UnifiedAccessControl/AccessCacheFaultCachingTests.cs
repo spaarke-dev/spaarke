@@ -18,6 +18,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Infrastructure.Cache;
 using Sprk.Bff.Api.Infrastructure.Caching;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
@@ -432,6 +433,29 @@ public sealed class AccessCacheFaultCachingTests
         snapshot.Faulted.Should().BeFalse();
         hit.AccessRights.Should().Be(AccessRights.None);
         world.Dataverse.TotalRequests.Should().Be(before, "the second call is a cache HIT");
+    }
+
+    /// <summary>
+    /// #4489 (uac-r2): over the REAL rights source, when RetrievePrincipalAccess fails and the read probe answers, a record the caller may
+    /// not read (403) and one that does not exist (404) are the same "no", and only a record the caller CAN read is "no answer".
+    /// </summary>
+    [Theory]
+    [InlineData("rpa-unanswered-probe-403", FinanceCheckVerdict.Denied)]
+    [InlineData("rpa-unanswered-probe-404", FinanceCheckVerdict.Denied)]
+    [InlineData("rpa-unanswered-probe-readable", FinanceCheckVerdict.Faulted)]
+    [InlineData("rpa-unanswered-probe-500", FinanceCheckVerdict.Faulted)]
+    public async Task FinanceRecordCheck_AMissingAndAnUnreadableRecord_AreTheSameNo_WhenTheRightsQuestionFails(
+        string answer, FinanceCheckVerdict expected)
+    {
+        await using var world = await SnapshotWorld.StartAsync();
+        world.Arrange(answer);
+        var authorization = new Spaarke.Core.Auth.AuthorizationService(
+            world.Cached, [], NullLogger<Spaarke.Core.Auth.AuthorizationService>.Instance);
+
+        var verdict = await FinanceAuthorizationFilter.CallerRecordVerdictAsync(
+            authorization, SnapshotWorld.Oid, SnapshotWorld.MatterSet, SnapshotWorld.RecordId, "ebilling.invoice.decide", "user-token", CancellationToken.None);
+
+        verdict.Should().Be(expected);
     }
 
     /// <summary>

@@ -306,7 +306,7 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
     }
 
     // =============================================================================================
-    // POST /threads — AppendTo on the regarding record; the record's own name, read as the caller
+    // POST /threads — Read and AppendTo on the regarding record (#4641); the record's own name, read as the caller
     // =============================================================================================
 
     [Fact]
@@ -323,6 +323,36 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
         denied.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         await ShouldCarryReasonCode(denied, CommunicationRecordAuthorizationFilter.ThreadCreateDenyReasonCode);
         (await NormalizedBodyAsync(unknown)).Should().Be(await NormalizedBodyAsync(denied));
+        AssertNoCreate("sprk_communicationthread");
+    }
+
+    [Theory]
+    [InlineData(AccessRights.AppendTo)]
+    [InlineData(AccessRights.Read)]
+    public async Task CreateRecordThread_WithOnlyOneOfReadAndAppendTo_Is403_AndNothingIsCreated(AccessRights held)
+    {
+        var matter = Guid.NewGuid();
+        _host.Probe.Grant(MatterSet, matter, held);
+
+        var response = await _host.SendAsync(Request(HttpMethod.Post, "/api/communications/threads",
+            new { regardingEntityType = "sprk_matter", regardingRecordId = matter }));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        await ShouldCarryReasonCode(response, CommunicationRecordAuthorizationFilter.ThreadCreateDenyReasonCode);
+        AssertNoCreate("sprk_communicationthread");
+    }
+
+    [Fact]
+    public async Task CreateRecordThread_WhoseRightsAreNotAnswered_Is503TryAgain_AndNothingIsCreated()
+    {
+        var matter = Guid.NewGuid();
+        _host.Probe.Grant(MatterSet, matter, AccessRights.Read | AccessRights.AppendTo);
+        _host.Probe.DoNotAnswer(matter);
+
+        var response = await _host.SendAsync(Request(HttpMethod.Post, "/api/communications/threads",
+            new { regardingEntityType = "sprk_matter", regardingRecordId = matter }));
+
+        await ShouldBeTheAccessCheckUnavailable(response, matter);
         AssertNoCreate("sprk_communicationthread");
     }
 
@@ -825,6 +855,25 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
         AssertNothingSent();
     }
 
+    /// <summary>
+    /// messaging-communication-app-r4 task 004: a Message now uses its named documents (it copies them to every reader of the
+    /// message), so the filter's attachment check is the gate for Message sends too: the same 403, and the service never runs.
+    /// </summary>
+    [Fact]
+    public async Task Send_AMessageNamingAnAttachmentTheCallerCannotRead_Is403_AndNothingIsSentOrRead()
+    {
+        var denied = Guid.NewGuid();
+        await _host.SeedAttachmentAsync(denied, "b!drive-161", "item-denied"); // it exists — the caller just cannot read it
+        _host.Access.GrantDocument(denied, AccessRights.None);
+
+        var response = await _host.SendAsync(Request(HttpMethod.Post, "/api/communications/send",
+            SendBody(type: "Message", attachments: new[] { denied.ToString() })));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        await ShouldCarryReasonCode(response, CommunicationRecordAuthorizationFilter.SendDenyReasonCode);
+        AssertNothingSent();
+    }
+
     [Fact]
     public async Task Send_AThreadTheCallerCannotSee_Is403ForAMessage_AndAnUnknownThreadGetsTheSameAnswer()
     {
@@ -907,6 +956,17 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
         }
 
         _host.Query.Visible(ThreadSet, thread, JsonSerializer.Serialize(columns));
+
+        // The same thread as the BFF's own identity reads it: a record thread naming the same records, or a Direct thread.
+        var row = new DataverseEntity("sprk_communicationthread", thread)
+        {
+            ["sprk_threadtype"] = new OptionSetValue(regarding.Length > 0 ? 100000000 : 100000001),
+        };
+        foreach (var (column, recordId) in regarding)
+            row[column] = new EntityReference(RegardingFieldMap.All.First(x => x.RegardingField == column).EntityLogicalName, recordId);
+        _host.Entities
+            .Setup(e => e.RetrieveAsync("sprk_communicationthread", thread, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(row);
     }
 
     [Fact]
@@ -939,6 +999,80 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
 
         response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
         _host.MessageSender.Sent.Should().ContainSingle();
+    }
+
+    // #4319: a Message is read through the record it is filed under, so its sender also needs Read on the thread's record.
+    // (send-bulk names no thread, so the rule never applies to it.)
+
+    [Fact]
+    public async Task Send_AMessageIntoARecordThreadWithAppendToButNotReadOnItsRecord_Is403_AndNothingIsSent()
+    {
+        var thread = Guid.NewGuid();
+        var matter = Guid.NewGuid();
+        VisibleThreadAnchoredTo(thread, ("sprk_regardingmatter", matter));
+        _host.Probe.Grant(MatterSet, matter, AccessRights.AppendTo);
+
+        var response = await _host.SendAsync(Request(HttpMethod.Post, "/api/communications/send",
+            SendBody(type: "Message", threadId: thread)));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        await ShouldCarryReasonCode(response, CommunicationRecordAuthorizationFilter.SendDenyReasonCode);
+        AssertNothingSent();
+    }
+
+    [Fact]
+    public async Task Send_AnEmailIntoARecordThreadWithAppendToButNotReadOnItsRecord_IsSent()
+    {
+        var thread = Guid.NewGuid();
+        var matter = Guid.NewGuid();
+        VisibleThreadAnchoredTo(thread, ("sprk_regardingmatter", matter));
+        _host.Probe.Grant(MatterSet, matter, AccessRights.AppendTo);
+
+        var response = await _host.SendAsync(Request(HttpMethod.Post, "/api/communications/send",
+            SendBody(type: "Email", threadId: thread)));
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        _host.Probe.Calls.Should().Contain($"rights {MatterSet}({matter})", "AppendTo on the thread's record is still asked");
+    }
+
+    [Fact]
+    public async Task Send_AMessageIntoARecordThreadWhenTheRightsCheckFaults_Is403_AndNothingIsSent()
+    {
+        var thread = Guid.NewGuid();
+        var matter = Guid.NewGuid();
+        VisibleThreadAnchoredTo(thread, ("sprk_regardingmatter", matter));
+        _host.Probe.Grant(MatterSet, matter, AccessRights.Read | AccessRights.AppendTo);
+        _host.Probe.ThrowOnEveryCall = new HttpRequestException("RetrievePrincipalAccess faulted");
+
+        var response = await _host.SendAsync(Request(HttpMethod.Post, "/api/communications/send",
+            SendBody(type: "Message", threadId: thread)));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        await ShouldCarryReasonCode(response, CommunicationRecordAuthorizationFilter.SendDenyReasonCode);
+        AssertNothingSent();
+    }
+
+    /// <summary>The inherited message's record needs AppendTo only, unless it is also the thread's: then the stricter rule holds.</summary>
+    [Theory]
+    [InlineData(false, HttpStatusCode.OK)]
+    [InlineData(true, HttpStatusCode.Forbidden)]
+    public async Task Send_AMessageInheritingFromARecordItsSenderCannotRead_IsRefusedOnlyWhenItIsTheThreadsRecord(
+        bool sameRecord, HttpStatusCode expected)
+    {
+        var thread = Guid.NewGuid();
+        var source = Guid.NewGuid();
+        var inheritedMatter = Guid.NewGuid();
+        var threadMatter = sameRecord ? inheritedMatter : Guid.NewGuid();
+        VisibleThreadAnchoredTo(thread, ("sprk_regardingmatter", threadMatter));
+        VisibleCommunication(source, regardingMatter: inheritedMatter);
+        AppOnlyCommunication(source);
+        _host.Probe.Grant(MatterSet, threadMatter, AccessRights.Read | AccessRights.AppendTo);
+        _host.Probe.Grant(MatterSet, inheritedMatter, AccessRights.AppendTo);
+
+        var response = await _host.SendAsync(Request(HttpMethod.Post, "/api/communications/send",
+            SendBody(type: "Message", threadId: thread, inheritFrom: source)));
+
+        response.StatusCode.Should().Be(expected, await response.Content.ReadAsStringAsync());
     }
 
     [Fact]
@@ -1118,10 +1252,608 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
         // No rights at all on the thread's matter: the send does not file under it (the request's association wins).
 
         var response = await _host.SendAsync(Request(HttpMethod.Post, "/api/communications/send",
-            SendBody(type: "Message", threadId: thread, association: ("sprk_matter", ownMatter))));
+            SendBody(type: "Email", threadId: thread, association: ("sprk_matter", ownMatter))));
 
         response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
         _host.Probe.Calls.Should().NotContain($"rights {MatterSet}({threadMatter})");
+    }
+
+    /// <summary>
+    /// #4319: a Message joins the thread even when it names an association of its own, so the thread's record is always checked. The
+    /// new-conversation window sends the thread together with the record it was created on (the first two cases).
+    /// </summary>
+    [Theory]
+    [InlineData(true, AccessRights.AppendTo, HttpStatusCode.Forbidden)]
+    [InlineData(true, AccessRights.Read | AccessRights.AppendTo, HttpStatusCode.OK)]
+    [InlineData(false, AccessRights.AppendTo, HttpStatusCode.Forbidden)]
+    [InlineData(false, AccessRights.Read, HttpStatusCode.Forbidden)]
+    [InlineData(false, AccessRights.Read | AccessRights.AppendTo, HttpStatusCode.OK)]
+    public async Task Send_AMessageIntoARecordThreadWithAnAssociation_NeedsReadAndAppendToOnTheThreadsRecord(
+        bool associatedToTheThreadsRecord, AccessRights onTheThreadsRecord, HttpStatusCode expected)
+    {
+        var thread = Guid.NewGuid();
+        var threadMatter = Guid.NewGuid();
+        var associated = associatedToTheThreadsRecord ? threadMatter : Guid.NewGuid();
+        VisibleThreadAnchoredTo(thread, ("sprk_regardingmatter", threadMatter));
+        _host.Probe.Grant(MatterSet, associated, ReadAndAppendTo);
+        _host.Probe.Grant(MatterSet, threadMatter, onTheThreadsRecord);
+
+        var response = await _host.SendAsync(Request(HttpMethod.Post, "/api/communications/send",
+            SendBody(type: "Message", threadId: thread, association: ("sprk_matter", associated))));
+
+        response.StatusCode.Should().Be(expected, await response.Content.ReadAsStringAsync());
+        if (expected == HttpStatusCode.Forbidden)
+        {
+            await ShouldCarryReasonCode(response, CommunicationRecordAuthorizationFilter.SendDenyReasonCode);
+            AssertNothingSent();
+        }
+    }
+
+    // ── #4641: a Message that names no thread is read through the records it is filed under ──────────────────────────────────
+
+    private const AccessRights ReadAndAppendTo = AccessRights.Read | AccessRights.AppendTo;
+
+    [Theory]
+    [InlineData(AccessRights.AppendTo, HttpStatusCode.Forbidden)]
+    [InlineData(AccessRights.Read, HttpStatusCode.Forbidden)]
+    [InlineData(ReadAndAppendTo, HttpStatusCode.OK)]
+    public async Task Send_AMessageNamingARecordAndNoThread_NeedsReadAndAppendToOnIt(AccessRights held, HttpStatusCode expected)
+    {
+        var matter = Guid.NewGuid();
+        _host.Probe.Grant(MatterSet, matter, held);
+
+        var response = await SendMessageRegarding(matter);
+
+        await ShouldAnswerTheSend(response, expected);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Send_AMessageNamingTwoRecords_NeedsReadOnBoth_InEitherOrder(bool unreadableFirst)
+    {
+        var (readable, unreadable) = (Guid.NewGuid(), Guid.NewGuid());
+        _host.Probe.Grant(MatterSet, readable, ReadAndAppendTo);
+        _host.Probe.Grant(MatterSet, unreadable, AccessRights.AppendTo);
+
+        var response = await SendMessageRegarding(unreadableFirst ? [unreadable, readable] : [readable, unreadable]);
+
+        await ShouldAnswerTheSend(response, HttpStatusCode.Forbidden);
+        (await response.Content.ReadAsStringAsync()).Should().NotContain(unreadable.ToString()).And.NotContain(readable.ToString());
+    }
+
+    [Theory]
+    [InlineData(AccessRights.AppendTo, HttpStatusCode.Forbidden)]
+    [InlineData(AccessRights.Read, HttpStatusCode.Forbidden)]
+    [InlineData(ReadAndAppendTo, HttpStatusCode.OK)]
+    public async Task Send_AMessageInheritingARecordAndNamingNoThread_NeedsReadAndAppendToOnIt_AndTheRefusalNamesNothing(
+        AccessRights held, HttpStatusCode expected)
+    {
+        var source = Guid.NewGuid();
+        var inherited = Guid.NewGuid();
+        VisibleCommunication(source, regardingMatter: inherited);
+        AppOnlyCommunication(source);
+        _host.Probe.Grant(MatterSet, inherited, held);
+
+        var response = await _host.SendAsync(Request(HttpMethod.Post, "/api/communications/send",
+            SendBody(type: "Message", inheritFrom: source)));
+
+        await ShouldAnswerTheSend(response, expected);
+        if (expected == HttpStatusCode.Forbidden)
+        {
+            var named = Guid.NewGuid();
+            _host.Probe.Grant(MatterSet, named, held);
+            (await NormalizedBodyAsync(response)).Should().Be(
+                await NormalizedBodyAsync(await SendMessageRegarding(named)), "one 403 for a named and an inherited record");
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Send_AMessageWhoseRecordRightsAreNotAnswered_Is503TryAgain_AndNothingIsSent(bool throws)
+    {
+        var matter = Guid.NewGuid();
+        _host.Probe.Grant(MatterSet, matter, ReadAndAppendTo);
+        if (throws)
+            _host.Probe.ThrowOnEveryCall = new HttpRequestException("RetrievePrincipalAccess faulted");
+        else
+            _host.Probe.DoNotAnswer(matter);
+
+        var response = await SendMessageRegarding(matter);
+
+        await ShouldBeTheAccessCheckUnavailable(response, matter);
+        AssertNothingSent();
+    }
+
+    /// <summary>A missing right decides, whichever record was not answered; an unanswered one never lets the others through.</summary>
+    [Theory]
+    [InlineData(true, false, HttpStatusCode.Forbidden)]
+    [InlineData(false, false, HttpStatusCode.Forbidden)]
+    [InlineData(true, true, HttpStatusCode.ServiceUnavailable)]
+    [InlineData(false, true, HttpStatusCode.ServiceUnavailable)]
+    public async Task Send_AMessageNamingTwoRecords_OneOfThemNotAnswered_IsNeverSent(bool unansweredFirst, bool otherHeld, HttpStatusCode expected)
+    {
+        var (unanswered, other) = (Guid.NewGuid(), Guid.NewGuid());
+        _host.Probe.DoNotAnswer(unanswered);
+        _host.Probe.Grant(MatterSet, other, otherHeld ? ReadAndAppendTo : AccessRights.AppendTo);
+
+        var response = await SendMessageRegarding(unansweredFirst ? [unanswered, other] : [other, unanswered]);
+
+        response.StatusCode.Should().Be(expected, await response.Content.ReadAsStringAsync());
+        AssertNothingSent();
+    }
+
+    /// <summary>A Message filed under an invoice is filed under the invoice's matter too, so the matter is asked like the invoice.</summary>
+    [Theory]
+    [InlineData(AccessRights.None, HttpStatusCode.Forbidden)]
+    [InlineData(AccessRights.AppendTo, HttpStatusCode.Forbidden)]
+    [InlineData(AccessRights.Read, HttpStatusCode.Forbidden)]
+    [InlineData(ReadAndAppendTo, HttpStatusCode.OK)]
+    public async Task Send_AMessageNamingARecordThatBelongsToAMatter_NeedsReadAndAppendToOnTheMatterToo(
+        AccessRights heldOnTheMatter, HttpStatusCode expected)
+    {
+        var (invoice, matter) = InvoiceOfAMatter();
+        _host.Probe.Grant(MatterSet, matter, heldOnTheMatter);
+
+        var response = await SendMessageNaming(("sprk_invoice", invoice));
+
+        await ShouldAnswerTheSend(response, expected);
+        (await response.Content.ReadAsStringAsync()).Should().NotContain(matter.ToString());
+    }
+
+    [Theory]
+    [InlineData("the matter's rights")]
+    [InlineData("which matter it is")]
+    public async Task Send_AMessageWhoseMatterCannotBeChecked_Is503TryAgain_AndNothingIsSent(string unanswered)
+    {
+        var (invoice, matter) = InvoiceOfAMatter();
+        _host.Probe.Grant(MatterSet, matter, ReadAndAppendTo);
+        if (unanswered == "the matter's rights")
+            _host.Probe.DoNotAnswer(matter);
+        else
+            _host.CoreRecords.Fault = new TimeoutException("Dataverse did not answer");
+
+        var response = await SendMessageNaming(("sprk_invoice", invoice));
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await response.Content.ReadAsStringAsync()).Should().Contain(CommunicationRecordAuthorizationFilter.AccessCheckUnavailableCode);
+        AssertNothingSent();
+    }
+
+    /// <summary>An invoice the caller may not use is refused before its matter is looked up, as one that does not exist is.</summary>
+    [Fact]
+    public async Task Send_AMessageNamingARecordTheCallerMayNotUse_IsRefusedWithoutLookingUpItsMatter_LikeAnUnknownOne()
+    {
+        var (invoice, matter) = InvoiceOfAMatter();
+        _host.Probe.Grant(InvoiceSet, invoice, AccessRights.AppendTo);
+        _host.Probe.Grant(MatterSet, matter, ReadAndAppendTo);
+
+        var denied = await SendMessageNaming(("sprk_invoice", invoice));
+        var unknown = await SendMessageNaming(("sprk_invoice", Guid.NewGuid()));
+
+        await ShouldAnswerTheSend(denied, HttpStatusCode.Forbidden);
+        (await NormalizedBodyAsync(unknown)).Should().Be(await NormalizedBodyAsync(denied));
+        _host.CoreRecords.Reads.Should().BeEmpty();
+    }
+
+    // ── #4654: a Message into a conversation on an invoice is filed under the invoice's matter too, which its sender need not hold ──
+
+    /// <summary>A member of the invoice without its matter may reply, as long as they can read the filed Message.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // as the new-conversation window sends it: with the conversation's own record
+    public async Task Send_AMessageIntoAThreadOnAnInvoice_WhoseSenderDoesNotReadTheMatterButReadsTheMessage_IsSent(bool namesTheThreadsRecord)
+    {
+        var (thread, invoice, matter, message) = AThreadOnAnInvoiceOfAMatter();
+        SenderHolds("sprk_matters", matter, AccessRights.None);
+        SenderHolds("sprk_communications", message, AccessRights.Read);
+
+        var response = await SendInto(thread, namesTheThreadsRecord ? ("sprk_invoice", invoice) : null);
+
+        await ShouldAnswerTheSend(response, HttpStatusCode.OK);
+        VerifyTheSendersRightsWereAsked("sprk_communications", message, Times.Once());
+        _host.Entities.Verify(e => e.DeleteAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    /// <summary>A sender who cannot read the filed Message, or for whom that is not answered: nothing of the send is left.</summary>
+    [Theory]
+    [InlineData(AccessRights.None, AccessRights.None, HttpStatusCode.Forbidden)]
+    [InlineData(AccessRights.AppendTo, AccessRights.None, HttpStatusCode.Forbidden)]
+    [InlineData(AccessRights.None, null, HttpStatusCode.ServiceUnavailable)]
+    [InlineData(null, AccessRights.None, HttpStatusCode.ServiceUnavailable)] // the matter was not answered: a retry can succeed
+    [InlineData(null, null, HttpStatusCode.ServiceUnavailable)]
+    public async Task Send_AMessageIntoAThreadOnAnInvoice_WhoseSenderCannotReadTheMessage_IsTakenBack_AndNamesNoRecord(
+        AccessRights? onTheMatter, AccessRights? onTheMessage, HttpStatusCode expected)
+    {
+        var (thread, invoice, matter, message) = AThreadOnAnInvoiceOfAMatter();
+        SenderHolds("sprk_matters", matter, onTheMatter);
+        SenderHolds("sprk_communications", message, onTheMessage);
+
+        var response = await SendInto(thread);
+
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(expected, body);
+        body.Should().Contain(expected == HttpStatusCode.Forbidden
+            ? CommunicationRecordAuthorizationFilter.SendDenyReasonCode
+            : Sprk.Bff.Api.Services.Communication.CommunicationService.MessageNotSavedCode);
+        body.Should().NotContain(matter.ToString()).And.NotContain(invoice.ToString()).And.NotContain(message.ToString());
+        _host.Entities.Verify(e => e.DeleteAsync("sprk_communication", message, It.IsAny<CancellationToken>()), Times.Once);
+        _host.Entities.Verify(
+            e => e.CreateAsync(It.Is<DataverseEntity>(x => x.LogicalName != "sprk_communication"), It.IsAny<CancellationToken>()),
+            Times.Never, "no participant row or notification is written for a Message that is taken back");
+        _host.Rung.Evaluations.Should().Be(0);
+        _host.SubmittedJobs.Should().BeEmpty();
+    }
+
+    /// <summary>The Message is asked about after its join, which is what shares it with the conversation's readers.</summary>
+    [Fact]
+    public async Task Send_AMessageIntoAThreadOnAnInvoice_IsAskedAboutAfterItJoinedTheThread()
+    {
+        var (thread, _, matter, message) = AThreadOnAnInvoiceOfAMatter();
+        SenderHolds("sprk_matters", matter, AccessRights.None);
+        var joined = false;
+        _host.Entities
+            .Setup(e => e.UpdateAsync("sprk_communication", message,
+                It.Is<Dictionary<string, object>>(f => f.ContainsKey("sprk_communicationthread")), It.IsAny<CancellationToken>()))
+            .Callback(() => joined = true).Returns(Task.CompletedTask);
+        _host.Shares
+            .Setup(x => x.GetPrincipalRightsOrUnknownAsync(It.IsAny<Guid>(), "sprk_communications", message, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => joined ? AccessRights.Read : AccessRights.None);
+
+        var response = await SendInto(thread);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        VerifyTheSendersRightsWereAsked("sprk_communications", message, Times.Once());
+    }
+
+    /// <summary>A Message whose join failed was shared with nobody, so "no" may not last: the sender is told to try again.</summary>
+    [Fact]
+    public async Task Send_AMessageIntoAThreadOnAnInvoice_WhoseJoinFails_IsTakenBack_AndMayBeTriedAgain()
+    {
+        var (thread, _, matter, message) = AThreadOnAnInvoiceOfAMatter();
+        SenderHolds("sprk_matters", matter, AccessRights.None);
+        SenderHolds("sprk_communications", message, AccessRights.None);
+        _host.Entities
+            .Setup(e => e.UpdateAsync("sprk_communication", message, It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("Dataverse did not answer"));
+
+        var response = await SendInto(thread);
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable, await response.Content.ReadAsStringAsync());
+        _host.Entities.Verify(e => e.DeleteAsync("sprk_communication", message, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    /// <summary>
+    /// A conversation on a contact files nothing under the contact, so a Message there that names a record its sender reads needs no
+    /// further check.
+    /// </summary>
+    [Fact]
+    public async Task Send_AMessageIntoAThreadOnAContact_NamingARecordItsSenderReads_AsksNothingAboutTheMessage()
+    {
+        var (thread, contact, matter, message) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        VisibleThreadAnchoredTo(thread, ("sprk_regardingperson", contact));
+        _host.Probe.Grant("contacts", contact, ReadAndAppendTo);
+        _host.Probe.Grant(MatterSet, matter, ReadAndAppendTo);
+        TheMessageIs(message);
+        SenderHolds("sprk_communications", message, AccessRights.None);
+
+        var response = await SendInto(thread, ("sprk_matter", matter));
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        VerifyTheSendersRightsWereAsked("sprk_communications", message, Times.Never());
+    }
+
+    /// <summary>A Message that names a record and joins a Direct conversation its sender cannot read it in: the same 403.</summary>
+    [Fact]
+    public async Task Send_AMessageNamingARecord_IntoADirectThread_WhoseSenderCannotReadIt_Is403()
+    {
+        var (thread, matter, message) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        VisibleThreadAnchoredTo(thread);
+        _host.Probe.Grant(MatterSet, matter, ReadAndAppendTo);
+        TheMessageIs(message);
+        SenderHolds("sprk_communications", message, AccessRights.None);
+
+        var response = await SendInto(thread, ("sprk_matter", matter));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden, await response.Content.ReadAsStringAsync());
+        _host.Entities.Verify(e => e.DeleteAsync("sprk_communication", message, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    /// <summary>
+    /// A new Message on an invoice of a work assignment that also copies a matter from another communication joins the matter's
+    /// conversation, not the invoice's, so the work assignment is still asked about before the send (#4641).
+    /// </summary>
+    [Fact]
+    public async Task Send_ANewMessageOnAnInvoiceOfAWorkAssignment_ThatCopiesAMatter_NeedsRightsOnTheWorkAssignment()
+    {
+        var (invoice, source, matter) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        _host.CoreRecords.WorkAssignmentOf[invoice] = Guid.NewGuid();
+        _host.Probe.Grant(InvoiceSet, invoice, ReadAndAppendTo);
+        _host.Probe.Grant(MatterSet, matter, ReadAndAppendTo);
+        VisibleCommunication(source, regardingMatter: matter);
+        AppOnlyCommunication(source);
+
+        var response = await _host.SendAsync(Request(HttpMethod.Post, "/api/communications/send",
+            SendBody(type: "Message", association: ("sprk_invoice", invoice), inheritFrom: source)));
+
+        await ShouldAnswerTheSend(response, HttpStatusCode.Forbidden);
+        AssertNothingSent();
+    }
+
+    /// <summary>A record is its table and its id: a matter with the invoice's id is still asked about.</summary>
+    [Fact]
+    public async Task Send_AMessageIntoAThreadOnAnInvoice_WhoseMatterHasTheSameId_IsStillCheckedForTheMatter()
+    {
+        var (thread, invoice, _, message) = AThreadOnAnInvoiceOfAMatter();
+        _host.CoreRecords.MatterOf[invoice] = invoice;
+        SenderHolds("sprk_matters", invoice, AccessRights.None);
+        SenderHolds("sprk_communications", message, AccessRights.None);
+
+        var response = await SendInto(thread, ("sprk_invoice", invoice));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden, await response.Content.ReadAsStringAsync());
+        _host.Entities.Verify(e => e.DeleteAsync("sprk_communication", message, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    /// <summary>A sender who reads the matter reads the Message: nothing is asked after the join.</summary>
+    [Fact]
+    public async Task Send_AMessageIntoAThreadOnAnInvoice_WhoseSenderReadsTheMatter_AsksNothingAboutTheMessage()
+    {
+        var (thread, _, matter, message) = AThreadOnAnInvoiceOfAMatter();
+        SenderHolds("sprk_matters", matter, AccessRights.Read);
+        SenderHolds("sprk_communications", message, AccessRights.None);
+
+        var response = await SendInto(thread);
+
+        await ShouldAnswerTheSend(response, HttpStatusCode.OK);
+        VerifyTheSendersRightsWereAsked("sprk_matters", matter, Times.Once());
+        VerifyTheSendersRightsWereAsked("sprk_communications", message, Times.Never());
+    }
+
+    /// <summary>A conversation on a matter has no other core record, so the route's own check of the matter is the only one.</summary>
+    [Fact]
+    public async Task Send_AMessageIntoAThreadOnAMatter_AsksNothingAfterTheRoutesCheck()
+    {
+        var (thread, matter) = (Guid.NewGuid(), Guid.NewGuid());
+        VisibleThreadAnchoredTo(thread, ("sprk_regardingmatter", matter));
+        _host.Probe.Grant(MatterSet, matter, ReadAndAppendTo);
+
+        await ShouldAnswerTheSend(await SendInto(thread), HttpStatusCode.OK);
+
+        _host.Probe.Calls.Where(c => c.Contains(matter.ToString())).Should().ContainSingle();
+        _host.Shares.Verify(
+            s => s.GetPrincipalRightsOrUnknownAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    /// <summary>A Message that names a record besides the conversation needs Read and AppendTo on it before anything is sent.</summary>
+    [Theory]
+    [InlineData(AccessRights.None, HttpStatusCode.Forbidden)]
+    [InlineData(AccessRights.AppendTo, HttpStatusCode.Forbidden)]
+    [InlineData(AccessRights.Read, HttpStatusCode.Forbidden)]
+    [InlineData(ReadAndAppendTo, HttpStatusCode.OK)]
+    public async Task Send_AMessageIntoAThreadThatNamesAnotherRecord_NeedsReadAndAppendToOnItBeforeTheSend(
+        AccessRights held, HttpStatusCode expected)
+    {
+        var (thread, threadMatter, other) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        VisibleThreadAnchoredTo(thread, ("sprk_regardingmatter", threadMatter));
+        _host.Probe.Grant(MatterSet, threadMatter, ReadAndAppendTo);
+        _host.Probe.Grant(MatterSet, other, held);
+
+        var response = await SendInto(thread, ("sprk_matter", other));
+
+        await ShouldAnswerTheSend(response, expected);
+        if (expected == HttpStatusCode.Forbidden)
+            AssertNothingSent();
+    }
+
+    /// <summary>The conversation is on another record than the one the Message names: its sender must read the filed Message.</summary>
+    [Fact]
+    public async Task Send_AMessageIntoAThreadOnAnotherRecordThanItNames_WhoseSenderCannotReadTheMessage_IsTakenBack()
+    {
+        var (thread, _, _, message) = AThreadOnAnInvoiceOfAMatter();
+        var named = Guid.NewGuid();
+        _host.Probe.Grant(MatterSet, named, ReadAndAppendTo);
+        SenderHolds("sprk_communications", message, AccessRights.None);
+
+        var response = await SendInto(thread, ("sprk_matter", named));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden, await response.Content.ReadAsStringAsync());
+        _host.Entities.Verify(e => e.DeleteAsync("sprk_communication", message, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    /// <summary>
+    /// A new Message on an invoice that belongs to a work assignment only joins the invoice's own conversation, so the same rule holds
+    /// for it as for a reply there (one on an invoice of a matter joins the matter's: #4641 above).
+    /// </summary>
+    [Theory]
+    [InlineData(AccessRights.None, AccessRights.Read, HttpStatusCode.OK)]
+    [InlineData(AccessRights.Read, AccessRights.None, HttpStatusCode.OK)]
+    [InlineData(AccessRights.None, AccessRights.None, HttpStatusCode.Forbidden)]
+    [InlineData(AccessRights.None, null, HttpStatusCode.ServiceUnavailable)]
+    public async Task Send_ANewMessageOnAnInvoiceOfAWorkAssignment_NeedsItsSenderToReadTheMessage(
+        AccessRights? onTheWorkAssignment, AccessRights? onTheMessage, HttpStatusCode expected)
+    {
+        var (invoice, workAssignment, message) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        _host.CoreRecords.WorkAssignmentOf[invoice] = workAssignment;
+        _host.Probe.Grant(InvoiceSet, invoice, ReadAndAppendTo);
+        TheMessageIs(message);
+        _host.Entities
+            .Setup(e => e.RetrieveAsync("sprk_communication", message, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DataverseEntity("sprk_communication", message)
+            {
+                ["sprk_regardinginvoice"] = new EntityReference("sprk_invoice", invoice),
+                ["sprk_regardingworkassignment"] = new EntityReference("sprk_workassignment", workAssignment),
+            });
+        SenderHolds("sprk_workassignments", workAssignment, onTheWorkAssignment);
+        SenderHolds("sprk_communications", message, onTheMessage);
+
+        var response = await _host.SendAsync(Request(HttpMethod.Post, "/api/communications/send",
+            SendBody(type: "Message", association: ("sprk_invoice", invoice))));
+
+        response.StatusCode.Should().Be(expected, await response.Content.ReadAsStringAsync());
+        _host.Entities.Verify(
+            e => e.DeleteAsync("sprk_communication", message, It.IsAny<CancellationToken>()),
+            expected == HttpStatusCode.OK ? Times.Never() : Times.Once());
+        _host.Entities.Verify(
+            e => e.CreateAsync(
+                It.Is<DataverseEntity>(x => x.LogicalName == "sprk_communicationthread" && x.Contains("sprk_regardinginvoice")
+                    && !x.Contains("sprk_regardingworkassignment")),
+                It.IsAny<CancellationToken>()),
+            Times.Once, "the Message joins the invoice's own conversation");
+    }
+
+    /// <summary>A derivation that is not answered fails the send before anything is stored, as it did.</summary>
+    [Fact]
+    public async Task Send_AMessageIntoAThreadWhoseMatterCannotBeDerived_IsNotSent()
+    {
+        var (thread, _, _, _) = AThreadOnAnInvoiceOfAMatter();
+        _host.CoreRecords.Fault = new TimeoutException("Dataverse did not answer");
+
+        var response = await SendInto(thread);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadGateway);
+        AssertNothingSent();
+    }
+
+    [Fact]
+    public async Task Send_AnEmailIntoAThreadOnARecordThatBelongsToAMatter_AsksNothingAboutTheMatterOrTheEmail()
+    {
+        var (thread, _, matter, _) = AThreadOnAnInvoiceOfAMatter();
+
+        var response = await _host.SendAsync(Request(HttpMethod.Post, "/api/communications/send",
+            SendBody(type: "Email", threadId: thread)));
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        _host.Probe.Calls.Should().NotContain(c => c.Contains(matter.ToString()));
+        VerifyTheSendersRightsWereAsked("sprk_matters", matter, Times.Never());
+    }
+
+    private (Guid Thread, Guid Invoice, Guid Matter, Guid Message) AThreadOnAnInvoiceOfAMatter()
+    {
+        var (thread, message, (invoice, matter)) = (Guid.NewGuid(), Guid.NewGuid(), InvoiceOfAMatter());
+        VisibleThreadAnchoredTo(thread, ("sprk_regardinginvoice", invoice));
+        TheMessageIs(message);
+        return (thread, invoice, matter, message);
+    }
+
+    /// <summary>The id the Message is stored under.</summary>
+    private void TheMessageIs(Guid message) =>
+        _host.Entities
+            .Setup(e => e.CreateAsync(It.Is<DataverseEntity>(x => x.LogicalName == "sprk_communication"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(message);
+
+    /// <summary>What Dataverse answers about the sender's rights on one record; <c>null</c> is "not answered".</summary>
+    private void SenderHolds(string entitySet, Guid record, AccessRights? rights) =>
+        _host.Shares
+            .Setup(s => s.GetPrincipalRightsOrUnknownAsync(It.IsAny<Guid>(), entitySet, record, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(rights);
+
+    private void VerifyTheSendersRightsWereAsked(string entitySet, Guid record, Times times) =>
+        _host.Shares.Verify(
+            s => s.GetPrincipalRightsOrUnknownAsync(It.IsAny<Guid>(), entitySet, record, It.IsAny<CancellationToken>()), times);
+
+    private Task<HttpResponseMessage> SendInto(Guid thread, (string Type, Guid Id)? association = null) =>
+        _host.SendAsync(Request(HttpMethod.Post, "/api/communications/send",
+            SendBody(type: "Message", threadId: thread, association: association)));
+
+    /// <summary>Unchanged by #4641: an email names an invoice with AppendTo on the invoice alone.</summary>
+    [Fact]
+    public async Task Send_AnEmailNamingARecordThatBelongsToAMatter_AsksNothingAboutTheMatter()
+    {
+        var (invoice, matter) = InvoiceOfAMatter();
+        _host.Probe.Grant(InvoiceSet, invoice, AccessRights.AppendTo);
+
+        var response = await _host.SendAsync(Request(HttpMethod.Post, "/api/communications/send", SendBody(association: ("sprk_invoice", invoice))));
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        _host.Probe.Calls.Should().NotContain(c => c.Contains(matter.ToString()));
+    }
+
+    private const string InvoiceSet = "sprk_invoices";
+
+    private (Guid Invoice, Guid Matter) InvoiceOfAMatter()
+    {
+        var (invoice, matter) = (Guid.NewGuid(), Guid.NewGuid());
+        _host.CoreRecords.MatterOf[invoice] = matter;
+        _host.Probe.Grant(InvoiceSet, invoice, ReadAndAppendTo);
+        return (invoice, matter);
+    }
+
+    /// <summary>Unchanged by #4641: a Message with no record asks nothing, and an email needs AppendTo only.</summary>
+    [Fact]
+    public async Task Send_AMessageWithNoRecordAndNoThread_AsksNoRights()
+    {
+        var response = await _host.SendAsync(Request(HttpMethod.Post, "/api/communications/send", SendBody(type: "Message")));
+
+        response.StatusCode.Should().NotBe(HttpStatusCode.Forbidden);
+        (await response.Content.ReadAsStringAsync()).Should().NotContain(CommunicationRecordAuthorizationFilter.AccessCheckUnavailableCode);
+        _host.Probe.Calls.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("/api/communications/send")]
+    [InlineData("/api/communications/send-bulk")]
+    public async Task Send_AnEmailNamingARecordItsSenderCannotRead_IsSentWithAppendToAlone(string route)
+    {
+        var matter = Guid.NewGuid();
+        _host.Probe.Grant(MatterSet, matter, AccessRights.AppendTo);
+
+        var response = await _host.SendAsync(Request(HttpMethod.Post, route,
+            route.EndsWith("bulk", StringComparison.Ordinal)
+                ? BulkBody(association: ("sprk_matter", matter))
+                : SendBody(association: ("sprk_matter", matter))));
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        _host.EmailSender.Sent.Should().NotBeEmpty();
+    }
+
+    private Task<HttpResponseMessage> SendMessageRegarding(params Guid[] matters) =>
+        SendMessageNaming(matters.Select(id => ("sprk_matter", id)).ToArray());
+
+    private Task<HttpResponseMessage> SendMessageNaming(params (string Type, Guid Id)[] records)
+    {
+        var body = System.Text.Json.Nodes.JsonNode.Parse(JsonSerializer.Serialize(SendBody(type: "Message")))!.AsObject();
+        body["associations"] = JsonSerializer.SerializeToNode(records.Select(r => new { entityType = r.Type, entityId = r.Id }));
+        return _host.SendAsync(Request(HttpMethod.Post, "/api/communications/send", body));
+    }
+
+    /// <summary>#4504: the route answers a Message before its enrichment and notification, which it queues with ids and flags only.</summary>
+    [Fact]
+    public async Task Send_AMessage_QueuesTheWorkAfterTheSend_WithNoTextOrAddressInTheJob()
+    {
+        var matter = Guid.NewGuid();
+        _host.Probe.Grant(MatterSet, matter, ReadAndAppendTo);
+
+        var response = await SendMessageRegarding(matter);
+
+        await ShouldAnswerTheSend(response, HttpStatusCode.OK);
+        var job = _host.SubmittedJobs.Should().ContainSingle(j => j.JobType == Sprk.Bff.Api.Services.Communication.CommunicationPostSendJobHandler.JobTypeName).Which;
+        var payload = job.Payload!.RootElement.GetRawText();
+        payload.Should().Contain("\"Message\":{");
+        payload.Should().NotContain("Please see attached").And.NotContain("recipient@outside.com").And.NotContain("Re: the matter");
+    }
+
+    private async Task ShouldAnswerTheSend(HttpResponseMessage response, HttpStatusCode expected)
+    {
+        response.StatusCode.Should().Be(expected, await response.Content.ReadAsStringAsync());
+        if (expected == HttpStatusCode.OK)
+        {
+            _host.MessageSender.Sent.Should().ContainSingle();
+            return;
+        }
+
+        await ShouldCarryReasonCode(response, CommunicationRecordAuthorizationFilter.SendDenyReasonCode);
+        AssertNothingSent();
+    }
+
+    private static async Task ShouldBeTheAccessCheckUnavailable(HttpResponseMessage response, Guid record)
+    {
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable, body);
+        body.Should().Contain(CommunicationRecordAuthorizationFilter.AccessCheckUnavailableCode)
+            .And.Contain("Try again in a moment.").And.NotContain(record.ToString());
     }
 
     [Fact]
@@ -1402,7 +2134,10 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
 
         var withRecord = await _host.SendAsync(RouteRequest(route, existing, withToken: fault != "no bearer token"));
         var withRecordBody = await withRecord.Content.ReadAsStringAsync();
-        AssertDenied(route, withRecord, withRecordBody, failClosed: true);
+        if (route == "threads" && fault == "seam throws")
+            withRecord.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable, "#4641: rights that are not answered are never a 403");
+        else
+            AssertDenied(route, withRecord, withRecordBody, failClosed: true);
         AssertNothingDownstream();
 
         var unknown = Guid.NewGuid();

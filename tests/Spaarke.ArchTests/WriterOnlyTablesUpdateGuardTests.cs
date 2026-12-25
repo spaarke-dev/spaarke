@@ -35,8 +35,9 @@ public class WriterOnlyTablesUpdateGuardTests
     /// <summary>The update paths that must ask the writer-only check (non-vacuity: the scan sees each one).</summary>
     private static readonly IReadOnlyList<(Type Type, string Method)> UpdateTools = new[]
     {
-        (typeof(Sprk.Bff.Api.Services.Ai.Handlers.DataverseUpdateRecordHandler), "ValidateChat"),
-        (typeof(Sprk.Bff.Api.Services.Ai.Handlers.DataverseUpdateRecordHandler), "ExecuteChatAsync"),
+        // Task 041 (spaarkeai-mcp-bff-api-r3): the chat update tool's checks moved, unchanged, into RecordUpdateService.
+        (typeof(Sprk.Bff.Api.Services.Records.RecordUpdateService), "CheckColumns"),
+        (typeof(Sprk.Bff.Api.Services.Records.RecordUpdateService), "ApplyAsync"),
         (typeof(Sprk.Bff.Api.Services.Ai.Nodes.UpdateRecordActionCore), "UpdateAsync"),
         (typeof(Sprk.Bff.Api.Services.Dataverse.DataverseUpdateHandler), "UpdateAsync"),
         (typeof(Sprk.Bff.Api.Api.FieldMappings.FieldMappingEndpoints), "ValidatePushRequest"),
@@ -75,7 +76,8 @@ public class WriterOnlyTablesUpdateGuardTests
     public void TheUpdateRefusal_IsTheRegistryFlag_TheListTheCreateRefuses()
     {
         var flagged = RecordTableRules.All.Where(r => r.CreatedOnlyByItsWriter).Select(r => r.Table).Order(StringComparer.Ordinal).ToArray();
-        Assert.Equal(new[] { "sprk_budgetrevision", "sprk_decisionrecord", "sprk_invoicecorrection", "sprk_signal" }, flagged);
+        Assert.Equal(new[] { "sprk_budgetrevision", "sprk_decisionrecord", "sprk_docketreminder", "sprk_invoicecorrection", "sprk_notificationoutbox", "sprk_processingjob", "sprk_rulesimulation", "sprk_signal" },
+            flagged);
 
         foreach (var rule in RecordTableRules.All)
         {

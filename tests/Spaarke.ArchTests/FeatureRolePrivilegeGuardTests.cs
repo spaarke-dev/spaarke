@@ -122,6 +122,12 @@ public class FeatureRolePrivilegeGuardTests
     /// <summary>The Office To Do's payload (task 030a): the record regarding, its record type, the carriers and the Assigned To contact.</summary>
     private const string OfficeTodoCreate = Bff + "Services/Office/OfficeService.cs:2918-2980,2984-2996; ";
 
+    /// <summary>#4177: the outbox row's owner is its recipient (OutboxService), and the three producers that write one: the Daily
+    /// Briefing suggestion (its caller), communication-arrived (each fan-out recipient) and the comms RI action (each recipient: participants, parent assignees, a user owner; #4240).</summary>
+    private const string NotificationRecipient = Bff + "Services/Notifications/OutboxService.cs:135; "
+        + Bff + "Services/Ai/Narrators/DailyBriefingSuggestionProducer.cs:161; " + Bff + "Services/Communication/CommunicationArrivedProducer.cs:202,287; "
+        + Bff + "Services/Communication/CommunicationRiActionService.cs:358";
+
     /// <summary>The Office "Save as version" offer needs Read on the colliding document, asked of the caller.</summary>
     private const string VersionOfferRead = Bff + "Api/Office/OfficeEndpoints.cs:547-605";
 
@@ -238,6 +244,16 @@ public class FeatureRolePrivilegeGuardTests
             "prvReadsprk_analysisskill", "prvReadsprk_analysisknowledge", "prvReadsprk_analysistool"),
         .. For("Analysis from a playbook (Basic User + AI Analysis User)", [Basic, AiUser], "Deep",
             Bff + "Api/Filters/AnalysisAuthorizationFilter.cs:152,781-788 (analysis.attach)", "prvReadsprk_Document", "prvAppendTosprk_Document"),
+        // Agent profile tables (specialist-legal-agents-contracts-r2 task 040, gap CR2-AGENTPROFILE): owner 2026-12-07 "User/Basic". Users
+        // could read only rows they own (User depth follows ownerid), but the writer never sets ownerid and never assigns: every Person and
+        // Matter row stays owned by the BFF application user, so User depth grants an attorney no profile row directly (the safer state;
+        // the profile page reads through the BFF). Every write is the BFF's. Read only, never Global, never Create/Write/Delete/Assign/Share.
+        .. For("Agent profile tables, Read at User depth (Core User)", [Core], "Basic",
+            "docs/data-model/sprk_agentprofile.md:82,87 (Security-role intent: Read at User depth only, owner 2026-12-07)",
+            "prvReadsprk_agentprofile", "prvReadsprk_agentprofileversion"),
+        .. For("Agent profile tables, Read at User depth (Basic User)", [Basic], "Basic",
+            "docs/data-model/sprk_agentprofile.md:82,87 (Security-role intent: Read at User depth only, owner 2026-12-07)",
+            "prvReadsprk_agentprofile", "prvReadsprk_agentprofileversion"),
         // Agreement type on an analysis (task 046c): the Create Analysis wizard binds the agreement-type row on the create it posts to the
         // child-records route (RecordCreationService as the caller), and the Console classifier sets it on an existing analysis. AppendTo
         // is asked on the row, which is organization-owned: any depth reaches it. Core User holds it from task 046c (owner, 2026-11-06),
@@ -334,8 +350,8 @@ public class FeatureRolePrivilegeGuardTests
 
         // Office To Do (POST /api/office/todo): Create and Read in the filter; the row is created by the service. Core-only (owner,
         // 2026-11-05): no Basic User or Office Add In User row.
-        .. For("Office To Do", [Core], "Basic", Bff + "Api/Filters/TodoSourceAccessFilter.cs:221-259", "prvCreatesprk_Todo"),
-        .. For("Office To Do", [Core], "Deep", Bff + "Api/Filters/TodoSourceAccessFilter.cs:99,202-212",
+        .. For("Office To Do", [Core], "Basic", Bff + "Api/Filters/TodoSourceAccessFilter.cs:206-249", "prvCreatesprk_Todo"),
+        .. For("Office To Do", [Core], "Deep", Bff + "Api/Filters/TodoSourceAccessFilter.cs:180-203",
             "prvReadsprk_Matter", "prvReadsprk_Project", "prvReadsprk_Invoice", "prvReadsprk_Document", "prvReadsprk_Communication", "prvReadContact"),
         // Field mapping task 030a: the row is created through RecordCreationService as the caller, which asks Append on the To Do and
         // AppendTo on every record its lookups name (the record regarding, the document and email carriers, the Assigned To contact)
@@ -431,10 +447,10 @@ public class FeatureRolePrivilegeGuardTests
             Bff + "Services/Signals/SignalCoreRecordAccess.cs:191-193; " + Bff + "Services/Signals/DecisionCommitService.cs:456-466",
             "prvReadsprk_Signal"),
         .. For("Decision commit (Console)", [Core, Console], "Deep",
-            Bff + "Services/Signals/SignalCoreRecordAccess.cs:239-247; " + Bff + "Services/Dataverse/CoreAncestorResolver.cs:67-73",
+            Bff + "Services/Signals/SignalCoreRecordAccess.cs:239-247; " + "src/server/shared/Spaarke.Dataverse/CoreAncestorTaxonomy.cs:32-38",
             "prvReadsprk_Matter", "prvReadsprk_Project", "prvReadsprk_WorkAssignment", "prvReadsprk_ServiceRequest"),
         .. For("Decision commit (Console)", [Core, Console], "Deep",
-            Bff + "Services/Signals/DecisionCallerRights.cs:61; " + Bff + "Services/Dataverse/CoreAncestorResolver.cs:67-73",
+            Bff + "Services/Signals/DecisionCallerRights.cs:61; " + "src/server/shared/Spaarke.Dataverse/CoreAncestorTaxonomy.cs:32-38",
             "prvAppendTosprk_Matter", "prvAppendTosprk_Project", "prvAppendTosprk_WorkAssignment", "prvAppendTosprk_ServiceRequest"),
         // Write on each Signal's subject, in every lane (fix round 2 F3-1): the subject is one of SignalWriter.VerifiedSubjects. The
         // Do-lane actions ask the same Write on an event, To Do or work assignment subject. No row for an invoice line
@@ -468,14 +484,25 @@ public class FeatureRolePrivilegeGuardTests
         // Assign task: AppendTo on the Task event type (the type rows are owned outside the users' business units).
         .. For("Decision actions (Console)", [Core, Console], "Global", Bff + "Services/Signals/Actions/DecisionActionExecutors.cs:1462-1463",
             "prvAppendTosprk_EventType_Ref"),
-        // Budget inquiry: a service request created as the caller (CheckCallerMayCreateAsync, then RecordCreationService), filed
-        // under the matter (the core AppendTo row above) and naming the outside firm when the caller picks one.
+        // Budget inquiry: a service request created as the caller through RecordCreationService (its step-5 Create/AppendTo
+        // checks as the caller), filed under the matter (the core AppendTo row above) and naming the outside firm when the caller
+        // picks one. DI-010 (#2484): the preflight asks the same checks without writing (RecordCreationService.DecideOnlyAsync,
+        // steps 1-10), so a caller without these privileges is refused before the decision is recorded.
         .. For("Decision actions (Console)", [Core, Console], "Basic",
             Bff + "Services/Signals/Actions/BudgetInquiryExecutor.cs:146,181,276-282; " + Bff + "Services/Dataverse/CallerWriteAuthorization.cs:63-90",
             "prvCreatesprk_ServiceRequest", "prvAppendsprk_ServiceRequest"),
         .. For("Decision actions (Console)", [Core, Console], "Deep",
             Bff + "Services/Signals/Actions/BudgetInquiryExecutor.cs:181,352; " + Bff + "Services/Dataverse/CallerWriteAuthorization.cs:116-131",
             "prvAppendTosprk_Organization"),
+
+        // #4177 (uac-r2 ruling 1): a notice's outbox row is owned by its recipient, and Dataverse refuses an owner with no Read on
+        // the table (0x80040299), so each role that receives notices holds Read, at least at Basic (MustNotExceed caps it: Basic User
+        // at Basic, Core User at Deep by the owner's decision of 2026-12-17). The two base roles are
+        // every recipient's: the Daily Briefing caller, each internal participant of the communication fan-out and the assessed
+        // communication's owner (add-ons are held with a base role, or open no surface a producer targets; Matter Management, the
+        // app that hosts the briefing and communications, admits only these two Spaarke roles).
+        .. For("Notification recipient owns the outbox row", [Core], "Basic", NotificationRecipient, "prvReadsprk_notificationoutbox"),
+        .. For("Notification recipient owns the outbox row (Basic User)", [Basic], "Basic", NotificationRecipient, "prvReadsprk_notificationoutbox"),
 
         // Signal, Decision Record and Budget Revision writers (the app users' role; D-204: only they create these rows).
         .. For("Signal and Decision Record writers", [Writer], "Global",
@@ -524,6 +551,10 @@ public class FeatureRolePrivilegeGuardTests
             Bff + "Api/Finance/BillingAdminAuthorization.cs:121,334", "prvWritesprk_procedure"),
         .. For("Billing: Procedure Version read (record lists)", [BillingAdmin], "Global",
             Bff + "Services/Finance/Procedures/RecordProcedureReadService.cs:568,783,1114", "prvReadsprk_procedureversion"),
+        // Billing (ebilling-r1 ISS-084, #4466, uac-r2 ruling 2026-12-22): the rate card routes ask Create on the three tables, as markers at
+        // any depth. The rows are written as the application; nobody holds Write (RateCardRolePrivilegeGuardTests).
+        .. For("Billing: rate card template, import and publish", [BillingAdmin], "Basic",
+            Bff + "Api/Finance/RateCardImportEndpoints.cs:54-56,94-97,130-134", "prvCreatesprk_ratecard", "prvCreatesprk_ratecardrate", "prvCreatesprk_Timekeeper"),
     ];
 
     internal enum RoleKind { Base, AddOn, AppUsers }
@@ -586,6 +617,14 @@ public class FeatureRolePrivilegeGuardTests
         new(DecisionRecordReader, RoleKind.AddOn, [], [],
             NoBffFeature + "the BFF reads Decision Records app-only as its own application identity (counted spend, firm findings), "
             + "not as a caller; this role gives that identity the one read, and ExactPrivilegeSets pins it."),
+        // spaarke-ip-module-r1 (SpaarkeMaster IP source sync): the two IP roles join the SpaarkeMaster source with the IP tables. Their
+        // privileges are the IP tables' record rights (task 014), which scripts/Set-IpPartySchema.ps1 -Verify checks on the live roles.
+        new("Spaarke IP User", RoleKind.AddOn, [], [],
+            NoBffFeature + "the role is the record rights on the IP tables (Create, Read, Write, Append and AppendTo at Deep on the record "
+            + "tables, Read at Global on the reference tables, owner decision DEF-3, 2026-12-08); the matrix declares no IP feature yet."),
+        new("Spaarke IP Administrator", RoleKind.AddOn, [], [],
+            NoBffFeature + "the IP administration routes (spaarke-ip-module-r1, not yet on master) admit a caller by holding this role "
+            + "itself, not by a privilege asked of the caller; its rights are the IP User set plus Write at Global on sprk_ipfilingtype_ref."),
     ];
 
     private const string ReportingByRole =
@@ -711,11 +750,48 @@ public class FeatureRolePrivilegeGuardTests
             ["prvAssignsprk_Event"], [Core],
             "src/server/api/Sprk.Bff.Api/Api/Filters/CommunicationRecordAuthorizationFilter.cs:721; "
             + "projects/unified-access-control-r2/notes/assign-privilege-audit-2026-11-26.md"),
+        // #4013 (uac-r2 2026-12-09): the AI run and chat tables are read and written by the BFF as the app only, and no client reads
+        // them, so no person role holds any privilege on them (removals gap APPONLY-AI-4013). AppOnlyAiTableRoleGuardTests pins the
+        // same 32 names over every role file.
+        new("App-only AI tables (sprk_playbookrun, sprk_playbooknoderun, sprk_AIChatMessage, sprk_AIChatSummary): no person role holds "
+            + "any privilege; the BFF reads and writes them as the app (#4013, uac-r2 2026-12-09)",
+            [.. AppOnlyAiTableRoleGuardTests.AppOnlyTablePrivileges], [],
+            "tests/Spaarke.ArchTests/AppOnlyAiTableRoleGuardTests.cs"),
+        // #4025 (uac-r2 2026-12-09): processing job rows are written by the BFF as the app only; end users keep Read (removals gap
+        // PROCESSINGJOB-4025). Assign is in the Assign rule above; ProcessingJobRoleGuardTests pins all seven non-Read names.
+        new("Processing job (sprk_processingjob) Create, Write, Delete, Share, Append and AppendTo: no person role; the BFF writes the rows "
+            + "as the app and end users keep Read (#4025, uac-r2 2026-12-09)",
+            [
+                "prvCreatesprk_ProcessingJob", "prvWritesprk_ProcessingJob", "prvDeletesprk_ProcessingJob",
+                "prvSharesprk_ProcessingJob", "prvAppendsprk_ProcessingJob", "prvAppendTosprk_ProcessingJob",
+            ],
+            [],
+            "tests/Spaarke.ArchTests/ProcessingJobRoleGuardTests.cs"),
+        // #4168: notification outbox rows are written by the BFF as the app only (removals gap NOTIFICATIONOUTBOX-4168), so no person
+        // role holds a write on the table, with no exception (Assign is also in the Assign rule above, which excepts AI Analysis Admin).
+        new("Notification outbox (sprk_notificationoutbox) Create, Write, Delete, Append, AppendTo, Assign and Share: no person role; "
+            + "the BFF writes the rows as the app (#4168)",
+            [
+                "prvCreatesprk_notificationoutbox", "prvWritesprk_notificationoutbox", "prvDeletesprk_notificationoutbox",
+                "prvAppendsprk_notificationoutbox", "prvAppendTosprk_notificationoutbox", "prvAssignsprk_notificationoutbox",
+                "prvSharesprk_notificationoutbox",
+            ],
+            [],
+            "src/server/api/Sprk.Bff.Api/Services/Notifications/OutboxService.cs"),
+        // #4177 (uac-r2 ruling 2): Read on the outbox is no longer limited to Core User. OutboxService sets the recipient as the row's
+        // owner, and Dataverse refuses an owner with no Read on the table, so each role that receives notices holds Read, never above
+        // Basic (MustNotExceed below, over every person role).
     ];
 
     /// <summary>A rule that the named roles hold <paramref name="Privileges"/> at no more than <paramref name="MaxDepth"/> (a ceiling;
     /// holding less, or not at all, passes: the requirement rows ask for the floor).</summary>
     internal sealed record MustNotExceedRule(string Rule, string[] Privileges, string MaxDepth, string[] Roles, string Evidence);
+
+    /// <summary>Every classified role but the app users' role: the person roles a rule over "no person role" covers (#4177). A role file
+    /// that is not classified fails <see cref="EveryRoleFileIsClassifiedAndEachAddOnIsCheckedAlone"/>, so this list cannot miss one.
+    /// Declared before <see cref="MustNotExceed"/>, which reads it: static fields initialize in textual order.</summary>
+    internal static readonly string[] PersonRoleNames =
+        RoleClasses.Where(c => c.Kind != RoleKind.AppUsers).Select(c => c.Role).ToArray();
 
     /// <summary>The depth ceilings (task 046b, K2).</summary>
     internal static readonly IReadOnlyList<MustNotExceedRule> MustNotExceed =
@@ -724,6 +800,19 @@ public class FeatureRolePrivilegeGuardTests
         new("Thread Read stays at Basic: record threads are read through the record's team, Direct threads are private by ownership and share",
             ["prvReadsprk_CommunicationThread"], "Basic", [Core, Basic],
             "docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md:180; " + Bff + "Services/Communication/CommunicationThreadReadService.cs:1260-1275"),
+        // #4168, #4177 (uac-r2 ruling 2): Read Basic is what the recipient needs to own the row; deeper would let a user read other
+        // users' notices. The ceiling binds EVERY person role but Core User, not only the roles that hold the Read today.
+        new("Notification outbox Read stays at Basic: Read Basic is required for the recipient to own the row, and only Core User reads "
+            + "its unit's notices (#4168, #4177)",
+            ["prvReadsprk_notificationoutbox"], "Basic", PersonRoleNames.Where(r => r != Core).ToArray(),
+            Bff + "Services/Notifications/OutboxService.cs"),
+        // Owner decision 2026-12-17: Core User keeps Read at Deep (its business unit and the units below it), so core users read and
+        // reply to the notices of their unit. Replies are sprk_communication rows, and only the BFF writes the outbox (the writes stay
+        // forbidden on every person role: MustNotHold), so this ceiling is Deep, not Basic. Global fails; the expectations files pin the
+        // exact depth (NotificationOutboxReadExpectationProblems).
+        new("Notification outbox Read stays at Deep for Core User: core users read their unit's notices (owner decision 2026-12-17)",
+            ["prvReadsprk_notificationoutbox"], "Deep", [Core],
+            Bff + "Services/Notifications/OutboxService.cs"),
     ];
 
     /// <summary>Each (role, privilege) of a rule's roles that is held deeper than the rule's ceiling (an unknown level counts as deeper).</summary>
@@ -1326,6 +1415,141 @@ public class FeatureRolePrivilegeGuardTests
         Assert.Single(ExceededDepth(new Dictionary<string, IReadOnlyDictionary<string, string>>(roles) { ["A"] = Privileges(("prvReadsprk_X", "Local")) }, [rule]));
     }
 
+    [Fact(DisplayName = "#4177 controls: Core User holds Read on sprk_notificationoutbox at Deep at most (owner decision 2026-12-17), every other person role at Basic at most, and no person role holds any write on it; Core User at Global, another person role at Local, Deep or Global, or any write, fails the guard")]
+    public void NotificationOutboxPersonRolesReadCeilingAndNoWrite()
+    {
+        const string read = "prvReadsprk_notificationoutbox";
+        var real = PersonRoles(SolutionsDirectory);
+
+        // must-not-fire: the real files; the roles that receive notices hold the Read the recipient needs to own the row (the rules are
+        // not vacuous): Core User at Deep, Basic User at Basic; the ceilings cover every person role file
+        Assert.Equal("Deep", real[Core][read], ignoreCase: true);
+        Assert.Equal("Basic", real[Basic][read], ignoreCase: true);
+        Assert.Equal(real.Keys.Order(StringComparer.Ordinal), PersonRoleNames.Order(StringComparer.Ordinal));
+        Assert.Empty(ForbiddenHeld(real, MustNotHold));
+        Assert.Empty(ExceededDepth(real, MustNotExceed));
+
+        IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> Seed(string role, string privilege, string depth) =>
+            new Dictionary<string, IReadOnlyDictionary<string, string>>(real)
+            {
+                [role] = new Dictionary<string, string>(real[role], StringComparer.OrdinalIgnoreCase) { [privilege] = depth },
+            };
+
+        foreach (var role in real.Keys)
+        {
+            // must-fire: Read above the role's ceiling: Local, Deep or Global on any person role but Core User; Global on Core User
+            var above = role == Core ? new[] { "Global" } : ["Local", "Deep", "Global"];
+            var ceiling = role == Core ? "Deep" : "Basic";
+            foreach (var depth in above)
+            {
+                var found = ExceededDepth(Seed(role, read, depth), MustNotExceed);
+                Assert.Single(found);
+                Assert.StartsWith($"{role}: {read} at {depth} exceeds {ceiling} — Notification outbox", found[0], StringComparison.Ordinal);
+            }
+
+            // must-fire: each write on any person role, even at Basic
+            foreach (var verb in new[] { "Create", "Write", "Delete", "Append", "AppendTo", "Assign", "Share" })
+            {
+                var privilege = $"prv{verb}sprk_notificationoutbox";
+                Assert.Contains(ForbiddenHeld(Seed(role, privilege, "Basic"), MustNotHold),
+                    f => f.StartsWith($"{role}: {privilege} at Basic — Notification outbox", StringComparison.Ordinal));
+            }
+
+            // must-not-fire: Read at Basic on any person role, held today or not
+            var atBasic = Seed(role, read, "Basic");
+            Assert.Empty(ForbiddenHeld(atBasic, MustNotHold));
+            Assert.Empty(ExceededDepth(atBasic, MustNotExceed));
+        }
+
+        // must-not-fire: Core User at Deep (the owner's decision); must-fire: another person role at Deep, Basic User among them
+        Assert.Empty(ExceededDepth(Seed(Core, read, "Deep"), MustNotExceed));
+        Assert.Single(ExceededDepth(Seed(Basic, read, "Deep"), MustNotExceed));
+        Assert.All(real.Keys.Where(r => r != Core), role => Assert.Single(ExceededDepth(Seed(role, read, "Deep"), MustNotExceed)));
+
+        // must-not-fire: the Read absent from a role that holds it
+        var withoutRead = new Dictionary<string, IReadOnlyDictionary<string, string>>(real)
+        {
+            [Basic] = real[Basic].Where(p => !string.Equals(p.Key, read, StringComparison.OrdinalIgnoreCase))
+                .ToDictionary(p => p.Key, p => p.Value, StringComparer.OrdinalIgnoreCase),
+        };
+        Assert.Empty(ForbiddenHeld(withoutRead, MustNotHold));
+        Assert.Empty(ExceededDepth(withoutRead, MustNotExceed));
+    }
+
+    private const string NotificationOutboxRead = "prvReadsprk_notificationoutbox";
+
+    /// <summary>The first release whose expectations file carries Core User's outbox Read at Deep (owner decision 2026-12-17).</summary>
+    internal static readonly Version NotificationOutboxReadDeepFrom = new(1, 4, 0, 1);
+
+    /// <summary>Owner decision 2026-12-17: Spaarke Core User keeps <c>prvReadsprk_notificationoutbox</c> at Deep (its business unit and the
+    /// units below it), so core users read their unit's notices. #4168 had lowered it to Basic: the 1.4.0.0 file says Basic, and
+    /// 1.4.0.0 is superseded by 1.4.0.1 before any stamp imported it. The rule: every expectations file from
+    /// <see cref="NotificationOutboxReadDeepFrom"/> on (so the newest, and each later release, which cannot silently go back to Basic) carries Core
+    /// User's Read present at exactly Deep; files before it are not checked (1.4.0.0 legitimately says Basic and is never checked
+    /// again; a release's file is not edited after it is cut). The rule is not vacuous: with no file at or after that release it
+    /// reports one. Basic User's Read at Basic is pinned by the role-file ceiling, not here.</summary>
+    internal static List<string> NotificationOutboxReadExpectationProblems(IReadOnlyList<ExpectationsRelease> releases)
+    {
+        var checkedReleases = releases.Where(r => r.Version >= NotificationOutboxReadDeepFrom).OrderBy(r => r.Version).ToList();
+        var problems = new List<string>();
+        if (checkedReleases.Count == 0)
+            problems.Add($"no expectations file at or after {NotificationOutboxReadDeepFrom}: Core User's {NotificationOutboxRead} must be present at Deep in the newest file");
+
+        foreach (var release in checkedReleases)
+        {
+            if (!release.Roles.TryGetValue(Core, out var e)) problems.Add($"{release.Version}: {Core}: no entry in the expectations file");
+            else if (!e.Present.TryGetValue(NotificationOutboxRead, out var depth))
+                problems.Add($"{release.Version}: {Core}: {NotificationOutboxRead} is not in the present list; it must be present at Deep (owner decision 2026-12-17)");
+            else if (!string.Equals(depth, "Deep", StringComparison.OrdinalIgnoreCase))
+                problems.Add($"{release.Version}: {Core}: {NotificationOutboxRead} is expected at {depth}; it must be present at Deep (owner decision 2026-12-17)");
+        }
+
+        return problems;
+    }
+
+    [Fact(DisplayName = "Owner decision 2026-12-17: every expectations file from 1.4.0.1 on carries Core User's Read on sprk_notificationoutbox present at Deep (1.4.0.0, which says Basic, is superseded)")]
+    public void NotificationOutboxReadDeepIsInTheReleaseExpectations()
+    {
+        Assert.Empty(NotificationOutboxReadExpectationProblems(LoadAllExpectations(ExpectationsDirectory)));
+    }
+
+    [Fact(DisplayName = "Owner decision 2026-12-17 controls: an expectations file from 1.4.0.1 on with Core User's outbox Read at Basic, Local, Global, missing, or no Core User entry fails, and so does having no such file; Deep (any casing) passes, and files before 1.4.0.1 are not checked")]
+    public void NotificationOutboxReadExpectationFires()
+    {
+        static ExpectationsRelease Release(string version, string? readDepth, bool withCore = true)
+        {
+            var present = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["prvReadsprk_Matter"] = "Deep" };
+            if (readDepth is not null) present[NotificationOutboxRead] = readDepth;
+            var roles = new Dictionary<string, RoleExpectation>(StringComparer.Ordinal)
+            {
+                [Basic] = new(new HashSet<string>(StringComparer.OrdinalIgnoreCase), new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)),
+            };
+            if (withCore) roles[Core] = new(new HashSet<string>(StringComparer.OrdinalIgnoreCase), present);
+            return new ExpectationsRelease(Version.Parse(version), roles);
+        }
+
+        var superseded = Release("1.4.0.0", "Basic"); // the superseded release: not checked
+
+        // must-fire: the file at 1.4.0.1 with Read at Basic, Local or Global, without Read, without a Core User entry
+        foreach (var wrong in new[] { "Basic", "Local", "Global" })
+            Assert.Equal(new[] { $"1.4.0.1: {Core}: {NotificationOutboxRead} is expected at {wrong}; it must be present at Deep (owner decision 2026-12-17)" },
+                NotificationOutboxReadExpectationProblems([superseded, Release("1.4.0.1", wrong)]));
+        Assert.Equal(new[] { $"1.4.0.1: {Core}: {NotificationOutboxRead} is not in the present list; it must be present at Deep (owner decision 2026-12-17)" },
+            NotificationOutboxReadExpectationProblems([superseded, Release("1.4.0.1", null)]));
+        Assert.Single(NotificationOutboxReadExpectationProblems([superseded, Release("1.4.0.1", null, withCore: false)]));
+        // must-fire: every file from 1.4.0.1 on is checked, not only the newest (a later release cannot go back to Basic)
+        Assert.Single(NotificationOutboxReadExpectationProblems([superseded, Release("1.4.0.1", "Deep"), Release("1.4.0.2", "Basic")]));
+        Assert.Single(NotificationOutboxReadExpectationProblems([superseded, Release("1.4.0.1", "Basic"), Release("1.4.0.2", "Deep")]));
+        // must-fire: no file at or after 1.4.0.1 (the rule would be vacuous)
+        Assert.Single(NotificationOutboxReadExpectationProblems([superseded]));
+        Assert.Single(NotificationOutboxReadExpectationProblems([]));
+
+        // must-not-fire: Deep (any casing), alone or in a series; older files at any depth, with or without Core User
+        Assert.Empty(NotificationOutboxReadExpectationProblems([superseded, Release("1.4.0.1", "Deep")]));
+        Assert.Empty(NotificationOutboxReadExpectationProblems([superseded, Release("1.4.0.1", "deep"), Release("1.4.0.2", "Deep")]));
+        Assert.Empty(NotificationOutboxReadExpectationProblems([Release("1.3.9.0", null, withCore: false), Release("1.4.0.0", "Local"), Release("1.4.0.1", "Deep")]));
+    }
+
     [Fact(DisplayName = "046b fix round 3 K: a must-not-hold rule with a vacuous Only (empty, or overlapping Except) is reported; Only unset or naming one other role is not; Only limits a rule to the roles it names")]
     public void MustNotHoldRejectsAVacuousOnly()
     {
@@ -1603,6 +1827,8 @@ public class FeatureRolePrivilegeGuardTests
         // Owner-ruled, ontology D-160/D-162 and D-204, reaffirmed 2026-11-05 (designated cleanup role).
         (OntologyAdmin, "prvDeletesprk_BudgetRevision", "Deep"),
         (OntologyAdmin, "prvWritesprk_BudgetRevision", "Deep"),
+        // sprk_notificationoutbox (see #4168, uac-r2 ruling): Spaarke Core User holds no write on it; OutboxService writes it app-only.
+        // Core User keeps prvReadsprk_notificationoutbox at Deep (owner decision 2026-12-17: core users read their unit's notices).
     ];
 
     /// <summary>The gap of the config's removals for this section (<c>scripts/Set-FeatureRolePrivileges.ps1 -Remove -Gap ISS028</c>).</summary>
@@ -1662,13 +1888,42 @@ public class FeatureRolePrivilegeGuardTests
         return (unlisted, stale);
     }
 
+    /// <summary>Writer-only tables that are scripted but not in the solution yet. An entry fails once its table is exported: remove it then.</summary>
+    private static readonly IReadOnlyDictionary<string, string> WriterOnlyTablesNotYetLive = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+    {
+        ["sprk_docketreminder"] = "spaarke-rules-engine-r1: scripts/rules/Deploy-RulesReminderTable.ps1 creates it in task 700, with the owner's go.",
+    };
+
+    /// <summary>Writer-only tables in the solution whose owner team's Read is not declared. <paramref name="ownedByTeam"/>: the ones the restricted-content team owns.</summary>
+    internal static List<string> OwnerReadMissing(IEnumerable<string> ownedByTeam, ISet<string> entities, ISet<string> declared) =>
+        [.. ownedByTeam.Where(t => entities.Contains(t) && !declared.Contains(t))];
+
+    [Fact(DisplayName = "412: once the reminder table is in the solution source, its owner team's Read is declared (else no delivery can be logged)")]
+    public void TheReminderTablesOwnerTeam_MayReadItOnceItIsLive()
+    {
+        var table = Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver.RulesReminderTable;
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(SourceScan.RepoRoot, "config", "restricted-content-owner-role.json")));
+        var declared = doc.RootElement.GetProperty("tables").EnumerateArray().Select(t => t.GetProperty("logicalName").GetString()!)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        Assert.Contains(table, WriterOnlyTables());
+        Assert.Empty(OwnerReadMissing([table], EntityNames(SolutionsDirectory), declared));
+
+        // Must fire once it is exported without the entry; must not fire with it.
+        var live = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "sprk_DocketReminder" };
+        Assert.Equal([table], OwnerReadMissing([table], live, declared.Where(t => t != table).ToHashSet(StringComparer.OrdinalIgnoreCase)));
+        Assert.Empty(OwnerReadMissing([table], live, new HashSet<string>(StringComparer.OrdinalIgnoreCase) { table }));
+    }
+
     [Fact(DisplayName = "Correction rows, native write hardening: the role files and the ruled changes agree with the writer-only registry, outside the baseline")]
     public void WriterOnlyTablesHaveNoNativeWritesOutsideTheBaseline()
     {
         var tables = WriterOnlyTables();
         Assert.Contains("sprk_invoicecorrection", tables);
         var entities = EntityNames(SolutionsDirectory);
-        Assert.All(tables, t => Assert.True(entities.Contains(t), $"Writer-only table '{t}' is not an entity under src/dataverse/solutions/**/Entities."));
+        Assert.All(tables, t => Assert.True(entities.Contains(t) != WriterOnlyTablesNotYetLive.ContainsKey(t),
+            $"Writer-only table '{t}' must be an entity under src/dataverse/solutions/**/Entities, or listed in WriterOnlyTablesNotYetLive, never both."));
+        Assert.All(WriterOnlyTablesNotYetLive.Keys, t => Assert.Contains(t, tables));
 
         // The baseline is well formed: each entry is a person role, a forbidden verb on a writer-only table, and listed once.
         var personRoles = PersonRoles(SolutionsDirectory);
@@ -2125,11 +2380,17 @@ public class FeatureRolePrivilegeGuardTests
         var removals = LoadRemovals(RuledChangesPath);
         var changes = LoadRuledChanges(RuledChangesPath);
         // R1 (046b), the 80 of R3 (046c: Basic User is read-only on Spaarke tables), the 5 of ISS028 (correction rows: native write
-        // hardening) and the 38 of ASSIGN-3245 (#3245: person roles' Assign with no product use, owner 2026-11-26)
-        Assert.Equal(124, removals.Count);
+        // hardening), the 38 of ASSIGN-3245 (#3245: person roles' Assign with no product use, owner 2026-11-26), the 8 of
+        // APPONLY-AI-4013 (#4013: Basic and Core User's Reads on the app-only AI tables), the 6 of PROCESSINGJOB-4025 (#4025:
+        // Office Add In User's non-Read privileges on sprk_processingjob) and the 6 of NOTIFICATIONOUTBOX-4168 (#4168: Core User's
+        // non-Read privileges on sprk_notificationoutbox; its Read stays, at Deep from 1.4.0.1)
+        Assert.Equal(144, removals.Count);
         Assert.Equal(80, removals.Count(r => r.Gap == "R3" && r.Role == Basic));
         Assert.Equal(5, removals.Count(r => r.Gap == WriterOnlyRemovalGap));
         Assert.Equal(38, removals.Count(r => r.Gap == "ASSIGN-3245"));
+        Assert.Equal(8, removals.Count(r => r.Gap == "APPONLY-AI-4013"));
+        Assert.Equal(6, removals.Count(r => r.Gap == "PROCESSINGJOB-4025"));
+        Assert.Equal(6, removals.Count(r => r.Gap == "NOTIFICATIONOUTBOX-4168"));
         var personRoles = PersonRoles(SolutionsDirectory);
         var roles = LoadRoles(RolesDirectory, removals.Select(r => r.Role));
 
@@ -2140,11 +2401,12 @@ public class FeatureRolePrivilegeGuardTests
 
         foreach (var r in removals)
         {
-            // each removed privilege is covered by a must-not-hold rule for that role (or, for Basic User, by the read-only rule; for the
-            // ISS028 entries, by the writer-only guard), so the role file cannot get it back unseen
+            // each removed privilege is covered by a must-not-hold rule for that role (or, for Basic User's non-Read privileges, by the
+            // read-only rule; for the ISS028 entries, by the writer-only guard), so the role file cannot get it back unseen. The
+            // read-only rule allows Read on a Spaarke table, so a removed Basic User Read (APPONLY-AI-4013) needs a must-not-hold rule.
             var seededRole = new Dictionary<string, string>(personRoles[r.Role], StringComparer.OrdinalIgnoreCase) { [r.Privilege] = r.ExpectedDepth };
             var seeded = new Dictionary<string, IReadOnlyDictionary<string, string>>(personRoles) { [r.Role] = seededRole };
-            if (r.Role == Basic)
+            if (r.Role == Basic && !Same(r.Privilege, "prvRead" + PrivilegeTable(r.Privilege)))
                 Assert.Contains(ReadOnlyProblems(seededRole, BasicUserPlatformPrivileges), f => f.StartsWith($"{r.Privilege} at {r.ExpectedDepth}: ", StringComparison.Ordinal));
             else if (r.Gap == WriterOnlyRemovalGap)
                 Assert.Contains(
@@ -2269,7 +2531,11 @@ public class FeatureRolePrivilegeGuardTests
     /// <summary>Removal gaps that no expectations file carries yet, each with the newest expectations version it was raised against. The
     /// next release's role-privilege expectations file must carry their entries (managed stage-and-upgrade); then the gap leaves this list.
     /// ISS028 (correction rows: native write hardening, raised against 1.3.1.0) is carried by 1.3.2.0 and left the list; ASSIGN-3245
-    /// (#3245, raised against 1.3.3.0) is carried by 1.3.4.0 and left it. None now.</summary>
+    /// (#3245, raised against 1.3.3.0) is carried by 1.3.4.0 and left it. APPONLY-AI-4013 (#4013: Basic and Core User's Reads on the
+    /// app-only AI run and chat tables) and PROCESSINGJOB-4025 (#4025: Office Add In User's Create, Write, Delete, Share, Append and
+    /// AppendTo on sprk_processingjob), both raised against 1.3.8.0, are carried by 1.3.9.0 and left it. NOTIFICATIONOUTBOX-4168 (#4168:
+    /// Core User's Create, Write, Delete, Share, Append and AppendTo on sprk_notificationoutbox; its Read present: at Basic in 1.4.0.0, at Deep from 1.4.0.1 by the owner's
+    /// decision of 2026-12-17), raised against 1.3.9.0, is carried by 1.4.0.0 and left it. None now.</summary>
     internal static readonly IReadOnlyDictionary<string, Version> PendingNextReleaseRemovalGaps =
         new Dictionary<string, Version>(StringComparer.Ordinal)
         {
@@ -2281,8 +2547,13 @@ public class FeatureRolePrivilegeGuardTests
     /// readable at Global, raised against 1.3.2.0) and ISS-043 (Core User's AppendTo on the contact type table) are carried by 1.3.3.0.
     /// G5 (the Billing Administrator's Procedure grants from ebilling-r1 task 121, D-76, uac-r2 agreement e876f5b6ff, raised against
     /// 1.3.7.0) is carried by 1.3.8.0 (Create, Read and Write on sprk_procedure and Read on sprk_procedureversion, all Global) and left the
-    /// list. None now. Core User's Read on the Procedure tables is NOT in the role source and not in the expectations (uac-r2 e0d6279d0a,
-    /// option A): Deploy-EbillingBillingAdminRole.ps1 applies it per environment after every release import.</summary>
+    /// list. NOTIFICATIONOUTBOX-4177 (#4177: Basic User's Read on sprk_notificationoutbox at Basic), raised against 1.3.9.0, is carried by
+    /// 1.4.0.0 with NOTIFICATIONOUTBOX-4168 and left the list. CR2-AGENTPROFILE
+    /// (specialist-legal-agents-contracts-r2 task 040, owner 2026-12-07 "User/Basic": Core User and Basic User Read on sprk_agentprofile and
+    /// sprk_agentprofileversion at Basic) and ISS-084 (#4466: the Billing Administrator's Create on the three rate card tables at Basic), both
+    /// raised against 1.4.0.1, are carried by 1.5.0.0 and left the list. None now. Core User's Read on the Procedure tables is NOT
+    /// in the role source and not in the expectations (uac-r2 e0d6279d0a, option A): Deploy-EbillingBillingAdminRole.ps1 applies it per
+    /// environment after every release import.</summary>
     internal static readonly IReadOnlyDictionary<string, Version> PendingNextReleaseChangeGaps =
         new Dictionary<string, Version>(StringComparer.Ordinal)
         {
@@ -2449,7 +2720,9 @@ public class FeatureRolePrivilegeGuardTests
 
         // The pending gaps (the next release's expectations file takes them) are left out here, and held by their own ratchet, which
         // fails once a newer expectations file than the one a gap was raised against leaves the gap's entries out.
-        // ISS028 left the list when 1.3.2.0 carried it; ASSIGN-3245 (#3245) left it when 1.3.4.0 carried it. None pending now.
+        // ISS028 left the list when 1.3.2.0 carried it; ASSIGN-3245 (#3245) left it when 1.3.4.0 carried it; APPONLY-AI-4013 (#4013)
+        // and PROCESSINGJOB-4025 (#4025) left it when 1.3.9.0 carried them; NOTIFICATIONOUTBOX-4168 (#4168) left it when 1.4.0.0 carried it.
+        // None pending now.
         Assert.Equal(Array.Empty<string>(), PendingNextReleaseRemovalGaps.Keys.Order(StringComparer.Ordinal).ToArray());
         var pendingProblems = PendingRemovalProblems(allRemovals, PendingNextReleaseRemovalGaps, LoadAllExpectations(ExpectationsDirectory));
         Assert.True(pendingProblems.Count == 0, "Pending removal gaps:\n  " + string.Join("\n  ", pendingProblems));
@@ -2505,10 +2778,11 @@ public class FeatureRolePrivilegeGuardTests
         var changes = LoadRuledChanges(RuledChangesPath);
         var allReleases = LoadAllExpectations(ExpectationsDirectory);
 
-        // must-not-fire: the real files and list (no gap is pending; 1.3.4.0 carries ASSIGN-3245)
+        // must-not-fire: the real files and list (no gap is pending; 1.3.9.0 carries APPONLY-AI-4013 and PROCESSINGJOB-4025, 1.4.0.0
+        // carries NOTIFICATIONOUTBOX-4168)
         Assert.Empty(PendingRemovalProblems(allRemovals, PendingNextReleaseRemovalGaps, allReleases));
 
-        // The controls below replay ISS028's history, so they keep firing while no gap is pending: raised against 1.3.1.0, before
+        // The controls below replay ISS028's history, whatever gaps are pending now: raised against 1.3.1.0, before
         // 1.3.2.0 carried it. Only the files up to the raised-against version count as the releases of that moment.
         var raised = new Version(1, 3, 1, 0);
         var pendingGaps = new Dictionary<string, Version>(StringComparer.Ordinal) { [WriterOnlyRemovalGap] = raised };
@@ -2785,10 +3059,12 @@ public class FeatureRolePrivilegeGuardTests
             ReadOnlyProblems(Privileges(("prvCreateAccount", "Basic"), ("prvReadContact", "Basic")), [.. platform, "prvDeleteAccount"]));
     }
 
-    [Fact(DisplayName = "046c seeded proof: putting any one of the config's Basic User removals back on a copy of the role file fails the read-only rule, and so does a new unlisted platform privilege")]
+    [Fact(DisplayName = "046c seeded proof: putting any one of the config's Basic User R3 removals back on a copy of the role file fails the read-only rule, and so does a new unlisted platform privilege")]
     public void ReadOnlyRuleFiresOnSeededRoleFiles()
     {
-        var removals = LoadRemovals(RuledChangesPath).Where(r => r.Role == Basic).ToList();
+        // The R3 removals (046c: Basic User's non-Read privileges). Basic User's APPONLY-AI-4013 removals are Reads, which the read-only
+        // rule allows; the must-not-hold rule covers them (RemovalsAreAbsentFromTheRoleFilesAndForbidden).
+        var removals = LoadRemovals(RuledChangesPath).Where(r => r.Role == Basic && r.Gap == "R3").ToList();
         Assert.Equal(80, removals.Count);
         var dir = Path.Combine(Path.GetTempPath(), "sprk-feature-roles-" + Guid.NewGuid().ToString("N"));
         try

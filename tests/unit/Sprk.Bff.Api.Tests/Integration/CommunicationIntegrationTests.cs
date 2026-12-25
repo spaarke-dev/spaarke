@@ -1137,8 +1137,10 @@ public class CommunicationIntegrationTests
         ex.Which.Code.Should().Be("GRAPH_SEND_FAILED",
             "OBO token failure should be wrapped as GRAPH_SEND_FAILED");
         ex.Which.Title.Should().Be("Email Send Failed");
-        ex.Which.Detail.Should().Contain("OBO",
-            "Error detail should indicate this was an OBO-related failure");
+        // #3903: the detail is fixed text (no exception text); the OBO path is marked by the sendMode extension.
+        ex.Which.Extensions!["sendMode"].Should().Be("User", "the problem marks an OBO (user-mode) failure");
+        ex.Which.Detail.Should().NotContain("session expired", "exception text never reaches the caller")
+            .And.Contain("e2e-obo-error-p7-001", "the reference finds the logged exception");
 
         // Verify Dataverse was NOT called (failure happened before record creation)
         dataverseMock.Verify(
@@ -1209,7 +1211,10 @@ public class CommunicationIntegrationTests
                 Mock.Of<ILogger<IncomingAssociationResolver>>()),
             new GraphMessageNormalizer(),
             new GraphMessageToEmlConverter(),
-            Mock.Of<IServiceScopeFactory>(), // SpeFileStore + IPostUploadIndexingEnqueuer now resolved per-message via scope (R4); archival path skipped when ArchiveContainerId unset
+            // SpeFileStore + IPostUploadIndexingEnqueuer now resolved per-message via scope (R4); archival path skipped when
+            // ArchiveContainerId unset. Task 155d: a real (empty) container, as the cross-path link step opens a scope on every
+            // message for the filing mirror (none composed here: the hand-over is skipped with a Warning, the link stands).
+            new ServiceCollection().BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(),
             jobSubmissionService,
             new NotificationService(Mock.Of<Spaarke.Dataverse.IGenericEntityService>(), Mock.Of<ILogger<NotificationService>>()),
             Mock.Of<ICommunicationEnrichmentService>(),

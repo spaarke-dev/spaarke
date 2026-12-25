@@ -1,0 +1,21 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-NEG-MKT-008",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Marketing <news@vendor8.example>",
+    "to": [
+      "docketing@pcd-ip.example"
+    ],
+    "sentAt": "2026-08-31T12:03:00Z",
+    "subject": "Season's greetings from Tessellate Courier Services",
+    "body": "We wish you a peaceful end of the year and thank you for your business. Our offices will be closed from December 24 to January 2. Urgent filings can be arranged on request."
+  },
+  "label": {
+    "kind": "negative",
+    "negativeCategory": "marketing",
+    "route": "ignore",
+    "routeReason": "Vendor or event marketing; not an office or associate communication."
+  }
+}

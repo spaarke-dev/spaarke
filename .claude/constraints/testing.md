@@ -5,8 +5,8 @@
 > **Operational Standard**: [`docs/standards/TEST-ARCHITECTURE.md`](../../docs/standards/TEST-ARCHITECTURE.md)
 > **See Also**: [Testing and Code Quality Procedure](../../docs/procedures/testing-and-code-quality.md), [`tests/CLAUDE.md`](../../tests/CLAUDE.md)
 > **Last Updated**: 2026-06-26
-> **Last Reviewed**: 2026-06-26
-> **Reviewed By**: ci-cd-unit-test-remediation-r1 task CICD-022 (Stream B directive rewrite per spec FR-B01)
+> **Last Reviewed**: 2026-12-09
+> **Reviewed By**: bff-test-host-sharing-r1 task 007 (integration example → one host per class; rules unchanged)
 > **Status**: Current (full rewrite — superseded the coverage-% culture directives)
 
 ---
@@ -168,26 +168,59 @@ public async Task GetDocument_WhenNotFound_ReturnsNotFound()
 public async Task Test1()
 ```
 
-### Integration-first AAA (preferred)
+### Integration-first AAA (preferred) — one host per class
+
+Build the `WebApplicationFactory<Program>` once per test class and reset per-test state through the fixture; never `new` a factory or call `WithWebHostBuilder` inside a test. Canonical copy and rules (slots, keeps-own-host, leak check, guards): [`tests/CLAUDE.md`](../../tests/CLAUDE.md) "Authoring Template — Integration-First". Building blocks: `tests/unit/Sprk.Bff.Api.Tests/TestInfrastructure/SharedHost/`.
 
 ```csharp
-[Fact]
-public async Task CreateDocument_WithValidInput_ReturnsCreatedAndPersists()
+public sealed class DocumentsFactory : WebApplicationFactory<Program>, ISharedHostFixture
 {
-    // Arrange — real WebApplicationFactory<Program>; real test tenant; in-memory FakeTimeProvider
-    using var factory = new TestWebApplicationFactory();
-    var client = factory.CreateClient();
-    var request = new CreateDocumentRequestBuilder().Build();
+    public DocumentsFactory()
+    {
+        SharedHost = new SharedHostFixture(GetType());
+        // Reset actions run before every test: a Moq double gets Reset() and its class defaults back.
+        SharedHost.Register(() => { Entities.Reset(); ApplyDefaults(Entities); });
+        // A slot is unset before every test; calling it while unset throws SlotNotSetException.
+        Callers = SharedHost.CreateSlot<ICallerSystemUserResolver>();
+    }
 
-    // Act
-    var response = await client.PostAsJsonAsync("/api/documents", request);
+    public SharedHostFixture SharedHost { get; }
+    public Mock<IGenericEntityService> Entities { get; } = new();
+    public Slot<ICallerSystemUserResolver> Callers { get; }
 
-    // Assert — behavior (HTTP contract + persistence side effect)
-    response.StatusCode.Should().Be(HttpStatusCode.Created);
-    var created = await response.Content.ReadFromJsonAsync<Document>();
-    created!.Id.Should().NotBeNullOrEmpty();
-    var persisted = await factory.GetRepository().GetByIdAsync(created.Id);
-    persisted.Should().NotBeNull();
+    protected override void ConfigureWebHost(IWebHostBuilder builder) =>
+        builder.ConfigureTestServices(services =>
+        {
+            services.AddSingleton(Entities.Object);
+            services.AddSingleton(Callers.Proxy);   // registered once; forwards to the current test's double
+        });
+}
+```
+
+```csharp
+public sealed class CreateDocumentContractTests
+    : SharedHostTest<DocumentsFactory>, IClassFixture<DocumentsFactory>
+{
+    public CreateDocumentContractTests(DocumentsFactory fixture) : base(fixture) { }
+
+    [Fact]
+    public async Task CreateDocument_WithValidInput_ReturnsCreatedAndPersists()
+    {
+        // Arrange — the fixture is already reset; set only what this test needs; FakeTimeProvider
+        Fixture.Callers.Set(new FixedCallerResolver());
+        var client = Fixture.CreateClient();
+        var request = new CreateDocumentRequestBuilder().Build();
+
+        // Act
+        var response = await client.PostAsJsonAsync("/api/documents", request);
+
+        // Assert — behaviour (HTTP contract + persistence side effect)
+        response.StatusCode.Should().Be(HttpStatusCode.Created);
+        var created = await response.Content.ReadFromJsonAsync<Document>();
+        created!.Id.Should().NotBeNullOrEmpty();
+        var persisted = await Fixture.GetRepository().GetByIdAsync(created.Id);
+        persisted!.Name.Should().Be(request.Name);
+    }
 }
 ```
 

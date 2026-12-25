@@ -31,11 +31,11 @@ name: nightly-health
 
 on:
   schedule:
-    - cron: '0 6 * * *'  # daily 06:00 UTC (~02:00 ET, ~23:00 PT prev day)
+    - cron: '40 9 * * *'  # daily 09:40 UTC (~05:40 ET, ~02:40 PT)
     # Weekly: ONLY the duplication-sweep job runs on this cron. Every daily job (and the
-    # alerts / report jobs) carries `if: github.event.schedule != '0 7 * * 1' && ...`;
+    # alerts / report jobs) carries `if: github.event.schedule != '40 10 * * 1' && ...`;
     # keep that string in sync if this cron changes.
-    - cron: '0 7 * * 1'  # Mondays 07:00 UTC
+    - cron: '40 10 * * 1'  # Mondays 10:40 UTC
   workflow_dispatch:
     inputs:
       duplication_sweep_only:
@@ -59,10 +59,9 @@ on:
         type: boolean
         default: false
 
+# Read only. A job that writes says so itself: `bundle-size` (contents), `report`, `alerts` and `duplication-sweep` (issues).
 permissions:
-  contents: write   # for optional baseline update commit
-  issues: write     # for tracking issue
-  pull-requests: read
+  contents: read
 
 concurrency:
   group: nightly-health
@@ -90,6 +89,10 @@ jobs:
   # KEEP THE SHARD FILTERS IN SYNC with `full-unit-tests-shard` in
   # ci-tier2-advisory.yml and with `coverage-shard` below: `rest` is the complement
   # of the named shards, so a test in a new namespace always runs somewhere.
+  # Two allowed differences: the PR run leaves out the two seam namespaces, which Tier 1
+  # runs (these nightly legs keep them), and it runs `api-office`, `api-insights-integration`,
+  # `office-version-save` and `api-seam` as the one shard `api-integration`. Do not merge
+  # them here: each runs three times, and the coverage shards are slower.
   # Enforced by TestShardFilterSyncGuardTests (ArchTests). 2026-11-30 (#3255): mirrored
   # the PR run's `office-version-save` split out of `api-insights-integration`.
   #
@@ -106,8 +109,8 @@ jobs:
   # -------------------------------------------------------------------------
   flake-hunt-run:
     name: Flake hunt run ${{ matrix.run }} / ${{ matrix.shard }}
-    if: github.event.schedule != '0 7 * * 1' && !inputs.duplication_sweep_only
-    runs-on: ubuntu-latest
+    if: github.event.schedule != '40 10 * * 1' && !inputs.duplication_sweep_only
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci' || 'ubuntu-latest' }}
     # Measured 2026-10-13 (run 38432551839): 6.7-12.9 min per leg including a ~3 min
     # build. Cap = ~2x the slowest leg.
     timeout-minutes: 30
@@ -181,8 +184,8 @@ jobs:
     needs: flake-hunt-run
     # Analyse whatever TRX exist even when a leg timed out: a partial answer plus a
     # loud "incomplete" beats the silence the old single job produced.
-    if: always() && github.event.schedule != '0 7 * * 1' && !inputs.duplication_sweep_only
-    runs-on: ubuntu-latest
+    if: always() && github.event.schedule != '40 10 * * 1' && !inputs.duplication_sweep_only
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci-light' || 'ubuntu-latest' }}
     timeout-minutes: 10
     outputs:
       flakes_found: ${{ steps.analyze.outputs.flakes_found }}
@@ -306,9 +309,11 @@ jobs:
   # -------------------------------------------------------------------------
   bundle-size:
     name: Bundle size drift
-    if: github.event.schedule != '0 7 * * 1' && !inputs.duplication_sweep_only
-    runs-on: ubuntu-latest
+    if: github.event.schedule != '40 10 * * 1' && !inputs.duplication_sweep_only
+    runs-on: ubuntu-latest  # stays hosted; reason: HostedJobs in WorkflowRunnerPolicyGuardTests.cs
     timeout-minutes: 30
+    permissions:
+      contents: write   # the optional baseline update commit
     outputs:
       drift_summary: ${{ steps.measure.outputs.drift_summary }}
       regressions_found: ${{ steps.measure.outputs.regressions_found }}
@@ -450,8 +455,8 @@ jobs:
   # -------------------------------------------------------------------------
   vuln-scan:
     name: Vulnerability scan
-    if: github.event.schedule != '0 7 * * 1' && !inputs.duplication_sweep_only
-    runs-on: ubuntu-latest
+    if: github.event.schedule != '40 10 * * 1' && !inputs.duplication_sweep_only
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci' || 'ubuntu-latest' }}
     timeout-minutes: 20
     outputs:
       vuln_summary: ${{ steps.scan.outputs.vuln_summary }}
@@ -532,8 +537,8 @@ jobs:
   # -------------------------------------------------------------------------
   full-integration:
     name: Full integration tests (Tier 3)
-    if: github.event.schedule != '0 7 * * 1' && !inputs.duplication_sweep_only
-    runs-on: ubuntu-latest
+    if: github.event.schedule != '40 10 * * 1' && !inputs.duplication_sweep_only
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci' || 'ubuntu-latest' }}
     timeout-minutes: 45
     outputs:
       passed_count: ${{ steps.run.outputs.passed_count }}
@@ -626,8 +631,8 @@ jobs:
   # -------------------------------------------------------------------------
   coverage-shard:
     name: Coverage shard ${{ matrix.shard }}
-    if: github.event.schedule != '0 7 * * 1' && !inputs.duplication_sweep_only
-    runs-on: ubuntu-latest
+    if: github.event.schedule != '40 10 * * 1' && !inputs.duplication_sweep_only
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci' || 'ubuntu-latest' }}
     # Measured 2026-10-13 (run 38432551839): 4.5-20.4 min per shard (api-seam is the
     # slowest). Cap = ~2x the slowest shard.
     timeout-minutes: 45
@@ -669,6 +674,11 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
           SHARD_FILTER: ${{ matrix.filter }}
+          # The BFF host ledger (tests/unit/Sprk.Bff.Api.Tests/TestInfrastructure/TestHostStartLedger.cs) rides on
+          # this existing run: it appends one line per host the tests start, no extra test run. One file per shard;
+          # the `host-budget` job compares them with tests/unit/Sprk.Bff.Api.Tests/host-budget.json.
+          # Unused by the other-projects leg (no Sprk.Bff.Api.Tests assembly there).
+          SPRK_TEST_HOST_LEDGER: ${{ runner.temp }}/host-ledger-${{ matrix.shard }}.tsv
         run: |
           set -uo pipefail
           # coverage observation NEVER blocks even on test failures
@@ -717,12 +727,22 @@ jobs:
           path: coverage-results/
           retention-days: 14
 
+      # The shard's host ledger, for the `host-budget` job (a few hundred KB; absent for other-projects).
+      - name: Upload host ledger
+        if: always() && matrix.shard != 'other-projects'
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-host-ledger-${{ matrix.shard }}
+          path: ${{ runner.temp }}/host-ledger-${{ matrix.shard }}.tsv
+          if-no-files-found: ignore
+          retention-days: 14
+
   coverage-observation:
     name: Coverage observation (Tier 3, never a gate)
     needs: coverage-shard
     # Aggregate whatever shards finished; a missing shard is reported as incomplete.
-    if: always() && github.event.schedule != '0 7 * * 1' && !inputs.duplication_sweep_only
-    runs-on: ubuntu-latest
+    if: always() && github.event.schedule != '40 10 * * 1' && !inputs.duplication_sweep_only
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci-light' || 'ubuntu-latest' }}
     timeout-minutes: 10
     outputs:
       coverage_pct: ${{ steps.measure.outputs.coverage_pct }}
@@ -794,13 +814,71 @@ jobs:
           retention-days: 30
 
   # -------------------------------------------------------------------------
+  # host-budget: compares the BFF host ledger the coverage shards wrote with the checked-in budget
+  # (bff-test-host-sharing-r1, FR-13). A test class that starts more BFF hosts than its row in
+  # tests/unit/Sprk.Bff.Api.Tests/host-budget.json (default 1) fails this job and raises the
+  # nightly-health/host-budget alert. NO test run and NO build here: it only reads the ledgers the
+  # coverage-shard job already collected, so the nightly cost is a checkout and a few seconds of
+  # PowerShell. Not run per PR (PR CI cost is unchanged). The same job runs the Pester tests of the comparison
+  # script and of Invoke-TestLeakCheck.ps1 (fake dotnet, no build), because the PR-side Pester job
+  # (ci-standalone-checks.yml) does not list them.
+  # -------------------------------------------------------------------------
+  host-budget:
+    name: Test host budget
+    needs: coverage-shard
+    # Compare whatever the shards left: a shard that failed its tests still wrote its ledger.
+    if: always() && needs.coverage-shard.result != 'skipped' && github.event.schedule != '40 10 * * 1' && !inputs.duplication_sweep_only
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci-light' || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    steps:
+      - name: Checkout (script, budget and tests only)
+        uses: actions/checkout@v6
+        with:
+          sparse-checkout: |
+            /scripts/quality/Compare-TestHostBudget.ps1
+            /tests/scripts/Compare-TestHostBudget.Tests.ps1
+            /scripts/quality/Invoke-TestLeakCheck.ps1
+            /tests/scripts/Invoke-TestLeakCheck.Tests.ps1
+            /tests/unit/Sprk.Bff.Api.Tests/host-budget.json
+            /tests/unit/Sprk.Bff.Api.Tests/TestInfrastructure/TestHostStartLedger.cs
+          sparse-checkout-cone-mode: false
+
+      - name: Download host ledgers
+        continue-on-error: true  # nothing downloaded is judged by the comparison below (exit 2), not here
+        uses: actions/download-artifact@v4
+        with:
+          pattern: nightly-host-ledger-*
+          merge-multiple: true  # each file is named for its shard, so none collide
+          path: host-ledgers
+
+      - name: Compare host counts with the budget
+        shell: pwsh
+        run: |
+          # -MinLedgerFiles = the Sprk.Bff.Api.Tests shards of coverage-shard (every shard except
+          # other-projects). KEEP IN SYNC with that matrix; a shard that left no ledger fails here.
+          ./scripts/quality/Compare-TestHostBudget.ps1 `
+            -LedgerPath 'host-ledgers/host-ledger-*.tsv' `
+            -MinLedgerFiles 6 `
+            -SummaryPath $env:GITHUB_STEP_SUMMARY
+          exit $LASTEXITCODE
+
+      - name: Comparison and leak-check script tests (Pester)
+        if: always()
+        shell: pwsh
+        run: |
+          Install-Module Pester -MinimumVersion 5.5.0 -MaximumVersion 5.99.99 -Scope CurrentUser -Force -SkipPublisherCheck
+          Import-Module Pester -MinimumVersion 5.5.0 -MaximumVersion 5.99.99
+          $r = Invoke-Pester -Path tests/scripts/Compare-TestHostBudget.Tests.ps1, tests/scripts/Invoke-TestLeakCheck.Tests.ps1 -Output Detailed -PassThru
+          if ($r.FailedCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
+
+  # -------------------------------------------------------------------------
   # trivy-fs: Tier 3 — full filesystem vulnerability scan.
   # Complements the lighter PR-level vuln-scan job above.
   # -------------------------------------------------------------------------
   trivy-fs:
     name: Trivy filesystem scan (Tier 3)
-    if: github.event.schedule != '0 7 * * 1' && !inputs.duplication_sweep_only
-    runs-on: ubuntu-latest
+    if: github.event.schedule != '40 10 * * 1' && !inputs.duplication_sweep_only
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci-light' || 'ubuntu-latest' }}
     timeout-minutes: 20
     outputs:
       high_or_critical_count: ${{ steps.parse.outputs.high_or_critical_count }}
@@ -815,6 +893,7 @@ jobs:
         # so the step never ran and the nightly job was red every night.
         uses: aquasecurity/trivy-action@v0.36.0
         with:
+          cache: ${{ vars.CI_SELF_HOSTED != 'true' }}
           scan-type: 'fs'
           scan-ref: '.'
           format: 'json'
@@ -855,8 +934,8 @@ jobs:
   # -------------------------------------------------------------------------
   dep-audit:
     name: Dependency audit (Tier 3, full transitive)
-    if: github.event.schedule != '0 7 * * 1' && !inputs.duplication_sweep_only
-    runs-on: ubuntu-latest
+    if: github.event.schedule != '40 10 * * 1' && !inputs.duplication_sweep_only
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci' || 'ubuntu-latest' }}
     timeout-minutes: 20
     outputs:
       vuln_count: ${{ steps.audit.outputs.vuln_count }}
@@ -909,11 +988,11 @@ jobs:
               ' 2>/dev/null || echo 0) && \
               echo "$pkg_dir: $vulns" && \
               total=$((total + vulns)) && \
-              echo "total=$total" > /tmp/npm-audit-total
+              echo "total=$total" > "$RUNNER_TEMP/npm-audit-total"
             )
             # Re-read total (subshell side-effect workaround)
-            if [ -f /tmp/npm-audit-total ]; then
-              total=$(cat /tmp/npm-audit-total | sed 's/total=//')
+            if [ -f "$RUNNER_TEMP/npm-audit-total" ]; then
+              total=$(cat "$RUNNER_TEMP/npm-audit-total" | sed 's/total=//')
             fi
           done < <(find . -name package-lock.json -not -path '*/node_modules/*' 2>/dev/null)
           echo "npm_count=$total" >> "$GITHUB_OUTPUT"
@@ -946,8 +1025,8 @@ jobs:
   # -----------------------------------------------------------------------
   graph-app-role-parity:
     name: Graph App-Role Parity (UAMI SP vs GraphAppRoles.cs)
-    if: github.event.schedule != '0 7 * * 1' && !inputs.duplication_sweep_only
-    runs-on: ubuntu-latest
+    if: github.event.schedule != '40 10 * * 1' && !inputs.duplication_sweep_only
+    runs-on: ubuntu-latest  # stays hosted; reason: HostedJobs in WorkflowRunnerPolicyGuardTests.cs
     # Advisory during rollout window (per r3 deferral doc — do NOT flip
     # blocking until zero-findings baseline holds ≥ 7 nightly runs). The advisory
     # behaviour is `continue-on-error` on the STEPS below, not on this job: a job-level
@@ -1054,14 +1133,69 @@ jobs:
           echo "failed=${failed}" >> "$GITHUB_OUTPUT"
 
   # -------------------------------------------------------------------------
+  # secret-scan-history: gitleaks over every commit of every branch
+  # (ci-self-hosting-r1 task 021, spec FR-09). The Router's `secret-scan` job
+  # sees only new commits; this one catches what a newer rule set or allow-list
+  # now reports in old ones. It stays failing until each finding is dealt with.
+  # Run logs of a public repository are public, so the scan runs only once the
+  # repository is private; until then the job says so and passes.
+  # -------------------------------------------------------------------------
+  secret-scan-history:
+    name: Secret scan (full history)
+    if: github.event.schedule != '40 10 * * 1' && !inputs.duplication_sweep_only
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci' || 'ubuntu-latest' }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      # Pinned release; keep in step with ci-router.yml and scripts/quality/install-gitleaks.ps1.
+      GITLEAKS_VERSION: '8.30.1'
+      GITLEAKS_SHA256: '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Install gitleaks (pinned release, checksum verified)
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -sSfL --retry 3 -o "$RUNNER_TEMP/$archive" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${archive}"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/$archive" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/gitleaks"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/gitleaks" gitleaks
+          echo "$RUNNER_TEMP/gitleaks" >> "$GITHUB_PATH"
+
+      - name: Scan every commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SECRET_SCAN_LOCATIONS: 'true'
+        run: |
+          set -euo pipefail
+          # Asked of the API, not the event: a scheduled run's payload does not carry the visibility. An error fails the job.
+          private=$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)
+          case "$private" in
+            true) sh scripts/quality/secret-scan.sh history ;;
+            false) echo "::notice::The history scan starts when the repository is private." ;;
+            *) echo "::error::cannot read the repository's visibility"; exit 1 ;;
+          esac
+
+  # -------------------------------------------------------------------------
   # report: create/update single tracking issue
   # -------------------------------------------------------------------------
   report:
     name: Update tracking issue
     needs: [flake-hunt, bundle-size, vuln-scan, full-integration, coverage-observation, trivy-fs, dep-audit, graph-app-role-parity]
-    if: always() && github.event.schedule != '0 7 * * 1' && !inputs.duplication_sweep_only
-    runs-on: ubuntu-latest
+    if: always() && github.event.schedule != '40 10 * * 1' && !inputs.duplication_sweep_only
+    runs-on: ubuntu-latest  # stays hosted; reason: HostedJobs in WorkflowRunnerPolicyGuardTests.cs
     timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write     # the tracking issue
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -1212,9 +1346,9 @@ jobs:
   # -------------------------------------------------------------------------
   alerts:
     name: Alert ${{ matrix.check }}
-    needs: [flake-hunt-run, flake-hunt, bundle-size, vuln-scan, full-integration, coverage-shard, coverage-observation, trivy-fs, dep-audit, graph-app-role-parity]
-    if: always() && github.event.schedule != '0 7 * * 1' && !inputs.duplication_sweep_only
-    runs-on: ubuntu-latest
+    needs: [flake-hunt-run, flake-hunt, bundle-size, vuln-scan, full-integration, coverage-shard, coverage-observation, host-budget, trivy-fs, dep-audit, graph-app-role-parity, secret-scan-history]
+    if: always() && github.event.schedule != '40 10 * * 1' && !inputs.duplication_sweep_only
+    runs-on: ubuntu-latest  # stays hosted; reason: HostedJobs in WorkflowRunnerPolicyGuardTests.cs
     timeout-minutes: 5
     permissions:
       contents: read
@@ -1239,12 +1373,18 @@ jobs:
             jobs: full-integration
           - check: nightly-health/coverage-observation
             jobs: coverage-shard coverage-observation
+          # A test class started more BFF hosts than tests/unit/Sprk.Bff.Api.Tests/host-budget.json allows
+          # (bff-test-host-sharing-r1). The job's own output names the classes.
+          - check: nightly-health/host-budget
+            jobs: host-budget
           - check: nightly-health/trivy-fs
             jobs: trivy-fs
           - check: nightly-health/dep-audit
             jobs: dep-audit
           - check: nightly-health/graph-app-role-parity
             jobs: graph-app-role-parity
+          - check: secret-scan-history
+            jobs: secret-scan-history
           # Not a job result: decided from knowledge/REFRESH-LOG.md in the decide step.
           # Named monthly/ because it tracks a monthly ritual (it is evaluated nightly,
           # which is cheap and lets the alert close the day the log gets a new entry).
@@ -1421,8 +1561,8 @@ jobs:
   # ---------------------------------------------------------------------------
   duplication-sweep:
     name: Duplication sweep (weekly, jscpd, never a gate)
-    if: github.event.schedule == '0 7 * * 1' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
+    if: github.event.schedule == '40 10 * * 1' || github.event_name == 'workflow_dispatch'
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci-light' || 'ubuntu-latest' }}
     timeout-minutes: 20
     permissions:
       contents: read

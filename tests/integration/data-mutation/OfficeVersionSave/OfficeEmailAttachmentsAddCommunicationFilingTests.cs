@@ -6,6 +6,7 @@ using System.Text.Json.Nodes;
 using FluentAssertions;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Tests.Api.Office;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
@@ -23,7 +24,15 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 /// </remarks>
 [Trait("status", "task-143-word-add-in-r1")]
 public class OfficeEmailAttachmentsAddCommunicationFilingTests
+    : SharedHostTest<OfficeVersionSaveSharedHost>, IClassFixture<OfficeVersionSaveSharedHost>
 {
+    // bff-test-host-sharing-r1 task 011: one host for the class; each test takes a fresh world (Fixture.UseNewWorld()), and the
+    // fixture empties the distributed cache between tests, so the IdempotencyFilter replays nothing an earlier test cached.
+    public OfficeEmailAttachmentsAddCommunicationFilingTests(OfficeVersionSaveSharedHost fixture)
+        : base(fixture)
+    {
+    }
+
     private const string RfcId = "<CAF0-143-comm-filing@mail.example.com>";
     private const string A = "Settlement terms.pdf";
     private const string B = "Exhibit A.pdf";
@@ -47,9 +56,8 @@ public class OfficeEmailAttachmentsAddCommunicationFilingTests
     [Fact]
     public async Task AddNamingX_UnderAnEmlFiledOnlyThroughItsCommunicationToX_QueuesTheAttachments_FiledToX()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var emlId = await UnfiledEmlWithCommunication(client, world);
         FileCommunicationTo(world, MatterX);
 
@@ -67,9 +75,8 @@ public class OfficeEmailAttachmentsAddCommunicationFilingTests
     [Fact]
     public async Task AddWithNoRecord_UnderAnEmlWhoseCommunicationIsFiledToNothing_StillQueues()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var emlId = await UnfiledEmlWithCommunication(client, world);
 
         var response = await client.SendAsync(Add(emlId, new[] { B }, target: null, "add-truly-unfiled"));
@@ -84,9 +91,8 @@ public class OfficeEmailAttachmentsAddCommunicationFilingTests
     [Fact]
     public async Task AddWithNoRecord_UnderAnEmlFiledOnlyThroughItsCommunication_IsRefused_AndQueuesNothing()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var emlId = await UnfiledEmlWithCommunication(client, world);
         FileCommunicationTo(world, MatterX);
         var jobsBefore = world.Jobs.Count;
@@ -102,9 +108,8 @@ public class OfficeEmailAttachmentsAddCommunicationFilingTests
     [Fact]
     public async Task AddNamingX_UnderAnEmlWhoseCommunicationIsFiledToY_IsRefused_AndQueuesNothing()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var emlId = await UnfiledEmlWithCommunication(client, world);
         FileCommunicationTo(world, MatterY);
 
@@ -118,9 +123,8 @@ public class OfficeEmailAttachmentsAddCommunicationFilingTests
     [Fact]
     public async Task AddNamingX_WhenTheCommunicationCannotBeRead_IsRefusedRetryably_AndQueuesNothing()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var emlId = await UnfiledEmlWithCommunication(client, world);
         FileCommunicationTo(world, MatterX);
         world.FaultingCommunicationReads.Add(CommunicationId);
@@ -135,9 +139,8 @@ public class OfficeEmailAttachmentsAddCommunicationFilingTests
     [Fact]
     public async Task AddWithNoRecord_WhenTheCommunicationCannotBeRead_IsRefused_AndQueuesNothing()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var emlId = await UnfiledEmlWithCommunication(client, world);
         world.FaultingCommunicationReads.Add(CommunicationId);
 
@@ -152,9 +155,8 @@ public class OfficeEmailAttachmentsAddCommunicationFilingTests
     public async Task AnEmlsOwnLink_Wins_OverItsCommunication()
     {
         // Filed to X by its own link, its communication to Y: the own link decides (the communication is not read).
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var emlId = await UnfiledEmlWithCommunication(client, world);
         world.Documents[emlId].MatterId = MatterX.EntityId;
         FileCommunicationTo(world, MatterY);

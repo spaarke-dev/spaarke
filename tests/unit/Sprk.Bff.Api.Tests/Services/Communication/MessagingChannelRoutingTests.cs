@@ -1,11 +1,8 @@
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 using Moq;
-using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Infrastructure.Graph;
 using Sprk.Bff.Api.Services.Communication;
-using Sprk.Bff.Api.Services.Communication.Acs;
 using Sprk.Bff.Api.Services.Communication.Channels;
 using Sprk.Bff.Api.Services.Communication.Models;
 using Xunit;
@@ -28,11 +25,7 @@ public class MessagingChannelRoutingTests
         new(new EmlGenerationService(Mock.Of<ILogger<EmlGenerationService>>()));
 
     private static MessagingChannelSender MessagingSender() =>
-        new(
-            Mock.Of<IAcsIdentityService>(),
-            Mock.Of<IAcsThreadService>(),
-            Options.Create(new AcsOptions { Endpoint = "https://unit.communication.azure.com" }),
-            Mock.Of<ILogger<MessagingChannelSender>>());
+        new(Mock.Of<ILogger<MessagingChannelSender>>());
 
     private static CommunicationChannelDispatcher BothChannelsDispatcher() =>
         new(

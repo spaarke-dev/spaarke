@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="300" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>`sprk_event` columns script (stamps, block, intake, outcome, source Engine = 5)</title>
+    <phase>1 Phase 1 build - data and schema</phase>
+    <gate>script only; live apply in 700</gate>
+    <status>completed</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Additive schema script and doc, no code surface and no live change; STANDARD per task-create Step 3.5.5 (Dataverse schema script).</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Well-specified literal work against a closed acceptance list with a reference to copy (task-create Step 3.5.5b default).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W02c</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>010</deps>
+    <tags>dataverse, fields</tags>
+    <estimated-effort>4-6 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Write the idempotent script that adds the engine columns to `sprk_event`: `sprk_rulekey`, `sprk_ruleversion`, `sprk_releaseid`, `sprk_contenthash`; the block id (per the task 010 decision: an `sprk_eventset` lookup or a column), `sprk_memberkey`, `sprk_closuregroup`; `sprk_sourceaction` (self-lookup), `sprk_runid`, `sprk_completionoutcome`, `sprk_intentkey` (an alternate key over the task 106 `intentId`, the atomic claim task 402 uses); the intake columns (channel, confidence band, candidate id); and the `sprk_source` option Engine = 5. Update the data-model doc.</prompt>
+  <role>SPAARKE Dataverse schema engineer. Expert in PowerShell and the Dataverse Web API. Follow ADRs strictly.</role>
+  <goal>`scripts/rules/Deploy-RulesEventSchema.ps1` with `-WhatIf` and `docs/data-model/sprk_event-related-tables.md` updated; no live environment changed.</goal>
+
+  <context>
+    <background>FR-14, NFR-07. None of the existing `sprk_event` columns carry rule provenance (discovery schema gaps), so outcomes cannot be stamped without these. Design 5.2 and the task 010 note.</background>
+    <relevant-files>
+      <file role="new">scripts/rules/Deploy-RulesEventSchema.ps1</file>
+      <file role="modify">docs/data-model/sprk_event-related-tables.md</file>
+      <file role="canonical-reference">scripts/Add-*Column.ps1 and scripts/Deploy-NotificationOutboxEntity.ps1 (script shape); .claude/skills/dataverse-create-schema/SKILL.md</file>
+      <file role="canonical-reference">scripts/Check-SprkEventTodoFieldDeps.ps1 and scripts/Check-SprkEventFormViewDeps.ps1 (confirm no form or view breaks; read-only mode if supported)</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/notes/block-id-and-field-writes.md (task 010 decision)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="010" status="pending">Block-id decision and field-write inventory.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: `sprk_source`. Add only the option value Engine = 5. Never reuse value 4, which is onboarding's Migration value; if 4 is not yet defined, do not define it either: leave it to onboarding.</constraint>
+    <constraint source="project">Scope: the block id column. Follow the task 010 decision (an `sprk_eventset` lookup or a column); do not choose on your own.</constraint>
+    <constraint source="project">Scope: the schema script. Additive and idempotent only (no column or table deletes, no type changes): check existence before every create, modelled on `scripts/ebilling/Deploy-EbillingPolicyStoreSchema.ps1`, `scripts/Add-*Column.ps1` and `scripts/Deploy-NotificationOutboxEntity.ps1`. It takes the environment URL as a parameter and supports `-WhatIf`.</constraint>
+    <constraint source="project">Scope: live environments. This task writes the script only and changes no live environment; the live apply happens in the deploy tasks 700/701.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>.claude/skills/dataverse-create-schema/SKILL.md</file>
+      <file>.claude/constraints/data.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>docs/data-model/sprk_event-related-tables.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/block-id-and-field-writes.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Write the script with `-WhatIf` and existence checks before every create (including the `sprk_intentkey` alternate key and the Engine = 5 option).</step>
+    <step order="2">Review the column list against design 5.2 and the task 010 decision.</step>
+    <step order="3">Update the data-model doc.</step>
+    <step order="4">Run the dependency check scripts in read-only mode if they support it.</step>
+    <step order="5">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable. Then run `pwsh scripts/check-task-status-drift.ps1`.</step>
+    <step order="6">If anything deviated from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If Engine = 5 collides with an existing `sprk_source` value, STOP and escalate.</trigger>
+    <trigger>If task 010 has not decided the block id, STOP and escalate.</trigger>
+    <trigger>Live DEV change: needs owner OK before executing. If proving idempotency would require running the script against a real environment (even a scratch one), STOP and get the owner's yes in chat first; otherwise prove it by reviewing the existence checks.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>The existing `sprk_event` columns, none of which carry rule provenance.</existing>
+    <extension>Yes: `sprk_event` is extended by columns; no new table.</extension>
+    <cost-of-doing-nothing>Outcomes cannot be stamped (FR-14, NFR-07).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="terminal">Run shell commands (pwsh, git read-only)</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">scripts/rules/Deploy-RulesEventSchema.ps1</output>
+    <output type="docs">docs/data-model/sprk_event-related-tables.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">`-WhatIf` lists every column above with its type, and lists the `sprk_intentkey` alternate key.</criterion>
+    <criterion testable="true">The script is idempotent: a second run reports no changes (proved by code review of the existence checks, or against a scratch environment only with owner OK).</criterion>
+    <criterion testable="true">Negative: `sprk_source` gains only value 5; value 4 is neither defined nor reused.</criterion>
+    <criterion testable="true">The data-model doc lists every new column.</criterion>
+    <criterion testable="true">Negative: no live environment is changed by this task.</criterion>
+  </acceptance-criteria>
+
+  <notes>Live apply is task 700. Script: scripts/rules/Deploy-RulesEventSchema.ps1 (modes -PlanOnly offline, -WhatIf read-only, -Apply, -Verify). 20 columns on sprk_event, alternate key sprk_event_intentkey on sprk_intentkey, sprk_source Engine = 5 (value 4 untouched). Block id is the text column sprk_blockid (task 010, U-09). Added per coordinator: sprk_engineversion, sprk_calendarversion, sprk_familystatus (Active/Dormant/Superseded), sprk_sourcedocument (lookup to sprk_document, as sprk_ruleset), sprk_confirmationstate (Pending/Confirmed/Corrected/Auto-created/Dismissed, derived from FR-28/FR-36 gate actions; design lists no enumeration). Not added: separate date-library version, numeric extraction confidence, family sequence. Proof: tests/scripts/Deploy-RulesEventSchema.Tests.ps1 (15 pass, in-memory Dataverse, seeding proof run); no environment contacted. Task 305: register every stamp column as WriterOnlyColumns for sprk_event: sprk_rulekey, sprk_ruleversion, sprk_releaseid, sprk_contenthash, sprk_engineversion, sprk_calendarversion, sprk_sourceaction, sprk_runid, sprk_fieldprovenance, sprk_blockid, sprk_memberkey, sprk_closuregroup, sprk_familystatus, sprk_intentkey, sprk_candidateid, sprk_sourcedocument, sprk_confirmationstate (sprk_completionoutcome, sprk_intakechannel and sprk_confidenceband follow the engine and intake paths; decide there).
+  rework: none task 300</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -11,6 +11,9 @@ namespace Spaarke.ArchTests;
 /// each unit's default owner team). That is sound only because nothing the decision commit runs creates,
 /// changes or deletes a <c>team</c> or <c>businessunit</c> row, or moves a user to another unit. This guard fails any such write
 /// anywhere in the BFF except the known writers listed in <see cref="KnownWriters"/>, each off the commit path.
+/// bff-performance-r1 task 010 (FR-06) relies on it too: the email send route keeps the same answers for its request and the
+/// <c>CommunicationPostSend</c> job for one run, so neither path may write a team or business unit either (both are inside the
+/// scanned tree; neither reaches a known writer).
 /// </summary>
 /// <remarks>
 /// <para><b>Scope.</b> Every <c>.cs</c> file under <c>src/server/api/Sprk.Bff.Api</c> (no build output), parsed with Roslyn. The

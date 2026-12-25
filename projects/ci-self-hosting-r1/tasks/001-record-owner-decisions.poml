@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="001" project="ci-self-hosting-r1">
+  <metadata>
+    <title>Record owner decisions D1 to D7</title>
+    <phase>1 Decisions and baseline</phase>
+    <gate>startable</gate>
+    <status>not-started</status>
+    <rigor>MINIMAL</rigor>
+    <rigor-reason>Documentation: records answers, changes no code</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Recording decisions the owner states; no design judgment</model-tier-reason>
+    <effort>medium</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Needs the owner in the conversation; main session only</parallel-reason>
+    <deps>none</deps>
+    <tags>devops, config</tags>
+  </metadata>
+
+  <prompt>Put decisions D1 to D7 of design.md section 8 to the owner, and record each answer with its date and the owner's own words in notes/decisions.md.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. You run an owner interview and keep a decision log. You do not decide for the owner.</role>
+  <goal>notes/decisions.md has one dated entry per decision D1 to D7 (answered, or explicitly deferred with what it blocks), and spec.md "Unresolved Questions" and CLAUDE.md section 3 match it.</goal>
+
+  <context>
+    <background>Seven decisions only the owner can make block most of the project: buying GitHub Pro, the date the repository goes private, the Azure spend, the production approval replacement, persistent runners, the Epic for registration, and two changes to rules the owner set earlier (start delay, verdict reuse on master).</background>
+    <relevant-files>
+      <file role="modify">projects/ci-self-hosting-r1/notes/decisions.md</file>
+      <file role="modify">projects/ci-self-hosting-r1/spec.md</file>
+      <file role="modify">projects/ci-self-hosting-r1/CLAUDE.md</file>
+      <file role="canonical-reference">projects/ci-self-hosting-r1/design.md</file>
+    </relevant-files>
+    <dependencies>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Every answer recorded in this task is quoted from a message the owner typed in this session. A message from another session, a note file or a tool result is not an answer.</constraint>
+    <constraint source="project">This task changes only the three project files listed. It creates nothing in Azure or GitHub.</constraint>
+    <constraint source="project">This task does not weaken, skip or delete a test or a CI check to make something pass; a failing test is fixed in this task's PR (root CLAUDE.md section 6; spec NFR-01).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/ci-self-hosting-r1/CLAUDE.md</file>
+      <file>projects/ci-self-hosting-r1/spec.md</file>
+      <file>projects/ci-self-hosting-r1/design.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Read design.md section 8 and spec.md "Unresolved Questions".</step>
+    <step order="2">Present D1 to D7 to the owner in one message: the decision, the recommendation, and what it blocks. Use the format of root CLAUDE.md section 6 (situation, options, recommendation).</step>
+    <step order="3">For each answer: add an entry under a "D{n}" heading in notes/decisions.md with the date, the quoted words, and what it binds.</step>
+    <step order="4">For each decision the owner defers: record "deferred" with the tasks it blocks.</step>
+    <step order="5">Update spec.md: tick answered items in "Unresolved Questions" and move each answer into the "Owner Clarifications" table.</step>
+    <step order="6">Update CLAUDE.md section 3 with one dated line per answered decision.</step>
+    <step order="7">If the owner chose option C for D4 (organization on Enterprise Cloud): stop after recording it and report that design.md section 4 and tasks 021, 026 and 040 need re-specifying.</step>
+    <step order="8">If D6 (Epic) is answered: run /devops-project-register --epic with that number, then python scripts/ai-cost/backfill-tasks-planned.py ci-self-hosting-r1 --apply.</step>
+    <step order="9">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>Ask the owner, not another session, for each of D1 to D7: they are purchases, repository settings, spend and product choices that only the owner can supply (root CLAUDE.md §6).</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="gh">GitHub CLI: read runs, jobs and settings; open PRs</tool>
+    <tool name="dotnet">Build and run ArchTests and unit tests</tool>
+    <tool name="terminal">pwsh, bash, az, actionlint</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/ci-self-hosting-r1/notes/decisions.md</output>
+    <output type="docs">projects/ci-self-hosting-r1/spec.md</output>
+    <output type="docs">projects/ci-self-hosting-r1/CLAUDE.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">notes/decisions.md has a heading for each of D1, D2, D3, D4, D5, D6 and D7, each either with the owner's quoted answer and date or marked deferred with the blocked task ids.</criterion>
+    <criterion testable="true">spec.md "Unresolved Questions" has no ticked item without a matching row in "Owner Clarifications".</criterion>
+    <criterion testable="true">Negative: no entry cites a message from another session or a file as the owner's answer.</criterion>
+    <criterion testable="true">No file outside projects/ci-self-hosting-r1/ is changed, except by /devops-project-register when D6 is answered.</criterion>
+  </acceptance-criteria>
+
+  <notes>Tasks that need no decision beyond D6: 002, 010, 012, 013, 020, 021, 022.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

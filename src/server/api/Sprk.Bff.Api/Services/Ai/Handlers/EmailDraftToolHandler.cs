@@ -330,8 +330,11 @@ internal sealed class EmailDraftToolHandler : IToolHandler
         try
         {
             // Entity-set resolution under the USER's token (task-009 pattern): a user for whom
-            // the communication table is invisible fails HERE, before any write is attempted.
-            var metaResponse = await _dataverse.GetAsync(
+            // the communication table is invisible fails HERE, before any write is attempted. Task 011: this call's metadata
+            // reads (this one and the write mapper's) are asked once per request (ChatToolMetadataReads); every other read,
+            // each access check and the create stay on the caller's own client.
+            var metadata = ChatToolMetadataReads.For(_dataverse, _httpContextAccessor);
+            var metaResponse = await metadata.GetAsync(
                 $"EntityDefinitions(LogicalName='{CommunicationTable}')?$select=EntitySetName,PrimaryIdAttribute",
                 cancellationToken).ConfigureAwait(false);
             if (!metaResponse.IsSuccess)
@@ -352,7 +355,7 @@ internal sealed class EmailDraftToolHandler : IToolHandler
             // regarding tables this tool accepts are child-class (sprk_analysis, sprk_invoice), so a draft
             // filed against an invoice would otherwise carry no matter stamp and be invisible to everyone
             // whose access comes from that matter.
-            IReadOnlyList<Sprk.Bff.Api.Services.Dataverse.CoreAncestorStamp> ancestorStamps = [];
+            IReadOnlyList<Spaarke.Dataverse.CoreAncestorStamp> ancestorStamps = [];
             Guid? caller = null;
             if (args.RegardingTable is not null && args.RegardingRecordId is { } ancestorTargetId)
             {
@@ -427,7 +430,7 @@ internal sealed class EmailDraftToolHandler : IToolHandler
 
             // Reuse the task-009 write mapper: metadata-driven lookup navigation-property
             // resolution for the regarding association, OData-annotation smuggling blocked.
-            var mapped = await DataverseWriteItemMapper.MapAsync(_dataverse, CommunicationTable, item, cancellationToken).ConfigureAwait(false);
+            var mapped = await DataverseWriteItemMapper.MapAsync(metadata, CommunicationTable, item, cancellationToken).ConfigureAwait(false);
             if (mapped.ValidationError is not null)
             {
                 return LogOutcome(context, args, Error(tool, mapped.ValidationError, ToolErrorCodes.ValidationFailed, startedAt), stopwatch);
@@ -997,7 +1000,7 @@ internal sealed class EmailDraftToolHandler : IToolHandler
 
     /// <summary>True when the draft's regarding, or an FR-26 stamp of it, is a record the resolver files children under.</summary>
     private static bool IsFiledUnderAnOwnershipParent(
-        EmailDraftArgs args, IReadOnlyList<Sprk.Bff.Api.Services.Dataverse.CoreAncestorStamp> ancestorStamps) =>
+        EmailDraftArgs args, IReadOnlyList<Spaarke.Dataverse.CoreAncestorStamp> ancestorStamps) =>
         (args.RegardingTable is { } table && args.RegardingRecordId is not null
             && Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver.IsOwnershipParent(table))
         || ancestorStamps.Any(s => Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver.IsOwnershipParent(s.EntityType));
@@ -1005,7 +1008,7 @@ internal sealed class EmailDraftToolHandler : IToolHandler
     private static JsonElement BuildCommunicationItem(
         EmailDraftArgs args,
         ChatInvocationContext context,
-        IReadOnlyList<Sprk.Bff.Api.Services.Dataverse.CoreAncestorStamp> ancestorStamps,
+        IReadOnlyList<Spaarke.Dataverse.CoreAncestorStamp> ancestorStamps,
         Guid? sender = null)
     {
         using var stream = new MemoryStream();

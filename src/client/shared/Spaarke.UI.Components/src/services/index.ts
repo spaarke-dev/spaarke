@@ -30,6 +30,15 @@ export {
   BffServerError,
 } from './BffDataverseClient';
 
+// BFF public feature flags (`GET /api/config`, anonymous; messaging-communication-app-r4 FR-11): one fetch per host
+// per page, false until loaded or on any failure. React 16-safe, so also exported from `pcf-safe.ts`.
+export {
+  fetchPublicFeatureFlags,
+  usePublicFeatureFlag,
+  MESSAGE_ATTACHMENTS_FEATURE_FLAG,
+  __resetPublicFeatureFlagsForTests,
+} from './publicFeatureFlags';
+
 export { AppInsightsService } from './AppInsightsService';
 export type { TelemetryConnectionStringProvider } from './AppInsightsService';
 export { reportClientError, setClientErrorTelemetryHook } from './reportClientError';
@@ -69,8 +78,6 @@ export type {
   SdapClientConfig,
   DriveItem,
   ParentEntityContext,
-  IndexFileRequest,
-  IndexFileResult,
   AttachDocumentFileResult,
 } from './sdap';
 
@@ -215,6 +222,7 @@ export { sendCommunication, SendCommunicationError } from './communicationApi';
 export type {
   SendCommunicationOptions,
   SendCommunicationResult,
+  SendMessageResult,
   ICommunicationApiClientOptions,
   ICommunicationAssociation,
   CommunicationBodyFormat,

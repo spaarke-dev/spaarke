@@ -20,6 +20,14 @@ public sealed class FinanceOptionsValidator : IValidateOptions<FinanceOptions>
 
         ValidateFileStore(options.FileStore ?? new FinanceFileStoreOptions(), failures);
 
+        // ebilling-r1 task 208 (DEF-018): a confidence is a fraction. Outside 0 to 1 the threshold sends every answer to review (above 1) or
+        // lets every answer through (below 0): a mistyped value would silently change the Invoice Review Queue.
+        if (options.ClassificationConfidenceThreshold < 0m || options.ClassificationConfidenceThreshold > 1m)
+        {
+            failures.Add($"{FinanceOptions.SectionName}:{nameof(FinanceOptions.ClassificationConfidenceThreshold)} must be between 0 and 1, "
+                + $"but is {options.ClassificationConfidenceThreshold}.");
+        }
+
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
     }
 

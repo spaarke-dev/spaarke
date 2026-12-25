@@ -665,7 +665,7 @@ public sealed class DocumentContainerRelocator
         _logger.LogInformation(
             "[DOCUMENT-ATTACH] document {DocumentId} -> {Drive}/{Item} (uploaded by its creator, in its derived container).",
             documentId, drive, item);
-        return PointerAttachResult.Attached(drive, item, alreadyAttached: false);
+        return PointerAttachResult.Attached(drive, item, alreadyAttached: false, facts.Name, facts.Size);
     }
 
     private PointerAttachResult NotTheUploader(Guid documentId, string drive, string item, Guid caller)
@@ -3945,11 +3945,16 @@ public enum PointerAttachOutcome
 }
 
 /// <summary>The result of <see cref="DocumentContainerRelocator.AttachFileAsync"/>.</summary>
+/// <param name="FileName">The attached item's name as Graph reported it during the checks (bff-performance-r1 FR-02: the
+/// queued index reads the extension from it). Set on a first attach only; null on a refusal and on a same-file replay.</param>
+/// <param name="FileSizeBytes">The attached item's size as Graph reported it, on a first attach only.</param>
 public sealed record PointerAttachResult(
-    PointerAttachOutcome Outcome, string? DriveId, string? ItemId, bool AlreadyAttached, string? Detail)
+    PointerAttachOutcome Outcome, string? DriveId, string? ItemId, bool AlreadyAttached, string? Detail,
+    string? FileName = null, long? FileSizeBytes = null)
 {
-    internal static PointerAttachResult Attached(string drive, string item, bool alreadyAttached)
-        => new(PointerAttachOutcome.Attached, drive, item, alreadyAttached, null);
+    internal static PointerAttachResult Attached(
+        string drive, string item, bool alreadyAttached, string? fileName = null, long? fileSizeBytes = null)
+        => new(PointerAttachOutcome.Attached, drive, item, alreadyAttached, null, fileName, fileSizeBytes);
 
     internal static PointerAttachResult Refused(PointerAttachOutcome outcome, string detail)
         => new(outcome, null, null, false, detail);

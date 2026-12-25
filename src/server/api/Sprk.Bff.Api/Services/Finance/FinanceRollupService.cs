@@ -26,7 +26,7 @@ namespace Sprk.Bff.Api.Services.Finance;
 /// <c>CallerRecordAccessProbe</c> precedent (task 130: the recalculate routes' post-check 404 and
 /// SignalReevaluationJob's logged roll-up fault are tested through it).
 /// <para>Task 165b-4: counted and pending spend come from the shared readers in <see cref="FinanceBaseValues"/>
-/// (<see cref="FinanceBaseValues.ReadCountedInvoicesAsync"/>, <see cref="FinanceBaseValues.ReadPendingSpendAsync"/>), the same ones the
+/// (<see cref="FinanceBaseValues.ReadCountedInvoicesAsync"/>; pending from <see cref="FinanceBaseValues.ReadPendingInvoicesAsync"/>, summed by <see cref="FinanceBaseValues.SumPending"/> into Pending Spend and the pending invoice count and bucketed by month into the timeline, task 207), the same ones the
 /// Signal evaluator and the finance tool use, so they decide only from server-written sources and cannot disagree. Every read goes through
 /// the application identity's <see cref="IGenericEntityService"/> (the same connection the earlier <c>ServiceClient</c> unwrap reached).</para>
 /// </remarks>
@@ -62,6 +62,7 @@ public class FinanceRollupService
     // Target field names on sprk_matter / sprk_project (from Dataverse schema)
     private const string Field_TotalSpendToDate = "sprk_totalspendtodate";
     private const string Field_PendingSpend = FinanceBaseValues.PendingSpendColumn;
+    private const string Field_PendingInvoiceCount = FinanceBaseValues.PendingInvoiceCountColumn;
     private const string Field_InvoiceCount = "sprk_invoicecount";
     private const string Field_MonthlySpendCurrent = "sprk_monthlyspendcurrent";
     private const string Field_TotalBudget = "sprk_totalbudget";
@@ -121,11 +122,12 @@ public class FinanceRollupService
             [Field_MonthlySpendTimeline] = timelineJson
         };
 
-    /// <summary>The Pending Spend payload (D-104), written in its own PATCH after <see cref="BuildRollupFields"/>'s: see
-    /// <see cref="WriteRollupAsync"/>.</summary>
-    internal static Dictionary<string, object?> BuildPendingSpendFields(decimal pendingSpend) => new()
+    /// <summary>The Pending Spend payload (D-104) and the number of invoices counted in it (task 205, EB-D-280), written in their own
+    /// one PATCH after <see cref="BuildRollupFields"/>'s: see <see cref="WriteRollupAsync"/>. One PATCH, so the two cannot disagree.</summary>
+    internal static Dictionary<string, object?> BuildPendingSpendFields(decimal pendingSpend, int pendingInvoiceCount) => new()
     {
-        [Field_PendingSpend] = pendingSpend
+        [Field_PendingSpend] = pendingSpend,
+        [Field_PendingInvoiceCount] = pendingInvoiceCount
     };
 
     /// <summary>
@@ -148,7 +150,7 @@ public class FinanceRollupService
         string parentEntityName,
         Guid parentId,
         Dictionary<string, object?> countedFields,
-        Func<CancellationToken, Task<decimal>> readPendingSpend,
+        Func<CancellationToken, Task<FinanceBaseValues.PendingSpendReading>> readPendingSpend,
         CancellationToken ct,
         Func<IReadOnlyCollection<string>, CancellationToken, Task<StoredRollup?>>? readStored = null)
     {
@@ -167,8 +169,8 @@ public class FinanceRollupService
 
         try
         {
-            var pendingSpend = await readPendingSpend(ct);
-            var pendingFields = BuildPendingSpendFields(pendingSpend);
+            var pending = await readPendingSpend(ct);
+            var pendingFields = BuildPendingSpendFields(pending.Amount, pending.InvoiceCount);
             if (readStored is not null && IsUnchanged(pendingFields, await readStored(pendingFields.Keys, ct)))
             {
                 return true;
@@ -337,12 +339,16 @@ public class FinanceRollupService
         var invoiceTask = FinanceBaseValues.ReadCountedInvoicesAsync(
             _dataverseService, parentEntityName, [parentId], _recorder.WriterUserIdAsync, ct, [Invoice_InvoiceDate, Invoice_StatusCode], _logger);
         var budgetTask = QueryBudgetAsync(_dataverseService, parentId, budgetLookupField, ct);
+        // Task 207: the open (pending) invoices, read once for Pending Spend and the timeline's pending series. Its fault is captured, never thrown
+        // here: it only leaves pending out (see WriteRollupAsync), exactly as before the timeline used it.
+        var pendingTask = ReadPendingForRollupAsync(parentEntityName, parentId, ct);
 
-        await Task.WhenAll(invoiceTask, budgetTask);
+        await Task.WhenAll(invoiceTask, budgetTask, pendingTask);
 
         var invoices = invoiceTask.Result;
         var budget = budgetTask.Result;
         var totalBudget = budget.Total;
+        var pendingRead = pendingTask.Result;
 
         // Step 2: Compute all fields
         var figures = ComputeSpendFigures(invoices, DateTime.UtcNow);
@@ -357,9 +363,7 @@ public class FinanceRollupService
         var velocity = FinanceBaseValues.VelocityPercent(currentMonthSpend, priorMonthSpend);
         var averageInvoice = invoiceCount > 0 ? totalSpend / invoiceCount : 0m;
 
-        // Build timeline JSON array
-        var timelineEntries = monthlyBuckets.Select(kvp => new { month = kvp.Key, spend = kvp.Value });
-        var timelineJson = JsonSerializer.Serialize(timelineEntries);
+        var timelineJson = BuildTimelineJson(monthlyBuckets, pendingRead.Rows);
 
         // Step 3: Write back to parent entity — through the NARROW interface (→ DataverseWebApiService).
         var fields = BuildRollupFields(
@@ -377,8 +381,9 @@ public class FinanceRollupService
         // pending reader (InvoiceBlockedHold's hold, read in a batch), which logs the In Review invoices it leaves out as unlinked.
         var pendingSpendUpdated = await WriteRollupAsync(
             _fieldMappingService, _logger, parentEntityName, parentId, fields,
-            async token => (await FinanceBaseValues.ReadPendingSpendAsync(_dataverseService, parentEntityName, [parentId], token, _logger))
-                .GetValueOrDefault(parentId),
+            _ => pendingRead.Fault is { } fault
+                ? Task.FromException<FinanceBaseValues.PendingSpendReading>(fault)
+                : Task.FromResult(FinanceBaseValues.SumPending(parentEntityName, [parentId], pendingRead.Rows!).GetValueOrDefault(parentId)),
             ct,
             (columns, token) => ReadStoredAsync(parentEntityName, parentId, columns, token));
 
@@ -400,6 +405,57 @@ public class FinanceRollupService
             MonthlySpendTimeline = timelineJson,
             PendingSpendUpdated = pendingSpendUpdated
         };
+    }
+
+    /// <summary>Task 207: the parent's open (pending) invoices with their invoice date, or the fault that stopped the read (then
+    /// <see cref="Rows"/> is null). Exactly one of the two is set.</summary>
+    internal sealed record PendingRead(IReadOnlyList<Entity>? Rows, Exception? Fault);
+
+    /// <summary>Task 207: one read of the open invoices (<see cref="FinanceBaseValues.ReadPendingInvoicesAsync"/>, the one pending definition), for
+    /// Pending Spend and the timeline's pending series alike, so the two cannot disagree. A fault is returned, not thrown: pending is then left
+    /// out of both (Pending Spend unchanged and logged by <see cref="WriteRollupAsync"/>; the timeline written without its pending series), and
+    /// the counted rollup still updates, as before task 207. The caller's cancellation propagates.</summary>
+    private async Task<PendingRead> ReadPendingForRollupAsync(string parentEntityName, Guid parentId, CancellationToken ct)
+    {
+        try
+        {
+            var rows = await FinanceBaseValues.ReadPendingInvoicesAsync(
+                _dataverseService, parentEntityName, [parentId], ct, [Invoice_InvoiceDate], _logger).ConfigureAwait(false);
+            return new PendingRead(rows, null);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            return new PendingRead(null, ex);
+        }
+    }
+
+    /// <summary>
+    /// The stored timeline (<c>sprk_monthlyspendtimeline</c>): one row per month of <paramref name="countedBuckets"/>, in order, with
+    /// <c>month</c> ("yyyy-MM") and <c>spend</c> (counted spend, unchanged, so readers of the old shape keep working), and since task 207
+    /// (EB-D-280) <c>pending</c>: the <see cref="FinanceBaseValues.SpendAmount"/> of the open invoices whose invoice date falls in that month
+    /// (an open invoice with no date, or a date outside the 12 months, is in Pending Spend but on no bar). With <paramref name="pendingRows"/>
+    /// null (the pending read failed) the rows carry no <c>pending</c> key, so a reader shows spend alone rather than a pending of 0.
+    /// Accrued spend is NOT stored here: it is entered by hand on the record and the control adds it at render time.
+    /// </summary>
+    internal static string BuildTimelineJson(SortedDictionary<string, decimal> countedBuckets, IReadOnlyCollection<Entity>? pendingRows)
+    {
+        if (pendingRows is null)
+        {
+            return JsonSerializer.Serialize(countedBuckets.Select(kvp => new { month = kvp.Key, spend = kvp.Value }));
+        }
+
+        var pendingBuckets = countedBuckets.Keys.ToDictionary(key => key, _ => 0m, StringComparer.Ordinal);
+        foreach (var row in pendingRows)
+        {
+            if (row.GetAttributeValue<DateTime?>(Invoice_InvoiceDate) is { } date
+                && date.ToString("yyyy-MM", CultureInfo.InvariantCulture) is var month
+                && pendingBuckets.ContainsKey(month))
+            {
+                pendingBuckets[month] += FinanceBaseValues.SpendAmount(row);
+            }
+        }
+
+        return JsonSerializer.Serialize(countedBuckets.Select(kvp => new { month = kvp.Key, spend = kvp.Value, pending = pendingBuckets[kvp.Key] }));
     }
 
     /// <summary>The figures the rollup derives from the parent's counted invoices alone (no budget).</summary>

@@ -20,6 +20,8 @@ namespace Spaarke.ArchTests;
 /// </remarks>
 public class FieldSecuredSourceRuleGuardTests
 {
+    private const string FilingParentMappingFile = "../../shared/Spaarke.Dataverse/FieldMapping/FilingParentMapping.cs";
+
     private const string Definition = "Services/Dataverse/FieldMapping/FieldSecuredSourceRule.cs";
 
     /// <summary>A private reading of a column's IsSecured answer (the predicate spelled again).</summary>
@@ -42,11 +44,13 @@ public class FieldSecuredSourceRuleGuardTests
             [".ApplyOrLiftForFilingParentAsync(sourceIsFilingParent,", "AccessModelSourceColumns.TargetsOfRulesReadingOne("],
         ["Services/Dataverse/FieldMapping/MappingSourceCallerMask.cs"] = ["mappedColumns.Where(AccessModelSourceColumns.Contains)"],
         ["Services/RecordCreation/RecordCreationService.Repair.cs"] =
-            ["answer.Secured.Where(AccessModelSourceColumns.Contains)", "AccessModelSourceColumns.NotCopiedByRepairWarning("],
+            ["FilingParentMapping.PlanSource(", "AccessModelSourceColumns.NotCopiedByRepairWarning("],
+        // #4409: secured or not. Moved from Repair with the mapping member (onboarding task 015 slice 4d-4).
+        [FilingParentMappingFile] = ["copyable.Concat(answer.Secured).Where(AccessModelSourceColumns.Contains)"],
     };
 
     /// <summary>Task 067 (C3): the access-model list's own definition; no other field-mapping source spells one of its columns.</summary>
-    private const string AccessModelDefinition = "Services/Dataverse/FieldMapping/AccessModelSourceColumns.cs";
+    private const string AccessModelDefinition = "../../shared/Spaarke.Dataverse/FieldMapping/AccessModelSourceColumns.cs";
 
     internal static IReadOnlyList<string> Violations(string code, IEnumerable<string> requiredCalls)
     {
@@ -62,6 +66,12 @@ public class FieldSecuredSourceRuleGuardTests
         return found;
     }
 
+    /// <summary>
+    /// Task 015 step 2 (onboarding): <c>CreateTimeFieldMapping</c> moved from the BFF's <c>Services/Dataverse/FieldMapping</c> to
+    /// <c>Spaarke.Dataverse/FieldMapping</c>. The folder scans below keep covering it, relative to <see cref="BffRoot"/>.
+    /// </summary>
+    private const string MovedMappingCoreFolder = "../../shared/Spaarke.Dataverse/FieldMapping";
+
     private static string BffRoot => Path.Combine(SourceScan.RepoRoot, "src", "server", "api", "Sprk.Bff.Api");
 
     private static string CodeOf(string relativePath) =>
@@ -75,6 +85,7 @@ public class FieldSecuredSourceRuleGuardTests
     [InlineData("Services/Dataverse/FieldMapping/SendTimeFieldMapping.cs")]
     [InlineData("Services/Dataverse/FieldMapping/MappingSourceCallerMask.cs")]
     [InlineData("Services/RecordCreation/RecordCreationService.Repair.cs")]
+    [InlineData(FilingParentMappingFile)]
     public void EachWriter_UsesTheSharedRule_AndKeepsNoPrivateCopy(string relativePath)
     {
         var violations = Violations(CodeOf(relativePath), RequiredCalls[relativePath]);
@@ -84,8 +95,8 @@ public class FieldSecuredSourceRuleGuardTests
     /// <summary>Task 067 (C3): a column of the access-model list spelled as a string literal outside its definition (a second
     /// list).</summary>
     internal static IReadOnlyList<string> PrivateAccessModelColumns(string code) =>
-        Sprk.Bff.Api.Services.Dataverse.FieldMapping.AccessModelSourceColumns.Exact
-            .Append(Sprk.Bff.Api.Services.Dataverse.FieldMapping.AccessModelSourceColumns.IdentityCollisionPrefix)
+        Spaarke.Dataverse.FieldMapping.AccessModelSourceColumns.Exact
+            .Append(Spaarke.Dataverse.FieldMapping.AccessModelSourceColumns.IdentityCollisionPrefix)
             .Where(c => code.Contains($"\"{c}", StringComparison.OrdinalIgnoreCase))
             .Order(StringComparer.Ordinal)
             .ToList();
@@ -93,12 +104,13 @@ public class FieldSecuredSourceRuleGuardTests
     [Fact(DisplayName = "Task 067 (C3): no field-mapping source other than AccessModelSourceColumns spells an access-model column")]
     public void NoOtherFieldMappingSource_KeepsItsOwnAccessModelList()
     {
-        var folders = new[] { "Api/FieldMappings", "Services/Dataverse/FieldMapping", "Services/RecordCreation" };
+        var folders = new[] { "Api/FieldMappings", "Services/Dataverse/FieldMapping", "Services/RecordCreation", MovedMappingCoreFolder };
         var offenders = folders
             .SelectMany(f => Directory.EnumerateFiles(Path.Combine(BffRoot, f.Replace('/', Path.DirectorySeparatorChar)), "*.cs", SearchOption.AllDirectories))
             .Select(f => Path.GetRelativePath(BffRoot, f).Replace('\\', '/'))
             .Where(p => p != AccessModelDefinition)
-            .Select(p => (Path: p, Columns: PrivateAccessModelColumns(CodeOf(p)).Where(IsOnlyAnAccessModelName).ToList()))
+            .Select(p => (Path: p, Columns: PrivateAccessModelColumns(CodeOf(p))
+                .Where(c => IsOnlyAnAccessModelName(c) && !IsExemptIn(p, c)).ToList()))
             .Where(x => x.Columns.Count > 0)
             .Select(x => $"{x.Path} ({string.Join(", ", x.Columns)})")
             .ToList();
@@ -115,6 +127,20 @@ public class FieldSecuredSourceRuleGuardTests
         column is not ("sprk_issecure" or "sprk_accessinheritance" or "sprk_accesspermissiongrant" or "sprk_standinggrant"
             or "sprk_graphitemid" or "sprk_graphitemidbound");
 
+    /// <summary>#4409: the systemuser access columns (now on the access-model list through
+    /// <c>InheritedAccessPermission.AccessColumns["systemuser"]</c>) that a file spells for its own owner, business-unit or
+    /// principal resolution, not as a second list. Keyed by file and by name, so any other file, or another identity name in
+    /// these files, still fires.</summary>
+    private static readonly IReadOnlyDictionary<string, string[]> SpelledForResolution = new Dictionary<string, string[]>(StringComparer.Ordinal)
+    {
+        ["Services/RecordCreation/RecordCreationService.Mapping.cs"] = ["sprk_isexternal"],
+        ["Services/RecordCreation/RecordCreationService.Repair.cs"] = ["businessunitid"],
+        ["Services/RecordCreation/RecordRepairPassJob.cs"] = ["applicationid"],
+    };
+
+    private static bool IsExemptIn(string path, string column) =>
+        SpelledForResolution.TryGetValue(path, out var names) && names.Contains(column, StringComparer.Ordinal);
+
     [Fact(DisplayName = "Task 067 (C3) control: a second access-model list fires; the definition's own consumers do not")]
     public void TheAccessModelDetector_FiresOnASecondList_AndStaysQuietOnTheSharedCall()
     {
@@ -125,10 +151,21 @@ public class FieldSecuredSourceRuleGuardTests
         Assert.Empty(PrivateAccessModelColumns("if (AccessModelSourceColumns.Contains(column)) continue;"));
     }
 
+    [Fact(DisplayName = "#4409 control: the resolution exemption is per file and per name")]
+    public void TheResolutionExemption_IsPerFileAndPerName()
+    {
+        Assert.True(IsExemptIn("Services/RecordCreation/RecordCreationService.Repair.cs", "businessunitid"));
+        Assert.False(IsExemptIn("Services/RecordCreation/RecordCreationService.Repair.cs", "azureactivedirectoryobjectid"),
+            "another identity name in an exempt file still fires");
+        Assert.False(IsExemptIn("Api/FieldMappings/FieldMappingEndpoints.cs", "businessunitid"), "the same name in another file still fires");
+        Assert.Equal(new[] { "azureactivedirectoryobjectid" },
+            PrivateAccessModelColumns("var denied = new[] { \"azureactivedirectoryobjectid\" };").Where(IsOnlyAnAccessModelName));
+    }
+
     [Fact(DisplayName = "DI-051: no field-mapping source file other than FieldSecuredSourceRule reads IsSecured itself")]
     public void NoOtherFieldMappingSource_ReadsIsSecuredItself()
     {
-        var folders = new[] { "Api/FieldMappings", "Services/Dataverse/FieldMapping", "Services/RecordCreation" };
+        var folders = new[] { "Api/FieldMappings", "Services/Dataverse/FieldMapping", "Services/RecordCreation", MovedMappingCoreFolder };
         var offenders = folders
             .SelectMany(f => Directory.EnumerateFiles(Path.Combine(BffRoot, f.Replace('/', Path.DirectorySeparatorChar)), "*.cs", SearchOption.AllDirectories))
             .Select(f => Path.GetRelativePath(BffRoot, f).Replace('\\', '/'))

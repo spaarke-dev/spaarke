@@ -1,0 +1,106 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="006" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Migration spike step 11: Excel report reconciliation</title>
+    <phase>0 Spikes and sizing (FR-40)</phase>
+    <gate>blocked: owner supplies the Excel rules report (U-10)</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Creates new files (reconciler, report) with explicit constraints; extends an existing tool.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Single-component code on an existing tool with a clear method (match by legacy rule id, list differences); no design judgment (brief: sonnet/high).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>blocked</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>003</deps>
+    <tags>migration</tags>
+    <estimated-effort>4-6 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Reconcile the owner Excel rules report against the normalised legacy model: counts and rule identities must match, and every difference is explained (FR-11, spike step 11). Blocked until the owner supplies the report (U-10).</prompt>
+  <role>SPAARKE .NET developer. Expert in data reconciliation and in explaining differences rather than hiding them.</role>
+  <goal>`ExcelReconciler.cs` (with tests) in the 003 tool, `content/docketing/migration/reports/excel-reconciliation.md` listing matched, missing-in-Excel and missing-in-legacy counts with an explanation or owner question for every difference, and an extension of `notes/migration-spike.md`. The Excel file stays outside the repo; its path is an argument.</goal>
+
+  <context>
+    <background>Spec FR-11; legacy review section 4 step 11. Open question U-10: the owner has not yet supplied the Excel report.</background>
+    <relevant-files>
+      <file role="new">src/server/tools/Spaarke.Rules.Migration/Reconcile/ExcelReconciler.cs and its tests under tests/unit/Spaarke.Rules.Migration.Tests/Reconcile/</file>
+      <file role="output">content/docketing/migration/reports/excel-reconciliation.md</file>
+      <file role="modify">projects/spaarke-rules-engine-r1/notes/migration-spike.md</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/notes/review-legacy-rules-2026-12.md section 4 step 11</file>
+      <file role="canonical-reference">src/server/tools/Spaarke.Rules.Migration/ (task 003 normalised model)</file>
+      <file role="canonical-reference">Directory.Packages.props (check for an existing xlsx reader)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="003" status="pending">The normalised legacy model in the Spaarke.Rules.Migration tool.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project (owner directive, spec A1)">Scope: every file under `content/docketing/**`. Every migrated or Helios-derived artifact carries `assurance: "migrated-draft"` or `"helios-draft"` and renders as "draft - not counsel-verified". Nothing is ever labelled `verified` in R1.</constraint>
+    <constraint source="project (design section 12.1)">Scope: rule content. A closure group inferred by migration ships in `confirm` mode until a reviewer marks it reviewed.</constraint>
+    <constraint source="project (owner directive, project CLAUDE.md section 6)">Scope: every reader of legacy data. Raw legacy data stays outside the repo at `C:\code_files\spaarke-rules-legacy-data\legacy-json\`; only generated draft rule JSON and reports go into the repo. Never open, read, list the contents of or load any file whose name starts with `tblAppToken`, `tblUserInfo` or `Sessions`, including the `*_dss_tracking.json` files present in that folder.</constraint>
+    <constraint source="ADR-015">Scope: content, fixtures and reports. No client names, matter numbers or personal data.</constraint>
+    <constraint source="project (design section 6.7)">Scope: all rule content. Identity is by code, never by label: catalog codes, office document codes and form numbers.</constraint>
+    <constraint source="ADR-015">Scope: the Excel file. It stays outside the repo and its path is a command-line argument. No Excel content is committed.</constraint>
+    <constraint source="ADR-029 (root CLAUDE.md section 10)">Scope: package changes. Use an existing .NET xlsx reader only if one is already in `Directory.Packages.props`; otherwise escalate before adding one.</constraint>
+    <constraint source="ADR-038">Scope: tests. They go in `tests/unit/Spaarke.Rules.Migration.Tests/Reconcile/`, with synthetic workbook data only.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/review-legacy-rules-2026-12.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/migration-spike.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1" mode="prescriptive">Confirm the owner has supplied the Excel report and its path. If not, STOP: the task is blocked (U-10).</step>
+    <step order="2">Read the report.</step>
+    <step order="3">Match rules by legacy rule id.</step>
+    <step order="4">List the differences: matched, missing in Excel, missing in legacy.</step>
+    <step order="5">Explain each difference, or turn it into an owner question.</step>
+    <step order="6">Write the reconciliation report and extend the note.</step>
+    <step order="7">Update TASK-INDEX.md: change this task status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable. Then run `pwsh scripts/check-task-status-drift.ps1`.</step>
+    <step order="8">If anything deviated from the plan, document it in `projects/spaarke-rules-engine-r1/notes/` (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>BLOCKED: the owner has not supplied the Excel report (U-10). Do not start without it; report back instead.</trigger>
+    <trigger>If a new package is needed to read xlsx, STOP and escalate before adding it.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>Extends the task 003 tool; no reconciler exists elsewhere (Grep `Reconcile` under src/server/tools returns nothing once 003 is done).</existing>
+    <extension>Yes, a new `Reconcile/` area in the existing Spaarke.Rules.Migration project.</extension>
+    <cost-of-doing-nothing>Without it U-10 stays unresolved and FR-11 counts are not cross-checked against the owner report.</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">src/server/tools/Spaarke.Rules.Migration/Reconcile/ExcelReconciler.cs</output>
+    <output type="test">tests/unit/Spaarke.Rules.Migration.Tests/Reconcile/</output>
+    <output type="report">content/docketing/migration/reports/excel-reconciliation.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The reconciliation lists matched, missing-in-Excel and missing-in-legacy counts.</criterion>
+    <criterion testable="true">Every difference has an explanation or an owner question.</criterion>
+    <criterion testable="true">Negative: no Excel content (file or rows) is committed to the repo.</criterion>
+    <criterion testable="true">Negative: no new package is added without escalation.</criterion>
+    <criterion testable="true">`dotnet test tests/unit/Spaarke.Rules.Migration.Tests` exits 0.</criterion>
+  </acceptance-criteria>
+
+  <notes>Blocked until U-10. Group value `blocked` in the index means: do not schedule in a wave until the owner supplies the report.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

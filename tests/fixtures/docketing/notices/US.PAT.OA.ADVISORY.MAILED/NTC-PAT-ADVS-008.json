@@ -1,0 +1,68 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-ADVS-008",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-pat-advs-008.pdf",
+    "text": "United States Patent and Trademark Office\nOffice Communication\nMail Date: 02/04/2026\nApplication No.: 19/417,885\nExaminer: Wystan Pell    Art Unit: 1879\nApplicant: Fennimore Vale Biosciences LLC\nAttorney Docket No.: QDA-0339\n\nThe examiner has looked at the applicant's reply to the last, final refusal (dated 12/26/2025) and is still not allowing the case; the proposed changes will not be added. The original deadline of three (3) months from 12/26/2025 has not moved.\n\n[scan quality: reduced; page 1 of 1]\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.OA.ADVISORY.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "interpreter",
+      "signals": []
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-02-04",
+      "span": {
+        "part": "document",
+        "start": 74,
+        "end": 84,
+        "text": "02/04/2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "finalActionDate",
+        "value": "2025-12-26",
+        "span": {
+          "part": "document",
+          "start": 309,
+          "end": 319,
+          "text": "12/26/2025"
+        }
+      },
+      {
+        "name": "responsePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "document",
+          "start": 422,
+          "end": 438,
+          "text": "three (3) months"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "19417885",
+      "span": {
+        "part": "document",
+        "start": 102,
+        "end": 112,
+        "text": "19/417,885"
+      }
+    },
+    "variant": [
+      "interpreter-only",
+      "scan-pdf",
+      "numeric-date",
+      "no-code-no-title"
+    ]
+  }
+}

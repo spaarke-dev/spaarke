@@ -43,10 +43,10 @@ namespace Sprk.Bff.Api.Tests.Services.Communication;
 /// </summary>
 public class MessageAttachmentMaterializerTests
 {
-    private const string DriveId = "b!drive-id-000";
+    internal const string DriveId = "b!drive-id-000";
     private static readonly Guid CommunicationId = Guid.Parse("11111111-1111-1111-1111-111111111111");
 
-    private static MaterializeAttachmentRequest ValidRequest(
+    internal static MaterializeAttachmentRequest ValidRequest(
         string fileName = "brief.pdf",
         string contentType = "application/pdf",
         Stream? content = null) =>
@@ -59,7 +59,7 @@ public class MessageAttachmentMaterializerTests
             CorrelationId = "corr-070",
         };
 
-    private static FileHandleDto UploadedHandle(string id = "spe-item-abc", long size = 15) =>
+    internal static FileHandleDto UploadedHandle(string id = "spe-item-abc", long size = 15) =>
         new(
             Id: id,
             Name: "brief.pdf",
@@ -71,7 +71,7 @@ public class MessageAttachmentMaterializerTests
             IsFolder: false,
             WebUrl: null);
 
-    private static MessageAttachmentMaterializer CreateSut(
+    internal static MessageAttachmentMaterializer CreateSut(
         Mock<ISpeFileOperations> spe,
         Mock<IGenericEntityService> generic,
         string? archiveContainerId = DriveId,
@@ -226,13 +226,31 @@ public class MessageAttachmentMaterializerTests
     }
 
     [Fact]
+    public async Task MaterializeAsync_WhenOversizeNewlyAllowedImage_StillRejectedWithTooLargeAndNoUpload()
+    {
+        // The widened Communication list (FR-12) must not loosen the 25 MB cap: an oversize png is refused.
+        var oversize = new MemoryStream(new byte[MessageAttachmentMaterializer.MaxAttachmentSizeBytes + 1]);
+
+        var spe = new Mock<ISpeFileOperations>(MockBehavior.Strict);
+        var generic = new Mock<IGenericEntityService>(MockBehavior.Strict);
+        var sut = CreateSut(spe, generic);
+
+        var result = await sut.MaterializeAsync(ValidRequest(fileName: "big.png", contentType: "image/png", content: oversize));
+
+        result.Succeeded.Should().BeFalse();
+        result.Problem.Should().NotBeNull();
+        result.Problem!.Status.Should().Be(413);
+        result.Problem.Extensions["errorCode"].Should().Be("ATTACHMENT_TOO_LARGE");
+    }
+
+    [Fact]
     public async Task MaterializeAsync_WhenDisallowedMimeType_RejectsWithProblemDetailsAndNoUpload()
     {
         var spe = new Mock<ISpeFileOperations>(MockBehavior.Strict);
         var generic = new Mock<IGenericEntityService>(MockBehavior.Strict);
         var sut = CreateSut(spe, generic);
 
-        // application/zip is outside the 4-type allow-list (text/plain, text/markdown, application/pdf, DOCX).
+        // application/zip is outside the Communication allow-list (txt, md, pdf, docx, png, jpeg, gif, xlsx, pptx).
         var result = await sut.MaterializeAsync(ValidRequest(fileName: "payload.zip", contentType: "application/zip"));
 
         result.Succeeded.Should().BeFalse();
@@ -250,6 +268,11 @@ public class MessageAttachmentMaterializerTests
     [InlineData("text/markdown")]
     [InlineData("application/pdf")]
     [InlineData("application/vnd.openxmlformats-officedocument.wordprocessingml.document")]
+    [InlineData("image/png")]
+    [InlineData("image/jpeg")]
+    [InlineData("image/gif")]
+    [InlineData("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")]
+    [InlineData("application/vnd.openxmlformats-officedocument.presentationml.presentation")]
     public async Task MaterializeAsync_WithEachAllowListedMimeType_IsAccepted(string contentType)
     {
         var spe = new Mock<ISpeFileOperations>();

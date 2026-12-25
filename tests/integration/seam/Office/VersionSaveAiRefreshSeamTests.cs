@@ -391,6 +391,7 @@ public sealed class VersionSaveAiRefreshSeamTests : IDisposable
                 resolver.Object,
                 TestDocumentIndexParentResolver.Over(),
                 new RagTelemetry(),
+                new Sprk.Bff.Api.Services.NotificationService(Moq.Mock.Of<Spaarke.Dataverse.IGenericEntityService>(), Microsoft.Extensions.Logging.Abstractions.NullLogger<Sprk.Bff.Api.Services.NotificationService>.Instance),
                 NullLogger<RagIndexingJobHandler>.Instance);
 
             var analysis = new Mock<IAppOnlyAnalysisService>();

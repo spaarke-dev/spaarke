@@ -45,7 +45,7 @@ public sealed class RestrictedCommunicationLegTests
     {
         var doc = Row(communication: _api.Communication(Access(value)));
 
-        (await Decide(doc)).ReasonFor(doc).Should().Be(DocumentNarrowingReason.CommunicationHidden, value);
+        (await Decide(doc)).ReasonFor(doc).Should().Be(DocumentNarrowingReason.CommunicationRestricted, value);
     }
 
     [Theory]
@@ -63,7 +63,7 @@ public sealed class RestrictedCommunicationLegTests
         var eml = _api.Document(communication: _api.Communication(Access("restricted")));
         var attachment = Row(parent: eml);
 
-        (await Decide(attachment)).ReasonFor(attachment).Should().Be(DocumentNarrowingReason.CommunicationHidden);
+        (await Decide(attachment)).ReasonFor(attachment).Should().Be(DocumentNarrowingReason.CommunicationRestricted);
     }
 
     [Fact]
@@ -83,7 +83,7 @@ public sealed class RestrictedCommunicationLegTests
         var standard = _api.Communication(Access("standard"));
         var doc = Row(communication: restricted, parent: _api.Document(communication: standard));
 
-        (await Decide(doc)).ReasonFor(doc).Should().Be(DocumentNarrowingReason.CommunicationHidden);
+        (await Decide(doc)).ReasonFor(doc).Should().Be(DocumentNarrowingReason.CommunicationRestricted);
     }
 
     [Fact]
@@ -94,7 +94,7 @@ public sealed class RestrictedCommunicationLegTests
 
         var result = await ExternalDocumentNarrowing.ReadAndDecideAsync(new[] { hidden, shown }, _api.Query, CancellationToken.None);
 
-        result.ReasonFor(hidden).Should().Be(DocumentNarrowingReason.CommunicationHidden);
+        result.ReasonFor(hidden).Should().Be(DocumentNarrowingReason.CommunicationRestricted);
         result.IsVisible(shown).Should().BeTrue();
     }
 
@@ -122,7 +122,81 @@ public sealed class RestrictedCommunicationLegTests
         var result = await ExternalDocumentNarrowing.DecideAsync(new[] { doc }, _api.Query, CancellationToken.None, honourSubmissionMarker: true);
 
         result.ReasonFor(doc).Should().Be(
-            visible ? DocumentNarrowingReason.Visible : DocumentNarrowingReason.CommunicationHidden, communicationValue);
+            visible ? DocumentNarrowingReason.Visible : DocumentNarrowingReason.CommunicationRestricted, communicationValue);
+    }
+
+    // ── Decision B (uac-r2 2026-12-09): a vetoed communication says CommunicationRestricted, a merely hidden one CommunicationHidden ──
+
+    [Theory]
+    [InlineData("restricted")]
+    [InlineData("absent")]
+    public async Task AnInternalOnlyCommunicationThatIsAlsoNarrowed_IsCommunicationRestricted_NotCommunicationHidden(string value)
+    {
+        // The veto is decided BEFORE the internal-only test, so the narrowing is not masked by the (benign) internal-only flag.
+        var doc = Row(communication: _api.Communication(Access(value), internalOnly: true));
+
+        (await Decide(doc)).ReasonFor(doc).Should().Be(DocumentNarrowingReason.CommunicationRestricted, value);
+    }
+
+    [Theory]
+    [InlineData("internal")]
+    [InlineData("private")]
+    public async Task ACommunicationHiddenOnlyAsInternalOnlyOrNotOpen_IsCommunicationHidden(string shape)
+    {
+        var communication = shape == "internal"
+            ? _api.Communication(Access("standard"), internalOnly: true)
+            : _api.Communication(Access("standard"), threadPrivacy: Private);
+        var doc = Row(communication: communication);
+
+        (await Decide(doc)).ReasonFor(doc).Should().Be(DocumentNarrowingReason.CommunicationHidden, shape);
+    }
+
+    [Theory]
+    [InlineData("marker")]
+    [InlineData("absent")]
+    public async Task ACommunicationWhoseDocumentFilingIsPending_IsCommunicationRestricted(string marker)
+    {
+        var doc = Row(communication: _api.Communication(Access("standard"),
+            filingPending: marker == "absent" ? "absent" : "[\"00000000-0000-0000-0000-000000000001\"]"));
+
+        (await Decide(doc)).ReasonFor(doc).Should().Be(DocumentNarrowingReason.CommunicationRestricted, marker);
+    }
+
+    [Fact]
+    public async Task TheVetoRead_ReportsTheVetoedSet_AndLeavesTheMerelyHiddenOut()
+    {
+        var restricted = _api.Communication(Access("restricted"));
+        var internalAndRestricted = _api.Communication(Access("restricted"), internalOnly: true);
+        var internalOnly = _api.Communication(Access("standard"), internalOnly: true);
+        var notOpen = _api.Communication(Access("standard"), threadPrivacy: Private);
+        var visible = _api.Communication(Access("standard"));
+        var missing = Guid.NewGuid();
+
+        var read = await CommunicationOpenThreadGate.ReadVisibleCommunicationIdsAsync(
+            new[] { restricted, internalAndRestricted, internalOnly, notOpen, visible, missing }, _api.Query,
+            hideRestrictedAccess: true, CancellationToken.None);
+
+        read.Visible.Should().BeEquivalentTo(new[] { visible });
+        read.Vetoed.Should().BeEquivalentTo(new[] { restricted, internalAndRestricted, missing });
+    }
+
+    [Fact]
+    public async Task The065Read_WithoutTheOptIn_ReportsNoVeto()
+    {
+        var restricted = _api.Communication(Access("restricted"));
+
+        var read = await CommunicationOpenThreadGate.ReadVisibleCommunicationIdsAsync(
+            new[] { restricted, Guid.NewGuid() }, _api.Query, hideRestrictedAccess: false, CancellationToken.None);
+
+        read.Visible.Should().BeEquivalentTo(new[] { restricted });
+        read.Vetoed.Should().BeEmpty("without the opt-in the veto columns are not read");
+    }
+
+    [Fact]
+    public void CommunicationRestricted_HasItsOwnLogCode()
+    {
+        DocumentNarrowingResult.CodeOf(DocumentNarrowingReason.CommunicationRestricted).Should().Be("related_communication_restricted");
+        DocumentNarrowingResult.CodeOf(DocumentNarrowingReason.CommunicationHidden).Should().Be("related_communication_hidden");
     }
 
     // ── R2-M2d: the value rides in the same request ────────────────────────────────────────────────────────────────
@@ -384,7 +458,9 @@ public sealed class RestrictedCommunicationLegTests
         }
 
         /// <summary>A communication on its own thread; <paramref name="access"/> <see langword="null"/>: no such column.</summary>
-        public Guid Communication(JsonElement? access, bool internalOnly = false, int threadPrivacy = Open)
+        /// <param name="filingPending">The task 154 retry marker: <c>"null"</c> an explicit null (finished), <c>"absent"</c> no such
+        /// column, anything else a marker string (pending).</param>
+        public Guid Communication(JsonElement? access, bool internalOnly = false, int threadPrivacy = Open, string filingPending = "null")
         {
             var thread = Guid.NewGuid();
             _sets["sprk_communicationthreads"].Rows.Add(new Dictionary<string, JsonElement>
@@ -403,6 +479,10 @@ public sealed class RestrictedCommunicationLegTests
             };
             if (access is { } value)
                 row["sprk_accesspermission"] = value;
+            if (filingPending == "absent")
+                row.Remove("sprk_documentfilingpending");
+            else if (filingPending != "null")
+                row["sprk_documentfilingpending"] = JsonSerializer.SerializeToElement(filingPending);
             _sets["sprk_communications"].Rows.Add(row);
             return id;
         }

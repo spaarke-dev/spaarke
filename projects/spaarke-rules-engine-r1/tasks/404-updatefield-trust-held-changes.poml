@@ -1,0 +1,137 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="404" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>UpdateField allow-list, trust order and held changes</title>
+    <phase>1 Phase 1 execution (workstream D)</phase>
+    <gate>startable after 010 and 402; owner trust order (U-05)</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags include bff-api; a data-integrity-critical write handler with a seeding proof.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Judgment on provenance, trust order and held-change semantics; silent overwrites are the failure mode this task exists to prevent.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W10a</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>010, 402</deps>
+    <tags>bff-api</tags>
+    <estimated-effort>6-8 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Implement the UpdateField handler with the allow-list and trust order from task 010 and the owner (U-05). Manual values win: if a field&apos;s current value was set manually, the engine never overwrites it silently and writes a held change instead. Held changes are sprk_event Tasks of catalog type HeldFieldChange assigned to the responsible user, carrying the proposed value and its derivation; accepting one applies the change through the same handler with a recorded override.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in ASP.NET Core Minimal APIs, .NET 10, Dataverse write paths and background jobs.</role>
+  <goal>Services/Rules/Execution/Outcomes/Fields/ holds the UpdateField handler, allow-list, provenance check, held-change creation and the accept path; RulesModule.FieldOutcomes.cs registers them; tests cover the criteria below including the seeding proof.</goal>
+
+  <context>
+    <background>FR-17 and FR-18; design section 14.1. Without this the engine silently overwrites user values. Held changes reuse sprk_event, so there is no new table. The existing field-mapping writers copy at create time and have no trust order, so they are not suitable.</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Fields/ (UpdateFieldHandler, FieldAllowList, FieldProvenance, HeldFieldChange, AcceptHeldChange)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/RulesModule.FieldOutcomes.cs</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Execution/Outcomes/Fields/</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/notes/block-id-and-field-writes.md</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Dataverse/FieldMapping/CreateTimeFieldMapping (placement and style only)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="010" status="pending">The allow-list, trust-order proposal and field-write inventory.</dependency>
+      <dependency task="402" status="pending">IOutcomeHandler and the closed registry.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="task 403">Write sprk_duedate on engine Tasks (403 creates them with sprk_finalduedate only); build the CloseTask handler on ClosureGroupDecision (Services/Rules/Execution/Outcomes/Events/ClosureGroup.cs); the undo cancel write (UndoService). Handle Conflict and a deleted row (EngineEventWriter returns NotFound, with a test). Status/due date only via EventStateColumns (PR #4009).</constraint>
+    <constraint source="#3933 fix (PR #4009)">sprk_event statuscode, statecode, sprk_completeddate and sprk_duedate have ONE owner once PR #4009 merges: Spaarke.Dataverse.EventStateColumns (ArchTest EventStateWriteOwnerGuardTests). Any engine write of those columns must go through that owner, or the guard fails. After #4009 is on master and merged into this branch, add one OwnedSets row for task 305&apos;s columns: OwnedColumnSet(Name, Holder: typeof(EngineEventColumns), Columns: EngineEventColumns.WriterOnly, OwnerFiles: [EngineEventWriter.cs path], Baseline: {}). Generic-writer bypasses are tracked as #4007.</constraint>
+    <constraint source="task 402">Handler must be idempotent on the intent id (the claim key, sprk_event_intentkey); a repeat delivery re-applies without compensating.</constraint>
+    <constraint source="task 305">Implement the manual-value guard and the UpdateField allow-list inside EngineEventWriter (EngineManualValueGuard default holds any changed non-empty value).</constraint>
+    <constraint source="bff-extensions">Scope: this task&apos;s PR and notes. State the Placement Justification (the BFF, design section 16.3: execution needs the Dataverse write path, OBO and app identities, the ADR-004 and ADR-036 job infrastructure and the U-01 seams, all of which live in the BFF; pure logic stays in Spaarke.Rules), citing .claude/constraints/bff-extensions.md. Record the publish-size delta measured against a fresh master build (&gt;= +5 MB needs written justification, &gt;= 55 MB total triggers an architecture review, &gt;= 60 MB is a hard stop) and the dotnet list package --vulnerable scan (no new HIGH CVE). Run /conflict-check before the PR.</constraint>
+    <constraint source="ADR-010">Scope: DI registrations. Register only in this task&apos;s own src/server/api/Sprk.Bff.Api/Infrastructure/DI/RulesModule.F.cs (the stub task 210 created). Do not edit another area&apos;s RulesModule.* file. Concrete registrations, no new abstractions without a second implementation.</constraint>
+    <constraint source="ADR-002">Scope: every write to sprk_event or any Dataverse table. Writes go through the server-side write path that task 305 extends. No plugins, no plugin-backed Custom APIs, one owner per invariant (docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md).</constraint>
+    <constraint source="ADR-015">Scope: logs, errors, job payloads, diagnostics. Ids only (canonical GUIDs per ADR-044); never rule text, document text, email bodies or fact values containing client data.</constraint>
+    <constraint source="ADR-038">Scope: tests this task adds. Unit tests in tests/unit/Sprk.Bff.Api.Tests/Services/Rules/F/; auth tests in tests/integration/auth/Rules/ (ADR-038 KEEP paths, docs/adr/ADR-038-testing-strategy.md). Never under tests/unit/domain/**.</constraint>
+    <constraint source="project">Scope: allow-list. Fields that are not on the allow-list fail closed with a diagnostic.</constraint>
+    <constraint source="project">Scope: provenance. &quot;Manual&quot; is decided from the field&apos;s provenance (the stamp or the last-writer source), never from the value alone; if provenance cannot be determined for a field, fail closed (hold the change) and escalate.</constraint>
+    <constraint source="project">Scope: held changes. A held change is a sprk_event Task of catalog type HeldFieldChange assigned to the responsible user, with the proposed value and derivation; no new table. Accepting applies the value through this same handler and records the override.</constraint>
+    <constraint source="project">Scope: trust order (U-05). If the owner has not answered, implement the task 010 proposal behind a setting and flag it in the task notes.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/adr/ADR-044-dataverse-guid-canonicalization.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/data.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/CAPABILITY-INDEX.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/task-briefs.md</file>
+      <file>docs/architecture/SPAARKE-FIELD-MAPPING-FRAMEWORK.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read notes/block-id-and-field-writes.md and the field mapping references; confirm 010 and 402 are merged.</step>
+    <step order="2">Write the allow-list from the 010 inventory.</step>
+    <step order="3">Write the provenance check (stamp or last-writer source).</step>
+    <step order="4">Write the held-change creation and the accept path with a recorded override.</step>
+    <step order="5">Write the UpdateField handler tying them together; register in RulesModule.FieldOutcomes.cs only.</step>
+    <step order="6">Write the tests, then the seeding proof: remove the trust check, confirm the manual-value test fails, restore, confirm green; record it in the task notes.</step>
+    <step order="7">Run the verify commands: dotnet build src/server/api/Sprk.Bff.Api/, dotnet test tests/unit/Sprk.Bff.Api.Tests --filter FullyQualifiedName~Rules, and the ArchTests. All must exit 0. Record the publish-size delta (fresh master build) and the dotnet list package --vulnerable result in the task notes.</step>
+    <step order="8">Run /conflict-check, then update TASK-INDEX.md: change this task's status cell to ✅ [done] (the bracketed ASCII token is mandatory), then run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="9">If any deviation from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (restate the Placement Justification there).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If U-05 is unanswered, implement the 010 proposal behind a setting and flag it to the owner.</trigger>
+    <trigger>If provenance cannot be determined for a field, STOP and escalate.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>The field mapping writers.</existing>
+    <extension>Not suitable, because they copy at create time and have no trust order. Held changes reuse sprk_event, so there is no new table.</extension>
+    <cost-of-doing-nothing>Silent overwrites of user values (design section 14.1).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test .NET projects</tool>
+    <tool name="terminal">Run shell commands (PowerShell or Git Bash; never python heredocs)</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Fields/</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Infrastructure/DI/RulesModule.FieldOutcomes.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Execution/Outcomes/Fields/</output>
+    <output type="docs">projects/spaarke-rules-engine-r1/notes/ (task notes: Placement Justification, publish-size delta, CVE scan)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">An allow-listed field with an engine-sourced value is updated.</criterion>
+    <criterion testable="true">Negative: the same field with a manual value is not updated, and a HeldFieldChange Task exists with the proposed value.</criterion>
+    <criterion testable="true">Negative: a non-allow-listed field is refused, with a diagnostic.</criterion>
+    <criterion testable="true">Accepting a held change applies the value and records the override.</criterion>
+    <criterion testable="true">The seeding proof is recorded: with the trust check removed, the manual-value test fails.</criterion>
+    <criterion testable="true">Verify (BFF-COMMON): dotnet build src/server/api/Sprk.Bff.Api/ exits 0; dotnet test tests/unit/Sprk.Bff.Api.Tests --filter FullyQualifiedName~Rules exits 0; the ArchTests are green; the task notes record the publish-size delta (fresh master build, under 60 MB total, under +5 MB or justified) and a clean dotnet list package --vulnerable scan.</criterion>
+    <criterion testable="true">The PR description states the Placement Justification (citing .claude/constraints/bff-extensions.md) and /conflict-check was run with no unresolved overlap.</criterion>
+  </acceptance-criteria>
+
+  <notes>Source brief: projects/spaarke-rules-engine-r1/notes/task-briefs.md section 404. Spec: projects/spaarke-rules-engine-r1/spec.md (FR/NFR cited in the background). All judgment is already made in the brief; do not widen scope.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+  <completion-notes>
+    Completed 2026-12-10. Commits: 80d53944a0 (part 1: sprk_duedate at create, NotFound on a deleted row), a7c9c71d51 (part 2: allow-list, trust order A with admin Never and Auto, provenance, HeldFieldChange, accept; review fixes), 45fbd26f28 (engine Tasks follow the standard Assigned To rule; Tasks only).
+    U-05 answered by the owner: Option A, administrators may set Never or Auto, and Auto never overrides a Human value. Details, Placement Justification, seeding proof, publish size (+0.72 MB compressed, branch vs fresh master) and CVE scan (clean) are in notes/task-404-field-writes.md.
+    Deferred with recorded decisions: CloseTask (Q-404-1) and the undo cancel write (Q-404-2). UpdateField intents stay HeldNoHandler until task 405 or 413 gives them a writable target. IP-field provenance is task 405's.
+    Out of scope, reported: default-settings.json otherFields "Auto" vs the owner's default (task 418); SA114 warning for SYS.HELD_FIELD_CHANGE; engine-column field security (K5, task 700 or owner); configurable role-based assignment (owner raised 2026-12-10; proposal pending).
+    rework: fix-round-1 task 404
+  </completion-notes>
+</task>

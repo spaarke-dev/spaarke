@@ -1,0 +1,83 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-CTRS-007",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "USPTO Patent Center Notices <no-reply@notices.uspto.example>",
+    "to": [
+      "docketing@pcd-ip.example"
+    ],
+    "sentAt": "2026-02-25T18:28:00Z",
+    "subject": "[CTRS] Application 19408376 - Requirement for Restriction/Election",
+    "body": "A new communication has been issued for application 19408376.\nType: Requirement for Restriction/Election\nDocument code: CTRS\nDate: 2026-02-23\nElection due within two (2) months.\n\nThis message was generated automatically. The official document is available in your account."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.OA.RESTRICTION.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "documentCode",
+      "signals": [
+        {
+          "kind": "ifwDocumentCode",
+          "value": "CTRS",
+          "span": {
+            "part": "email.subject",
+            "start": 1,
+            "end": 5,
+            "text": "CTRS"
+          }
+        },
+        {
+          "kind": "titlePhrase",
+          "value": "Requirement for Restriction/Election",
+          "span": {
+            "part": "email.subject",
+            "start": 30,
+            "end": 66,
+            "text": "Requirement for Restriction/Election"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-02-23",
+      "span": {
+        "part": "email.body",
+        "start": 131,
+        "end": 141,
+        "text": "2026-02-23"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P2M",
+        "span": {
+          "part": "email.body",
+          "start": 162,
+          "end": 176,
+          "text": "two (2) months"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "19408376",
+      "span": {
+        "part": "email.subject",
+        "start": 19,
+        "end": 27,
+        "text": "19408376"
+      }
+    },
+    "variant": [
+      "notification-email",
+      "iso-date",
+      "number-gap-noise"
+    ]
+  }
+}

@@ -123,8 +123,19 @@ export interface IThreadListProps {
    * read was cut by a bound). Omit to show nothing.
    */
   footnote?: string;
+  /** Whether a further page of rows exists (ADR-051 lazy scroll). The list may be empty and still have more. */
+  hasMore?: boolean;
+  /** Loads the next page. Called when the bottom of the list comes near the view, never from a pager control. */
+  onLoadMore?: () => void;
+  /** True while the next page is loading. */
+  loadingMore?: boolean;
+  /** Why the next page failed to load. The loaded rows stay; the line offers a retry. */
+  loadMoreError?: string;
   className?: string;
 }
+
+/** The next page starts loading this far before the end of the list comes into view. */
+const SENTINEL_ROOT_MARGIN = '200px';
 
 const useStyles = makeStyles({
   root: {
@@ -236,6 +247,25 @@ const useStyles = makeStyles({
     paddingBottom: 0,
     paddingLeft: 0,
     paddingRight: 0,
+  },
+  // The rows inside the scroller, so the loading and retry line below them is not a child of the `role="list"`.
+  rows: {
+    display: 'flex',
+    flexDirection: 'column',
+    flexShrink: 0,
+  },
+  loadMore: {
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'center',
+    flexShrink: 0,
+    gap: tokens.spacingVerticalXS,
+    paddingTop: tokens.spacingVerticalS,
+    paddingBottom: tokens.spacingVerticalS,
+  },
+  sentinel: {
+    flexShrink: 0,
+    height: '1px',
   },
   row: {
     display: 'flex',
@@ -384,6 +414,10 @@ export const ThreadList: React.FC<IThreadListProps> = ({
   createLabel = 'New thread',
   emptyText = 'No threads yet.',
   footnote,
+  hasMore = false,
+  onLoadMore,
+  loadingMore = false,
+  loadMoreError,
   className,
 }) => {
   const styles = useStyles();
@@ -392,6 +426,27 @@ export const ThreadList: React.FC<IThreadListProps> = ({
   // Pending delete target for the confirmation dialog (round 7 item 7). Null =
   // dialog closed. Captures the name so the prompt can reference the thread.
   const [pendingDelete, setPendingDelete] = React.useState<{ threadId: string; name: string } | null>(null);
+
+  // ADR-051 lazy scroll: a sentinel below the rows asks for the next page. It is held in state, so the observer starts when the
+  // sentinel mounts. The observer is made again after every page and reports the current position when it starts, so a page
+  // that does not fill the pane (the Messages list can answer a short or empty page with more to come) asks for the next one.
+  const scrollerRef = React.useRef<HTMLDivElement | null>(null);
+  const [sentinel, setSentinel] = React.useState<HTMLDivElement | null>(null);
+  const canLoadMore = hasMore && !loadingMore && !loadMoreError;
+  React.useEffect(() => {
+    if (!canLoadMore || !onLoadMore || !sentinel || typeof IntersectionObserver === 'undefined') return undefined;
+    const observer = new IntersectionObserver(
+      entries => {
+        if (entries.some(entry => entry.isIntersecting)) onLoadMore();
+      },
+      { root: scrollerRef.current, rootMargin: SENTINEL_ROOT_MARGIN, threshold: 0 }
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [canLoadMore, onLoadMore, sentinel]);
+
+  // The selected thread may be on a page that is not loaded; the first row is then the list's tab stop.
+  const selectedRowLoaded = rows.some(r => r.threadId === selectedThreadId);
 
   const focusRowByIndex = React.useCallback(
     (index: number) => {
@@ -488,100 +543,126 @@ export const ThreadList: React.FC<IThreadListProps> = ({
         </div>
       )}
 
-      {status === 'ready' && rows.length === 0 && (
+      {status === 'ready' && rows.length === 0 && !hasMore && (
         <div className={styles.centeredState}>
           <Text>{emptyText}</Text>
         </div>
       )}
 
-      {status === 'ready' && rows.length > 0 && (
-        <div className={styles.list} role="list" aria-label="Conversation threads" onKeyDown={handleListKeyDown}>
-          {rows.map(row => {
-            const isSelected = row.threadId === selectedThreadId;
-            const displayName = row.name && row.name.trim().length > 0 ? row.name : '(Untitled thread)';
-            // Defensive falsy coercion (task 040 caveat: a pre-existing thread's sprk_ispinned reads back null,
-            // not false — the host normalizes it before building rows, but this component never assumes a strict
-            // boolean on the wire).
-            const isPinned = !!row.isPinned;
-            return (
-              <div
-                key={row.threadId}
-                ref={el => {
-                  if (el) rowRefs.current.set(row.threadId, el);
-                  else rowRefs.current.delete(row.threadId);
-                }}
-                role="listitem"
-                aria-selected={isSelected}
-                tabIndex={isSelected || (!selectedThreadId && row === rows[0]) ? 0 : -1}
-                // Round 7 item 5: no mouse-click focus border — selection is the
-                // light-blue fill only; the keyboard ring comes from CSS
-                // `:focus-visible` (see styles.row), not an onFocus-driven class.
-                className={mergeClasses(styles.row, isSelected ? styles.rowSelected : undefined)}
-                onClick={() => onSelectThread(row.threadId)}
-                onFocus={() => setFocusedThreadId(row.threadId)}
-              >
-                <div className={styles.rowHeader}>
-                  {/* Unread signal as a compact brand dot, now on the LEFT of the
+      {status === 'ready' && (rows.length > 0 || hasMore) && (
+        <div ref={scrollerRef} className={styles.list} tabIndex={-1}>
+          {rows.length > 0 && (
+            <div className={styles.rows} role="list" aria-label="Conversation threads" onKeyDown={handleListKeyDown}>
+              {rows.map(row => {
+                const isSelected = row.threadId === selectedThreadId;
+                const displayName = row.name && row.name.trim().length > 0 ? row.name : '(Untitled thread)';
+                // Defensive falsy coercion (task 040 caveat: a pre-existing thread's sprk_ispinned reads back null,
+                // not false — the host normalizes it before building rows, but this component never assumes a strict
+                // boolean on the wire).
+                const isPinned = !!row.isPinned;
+                return (
+                  <div
+                    key={row.threadId}
+                    ref={el => {
+                      if (el) rowRefs.current.set(row.threadId, el);
+                      else rowRefs.current.delete(row.threadId);
+                    }}
+                    role="listitem"
+                    aria-selected={isSelected}
+                    tabIndex={isSelected || (!selectedRowLoaded && row === rows[0]) ? 0 : -1}
+                    // Round 7 item 5: no mouse-click focus border — selection is the
+                    // light-blue fill only; the keyboard ring comes from CSS
+                    // `:focus-visible` (see styles.row), not an onFocus-driven class.
+                    className={mergeClasses(styles.row, isSelected ? styles.rowSelected : undefined)}
+                    onClick={() => onSelectThread(row.threadId)}
+                    onFocus={() => setFocusedThreadId(row.threadId)}
+                  >
+                    <div className={styles.rowHeader}>
+                      {/* Unread signal as a compact brand dot, now on the LEFT of the
                       row (R3 UAT 2026-07-23 item 6) — before the thread name. */}
-                  {typeof row.unreadCount === 'number' && row.unreadCount > 0 && (
-                    <span
-                      className={styles.unreadDot}
-                      role="img"
-                      aria-label={`${row.unreadCount} unread message${row.unreadCount === 1 ? '' : 's'}`}
-                      title={`${row.unreadCount} unread message${row.unreadCount === 1 ? '' : 's'}`}
-                    />
-                  )}
-                  {row.readOnly && <LockClosedRegular aria-hidden="true" />}
-                  <Text className={mergeClasses(styles.rowName, isSelected ? styles.rowNameSelected : undefined)}>
-                    {displayName}
-                  </Text>
-                  {/* Trailing actions (round 7 items 4/7): delete (trash) left of
+                      {typeof row.unreadCount === 'number' && row.unreadCount > 0 && (
+                        <span
+                          className={styles.unreadDot}
+                          role="img"
+                          aria-label={`${row.unreadCount} unread message${row.unreadCount === 1 ? '' : 's'}`}
+                          title={`${row.unreadCount} unread message${row.unreadCount === 1 ? '' : 's'}`}
+                        />
+                      )}
+                      {row.readOnly && <LockClosedRegular aria-hidden="true" />}
+                      <Text className={mergeClasses(styles.rowName, isSelected ? styles.rowNameSelected : undefined)}>
+                        {displayName}
+                      </Text>
+                      {/* Trailing actions (round 7 items 4/7): delete (trash) left of
                       the pin. Both are hidden until the row is selected/hovered
                       (except a pinned thread's filled pin, which stays visible).
                       `data-row-action` is the reveal hook. */}
-                  <div className={styles.rowActions}>
-                    {onDeleteThread && !row.readOnly && (
-                      <Tooltip content="Delete thread" relationship="label">
-                        <Button
-                          data-row-action
-                          appearance="transparent"
-                          size="small"
-                          className={mergeClasses(styles.rowActionButton, styles.deleteButton)}
-                          icon={<DeleteRegular />}
-                          aria-label={`Delete ${displayName}`}
-                          onClick={e => {
-                            e.stopPropagation();
-                            setPendingDelete({ threadId: row.threadId, name: displayName });
-                          }}
-                        />
-                      </Tooltip>
-                    )}
-                    {onTogglePin && !row.readOnly && (
-                      <Button
-                        data-row-action
-                        appearance="transparent"
-                        size="small"
-                        className={mergeClasses(
-                          styles.rowActionButton,
-                          isPinned ? styles.pinButtonActive : undefined,
-                          isPinned ? styles.pinButtonPinned : undefined
+                      <div className={styles.rowActions}>
+                        {onDeleteThread && !row.readOnly && (
+                          <Tooltip content="Delete thread" relationship="label">
+                            <Button
+                              data-row-action
+                              appearance="transparent"
+                              size="small"
+                              className={mergeClasses(styles.rowActionButton, styles.deleteButton)}
+                              icon={<DeleteRegular />}
+                              aria-label={`Delete ${displayName}`}
+                              onClick={e => {
+                                e.stopPropagation();
+                                setPendingDelete({ threadId: row.threadId, name: displayName });
+                              }}
+                            />
+                          </Tooltip>
                         )}
-                        icon={isPinned ? <PinFilled /> : <PinRegular />}
-                        aria-label={isPinned ? `Unpin ${displayName}` : `Pin ${displayName}`}
-                        aria-pressed={isPinned}
-                        onClick={e => {
-                          // Prevent the click from bubbling to the row's onClick (which would also select the
-                          // thread) — the pin toggle is an independent affordance.
-                          e.stopPropagation();
-                          onTogglePin(row.threadId, !isPinned);
-                        }}
-                      />
-                    )}
+                        {onTogglePin && !row.readOnly && (
+                          <Button
+                            data-row-action
+                            appearance="transparent"
+                            size="small"
+                            className={mergeClasses(
+                              styles.rowActionButton,
+                              isPinned ? styles.pinButtonActive : undefined,
+                              isPinned ? styles.pinButtonPinned : undefined
+                            )}
+                            icon={isPinned ? <PinFilled /> : <PinRegular />}
+                            aria-label={isPinned ? `Unpin ${displayName}` : `Pin ${displayName}`}
+                            aria-pressed={isPinned}
+                            onClick={e => {
+                              // Prevent the click from bubbling to the row's onClick (which would also select the
+                              // thread) — the pin toggle is an independent affordance.
+                              e.stopPropagation();
+                              onTogglePin(row.threadId, !isPinned);
+                            }}
+                          />
+                        )}
+                      </div>
+                    </div>
                   </div>
-                </div>
-              </div>
-            );
-          })}
+                );
+              })}
+            </div>
+          )}
+          {loadingMore && (
+            <div className={styles.loadMore} role="status" aria-live="polite">
+              <Spinner size="tiny" label="Loading more…" />
+            </div>
+          )}
+          {loadMoreError && !loadingMore && (
+            <div className={mergeClasses(styles.loadMore, styles.errorState)} role="alert">
+              <Text size={200}>{loadMoreError}</Text>
+              <Button
+                appearance="subtle"
+                size="small"
+                onClick={() => {
+                  // The button goes away while the page loads; keep keyboard focus in the list.
+                  scrollerRef.current?.focus();
+                  onLoadMore?.();
+                }}
+              >
+                Try again
+              </Button>
+            </div>
+          )}
+          {hasMore && <div ref={setSentinel} className={styles.sentinel} aria-hidden="true" />}
         </div>
       )}
 

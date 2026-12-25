@@ -1,0 +1,91 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-FINAL-001",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-tm-final-001.pdf",
+    "text": "United States Patent and Trademark Office\nFinal Office Action\nSerial Number: 97/500,001\nMark: GLIMMERDALE\nIssue Date: December 2, 2026\nApplicant: Brindlecombe Instruments Ltd\nAttorney Docket No.: BRX-8630\n\nFinal Office Action\n\nThe refusals and requirements made in the earlier action are continued and made final: a disclaimer of descriptive wording is required; the mark is merely descriptive under Section 2(e)(1).\n\nThe applicant must respond, by request for reconsideration or by appeal, within 3 months of the issue date. Failure to respond will result in abandonment.\n\nGoods and services: Class 35: online retail store services featuring kitchenware.\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.OA.FINAL.ISSUED",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Final Office Action",
+          "span": {
+            "part": "document",
+            "start": 42,
+            "end": 61,
+            "text": "Final Office Action"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-12-02",
+      "span": {
+        "part": "document",
+        "start": 118,
+        "end": 134,
+        "text": "December 2, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "document",
+          "start": 498,
+          "end": 506,
+          "text": "3 months"
+        }
+      },
+      {
+        "name": "refusalGrounds",
+        "value": [
+          "DISCLAIMER_REQUIRED",
+          "DESCRIPTIVE_2E1"
+        ],
+        "span": {
+          "part": "document",
+          "start": 314,
+          "end": 415,
+          "text": "a disclaimer of descriptive wording is required; the mark is merely descriptive under Section 2(e)(1)"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "GLIMMERDALE",
+        "span": {
+          "part": "document",
+          "start": 94,
+          "end": 105,
+          "text": "GLIMMERDALE"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97500001",
+      "span": {
+        "part": "document",
+        "start": 77,
+        "end": 87,
+        "text": "97/500,001"
+      },
+      "fixtureRightId": "5b1c2d3e-0000-4000-8000-000000000140"
+    },
+    "variant": [
+      "clean-pdf",
+      "fixture-number"
+    ]
+  }
+}

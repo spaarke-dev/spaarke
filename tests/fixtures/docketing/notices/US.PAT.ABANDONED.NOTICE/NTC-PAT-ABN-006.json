@@ -1,0 +1,113 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-ABN-006",
+  "synthetic": true,
+  "channel": "emailWithAttachment",
+  "email": {
+    "from": "USPTO Patent Center Notices <no-reply@notices.uspto.example>",
+    "to": [
+      "docketing@ashgrove-whitlow.example"
+    ],
+    "sentAt": "2026-08-21T11:59:00Z",
+    "subject": "Notice of Abandonment - Application 18/402684",
+    "body": "Please find attached the official communication for application 18/402684.\nThe full text is in the attached PDF. No further action has been taken on our side.\n\nDocket system notice, do not reply."
+  },
+  "attachments": [
+    {
+      "fileName": "communication-006.pdf",
+      "contentType": "application/pdf",
+      "textSource": "pdfText",
+      "text": "United States Patent and Trademark Office\nNotice of Abandonment\nDocument Code: ABN5\nMail Date: 21 Aug 2026\nApplication No.: 18/402684\nExaminer: Isolde Brannock    Art Unit: 2617\nApplicant: Tessellate Marine Holdings Inc.\nAttorney Docket No.: QDA-9058\n\nThe above-identified application became abandoned due to failure to file a timely reply (Office action of 25 Mar 2026). See the attached form for petition procedures. Delay in filing a petition may cause it to be denied.\n\nParent application: 19/712,005.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+    }
+  ],
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.ABANDONED.NOTICE",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "documentCode",
+      "signals": [
+        {
+          "kind": "ifwDocumentCode",
+          "value": "ABN5",
+          "span": {
+            "part": "attachment.0",
+            "start": 79,
+            "end": 83,
+            "text": "ABN5"
+          }
+        },
+        {
+          "kind": "titlePhrase",
+          "value": "Notice of Abandonment",
+          "span": {
+            "part": "email.subject",
+            "start": 0,
+            "end": 21,
+            "text": "Notice of Abandonment"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-08-21",
+      "span": {
+        "part": "attachment.0",
+        "start": 95,
+        "end": 106,
+        "text": "21 Aug 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "referencedActionDate",
+        "value": "2026-03-25",
+        "span": {
+          "part": "attachment.0",
+          "start": 358,
+          "end": 369,
+          "text": "25 Mar 2026"
+        }
+      },
+      {
+        "name": "abandonmentReason",
+        "value": "NO_REPLY",
+        "span": {
+          "part": "attachment.0",
+          "start": 309,
+          "end": 339,
+          "text": "failure to file a timely reply"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "18402684",
+      "span": {
+        "part": "email.subject",
+        "start": 36,
+        "end": 45,
+        "text": "18/402684"
+      },
+      "distractors": [
+        {
+          "numberKind": "applicationNumber",
+          "normalised": "19712005",
+          "span": {
+            "part": "attachment.0",
+            "start": 494,
+            "end": 504,
+            "text": "19/712,005"
+          }
+        }
+      ]
+    },
+    "variant": [
+      "multi-number",
+      "day-month-date",
+      "attachment"
+    ]
+  }
+}

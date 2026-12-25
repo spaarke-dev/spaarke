@@ -1,13 +1,15 @@
 /**
- * createPublicConfigStore (#3052) — the fetch-once, fail-soft reader of `GET /api/config` that LegalWorkspace and SpaarkeAi each
- * copied into `config/publicConfig.ts`.
+ * createPublicConfigStore (#3052) — the fail-soft store over the page's one reader of `GET /api/config` (#4503) that LegalWorkspace and
+ * SpaarkeAi use in `config/publicConfig.ts`.
  *
- * Must-fire: one fetch for any number of calls once it succeeded; flags read through; a store keeps its own cache.
- * Must-not-fire: a non-2xx, a network error or a malformed body never throws and never caches (the next call tries again), and a missing
- * or non-boolean flag returns the caller's default.
+ * Must-fire: one fetch for any number of calls and stores once it succeeded; flags read through; a failure is shared until
+ * `PUBLIC_CONFIG_RETRY_MS`, then asked again.
+ * Must-not-fire: a non-2xx, a network error or a malformed body never throws, different BFF URLs do not share, and a missing or
+ * non-boolean flag returns the caller's default.
  */
 
 import { createPublicConfigStore, type IPublicConfig } from '../src/createPublicConfigStore';
+import { PUBLIC_CONFIG_RETRY_MS, __resetPublicConfigReaderForTests } from '../src/publicConfigReader';
 
 const BFF = 'https://bff.example.com';
 const BUNDLE: IPublicConfig = {
@@ -39,11 +41,13 @@ describe('createPublicConfigStore', () => {
   let info: jest.SpyInstance;
 
   beforeEach(() => {
+    __resetPublicConfigReaderForTests();
     warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
     info = jest.spyOn(console, 'info').mockImplementation(() => {});
   });
 
   afterEach(() => {
+    jest.useRealTimers();
     jest.restoreAllMocks();
   });
 
@@ -83,17 +87,25 @@ describe('createPublicConfigStore', () => {
     expect(store.getFeatureFlag('on', true)).toBe(true);
   });
 
-  it('treats a bundle without featureFlags as having no flags, and counts none', async () => {
-    installFetch({ status: 200, body: { bffUrl: BFF } });
-    const store = createPublicConfigStore({ logLabel: 'PageA' });
+  it.each([[{ bffUrl: BFF }], [{ featureFlags: [] }], [null]])(
+    'treats a body without a featureFlags object as a failed read (%j)',
+    async body => {
+      installFetch({ status: 200, body });
+      const store = createPublicConfigStore({ logLabel: 'PageA' });
 
-    await store.fetchPublicConfig(BFF);
+      await expect(store.fetchPublicConfig(BFF)).resolves.toBeNull();
 
-    expect(store.getFeatureFlag('on', true)).toBe(true);
-    expect(info).toHaveBeenCalledWith('[PageA] Public config loaded (0 feature flag(s))');
-  });
+      expect(store.getPublicConfig()).toBeNull();
+      expect(store.getFeatureFlag('on', true)).toBe(true);
+      expect(warn).toHaveBeenCalledWith(
+        `[PageA] Failed to fetch /api/config from ${BFF}/api/config; feature flags will fall back to defaults.`,
+        expect.any(Error)
+      );
+    }
+  );
 
-  it('fails soft on a non-2xx: resolves null, warns under the page label, caches nothing', async () => {
+  it('fails soft on a non-2xx: resolves null, warns under the page label, and asks again after the retry time', async () => {
+    jest.useFakeTimers();
     const fetchMock = installFetch({ status: 503, statusText: 'Service Unavailable' });
     const store = createPublicConfigStore({ logLabel: 'PageA' });
 
@@ -105,13 +117,22 @@ describe('createPublicConfigStore', () => {
     expect(store.getPublicConfig()).toBeNull();
     expect(store.getFeatureFlag('on', true)).toBe(true);
 
-    // Not cached: the next call asks again, and a recovered endpoint is picked up.
-    installFetch({ status: 200, body: BUNDLE });
+    // Kept for the retry time: no second request, so the anonymous limiter is left alone.
+    const recovered = installFetch({ status: 200, body: BUNDLE });
+    jest.advanceTimersByTime(PUBLIC_CONFIG_RETRY_MS - 1);
+    await expect(store.fetchPublicConfig(BFF)).resolves.toBeNull();
+    expect(recovered).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledTimes(1);
+
+    // Then a recovered endpoint is picked up.
+    jest.advanceTimersByTime(1);
     await expect(store.fetchPublicConfig(BFF)).resolves.toEqual(BUNDLE);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(recovered).toHaveBeenCalledTimes(1);
+    expect(store.getFeatureFlag('on')).toBe(true);
   });
 
-  it('fails soft on a network error: resolves null, never throws, caches nothing', async () => {
+  it('fails soft on a network error: resolves null, never throws', async () => {
     installFetch('throw');
     const store = createPublicConfigStore({ logLabel: 'PageA' });
 
@@ -140,7 +161,97 @@ describe('createPublicConfigStore', () => {
     expect(store.getPublicConfig()).toBeNull();
   });
 
-  it('keeps one cache per store (two pages in one bundle do not share flags)', async () => {
+  it('does not block a caller that starts it in the background (#3894): defaults until the response lands, then flags', async () => {
+    let release!: (reply: unknown) => void;
+    (globalThis as any).fetch = jest.fn(() => new Promise(resolve => (release = resolve))); // eslint-disable-line @typescript-eslint/no-explicit-any
+    const store = createPublicConfigStore({ logLabel: 'PageA' });
+
+    // The bootstrap pattern: start it, do not await it, carry on.
+    const pending = store.fetchPublicConfig(BFF);
+
+    expect(store.getPublicConfig()).toBeNull();
+    expect(store.getFeatureFlag('on')).toBe(false);
+    expect(store.getFeatureFlag('on', true)).toBe(true);
+
+    release({ ok: true, status: 200, statusText: 'OK', json: async () => BUNDLE });
+    await expect(pending).resolves.toEqual(BUNDLE);
+
+    expect(store.getFeatureFlag('on')).toBe(true);
+    expect(store.getFeatureFlag('off', true)).toBe(false);
+  });
+
+  it('shares the request in flight: a second caller awaits the background fetch instead of sending another (#3894)', async () => {
+    let release!: (reply: unknown) => void;
+    const fetchMock = jest.fn(() => new Promise(resolve => (release = resolve)));
+    (globalThis as any).fetch = fetchMock; // eslint-disable-line @typescript-eslint/no-explicit-any
+    const store = createPublicConfigStore({ logLabel: 'PageA' });
+
+    const background = store.fetchPublicConfig(BFF);
+    const feature = store.fetchPublicConfig(BFF);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    release({ ok: true, status: 200, statusText: 'OK', json: async () => BUNDLE });
+    await expect(feature).resolves.toEqual(BUNDLE);
+    await expect(background).resolves.toEqual(BUNDLE);
+  });
+
+  it('two stores on one URL share one request in flight and one cache, trailing slash and /api aside (#4503)', async () => {
+    let release!: (reply: unknown) => void;
+    const fetchMock = jest.fn(() => new Promise(resolve => (release = resolve)));
+    (globalThis as any).fetch = fetchMock; // eslint-disable-line @typescript-eslint/no-explicit-any
+    const a = createPublicConfigStore({ logLabel: 'PageA' });
+    const b = createPublicConfigStore({ logLabel: 'PageB' });
+
+    const first = a.fetchPublicConfig(`${BFF}/api/`);
+    const second = b.fetchPublicConfig(BFF);
+    release({ ok: true, status: 200, statusText: 'OK', json: async () => BUNDLE });
+    await expect(first).resolves.toEqual(BUNDLE);
+    await expect(second).resolves.toEqual(BUNDLE);
+    await expect(createPublicConfigStore({ logLabel: 'PageC' }).fetchPublicConfig(BFF)).resolves.toEqual(BUNDLE);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(a.getFeatureFlag('on')).toBe(true);
+    expect(b.getFeatureFlag('on')).toBe(true);
+  });
+
+  it('two stores agree on a failure, and both see the recovery one of them obtains (#4503)', async () => {
+    jest.useFakeTimers();
+    const failing = installFetch({ status: 429, statusText: 'Too Many Requests' });
+    const a = createPublicConfigStore({ logLabel: 'PageA' });
+    const b = createPublicConfigStore({ logLabel: 'PageB' });
+
+    await expect(a.fetchPublicConfig(BFF)).resolves.toBeNull();
+    await expect(b.fetchPublicConfig(BFF)).resolves.toBeNull();
+    expect(failing).toHaveBeenCalledTimes(1);
+
+    const recovered = installFetch({ status: 200, body: BUNDLE });
+    jest.advanceTimersByTime(PUBLIC_CONFIG_RETRY_MS);
+    await a.fetchPublicConfig(BFF);
+
+    expect(recovered).toHaveBeenCalledTimes(1);
+    expect(a.getFeatureFlag('on')).toBe(true);
+    expect(b.getFeatureFlag('on')).toBe(true);
+  });
+
+  it('does not share between different BFF URLs', async () => {
+    const fetchMock = installFetch({ status: 200, body: BUNDLE });
+    const a = createPublicConfigStore({ logLabel: 'PageA' });
+    const b = createPublicConfigStore({ logLabel: 'PageB' });
+
+    await a.fetchPublicConfig(BFF);
+    await b.fetchPublicConfig('https://other.example.com');
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('never rejects, even when the BFF URL is not a string', async () => {
+    const store = createPublicConfigStore({ logLabel: 'PageA' });
+
+    await expect(store.fetchPublicConfig(undefined as unknown as string)).resolves.toBeNull();
+    expect(warn).toHaveBeenCalled();
+  });
+
+  it('reads no flags before it was told the BFF URL, even when another store has read it', async () => {
     installFetch({ status: 200, body: BUNDLE });
     const a = createPublicConfigStore({ logLabel: 'PageA' });
     const b = createPublicConfigStore({ logLabel: 'PageB' });

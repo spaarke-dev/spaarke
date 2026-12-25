@@ -1,0 +1,219 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.spaarke.com/docketing/1.0/notice-corpus-item.schema.json",
+  "title": "Spaarke docketing synthetic notice corpus item, schema v1 (draft)",
+  "description": "One corpus file: a fully synthetic office notice or look-alike (email, email with a PDF attachment, or PDF-as-text) plus its label (task 012, FR-29, FR-32, FR-33). A positive label carries the expected Action type code, the base date, key fields and the expected asset-match number, each with a source span that can be checked against the text. A negative label carries the expected route (intake or ignore). All text is ASCII so character offsets agree across languages. Closed: additionalProperties:false everywhere.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "id", "synthetic", "channel", "label"],
+  "properties": {
+    "schemaVersion": { "const": "1.0" },
+    "id": {
+      "type": "string",
+      "pattern": "^NTC-[A-Z0-9]+(-[A-Z0-9]+)*-[0-9]{3}$",
+      "description": "Stable item id. The file name is {id}.json."
+    },
+    "synthetic": { "const": true, "description": "Always true. No real client, applicant, attorney, matter or office letter text (ADR-015)." },
+    "channel": { "enum": ["email", "emailWithAttachment", "pdfText"] },
+    "email": { "$ref": "#/$defs/email" },
+    "attachments": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 5,
+      "items": { "$ref": "#/$defs/attachment" },
+      "description": "PDF attachments as extracted text. Part names are attachment.0, attachment.1 and so on."
+    },
+    "document": { "$ref": "#/$defs/document" },
+    "label": { "oneOf": [{ "$ref": "#/$defs/positiveLabel" }, { "$ref": "#/$defs/negativeLabel" }] }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "channel": { "const": "email" } }, "required": ["channel"] },
+      "then": { "required": ["email"], "not": { "anyOf": [{ "required": ["attachments"] }, { "required": ["document"] }] } }
+    },
+    {
+      "if": { "properties": { "channel": { "const": "emailWithAttachment" } }, "required": ["channel"] },
+      "then": { "required": ["email", "attachments"], "not": { "required": ["document"] } }
+    },
+    {
+      "if": { "properties": { "channel": { "const": "pdfText" } }, "required": ["channel"] },
+      "then": { "required": ["document"], "not": { "anyOf": [{ "required": ["email"] }, { "required": ["attachments"] }] } }
+    }
+  ],
+  "$defs": {
+    "asciiText": {
+      "type": "string",
+      "pattern": "^[\\n\\x20-\\x7E]*$",
+      "description": "Printable ASCII plus newline only, so a span offset means the same in every language."
+    },
+    "email": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from", "to", "sentAt", "subject", "body"],
+      "properties": {
+        "from": { "type": "string", "minLength": 3, "maxLength": 200, "pattern": "^[\\x20-\\x7E]+$", "description": "Display name and address. Domains end in .example." },
+        "to": { "type": "array", "minItems": 1, "maxItems": 10, "items": { "type": "string", "pattern": "^[^@\\s]+@[^@\\s]+\\.example$" } },
+        "sentAt": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$" },
+        "subject": { "$ref": "#/$defs/asciiText" },
+        "body": { "$ref": "#/$defs/asciiText" }
+      }
+    },
+    "attachment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fileName", "contentType", "text", "textSource"],
+      "properties": {
+        "fileName": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$", "maxLength": 120 },
+        "contentType": { "const": "application/pdf" },
+        "textSource": { "const": "pdfText", "description": "The text stands in for the text layer of a PDF. No binary is stored." },
+        "text": { "$ref": "#/$defs/asciiText" }
+      }
+    },
+    "document": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fileName", "text"],
+      "properties": {
+        "fileName": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$", "maxLength": 120 },
+        "text": { "$ref": "#/$defs/asciiText" }
+      }
+    },
+    "span": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["part", "start", "end", "text"],
+      "properties": {
+        "part": { "enum": ["email.subject", "email.body", "attachment.0", "attachment.1", "attachment.2", "attachment.3", "attachment.4", "document"] },
+        "start": { "type": "integer", "minimum": 0, "description": "Zero-based character offset into the named part (inclusive)." },
+        "end": { "type": "integer", "minimum": 1, "description": "Character offset into the named part (exclusive)." },
+        "text": { "type": "string", "minLength": 1, "maxLength": 400, "description": "The quoted text. The validator checks part[start:end] equals this (design 9.0a: a fact without a verified quote is missing)." }
+      }
+    },
+    "actionTypeCode": {
+      "type": "string",
+      "pattern": "^US\\.(PAT|TM)(\\.[A-Z0-9_]+)+$",
+      "maxLength": 100,
+      "description": "Action type code (design 6.7). The catalog of task 205/209 owns the final list; this corpus proposes the codes it needs."
+    },
+    "numberKind": { "enum": ["applicationNumber", "patentNumber", "serialNumber", "registrationNumber"] },
+    "numberRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["numberKind", "normalised", "span"],
+      "properties": {
+        "numberKind": { "$ref": "#/$defs/numberKind" },
+        "normalised": { "type": "string", "pattern": "^[A-Z0-9]{5,20}$", "description": "Normalised office number: no separators, upper case (IP fact contract numbers.*Normalised)." },
+        "span": { "$ref": "#/$defs/span" }
+      }
+    },
+    "fieldValue": {
+      "oneOf": [
+        { "type": "string", "minLength": 1, "maxLength": 100 },
+        { "type": "integer" },
+        { "type": "array", "minItems": 1, "maxItems": 10, "items": { "type": "string", "minLength": 1, "maxLength": 100 } }
+      ],
+      "description": "Normalised value: ISO 8601 date (yyyy-MM-dd), ISO 8601 duration (P3M, P30D), upper-case code, integer, or a list of strings."
+    },
+    "field": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "value", "span"],
+      "properties": {
+        "name": { "type": "string", "pattern": "^[a-z][A-Za-z0-9]{1,40}$" },
+        "value": { "$ref": "#/$defs/fieldValue" },
+        "span": { "$ref": "#/$defs/span", "description": "First occurrence of the value in its source part. For a list value the span covers the whole enumerated phrase." }
+      }
+    },
+    "signal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "value", "span"],
+      "properties": {
+        "kind": { "enum": ["ifwDocumentCode", "titlePhrase"] },
+        "value": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "span": { "$ref": "#/$defs/span" }
+      }
+    },
+    "positiveLabel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "actionTypeCode", "ipType", "office", "recognition", "baseDate", "fields", "assetMatch"],
+      "properties": {
+        "kind": { "const": "positive" },
+        "actionTypeCode": { "$ref": "#/$defs/actionTypeCode" },
+        "ipType": { "enum": ["PATENT", "TRADEMARK"] },
+        "office": { "const": "US" },
+        "recognition": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["expected", "signals"],
+          "properties": {
+            "expected": {
+              "enum": ["documentCode", "titlePhrase", "interpreter"],
+              "description": "Which recognition tier should resolve the item (design 9.0 precedence). interpreter means no code and no standard title is present, so only the AI signal interpreter (9.0a) can place it."
+            },
+            "signals": {
+              "type": "array",
+              "maxItems": 4,
+              "items": { "$ref": "#/$defs/signal" },
+              "description": "Every code or title present in the text that a map entry could match."
+            }
+          },
+          "allOf": [
+            {
+              "if": { "properties": { "expected": { "const": "interpreter" } }, "required": ["expected"] },
+              "then": { "properties": { "signals": { "maxItems": 0 } } },
+              "else": { "properties": { "signals": { "minItems": 1 } } }
+            },
+            {
+              "if": { "properties": { "expected": { "const": "documentCode" } }, "required": ["expected"] },
+              "then": { "properties": { "signals": { "contains": { "properties": { "kind": { "const": "ifwDocumentCode" } }, "required": ["kind"] } } } }
+            },
+            {
+              "if": { "properties": { "expected": { "const": "titlePhrase" } }, "required": ["expected"] },
+              "then": { "properties": { "signals": { "contains": { "properties": { "kind": { "const": "titlePhrase" } }, "required": ["kind"] } } } }
+            }
+          ]
+        },
+        "baseDate": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "value", "span"],
+          "properties": {
+            "kind": { "enum": ["mailDate", "notificationDate", "documentDate", "transactionDate"], "description": "Matches the signal-map baseDate enum (signal-map.schema.json)." },
+            "value": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+            "span": { "$ref": "#/$defs/span" }
+          }
+        },
+        "fields": { "type": "array", "minItems": 1, "maxItems": 20, "items": { "$ref": "#/$defs/field" } },
+        "assetMatch": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["numberKind", "normalised", "span"],
+          "properties": {
+            "numberKind": { "$ref": "#/$defs/numberKind" },
+            "normalised": { "type": "string", "pattern": "^[A-Z0-9]{5,20}$", "description": "The expected asset-match number: the number the right is found by." },
+            "span": { "$ref": "#/$defs/span", "description": "First occurrence in the item, in the order email.subject, email.body, attachments, document." },
+            "fixtureRightId": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Set when the number equals the identity number of a golden fact fixture (content/docketing/golden/facts). Linked by number only; dates are not coordinated with the fixture stage." },
+            "alternates": { "type": "array", "minItems": 1, "maxItems": 5, "items": { "$ref": "#/$defs/numberRef" }, "description": "Other numbers of the same right that also appear and that also identify it (for example a registration number beside a serial number)." },
+            "distractors": { "type": "array", "minItems": 1, "maxItems": 5, "items": { "$ref": "#/$defs/numberRef" }, "description": "Numbers of other rights that appear in the text and must not be matched (for example a parent application)." }
+          }
+        },
+        "variant": { "type": "array", "minItems": 1, "maxItems": 10, "uniqueItems": true, "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" }, "description": "Free tags describing what the item exercises." }
+      }
+    },
+    "negativeLabel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "negativeCategory", "route", "routeReason"],
+      "properties": {
+        "kind": { "const": "negative" },
+        "negativeCategory": { "enum": ["associate-report", "client-instruction", "marketing", "other-court", "office-lookalike"] },
+        "route": { "enum": ["intake", "ignore"], "description": "intake: an instruction or associate report for the docketing intake harness (design 9.2). ignore: nothing to docket. Never an office event." },
+        "routeReason": { "type": "string", "minLength": 10, "maxLength": 300 },
+        "lookAlikeOf": { "$ref": "#/$defs/actionTypeCode", "description": "The Action type this item superficially resembles, for precision tests. The detector must not produce it." },
+        "assetMatch": { "$ref": "#/$defs/numberRef", "description": "Expected asset-match number when the item names a right (intake still matches it)." }
+      }
+    }
+  }
+}

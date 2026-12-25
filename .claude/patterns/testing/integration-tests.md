@@ -1,7 +1,7 @@
 # Integration Tests Pattern
 
-> **Last Reviewed**: 2026-04-05
-> **Reviewed By**: ai-procedure-refactoring-r2
+> **Last Reviewed**: 2026-12-09
+> **Reviewed By**: bff-test-host-sharing-r1 task 007
 > **Status**: Verified
 
 ## When
@@ -22,4 +22,5 @@ Writing end-to-end HTTP tests against the BFF API, or architecture compliance te
 - Always disable Redis and external AI in test config (`"Redis:Enabled": "false"`)
 - Replace `IGraphClientFactory` with `FakeGraphClientFactory` via `services.RemoveAll<T>()` + re-register
 - Use `IClassFixture<T>` to share factory across tests — never create per-test factories
+- One host per class with per-test state reset through the fixture: implement `ISharedHostFixture`, derive tests from `SharedHostTest<TFixture>`, swap doubles through `Slot<T>` (CAPABILITY-INDEX rows 68–69; template in `tests/CLAUDE.md` "Authoring Template — Integration-First"). Prove no leak with `scripts/quality/Invoke-TestLeakCheck.ps1`. Never `WithWebHostBuilder` inside a test (ratchet `tests/Spaarke.ArchTests/WithWebHostBuilderRatchetTests.cs`).
 - Error responses MUST use `application/problem+json` content type

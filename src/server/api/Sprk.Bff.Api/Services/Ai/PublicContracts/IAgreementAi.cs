@@ -68,4 +68,94 @@ public interface IAgreementAi
     Task<AgreementReplanResult> ReplanRefusedEditsAsync(
         AgreementReplanRequest request,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Runs <see cref="ConsumerTypes.AgreementPositionPlan"/> over the agreement and returns a complete edit plan measured against the signed-in
+    /// caller's compiled positions for one side, plus one outcome per position (specialist-legal-agents-contracts-r2 task 010, FR-02, FR-03, FR-07).
+    /// The sibling of <see cref="BuildEditPlanAsync"/>: the same segmentation, anchoring, exact-match pre-check, plan completion and schema
+    /// validation, but the topics come from <see cref="AgreementPositionPlanRequest.Positions"/> instead of the pinned NDA standard, the Action is
+    /// its own row (<c>agreement-position-plan</c>), and the model tier is the profile's, passed on the run. <see cref="BuildEditPlanAsync"/> and its
+    /// Action are untouched by this method. The plan's refused edits carry no content: <see cref="ReplanRefusedEditsAsync"/> rewrites against the
+    /// pinned NDA standard and must never rewrite a positions refusal (a positions replan is its own method, task 020).
+    /// </summary>
+    /// <exception cref="ArgumentException">The segmentation is malformed, a required value is blank, the side, contract type, profile version, a topic id or a position's text is not well formed, or two positions share a topic (caller bugs).</exception>
+    /// <exception cref="AgreementAiException">
+    /// <see cref="AgreementAiException.InputIncomplete"/> before any Action runs (no positions, or a position held for another side); otherwise binding
+    /// missing, completion failed, the output does not meet its contract (including an outcome list that does not cover every position exactly), or the
+    /// plan is refused. No partial result is ever returned.
+    /// </exception>
+    Task<AgreementPositionPlan> BuildPositionPlanAsync(
+        AgreementPositionPlanRequest request,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Runs <see cref="ConsumerTypes.AgreementEditReplan"/> ONCE over the edits of a POSITIONS plan that were refused, against the same positions the plan was
+    /// built for (specialist-legal-agents-contracts-r2 task 020, decisions row 40). The positions sibling of <see cref="ReplanRefusedEditsAsync"/>: the same
+    /// Action, kept-plan replay, exact-match pre-check, one replacement per refused edit and no second ask, but the topics, their wording and the model tier
+    /// (the profile's, passed on the run, FR-03) come from the request instead of the pinned NDA standard. An edit that kept no content, or names a topic that
+    /// is not one of the request's positions, is not sent and comes back in <see cref="AgreementReplanResult.StillRefused"/>, which here never carries content.
+    /// With nothing to rewrite no Action runs.
+    /// </summary>
+    /// <exception cref="ArgumentException">The segmentation or the kept plan is malformed, two refused edits share an index, or a value is not well formed (caller bugs, as in <see cref="BuildPositionPlanAsync"/>).</exception>
+    /// <exception cref="AgreementAiException">
+    /// <see cref="AgreementAiException.InputIncomplete"/> before any Action runs; otherwise binding missing, completion failed, the output does not meet its contract, or the merged plan is refused.
+    /// </exception>
+    Task<AgreementReplanResult> ReplanRefusedPositionEditsAsync(
+        AgreementPositionReplanRequest request,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Runs <see cref="ConsumerTypes.AgreementRedlineSummary"/> ONCE over the substantive changes of a counterparty's markup (tracked changes in a .docx, read
+    /// deterministically by the contract engine) against the signed-in caller's compiled positions for one side, and returns one item per change
+    /// (specialist-legal-agents-contracts-r2 task 021, FR-18, FR-03): the change's clause (copied from the request, never written by the model), the position topic
+    /// it falls under (or none), a closed <see cref="AgreementRedlineRatings"/> rating and one short plain line. The model tier is the profile's, passed on the run.
+    /// The answer is checked strictly before it is returned: every change answered exactly once, every topic one of the request's positions or null, every rating one
+    /// of the closed set, a topic present exactly when the rating names a position, every summary one clean line within its bound. With no change no Action runs and the
+    /// summary is empty. Format-only changes are the caller's to set apart; they never reach this method.
+    /// </summary>
+    /// <exception cref="ArgumentException">A required value is blank, the side, contract type, profile version, a topic id or a position's text is not well formed, two positions share a topic, a change is malformed or over its bounds, two changes share an id, or there are more changes than <see cref="AgreementRedlineLimits.MaxSubstantiveChanges"/> (caller bugs).</exception>
+    /// <exception cref="AgreementAiException">
+    /// <see cref="AgreementAiException.InputIncomplete"/> before any Action runs (no positions, or a position held for another side); otherwise binding missing, completion
+    /// failed, or the output does not meet its contract (<see cref="AgreementAiException.OutputInvalid"/>). No partial summary is ever returned.
+    /// </exception>
+    Task<AgreementRedlineSummary> SummarizeRedlineAsync(
+        AgreementRedlineSummaryRequest request,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Runs <see cref="ConsumerTypes.AgreementKeyTerms"/> ONCE over one agreement's text and the caller's columns, and returns one cell per column in the request's order
+    /// (specialist-legal-agents-contracts-r2 task 022, FR-19, FR-03): a state (<see cref="AgreementKeyTermStates"/>), the normalised value, the quote and clause that support it, a
+    /// rating for a column that has a topic, and the result of the facade's own quote check. The model tier is the caller's, passed on the run. Before any Action is resolved the
+    /// request is refused when a column names a personal-data category (<see cref="AgreementKeyTermCategories"/>: the caller's statement, never inferred from the label) or when
+    /// anything is malformed or over a bound (<see cref="AgreementKeyTermsLimits"/>); nothing is cut to fit. The answer is checked strictly (every column once, closed states and
+    /// ratings, a rating on topic columns only, a value exactly when the state asks for one, every member bounded), then each quote is checked against the agreement text: a
+    /// <c>found</c> or <c>unclear</c> cell whose quote is not in the text becomes <c>needs-review</c> with its value cleared, never dropped. KNOWN LIMIT: the clause is written
+    /// by the model and kept only when its label occurs in the text, because there is no segmentation to give a closed clause list.
+    /// </summary>
+    /// <exception cref="ArgumentException">A column is in a personal-data category (the message names its id), a column or the request is malformed, a column id, label or topic is repeated, or the text, a column or the column count is over its bound (caller bugs and policy refusals; nothing ran).</exception>
+    /// <exception cref="AgreementAiException">
+    /// Binding missing, completion failed, or the output does not meet its contract (<see cref="AgreementAiException.OutputInvalid"/>). No partial result is ever returned.
+    /// </exception>
+    Task<AgreementKeyTermsResult> ExtractKeyTermsAsync(
+        AgreementKeyTermsRequest request,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Runs <see cref="ConsumerTypes.AgreementObligations"/> ONCE over one agreement's text and returns the obligations and deadlines it states as PROPOSALS
+    /// (specialist-legal-agents-contracts-r2 task 023 part A, FR-20, FR-03): a closed <see cref="AgreementObligationKinds"/> kind, a subject, who owes it, a calendar due date
+    /// only when the agreement states one (a relative rule goes in the due rule, never computed), the quote and clause that support it, a reason and a closed confidence.
+    /// The model tier is the caller's, passed on the run. The request is refused before any Action is resolved when the text is empty, malformed or over its bound, or the
+    /// party hint is blank, not one plain line or over its bound (<see cref="AgreementObligationsLimits"/>); nothing is cut to fit. The answer is checked strictly (closed
+    /// members, kinds and confidences, every member bounded, a real calendar date, a date or a rule on every time-bound kind, at most
+    /// <see cref="AgreementObligationsLimits.MaxProposalsPerRunFor"/> proposals), then each quote is checked against the agreement text: a proposal whose quote is not in the
+    /// text is DROPPED and only counted (<see cref="AgreementObligationsResult.DroppedCount"/>). The facade stores nothing and creates nothing: a proposal becomes an event only
+    /// through the caller's own confirmed path. The facade does not segment: a text with more obligations than one call takes is split by the caller, one call per segment.
+    /// </summary>
+    /// <exception cref="ArgumentException">The text is empty, not well formed or over its bound, the party hint is malformed or over its bound, or the tier is undefined (caller bugs; nothing ran).</exception>
+    /// <exception cref="AgreementAiException">
+    /// Binding missing, completion failed, or the output does not meet its contract (<see cref="AgreementAiException.OutputInvalid"/>). No partial result is ever returned.
+    /// </exception>
+    Task<AgreementObligationsResult> ExtractObligationsAsync(
+        AgreementObligationsRequest request,
+        CancellationToken cancellationToken = default);
 }

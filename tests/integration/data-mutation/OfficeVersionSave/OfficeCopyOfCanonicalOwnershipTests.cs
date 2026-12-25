@@ -5,6 +5,7 @@ using Sprk.Bff.Api.Api.Office.Errors;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Office;
 using Sprk.Bff.Api.Tests.Api.Office;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
@@ -25,21 +26,34 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 /// </remarks>
 [Trait("status", "task-194b-uac-r2")]
 public class OfficeCopyOfCanonicalOwnershipTests
+    : SharedHostTest<OfficeVersionSaveSharedHost>, IClassFixture<OfficeVersionSaveSharedHost>
 {
+    // bff-test-host-sharing-r1 task 014: one host for the class; each test takes a fresh world (Fixture.UseNewWorld()), and the
+    // fixture empties the caches and the ownership double between tests, so a test reads nothing an earlier one wrote.
+    public OfficeCopyOfCanonicalOwnershipTests(OfficeVersionSaveSharedHost fixture)
+        : base(fixture)
+    {
+    }
+
     private const string DocumentDrive = "b!doc-drive";
     private const string FileName = "Notes.txt";
     private static readonly byte[] Content = Encoding.UTF8.GetBytes("Plain notes that the stamper passes through unchanged.");
     private static readonly Guid SecureTeam = Guid.Parse("d9ec0b6f-0000-4000-8000-0000000194b3");
 
+    // Task 162 (#4105): the secure project that claims the canonical's drive, the pick's (default) container, and the canonical's
+    // own file name when the copy is uploaded into the canonical's drive.
+    private static readonly Guid SecureProject = Guid.Parse("d9ec0b6f-0000-4000-8000-000000000162");
+    private const string PickContainer = "b!test-office-save-drive";
+    private const string CanonicalFileName = "Notes (original).txt";
+
     [Fact]
     public async Task ACopyOfACanonical_IsAskedAgainWithTheCanonicalAsASecureOnlyParent_TheMatterStaysThePrimary()
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (canonicalId, _) = world.SeedDocument(DocumentDrive, FileName, Content);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
         var save = OfficeVersionSaveWorld.NewDocumentSave(FileName, Content);
 
-        var response = await factory.CreateClient().PostAsJsonAsync("/api/office/save", save);
+        var response = await Fixture.CreateClient().PostAsJsonAsync("/api/office/save", save);
 
         response.IsSuccessStatusCode.Should().BeTrue(await response.Content.ReadAsStringAsync());
         var copy = world.Documents.Values.Single(r => r.Id != canonicalId);
@@ -47,7 +61,7 @@ public class OfficeCopyOfCanonicalOwnershipTests
 
         var link = new RecordOwnershipParent("sprk_document", canonicalId);
         var matter = new RecordOwnershipParent("sprk_matter", save.TargetEntity!.EntityId);
-        var asked = factory.Ownership.Requests.ToArray();
+        var asked = Fixture.Ownership.Requests.ToArray();
         asked.Should().HaveCount(2, "once before anything is written, once with the canonical the upload identified");
         asked[0].SecureOnlyParents.Should().BeEmpty();
         asked[1].SecureOnlyParents.Should().Equal(new[] { link }, "a copy of Secure content is Secure");
@@ -59,38 +73,73 @@ public class OfficeCopyOfCanonicalOwnershipTests
             "an ordinary canonical leaves the matter's answer as it is");
     }
 
+    // uac-r2 2026-12-11, task 162 (#4105): option (a)
     [Fact]
-    public async Task ACopyOfASecureCanonical_IsCreatedOwnedByTheSecureTeam_AndLinked()
+    public async Task ACopyOfASecureCanonical_IsStoredInTheCanonicalsSecureContainer_OwnedByTheSecureTeam_AndLinked()
     {
-        var world = new OfficeVersionSaveWorld();
-        var (canonicalId, _) = world.SeedDocument(DocumentDrive, FileName, Content);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        factory.Ownership.AnswerFor = context =>
+        var world = Fixture.UseNewWorld();
+        // The canonical carries its real hash (the save finds it before the upload; the world's SPE hash is the real one too, so
+        // the read after the upload finds the same canonical), and a secure record claims its drive. Stored under another name:
+        // the copy is uploaded into the same drive.
+        world.UsesSpeQuickXorHash = true;
+        world.AnswersSecureContainerClaimants = true;
+        world.SecureRecords[("sprk_project", SecureProject)] = DocumentDrive;
+        var (canonicalId, _) = world.SeedDocument(
+            DocumentDrive, CanonicalFileName, Content, linkedHash: Sprk.Bff.Api.Services.Documents.SpeQuickXorHash.Compute(Content));
+        Fixture.Ownership.AnswerFor = context =>
             context.SecureOnlyParents.Any(p => p.RecordId == canonicalId)
                 ? RecordOwnerResolution.Owned(SecureTeam) with { IsSecureOwner = true }
                 : null;
 
-        var response = await factory.CreateClient().PostAsJsonAsync(
+        var response = await Fixture.CreateClient().PostAsJsonAsync(
             "/api/office/save", OfficeVersionSaveWorld.NewDocumentSave(FileName, Content));
 
         response.IsSuccessStatusCode.Should().BeTrue(await response.Content.ReadAsStringAsync());
+        world.CreatedDocumentRequests.Should().ContainSingle().Which.ContainerId.Should()
+            .Be(DocumentDrive, "the upload lands in the canonical's secure container")
+            .And.NotBe(PickContainer, "never the pick's");
         world.CreatedDocumentOwningTeams.Should().Equal(new Guid?[] { SecureTeam },
             "created Secure on the create itself, never re-owned afterwards");
         world.Documents.Values.Single(r => r.Id != canonicalId).CanonicalDocumentId.Should().Be(canonicalId);
     }
 
+    // uac-r2 2026-12-11, task 162 (#4105): option (a)
+    [Fact]
+    public async Task ACopyOfASecureCanonical_WhoseContainerIsNotASecureRecords_IsRefused_AndItsUploadRemoved()
+    {
+        var world = Fixture.UseNewWorld();
+        var (canonicalId, canonicalItemId) = world.SeedDocument(DocumentDrive, FileName, Content);
+        Fixture.Ownership.AnswerFor = context =>
+            context.SecureOnlyParents.Any(p => p.RecordId == canonicalId)
+                ? RecordOwnerResolution.Owned(SecureTeam) with { IsSecureOwner = true }
+                : null;
+
+        var save = OfficeVersionSaveWorld.NewDocumentSave(FileName, Content);
+        var response = await Fixture.CreateClient().PostAsJsonAsync("/api/office/save", save);
+
+        var text = await response.Content.ReadAsStringAsync();
+        text.Should().Contain(OfficeErrorCodes.DataverseError);
+        // Task 162 fix round 1 (item 10e): not retryable (the destination cannot be made secure), and the answer names no record.
+        System.Text.Json.Nodes.JsonNode.Parse(text)!["retryable"]!.GetValue<bool>().Should().BeFalse();
+        text.Should().NotContain(canonicalId.ToString()).And.NotContain(save.TargetEntity!.EntityId.ToString())
+            .And.NotContain(SecureTeam.ToString());
+        world.DocumentCreates.Should().Be(0, "no document row");
+        world.Documents.Should().ContainSingle().Which.Key.Should().Be(canonicalId);
+        world.DeletedItemIds.Should().ContainSingle().Which.Should().NotBe(canonicalItemId,
+            "the upload this save made is removed; the canonical's file is untouched");
+    }
+
     [Fact]
     public async Task ACopyWhoseCanonicalAwareOwnerIsRefused_IsNotSaved_AndItsUploadIsRemoved()
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (canonicalId, canonicalItemId) = world.SeedDocument(DocumentDrive, FileName, Content);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        factory.Ownership.AnswerFor = context =>
+        Fixture.Ownership.AnswerFor = context =>
             context.SecureOnlyParents.Count > 0
                 ? RecordOwnerResolution.Refused(RecordOwnerRefusal.ParentUnresolved, "the canonical could not be read")
                 : null;
 
-        var response = await factory.CreateClient().PostAsJsonAsync(
+        var response = await Fixture.CreateClient().PostAsJsonAsync(
             "/api/office/save", OfficeVersionSaveWorld.NewDocumentSave(FileName, Content));
 
         (await response.Content.ReadAsStringAsync()).Should().Contain(OfficeErrorCodes.RecordOwnerUnresolved);

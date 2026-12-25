@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="031" project="bff-performance-r1">
+  <metadata>
+    <title>Create wizards stop calling index-file</title>
+    <phase>3 Wizard Finish</phase>
+    <gate>after 030</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies .ts code in the shared library consumed by several wizards</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Removal of one call path with named consumers and an explicit reference</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>B</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>030</deps>
+    <tags>typescript, frontend, react, testing</tags>
+    <estimated-effort>2-3 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Remove the per-file `POST /api/ai/rag/index-file` call from the Create wizards' Finish now that the attach endpoint enqueues indexing (task 030), and drop the per-file indexing warning from the Finish result (spec FR-02).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in @spaarke/ui-components services and the Create wizards.</role>
+  <goal>No Create wizard Finish calls index-file; their results carry no indexing warning; Document Upload wizard and Send to Index are unchanged; the stale OBO comment in EntityCreationService is corrected; consumer tests pass.</goal>
+
+  <context>
+    <background>Callers found: `services/EntityCreationService.ts` (indexUploadedFiles), `CreateMatterWizard/matterService.ts`, `CreateProjectWizard/CreateProjectWizard.tsx`, `CreateEventWizard/CreateEventWizard.tsx`, `CreateWorkAssignmentWizard/workAssignmentService.ts`, and `services/sdap/operations/IndexFileOperation.ts` (Document Upload / Send to Index path: unchanged). Re-grep `index-file|indexUploadedFiles` across src/client and src/solutions (incl. Spaarke.AI.Widgets) to close the list.</background>
+    <relevant-files>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/services/EntityCreationService.ts</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/CreateMatterWizard/matterService.ts</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/CreateProjectWizard/CreateProjectWizard.tsx</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/CreateEventWizard/CreateEventWizard.tsx</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/CreateWorkAssignmentWizard/workAssignmentService.ts</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/services/sdap/operations/IndexFileOperation.ts (not changed)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="030" status="pending">Attach endpoint enqueues indexing (must ship to dev before or with this client change)</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-012">Changes in this task stay inside @spaarke/ui-components (and any consumer named by the re-grep); exported types change only if a field is removed, in which case every consumer is updated in this task.</constraint>
+    <constraint source="project">The Document Upload wizard also drops its inline index-file call (owner decision, notes/decisions.md#upload-wizard; spec FR-02 amended): the attach route queues indexing for every first attach. Send to Index (useDocumentActions.ts / sprk_DocumentOperations.js) and the Find Similar step's own index request are unchanged.</constraint>
+    <constraint source="project">Deploy note: this client change must not reach dev before task 030's BFF change (task 040 orders it).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>src/client/shared/CLAUDE.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/patterns/pcf/control-initialization.md</file>
+      <file>.claude/patterns/pcf/theme-management.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+    </files>
+    <patterns>
+      <pattern name="Finish sequence" location="src/client/shared/Spaarke.UI.Components/src/components/CreateMatterWizard/matterService.ts">`createMatter` from ~:184; mirror its warning handling when removing the indexing step.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Re-grep callers of index-file / indexUploadedFiles in src/client and src/solutions; classify Create-wizard vs other.</step>
+    <step order="2">Remove the Create-wizard calls and their warnings; fix the stale OBO comment (~:211-214).</step>
+    <step order="3">Update the consumer tests that asserted the indexing call or warning.</step>
+    <step order="4">Build the shared library; run its tests.</step>
+    <step order="5">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If a Create wizard reads an indexing result for later logic (not just a warning), STOP and report it rather than removing the call.</trigger>
+  </escalation>
+
+  <ui-tests>
+    <test name="matter-finish-no-index-call">
+      <steps><step>Open Create Matter in {org}, add two files, Finish.</step><step>Watch network calls.</step></steps>
+      <expected>No POST /api/ai/rag/index-file; the result shows success with no indexing warning; no console errors.</expected>
+    </test>
+    <test name="dark-mode-finish-result">
+      <steps><step>Switch to dark mode and repeat the Finish.</step></steps>
+      <expected>Result view renders with theme tokens (ADR-021); no hard-coded colours.</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+    <tool name="npm">Build and test @spaarke/ui-components</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/services/EntityCreationService.ts</output>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/components/CreateMatterWizard/matterService.ts</output>
+    <output type="test">src/client/shared/Spaarke.UI.Components/src/__tests__/ (updated Finish tests)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">No Create wizard Finish (Matter, Project, Event, Work Assignment) calls index-file.</criterion>
+    <criterion testable="true">The Finish result contains no per-file indexing warning.</criterion>
+    <criterion testable="true">Negative: the Document Upload wizard's upload no longer calls index-file either (owner decision, notes/decisions.md#upload-wizard); Send to Index and the Find Similar step's own index request still do (their tests unchanged).</criterion>
+    <criterion testable="true">The stale OBO comment in EntityCreationService is corrected.</criterion>
+    <criterion testable="true">Shared library builds; its tests pass.</criterion>
+    <criterion testable="true">Test scope: the removed call and warning per wizard; anything beyond that needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

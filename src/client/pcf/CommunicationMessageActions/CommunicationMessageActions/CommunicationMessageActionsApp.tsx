@@ -35,6 +35,11 @@ import {
   cleanGuid,
   getXrm,
 } from '@spaarke/ui-components';
+import { createXrmEmailComposeHandlers } from '@spaarke/ui-components/dist/components/EmailComposer';
+import {
+  usePublicFeatureFlag,
+  MESSAGE_ATTACHMENTS_FEATURE_FLAG,
+} from '@spaarke/ui-components/dist/services/publicFeatureFlags';
 import { IInputs } from './generated/ManifestTypes';
 import {
   usePcfAuthBootstrap,
@@ -46,7 +51,12 @@ import {
   type PcfShellNotice,
   readPcfManifestSettings,
 } from '@spaarke/communication-components/logic/pcf-host';
-import { resolveMessageTarget, resolveInternalOnlySeed, type IResolvedMessageTarget } from './hostContext';
+import {
+  describeSendOutcome,
+  resolveMessageTarget,
+  resolveInternalOnlySeed,
+  type IResolvedMessageTarget,
+} from './hostContext';
 import { getMsalClientId, getBffApiAppId, getApiBaseUrl, getTenantId } from '../../shared/utils/environmentVariables';
 
 /** The environment-variable readers the shared auth bootstrap resolves its settings with. */
@@ -116,7 +126,7 @@ export const CommunicationMessageActionsApp: React.FC<ICommunicationMessageActio
   const hostRecordId = React.useMemo(() => getHostRecordId(), []);
   const webApi = context.webAPI;
 
-  const [status, setStatus] = React.useState<string | null>(null);
+  const [status, setStatus] = React.useState<ReturnType<typeof describeSendOutcome> | null>(null);
   const [isSending, setIsSending] = React.useState(false);
 
   // Record fields only apply to the sprk_communication placement (the thread placement needs no
@@ -137,6 +147,14 @@ export const CommunicationMessageActionsApp: React.FC<ICommunicationMessageActio
     env: PCF_ENV,
     getClientUrl,
   });
+
+  // Attach: the upload and document-picker handlers the email composer gets in PCFs, passed only once the BFF reports
+  // `messageAttachments: true` on its anonymous `GET /api/config` (absent, failed or not yet loaded: no attach control).
+  const composeHandlers = React.useMemo(
+    () => createXrmEmailComposeHandlers({ authenticatedFetch, bffBaseUrl }),
+    [bffBaseUrl]
+  );
+  const attachmentsEnabled = usePublicFeatureFlag(bffBaseUrl, MESSAGE_ATTACHMENTS_FEATURE_FLAG);
 
   // Load the sprk_communication record's channel + thread lookup when placed on that entity.
   React.useEffect(() => {
@@ -200,9 +218,12 @@ export const CommunicationMessageActionsApp: React.FC<ICommunicationMessageActio
       setIsSending(true);
       setStatus(null);
       try {
-        await sendCommunication(
+        const result = await sendCommunication(
           {
             to: payload.to,
+            cc: payload.cc,
+            bcc: payload.bcc,
+            subject: payload.subject,
             body: payload.body,
             bodyFormat: payload.bodyFormat === 'PlainText' ? 'text' : 'html',
             attachmentDocumentIds: payload.attachmentDocumentIds,
@@ -213,8 +234,10 @@ export const CommunicationMessageActionsApp: React.FC<ICommunicationMessageActio
           },
           { authenticatedFetch, bffBaseUrl }
         );
-        setStatus(target.mode === 'respond' ? 'Reply sent.' : 'Message sent.');
+        setStatus(describeSendOutcome(target.mode, result));
         await refreshHostForm();
+        // The box keeps the files this names as not attached; the notice above tells the user which ones.
+        return result;
       } finally {
         setIsSending(false);
       }
@@ -244,7 +267,7 @@ export const CommunicationMessageActionsApp: React.FC<ICommunicationMessageActio
         {showVersionFooter && <PcfVersionText version={version} />}
       </div>
 
-      {status && <PcfNotice notice={{ kind: 'success', message: status }} />}
+      {status && <PcfNotice notice={status} />}
 
       <TimelineComposeBoxR16
         defaultTo={fromEmail ? [fromEmail] : undefined}
@@ -253,6 +276,13 @@ export const CommunicationMessageActionsApp: React.FC<ICommunicationMessageActio
         isSending={isSending}
         onSend={handleSend}
         disabled={readOnly}
+        // Only the thread's audience can read a message posted into it (#4522), so naming recipients would mislead.
+        hideRecipients={!!target.threadId}
+        onUploadLocalAttachment={attachmentsEnabled ? composeHandlers.onUploadLocalAttachment : undefined}
+        onLookupRecord={attachmentsEnabled ? composeHandlers.onLookupRecord : undefined}
+        allowEmptyBodyWithAttachments
+        discardUploadsAfterSend
+        hostShowsNotAttached
       />
     </PcfShellFrame>
   );

@@ -1,0 +1,32 @@
+diff --git a/tests/Spaarke.ArchTests/IlCallScan.cs b/tests/Spaarke.ArchTests/IlCallScan.cs
+index e3ad51387c..5b3a2c38e3 100644
+--- a/tests/Spaarke.ArchTests/IlCallScan.cs
++++ b/tests/Spaarke.ArchTests/IlCallScan.cs
+@@ -111,6 +111,8 @@ internal static class IlCallScan
+     /// that compares these by METADATA identity (<see cref="MemberInfo.HasSameMetadataDefinitionAs"/>) cannot be
+     /// satisfied by an overload that shares a pinned method's name (task 132 verifier seed N2).
+     /// </summary>
++    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, MethodBase?> StateMachineOwners = new();
++
+     internal static MethodBase? SourceMethod(Type caller, MethodBase callerMethod)
+     {
+         var outermost = Outermost(caller);
+@@ -120,11 +122,13 @@ internal static class IlCallScan
+         }
+ 
+         var stateMachine = caller.IsGenericType ? caller.GetGenericTypeDefinition() : caller;
+-        var owner = WithNested(outermost)
+-            .SelectMany(t => t.GetMethods(Declared))
+-            .FirstOrDefault(m => m.GetCustomAttribute<StateMachineAttribute>()?.StateMachineType == stateMachine);
+-
+-        return owner is not null && owner.DeclaringType == outermost ? owner : null;
++        return StateMachineOwners.GetOrAdd(stateMachine, sm =>
++        {
++            var owner = WithNested(outermost)
++                .SelectMany(t => t.GetMethods(Declared))
++                .FirstOrDefault(m => m.GetCustomAttribute<StateMachineAttribute>()?.StateMachineType == sm);
++            return owner is not null && owner.DeclaringType == outermost ? owner : null;
++        });
+     }
+ 
+     /// <summary>

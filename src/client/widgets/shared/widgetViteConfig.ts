@@ -45,10 +45,7 @@ export function widgetViteConfig(configUrl: string, options: WidgetViteConfigOpt
 
   // The shared widget MCP transport (spaarkeai-mcp-bff-api-r2 task 021, FR-16): a source folder imported by relative path, not a package.
   const sharedWidgetSrc = at('../shared');
-  const sourceRoots = [
-    ...(options.sharedUiSource ? [SHARED_UI_SRC] : []),
-    ...(options.sourceRoots ?? []),
-  ].map(at);
+  const sourceRoots = [...(options.sharedUiSource ? [SHARED_UI_SRC] : []), ...(options.sourceRoots ?? [])].map(at);
   // Every library source root outside the package, the shared widget folder last.
   const libraryRoots = [...sourceRoots, sharedWidgetSrc];
 
@@ -106,7 +103,12 @@ function resolveSharedLibDeps(dirname: string, libraryRoots: string[]) {
   return {
     name: 'resolve-shared-lib-deps',
     enforce: 'pre' as const,
-    async resolveId(this: ResolveContext, source: string, importer: string | undefined, options: Record<string, unknown>) {
+    async resolveId(
+      this: ResolveContext,
+      source: string,
+      importer: string | undefined,
+      options: Record<string, unknown>
+    ) {
       if (!importer) return null;
       const from = importer.replace(/\\/g, '/');
       if (!sharedPaths.some(p => from.startsWith(p))) return null;

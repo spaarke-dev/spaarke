@@ -12,7 +12,7 @@
  *
  * @example
  *   // init():       this.themeHost = new PcfThemeHost(context, notifyOutputChanged);
- *   // updateView(): React.createElement(FluentProvider, { theme: this.themeHost.refresh(context), style: PCF_HOST_PROVIDER_STYLE }, content)
+ *   // updateView(): React.createElement(FluentProvider, { theme: this.themeHost.refresh(context), className: getColorSchemeClassName(), style: PCF_HOST_PROVIDER_STYLE }, content)
  *   // destroy():    this.themeHost.dispose();
  */
 

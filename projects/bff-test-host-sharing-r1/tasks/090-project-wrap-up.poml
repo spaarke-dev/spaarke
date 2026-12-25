@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="090" project="bff-test-host-sharing-r1">
+  <metadata>
+    <title>Project wrap-up</title>
+    <phase>Wrap-up</phase>
+    <gate>after every other task is complete</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Project close including /test-diet over tests/** (root CLAUDE.md sections 7 and 8)</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Runs the standard close-out skills in order; judgment is inside those skills</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Final task; reviews everything and may touch any project file</parallel-reason>
+    <deps>001, 002, 003, 004, 005, 006, 007, 008, 010, 011, 012, 013, 014, 019, 020, 021, 022, 023, 024, 025, 029, 030, 031, 032, 033, 034, 035, 036, 039, 040, 041, 042, 043, 050, 051, 059, 060</deps>
+    <tags>testing</tags>
+    <estimated-effort>3 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Close the project: final quality gates, the /test-diet gate, repository cleanup, README and plan completion, lessons learned and archive (task-create Step 3.7).</prompt>
+  <role>SPAARKE project lead closing a test-infrastructure project.</role>
+  <goal>All gates pass, README/plan show Complete, lessons are recorded, the project is archived.</goal>
+
+  <context>
+    <background>task-create Step 3.7; task-execute runs the project-close /test-diet gate for 090 tasks. The control tests and guards added by this project are maintain-class (they protect the shared host contract and the guards); /test-diet confirms each.</background>
+    <relevant-files>
+      <file role="modify">projects/bff-test-host-sharing-r1/README.md</file>
+      <file role="modify">projects/bff-test-host-sharing-r1/plan.md</file>
+      <file role="modify">projects/bff-test-host-sharing-r1/tasks/TASK-INDEX.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="059" status="pending">final measurements</dependency>
+      <dependency task="060" status="pending">FR-14</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-038">/test-diet classifies every test added or modified by this project; no test is deleted without the classification evidence ADR-038 and the test-diet skill require.</constraint>
+    <constraint source="project">Do not rename or move the project folder; archive with /devops-project-archive.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/skills/test-diet/SKILL.md</file>
+      <file>.claude/skills/code-review/SKILL.md</file>
+      <file>.claude/skills/adr-check/SKILL.md</file>
+      <file>.claude/skills/repo-cleanup/SKILL.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>projects/bff-test-host-sharing-r1/CLAUDE.md</file>
+      <file>projects/bff-test-host-sharing-r1/notes/phase-results.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Run /code-review and /adr-check on all project code; classify findings per task-execute Step 9.5 and fix every F-class finding.</step>
+    <step order="2">Run /test-diet (project-close gate) over the tests this project added or modified.</step>
+    <step order="3">Run /repo-cleanup projects/bff-test-host-sharing-r1; review; remove notes/debug, notes/spikes, notes/drafts content as approved; archive handoffs.</step>
+    <step order="4">Update README.md (Status Complete, dates, graduation criteria checked with evidence links) and plan.md (Status Complete).</step>
+    <step order="5">Append lessons to notes/lessons-learned.md (one per entry: corrections and confirmed non-obvious approaches, and why).</step>
+    <step order="6">Verify every task in TASK-INDEX.md is done; run /devops-project-archive.</step>
+    <step order="7">Update tasks/TASK-INDEX.md in the project worktree: change this task's status cell to ✅ [done] (the bracketed ASCII token is mandatory) and set this POML's status to completed; run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="8">If anything deviated from this POML, record it in projects/bff-test-host-sharing-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If any graduation criterion is not met, report it to the owner with the numbers before marking the project complete.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="gh">PR and issue status</tool>
+    <tool name="pwsh">drift check</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/bff-test-host-sharing-r1/README.md</output>
+    <output type="docs">projects/bff-test-host-sharing-r1/plan.md</output>
+    <output type="docs">projects/bff-test-host-sharing-r1/notes/lessons-learned.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">code-review and adr-check report no open F-class finding; /test-diet completed with its classification recorded.</criterion>
+    <criterion testable="true">README graduation criteria are each checked with evidence or reported unmet to the owner; plan.md Status Complete.</criterion>
+    <criterion testable="true">notes/lessons-learned.md has the project's lessons; the project is archived (.archived marker) without renaming the folder.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist. Conversion tasks follow projects/bff-test-host-sharing-r1/notes/conversion-procedure.md.</protocol>
+  </execution>
+</task>

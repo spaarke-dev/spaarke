@@ -1,0 +1,8 @@
+Rule: US-PAT-OA-NONFINAL version 7
+Release: none (not from a release bundle)
+Content hash: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+Assurance: draft - not counsel-verified (authored-draft: newly written)
+Effective date used: 30 Nov 2026
+Derivation:
+  1. Cannot start: no date for action.baseDate or asset.dates.filing
+Sources: none cited (this draft cites no authority)

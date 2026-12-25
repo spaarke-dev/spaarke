@@ -1,0 +1,92 @@
+{
+  "schemaVersion": "1.0",
+  "parameterSetId": "US-PAT-MAINT",
+  "description": "Draft - not counsel-verified. US utility patent maintenance fee amounts in US dollars per entity size (undiscounted, small, micro), for reference and display only: no rule reads them and no fee is computed (fee calculation is out of scope). The fee schedule in force from 2025-01-19 (USPTO fee codes 1551-1556 undiscounted, 2551-2556 small, 3551-3556 micro). The surcharge is the same for each of the three fees. Small entity: 60% reduction (35 U.S.C. 41(h)(1)); micro entity: 80% (35 U.S.C. 123). Dates and windows are not parameters: they are in the rules (37 CFR 1.362).",
+  "assurance": "authored-draft",
+  "sources": [
+    { "authorityCode": "37CFR1.20", "part": "general", "locator": "37 CFR 1.20(e)-(h)" },
+    {
+      "authorityCode": "USPTO-FEE-SCHEDULE",
+      "edition": "2025-01-19",
+      "part": "general",
+      "locator": "USPTO Fee Schedule, maintenance fees",
+      "url": "https://www.uspto.gov/learning-and-resources/fees-and-payment/uspto-fee-schedule"
+    },
+    { "authorityCode": "35USC41", "part": "general", "locator": "35 U.S.C. 41(b)(1), 41(h)(1)" },
+    { "authorityCode": "35USC123", "part": "general", "locator": "35 U.S.C. 123" }
+  ],
+  "parameters": [
+    {
+      "code": "US.PAT.MAINT.FEE_3Y6M.UNDISCOUNTED",
+      "valueType": "integer",
+      "description": "Fee due at 3.5 years, undiscounted (37 CFR 1.20(e), fee code 1551), USD. Reference only.",
+      "values": [{ "office": "US", "effectiveFrom": "2025-01-19", "value": 2150, "source": "USPTO-FEE-SCHEDULE" }]
+    },
+    {
+      "code": "US.PAT.MAINT.FEE_3Y6M.SMALL",
+      "valueType": "integer",
+      "description": "Fee due at 3.5 years, small entity (37 CFR 1.20(e), fee code 2551), USD. Reference only.",
+      "values": [{ "office": "US", "effectiveFrom": "2025-01-19", "value": 860, "source": "USPTO-FEE-SCHEDULE" }]
+    },
+    {
+      "code": "US.PAT.MAINT.FEE_3Y6M.MICRO",
+      "valueType": "integer",
+      "description": "Fee due at 3.5 years, micro entity (37 CFR 1.20(e), fee code 3551), USD. Reference only.",
+      "values": [{ "office": "US", "effectiveFrom": "2025-01-19", "value": 430, "source": "USPTO-FEE-SCHEDULE" }]
+    },
+    {
+      "code": "US.PAT.MAINT.FEE_7Y6M.UNDISCOUNTED",
+      "valueType": "integer",
+      "description": "Fee due at 7.5 years, undiscounted (37 CFR 1.20(f), fee code 1552), USD. Reference only.",
+      "values": [{ "office": "US", "effectiveFrom": "2025-01-19", "value": 4040, "source": "USPTO-FEE-SCHEDULE" }]
+    },
+    {
+      "code": "US.PAT.MAINT.FEE_7Y6M.SMALL",
+      "valueType": "integer",
+      "description": "Fee due at 7.5 years, small entity (37 CFR 1.20(f), fee code 2552), USD. Reference only.",
+      "values": [{ "office": "US", "effectiveFrom": "2025-01-19", "value": 1616, "source": "USPTO-FEE-SCHEDULE" }]
+    },
+    {
+      "code": "US.PAT.MAINT.FEE_7Y6M.MICRO",
+      "valueType": "integer",
+      "description": "Fee due at 7.5 years, micro entity (37 CFR 1.20(f), fee code 3552), USD. Reference only.",
+      "values": [{ "office": "US", "effectiveFrom": "2025-01-19", "value": 808, "source": "USPTO-FEE-SCHEDULE" }]
+    },
+    {
+      "code": "US.PAT.MAINT.FEE_11Y6M.UNDISCOUNTED",
+      "valueType": "integer",
+      "description": "Fee due at 11.5 years, undiscounted (37 CFR 1.20(g), fee code 1553), USD. Reference only.",
+      "values": [{ "office": "US", "effectiveFrom": "2025-01-19", "value": 8280, "source": "USPTO-FEE-SCHEDULE" }]
+    },
+    {
+      "code": "US.PAT.MAINT.FEE_11Y6M.SMALL",
+      "valueType": "integer",
+      "description": "Fee due at 11.5 years, small entity (37 CFR 1.20(g), fee code 2553), USD. Reference only.",
+      "values": [{ "office": "US", "effectiveFrom": "2025-01-19", "value": 3312, "source": "USPTO-FEE-SCHEDULE" }]
+    },
+    {
+      "code": "US.PAT.MAINT.FEE_11Y6M.MICRO",
+      "valueType": "integer",
+      "description": "Fee due at 11.5 years, micro entity (37 CFR 1.20(g), fee code 3553), USD. Reference only.",
+      "values": [{ "office": "US", "effectiveFrom": "2025-01-19", "value": 1656, "source": "USPTO-FEE-SCHEDULE" }]
+    },
+    {
+      "code": "US.PAT.MAINT.GRACE_SURCHARGE.UNDISCOUNTED",
+      "valueType": "integer",
+      "description": "Surcharge for paying a maintenance fee in the 6-month grace period, undiscounted (37 CFR 1.20(h), fee codes 1554-1556), USD. Reference only.",
+      "values": [{ "office": "US", "effectiveFrom": "2025-01-19", "value": 540, "source": "USPTO-FEE-SCHEDULE" }]
+    },
+    {
+      "code": "US.PAT.MAINT.GRACE_SURCHARGE.SMALL",
+      "valueType": "integer",
+      "description": "Grace-period surcharge, small entity (37 CFR 1.20(h), fee codes 2554-2556), USD. Reference only.",
+      "values": [{ "office": "US", "effectiveFrom": "2025-01-19", "value": 216, "source": "USPTO-FEE-SCHEDULE" }]
+    },
+    {
+      "code": "US.PAT.MAINT.GRACE_SURCHARGE.MICRO",
+      "valueType": "integer",
+      "description": "Grace-period surcharge, micro entity (37 CFR 1.20(h), fee codes 3554-3556), USD. Reference only.",
+      "values": [{ "office": "US", "effectiveFrom": "2025-01-19", "value": 108, "source": "USPTO-FEE-SCHEDULE" }]
+    }
+  ]
+}

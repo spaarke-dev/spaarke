@@ -30,6 +30,8 @@ public sealed class OfficeVersionSaveFactoryTests
     [Fact]
     public async Task A_derived_factory_marks_the_finalization_in_the_host_that_saved()
     {
+        // Keeps its own host: the assertion is about the host a factory derived with WithWebHostBuilder builds, so that derived host is
+        // the subject under test; a shared host throws on WithWebHostBuilder by design.
         var world = new OfficeVersionSaveWorld();
         var (documentId, _) = world.SeedDocument("b!doc-drive", "Brief.docx", MinimalDocx.Create("original"));
         using var factory = new OfficeVersionSaveTestWebAppFactory(world).WithWebHostBuilder(_ => { });
@@ -53,6 +55,8 @@ public sealed class OfficeVersionSaveFactoryTests
     [Fact]
     public async Task A_stopped_derived_host_is_collected()
     {
+        // Keeps its own host: the assertion is that a derived host, once stopped, is collected, so the test builds and disposes its own
+        // hosts (SaveThroughADerivedHostAndStopIt); a host shared by the class is never stopped between tests.
         // A first host takes the per-process places some framework caches keep (see TestHostReleaseTests).
         await SaveThroughADerivedHostAndStopIt();
 
@@ -72,6 +76,7 @@ public sealed class OfficeVersionSaveFactoryTests
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static async Task<WeakReference> SaveThroughADerivedHostAndStopIt()
     {
+        // Keeps its own host: the helper behind A_stopped_derived_host_is_collected (see there).
         var world = new OfficeVersionSaveWorld();
         var (documentId, _) = world.SeedDocument("b!doc-drive", "Brief.docx", MinimalDocx.Create("original"));
         var factory = new OfficeVersionSaveTestWebAppFactory(world).WithWebHostBuilder(_ => { });

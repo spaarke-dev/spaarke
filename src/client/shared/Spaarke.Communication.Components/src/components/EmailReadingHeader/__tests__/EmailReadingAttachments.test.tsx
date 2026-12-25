@@ -70,6 +70,9 @@ jest.mock('@spaarke/ui-components', () => {
           <button data-testid="preview-open-file" onClick={() => props.onOpenFile('desktop')}>
             open-file
           </button>
+          <button data-testid="preview-open-web" onClick={() => props.onOpenFile('web')}>
+            open-web
+          </button>
           <button data-testid="preview-open-record" onClick={() => props.onOpenRecord()}>
             open-record
           </button>
@@ -348,7 +351,7 @@ describe('EmailReadingAttachments', () => {
 
   // ── ISS-004: "Open file" (desktop) ─────────────────────────────────────────────────────────────────────────────
   describe('Open file (desktop)', () => {
-    async function openPreview() {
+    async function openPreview(button = 'preview-open-file') {
       const dataService = makeDataService(
         [
           {
@@ -370,7 +373,7 @@ describe('EmailReadingAttachments', () => {
       );
       await waitFor(() => expect(screen.getByText('Contract.docx')).toBeInTheDocument());
       fireEvent.click(screen.getByText('Contract.docx'));
-      fireEvent.click(await screen.findByTestId('preview-open-file'));
+      fireEvent.click(await screen.findByTestId(button));
     }
 
     const jsonResponse = (body: unknown) => ({ ok: true, status: 200, json: async () => body });
@@ -408,6 +411,14 @@ describe('EmailReadingAttachments', () => {
         "Couldn't open the file. Try again, or download it from the record."
       );
       expect(document.querySelector('iframe')).toBeNull();
+    });
+
+    it('"Open in web" with unresolvable open links shows a message in the surface instead of doing nothing', async () => {
+      jest.spyOn(console, 'warn').mockImplementation(() => {});
+      mockAuthenticatedFetch.mockImplementation(async () => ({ ok: false, status: 403, json: async () => ({}) }));
+      await openPreview('preview-open-web');
+
+      expect(await screen.findByTestId('attachment-open-error')).toHaveTextContent('Could not open the file.');
     });
   });
 });

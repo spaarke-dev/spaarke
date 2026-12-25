@@ -158,10 +158,23 @@ function parseReference(raw: unknown): ClassificationRuleReference | null {
 
 function parseRecall(raw: unknown): ClassificationRecall {
   // A recall that cannot be read is "not measured", never a made-up figure.
-  if (!isObject(raw)) return { status: 'NotMeasured', recall: null, labelledSetSize: null, measuredOn: null, measuredBeforeLastEdit: false };
+  if (!isObject(raw))
+    return {
+      status: 'NotMeasured',
+      recall: null,
+      labelledSetSize: null,
+      measuredOn: null,
+      measuredBeforeLastEdit: false,
+    };
   const status = text(raw.status);
   if (!status || !RECALL_STATUSES.has(status)) {
-    return { status: 'NotMeasured', recall: null, labelledSetSize: null, measuredOn: null, measuredBeforeLastEdit: false };
+    return {
+      status: 'NotMeasured',
+      recall: null,
+      labelledSetSize: null,
+      measuredOn: null,
+      measuredBeforeLastEdit: false,
+    };
   }
   return {
     status: status as ClassificationRecallStatus,
@@ -251,7 +264,10 @@ export function createClassificationService({ fetch, baseUrl }: ClassificationSe
   async function call(address: string, method: string, body: unknown, fallback: string): Promise<unknown> {
     const init: RequestInit = {
       method,
-      headers: body === undefined ? { Accept: 'application/json' } : { Accept: 'application/json', 'Content-Type': 'application/json' },
+      headers:
+        body === undefined
+          ? { Accept: 'application/json' }
+          : { Accept: 'application/json', 'Content-Type': 'application/json' },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     };
     let response: Response;
@@ -285,7 +301,12 @@ export function createClassificationService({ fetch, baseUrl }: ClassificationSe
       return parseClassificationList(body);
     },
     async create(request) {
-      const body = await call(root, 'POST', { name: request.name, guidance: request.guidance }, 'The category could not be created');
+      const body = await call(
+        root,
+        'POST',
+        { name: request.name, guidance: request.guidance },
+        'The category could not be created'
+      );
       return parseRow(body, 201);
     },
     async update(id, request) {

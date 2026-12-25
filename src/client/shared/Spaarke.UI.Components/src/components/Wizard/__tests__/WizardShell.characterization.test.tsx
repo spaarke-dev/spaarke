@@ -169,9 +169,7 @@ describe.each([
 
   it('the imperative handle adds and removes dynamic steps (canonicalOrder honoured)', () => {
     const ref = React.createRef<IWizardShellHandle>();
-    renderWithProviders(
-      <WizardShell ref={ref} {...props({ embedded, steps: [step('a'), step('confirm')] })} />
-    );
+    renderWithProviders(<WizardShell ref={ref} {...props({ embedded, steps: [step('a'), step('confirm')] })} />);
     act(() => ref.current!.addDynamicStep(step('y'), ['x', 'y', 'confirm']));
     act(() => ref.current!.addDynamicStep(step('x'), ['x', 'y', 'confirm']));
     expect(ref.current!.state.steps.map(s => s.id)).toEqual(['a', 'x', 'y', 'confirm']);

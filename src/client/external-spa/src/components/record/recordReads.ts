@@ -2,9 +2,11 @@
  * recordReads — the record detail reads, used by the R4 `RecordTemplateModal` and its sections
  * (spaarke-SPA-external-access-platform-r4 task 003, FR-01 / FR-02).
  *
- * MOVED, NOT CHANGED: `buildFetchXml`, `postFetch`, `useRecord` and `useRelatedRows` (and the private helpers they need)
+ * MOVED, NOT CHANGED: `buildFetchXml`, `postFetch` and `useRecord` (and the private helpers they need)
  * are the code that lived in R3's record-detail modal (retired in R4 task 005) up to R4 task 003, byte for byte apart
- * from `export`. No new server read and no change to what is fetched: every call is the external module read seam
+ * from `export`. (`useRelatedRows`, the Invoices list's hook, went when that list became the shared grid, D-25: its rows are
+ * now the grid's `rowSource`, which calls `postFetch` with the same `buildFetchXml`.)
+ * No new server read and no change to what is fetched: every call is the external module read seam
  * (POST /api/v1/external/api/dataverse/fetch) through `bffApiCall`, single-entity, join-free, allow-listed columns only.
  * Why the fetch seam and not the record route: see `detail/RecordDetailFields.tsx`.
  */
@@ -158,45 +160,5 @@ export function useRecord(
 
   if (!cfg || !id) return { status: 'notfound' };
   if (seeded && seed) return { status: 'ready', record: seed };
-  return loaded && loaded.key === key ? loaded.state : { status: 'loading' };
-}
-
-export type ListState =
-  | { status: 'loading' }
-  | { status: 'ready'; rows: DetailRecord[]; truncated: boolean }
-  | { status: 'error' };
-
-/** The Tier-2-scoped module read the matching tab runs, narrowed to the rows tied to this record. */
-export function useRelatedRows(
-  childEntity: 'sprk_invoice',
-  attributes: readonly string[],
-  parentAttribute: string | undefined,
-  parentId: string,
-  orderBy: { attribute: string; descending: boolean }
-): ListState {
-  const [loaded, setLoaded] = React.useState<{ key: string; state: ListState } | null>(null);
-  const key = `${childEntity}:${parentAttribute ?? ''}:${parentId}`;
-  const attrsKey = attributes.join(',');
-
-  React.useEffect(() => {
-    if (!parentAttribute) return;
-    let cancelled = false;
-    const done = (state: ListState): void => {
-      if (!cancelled) setLoaded({ key, state });
-    };
-    postFetch(
-      childEntity,
-      buildFetchXml(childEntity, attrsKey.split(','), { attribute: parentAttribute, value: parentId }, orderBy)
-    ).then(
-      result => done({ status: 'ready', rows: result.entities ?? [], truncated: result.moreRecords === true }),
-      () => done({ status: 'error' })
-    );
-    return () => {
-      cancelled = true;
-    };
-    // orderBy is a module constant at every call site.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [childEntity, parentAttribute, parentId, attrsKey, key]);
-
   return loaded && loaded.key === key ? loaded.state : { status: 'loading' };
 }

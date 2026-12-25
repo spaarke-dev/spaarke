@@ -1,0 +1,72 @@
+{
+  "schemaVersion": "1.0",
+  "signalMapId": "GB-PAT",
+  "description": "Draft - not counsel-verified. UKIPO examination reports recognised by their heading (task 512). The combined report heading is quoted in the Formalities Manual chapter 7; the other two headings are known UKIPO wording the research pass did not see in print (G512-02). A first and a later report cannot be told apart by heading, and only the first-report Action has a GB scope (G512-06). The Action is the task 203 draft Action, copied to catalog/MULTI-PAT.json unchanged (G512-01). The search report, the intention to grant and the grant have no catalog Action (G512-04). Every entry is capped at yellow.",
+  "assurance": "authored-draft",
+  "gaps": ["G512-01", "G512-02", "G512-04", "G512-06", "G512-08"],
+  "entries": [
+    {
+      "id": "GB-PAT-0001",
+      "source": "OFFICE_GB",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "phrase",
+      "value": "Combined Search Report under Section 17(5)(b) and Abbreviated Examination Report under Section 18(3)",
+      "scope": {
+        "offices": ["GB"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.FIRST_EXAMINERS_REPORT_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/GB/email-signals-gb/EML-GB-001", "email/GB/email-signals-gb/EML-GB-002"],
+      "citation": {
+        "authorityCode": "UKIPO-FORMALITIES-MANUAL-7",
+        "part": "general",
+        "locator": "UKIPO Formalities Manual chapter 7: Combined Search Report under Section 17(5)(b) and Abbreviated Examination Report under Section 18(3)",
+        "url": "https://www.gov.uk/guidance/formalities-manual-online-version/chapter-7-preliminary-examination-and-reports"
+      }
+    },
+    {
+      "id": "GB-PAT-0002",
+      "source": "OFFICE_GB",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "phrase",
+      "value": "Examination Report under Section 18(3)",
+      "scope": {
+        "offices": ["GB"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.FIRST_EXAMINERS_REPORT_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/GB/email-signals-gb/EML-GB-003", "email/GB/email-signals-gb/EML-GB-004"]
+    },
+    {
+      "id": "GB-PAT-0003",
+      "source": "OFFICE_GB",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "phrase",
+      "value": "Abbreviated Examination Report under Section 18(3)",
+      "scope": {
+        "offices": ["GB"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.FIRST_EXAMINERS_REPORT_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/GB/email-signals-gb/EML-GB-005", "email/GB/email-signals-gb/EML-GB-006"]
+    }
+  ]
+}

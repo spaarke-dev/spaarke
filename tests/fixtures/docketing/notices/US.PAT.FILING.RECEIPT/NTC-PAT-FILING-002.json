@@ -1,0 +1,111 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-FILING-002",
+  "synthetic": true,
+  "channel": "emailWithAttachment",
+  "email": {
+    "from": "USPTO Patent Center Notices <no-reply@notices.uspto.example>",
+    "to": [
+      "docketing@pcd-ip.example"
+    ],
+    "sentAt": "2026-11-12T07:09:00Z",
+    "subject": "Filing Receipt - Application 18/775526",
+    "body": "Please find attached the official communication for application 18/775526.\nThe full text is in the attached PDF. No further action has been taken on our side.\n\nDocket system notice, do not reply."
+  },
+  "attachments": [
+    {
+      "fileName": "communication-002.pdf",
+      "contentType": "application/pdf",
+      "textSource": "pdfText",
+      "text": "United States Patent and Trademark Office\nFiling Receipt\nDocument Code: FLRCPT.O\nReceipt Date: 2026-11-09\nApplication No.: 18/775526\nExaminer: Philippa Strand-Keogh    Art Unit: 2752\nApplicant: Brindlecombe Instruments Ltd\nAttorney Docket No.: QDA-6188\n\nReceipt is acknowledged. Filing date: 2026-10-19. Entity status recorded: undiscounted entity. Total claims as filed: 18. Review the data and notify the office of any discrepancy.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+    }
+  ],
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.FILING.RECEIPT",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "documentCode",
+      "signals": [
+        {
+          "kind": "ifwDocumentCode",
+          "value": "FLRCPT.O",
+          "span": {
+            "part": "attachment.0",
+            "start": 72,
+            "end": 80,
+            "text": "FLRCPT.O"
+          }
+        },
+        {
+          "kind": "titlePhrase",
+          "value": "Filing Receipt",
+          "span": {
+            "part": "email.subject",
+            "start": 0,
+            "end": 14,
+            "text": "Filing Receipt"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-11-09",
+      "span": {
+        "part": "attachment.0",
+        "start": 95,
+        "end": 105,
+        "text": "2026-11-09"
+      }
+    },
+    "fields": [
+      {
+        "name": "filingDate",
+        "value": "2026-10-19",
+        "span": {
+          "part": "attachment.0",
+          "start": 292,
+          "end": 302,
+          "text": "2026-10-19"
+        }
+      },
+      {
+        "name": "entitySize",
+        "value": "LARGE",
+        "span": {
+          "part": "attachment.0",
+          "start": 328,
+          "end": 347,
+          "text": "undiscounted entity"
+        }
+      },
+      {
+        "name": "claimsCount",
+        "value": 18,
+        "span": {
+          "part": "attachment.0",
+          "start": 372,
+          "end": 374,
+          "text": "18"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "18775526",
+      "span": {
+        "part": "email.subject",
+        "start": 29,
+        "end": 38,
+        "text": "18/775526"
+      }
+    },
+    "variant": [
+      "clean-attachment",
+      "iso-date",
+      "number-no-commas"
+    ]
+  }
+}

@@ -82,8 +82,9 @@ public class RecordMatchService : IRecordMatchService
         //
         // The index schema DOES carry a filterable tenantId field (SearchIndexDocument.cs:22,
         // documented as enforcing isolation per FR-12) — this query just never uses it. Adding the
-        // predicate here alone would not be a fix: the background path reaches this method via
-        // AttachmentClassificationJobHandler, and JobContract has no tenant field to supply one.
+        // predicate here alone would not be a fix: the background path reached this method through the
+        // attachment-classification job (deleted by spaarke-ai-platform-consolidation-r1 task 032), and
+        // JobContract has no tenant field to supply one.
         //
         // If spaarke-records-index ever serves more than one tenant, scoping BOTH call paths is a
         // prerequisite, not a follow-up. See ExcludedFileRelPaths in I2_AiSearchTenantIdFilterTests.

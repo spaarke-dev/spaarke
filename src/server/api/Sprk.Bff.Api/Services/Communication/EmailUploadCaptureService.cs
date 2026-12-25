@@ -4,12 +4,13 @@ using Sprk.Bff.Api.Infrastructure.Graph;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Services.Communication.Engine;
 using Sprk.Bff.Api.Services.Communication.Models;
+using Sprk.Bff.Api.Services.Jobs;
 
 namespace Sprk.Bff.Api.Services.Communication;
 
 /// <summary>
 /// FR-B3 (email-communication-intelligence-r2 task 043): the <b>user-upload (Outlook "Save to Spaarke")</b>
-/// capture entry point — the email sibling of <see cref="Channels.MessagingIngestor"/> and the Graph-webhook
+/// capture entry point — the email sibling of the Graph-webhook
 /// <see cref="IncomingCommunicationProcessor"/>. It routes a hand-filed email through the SAME Association
 /// Engine as mailbox intake, so a saved email is <b>associated + triaged + provenance-stamped</b> and becomes
 /// an intelligence-bearing <c>sprk_communication</c> — not merely a <c>sprk_document</c> archive. This resolves
@@ -20,10 +21,10 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// <b>ADR-045 extension, not a fork.</b> The engine's real entry contract is the channel-neutral
 /// <see cref="NormalizedMessage"/> envelope (<see cref="IncomingAssociationResolver.ResolveAsync"/> operates
 /// over it, NEVER over <c>Microsoft.Graph.Message</c>). <see cref="IncomingCommunicationProcessor.ProcessAsync"/>
-/// is only the Graph-webhook adapter; <see cref="Channels.MessagingIngestor"/> is the proven non-Graph peer
-/// (<see cref="Channels.ICommunicationChannelIngestor"/>). This service is a third peer entry: it maps the
+/// is only the Graph-webhook adapter; the ingestor seam
+/// (<see cref="Channels.ICommunicationChannelIngestor"/>) is its channel-neutral peer. This service is a second peer entry: it maps the
 /// upload DTO (<see cref="SaveRequest.Email"/>) → envelope ONCE at the boundary (exactly as
-/// <see cref="GraphMessageNormalizer"/> / <c>AcsEventNormalizer</c> do for their channels) and REUSES the same
+/// <see cref="GraphMessageNormalizer"/> does for its channel) and REUSES the same
 /// shared seams — it re-implements neither the engine nor dedup.
 /// </para>
 /// <para>
@@ -37,21 +38,31 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// </para>
 /// <para>
 /// <b>Best-effort / non-fatal (NFR-04).</b> Every step is guarded — a capture, association, or enrichment
-/// failure MUST NOT fail the user's save. Registered as a concrete singleton in
+/// failure MUST NOT fail the user's save. The enrichment (the AI steps) runs in a <c>CommunicationPostSend</c> job, not in the save
+/// (spaarkeai-word-add-in-r1 task 165). Registered as a concrete singleton in
 /// <c>AddCommunicationModule()</c> per ADR-010; all its dependencies are singletons.
 /// </para>
 /// </remarks>
 public sealed class EmailUploadCaptureService
 {
+    /// <summary>What the row's subject holds when the email had none; the enrichment job reads it back as none (task 165).</summary>
+    internal const string MissingSubject = "(No Subject)";
+
+    /// <summary>What the row's sender holds when the email had none; the enrichment job reads it back as none (task 165).</summary>
+    internal const string MissingSender = "unknown";
+
     private readonly ICommunicationDataverseService _communicationService;
     private readonly IncomingAssociationResolver _associationResolver;
-    private readonly ICommunicationEnrichmentService _enrichmentService;
+    private readonly JobSubmissionService _jobs;
+    private readonly IServiceScopeFactory _scopeFactory;
     private readonly Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver _ownership;
     private readonly ILogger<EmailUploadCaptureService> _logger;
     private readonly IThreadResolver? _threadResolver;
     private readonly Access.IDirectThreadAccessService? _directThreadAccess;
     private readonly IGenericEntityService? _genericEntityService;
 
+    /// <param name="jobs">Task 165: the queue a new capture's enrichment goes to.</param>
+    /// <param name="scopeFactory">Task 165: the scope the enrichment job's work runs in here when it could not be queued.</param>
     /// <param name="genericEntityService">Task 065 fix round 3: reads the resolved thread's privacy and lowers the capture's
     /// <c>sprk_isinternalonly</c> (written <c>true</c> at create). Optional like the thread seams; without it (or without a
     /// resolved thread) the capture stays internal-only, never shared by mistake.</param>
@@ -64,7 +75,8 @@ public sealed class EmailUploadCaptureService
     public EmailUploadCaptureService(
         ICommunicationDataverseService communicationService,
         IncomingAssociationResolver associationResolver,
-        ICommunicationEnrichmentService enrichmentService,
+        JobSubmissionService jobs,
+        IServiceScopeFactory scopeFactory,
         Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver ownership,
         ILogger<EmailUploadCaptureService> logger,
         IThreadResolver? threadResolver = null,
@@ -76,7 +88,8 @@ public sealed class EmailUploadCaptureService
         _directThreadAccess = directThreadAccess;
         _communicationService = communicationService;
         _associationResolver = associationResolver;
-        _enrichmentService = enrichmentService;
+        _jobs = jobs ?? throw new ArgumentNullException(nameof(jobs));
+        _scopeFactory = scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory));
         // unified-access-control-r2 task 146 (the word-add-in-r1 note 080 §6.6 hand-off): the captured communication
         // is owned by the records the association files it to (the named Secure team for a secure one) from its first
         // write; an unfiled capture keeps its creator (E1).
@@ -85,7 +98,7 @@ public sealed class EmailUploadCaptureService
     }
 
     /// <summary>
-    /// Captures a user-saved EMAIL as a canonical <c>sprk_communication</c> and runs shared association +
+    /// Captures a user-saved EMAIL as a canonical <c>sprk_communication</c>, runs the shared association and queues the shared
     /// enrichment. No-op (returns null) for non-email saves. Best-effort/non-fatal throughout (NFR-04): any
     /// failure is swallowed + logged so the caller's save always completes. Returns the canonical communication
     /// id (new or reconciled) when a record was created/matched; null otherwise.
@@ -233,7 +246,7 @@ public sealed class EmailUploadCaptureService
             //    References (optional EmailMetadata fields; the current add-in sends none): then the SAME rule as the mailbox
             //    path applies (CommunicationInternalOnlyFloor.HasParentNotExplicitlyShareableAsync). With no headers the
             //    capture follows CommunicationInternalOnlyFloor.AddInSaveWithoutReplyHeadersIsShareable. Fail closed, non-fatal. ──
-            //    Fix round 6 (K2): cancellation is caught here, as MessagingIngestor does: the row exists, so it stays internal-only
+            //    Fix round 6 (K2): cancellation is caught here, as IncomingCommunicationProcessor does: the row exists, so it stays internal-only
             //    (true), a warning is logged and the capture continues to enrichment, rather than escaping to the outer catch,
             //    which would skip enrichment. ──
             if (_genericEntityService is not null && threadId is not null)
@@ -257,24 +270,14 @@ public sealed class EmailUploadCaptureService
             }
 
             // ── Triage/enrichment: the SAME entry point the inbound + outbound paths invoke, so upload capture
-            //    is not forked. archivedDocumentId=null: the .eml + attachments are RAG-indexed / AI-analyzed by
-            //    the Office finalization job (OfficeJobQueue.QueueUploadFinalizationAsync), so EnrichAsync's
-            //    RAG/analysis steps intentionally no-op here — identical to the inbound path. Non-fatal. ──
-            try
-            {
-                await _enrichmentService.EnrichAsync(
-                    communicationId, CommunicationDirection.Incoming, envelope, archivedDocumentId: null, ct);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(
-                    ex,
-                    "Upload-capture enrichment failed (non-fatal) | CommunicationId: {CommunicationId}",
-                    communicationId);
-            }
+            //    is not forked, but in a job (task 165): the AI steps took about 10 s of the save. Queued last: the job reads the
+            //    row, its association and its thread. No archived document id: the .eml + attachments are RAG-indexed / AI-analyzed
+            //    by the Office finalization job (OfficeJobQueue.QueueUploadFinalizationAsync), so EnrichAsync's RAG/analysis steps
+            //    intentionally no-op, identical to the inbound path. ──
+            await QueueEnrichmentAsync(communicationId, userId);
 
             _logger.LogInformation(
-                "Captured user-saved email as communication {CommunicationId} (association + triage ran) | " +
+                "Captured user-saved email as communication {CommunicationId} (association ran, enrichment handed off) | " +
                 "InternetMessageId: {InternetMessageId}, User: {UserId}",
                 communicationId, email.InternetMessageId, userId);
 
@@ -288,6 +291,51 @@ public sealed class EmailUploadCaptureService
                 "Upload email capture failed (non-fatal) for message {MessageId}; the save proceeds as an archive.",
                 request.Email?.InternetMessageId);
             return null;
+        }
+    }
+
+    /// <summary>
+    /// Task 165: queues the enrichment of a newly captured email as a <c>CommunicationPostSend</c> job (ids and flags only, ADR-004).
+    /// When the queue faults or does not answer in time, it does what the send does: one Warning, and the job's work runs here instead,
+    /// under the job's own lock and markers, so a submit that still lands late does nothing. It takes no caller token (the row exists;
+    /// a caller that stops waiting must not lose the enrichment) and never throws.
+    /// </summary>
+    private async Task QueueEnrichmentAsync(Guid communicationId, string? savedByObjectId)
+    {
+        var payload = new CommunicationPostSendPayload(
+            communicationId, RequestedByObjectId: Guid.TryParse(savedByObjectId, out var savedBy) ? savedBy : null, Archive: false, Enrich: true, CreateThreadPrivate: false, CapturedIncoming: true);
+        var correlationId = System.Diagnostics.Activity.Current?.TraceId.ToString() ?? communicationId.ToString("N");
+        var job = CommunicationPostSendJobHandler.CreateJob(payload, correlationId);
+
+        using var timeout = new CancellationTokenSource(CommunicationService.PostSendEnqueueTimeout);
+        try
+        {
+            await _jobs.SubmitJobAsync(job, timeout.Token).WaitAsync(CommunicationService.PostSendEnqueueTimeout, CancellationToken.None);
+            return;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                "Upload-capture enrichment could not be queued ({ExceptionType}); running it in the save | CommunicationId: {CommunicationId}",
+                ex.GetType().Name, communicationId);
+        }
+
+        try
+        {
+            // A new job id: it owns the processing lock, so the queued copy (if it lands) is refused while this runs. Its only delivery is
+            // this one, so a fault is logged as final.
+            var inline = CommunicationPostSendJobHandler.CreateJob(payload, correlationId);
+            inline.DeliveryCount = JobContract.MaxDeliveryCount;
+            await using var scope = _scopeFactory.CreateAsyncScope();
+            await ActivatorUtilities.CreateInstance<CommunicationPostSendJobHandler>(scope.ServiceProvider)
+                .ProcessAsync(inline, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(
+                ex,
+                "Upload-capture enrichment was not queued and did not run | CommunicationId: {CommunicationId}",
+                communicationId);
         }
     }
 
@@ -341,7 +389,7 @@ public sealed class EmailUploadCaptureService
     /// envelope — the SINGLE upload→envelope boundary (mirrors <see cref="GraphMessageNormalizer.Normalize"/>).
     /// Direction=Incoming (a received email being filed).
     /// </summary>
-    private static NormalizedMessage BuildEnvelope(EmailMetadata email)
+    internal static NormalizedMessage BuildEnvelope(EmailMetadata email)
     {
         var isHtml = email.IsBodyHtml;
         var body = email.Body;
@@ -376,14 +424,16 @@ public sealed class EmailUploadCaptureService
     /// </summary>
     private static AssociationContext BuildContext(SaveEntityReference? target)
     {
+        // Task 167: the AI labels (rung 5) are added by the enrichment job; they name no record, so the filing is the same.
+        var unselected = new AssociationContext { DeferClassification = true };
         if (target is null)
-            return new AssociationContext();
+            return unselected;
 
         var logicalName = ToLogicalName(target.EntityType);
         if (logicalName is null)
-            return new AssociationContext();
+            return unselected;
 
-        return new AssociationContext
+        return unselected with
         {
             CallerSuppliedRegarding = new[]
             {
@@ -406,16 +456,16 @@ public sealed class EmailUploadCaptureService
     {
         var communication = new Entity("sprk_communication")
         {
-            ["sprk_name"] = $"Email: {TruncateTo(email.Subject ?? "(No Subject)", 200)}",
+            ["sprk_name"] = $"Email: {TruncateTo(email.Subject ?? MissingSubject, 200)}",
             ["sprk_communicationtype"] = new OptionSetValue((int)CommunicationType.Email),  // 100000000
             ["statuscode"] = new OptionSetValue((int)CommunicationStatus.Delivered),        // 659490003
             ["statecode"] = new OptionSetValue(0),                                          // Active
             ["sprk_direction"] = new OptionSetValue((int)CommunicationDirection.Incoming),  // 100000000
             ["sprk_bodyformat"] = new OptionSetValue(
                 email.IsBodyHtml ? (int)BodyFormat.HTML : (int)BodyFormat.PlainText),
-            ["sprk_from"] = email.SenderEmail ?? "unknown",
+            ["sprk_from"] = email.SenderEmail ?? MissingSender,
             ["sprk_to"] = envelope.To.Count > 0 ? string.Join("; ", envelope.To) : string.Empty,
-            ["sprk_subject"] = email.Subject ?? "(No Subject)",
+            ["sprk_subject"] = email.Subject ?? MissingSubject,
             ["sprk_body"] = email.Body ?? string.Empty,
             ["sprk_sentat"] = (email.SentDate ?? email.ReceivedDate)?.UtcDateTime ?? DateTime.UtcNow,
             ["sprk_receiveddate"] = (email.ReceivedDate ?? email.SentDate)?.UtcDateTime ?? DateTime.UtcNow,

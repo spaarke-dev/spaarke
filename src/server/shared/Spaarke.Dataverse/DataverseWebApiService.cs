@@ -792,7 +792,7 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
             var url =
                 $"sprk_fieldmappingprofiles?" +
                 $"$filter=_sprk_sourcerecordtype_value eq {sourceRefId} and _sprk_targetrecordtype_value eq {targetRefId} and statecode eq 0&" +
-                $"$select={FieldMappingColumns.ProfileSelect}";
+                $"$select={FieldMappingColumns.ProfileSelect}&$orderby={FieldMappingColumns.ProfileOrder}";
 
             var response = await SendGetAsync(url, ct);
             response.EnsureSuccessStatusCode();
@@ -809,6 +809,7 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
             };
 
             var profile = MapToFieldMappingProfileEntity(data.Value[0], idToName);
+            WarnWhenMoreThanOneProfile(data.Value, sourceEntity, targetEntity);
 
             // Load rules for this profile (separate 1:N call).
             profile.Rules = (await GetFieldMappingRulesAsync(profile.Id, true, ct)).ToList();
@@ -820,6 +821,24 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
             _logger.LogError(ex, "Error getting field mapping profile for {Source} -> {Target}", sourceEntity, targetEntity);
             throw;
         }
+    }
+
+    /// <summary>
+    /// These reads apply one profile: the first in <see cref="FieldMappingColumns.ProfileOrder"/>. When they find more, name
+    /// the others, whose rules do nothing here, for the administrator (#4672).
+    /// </summary>
+    private void WarnWhenMoreThanOneProfile(
+        IReadOnlyList<Dictionary<string, JsonElement>> rows, string sourceEntity, string targetEntity)
+    {
+        if (rows.Count < 2)
+            return;
+
+        var ids = rows
+            .Select(row => row.TryGetValue("sprk_fieldmappingprofileid", out var id) ? id.ToString() : "(no id)")
+            .ToArray();
+        _logger.LogWarning(
+            "{Count} active field mapping profiles for {Source} -> {Target}. Applied: {AppliedProfileId}. Not applied: {IgnoredProfileIds}",
+            ids.Length, sourceEntity, targetEntity, ids[0], string.Join(", ", ids.Skip(1)));
     }
 
     /// <summary>
@@ -1332,6 +1351,15 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
             using var request = await CreateAuthenticatedRequestAsync(HttpMethod.Post, action, ct, impersonateSystemUserId);
             request.Content = JsonContent.Create(payload);
             using var response = await _httpClient.SendAsync(request, ct);
+            if (!response.IsSuccessStatusCode)
+            {
+                // #4530: the exception below carries the status only. The code is logged, never the message: that can echo values. The
+                // body is already buffered, so reading it needs no token, and a caller that goes away now still gets the status.
+                _logger.LogWarning("Dataverse refused {Action} on {EntitySet} {RecordId}: HTTP {Status}, error code {Code}.",
+                    action, entitySetName, recordId, (int)response.StatusCode,
+                    await ReadLoggableErrorCodeAsync(response, CancellationToken.None) ?? "(none)");
+            }
+
             response.EnsureSuccessStatusCode();
         }
         finally
@@ -2052,6 +2080,62 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
         _logger.LogDebug("Existing record updated: {Entity}({Id})", entityLogicalName, recordId);
     }
 
+    /// <summary>
+    /// spaarke-rules-engine-r1 task 407b (uac-r2 F1-a): the Dataverse error code a create-only PATCH answers when its id is already held,
+    /// as the F1-a DEV probe reported it (<c>scripts/Probe-CreateOnlyCommunication.ps1</c> on spaarkedev1, 2026-12-13: 412,
+    /// <c>0x80040237</c>, "A record with matching key values already exists."). Only a 412 with this code is "id taken"; any other 412, or
+    /// one with no readable code, is a create fault (fail closed: never id taken, never an upsert). The same code is also Dataverse's
+    /// alternate-key duplicate, so an alternate-key 412 would still read as id taken (also fail closed; <c>sprk_communication</c> has no
+    /// alternate key today).
+    /// </summary>
+    internal const string CreateOnlyIdTakenErrorCode = "0x80040237";
+
+    /// <summary>
+    /// F1-a: the ONE check that turns a create-only PATCH's failure into <see cref="RecordIdTakenException"/>: HTTP 412 AND exactly the
+    /// <paramref name="expectedErrorCode"/> (hex, compared case-insensitively).
+    /// </summary>
+    internal static bool IsCreateOnlyIdTaken(
+        System.Net.HttpStatusCode status, string? errorCode, string expectedErrorCode = CreateOnlyIdTakenErrorCode) =>
+        status == System.Net.HttpStatusCode.PreconditionFailed
+        && string.Equals(errorCode, expectedErrorCode, StringComparison.OrdinalIgnoreCase);
+
+    /// <inheritdoc />
+    public async Task CreateRecordFieldsOnlyAsync(
+        string entityLogicalName,
+        Guid recordId,
+        Dictionary<string, object?> fields,
+        CancellationToken ct = default)
+    {
+        if (recordId == Guid.Empty)
+            throw new ArgumentException("A create-only write names its id.", nameof(recordId));
+        if (fields.Count == 0)
+            throw new ArgumentException("A create-only write has fields.", nameof(fields));
+
+        var entitySetName = await GetEntitySetNameAsync(entityLogicalName, ct);
+        using var request = await CreateAuthenticatedRequestAsync(HttpMethod.Patch, $"{DataverseIdentifier.RequireTableName(entitySetName, nameof(entitySetName))}({recordId})", ct);
+        request.Headers.IfNoneMatch.Add(EntityTagHeaderValue.Any); // create-only: an existing row is refused with 412, never updated
+        request.Content = JsonContent.Create(fields);
+
+        using var response = await _httpClient.SendAsync(request, ct);
+        if (!response.IsSuccessStatusCode)
+        {
+            var errorCode = await ReadLoggableErrorCodeAsync(response, ct);
+            if (IsCreateOnlyIdTaken(response.StatusCode, errorCode))
+            {
+                _logger.LogWarning("Create-only PATCH refused: {Entity}({Id}) already exists ({ErrorCode}); nothing was written",
+                    entityLogicalName, recordId, errorCode);
+                throw new RecordIdTakenException(entityLogicalName, recordId);
+            }
+
+            _logger.LogError(
+                "CreateRecordFieldsOnlyAsync PATCH failed: {StatusCode} for {Entity}({Id}). Fields: [{FieldNames}]. ErrorCode: {ErrorCode}",
+                response.StatusCode, entityLogicalName, recordId, string.Join(", ", fields.Keys), errorCode);
+            response.EnsureSuccessStatusCode(); // still throw for the caller
+        }
+
+        _logger.LogDebug("Record created by its fixed id: {Entity}({Id})", entityLogicalName, recordId);
+    }
+
     /// <inheritdoc />
     public async Task UpdateRecordFieldsIfUnchangedAsync(
         string entityLogicalName,
@@ -2146,7 +2230,7 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
             var url =
                 $"sprk_fieldmappingprofiles?" +
                 $"$filter=_sprk_sourcerecordtype_value eq {sourceRefId} and _sprk_targetrecordtype_value eq {targetRefId} and statecode eq 0" +
-                $"&$select={FieldMappingColumns.ProfileSelect}" +
+                $"&$select={FieldMappingColumns.ProfileSelect}&$orderby={FieldMappingColumns.ProfileOrder}" +
                 $"&$expand=sprk_fieldmappingrule_FieldMappingProfile_sprk_fieldmappingprofile({ruleSelect}{ruleFilter}{ruleOrderBy})";
 
             var response = await SendGetAsync(url, ct);
@@ -2164,6 +2248,7 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
             };
 
             var profile = MapToFieldMappingProfileEntity(data.Value[0], idToName);
+            WarnWhenMoreThanOneProfile(data.Value, sourceEntity, targetEntity);
 
             // Extract expanded rules from the response
             if (data.Value[0].TryGetValue("sprk_fieldmappingrule_FieldMappingProfile_sprk_fieldmappingprofile", out var rulesElement)
@@ -2380,8 +2465,10 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
                 ? sf.GetString()! : string.Empty,
             SourceFieldType = data.TryGetValue("sprk_sourcefieldtype", out var sft) && sft.ValueKind != JsonValueKind.Null
                 ? FieldMappingColumns.NormalizeFieldType(sft.GetInt32()) : 0,
+            // Data-onboarding task 015 slice 4b commit 3 (field-mapping-r1): the target is configuration, trimmed ONCE here, at load,
+            // so every later reader (selection, preview, the per-rule refusal, the write key) sees the same name.
             TargetField = data.TryGetValue("sprk_targetfield", out var tf) && tf.ValueKind != JsonValueKind.Null
-                ? tf.GetString()! : string.Empty,
+                ? (tf.GetString() ?? string.Empty).Trim() : string.Empty,
             // #2281: both option encodings (bare n and 100000000 + n) read as the same type.
             TargetFieldType = data.TryGetValue("sprk_targetfieldtype", out var tft) && tft.ValueKind != JsonValueKind.Null
                 ? FieldMappingColumns.NormalizeFieldType(tft.GetInt32()) : 0,

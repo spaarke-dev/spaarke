@@ -23,11 +23,11 @@ export const CommunicationMessageActionsHost: React.FC<ICommunicationMessageActi
   context,
   version,
 }) => {
-  const { theme, isDark } = usePcfTheme(context);
+  const { theme, colorSchemeClassName } = usePcfTheme(context);
   const readOnly = useMemo(() => resolveReadOnly(context), [context]);
 
   return (
-    <FluentProvider theme={theme} style={{ height: '100%', width: '100%', colorScheme: isDark ? 'dark' : 'light' }}>
+    <FluentProvider theme={theme} className={colorSchemeClassName} style={{ height: '100%', width: '100%' }}>
       <CommunicationMessageActionsApp context={context} readOnly={readOnly} version={version} />
     </FluentProvider>
   );

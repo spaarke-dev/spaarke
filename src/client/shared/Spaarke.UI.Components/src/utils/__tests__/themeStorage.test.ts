@@ -28,6 +28,8 @@ import {
   applyMdaTheme,
   buildMdaThemeUrl,
   IThemeWebApi,
+  getColorSchemeClassName,
+  COLOR_SCHEME_CLASS_NAMES,
 } from '../themeStorage';
 import * as themeStorageModule from '../themeStorage';
 import { webLightTheme, webDarkTheme } from '@fluentui/react-components';
@@ -909,5 +911,49 @@ describe('themeStorage', () => {
       const eventNames = addEventListenerSpy.mock.calls.map((call: any[]) => call[0]);
       expect(eventNames).toEqual(['storage', THEME_CHANGE_EVENT]);
     });
+  });
+});
+
+describe('getColorSchemeClassName (FR-06, task 046 D-046-1 / D-046-3)', () => {
+  const STYLE_ID = 'sprk-color-scheme-classes';
+  beforeEach(() => {
+    document.getElementById(STYLE_ID)?.remove();
+    localStorageMock.clear();
+  });
+
+  it('returns the dark or light class for an explicit choice', () => {
+    expect(getColorSchemeClassName(true)).toBe(COLOR_SCHEME_CLASS_NAMES.dark);
+    expect(getColorSchemeClassName(false)).toBe(COLOR_SCHEME_CLASS_NAMES.light);
+  });
+
+  it('defaults to the stored choice: dark only when the stored value is dark', () => {
+    localStorageMock.getItem.mockReturnValueOnce('dark');
+    expect(getColorSchemeClassName()).toBe(COLOR_SCHEME_CLASS_NAMES.dark);
+    localStorageMock.getItem.mockReturnValueOnce('auto');
+    expect(getColorSchemeClassName()).toBe(COLOR_SCHEME_CLASS_NAMES.light);
+    localStorageMock.getItem.mockReturnValueOnce(null);
+    expect(getColorSchemeClassName()).toBe(COLOR_SCHEME_CLASS_NAMES.light);
+  });
+
+  it('injects one style element whose rules set color-scheme, however often it is called', () => {
+    getColorSchemeClassName(true);
+    getColorSchemeClassName(false);
+    getColorSchemeClassName();
+    const styles = document.querySelectorAll('#' + STYLE_ID);
+    expect(styles).toHaveLength(1);
+    const text = styles[0].textContent ?? '';
+    expect(text).toContain('.' + COLOR_SCHEME_CLASS_NAMES.dark + '{color-scheme:dark}');
+    expect(text).toContain('.' + COLOR_SCHEME_CLASS_NAMES.light + '{color-scheme:light}');
+  });
+
+  it('negative: a document that throws on createElement still gets a class name, and nothing throws', () => {
+    const broken = {
+      getElementById: () => null,
+      createElement: () => {
+        throw new Error('blocked');
+      },
+    } as unknown as Document;
+    expect(() => getColorSchemeClassName(true, broken)).not.toThrow();
+    expect(getColorSchemeClassName(true, broken)).toBe(COLOR_SCHEME_CLASS_NAMES.dark);
   });
 });

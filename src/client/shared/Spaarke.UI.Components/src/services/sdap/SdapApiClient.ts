@@ -1,13 +1,5 @@
-import {
-  SdapClientConfig,
-  DriveItem,
-  AuthenticatedFetchFn,
-  IndexFileRequest,
-  IndexFileResult,
-  AttachDocumentFileResult,
-} from './types';
+import { SdapClientConfig, DriveItem, AuthenticatedFetchFn, AttachDocumentFileResult } from './types';
 import { UploadOperation, type ConflictBehaviorOption } from './operations/UploadOperation';
-import { IndexFileOperation } from './operations/IndexFileOperation';
 import { requireAuthenticatedFetch, requestOrThrow } from './operations/httpFailure';
 
 /**
@@ -15,10 +7,12 @@ import { requireAuthenticatedFetch, requestOrThrow } from './operations/httpFail
  *
  * Supports:
  * - Single-request file uploads (Graph simple PUT — up to 250 MB)
- * - Attaching an uploaded file to its `sprk_document` row
- * - Sync OBO indexing into Azure AI Search
+ * - Attaching an uploaded file to its `sprk_document` row (the server queues indexing on attach)
  *
- * It does NOT download, delete or read file metadata. `downloadFile`, `deleteFile` and
+ * It does NOT index (`indexFile` was DELETED, bff-performance-r1 task 031 review: no caller was
+ * left once the wizards stopped calling `POST /api/ai/rag/index-file`; Find Similar posts its own
+ * request and "Send to Index" goes through `useDocumentActions.ts`). It does NOT download, delete
+ * or read file metadata. `downloadFile`, `deleteFile` and
  * `getFileMetadata` were DELETED 2026-11-24 (DEF-001, owner decision on review finding
  * P-2): they called `/api/obo/drives/{driveId}/items/{itemId}[/content]`, routes the BFF retired on
  * 2026-08-26 (unified-access-control-r2 task 071) or never mapped, and nothing called them. Reads
@@ -50,13 +44,12 @@ export class SdapApiClient {
   private readonly timeout: number;
   private readonly authenticatedFetch?: AuthenticatedFetchFn;
   private readonly uploadOp: UploadOperation;
-  private readonly indexFileOp?: IndexFileOperation;
 
   /**
    * Creates a new SDAP API client instance.
    *
    * @param config - Client configuration. `authenticatedFetch` (from `@spaarke/auth`, ADR-028) is
-   *   required by EVERY operation on this client — upload, attach and {@link indexFile}.
+   *   required by EVERY operation on this client — upload and attach.
    *   Operations throw a named error if it is absent rather than issuing an unauthenticated
    *   request. It is typed optional only so a consumer can construct the client before auth is
    *   initialised; there is no unauthenticated mode.
@@ -70,35 +63,10 @@ export class SdapApiClient {
 
     // Every operation now authenticates through `authenticatedFetch` (ADR-028). Previously
     // upload/download/delete shared a `TokenProvider` shim that returned '' — so they sent NO
-    // Authorization header to a RequireAuthorization BFF. Passing it here (rather than only to
-    // indexFile) is what made those operations usable at all. (Download and delete are deleted
-    // since — see the class summary.)
+    // Authorization header to a RequireAuthorization BFF. Passing it here is what made those
+    // operations usable at all. (Download, delete and indexFile are deleted since — see the class
+    // summary.)
     this.uploadOp = new UploadOperation(this.baseUrl, this.timeout, this.authenticatedFetch);
-
-    if (this.authenticatedFetch) {
-      this.indexFileOp = new IndexFileOperation(this.baseUrl, this.timeout, this.authenticatedFetch);
-    }
-  }
-
-  /**
-   * Triggers sync OBO indexing of a SPE-resident file into Azure AI Search.
-   * Call after a successful upload to make the file searchable in
-   * `spaarke-files-index`.
-   *
-   * Requires `authenticatedFetch` in the constructor config (Spaarke Auth v2).
-   *
-   * @param request - File identifiers, tenant, optional parent + index targeting
-   * @returns Indexing outcome (non-throwing for HTTP failures — inspect `success`)
-   * @throws Error if `authenticatedFetch` was not provided at construction
-   */
-  public async indexFile(request: IndexFileRequest): Promise<IndexFileResult> {
-    if (!this.indexFileOp) {
-      throw new Error(
-        'SdapApiClient.indexFile requires `authenticatedFetch` in the client config. ' +
-          'Pass `authenticatedFetch` from `@spaarke/auth` when constructing the client.'
-      );
-    }
-    return this.indexFileOp.indexFile(request);
   }
 
   /**
@@ -216,7 +184,7 @@ export class SdapApiClient {
     const authFetch = requireAuthenticatedFetch(this.authenticatedFetch, 'attachDocumentFile');
     if (!file.id || !file.driveId) {
       throw new Error(
-        'attachDocumentFile needs the uploaded file\'s item id and drive id (the upload response) — nothing was attached.'
+        "attachDocumentFile needs the uploaded file's item id and drive id (the upload response) — nothing was attached."
       );
     }
 

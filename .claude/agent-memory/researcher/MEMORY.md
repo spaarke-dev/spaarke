@@ -94,6 +94,9 @@
 - [PCF ESLint CI](spaarke-pcf-client-quality-eslint-2026-06.md) — --legacy-peer-deps skipped eslint peer
 
 ## .NET / Azure hosting / messaging
+- [CU text/email input, grounding, pricing (2026-12-08)](cu-text-email-grounding-pricing-2026-12-08.md) — txt/eml OK via base64; text source shape undocumented; no latency doc
+- [Rules engine MS platform + Ignite 2026](rules-engine-ms-platform-ignite-2026-12-07.md) — Dataverse rows + sweep, not Durable per deadline; DTS limits; AF durable ext GA
+- [Rules engine: AI+rules, representation, dates, IP data/MCP](rules-engine-ai-ipdata-research-2026-12-07.md) — typed JSON + flat date steps; no office MCP; anchor not chain
 - [Azure Monitor OTel log sampling](azure-monitor-otel-log-sampling-2026-10-27.md) — EnableTraceBasedLogsSampler=true drops logs
 - [.NET 8->10 migration](dotnet-8-to-10-migration-2026-08-10.md) — .NET 8 EOS 2026-11-10
 - [.NET 10 breaking-changes re-scrape](net10-breaking-changes-rescrape-2026-08-11.md) — no new entries
@@ -106,6 +109,7 @@
 - [Assistant push channel](assistant-push-channel-2026-07-15.md) — REC Azure SignalR + outbox
 - [SignalR vs SSE](signalr-vs-sse-notification-fabric-2026-07-16.md) — defer SignalR to r2
 - [ACS Chat integration](acs-chat-integration-2026-07-16.md) — BYOI tokens; React-19 gap
+- [ACS Chat attachments + RETIREMENT](acs-chat-attachments-metadata-retirement-2026-12-07.md) — no native ACS-only attachments; metadata ptr; Chat retires 2028-09-30
 - [BFF Dataverse HTTP unification](bff-dataverse-http-unification-2026-06.md) — REC IDataverseHttpClient
 - [Customer-stamp pricing](spaarke-customer-stamp-pricing-2026-08-12.md) — ~$3.5-4.5K/mo per customer
 - [EXO sidecar identity](exo-sidecar-identity-2026-10-03.md) — MI-FIC -AccessToken recommendation
@@ -113,6 +117,7 @@
 - [EXO app-only DC-write error](exo-apponly-dc-write-error-2026-10-04.md) — -Organization = primary .onmicrosoft.com
 
 ## AI platform / models / competitors
+- [Patent prior-art search + Bing v7 successor](patent-prior-art-search-sources-2026-12-23.md) — BigQuery direct + ODP/OPS; no Google Patents API
 - [Word legal review skill vs MS (2026-11-30)](word-legal-review-skill-ms-alignment-2026-11-30.md) — Word skill host undocumented; Office.js-in-skill undocumented; Cowork same-name = agent decides; no Word routing docs
 - [Federated connector vs plugin vs DA for MCP widget+writes](federated-connector-widgets-writes-2026-11-05.md) — connector = no context switch, writes GA Oct
 - [Copilot entry points: @, /, suggested prompts](copilot-entry-points-mention-slash-prompts-2026-11-05.md) — @=agents(+skills per RM569213); / in Cowork
@@ -152,10 +157,12 @@
 - [xms_edov claim](entra-xms-edov-claim-2026-10-23.md) — needs email claim; absent vs false undocumented
 - [A9 dev Entra setup](entra-multitenant-api-a9-dev-setup-2026-10-19.md) — v2 token delta; AzureAd:Audience risk
 - [MCP server in .NET BFF + Copilot DA widget](mcp-server-dotnet-bff-copilot-widget-2026-11-05.md) — C# SDK 2.3.1 + official Extensions.Apps
+- [Copilot host file spikes (2026-12-12)](copilot-host-file-spikes-2026-12-12.md) — Cowork base64 150 MiB; Chat none; widget no file API; route limit binds; 413 UX unknown
 - [Copilot as Spaarke surface + Frontier](copilot-as-spaarke-surface-and-frontier-2026-11-05.md) — MCP Apps = summary+handoff not workspace (UX
 - [Law-dept benchmarks + OCG provisions](law-dept-benchmarks-ocg-2026-11-03.md) — ACC 2025 medians by revenue band; RRR rates
 - [SPE container type limit/delete](spe-container-type-limit-delete-2026-11-16.md) — 25/tenant, standard not deletable, create
 - [Ribbon-to-PCF hand-off + home-grid host](pcf-ribbon-handoff-q1-q6-2026-12-03.md) — no documented call; custom events+callback payload; realm UNDOCUMENTED
+- [Create w/ existing client Id](dataverse-create-existing-id-duplicate-key-2026-12-13.md) — 0x80040237 listed; explicit Create-dup-id statement NOT documented
 
 ## Legal accelerator / Copilot / Cowork
 - [Cowork output display, links, Workspaces vs Projects (2026-12-02)](cowork-output-display-and-workspaces-2026-12-02.md) — HTML preview documented but no auto-open; Workspaces = renamed Notebooks, Frontier, no API found

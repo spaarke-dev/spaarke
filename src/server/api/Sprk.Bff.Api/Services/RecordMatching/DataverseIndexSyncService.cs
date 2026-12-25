@@ -71,6 +71,9 @@ public class DataverseIndexSyncService : IDataverseIndexSyncService
         _httpClient.DefaultRequestHeaders.Add("OData-MaxVersion", "4.0");
         _httpClient.DefaultRequestHeaders.Add("OData-Version", "4.0");
         _httpClient.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        // The same Prefer the scheduled job sends: lookup names arrive as formatted values, so a MergeOrUpload from this path carries the
+        // organizations and people the job wrote instead of emptying them (task 042). Page size is not set here, as before.
+        _httpClient.DefaultRequestHeaders.Add("Prefer", RecordSyncJob.FormattedValuePreference);
 
         _logger.LogInformation("Initialized DataverseIndexSyncService for index {IndexName}", _options.AiSearchIndexName);
     }

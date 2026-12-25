@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="014" project="ci-self-hosting-r1">
+  <metadata>
+    <title>Build once per run (C1)</title>
+    <phase>2 Run less</phase>
+    <gate>blocked until 013 and 021 are complete</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Cross-cutting change to every test job in three workflows; 6+ steps</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Cross-cutting change touching 3+ workflow files with high blast radius on the required check</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>file-overlap with tasks 013, 021 and 024 (ci-tier1-blocking.yml, ci-tier2-advisory.yml, office-addins-tests.yml)</parallel-reason>
+    <deps>002, 013, 021</deps>
+    <tags>ci-cd, testing, restructure</tags>
+  </metadata>
+
+  <prompt>Make one job per CI run restore and build the solution, and make the unit-test shards, Arch Tests, BFF Seam Tests and Office server legs use that build output with `--no-build` instead of each building the same commit.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in .NET build outputs, `dotnet test --no-build`, and GitHub Actions artifacts and reusable workflows.</role>
+  <goal>In a CI run, `dotnet build` of the solution executes once per configuration; every test job downloads the output; the test count per run equals the baseline; job time for each test job falls by about the build time measured in task 002.</goal>
+
+  <context>
+    <background>About 14 jobs per run build the same commit. The shard comment puts setup at about 4.5 minutes per shard. Spec FR-03, design cut C1 and section 2.4.</background>
+    <relevant-files>
+      <file role="modify">.github/workflows/ci-tier1-blocking.yml</file>
+      <file role="modify">.github/workflows/ci-tier2-advisory.yml</file>
+      <file role="modify">.github/workflows/office-addins-tests.yml</file>
+      <file role="modify">.github/workflows/ci-router.yml</file>
+      <file role="canonical-reference">projects/ci-self-hosting-r1/notes/baseline-2026-12.md</file>
+      <file role="canonical-reference">projects/ci-self-hosting-r1/design.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="002" status="pending">Runner-minutes script and baseline</dependency>
+      <dependency task="013" status="pending">Office namespaces run once per commit (C3)</dependency>
+      <dependency task="021" status="pending">Secret scanning with gitleaks in three layers</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-038">Every test job of the run executes the same tests as before this task; the total test count per run equals the baseline in notes/baseline-2026-12.md.</constraint>
+    <constraint source="project">A test job that cannot obtain the build output fails with a clear message. It never passes without running tests and never silently rebuilds.</constraint>
+    <constraint source="project">The hand-off in this task is an Actions artifact with a retention of 1 day, compressed, containing only what `dotnet test --no-build` needs (bin and obj of the test and referenced projects). The local-directory hand-off for self-hosted runners is added in task 042, not here.</constraint>
+    <constraint source="project">The Tier 1 `compile` job keeps its current meaning as a required gate: a compile error still fails Tier 1 with the compiler output visible in that job.</constraint>
+    <constraint source="project">If the measured artifact upload plus download time per job is not at least 60 seconds less than the build time it replaces (numbers from task 002), stop and report: the cut is then deferred to task 042 where the hand-off is local.</constraint>
+    <constraint source="project">This task does not weaken, skip or delete a test or a CI check to make something pass; a failing test is fixed in this task's PR (root CLAUDE.md section 6; spec NFR-01).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/ci-self-hosting-r1/CLAUDE.md</file>
+      <file>projects/ci-self-hosting-r1/spec.md</file>
+      <file>projects/ci-self-hosting-r1/design.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/skills/ci-cd/SKILL.md</file>
+      <file>docs/procedures/ci-cd-workflow.md</file>
+    </files>
+    <patterns>
+      <pattern name="workflow-scanning guard" location="tests/Spaarke.ArchTests/TestShardFilterSyncGuardTests.cs">Reads workflow YAML from the repo root and asserts an invariant, with negative controls</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">From notes/baseline-2026-12.md take restore, build and test time per job. Measure the size of the build output a shard needs (tar + zstd) on a local Debug build.</step>
+    <step order="2">Decide per the last constraint whether the artifact hand-off pays on hosted runners; record the numbers in task notes.</step>
+    <step order="3">Extend the Tier 1 `compile` job (or add a `build` job it depends on) to build the solution once in Debug and upload the output as an artifact named with the run id and attempt.</step>
+    <step order="4">Change each consumer job (six shards, arch-tests, bff-seam-tests, the Office server legs) to: checkout, setup-dotnet, download and unpack the artifact, `dotnet test --no-build` with its existing filter. Remove its restore and build steps.</step>
+    <step order="5">Because Tier 2 and office-addins-tests are separate workflows, pass the artifact name through the router for Tier 2, and for office-addins-tests build once inside that workflow for its own legs.</step>
+    <step order="6">Make the missing-artifact case an explicit failing step.</step>
+    <step order="7">Open a draft PR, mark it ready, and compare with the baseline: test count per job equal; per-job duration; Router wall time.</step>
+    <step order="8">Run the ArchTests (workflow guards) and verify all pass.</step>
+    <step order="9">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="10">Document the numbers and any deviation in projects/ci-self-hosting-r1/notes/build-once.md.</step>
+  </steps>
+
+  <escalation>
+    <trigger>Ask for the owner's approval before changing which jobs the Router adjudicates or the unit-test verdict logic, because that changes a required check (root CLAUDE.md §6). Finish the parts that do not touch adjudication.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="gh">GitHub CLI: read runs, jobs and settings; open PRs</tool>
+    <tool name="dotnet">Build and run ArchTests and unit tests</tool>
+    <tool name="terminal">pwsh, bash, az, actionlint</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">.github/workflows/ci-tier1-blocking.yml</output>
+    <output type="code">.github/workflows/ci-tier2-advisory.yml</output>
+    <output type="code">.github/workflows/office-addins-tests.yml</output>
+    <output type="docs">projects/ci-self-hosting-r1/notes/build-once.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given a ready PR that runs unit tests, `dotnet build` of the solution appears in exactly one job of ci-router and one of office-addins-tests.</criterion>
+    <criterion testable="true">The test count of each consumer job equals its count in the baseline.</criterion>
+    <criterion testable="true">Negative: with the artifact deleted before a shard starts, that shard fails in the download step with a message naming the artifact; its verdict is `fail`, not `pass`.</criterion>
+    <criterion testable="true">Negative: a compile error fails Tier 1 in the build or compile job and no test job reports `pass`.</criterion>
+    <criterion testable="true">notes/build-once.md records before and after duration per job and for the Router.</criterion>
+    <criterion testable="true">All ArchTests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>Test projects read files relative to the repo root (source-scan tests): the checkout step stays in every consumer job. Watch for absolute paths baked into obj/ (they are the same on every hosted runner: /home/runner/work/spaarke/spaarke).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

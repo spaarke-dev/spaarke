@@ -14,7 +14,8 @@
  * BFF thread-read + unread-count endpoints (task 050) and calls
  * `/api/communications/send` (task 051) on send, all via the injected
  * `authenticatedFetch`/`bffBaseUrl` (ADR-028). This host component's ONLY job
- * is resolving `threadId` from the placement + wiring auth — no compose/send
+ * is resolving `threadId` from the placement + wiring auth and the attachment
+ * handlers — no compose/send
  * logic lives here (unlike `CommunicationMessageActions`, which hosts
  * `<TimelineComposeBox/>` directly for its own dedicated compose accessory).
  *
@@ -28,6 +29,7 @@
 import * as React from 'react';
 import { authenticatedFetch } from '@spaarke/auth';
 import { CommunicationTimeline, type CommunicationTimelineProps, cleanGuid, getXrm } from '@spaarke/ui-components';
+import { createXrmEmailComposeHandlers } from '@spaarke/ui-components/dist/components/EmailComposer';
 import { IInputs } from './generated/ManifestTypes';
 import {
   usePcfAuthBootstrap,
@@ -90,6 +92,12 @@ export const CommunicationTimelineApp: React.FC<ICommunicationTimelineAppProps> 
     env: PCF_ENV,
     getClientUrl,
   });
+
+  // Attach: the same upload and document-picker handlers the email composers get in PCFs (this box sends email).
+  const composeHandlers = React.useMemo(
+    () => createXrmEmailComposeHandlers({ authenticatedFetch, bffBaseUrl }),
+    [bffBaseUrl]
+  );
 
   // Load the sprk_communication record's thread lookup when placed on that entity.
   React.useEffect(() => {
@@ -157,6 +165,8 @@ export const CommunicationTimelineApp: React.FC<ICommunicationTimelineAppProps> 
           authenticatedFetch={authenticatedFetch}
           bffBaseUrl={bffBaseUrl}
           pollIntervalMs={POLL_INTERVAL_MS}
+          onUploadLocalAttachment={composeHandlers.onUploadLocalAttachment}
+          onLookupRecord={composeHandlers.onLookupRecord}
           // onQuoteIntoEmail / onSearchRecipients / associations intentionally
           // NOT wired — deferred to a host-owned dialog (out of R1 scope; see
           // file header + task 061 spec §5, HARD RULE 5).

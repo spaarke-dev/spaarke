@@ -564,19 +564,19 @@ describe('Contacts section: who may invite (owner C4)', () => {
     // uac-r2 review of #3630: the FLAG alone decides. Must-fire: a true flag on a level the client cannot read, or on a
     // display level of View Only (it counts Create; the route's grant ceiling needs only Read and Write), still offers
     // Invite and the list, with Collaborate as the dialog's ceiling (a true flag means the route grants Collaborate or higher).
-    expect(
-      inviteActionLevelOf('projects', PROJECT, meOf('Superuser', {}, { canInvite: true }) as never)
-    ).toBe(AccessLevel.Collaborate);
-    expect(
-      inviteActionLevelOf('projects', PROJECT, meOf('ViewOnly', {}, { canInvite: true }) as never)
-    ).toBe(AccessLevel.Collaborate);
-    expect(
-      inviteLevelOf('projects', PROJECT, meOf('ViewOnly', {}, { canListIssuedGrants: true }) as never)
-    ).toBe(AccessLevel.Collaborate);
+    expect(inviteActionLevelOf('projects', PROJECT, meOf('Superuser', {}, { canInvite: true }) as never)).toBe(
+      AccessLevel.Collaborate
+    );
+    expect(inviteActionLevelOf('projects', PROJECT, meOf('ViewOnly', {}, { canInvite: true }) as never)).toBe(
+      AccessLevel.Collaborate
+    );
+    expect(inviteLevelOf('projects', PROJECT, meOf('ViewOnly', {}, { canListIssuedGrants: true }) as never)).toBe(
+      AccessLevel.Collaborate
+    );
     // Must-not-fire: a Full Access caller keeps Full Access as the ceiling; a false flag on Full Access hides both.
-    expect(
-      inviteActionLevelOf('projects', PROJECT, meOf('FullAccess', {}, { canInvite: true }) as never)
-    ).toBe(AccessLevel.FullAccess);
+    expect(inviteActionLevelOf('projects', PROJECT, meOf('FullAccess', {}, { canInvite: true }) as never)).toBe(
+      AccessLevel.FullAccess
+    );
     expect(
       inviteActionLevelOf('projects', PROJECT, meOf('FullAccess', {}, { canInvite: false }) as never)
     ).toBeUndefined();

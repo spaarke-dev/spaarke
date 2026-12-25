@@ -1,0 +1,1 @@
+Take the later of the date so far and the earliest date of related assets linked as PCT_PARENT plus 6 months (when it has no date, the rule cannot evaluate)

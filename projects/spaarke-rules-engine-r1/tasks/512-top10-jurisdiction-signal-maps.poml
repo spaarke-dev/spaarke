@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="512" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Top-10 jurisdiction signal-map coverage (draft content)</title>
+    <phase>2 Auto docketing from email and documents</phase>
+    <gate>startable after deps</gate>
+    <status>completed</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Draft content and fixtures validated by the CLI; no production code; the brief sets STANDARD.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Repetitive authoring over ten jurisdictions that copies the 209 US pattern; xhigh effort covers volume and accuracy.</model-tier-reason>
+    <effort>xhigh</effort>
+    <parallel-group>W08b</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>203, 209</deps>
+    <tags>migration, testing</tags>
+  </metadata>
+
+  <prompt>Author draft signal maps and the catalog code mappings for the top-10 jurisdictions after the US. The default set, unless the owner names others, is EP, WO, CN, JP, KR, DE, GB, CA, AU and EUIPO. Each map covers each office's main notice codes and forms, mapped to catalog codes from the 203 drafts, so email notices can be classified before those jurisdictions' rule packs ship.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in IP office notice formats and in the Spaarke rules content schema.</role>
+  <goal>Ten jurisdictions each have a signal map under content/docketing/signal-map/ that validates with the content CLI, catalog code files only where 203 produced none, and at least 5 fixture signals per jurisdiction in tests/fixtures/docketing/signals/email/{JUR}/ that resolve to their codes; every map is marked draft.</goal>
+
+  <context>
+    <background>FR-29. All content is draft ("draft - not counsel-verified"). One file per jurisdiction and area; the US files from 209 are not touched. Office public code lists are researched with the researcher subagent.</background>
+    <relevant-files>
+      <file role="new">content/docketing/signal-map/{JUR}-*.json (one file per jurisdiction and area, ten jurisdictions)</file>
+      <file role="new">content/docketing/catalog/{JUR}-*.json (only where task 203 produced none)</file>
+      <file role="new">tests/fixtures/docketing/signals/email/{JUR}/ (at least 5 fixture signals per jurisdiction)</file>
+      <file role="canonical-reference">The US signal map and fixtures from task 209 (content/docketing/signal-map/US-*.json)</file>
+      <file role="canonical-reference">The 203 draft catalog files under content/docketing/catalog/</file>
+      <file role="canonical-reference">.claude/agents/researcher.md (for office public code lists)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="203" status="pending">Task 203: Migration tool: all jurisdictions and taxonomy mapping.</dependency>
+      <dependency task="209" status="pending">Task 209: US signal map and catalog curation with fixtures.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">One file per jurisdiction and area; do not edit any US file or any other task's file. Scope: content/docketing/signal-map/ and catalog/.</constraint>
+    <constraint source="project">Default jurisdiction set is EP, WO, CN, JP, KR, DE, GB, CA, AU and EUIPO unless the owner names others. Scope: which jurisdictions are authored.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/agents/researcher.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Confirm the jurisdiction list with the owner's latest instruction (default set above); read the 209 US signal map and the 203 draft catalog files.</step>
+    <step order="2">For each jurisdiction, research the office's main notice codes and forms (public lists) and record the source URL in the map's sources field.</step>
+    <step order="3">For each jurisdiction, write the signal map mapping each office code or form number to a catalog code; add catalog files only where 203 produced none; mark every artifact assurance "migrated-draft" or "helios-draft" per CONTENT-COMMON, and never "verified".</step>
+    <step order="4">For each jurisdiction, write at least 5 fixture email signals (synthetic, no client data) that resolve to their codes.</step>
+    <step order="5">Run the content CLI validate and analyze commands (task 200) over the new files and fix findings.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` - the bracketed ASCII token is mandatory, the emoji alone is not greppable; then run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="7">If anything deviated from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the owner's top-10 list differs from the default set, STOP and ask before authoring; if the catalog lacks a code a notice needs, record it as a gap decision for the owner rather than inventing a code.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>The task 209 US signal map pattern and the 203 catalog drafts.</existing>
+    <extension>One new file per jurisdiction following the 209 structure; no change to the schema or the US files.</extension>
+    <cost-of-doing-nothing>Email notices from non-US offices cannot be classified until their rule packs ship (FR-29).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="terminal">Run the content CLI (Spaarke.Rules.Cli validate, analyze)</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">content/docketing/signal-map/{JUR}-*.json (ten jurisdictions)</output>
+    <output type="code">content/docketing/catalog/{JUR}-*.json (only where needed)</output>
+    <output type="test">tests/fixtures/docketing/signals/email/{JUR}/*</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Ten jurisdictions have signal maps that validate with the content CLI.</criterion>
+    <criterion testable="true">The CLI analyze command reports no unknown codes.</criterion>
+    <criterion testable="true">Each jurisdiction has at least 5 fixture signals resolving to their codes.</criterion>
+    <criterion testable="true">Every map is marked draft (assurance migrated-draft or helios-draft), and none is labelled verified.</criterion>
+    <criterion testable="true">Negative: no US file and no file outside the ten jurisdictions was modified.</criterion>
+  </acceptance-criteria>
+
+  <notes>Brief section 512. Brief marks section 11 n/a; a justification is included because files are new. 2026-12-09 completed: 11 authored-draft signal maps (271 entries: EP 132, WO 53, CN 31, EM 33, JP 6, KR 6, GB 3, CA 2, DE 1, AU 3+1; 213 cited to a published office source, 58 unverified) in signal-map/, 9 catalog files holding 205 exact copies of 203 draft Actions (no Action invented), 339 email fixtures for the ten jurisdictions plus unreachable-notices.json, JurisdictionFixtureTests (9 tests, must-fire control); validate and analyze clean (0 errors, same 7 baseline warnings, no unknown code), golden 0 failed; gaps G512-01..10 and the owner questions (assurance label, OFFICE_{CC} source names, overlapping final-rejection Actions, first vs later report) are in notes/task-512-jurisdiction-signal-maps.md. rework: none - task 512</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -10,6 +10,7 @@ namespace Sprk.Bff.Api.Services.Office;
 /// <remarks>
 /// Per ADR-007, all SPE operations go through SpeFileStore — no direct Graph SDK usage.
 /// This service contains NO direct Microsoft.Graph references (only SpeFileStore).
+/// No log line here names a file (task 168, the #4249 rule): legal file names carry client and matter names.
 /// </remarks>
 public class OfficeStorageUploader
 {
@@ -35,6 +36,12 @@ public class OfficeStorageUploader
     /// Rename (Graph auto-generates a non-colliding name) — the caller must persist THAT name, not the
     /// one it asked for. <see cref="DriveId"/> is populated even on failure (it is resolved before the
     /// upload is attempted), so a collision caller can still look up what already owns the name.
+    /// Task 162 gate pass 1 (K3): <see cref="ETag"/> is the eTag the upload response carried, the precondition of a later
+    /// permanent delete of this item. (F4): <see cref="CreatedByThisUpload"/> is <c>true</c> only when the upload provably created
+    /// the item: a success under <see cref="Sprk.Bff.Api.Models.ConflictBehavior.Fail"/> (an existing name is refused) or
+    /// <see cref="Sprk.Bff.Api.Models.ConflictBehavior.Rename"/> (a new item, under a free name). Under
+    /// <see cref="Sprk.Bff.Api.Models.ConflictBehavior.Replace"/> the item may have existed before (a reclaimed orphan, with its own
+    /// version history), so it is <c>false</c>: such an item is never permanently deleted.
     /// </summary>
     public sealed record UploadResult(
         bool Success,
@@ -43,7 +50,9 @@ public class OfficeStorageUploader
         string? FileName,
         string? WebUrl,
         string? Error,
-        bool IsNameCollision);
+        bool IsNameCollision,
+        string? ETag = null,
+        bool CreatedByThisUpload = false);
 
     /// <summary>
     /// Uploads content to SPE and returns the DriveId, ItemId, WebUrl, and any error.
@@ -75,9 +84,9 @@ public class OfficeStorageUploader
         Sprk.Bff.Api.Models.ConflictBehavior conflictBehavior = Sprk.Bff.Api.Models.ConflictBehavior.Fail)
     {
         _logger.LogDebug(
-            "Uploading to SPE container {ContainerId}, file {FileName} (flat container root, conflictBehavior={ConflictBehavior})",
+            "Uploading to SPE container {ContainerId}, extension {Extension} (flat container root, conflictBehavior={ConflictBehavior})",
             containerId,
-            fileName,
+            UploadSessionManager.ExtensionOf(fileName),
             conflictBehavior);
 
         // Resolved before the try's remaining work so a collision (caught below) can still report WHERE
@@ -102,14 +111,16 @@ public class OfficeStorageUploader
             if (result != null)
             {
                 _logger.LogInformation(
-                    "File uploaded to SPE: DriveId={DriveId}, ItemId={ItemId}, Name={Name}",
+                    "File uploaded to SPE: DriveId={DriveId}, ItemId={ItemId}, Extension={Extension}",
                     driveId,
                     result.Id,
-                    result.Name);
+                    UploadSessionManager.ExtensionOf(result.Name));
 
                 return new UploadResult(
                     Success: true, DriveId: driveId, ItemId: result.Id, FileName: result.Name,
-                    WebUrl: result.WebUrl, Error: null, IsNameCollision: false);
+                    WebUrl: result.WebUrl, Error: null, IsNameCollision: false,
+                    ETag: result.ETag,
+                    CreatedByThisUpload: conflictBehavior != Sprk.Bff.Api.Models.ConflictBehavior.Replace);
             }
 
             return new UploadResult(
@@ -122,8 +133,9 @@ public class OfficeStorageUploader
         catch (SpaarkeStorageException ex) when (ex.StatusCode == 409)
         {
             _logger.LogInformation(
-                "SPE upload collision for {FileName} (conflictBehavior={ConflictBehavior}); existing item left intact.",
-                fileName,
+                "SPE upload collision in container {ContainerId}, extension {Extension} (conflictBehavior={ConflictBehavior}); existing item left intact.",
+                containerId,
+                UploadSessionManager.ExtensionOf(fileName),
                 conflictBehavior);
             return new UploadResult(
                 Success: false, DriveId: driveId, ItemId: null, FileName: null,
@@ -131,7 +143,13 @@ public class OfficeStorageUploader
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "SPE upload failed for {FileName}", fileName);
+            // Not the exception object: its inner Graph error may repeat the file name. Its text, stack included, without it.
+            _logger.LogError(
+                "SPE upload failed in container {ContainerId}, extension {Extension}: {Error}",
+                containerId,
+                UploadSessionManager.ExtensionOf(fileName),
+                UploadSessionManager.WithoutFileName(
+                    UploadSessionManager.WithoutFileName(ex.ToString(), fileName), SpeUploadPath.SanitizeFileName(fileName)));
             return new UploadResult(
                 Success: false, DriveId: driveId, ItemId: null, FileName: null,
                 WebUrl: null, Error: ex.Message, IsNameCollision: false);
@@ -163,6 +181,79 @@ public class OfficeStorageUploader
                 "Transient duplicate SPE blob cleanup failed (non-fatal) for DriveId={DriveId}, ItemId={ItemId}",
                 driveId, itemId);
             return false;
+        }
+    }
+
+    /// <summary>
+    /// Task 162 fix round 1 (item 6, decision D1): SPE's CURRENT <c>quickXorHash</c> of a drive item, read immediately before the
+    /// own-upload removal deletes it, so the caller can confirm the item still holds what its own upload put there (the hash SPE
+    /// gave that request's identity read after the upload). <c>null</c> when it cannot be read (absent, not yet populated, a fault,
+    /// the container ownership refusal): the caller then deletes nothing. Never throws. Ids only in the log.
+    /// </summary>
+    public async Task<string?> ReadQuickXorHashAsync(string driveId, string itemId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await _speFileStore.GetQuickXorHashAsync(driveId, itemId, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not read the content hash of DriveId={DriveId}, ItemId={ItemId}.", driveId, itemId);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Task 162 fix round 1 (decision D4): what <see cref="PermanentDeleteFromSpeAsync"/> did. Only <see cref="Deleted"/> means
+    /// the item is gone for good; the caller treats the other two as "not removed yet" and falls back to the recycle-bin delete.
+    /// </summary>
+    public enum PermanentDeleteOutcome
+    {
+        /// <summary>Graph accepted the permanent delete: the item is gone, not in the recycle bin.</summary>
+        Deleted,
+
+        /// <summary>Graph answered 404 for the item: it was not deleted by this call, and where it is cannot be told.</summary>
+        NotFound,
+
+        /// <summary>Any other answer (refused, not supported, a fault, a timeout): the item was not deleted.</summary>
+        Failed,
+
+        /// <summary>
+        /// Gate pass 1 (K3): Graph answered 412 to the <c>If-Match</c> precondition: the item changed after the caller's upload and
+        /// was NOT deleted. The caller must not fall back to any other delete: the item is no longer provably its own upload.
+        /// </summary>
+        PreconditionFailed,
+    }
+
+    /// <summary>
+    /// Task 162 (#4105): permanently deletes THIS request's own just-uploaded drive item (no recycle bin). Fix round 1 (D4): the
+    /// answer says which of <see cref="PermanentDeleteOutcome"/> happened, so a 404 is no longer the same answer as a refusal.
+    /// Never throws. The caller proves, immediately before, that no row references the item, and passes only the ids its own
+    /// upload returned. Ids only in the log. Gate pass 1 (K3): conditional on <paramref name="ifMatch"/>, the eTag that upload
+    /// returned; a changed item answers <see cref="PermanentDeleteOutcome.PreconditionFailed"/>.
+    /// </summary>
+    public async Task<PermanentDeleteOutcome> PermanentDeleteFromSpeAsync(
+        string driveId, string itemId, string ifMatch, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await _speFileStore.PermanentDeleteAsync(driveId, itemId, ifMatch, cancellationToken)
+                ? PermanentDeleteOutcome.Deleted
+                : PermanentDeleteOutcome.NotFound;
+        }
+        catch (EtagPreconditionFailedException)
+        {
+            _logger.LogWarning(
+                "Permanent delete refused for DriveId={DriveId}, ItemId={ItemId}: the item changed after the upload (If-Match)",
+                driveId, itemId);
+            return PermanentDeleteOutcome.PreconditionFailed;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex,
+                "Permanent delete failed for DriveId={DriveId}, ItemId={ItemId}; the caller falls back to the recycle-bin delete",
+                driveId, itemId);
+            return PermanentDeleteOutcome.Failed;
         }
     }
 

@@ -73,6 +73,26 @@ This is the only server path that writes `sprk_searchindexed = false`.
 
 ---
 
+## Documents never indexed (GitHub #3657)
+
+Two paths now repair a document whose index attempt failed, so it no longer waits for someone to press Send to Index (a third, below, re-indexes a document once its profile has written the party names):
+
+1. **Retry at upload.** When `PostUploadIndexingEnqueuer.EnqueueIfApplicableAsync` indexes inline and the attempt fails or throws, and the request names a document, it queues one app-only `RagIndexing` job for the file (idempotency key `rag-index-{drive}-{item}-version-retry-{correlationId}`) and sets `sprk_searchindexqueuedon`. The caller's result and the upload are unchanged. A request with no document id is not retried (a queued job cannot read the file as the user).
+2. **Catch-up.** The scheduled job `unindexed-document-catch-up` (`Services/Ai/Jobs/UnindexedDocumentCatchUpJob.cs`, hourly, **off by default**, switch `UnindexedDocumentCatchUp:Enabled`) finds active documents with a file (`sprk_graphdriveid` and `sprk_graphitemid`) and no `sprk_searchindexcompletedon`, created more than `GraceMinutes` ago (default 60), whose `sprk_searchindexqueuedon` is empty or older than `RetryAfterHours` (default 24). It queues each through the same app-only seam (key `rag-index-{drive}-{item}-version-catchup`, so a second run sends the same key), then sets `sprk_searchindexqueuedon`. It never writes the completion fields. It queues at most `MaxDocumentsPerRun` (default 50, clamped to 1–1000) per run, reads in pages of 200 and at most 5000 rows, oldest first, and skips the run while `Indexing:PostUploadEnqueueEnabled` is false.
+
+Files the indexing seam skips by rule (empty, too large, a type with no text) are counted, not queued and not stamped, so they match every run; the run reports `scanLimitReached` if they ever fill the 5000-row read.
+
+### A finished profile re-indexes its document (GitHub #3657, owner decision 2026-12-09)
+
+The document profile writes the party names (`sprk_extractorganization`, `sprk_extractpeople`) that the files index stamps on every chunk (`organizations`, `people`). On the app-only upload paths (external, Console, email, Office) the upload queues its first index before the profile exists, so those chunks would keep empty party lists. So when the `AppOnlyDocumentAnalysis` job's profile **completes** (`sprk_filesummarystatus` written as Completed, the service returned success), `AppOnlyDocumentAnalysisJobHandler` queues ONE more app-only `RagIndexing` job for that document through the same seam (`IPostUploadIndexingEnqueuer.EnqueueAppOnlyIfApplicableAsync`). That job reads the names from the row when it runs.
+
+- **Key**: `rag-index-{drive}-{item}-version-profile-{profileJobId}`. It differs from the upload's own key (`rag-index-{drive}-{item}`), which the index handler marks processed for 7 days and would otherwise turn the re-index into a no-op; a redelivery of the same profile job repeats it (the index handler drops the second send); every later profile request is a new job and so queues again.
+- **Not queued** when the profile did not complete (Failed, NotSupported, any error), when `Indexing:PostUploadEnqueueEnabled` is false, when the seam skips the file (empty, too large, a type with no text), when the row has no file pointer, or when no tenant is configured. No new switch.
+- **A failed send never fails the profile.** It is logged (document id, job id, correlation id and the exception type only) and the profile result stands; the profile job is not retried for it. The send runs before the job's processed marker, so a crash between the two redelivers the job, which repeats the same key.
+- **The catch-up above does not compare profile time to index time.** No existing column says which came last (`sprk_filesummarydate` is written only by the browser client; `modifiedon` moves on every write), and a profile that lands between the index's read of the row and its completion stamp would be missed by any such comparison. The profile's own completion event closes that window, so the catch-up still selects only by the missing `sprk_searchindexcompletedon`.
+
+---
+
 ## Acceptance traceability
 
 | Acceptance criterion | Source | Status |

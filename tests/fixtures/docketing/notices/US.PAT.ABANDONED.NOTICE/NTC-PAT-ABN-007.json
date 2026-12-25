@@ -1,0 +1,93 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-ABN-007",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "USPTO Patent Center Notices <no-reply@notices.uspto.example>",
+    "to": [
+      "docketing@pcd-ip.example"
+    ],
+    "sentAt": "2026-03-02T11:15:00Z",
+    "subject": "[ABN5] Application 19591852 - Notice of Abandonment",
+    "body": "A new communication has been issued for application 19591852.\nType: Notice of Abandonment\nDocument code: ABN5\nDate: 2026-02-27\nReason: failure to file a timely reply (action dated 2025-09-05).\n\nThis message was generated automatically. The official document is available in your account."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.ABANDONED.NOTICE",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "documentCode",
+      "signals": [
+        {
+          "kind": "ifwDocumentCode",
+          "value": "ABN5",
+          "span": {
+            "part": "email.subject",
+            "start": 1,
+            "end": 5,
+            "text": "ABN5"
+          }
+        },
+        {
+          "kind": "titlePhrase",
+          "value": "Notice of Abandonment",
+          "span": {
+            "part": "email.subject",
+            "start": 30,
+            "end": 51,
+            "text": "Notice of Abandonment"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-02-27",
+      "span": {
+        "part": "email.body",
+        "start": 116,
+        "end": 126,
+        "text": "2026-02-27"
+      }
+    },
+    "fields": [
+      {
+        "name": "referencedActionDate",
+        "value": "2025-09-05",
+        "span": {
+          "part": "email.body",
+          "start": 180,
+          "end": 190,
+          "text": "2025-09-05"
+        }
+      },
+      {
+        "name": "abandonmentReason",
+        "value": "NO_REPLY",
+        "span": {
+          "part": "email.body",
+          "start": 135,
+          "end": 165,
+          "text": "failure to file a timely reply"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "19591852",
+      "span": {
+        "part": "email.subject",
+        "start": 19,
+        "end": 27,
+        "text": "19591852"
+      }
+    },
+    "variant": [
+      "notification-email",
+      "iso-date",
+      "number-gap-noise"
+    ]
+  }
+}

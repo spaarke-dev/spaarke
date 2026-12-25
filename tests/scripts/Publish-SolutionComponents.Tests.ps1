@@ -542,6 +542,7 @@ Describe 'pending collateral stops unless flagged (D-103)' {
     BeforeEach {
         $script:PacCalled = $false; $script:Posts = 0
         function global:pac-d103 { $script:PacCalled = $true; $global:LASTEXITCODE = 0 }
+        Mock Assert-SolutionImported { }
     }
     AfterEach { Remove-Item function:global:pac-d103 -ErrorAction SilentlyContinue }
     It '1. entity collateral without the flag stops the import path: no pac import, no PublishXml, the item is listed with the re-run command' {
@@ -756,6 +757,7 @@ Describe 'workflows (type 29)' {
     }
     It 'the import adds --activate-plugins only with -AllowWorkflows' {
         Mock Invoke-ImportPreflight { }
+        Mock Assert-SolutionImported { }
         $script:PacArgs = $null
         function global:pac-fake { $script:PacArgs = $args; $global:LASTEXITCODE = 0 }
         Mock Publish-SolutionComponents { [pscustomobject]@{} }
@@ -911,6 +913,7 @@ Describe 'nothing to publish is a successful import (DEF-063)' {
     Context 'Invoke-ScopedSolutionImport' {
         It 'a role-only import runs pac, sends no publish request and returns a plan flagged NothingToPublish' {
             Mock Invoke-ImportPreflight { }
+        Mock Assert-SolutionImported { }
             $script:PacRan = $false
             function global:pac-def063 { $script:PacRan = $true; $global:LASTEXITCODE = 0 }
             try {
@@ -926,6 +929,7 @@ Describe 'nothing to publish is a successful import (DEF-063)' {
         # the caller raw, so the caller reported "nothing imported" for a solution that WAS imported.
         It 'must fire: a raw failure after pac imported says the solution IS imported and gives the -PublishOnly resume' {
             Mock Invoke-ImportPreflight { }
+        Mock Assert-SolutionImported { }
             Mock Publish-SolutionComponents { throw 'Response status code does not indicate success: 401 (Unauthorized).' }
             function global:pac-401 { $global:LASTEXITCODE = 0 }
             try {
@@ -940,6 +944,7 @@ Describe 'nothing to publish is a successful import (DEF-063)' {
             { Invoke-ScopedSolutionImport -EnvironmentUrl 'https://x' -ZipPath 'a.zip' -SolutionUniqueName S -PacExe 'pac-must-not-run' -Context $script:Ctx063 | Out-Null } |
                 Should -Throw 'Refusing to import S: type 9999. Nothing was imported.'
             Mock Invoke-ImportPreflight { }
+        Mock Assert-SolutionImported { }
             Mock Publish-SolutionComponents { throw 'Publish request 2 of 5 for S failed: x. The solution is already imported; resume WITHOUT re-importing: pwsh scripts/Import-SolutionScoped.ps1 -EnvironmentUrl https://x -SolutionUniqueName S -PublishOnly' }
             function global:pac-ok { $global:LASTEXITCODE = 0 }
             try {
@@ -949,6 +954,7 @@ Describe 'nothing to publish is a successful import (DEF-063)' {
         }
         It 'a context from Get-DataverseApiContext takes a fresh token after pac and before each publish request; a hand-built one never asks az' {
             Mock Invoke-ImportPreflight { }
+        Mock Assert-SolutionImported { }
             $script:TokenN = 0
             Mock Get-DataverseApiContext { $script:TokenN++; @{ Headers = @{ Authorization = "Bearer fresh$($script:TokenN)" } } }
             Mock Get-SolutionPublishPlan { [pscustomobject]@{ Entities = @('a', 'b', 'c'); WebResources = @(); OptionSets = @(); SiteMaps = @(); Dashboards = @(); AppModules = @(); AppSettings = @(); Workflows = @(); ApplicationRibbon = $false; Skipped = @(); Unmapped = @() } }
@@ -988,6 +994,7 @@ Describe 'nothing to publish is a successful import (DEF-063)' {
                 ". '$real'",
                 'function Get-DataverseApiContext { @{ Api = ''https://x/api/data/v9.2''; Headers = @{} } }',
                 'function Invoke-ImportPreflight { }',
+                'function Assert-SolutionImported { }',
                 '$script:RealPlan = ${function:Get-SolutionPublishPlan}',
                 'function Get-SolutionPublishPlan { param($Context, $SolutionUniqueName, [switch]$IncludeControlHostEntities, [switch]$AllowWorkflows)',
                 '  if ($env:ISS_APPSETTINGS_ONLY) { return [pscustomobject]@{ Entities = @(); WebResources = @(); OptionSets = @(); SiteMaps = @(); Dashboards = @(); AppModules = @(); AppSettings = @(''{aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa}''); Workflows = @(); ApplicationRibbon = $false; Skipped = @(); Unmapped = @() } }',
@@ -1128,5 +1135,37 @@ Describe 'no tenant-wide publish anywhere in the repo (D-83)' {
     }
     It 'has zero hits for any banned form' {
         ($script:Hits -join [Environment]::NewLine) | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Assert-SolutionImported (pac exits 0 on a refused import, 2026-12-09)' {
+    BeforeAll {
+        $script:CtxA = @{ Api = 'https://x/api/data/v9.2'; Headers = @{} }
+        Mock Get-ZipSolutionInfo { [pscustomobject]@{ UniqueName = 'S'; Version = '1.4.44' } }
+    }
+    It 'must not fire: the environment holds the ZIP''s version' {
+        Mock Invoke-RestMethod { @{ value = @(@{ version = '1.4.44' }) } }
+        { Assert-SolutionImported -Context $script:CtxA -ZipPath 'a.zip' -SolutionUniqueName S } | Should -Not -Throw
+    }
+    It 'must fire: an older version means NOT imported, with the Dataverse reason' {
+        Mock Invoke-RestMethod { if ("$Uri" -like '*solutions?*') { @{ value = @(@{ version = '1.4.42' }) } } else { @{ value = @(@{ msdyn_exceptionmessage = 'another [EntityCustomization] running' }) } } }
+        { Assert-SolutionImported -Context $script:CtxA -ZipPath 'a.zip' -SolutionUniqueName S } | Should -Throw -ExpectedMessage '*NOT imported*1.4.42*EntityCustomization*'
+    }
+    It 'must fire: an absent solution means NOT imported' {
+        Mock Invoke-RestMethod { @{ value = @() } }
+        { Assert-SolutionImported -Context $script:CtxA -ZipPath 'a.zip' -SolutionUniqueName S } | Should -Throw -ExpectedMessage '*NOT imported*(not installed)*'
+    }
+    It 'a refused import is not reported as imported and publishes nothing' {
+        function global:pac-refused { $global:LASTEXITCODE = 0 }
+        try {
+            Mock Invoke-ImportPreflight { }
+            Mock Invoke-RestMethod { @{ value = @(@{ version = '1.4.42' }) } }
+            Mock Publish-SolutionComponents { throw 'must not publish' }
+            $err = $null
+            try { Invoke-ScopedSolutionImport -EnvironmentUrl 'https://x' -ZipPath 'a.zip' -SolutionUniqueName S -PacExe 'pac-refused' -Context $script:CtxA | Out-Null } catch { $err = $_.Exception.Message }
+            $err | Should -BeLike '*NOT imported*'
+            $err | Should -Not -BeLike '*IS imported*'
+            Should -Invoke Publish-SolutionComponents -Times 0
+        } finally { Remove-Item function:global:pac-refused -ErrorAction SilentlyContinue }
     }
 }

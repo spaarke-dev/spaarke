@@ -1,4 +1,5 @@
 ---
+disable-model-invocation: true
 description: Provision a new Spaarke customer environment end-to-end via L2 control-plane REST API — prereqs, interactive intake, preflight, confirmation gate, execute loop with poll + manual-gate handling, and handoff report
 tags: [provisioning, l3-skill, l2-controlplane, deploy, operations, customer-onboarding]
 techStack: [powershell, azure-cli, pac-cli, dataverse-mcp, curl, azure]
@@ -6,9 +7,12 @@ appliesTo: ["provision-environment", "provision customer", "new customer environ
 alwaysApply: false
 exemplar: none-too-volatile
 last-reviewed: 2026-08-18
+length-justification: One operator procedure for a live, gated customer provisioning run (prerequisites, intake, preflight, confirmation gate, execute and poll, manual gates, resume, handoff report, postmortem). Each step's checks are hard stops that guard live Azure, Entra and Dataverse changes, so they stay in the file an operator follows. The split into scripts plus a short skill is DRAFT PR #2536 (tracking #2537); until it lands, the Contents map below gives the route through the file.
 ---
 
 # Provision Environment
+
+> **Read this file in full** before a provisioning run: every step below runs on every run, and a hard stop skipped because it sat out of view is the failure this skill exists to prevent. Use the Contents map to return to a step during a run.
 
 > **Category**: Provisioning
 > **Last Reviewed**: 2026-08-18 (customer-provisioning-orchestration-r1 task 075)
@@ -30,6 +34,33 @@ Interactive Claude Code skill for provisioning a **new Spaarke customer environm
 
 ---
 
+## Contents
+
+| Section | What it covers |
+|---|---|
+| Quick Reference | L2 endpoints, audiences, handler catalog, cost envelope, report path |
+| Critical Rules | MUST / NEVER rules for every run |
+| Procedure: Step 0 | Prerequisites check (tools, operator identity, L2 role, Dataverse MCP, L2 deployment probe): hard stop |
+| Procedure: Step 0.5 | External prerequisites from `scripts/provisioning-prereqs/prereqs.yaml`: hard stop |
+| Procedure: Step 1 | Interactive intake (or batch intake) |
+| Procedure: Step 2 | Client-side dry run and preflight planning (no server writes) |
+| Procedure: Step 2.5 | Fresh-subscription deployment feasibility check |
+| Procedure: Step 3 | Confirmation gate (explicit "proceed" phrase) |
+| Procedure: Step 4 | Execute: the single `POST /api/runs`, then poll |
+| Procedure: Step 5 | Manual gate handling |
+| Resume | Resuming a failed or gated run |
+| Step 6 | Completion handoff: the `runs/{runId}.md` report template and the registry update, with its manual recovery |
+| Step 7 | Postmortem: `lessons-learned.md` (mandatory) |
+| Fallback Matrix | What to do when a tool or connector is unavailable |
+| Tool Matrix, Auth Flow, Dry-Run Mode | Reference for the tools, tokens and dry-run behaviour |
+| Troubleshooting, Failure Modes & Recovery | Known failures and their fixes |
+| Related Skills, Related Documentation, Tips for AI | Pointers |
+| Fresh-Sub Automation Gaps | Lessons from the 2026-08-22 fresh-subscription run |
+
+The `##` headings inside Step 6 and Step 7 (Handler outcomes, Sign-off and so on) belong to the report templates, not to this file's structure.
+
+---
+
 ## Quick Reference
 
 | Item | Value |
@@ -39,7 +70,7 @@ Interactive Claude Code skill for provisioning a **new Spaarke customer environm
 | L2 REST surface | `POST /api/runs`, `GET /api/runs/{id}`, `POST /api/runs/{id}/resume`, `POST /api/runs/{id}/clear-quarantine` |
 | L2 audience (token) | `api://spaarke.com/provisioning-controlplane-{env}` |
 | Operator role required | `Operator` app-role (mutating) OR `Reader` (poll-only) |
-| Handler catalog | 20 handlers per run (Model 1: 19 — skips H0.5; Model 2: 20 — H11 runs on EVERY run, both models; it was once documented as skipped for Model 2, but `DagAdvancer` has no such skip and H12a/H12b depend on it): H0 / H0.5 / H1 / H2a / H2b / H3 / H4 / H4b / H5 / H6 / H7 / H8 / H9 / H10 / H11 / H12a / H12b / H12c / H13 / H14 — the 20 ids in `HandlerIds.Dispatchable` (`Sprk.Provisioning.ControlPlane.Core`), H0 included. H4-shared was retired by T226 (2026-09-30). See [`docs/guides/SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md`](../../../docs/guides/SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md) §H0–H14. |
+| Handler catalog | 25 handlers (Model 1 skips H0.5; Model 2 skips H11b and H11c — H11 runs on EVERY run, both models; it was once documented as skipped for Model 2, but `DagAdvancer` has no such skip and H12a/H12b depend on it): H0 / H0.5 / H1 / H2a / H2b / H3 / H4 / H4b / H5 / H6 / H7 / H7b / H7c / H8 / H9 / H9b / H10 / H11 / H11b / H11c / H12a / H12b / H12c / H13 / H14 — the 25 ids in `HandlerIds.Dispatchable` (`Sprk.Provisioning.ControlPlane.Core`), H0 included. H4-shared was retired by T226 (2026-09-30). See [`docs/guides/SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md`](../../../docs/guides/SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md) §H0–H14. |
 | Trap catalog | 7 traps T1-T7 (see design §4B) — each handler asserts its trap clear before reporting success |
 | Tenant-isolation invariants | 5 invariants I1-I5 (see design §4D) — asserted by ArchTests; I2-I5 also sample-verified on the stamp at H13 acceptance (I1 is a build gate — T230a) |
 | Estimated wall-clock (Model 2 fresh stamp) | ≤ 1 hour (NFR-03) if no lead-time gates (Azure quota / SPE 24h / customer admin consent) |
@@ -60,7 +91,8 @@ Interactive Claude Code skill for provisioning a **new Spaarke customer environm
 - **MUST** produce a handoff report at `runs/{runId}.md` in the operator's working directory on completion (success OR failure)
 - **MUST** update `sprk_dataverseenvironment` registry via Dataverse MCP on run completion — fall back per §4.3a.5 if MCP is disconnected
 - **MUST** apply canonical KV secret naming per FR-35 pre-check protocol — check LIVE App Service + KV + Dataverse before removing any alias
-- **MUST** follow the KV credential-lifecycle rule (updated 2026-08-27 SESSION 13 task 199 for E-3 CLOSED reality per BFF `CLAUDE.md` correction 2026-08-20 + `spaarke-auth-v4-dataverse-MI` task 033 completion 2026-08-24): **`BFF-API-ClientSecret` is GONE** — auth-v4 task 033 deleted BOTH KV copies (`BFF-API-ClientSecret` + `bff-api-client-secret`), all 4 App Service settings, and pinned `Graph:Credentials:Order = [ManagedIdentityFederated]` with `RequireSecretFreeIdentity=true`. Do NOT re-introduce this secret under any name — `CredentialGuardTests` fails the build on any new `.WithClientSecret(...)` site. H4 **omits** `BFF-API-ClientSecret` unconditionally (no sentinel — §9.1 opaque `AADSTS7000215` risk is gone with E-3 closed). Separately, `Dataverse-ClientSecret` never-delete rule STILL in force until 2026-11-23 (auth-v4 owns its retirement). Full rule: [`.claude/constraints/provisioning.md`](../../constraints/provisioning.md) §KV credential lifecycle.
+- **MUST** build a new environment to the list in [deployment guide §6.0](../../../docs/guides/SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md#60-what-a-new-environment-contains-and-does-not-contain): what it contains and what it must not contain. It has no client secret. Never create `BFF-API-ClientSecret` or `Dataverse-ClientSecret` to get past a failing step or check; stop and ask the owner
+- **MUST** follow the KV credential-lifecycle rule (updated 2026-08-27 SESSION 13 task 199 for E-3 CLOSED reality per BFF `CLAUDE.md` correction 2026-08-20 + `spaarke-auth-v4-dataverse-MI` task 033 completion 2026-08-24): **`BFF-API-ClientSecret` is GONE** — auth-v4 task 033 deleted BOTH KV copies (`BFF-API-ClientSecret` + `bff-api-client-secret`), all 4 App Service settings, and pinned `Graph:Credentials:Order = [ManagedIdentityFederated]` with `RequireSecretFreeIdentity=true`. Do NOT re-introduce this secret under any name — `CredentialGuardTests` fails the build on any new `.WithClientSecret(...)` site. H4 **omits** `BFF-API-ClientSecret` unconditionally (no sentinel — §9.1 opaque `AADSTS7000215` risk is gone with E-3 closed). Separately, `Dataverse-ClientSecret` never-delete rule STILL in force until 2027-03-23 (auth-v4 owns its retirement). Full rule: [`.claude/constraints/provisioning.md`](../../constraints/provisioning.md) §KV credential lifecycle.
 
 ### NEVER:
 - **NEVER** skip Step 0 prereqs — they exist because operator machines drift and silent tool-version mismatches cause silent-fail traps
@@ -617,6 +649,7 @@ if ($BatchIntakeFile) {
   $openAiMonthlyLimitUsd = $intake.openAiMonthlyLimitUsd  # T254 — OPTIONAL: monthly OpenAI spend limit (USD); absent = no limit (Step 1b-quater)
   $solutionPackageType = $intake.solutionPackageType  # T218b — OPTIONAL: managed (default) | unmanaged on explicit instruction (Step 1b-quinquies)
   $referenceDataPack = $intake.referenceDataPack  # D4 — OPTIONAL: legal-standard (default) | none (customer brings its own taxonomy) (Step 1b-quinquies-bis)
+  $customerStaffSystemUserIds = if ($null -ne $intake.customerStaffSystemUserIds) { @($intake.customerStaffSystemUserIds) } else { @() }   # P2 — OPTIONAL: systemuser ids of B2B guests who are the customer's own staff (H11b never writes or gates them); sent as nonSecretParameters.customerStaffSystemUserIds (Step 4.0)
   $secureRecordSetupDryRun = $intake.secureRecordSetupDryRun  # T256 — OPTIONAL: true = H7b dry run (plan only; the run stops at H7b); absent/false = apply (Step 1b-sexies)
   $ebillingEnabled = $intake.ebillingEnabled    # #2232/#1915 — OPTIONAL bool: true = deploy the eBilling file store + Content Understanding and write the eBilling BFF settings (Model 1 only); absent/false = off
   $buildId        = $intake.buildId             # ISS-036 — OPTIONAL: pin the BFF CI build H9 deploys (e.g. 2026.10.16-2); absent = latest.json. H9 refuses the run when it is not latest.json's buildId — set it on an upgrade that must not change the BFF
@@ -1584,9 +1617,11 @@ RUN PLAN
     H7        env-var writes to customer env
     H8        SPE root container in the model's container type (create or reuse; bound + marked; T227e)
     H9        BFF deploy to customer stamp (blue-green via staging slot; runs AFTER H4 + H4b so BFF boots with config in place — HANDLER-01 DAG fix SESSION 15)
+    H9b       document-pointer settings — checks every document with an item id, then turns on the settings whose checks hold; may complete with an item owed (#4203)
     H11       user provisioning — identityPreset + users from Step 1e-bis (every run, both models)
+    H11b      guest external flag — classifies each B2B guest by comparing the Entra tenant ids of BOTH its domains (internalemailaddress + UPN) with customerWorkforceTenantIds; flags non-customer guests sprk_isexternal=true; ids in customerStaffSystemUserIds are customer staff (never written or gated). Field security on sprk_accesspermission is checked on every path; on a stamp not proven fresh the external-access switches need owner-go (step 8 whenever any guest holds the external flag). Resumable refusals: external-flag-graph-transient, external-flag-freshness-read-failed; intake refusal: external-flag-customer-staff-ids-invalid
     H12a      AI seed chain (playbooks + embeddings)
-    H12b      playbook consumers seed
+    H12b      app-config seed (incl. docketing-settings: Deferred, not failed, without the rules-engine policy-store schema)
     H12c      agents seed
     H13       acceptance gate (all traps clear + invariants pass + the stamp proved keyless + cost envelope)
     H14       Exchange mailbox roles scoped to the customer's group (T4)
@@ -1598,6 +1633,15 @@ RUN PLAN
     - Model 2 admin consent URL (H0.5) — customer admin clicks
     - Azure quota bump (if H1 hits soft cap) — operator opens support ticket; advance via /gates/{gateId}/advance once the condition is met — it re-runs the gate's verifier now (SKILL-07 fix; T186 L18)
     - SPE container replication wait (H8) — empirically near-instant per operator memory feedback_spe_container_timing; 25h fallback ceiling in the SKILL, rarely fires
+    - H9b document copies need review — h9b-document-copies-need-review — evidence gives counts: run scripts/Invoke-DocumentItemIdBoundBackfill.ps1 (dry run, then -Apply, then -Verify; -Apply needs the owner's go on an existing stamp), have an administrator decide each different copy, then advance; H9b checks everything again
+    - H11b guest review — h11b-guest-home-directory-unresolved (a guest's domains resolve to no directory, or to different ones) / h11b-guest-systemuser-missing — fix the guest, then advance; L2 re-classifies
+    - H11b customer staffer flagged external — h11b-customer-guest-flagged-external — a user listed in customerStaffSystemUserIds already has sprk_isexternal=true; correct the user or the list (a new run), then advance
+    - H11b other-directory guests review — h11b-other-tenant-guests-review — stamp not proven fresh: guests of a non-customer directory would be flagged; evidence lists directory ids + counts; if one is a customer directory start a new run with it in customerWorkforceTenantIds, else re-read the listed directories immediately before advancing, then advance (the advance approves the list as it stands at that moment; ISS-082 #3978)
+    - H11b access-marker field security — h11b-access-marker-field-security-unverified — §7.7 step 5: secure sprk_accesspermission on every carrying table, then advance
+    - H11b external-access switches owner-go — h11b-external-access-switches-owner-go — existing stamp: turn the switches on per §7.7 steps 5–8 (step 8 on both slots whenever any guest holds sprk_isexternal=true; #3943), then advance
+    - H11c BFF placement-job ancestry — h11c-bff-placement-job-ancestry — the deployed BFF does not provably contain #3786 (its manifest has no requiredAncestors entry, the entry is false, or the build SHA is not 40 hex). Advancing re-reads the same record, so: cancel this run, publish a BFF from a master commit that contains #3786, then start a new (upgrade) run, whose H9 records the map
+    - H11c placement switch off — h11c-placement-switch-off — ExternalAccess__FlaggedUserPlacement__WritesEnabled is not true on the production slot: turn it on per §7.7, then advance. H11c (Billing Administrator role) runs only when eBilling is deployed; otherwise its gate shows Cleared "skipped: eBilling not deployed" (or "skipped: Model 2"), which is not a pass. Its billing-admin-* refusals are Resumable; billing-admin-role-missing / billing-admin-role-mismatch mean import a SpaarkeMaster carrying the role (H6), then resume
+    - H13 dependencies incomplete — h13-dependencies-incomplete (refusal) — H13 was resumed while a step it depends on never completed (it names the ids). Resuming again re-sends only H13, so cancel the run and start a new (upgrade) run
 
   DESTRUCTIVE OPERATIONS: none in fresh-provisioning mode. Upgrade mode may
   overwrite Bicep-managed resources with drift; if this is an upgrade run,
@@ -1723,13 +1767,18 @@ if ($script:IsUpgradeRun) {
 if ($secureRecordSetupDryRun -eq $true) {
   $runRequest.nonSecretParameters.secureRecordSetupDryRun = 'true'
 }
+# P2 — OPTIONAL customer staff (H11b): systemuser ids of B2B guests who are the customer's own staff; sent only when set.
+# JSON array of 1–500 distinct non-zero GUIDs; L2 refuses a bad list with 400 customer-staff-ids-invalid.
+if (@($customerStaffSystemUserIds).Count -gt 0) {
+  $runRequest.nonSecretParameters.customerStaffSystemUserIds = (ConvertTo-Json -InputObject @($customerStaffSystemUserIds) -Compress)
+}
 # #2232 / #1915 — eBilling (intake `ebillingEnabled`): sent as 'true' or 'false' when the intake sets it; absent = not sent.
 # Model 1 only (L2 refuses it for Model 2 with intake-ebilling-model2-unsupported). 'true' makes H2a deploy the eBilling file
 # store and the Content Understanding account, and H4b set up the CU defaults and invoice analyzers and then write the six
 # eBilling BFF settings (no setting is written if that setup fails). Send it on EVERY later upgrade run of an eBilling stamp:
-# H2a refuses an upgrade run that omits it when the stamp has its CU account (ebilling-flag-required-on-upgrade), because the
-# redeploy would strip the eBilling settings. An explicit 'false' on such a stamp is a deliberate turn-off: the settings go,
-# the Azure resources stay.
+# H2a refuses an upgrade run that omits it when the stamp has its CU account (ebilling-flag-required-on-upgrade), because an
+# upgrade keeps the existing app settings and eBilling would be left half on. An explicit 'false' on such a stamp is a deliberate
+# turn-off: H4b writes Ebilling__Enabled = false, the Azure resources stay.
 if ($ebillingEnabled -eq $true) {
   $runRequest.nonSecretParameters.ebillingEnabled = 'true'
 } elseif ($ebillingEnabled -eq $false) {
@@ -2317,7 +2366,7 @@ Template shape:
 - **Started**: {startedAt}
 - **Completed**: {completedAt}
 - **Wall-clock duration**: {duration}
-- **Status**: Completed / Failed / Cancelled / Quarantined (per `RunStatus` enum; no `Drifted` — drift surfaces as `Failed` + rejection code)
+- **Status**: Completed / Completed, N item(s) owed / Failed / Cancelled / Quarantined (the second whenever `interStepState.owedItems` is not empty — never write a plain "Completed" then; otherwise per `RunStatus` enum; no `Drifted` — drift surfaces as `Failed` + rejection code)
 - **L2 run URL**: {l2Base}/api/runs/{runId}
 
 ## Handler outcomes
@@ -2360,6 +2409,10 @@ Template shape:
 - sprk_bffversion: {version}
 - sprk_solutionversion: {version}
 - sprk_setupstatus: Ready
+
+## Owed items
+
+{one line per `interStepState.owedItems` entry: `item` — `next`; "none" when it is absent. Repeat them to the operator in the closing message.}
 
 ## Deviations / notes
 
@@ -2516,7 +2569,8 @@ H7b creates unified-access-control-r2's secure-record configuration on every run
 - the `Secure Record` business unit, with no users and **no container**;
 - the named `Secure Record Owners` team;
 - the `Secure Record Owner` role inside that unit;
-- the BFF-managed field-security memberships and the identity-link memberships.
+- the BFF-managed field-security memberships and the identity-link memberships;
+- the memberless `Spaarke Product Content Owners` Owner team in the ROOT unit and its `Product Content Owner` role (Read at Basic on `config/product-content-owner-role.json`'s tables only), associated last (S31, rules-engine Q-700-1; the BFF's rules release importer owns Official release rows to it). A stamp without `sprk_ruleset` / `sprk_storedfile` refuses earlier at S5 (`secure_setup.privilege_name_mismatch`: import the SpaarkeMaster that carries them, H6, then resume). S31 never strips a team or role that already existed; drift (`secure_setup.product_content_*`) refuses, mostly as a manual gate. If H7b fails with a Dataverse fault after S31 created the team or role, a resume refuses `secure_setup.product_content_team_has_members` / `secure_setup.product_content_role_privileges_differ` until an administrator removes the creator membership (possibly L2's own application user) or the extra privileges; `scripts/rules/Deploy-RulesProductContentOwnerTeam.ps1 -EnvironmentUrl <url> -Verify` shows what is left. Rollback is manual and owner-gated: `projects/spaarke-rules-engine-r1/notes/handoff-provisioning-product-content-team.md` "Rollback".
 
 The operator verifies the result. Run the **§7 verification checklist** of
 [`docs/guides/SECURE-PROJECT-ENVIRONMENT-SETUP.md`](../../../docs/guides/SECURE-PROJECT-ENVIRONMENT-SETUP.md) against THIS
@@ -2525,6 +2579,11 @@ record each item's result in `runs/{runId}.md`. Any item not passing → report 
 (the BFF fails closed — nothing leaks — but no record can be made secure). Containers are not part of this step: the BFF
 creates each secure record's container when the record is made secure, and H7 has already linked the root business unit
 to H8's container.
+
+**Deleted records are kept (PRQ-C-15).** Run the `PRQ-C-15` recipe again now that the Spaarke tables exist (Step 1e-ter ran it
+before the import, when only the standard tables were there), and record its output in `runs/{runId}.md`. Expected:
+`ok: organization contact sprk_matter`. `SKIP: NOT CHECKED` (an environment created before 2026-12-25) is recorded as not
+checked, not as passed. On a failure follow the entry's `remediation` before customer data goes in.
 
 #### 6f. Per-customer Copilot agent — Retired 2026-11-25 (do not run)
 
@@ -3027,7 +3086,8 @@ Dry-run is intended for pre-flight validation before a real customer deployment 
 - **MCP disconnect is common** (we experienced this 2026-08-14, 2026-08-15). The fallback matrix handles it. Do not treat MCP disconnect as an error — it's expected.
 - **The skill is idempotent at the intake level.** If the operator re-invokes with the same `customerId`, the skill detects the existing run + resumes rather than starting fresh. The state lives in Cosmos, not the skill session.
 - **BINDING pre-check protocol** (FR-35): before removing any KV alias / fallback spelling, pre-check the LIVE App Service + KV + Dataverse-persisted config. Root CLAUDE.md §10 canonical secret-catalog manifest is the source of truth.
-- **KV credential-lifecycle rule** (updated 2026-08-27 SESSION 13 task 199 for E-3 CLOSED reality per `spaarke-auth-v4-dataverse-MI` task 033 completion 2026-08-24): **`BFF-API-ClientSecret` is GONE** — both KV copies + all 4 App Service settings deleted; credential order pinned to `[ManagedIdentityFederated]` with `RequireSecretFreeIdentity=true`. Do NOT re-introduce this secret under any name — `CredentialGuardTests` fails the build on any new `.WithClientSecret(...)` site. H4 **omits** `BFF-API-ClientSecret` unconditionally. Separately, `Dataverse-ClientSecret` never-delete rule STILL in force until 2026-11-23 (auth-v4 owns its retirement). Full rule: `.claude/constraints/provisioning.md` §KV credential lifecycle.
+- **What a new environment contains, and what it must not**: [deployment guide §6.0](../../../docs/guides/SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md#60-what-a-new-environment-contains-and-does-not-contain). A test keeps that list equal to the code.
+- **KV credential-lifecycle rule** (updated 2026-08-27 SESSION 13 task 199 for E-3 CLOSED reality per `spaarke-auth-v4-dataverse-MI` task 033 completion 2026-08-24): **`BFF-API-ClientSecret` is GONE** — both KV copies + all 4 App Service settings deleted; credential order pinned to `[ManagedIdentityFederated]` with `RequireSecretFreeIdentity=true`. Do NOT re-introduce this secret under any name — `CredentialGuardTests` fails the build on any new `.WithClientSecret(...)` site. H4 **omits** `BFF-API-ClientSecret` unconditionally. Separately, `Dataverse-ClientSecret` never-delete rule STILL in force until 2027-03-23 (auth-v4 owns its retirement). Full rule: `.claude/constraints/provisioning.md` §KV credential lifecycle.
 
 ---
 

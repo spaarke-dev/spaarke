@@ -24,8 +24,9 @@ namespace Sprk.Bff.Api.Services.Dataverse;
 /// <b>Client parity is the point.</b> FR-26 acceptance covers ALL chains, not just PCF-authored ones. If a
 /// server writer skips the stamp, FR-27 inheritance silently under-grants for exactly those records — a
 /// contact with Project access does not see server-filed emails on the project — and the one-time backfill
-/// (task 053) would permanently miss them going forward. The taxonomy literals below are pinned by a test on
-/// BOTH sides so the two implementations cannot drift.
+/// (task 053) would permanently miss them going forward. The taxonomy literals (in
+/// <see cref="CoreAncestorTaxonomy"/>, which this class's members alias) are pinned by a test on BOTH sides so the two
+/// implementations cannot drift.
 /// </para>
 /// <para>
 /// <b>Two rules that are easy to get backwards.</b>
@@ -59,465 +60,89 @@ namespace Sprk.Bff.Api.Services.Dataverse;
 /// </remarks>
 public sealed class CoreAncestorResolver
 {
-    /// <summary>
-    /// CORE record entities — direct grants required; these never inherit.
-    /// <b>Pinned literally by test, and MUST equal the TypeScript <c>CORE_RECORD_ENTITIES</c>.</b>
-    /// Changing this set changes who can see what.
-    /// </summary>
-    public static readonly IReadOnlyList<string> CoreRecordEntities =
-    [
-        "sprk_project",
-        "sprk_matter",
-        "sprk_workassignment",
-        "sprk_servicerequest",
-    ];
+    // -------------------------------------------------------------------------
+    // The stamp taxonomy and its pure logic live in Spaarke.Dataverse.CoreAncestorTaxonomy (data-onboarding task 015 slice
+    // 4d-2), shared with the bulk-import derivation. The members below are those same instances under the names the BFF's
+    // callers and guards use. Change a list THERE; there is no copy here.
+    // -------------------------------------------------------------------------
 
-    /// <summary>
-    /// CHILD record entities — inherit their core ancestor's rights in one hop, via the stamp this resolver
-    /// derives. <b>Pinned literally by test; MUST equal the TypeScript <c>CHILD_RECORD_ENTITIES</c>.</b>
-    /// </summary>
-    /// <remarks>
-    /// Entities in NEITHER set (<c>sprk_budget</c>, <c>sprk_organization</c>, <c>contact</c>,
-    /// <c>account</c>, <c>sprk_reportcard</c>) are intentionally unclassified for FR-26 — they confer access
-    /// through other evaluator terms, never through core-ancestor inheritance. That is a distinct,
-    /// non-error state; see <see cref="CoreAncestorStatus.Unclassified"/>.
-    /// <para><c>sprk_memo</c> was added by unified-access-control-r2 task 147 (owner round 2 item 6, C10 part 2). A memo
-    /// carries all four <c>sprk_regarding{core}</c> lookups (live spaarkedev1, read-only, 2026-10-04). Since task 156,
-    /// derivation keys on <see cref="IntermediateRootColumns"/>, not on this set, so the memo is ALSO an intermediate there
-    /// (task 147 r1), a stamped child in <see cref="StampSourceColumns"/>, and has storage-resolver links
-    /// (<c>RecordContainerResolver.ChildAncestorLinks</c>); only then does a record filed under a memo derive the memo's
-    /// own core ancestor. The TypeScript <c>CHILD_RECORD_ENTITIES</c> changed in the same change, and
-    /// <c>Taxonomy_MatchesTheTypeScriptSide</c> pins the two; <c>EveryChildTaxonomyEntity_IsAnIntermediate</c> pins that
-    /// no CHILD type reads as Unclassified here while the TypeScript side derives it.</para>
-    /// </remarks>
-    public static readonly IReadOnlyList<string> ChildRecordEntities =
-    [
-        "sprk_invoice",
-        "sprk_communication",
-        "sprk_document",
-        "sprk_event",
-        "sprk_todo",
-        "sprk_analysis",
-        "sprk_memo",
-    ];
+    /// <inheritdoc cref="CoreAncestorTaxonomy.CoreRecordEntities"/>
+    public static readonly IReadOnlyList<string> CoreRecordEntities = CoreAncestorTaxonomy.CoreRecordEntities;
 
-    /// <summary>
-    /// The lookup column that carries each CORE entity's stamp on a child row. These four are the ONLY
-    /// access-conferring ancestor lookups — any other <c>sprk_regarding*</c> column is a relationship, not an
-    /// access edge.
-    /// </summary>
-    /// <remarks>
-    /// ⚠️ Not every child entity carries all four: <c>sprk_invoice</c> carries only
-    /// <c>sprk_regardingworkassignment</c> (ebilling-r1 task 012; it links a matter or project through typed
-    /// <c>sprk_matter</c> / <c>sprk_project</c> lookups), while <c>sprk_todo</c> and <c>sprk_event</c>
-    /// carry all four (live spaarkedev1, read-only, 2026-10-01 — an earlier note here
-    /// that <c>sprk_todo</c> lacks <c>sprk_regardingservicerequest</c> was stale). Presence is therefore always
-    /// resolved against live metadata, never assumed — reading a non-existent column would fault and turn a
-    /// schema gap into a blocked write.
-    /// </remarks>
+    /// <inheritdoc cref="CoreAncestorTaxonomy.ChildRecordEntities"/>
+    public static readonly IReadOnlyList<string> ChildRecordEntities = CoreAncestorTaxonomy.ChildRecordEntities;
+
+    /// <inheritdoc cref="CoreAncestorTaxonomy.CoreAncestorLookups"/>
     public static readonly IReadOnlyList<(string EntityType, string LookupAttribute)> CoreAncestorLookups =
-    [
-        ("sprk_project", "sprk_regardingproject"),
-        ("sprk_matter", "sprk_regardingmatter"),
-        ("sprk_workassignment", "sprk_regardingworkassignment"),
-        ("sprk_servicerequest", "sprk_regardingservicerequest"),
-    ];
+        CoreAncestorTaxonomy.CoreAncestorLookups;
 
-    private static readonly HashSet<string> CoreSet = new(CoreRecordEntities, StringComparer.OrdinalIgnoreCase);
-    private static readonly HashSet<string> ChildSet = new(ChildRecordEntities, StringComparer.OrdinalIgnoreCase);
-
-    // -------------------------------------------------------------------------
-    // Task 156 (owner round 4 item 5, option b): the topology the stamp is copied along.
-    //
-    // A child's stamp is a COPY of the root of the record it is filed under (its "intermediate"). For the copy to
-    // stay equal to the root, three things must agree on one table: what the root of each intermediate IS (its root
-    // columns), which child tables carry a copy and from which columns (the stamp sources), and which of those
-    // columns is THE source on a given row (ClassifyStampSource). The cascade (CoreAncestorRestamper), the
-    // reconciliation job and RecordContainerResolver's live comparison all read these three — so they cannot
-    // disagree about what "stale" means.
-    // -------------------------------------------------------------------------
-
-    /// <summary>
-    /// The columns ON each intermediate that name its root (project / matter / work assignment / service request), by
-    /// root entity. From the task 155 f3 live sweep plus the task 156 sweep of the five types f3 classified but did not
-    /// describe (spaarkedev1, read-only, 2026-10-02). <b>Pinned by test; the TypeScript
-    /// <c>INTERMEDIATE_ROOT_COLUMNS</c> MUST equal it row for row (task 169).</b>
-    /// </summary>
-    /// <remarks>
-    /// <para><b>Why not just the four <c>sprk_regarding{core}</c> columns.</b> Until task 156 this resolver derived a
-    /// child target's root ONLY from those four. Four of the eight intermediates do not carry them:
-    /// <c>sprk_invoice</c> and <c>sprk_budget</c> name their root through typed <c>sprk_matter</c> /
-    /// <c>sprk_project</c>, and <c>sprk_document</c> through typed <c>sprk_matter</c> / <c>sprk_project</c> /
-    /// <c>sprk_workassignment</c> (and their <c>sprk_related*</c> twins — 0 live rows set those, 2026-10-02). So a to-do
-    /// under an invoice or a document carried NO stamp, and agreement / budget / report card were not derived at all
-    /// (Unclassified). Owner round 4 item 5 puts all of them in scope: a child's stamp must equal the root of
-    /// whatever it is filed under. Agreement and report card DO carry <c>sprk_regardingmatter</c> /
-    /// <c>sprk_regardingproject</c>.</para>
-    /// <para><b>The access taxonomy is untouched.</b> <see cref="ChildRecordEntities"/> and
-    /// <see cref="CoreRecordEntities"/> (pinned to the TypeScript side) do not change: a core record still never
-    /// inherits, and nothing here makes an intermediate itself inherit. What changes is only what a child filed
-    /// under one of these types is stamped WITH.</para>
-    /// <para><b>The client mirror derives the same table (task 169).</b> <c>PolymorphicResolverService.ts</c> carries a
-    /// literal <c>INTERMEDIATE_ROOT_COLUMNS</c> that <c>deriveCoreAncestorStamps</c> reads with the same ambiguity
-    /// rule, so a child picked through the RegardingResolver PCF under any of these types is stamped at save time.
-    /// This table stays the source of truth (ADR-002 WP-2: the server owns the invariant, the client previews it);
-    /// <c>CoreAncestorResolverTests.IntermediateRootColumns_MatchTheTypeScriptSide</c> and
-    /// <c>CoreAncestorResolverTests.CoreAncestorLookups_MatchTheTypeScriptSide</c> fail the build if the TypeScript
-    /// table or its stamp columns drift from this one. Client create paths that do not call the derivation at all
-    /// remain the reconciliation job's to stamp (WP-5).</para>
-    /// <para>Two columns of one root type on one row (a document's <c>sprk_matter</c> and <c>sprk_relatedmatter</c>)
-    /// that name DIFFERENT records are a derivation ERROR — the root is not known, so nothing is stamped.</para>
-    /// </remarks>
+    /// <inheritdoc cref="CoreAncestorTaxonomy.IntermediateRootColumns"/>
     public static readonly IReadOnlyDictionary<string, IReadOnlyList<(string Column, string RootEntity)>> IntermediateRootColumns =
-        new Dictionary<string, IReadOnlyList<(string Column, string RootEntity)>>(StringComparer.OrdinalIgnoreCase)
-        {
-            ["sprk_communication"] = StandardRootColumns(),
-            ["sprk_event"] = StandardRootColumns(),
-            ["sprk_todo"] = StandardRootColumns(),
-            ["sprk_analysis"] = StandardRootColumns(),
-            // Task 147 r1: the memo joined the CHILD taxonomy (owner round 2 item 6), so it is an intermediate too — a
-            // record filed under a memo is stamped with the memo's root. It carries all four sprk_regarding{core}
-            // columns (live spaarkedev1, read-only, 2026-10-04), the same four the TypeScript derivation reads for a
-            // CHILD target, so C# and TypeScript agree for a memo target. Without this entry the C# side read a memo
-            // target as Unclassified while the TypeScript side derived it (verifier item 1).
-            ["sprk_memo"] = StandardRootColumns(),
-            // ebilling-r1 task 013 (FR-05): task 012 gave the invoice sprk_regardingworkassignment (live spaarkedev1,
-            // 2026-10-15) beside its typed sprk_matter / sprk_project, so an invoice filed under a work assignment is a root
-            // column too. The TypeScript mirror and RecordContainerResolver.ChildAncestorLinks changed in the same change.
-            ["sprk_invoice"] =
-            [
-                ("sprk_project", "sprk_project"), ("sprk_matter", "sprk_matter"),
-                ("sprk_regardingworkassignment", "sprk_workassignment"),
-            ],
-            // ebilling-r1 task 026 (FR-15, D-94, uac-r2 option A): the Invoice Line, so a Signal or Decision Record about a line
-            // (sprk_regardinginvoiceline) is stamped with the line's root. Root columns are ONLY the line's own core lookups
-            // (FR-05, D-75), read live, spaarkedev1 2026-10-16 (EntityDefinitions(sprk_billingevent)/ManyToOneRelationships):
-            // sprk_project -> sprk_project, sprk_matter -> sprk_matter, sprk_regardingworkassignment -> sprk_workassignment.
-            // NEVER sprk_invoice (a line may in future not belong to exactly one invoice) and never sprk_resolvedtimekeeper
-            // (a timekeeper is a party). Not a CHILD (ChildRecordEntities unchanged): an intermediate only, like the budget.
-            // More than one of these set is a derivation error (SingleRootIntermediates). The TypeScript mirror and
-            // RecordContainerResolver.ChildAncestorLinks changed in the same change.
-            ["sprk_billingevent"] =
-            [
-                ("sprk_project", "sprk_project"), ("sprk_matter", "sprk_matter"),
-                ("sprk_regardingworkassignment", "sprk_workassignment"),
-            ],
-            // The canonical document link vocabulary's (Spaarke.Dataverse.DocumentLinkFields — the one declaration)
-            // links to a project / matter / work assignment: the typed column and its related twin. EXCLUDED, by name:
-            // the related service request (a service request cannot carry sprk_issecure, and the storage resolver
-            // holds it) and every link to a non-root.
-            ["sprk_document"] = DocumentLinkFields.All
-                .Where(f => f.TargetEntityLogicalName is "sprk_matter" or "sprk_project" or "sprk_workassignment")
-                .Select(f => (f.LogicalName, f.TargetEntityLogicalName))
-                .ToArray(),
-            ["sprk_agreement"] = [("sprk_regardingmatter", "sprk_matter"), ("sprk_regardingproject", "sprk_project")],
-            ["sprk_reportcard"] = [("sprk_regardingmatter", "sprk_matter"), ("sprk_regardingproject", "sprk_project")],
-            ["sprk_budget"] = [("sprk_matter", "sprk_matter"), ("sprk_project", "sprk_project")],
-        };
+        CoreAncestorTaxonomy.IntermediateRootColumns;
 
-    private static IReadOnlyList<(string Column, string RootEntity)> StandardRootColumns() =>
-        CoreAncestorLookups.Select(l => (l.LookupAttribute, l.EntityType)).ToArray();
-
-    /// <summary>
-    /// The child tables that CARRY a stamp, and the columns on each that name the intermediate the stamp is copied
-    /// from. From the task 155 f3 / f4 live sweeps (to-do, event, communication) and the task 156 sweep of
-    /// <c>sprk_analysis</c> (2026-10-02).
-    /// </summary>
-    /// <remarks>
-    /// Ontology task 144 adds <c>sprk_signal</c> and <c>sprk_decisionrecord</c>, stamped OUTSIDE the access taxonomy
-    /// (<see cref="StampedOutsideAccessTaxonomy"/>), so the restamper and the reconciliation job keep their stamp equal to
-    /// their subject's current root.
-    /// Of the tables in the access taxonomy, only these carry the <c>sprk_regarding{core}</c> stamp columns. A document, an invoice, a work
-    /// assignment, a project and a contact carry none, so they are never re-stamped (a work assignment's
-    /// <c>sprk_regardingmatter</c> is its own, user-chosen filing — task 155 interpretation iii). A service request is
-    /// CORE: a to-do's <c>sprk_regardingservicerequest</c> is a root column, not a source. <c>sprk_analysis</c>'s
-    /// NOT NULL <c>sprk_documentid</c> is the document it ANALYSES (its input), not what it is filed under, so it is not
-    /// a source either; the storage resolver reads it as a carrier (<c>RecordContainerResolver</c>).
-    /// </remarks>
+    /// <inheritdoc cref="CoreAncestorTaxonomy.StampSourceColumns"/>
     public static readonly IReadOnlyDictionary<string, IReadOnlyList<(string Column, string Intermediate)>> StampSourceColumns =
-        new Dictionary<string, IReadOnlyList<(string Column, string Intermediate)>>(StringComparer.OrdinalIgnoreCase)
-        {
-            ["sprk_todo"] =
-            [
-                ("sprk_regardinganalysis", "sprk_analysis"), ("sprk_regardingcommunication", "sprk_communication"),
-                ("sprk_regardingdocument", "sprk_document"), ("sprk_regardingevent", "sprk_event"),
-                ("sprk_regardinginvoice", "sprk_invoice"), ("sprk_regardingagreement", "sprk_agreement"),
-                ("sprk_regardingbudget", "sprk_budget"), ("sprk_regardingreportcard", "sprk_reportcard"),
-            ],
-            ["sprk_event"] =
-            [
-                ("sprk_regardinganalysis", "sprk_analysis"), ("sprk_regardingcommunication", "sprk_communication"),
-                ("sprk_regardingevent", "sprk_event"), ("sprk_regardinginvoice", "sprk_invoice"),
-                ("sprk_regardingagreement", "sprk_agreement"), ("sprk_regardingbudget", "sprk_budget"),
-                ("sprk_regardingreportcard", "sprk_reportcard"),
-            ],
-            ["sprk_communication"] =
-            [
-                ("sprk_regardinginvoice", "sprk_invoice"), ("sprk_regardingevent", "sprk_event"),
-                ("sprk_regardinganalysis", "sprk_analysis"), ("sprk_regardingbudget", "sprk_budget"),
-                ("sprk_regardingreportcard", "sprk_reportcard"),
-            ],
-            ["sprk_analysis"] =
-            [
-                ("sprk_regardingbudget", "sprk_budget"), ("sprk_regardingcommunication", "sprk_communication"),
-                ("sprk_regardingdocument", "sprk_document"), ("sprk_regardinginvoice", "sprk_invoice"),
-            ],
-            // Task 147 r1 (live sweep of sprk_memo, read-only, 2026-10-04): a memo carries the four stamp columns and
-            // these eight lookups to intermediates. Its report-card lookup is named sprk_reportcard, not
-            // sprk_regardingreportcard. The BFF's memo create stamps a memo filed under one of these (WP-1), so the
-            // copy must be kept fresh by the restamper and the stamp job like every other stamped child.
-            ["sprk_memo"] =
-            [
-                ("sprk_regardinganalysis", "sprk_analysis"), ("sprk_regardingcommunication", "sprk_communication"),
-                ("sprk_regardingdocument", "sprk_document"), ("sprk_regardingevent", "sprk_event"),
-                ("sprk_regardinginvoice", "sprk_invoice"), ("sprk_regardingagreement", "sprk_agreement"),
-                ("sprk_regardingbudget", "sprk_budget"), ("sprk_reportcard", "sprk_reportcard"),
-            ],
-            // Ontology task 144 (D-131, child-record contract C2): a Signal and a Decision Record are stamped children OUTSIDE
-            // the access taxonomy (StampedOutsideAccessTaxonomy). Their stamp lives in the four sprk_regarding{core} columns (the
-            // To Do convention) and follows their SUBJECT: these are the subject lookups that name an intermediate (live
-            // spaarkedev1 2026-10-12, ontology task 140; solution source sprk_Signal / sprk_DecisionRecord). A subject that is
-            // itself a core (sprk_regarding{matter,project,workassignment,servicerequest}) is the row's own root, never a
-            // source, so ClassifyStampSource reads such a row as filed under no intermediate and nothing re-stamps it. The
-            // typed sprk_matter / sprk_project / sprk_workassignment and the decision context (sprk_corerecordid,
-            // sprk_corerecordtype, the policy version, the snapshot) are not stamp columns and are never written here (D-34).
-            ["sprk_signal"] = OntologySubjectSources(),
-            ["sprk_decisionrecord"] = OntologySubjectSources(),
-        };
+        CoreAncestorTaxonomy.StampSourceColumns;
 
-    /// <summary>The subject lookups of a Signal / Decision Record that name an intermediate (task 144): the stamp's sources.
-    /// ebilling-r1 task 026 (FR-15, D-94): + the invoice-line subject, <c>sprk_regardinginvoiceline</c> → <c>sprk_billingevent</c>
-    /// (live spaarkedev1 2026-10-16, <c>scripts/ebilling/Deploy-EbillingSignalLineSubjectSchema.ps1</c>).</summary>
-    private static IReadOnlyList<(string Column, string Intermediate)> OntologySubjectSources() =>
-    [
-        ("sprk_regardingcommunication", "sprk_communication"), ("sprk_regardingdocument", "sprk_document"),
-        ("sprk_regardingevent", "sprk_event"), ("sprk_regardinginvoice", "sprk_invoice"),
-        ("sprk_regardingtodo", "sprk_todo"), ("sprk_regardinginvoiceline", "sprk_billingevent"),
-    ];
+    /// <inheritdoc cref="CoreAncestorTaxonomy.SingleRootIntermediates"/>
+    internal static readonly IReadOnlySet<string> SingleRootIntermediates = CoreAncestorTaxonomy.SingleRootIntermediates;
 
-    /// <summary>
-    /// ebilling-r1 task 026 (FR-05, D-94 condition 3): intermediates whose row names exactly ONE root. A line naming more than one
-    /// (a matter AND a project, say) is a derivation ERROR here, never two stamps: FR-05 refuses, never picks, and the D-75 rule
-    /// means nothing on the row can say which one it belongs to. (Every other intermediate may legitimately name several roots.)
-    /// </summary>
-    internal static readonly IReadOnlySet<string> SingleRootIntermediates =
-        new HashSet<string>(["sprk_billingevent"], StringComparer.OrdinalIgnoreCase);
-
-    /// <summary>
-    /// The typed PARTY regarding lookups of each table that carries the polymorphic pair (task 155 f5, from the f3 / f4
-    /// live sweeps). The regarding builders write a party's typed lookup and the pair id together, so a pair id equal
-    /// to one of these names a person or organization — not ownership, and not a stamp source. One table for the
-    /// storage resolver's pair rule 3 (<c>RecordContainerResolver.ChildAncestorLinks</c>) and for
-    /// <see cref="ClassifyStampSource"/>. <c>sprk_analysis</c> has none (live 2026-10-02).
-    /// </summary>
+    /// <inheritdoc cref="CoreAncestorTaxonomy.PartyRegardingColumns"/>
     public static readonly IReadOnlyDictionary<string, IReadOnlyList<(string Column, string Target)>> PartyRegardingColumns =
-        new Dictionary<string, IReadOnlyList<(string Column, string Target)>>(StringComparer.OrdinalIgnoreCase)
-        {
-            ["sprk_todo"] =
-            [
-                ("sprk_regardingcontact", "contact"), ("sprk_regardingorganization", "sprk_organization"),
-            ],
-            ["sprk_event"] =
-            [
-                ("sprk_regardingcontact", "contact"), ("sprk_regardingorganization", "sprk_organization"),
-                ("sprk_regardingaccount", "account"),
-            ],
-            ["sprk_communication"] =
-            [
-                ("sprk_regardingperson", "contact"), ("sprk_regardingorganization", "sprk_organization"),
-                ("sprk_regardingaccount", "account"),
-            ],
-            // Task 147 r1 (live 2026-10-04). A timekeeper is a person (a biller on an invoice line): a party, as a
-            // contact is, never an owner of content.
-            ["sprk_memo"] =
-            [
-                ("sprk_regardingcontact", "contact"), ("sprk_regardingorganization", "sprk_organization"),
-                ("sprk_regardingtimekeeper", "sprk_timekeeper"),
-            ],
-            // spaarke-SPA-external-access-platform-r3 task 031 (owner decision 2026-10-11: a service request regarding a
-            // secure record stores its documents in that record's container), so the storage resolver now reads the
-            // service request's own row, pair included. Its party regarding lookups, from the solution source
-            // (Entities/sprk_ServiceRequest/Entity.xml; Other/Relationships/{Account,Contact,sprk_Organization}.xml).
-            // sprk_requestedby (→ contact) is the requester, not a regarding: no builder pairs it with the pair id.
-            ["sprk_servicerequest"] =
-            [
-                ("sprk_regardingcontact", "contact"), ("sprk_regardingorganization", "sprk_organization"),
-                ("sprk_regardingaccount", "account"),
-            ],
-        };
+        CoreAncestorTaxonomy.PartyRegardingColumns;
 
-    /// <summary>
-    /// The stamped tables that are OUTSIDE the access taxonomy (ontology task 144; the exemption unified-access-control-r2
-    /// chose, option A): they carry the stamp (<see cref="StampSourceColumns"/>), but they are not in
-    /// <see cref="ChildRecordEntities"/> (nor the TypeScript <c>CHILD_RECORD_ENTITIES</c>), never an intermediate
-    /// (<see cref="IntermediateRootColumns"/>), and never read by the storage resolver. <b>The one source</b> every guard over
-    /// the stamp topology reads (<c>CoreAncestorResolverTests.StampSourceTopology_IsClosed</c>,
-    /// <c>CoreAncestorStampTopologyLockstepTests</c>, the <c>StampFreshness</c> theory); pinned both ways, and
-    /// <c>StampedOutsideAccessTaxonomyGuardTests</c> fails the build if anything links TO one of them. Why:
-    /// <see cref="StampedOutsideAccessTaxonomyReason"/>.
-    /// </summary>
-    public static readonly IReadOnlyList<string> StampedOutsideAccessTaxonomy =
-    [
-        "sprk_signal",
-        "sprk_decisionrecord",
-    ];
+    /// <inheritdoc cref="CoreAncestorTaxonomy.StampedOutsideAccessTaxonomy"/>
+    public static readonly IReadOnlyList<string> StampedOutsideAccessTaxonomy = CoreAncestorTaxonomy.StampedOutsideAccessTaxonomy;
 
-    /// <summary>Why <see cref="StampedOutsideAccessTaxonomy"/> exists — the claim its guards hold the code to.</summary>
-    public const string StampedOutsideAccessTaxonomyReason =
-        "Ontology Signals and Decision Records (D-131, child-record contract C2) carry the sprk_regarding{core} stamp so it "
-        + "follows their subject's family when the subject is re-filed. The stamp is never an access input for them: access "
-        + "is D-130 ownership through RecordOwnershipResolver, which reads the stamp only as one more parent (a secure parent "
-        + "wins), and no reader grants on it (SignalCoreRecordAccess reads the row and its immutable core as the caller). "
-        + "They are not in the CHILD access taxonomy and are not intermediates; nothing in the stamp or storage topology is "
-        + "filed under them, so the storage resolver never reads one, and the only lineage edge into one is Signal to "
-        + "Decision Record, which only narrows (a secure Decision Record makes its Signal secure). "
-        + "The re-own a re-stamp leads to fails closed: the restamper writes stamp columns only, "
-        + "never the owner; the owner moves only through SecureChildReconciler. A refused re-own into a secure parent keeps "
-        + "the previous owner until the reconciler succeeds, and a persistent refusal fails every 2-minute run (the root stays "
-        + "in incompleteRoots with Success=false, and AfterRefileAsync logs an Error after its second attempt). A refused "
-        + "release out of isolation leaves the row isolated: a refusal never puts a row on a wider owner.";
+    /// <inheritdoc cref="CoreAncestorTaxonomy.StampedOutsideAccessTaxonomyReason"/>
+    public const string StampedOutsideAccessTaxonomyReason = CoreAncestorTaxonomy.StampedOutsideAccessTaxonomyReason;
 
-    private static readonly HashSet<string> StampedOutsideAccessTaxonomySet =
-        new(StampedOutsideAccessTaxonomy, StringComparer.OrdinalIgnoreCase);
-
-    /// <summary>True when <paramref name="entityLogicalName"/> is in <see cref="StampedOutsideAccessTaxonomy"/>.</summary>
+    /// <inheritdoc cref="CoreAncestorTaxonomy.IsStampedOutsideAccessTaxonomy(string)"/>
     public static bool IsStampedOutsideAccessTaxonomy(string entityLogicalName) =>
-        !string.IsNullOrWhiteSpace(entityLogicalName) && StampedOutsideAccessTaxonomySet.Contains(entityLogicalName);
+        CoreAncestorTaxonomy.IsStampedOutsideAccessTaxonomy(entityLogicalName);
 
-    /// <summary>The party regarding column names of <paramref name="entity"/> (empty when it has none).</summary>
+    /// <inheritdoc cref="CoreAncestorTaxonomy.PartyRegardingColumnNames(string)"/>
     public static IReadOnlyList<string> PartyRegardingColumnNames(string entity) =>
-        PartyRegardingColumns.TryGetValue(entity, out var parties) ? parties.Select(p => p.Column).ToArray() : [];
+        CoreAncestorTaxonomy.PartyRegardingColumnNames(entity);
 
-    /// <summary>The polymorphic regarding pair's record id column (a STRING — ADR-024 resolver field).</summary>
-    public const string RegardingRecordIdColumn = "sprk_regardingrecordid";
+    /// <inheritdoc cref="CoreAncestorTaxonomy.RegardingRecordIdColumn"/>
+    public const string RegardingRecordIdColumn = CoreAncestorTaxonomy.RegardingRecordIdColumn;
 
-    /// <summary>The polymorphic regarding pair's type column (Lookup → <c>sprk_recordtype_ref</c>).</summary>
-    public const string RegardingRecordTypeColumn = "sprk_regardingrecordtype";
+    /// <inheritdoc cref="CoreAncestorTaxonomy.RegardingRecordTypeColumn"/>
+    public const string RegardingRecordTypeColumn = CoreAncestorTaxonomy.RegardingRecordTypeColumn;
 
-    /// <summary>True when <paramref name="entityLogicalName"/> carries a stamp (it is one of <see cref="StampSourceColumns"/>).</summary>
+    /// <inheritdoc cref="CoreAncestorTaxonomy.IsStampedChildEntity(string)"/>
     public static bool IsStampedChildEntity(string entityLogicalName) =>
-        !string.IsNullOrWhiteSpace(entityLogicalName) && StampSourceColumns.ContainsKey(entityLogicalName);
+        CoreAncestorTaxonomy.IsStampedChildEntity(entityLogicalName);
 
-    /// <summary>True when a child filed under <paramref name="entityLogicalName"/> is stamped with ITS root.</summary>
+    /// <inheritdoc cref="CoreAncestorTaxonomy.IsStampSourceEntity(string)"/>
     public static bool IsStampSourceEntity(string entityLogicalName) =>
-        !string.IsNullOrWhiteSpace(entityLogicalName) && IntermediateRootColumns.ContainsKey(entityLogicalName);
+        CoreAncestorTaxonomy.IsStampSourceEntity(entityLogicalName);
 
-    /// <summary>The root types a child can copy from <paramref name="intermediate"/> (its root columns' entities).</summary>
+    /// <inheritdoc cref="CoreAncestorTaxonomy.CarriableRootTypes(string)"/>
     public static IReadOnlySet<string> CarriableRootTypes(string intermediate) =>
-        IntermediateRootColumns.TryGetValue(intermediate, out var columns)
-            ? new HashSet<string>(columns.Select(c => c.RootEntity), StringComparer.OrdinalIgnoreCase)
-            : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        CoreAncestorTaxonomy.CarriableRootTypes(intermediate);
 
-    /// <summary>The stamp column on a child for a root entity (<c>sprk_matter</c> → <c>sprk_regardingmatter</c>).</summary>
-    public static string StampColumnFor(string rootEntity) =>
-        CoreAncestorLookups.First(l => string.Equals(l.EntityType, rootEntity, StringComparison.OrdinalIgnoreCase))
-            .LookupAttribute;
+    /// <inheritdoc cref="CoreAncestorTaxonomy.StampColumnFor(string)"/>
+    public static string StampColumnFor(string rootEntity) => CoreAncestorTaxonomy.StampColumnFor(rootEntity);
 
-    /// <summary>
-    /// Which record on a child row its stamp is copied from — the ONE rule the cascade, the reconciliation job and the
-    /// storage resolver all apply (task 156).
-    /// </summary>
-    /// <remarks>
-    /// <para>The row's own regarding pair (<c>sprk_regardingrecordid</c>) says what the user filed it under, and the
-    /// regarding builders write it with the typed lookup:</para>
-    /// <list type="number">
-    /// <item>No typed source column set → <see cref="StampSourceKind.NotFiledUnderAnIntermediate"/>: any root column
-    /// on the row is its own, direct link.</item>
-    /// <item>The pair names a ROOT column set on the row → <see cref="StampSourceKind.DirectRootLink"/>: the user chose
-    /// that root (the Office "carrier" to-do: a record regarding plus the document / email it was created from). Every
-    /// source column set is a CARRIER, and no root column is a copy.</item>
-    /// <item>The pair names a source column set on the row → <see cref="StampSourceKind.Source"/>: that record. The
-    /// other source columns set are carriers.</item>
-    /// <item>The pair names something else on the row is not carrying (another record entirely) →
-    /// <see cref="StampSourceKind.InconsistentPair"/>: the row disagrees with itself; nothing is decided from it.</item>
-    /// <item>No pair (or a pair naming the row's own typed party, which the pair rule treats as no pair): exactly one
-    /// source column set → <see cref="StampSourceKind.Source"/> (the writers that stamp without a pair —
-    /// <c>TaskActionCore</c>, an Ambiguous inbound association — set exactly one regarding); more than one →
-    /// <see cref="StampSourceKind.AmbiguousSource"/>.</item>
-    /// </list>
-    /// </remarks>
-    /// <param name="childEntity">A table in <see cref="StampSourceColumns"/>.</param>
-    /// <param name="row">The child row, carrying at least its source columns, its stamp columns and its pair id.</param>
-    /// <param name="partyRegardingColumns">The row's typed party regarding lookups (an id equal to one of them is "no pair").</param>
+    /// <inheritdoc cref="CoreAncestorTaxonomy.ClassifyStampSource(string, Entity, IEnumerable{string})"/>
     public static StampSourceDecision ClassifyStampSource(
-        string childEntity, Entity row, IEnumerable<string>? partyRegardingColumns = null)
-    {
-        ArgumentNullException.ThrowIfNull(row);
+        string childEntity, Entity row, IEnumerable<string>? partyRegardingColumns = null) =>
+        CoreAncestorTaxonomy.ClassifyStampSource(childEntity, row, partyRegardingColumns);
 
-        if (!StampSourceColumns.TryGetValue(childEntity, out var sourceColumns))
-        {
-            return StampSourceDecision.None;
-        }
-
-        var setSources = sourceColumns
-            .Select(s => (s.Column, s.Intermediate, Id: row.GetAttributeValue<EntityReference>(s.Column)?.Id ?? Guid.Empty))
-            .Where(s => s.Id != Guid.Empty)
-            .Select(s => new StampSourceLink(s.Column, s.Intermediate, s.Id))
-            .ToList();
-
-        if (setSources.Count == 0)
-        {
-            return StampSourceDecision.None;
-        }
-
-        var setRootIds = CoreAncestorLookups
-            .Select(l => row.GetAttributeValue<EntityReference>(l.LookupAttribute)?.Id ?? Guid.Empty)
-            .Where(id => id != Guid.Empty)
-            .ToHashSet();
-
-        var rawPair = row.GetAttributeValue<string>(RegardingRecordIdColumn);
-        Guid? pairId = null;
-        if (!string.IsNullOrWhiteSpace(rawPair))
-        {
-            if (!Guid.TryParse(rawPair.Trim(), out var parsed) || parsed == Guid.Empty)
-            {
-                return new StampSourceDecision(StampSourceKind.InconsistentPair, null, setSources);
-            }
-
-            var namesParty = (partyRegardingColumns ?? [])
-                .Any(c => row.GetAttributeValue<EntityReference>(c) is { } party && party.Id == parsed);
-            if (!namesParty)
-            {
-                pairId = parsed;
-            }
-        }
-
-        if (pairId is { } named)
-        {
-            if (setRootIds.Contains(named))
-            {
-                return new StampSourceDecision(StampSourceKind.DirectRootLink, null, setSources);
-            }
-
-            var source = setSources.FirstOrDefault(s => s.Id == named);
-            return source is not null
-                ? new StampSourceDecision(StampSourceKind.Source, source, setSources.Where(s => s != source).ToList())
-                : new StampSourceDecision(StampSourceKind.InconsistentPair, null, setSources);
-        }
-
-        return setSources.Count == 1
-            ? new StampSourceDecision(StampSourceKind.Source, setSources[0], [])
-            : new StampSourceDecision(StampSourceKind.AmbiguousSource, null, setSources);
-    }
-
-    /// <summary>
-    /// fm task 056 (owner 2026-11-22: a private message is never filed; UAC-r2: fail closed wherever a filing is read): whether
-    /// <paramref name="row"/> of <paramref name="entityLogicalName"/> is a private message, which holds NO core ancestor. As a
-    /// target it derives none (<see cref="ResolveStampsAsync"/>), and as a stamped child its copy is planned against no root, so a
-    /// held copy is cleared (<see cref="CoreAncestorRestamper.RestampChildAsync"/>, <see cref="CoreAncestorStampReconciliationJob"/>).
-    /// The row must be read with the reference columns the table has (<c>PrivateContextColumns.PresentColumnsOf</c>).
-    /// </summary>
+    /// <inheritdoc cref="CoreAncestorTaxonomy.IsPrivateMessage(string, Entity)"/>
     internal static bool IsPrivateMessage(string entityLogicalName, Entity row) =>
-        string.Equals(entityLogicalName, "sprk_communication", StringComparison.OrdinalIgnoreCase)
-        && Sprk.Bff.Api.Services.Communication.Access.PrivateContextColumns.IsPrivate(row);
+        CoreAncestorTaxonomy.IsPrivateMessage(entityLogicalName, row);
 
-    /// <summary>True when the entity is a CORE record (direct grants required).</summary>
+    /// <inheritdoc cref="CoreAncestorTaxonomy.IsCoreRecordEntity(string)"/>
     public static bool IsCoreRecordEntity(string entityLogicalName) =>
-        !string.IsNullOrWhiteSpace(entityLogicalName) && CoreSet.Contains(entityLogicalName);
+        CoreAncestorTaxonomy.IsCoreRecordEntity(entityLogicalName);
 
-    /// <summary>True when the entity is a CHILD record (inherits via its core ancestor).</summary>
+    /// <inheritdoc cref="CoreAncestorTaxonomy.IsChildRecordEntity(string)"/>
     public static bool IsChildRecordEntity(string entityLogicalName) =>
-        !string.IsNullOrWhiteSpace(entityLogicalName) && ChildSet.Contains(entityLogicalName);
+        CoreAncestorTaxonomy.IsChildRecordEntity(entityLogicalName);
+
 
     /// <summary>
     /// Reports which of an entity's columns exist. The test seam for column presence — a delegate rather than
@@ -727,70 +352,54 @@ public sealed class CoreAncestorResolver
                 CoreAncestorRefusalKind.NotFound);
         }
 
-        if (IsPrivateMessage(targetEntityLogicalName, row))
+        // The decisions on the row, in their order, are CoreAncestorTaxonomy's (no I/O there); this maps each to the result and logs it.
+        var derivation = CoreAncestorTaxonomy.DeriveStampsFromRow(targetEntityLogicalName, applicable, row);
+        switch (derivation.Kind)
         {
-            // fm task 056: a private message holds no filing, so a record filed under it outside the BFF reaches no core record.
-            _logger.LogWarning(
-                "{Entity}({Id}) is a private message: it is never filed, so it has no core ancestor and nothing is derived from it.",
-                targetEntityLogicalName, targetRecordId);
-            return new CoreAncestorResult(CoreAncestorStatus.NoAncestor, [], null);
+            case CoreAncestorRowKind.PrivateMessage:
+                // fm task 056: a private message holds no filing, so a record filed under it outside the BFF reaches no core record.
+                _logger.LogWarning(
+                    "{Entity}({Id}) is a private message: it is never filed, so it has no core ancestor and nothing is derived from it.",
+                    targetEntityLogicalName, targetRecordId);
+                return new CoreAncestorResult(CoreAncestorStatus.NoAncestor, [], null);
+
+            case CoreAncestorRowKind.ConflictingRoot:
+                var (rootEntity, first, second) = derivation.Conflict!;
+                _logger.LogError(
+                    "{Entity}({Id}) names two different {Root} records ({First}, {Second}); refusing to derive a stamp.",
+                    targetEntityLogicalName, targetRecordId, rootEntity, first, second);
+                return CoreAncestorResult.Refused(
+                    $"{targetEntityLogicalName}({targetRecordId}) names two different {rootEntity} records, so its "
+                    + "root cannot be determined.",
+                    CoreAncestorRefusalKind.MultipleRoots);
+
+            case CoreAncestorRowKind.NoStamp:
+                // GitHub #2002: "a record written against it will inherit no access" is true only when one is written. A read-only
+                // resolution (a reconciliation scan) writes nothing against the target, so it is a Debug line, not a Warning.
+                _logger.Log(
+                    intent == CoreAncestorIntent.ReadOnly ? LogLevel.Debug : LogLevel.Warning,
+                    "Child target {Entity}({Id}) carries no core-ancestor stamp; a record written against it will inherit no access.",
+                    targetEntityLogicalName, targetRecordId);
+                return new CoreAncestorResult(CoreAncestorStatus.NoAncestor, [], null);
+
+            case CoreAncestorRowKind.MoreThanOneRoot:
+                // ebilling-r1 task 026 (FR-05, D-94): a line names exactly one core record. Two is not a choice this resolver makes.
+                _logger.LogError(
+                    "{Entity}({Id}) names {Count} core records ({Roots}); FR-05 allows one, so no stamp is derived.",
+                    targetEntityLogicalName, targetRecordId, derivation.Stamps.Count,
+                    string.Join(", ", derivation.Stamps.Select(s => s.EntityType)));
+                return CoreAncestorResult.Refused(
+                    $"{targetEntityLogicalName}({targetRecordId}) names more than one core record, so its root cannot be determined.",
+                    CoreAncestorRefusalKind.MultipleRoots);
+
+            case CoreAncestorRowKind.Derived:
+                return new CoreAncestorResult(CoreAncestorStatus.Derived, derivation.Stamps, null);
+
+            default:
+                // Unreachable today: a row outcome added without its mapping here fails closed (NFR-01).
+                return CoreAncestorResult.Failed(
+                    $"{targetEntityLogicalName}({targetRecordId}) gave an unmapped row outcome '{derivation.Kind}'.");
         }
-
-        var stamps = new List<CoreAncestorStamp>();
-        foreach (var (column, rootEntity) in applicable)
-        {
-            var reference = row.GetAttributeValue<EntityReference>(column);
-            if (reference is null || reference.Id == Guid.Empty)
-            {
-                continue;
-            }
-
-            var stampColumn = StampColumnFor(rootEntity);
-            if (stamps.FirstOrDefault(s => string.Equals(s.EntityType, rootEntity, StringComparison.OrdinalIgnoreCase))
-                is { } already)
-            {
-                if (already.RecordId != reference.Id)
-                {
-                    // Two columns of one root type naming DIFFERENT records (a document's sprk_matter and
-                    // sprk_relatedmatter): the root is not known, and either choice is a guess. Fail closed.
-                    _logger.LogError(
-                        "{Entity}({Id}) names two different {Root} records ({First}, {Second}); refusing to derive a stamp.",
-                        targetEntityLogicalName, targetRecordId, rootEntity, already.RecordId, reference.Id);
-                    return CoreAncestorResult.Refused(
-                        $"{targetEntityLogicalName}({targetRecordId}) names two different {rootEntity} records, so its "
-                        + "root cannot be determined.",
-                        CoreAncestorRefusalKind.MultipleRoots);
-                }
-
-                continue;
-            }
-
-            stamps.Add(new CoreAncestorStamp(rootEntity, stampColumn, reference.Id));
-        }
-
-        if (stamps.Count == 0)
-        {
-            // GitHub #2002: "a record written against it will inherit no access" is true only when one is written. A read-only
-            // resolution (a reconciliation scan) writes nothing against the target, so it is a Debug line, not a Warning.
-            _logger.Log(
-                intent == CoreAncestorIntent.ReadOnly ? LogLevel.Debug : LogLevel.Warning,
-                "Child target {Entity}({Id}) carries no core-ancestor stamp; a record written against it will inherit no access.",
-                targetEntityLogicalName, targetRecordId);
-            return new CoreAncestorResult(CoreAncestorStatus.NoAncestor, [], null);
-        }
-
-        if (stamps.Count > 1 && SingleRootIntermediates.Contains(targetEntityLogicalName))
-        {
-            // ebilling-r1 task 026 (FR-05, D-94): a line names exactly one core record. Two is not a choice this resolver makes.
-            _logger.LogError(
-                "{Entity}({Id}) names {Count} core records ({Roots}); FR-05 allows one, so no stamp is derived.",
-                targetEntityLogicalName, targetRecordId, stamps.Count, string.Join(", ", stamps.Select(s => s.EntityType)));
-            return CoreAncestorResult.Refused(
-                $"{targetEntityLogicalName}({targetRecordId}) names more than one core record, so its root cannot be determined.",
-                CoreAncestorRefusalKind.MultipleRoots);
-        }
-
-        return new CoreAncestorResult(CoreAncestorStatus.Derived, stamps, null);
     }
 
     /// <summary>
@@ -896,29 +505,9 @@ public sealed class CoreAncestorResolver
         ArgumentNullException.ThrowIfNull(result);
         ArgumentNullException.ThrowIfNull(hostColumns);
 
-        var unstampable = new List<string>();
-        foreach (var stamp in result.Stamps)
-        {
-            if (skipEntityType is not null &&
-                string.Equals(stamp.EntityType, skipEntityType, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            if (!hostColumns.Contains(stamp.LookupAttribute))
-            {
-                unstampable.Add(stamp.LookupAttribute);
-                _logger.LogWarning(
-                    "Derived core ancestor {Entity}({Id}) cannot be stamped on {Host}: no '{Lookup}' column. " +
-                    "This record will NOT inherit that ancestor's access (FR-26 gap).",
-                    stamp.EntityType, stamp.RecordId, child.LogicalName, stamp.LookupAttribute);
-                continue;
-            }
-
-            child[stamp.LookupAttribute] = new EntityReference(stamp.EntityType, stamp.RecordId);
-        }
-
-        return unstampable;
+        var unstampable = CoreAncestorStamps.Apply(
+            result.Stamps, hostColumns, skipEntityType, (column, reference) => child[column] = reference);
+        return LogUnstampable(unstampable, child.LogicalName);
     }
 
     /// <summary>
@@ -938,29 +527,29 @@ public sealed class CoreAncestorResolver
         ArgumentNullException.ThrowIfNull(result);
         ArgumentNullException.ThrowIfNull(hostColumns);
 
-        var unstampable = new List<string>();
-        foreach (var stamp in result.Stamps)
+        var unstampable = CoreAncestorStamps.Apply(
+            result.Stamps, hostColumns, skipEntityType, (column, reference) => fields[column] = reference);
+        return LogUnstampable(unstampable, hostEntityLogicalName);
+    }
+
+    /// <summary>
+    /// Log each stamp the host cannot store (an FR-26 gap, a schema finding for the owner) and return their lookup columns.
+    /// The stamp rule itself is <see cref="CoreAncestorStamps.Apply"/> in <c>Spaarke.Dataverse</c>, shared with the
+    /// onboarding bulk path (spaarke-data-onboarding-r1 task 015 step 3).
+    /// </summary>
+    private IReadOnlyList<string> LogUnstampable(IReadOnlyList<CoreAncestorStamp> unstampable, string host)
+    {
+        var columns = new List<string>(unstampable.Count);
+        foreach (var stamp in unstampable)
         {
-            if (skipEntityType is not null &&
-                string.Equals(stamp.EntityType, skipEntityType, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            if (!hostColumns.Contains(stamp.LookupAttribute))
-            {
-                unstampable.Add(stamp.LookupAttribute);
-                _logger.LogWarning(
-                    "Derived core ancestor {Entity}({Id}) cannot be stamped on {Host}: no '{Lookup}' column. " +
-                    "This record will NOT inherit that ancestor's access (FR-26 gap).",
-                    stamp.EntityType, stamp.RecordId, hostEntityLogicalName, stamp.LookupAttribute);
-                continue;
-            }
-
-            fields[stamp.LookupAttribute] = new EntityReference(stamp.EntityType, stamp.RecordId);
+            columns.Add(stamp.LookupAttribute);
+            _logger.LogWarning(
+                "Derived core ancestor {Entity}({Id}) cannot be stamped on {Host}: no '{Lookup}' column. " +
+                "This record will NOT inherit that ancestor's access (FR-26 gap).",
+                stamp.EntityType, stamp.RecordId, host, stamp.LookupAttribute);
         }
 
-        return unstampable;
+        return columns;
     }
 
     // -------------------------------------------------------------------------
@@ -1081,28 +670,14 @@ public sealed class CoreAncestorResolver
             return failure;
         }
 
+        // The same stamp rule as ApplyStamps (CoreAncestorStamps.Apply); the target is already bound by the caller, and the
+        // stamps it keeps are collected for the caller to emit instead of being written here.
         var stampable = new List<CoreAncestorStamp>();
-        var unstampable = new List<string>();
-        foreach (var stamp in result!.Stamps)
-        {
-            if (string.Equals(stamp.EntityType, targetEntityLogicalName, StringComparison.OrdinalIgnoreCase))
-            {
-                continue; // already bound by the caller
-            }
-
-            if (hostColumns!.Contains(stamp.LookupAttribute))
-            {
-                stampable.Add(stamp);
-            }
-            else
-            {
-                unstampable.Add(stamp.LookupAttribute);
-                _logger.LogWarning(
-                    "Derived core ancestor {Entity}({Id}) cannot be stamped on {Host}: no '{Lookup}' column. " +
-                    "This record will NOT inherit that ancestor's access (FR-26 gap).",
-                    stamp.EntityType, stamp.RecordId, hostEntityLogicalName, stamp.LookupAttribute);
-            }
-        }
+        var unstampable = LogUnstampable(
+            CoreAncestorStamps.Apply(
+                result!.Stamps, hostColumns!, targetEntityLogicalName,
+                (column, reference) => stampable.Add(new CoreAncestorStamp(reference.LogicalName, column, reference.Id))),
+            hostEntityLogicalName);
 
         // Task 173 (owner round 81): the caller emits it in its own payload shape, as it emits the stamps.
         var inherited = await InheritedAccessPermissionAsync(
@@ -1138,7 +713,7 @@ public sealed class CoreAncestorResolver
         ArgumentNullException.ThrowIfNull(fields);
         if (!InheritedAccessPermission.AppliesTo(hostEntityLogicalName)
             || InheritedAccessPermission.RecordsOwnNarrowing(hostEntityLogicalName))
-            return null; // task 189's fence: no document value from here, and no read of the document
+            return null; // task 189's fence (#4311: communications too): no value from here, and no read of the row
 
         Entity? stored = null;
         if (existingRowId != Guid.Empty)
@@ -1194,7 +769,7 @@ public sealed class CoreAncestorResolver
     /// <param name="Write">The value the create writes, or <see langword="null"/> when it writes none (the row keeps what its
     /// payload carries).</param>
     /// <param name="Record">The own-narrowing record (<see cref="AccessInheritance.Column"/>) the create writes with it, or
-    /// <see langword="null"/>.</param>
+    /// <see langword="null"/>. With no <paramref name="Target"/>, only a staged own narrowing's record (#4315).</param>
     internal sealed record NewDocumentAccessPermission(int? Target, int? Write, string? Record)
     {
         /// <summary>Nothing decided: nothing is written in the create.</summary>
@@ -1219,6 +794,13 @@ public sealed class CoreAncestorResolver
         if (!InheritedAccessPermission.RecordsOwnNarrowing(table))
             throw new ArgumentException($"{table} does not record its own narrowing.", nameof(table));
 
+        // spaarkeai-word-add-in-r1 #3880 (U1, round 87): an own narrowing the server staged on the payload with its record
+        // (CommunicationService.StageEmbeddedAttachmentNarrowing; RecordCreationService for a caller's own value, #4315; a caller's
+        // own record is refused before this, task 175 F1-1) is the row's stored record, so an own Restricted equal to what the
+        // parents give is still recorded as its own and stays the floor when a parent later loosens. Without it the decision read
+        // that value as inherited.
+        var stagedRecord = fields.TryGetValue(AccessInheritance.Column, out var staged) ? staged as string : null;
+        var recordColumn = false;
         try
         {
             var columns = await _columnProbe(table, ct).ConfigureAwait(false);
@@ -1233,9 +815,74 @@ public sealed class CoreAncestorResolver
             var parents = ParentLineage.ParentsIn(table, column =>
                 fields.TryGetValue(column, out var value) ? value as EntityReference : null);
             var walk = new ParentLineageWalk(_entityService, _columnProbe, [InheritedAccessPermission.Column]);
+            recordColumn = await DocumentRecordColumnAsync(table, NewDocumentForLog, ct).ConfigureAwait(false);
             var decision = await DecideDocumentAsync(
-                    table, NewDocumentForLog, await DocumentRecordColumnAsync(table, NewDocumentForLog, ct).ConfigureAwait(false),
-                    walk, parents, own, storedRecord: null, self: null, ct)
+                    table, NewDocumentForLog, recordColumn, walk, parents, own, storedRecord: stagedRecord, self: null, ct)
+                .ConfigureAwait(false);
+            return decision is null
+                ? UndecidedKeepingStagedRecord(recordColumn, stagedRecord)
+                : new NewDocumentAccessPermission(
+                    decision.Target, decision.WriteValue ? decision.Target : null, decision.Record?.Serialize());
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex,
+                "[INHERITED-ACCESS-PERMISSION] A new {Table}'s Access Permission could not be decided; nothing is written in the " +
+                "create but a staged own narrowing's record, and the refresh after it and the reconciliation job look at it again.",
+                table);
+            return UndecidedKeepingStagedRecord(recordColumn, stagedRecord);
+        }
+    }
+
+    /// <summary>
+    /// #4311 F4-1: <see cref="DecideNewDocumentAccessPermissionAsync"/> for an EXISTING row of a <see cref="InheritedAccessPermission.RecordTables"/>
+    /// table that a writer is about to update with <paramref name="fields"/> (the inbound association engine, which adds
+    /// regarding lookups and never clears one), so the value and record travel in that same update. The parents are what the
+    /// row holds AFTER the update (each filing lookup from <paramref name="fields"/> when it writes it, otherwise as stored),
+    /// and the stored value and record are the row's — the same decision <see cref="RefreshDocumentAccessPermissionAsync"/>
+    /// makes after the write. Fail closed as it: anything that cannot be decided decides nothing
+    /// (<see cref="NewDocumentAccessPermission.Undecided"/>), and the caller writes no value. Never throws (cancellation aside).
+    /// </summary>
+    /// <remarks>Component Justification (CLAUDE.md §11): (1) Existing — <see cref="DecideNewDocumentAccessPermissionAsync"/>
+    /// decides a row not yet created (no stored value or record), <see cref="RefreshDocumentAccessPermissionAsync"/> decides an
+    /// existing row only after its write, and writes itself. (2) Extension — neither can take a pending update's parents
+    /// without changing what its other callers decide; this composes their shared step (<see cref="DecideDocumentAsync"/>).
+    /// (3) Cost of doing nothing — the inbound filing writes the regarding first and the value only in the refresh after it,
+    /// so a fault between them leaves the row lower than its parents until the reconcile job.</remarks>
+    internal async Task<NewDocumentAccessPermission> DecideUpdatedDocumentAccessPermissionAsync(
+        string table, Guid recordId, IReadOnlyDictionary<string, object> fields, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(fields);
+        if (!InheritedAccessPermission.RecordsOwnNarrowing(table))
+            throw new ArgumentException($"{table} does not record its own narrowing.", nameof(table));
+        if (recordId == Guid.Empty)
+            throw new ArgumentException("An existing row is required.", nameof(recordId));
+
+        try
+        {
+            var walk = new ParentLineageWalk(_entityService, _columnProbe, [InheritedAccessPermission.Column]);
+            var columns = await walk.ColumnsForAsync(table, ct).ConfigureAwait(false);
+            if (!columns.Contains(InheritedAccessPermission.Column))
+                return NewDocumentAccessPermission.Undecided; // the environment lacks the column (the schema script adds it)
+
+            var recordColumn = await DocumentRecordColumnAsync(table, recordId, ct).ConfigureAwait(false);
+            var row = await _entityService.RetrieveAsync(
+                    table, recordId, recordColumn ? [.. columns, AccessInheritance.Column] : [.. columns], ct)
+                .ConfigureAwait(false);
+            var after = new Entity(table, recordId);
+            foreach (var (column, value) in row.Attributes)
+                after[column] = value;
+            foreach (var lookup in await walk.FilingLookupsOfAsync(table, ct).ConfigureAwait(false))
+            {
+                if (fields.TryGetValue(lookup, out var written))
+                    after[lookup] = written;
+            }
+
+            var parents = await walk.ParentsOfAsync(after, ct).ConfigureAwait(false);
+            var decision = await DecideDocumentAsync(
+                    table, recordId, recordColumn, walk, parents,
+                    row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value,
+                    recordColumn ? row.GetAttributeValue<string>(AccessInheritance.Column) : null, (table, recordId), ct)
                 .ConfigureAwait(false);
             return decision is null
                 ? NewDocumentAccessPermission.Undecided
@@ -1245,11 +892,22 @@ public sealed class CoreAncestorResolver
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             _logger.LogWarning(ex,
-                "[INHERITED-ACCESS-PERMISSION] A new {Table}'s Access Permission could not be decided; nothing is written in the " +
-                "create, and the refresh after it and the reconciliation job look at it again.", table);
+                "[INHERITED-ACCESS-PERMISSION] {Table} {Id}: its Access Permission could not be decided for its update; nothing " +
+                "is written with it, and the refresh after it and the reconciliation job look at it again.", table, recordId);
             return NewDocumentAccessPermission.Undecided;
         }
     }
+
+    /// <summary>
+    /// #4315 (uac-r2 review F1): nothing decided, but a staged own narrowing (above) keeps its record in the create when this
+    /// environment is known to have the record column, so the refresh and the reconciler read the value as the row's own, never as
+    /// inherited. <see cref="NewDocumentAccessPermission.Target"/> stays <see langword="null"/>: the value is not decided, and a
+    /// caller that writes nothing on an undecided answer is unchanged.
+    /// </summary>
+    private static NewDocumentAccessPermission UndecidedKeepingStagedRecord(bool recordColumn, string? stagedRecord) =>
+        recordColumn && !string.IsNullOrWhiteSpace(stagedRecord)
+            ? new NewDocumentAccessPermission(null, null, stagedRecord)
+            : NewDocumentAccessPermission.Undecided;
 
     /// <summary>What the shared document steps log in place of a record id for a document that does not exist yet.</summary>
     private const string NewDocumentForLog = "(new, in its create)";
@@ -1666,13 +1324,13 @@ public sealed class CoreAncestorResolver
         if (!InheritedAccessPermission.AppliesTo(hostEntityLogicalName))
             return InheritedAccessPermission.Answer.Undetermined("the table takes no inherited Access Permission");
 
-        // Task 189 (D7 T7a): the fence. A document holds max(own narrowing, inherited), and only
-        // InheritedAccessPermission.DecideDocument's writers write it (the reconcile job and
-        // RefreshInheritedAccessPermissionAsync), with its record in the same update. This path gives a bare inherited
-        // value, so a document gets none: StampAsync, DeriveForHostAsync, ApplyInheritedAccessPermissionAsync and
-        // ResolveInheritedAccessPermissionAsync never write one, whoever calls them for a document.
+        // Task 189 (D7 T7a): the fence. A document — and since #4311 a communication (RecordTables) — holds
+        // max(own narrowing, inherited), and only InheritedAccessPermission.DecideDocument's writers write it (the reconcile
+        // job, RefreshInheritedAccessPermissionAsync and DecideNewDocumentAccessPermissionAsync), with its record in the same
+        // write. This path gives a bare inherited value, so such a row gets none: StampAsync, DeriveForHostAsync,
+        // ApplyInheritedAccessPermissionAsync and ResolveInheritedAccessPermissionAsync never write one, whoever calls them.
         if (InheritedAccessPermission.RecordsOwnNarrowing(hostEntityLogicalName))
-            return InheritedAccessPermission.Answer.Undetermined("a document's value is decided with its own narrowing");
+            return InheritedAccessPermission.Answer.Undetermined("the row's value is decided with its own narrowing");
 
         // The writer's target is a parent when the host can be filed under its table (a contact, an organization or a
         // service request is not: the lineage says so).
@@ -1821,41 +1479,6 @@ public enum CoreAncestorStatus
 
     /// <summary>Derivation failed. The caller MUST NOT create the child unstamped (NFR-01).</summary>
     Error,
-}
-
-/// <summary>One resolved core-ancestor stamp to write onto the child being saved.</summary>
-public sealed record CoreAncestorStamp(string EntityType, string LookupAttribute, Guid RecordId);
-
-/// <summary>Which record on a child row its stamp is copied from (<see cref="CoreAncestorResolver.ClassifyStampSource"/>).</summary>
-public enum StampSourceKind
-{
-    /// <summary>The row is not filed under any intermediate: its root columns are its own.</summary>
-    NotFiledUnderAnIntermediate,
-
-    /// <summary>The pair names a root set on the row — the user chose it; every intermediate set is a carrier.</summary>
-    DirectRootLink,
-
-    /// <summary>The stamp is copied from <see cref="StampSourceDecision.Source"/>.</summary>
-    Source,
-
-    /// <summary>More than one intermediate is set and nothing on the row says which one it is filed under.</summary>
-    AmbiguousSource,
-
-    /// <summary>The pair names a record the row does not carry (or is not a GUID): the row disagrees with itself.</summary>
-    InconsistentPair,
-}
-
-/// <summary>One source column set on a child row: the column, the intermediate type it names, and that record's id.</summary>
-public sealed record StampSourceLink(string Column, string Intermediate, Guid Id);
-
-/// <summary>The outcome of <see cref="CoreAncestorResolver.ClassifyStampSource"/>.</summary>
-/// <param name="Kind">The classification.</param>
-/// <param name="Source">The intermediate the stamp is copied from — set only for <see cref="StampSourceKind.Source"/>.</param>
-/// <param name="Carriers">Every other source column set on the row (for a direct link: all of them).</param>
-public sealed record StampSourceDecision(StampSourceKind Kind, StampSourceLink? Source, IReadOnlyList<StampSourceLink> Carriers)
-{
-    /// <summary>The row is filed under no intermediate.</summary>
-    public static readonly StampSourceDecision None = new(StampSourceKind.NotFiledUnderAnIntermediate, null, []);
 }
 
 /// <summary>Result of <see cref="CoreAncestorResolver.ResolveStampsAsync"/>.</summary>

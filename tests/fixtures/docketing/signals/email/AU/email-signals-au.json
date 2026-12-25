@@ -1,0 +1,165 @@
+{
+  "schemaVersion": "1.0",
+  "synthetic": true,
+  "channel": "email",
+  "jurisdiction": "AU",
+  "feed": "signals read from an email or a PDF text layer (draft, not counsel-verified; task 512)",
+  "shapeNote": "Synthetic signals as the document detector hands them to the map: a form number or a title, with the source, each optional. No client data.",
+  "cases": [
+    {
+      "id": "EML-AU-001",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "Direction to Request Examination",
+        "source": "OFFICE_AU"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.DIRECTION_TO_REQUEST_EXAMINATION_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-AU-002",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "  DIRECTION TO REQUEST EXAMINATION  ",
+        "source": "OFFICE_AU"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.DIRECTION_TO_REQUEST_EXAMINATION_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      },
+      "note": "folded or padded variant of the same signal"
+    },
+    {
+      "id": "EML-AU-003",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "Notice of Acceptance",
+        "source": "OFFICE_AU"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.PUBLICATION_OF_NOTICE_OF_ACCEPTANCE_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-AU-004",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "  NOTICE OF ACCEPTANCE  ",
+        "source": "OFFICE_AU"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.PUBLICATION_OF_NOTICE_OF_ACCEPTANCE_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      },
+      "note": "folded or padded variant of the same signal"
+    },
+    {
+      "id": "EML-AU-005",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "Examination Report",
+        "source": "OFFICE_AU"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.RECEIPT_OF_FIRST_EXAMINERS_REPORT",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-AU-006",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "  EXAMINATION REPORT  ",
+        "source": "OFFICE_AU"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.RECEIPT_OF_FIRST_EXAMINERS_REPORT",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      },
+      "note": "folded or padded variant of the same signal"
+    },
+    {
+      "id": "EML-AU-007",
+      "ipType": "TRADEMARK",
+      "signal": {
+        "formNumber": "ADV",
+        "source": "OFFICE_AU"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTICE_OF_ADVERSE_EXAMINATION_REPORT_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-AU-008",
+      "ipType": "TRADEMARK",
+      "signal": {
+        "formNumber": "  ADV  ",
+        "source": "OFFICE_AU"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTICE_OF_ADVERSE_EXAMINATION_REPORT_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      },
+      "note": "folded or padded variant of the same signal"
+    },
+    {
+      "id": "EML-AU-009",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "Notice of Lapse",
+        "source": "OFFICE_AU"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": null,
+        "reason": "notice of lapse: no AU catalog Action (G512-04)"
+      }
+    },
+    {
+      "id": "EML-AU-010",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "Examination Report No. 2",
+        "source": "OFFICE_AU"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": null,
+        "reason": "a numbered report is not the whole title 'Examination Report'"
+      }
+    },
+    {
+      "id": "EML-AU-011",
+      "ipType": "TRADEMARK",
+      "signal": {
+        "formNumber": "ADX",
+        "source": "OFFICE_AU"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": null,
+        "reason": "not a known IP Australia code"
+      }
+    }
+  ]
+}

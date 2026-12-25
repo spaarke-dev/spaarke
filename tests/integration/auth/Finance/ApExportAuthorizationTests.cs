@@ -232,6 +232,19 @@ public sealed class ApExportAuthorizationTests
         world.Dataverse.Log.Should().BeEmpty();
     }
 
+    [Fact(DisplayName = "#4351 must-fire: an unanswered Create question is 'not determined', for the batch and for the candidates list, never 'not permitted' or an empty list")]
+    public async Task PrivilegeQuestionUnanswered_IsUndetermined()
+    {
+        var world = new ApExportWorld();
+        var invoice = world.AddInvoice("INV-A");
+        world.GrantEverything();
+        world.Probe.FaultFor.Add(ApExportAuthorization.CreateBatchPrivilege);
+
+        (await world.Authorization.AuthorizeExportAsync(world.Caller, [invoice.Id], CancellationToken.None))
+            .Should().Be(ApExportAuthorizationOutcome.Undetermined);
+        (await world.Authorization.FilterExportableAsync(world.Caller, [invoice.Id], CancellationToken.None)).Should().BeNull();
+    }
+
     [Fact(DisplayName = "150 EB-D-178: a failed table-privilege question is 'undetermined' (fail closed), and no invoice right is asked")]
     public async Task PrivilegeProbeThrowing_FailsClosed()
     {

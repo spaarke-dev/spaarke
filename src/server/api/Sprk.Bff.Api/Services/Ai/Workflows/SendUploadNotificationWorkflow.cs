@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Sprk.Bff.Api.Services.Ai.PublicContracts;
 
 namespace Sprk.Bff.Api.Services.Ai.Workflows;
 
@@ -30,6 +31,7 @@ namespace Sprk.Bff.Api.Services.Ai.Workflows;
 /// an OBO-safe link facade).
 /// </para>
 /// </remarks>
+[WorkflowHost(WorkflowHost.InRequest)] // Task 061 (FR-26): runs inside the request; no fan-out, no timer.
 public sealed class SendUploadNotificationWorkflow : ICodedWorkflow
 {
     /// <inheritdoc />

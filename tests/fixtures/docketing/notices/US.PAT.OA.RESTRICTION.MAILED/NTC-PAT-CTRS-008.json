@@ -1,0 +1,71 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-CTRS-008",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-pat-ctrs-008.pdf",
+    "text": "United States Patent and Trademark Office\nOffice Communication\nMail Date: 01/16/2026\nApplication No.: 19/701,477\nExaminer: Casimir Dunleavy    Art Unit: 3062\nApplicant: Peverell Sound Labs Inc.\nAttorney Docket No.: OKR-4915\n\nThe examiner has found that the claims cover separate inventions (Group I (claims 1-12) and Group II (claims 13-22)) and cannot all be examined together. The applicant has to pick one to pursue now. A reply is expected within TWO MONTHS of 01/16/2026.\n\n[scan quality: reduced; page 1 of 1]\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.OA.RESTRICTION.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "interpreter",
+      "signals": []
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-01-16",
+      "span": {
+        "part": "document",
+        "start": 74,
+        "end": 84,
+        "text": "01/16/2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P2M",
+        "span": {
+          "part": "document",
+          "start": 451,
+          "end": 461,
+          "text": "TWO MONTHS"
+        }
+      },
+      {
+        "name": "restrictionGroups",
+        "value": [
+          "I:1-12",
+          "II:13-22"
+        ],
+        "span": {
+          "part": "document",
+          "start": 291,
+          "end": 340,
+          "text": "Group I (claims 1-12) and Group II (claims 13-22)"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "19701477",
+      "span": {
+        "part": "document",
+        "start": 102,
+        "end": 112,
+        "text": "19/701,477"
+      }
+    },
+    "variant": [
+      "interpreter-only",
+      "scan-pdf",
+      "numeric-date",
+      "no-code-no-title"
+    ]
+  }
+}

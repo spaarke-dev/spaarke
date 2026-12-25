@@ -119,4 +119,43 @@ describe('useAttachmentPreview', () => {
     await flush();
     expect(writeText).toHaveBeenCalledWith('https://sp/web');
   });
+
+  it('reports "Open in web" through onOpenError when the open links cannot be resolved', async () => {
+    const onOpenError = jest.fn();
+    const { hook, opts, apiService } = setup({ onOpenError });
+    apiService.getOpenLinks.mockResolvedValue(null);
+    act(() => hook.result.current.handleRowActivate(ITEMS[0]));
+    act(() => hook.result.current.dialogProps?.onOpenFile('web'));
+    await flush();
+    expect(opts.openExternal).not.toHaveBeenCalled();
+    expect(onOpenError).toHaveBeenCalledWith('Could not open the file.');
+  });
+
+  it('reports "Copy link" through onOpenError when the open links cannot be resolved', async () => {
+    const writeText = jest.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const onOpenError = jest.fn();
+    const { hook, apiService } = setup({ onOpenError });
+    apiService.getOpenLinks.mockResolvedValue(null);
+    act(() => hook.result.current.handleRowActivate(ITEMS[0]));
+    act(() => hook.result.current.dialogProps?.onCopyLink());
+    await flush();
+    expect(writeText).not.toHaveBeenCalled();
+    expect(onOpenError).toHaveBeenCalledWith('Could not copy the link.');
+  });
+
+  it('does not call onOpenError when the web link opens, and keeps the desktop path on onOpenDesktopError', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const onOpenError = jest.fn();
+    const { hook, opts, apiService } = setup({ onOpenError });
+    act(() => hook.result.current.handleRowActivate(ITEMS[0]));
+    act(() => hook.result.current.dialogProps?.onOpenFile('web'));
+    await flush();
+    expect(onOpenError).not.toHaveBeenCalled();
+    apiService.getOpenLinks.mockResolvedValue(null);
+    act(() => hook.result.current.dialogProps?.onOpenFile('desktop'));
+    await flush();
+    expect(onOpenError).not.toHaveBeenCalled();
+    expect(opts.onOpenDesktopError).toHaveBeenLastCalledWith('desktop failed');
+  });
 });

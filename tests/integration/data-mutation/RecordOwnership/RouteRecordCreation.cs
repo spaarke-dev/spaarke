@@ -37,11 +37,16 @@ internal static class RouteRecordCreation
         IServiceScopeFactory? scopes = null,
         IMembershipEventPublisher? membership = null,
         IGenericEntityService? entities = null,
-        ILogger<RecordCreationService>? logger = null) =>
+        ILogger<RecordCreationService>? logger = null,
+        Func<string, RecordTableRule?>? tableRules = null) =>
         new(ownership, appOnly, entities ?? Entities().Object, gate, restamper, shares,
             scopes ?? new ServiceCollection().BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(),
             membership ?? new Mock<IMembershipEventPublisher>().Object,
-            logger ?? NullLogger<RecordCreationService>.Instance);
+            logger ?? NullLogger<RecordCreationService>.Instance)
+        {
+            // DI-010 (#2484): a suite may register a fixture table rule (the service's own seam); the real rules otherwise.
+            TableRules = tableRules ?? RecordTableRules.Find,
+        };
 
     /// <summary>
     /// Task 017 (2d-3): the service over an owner resolver and an app-only writer, with an empty stamp world, an empty share
@@ -52,12 +57,13 @@ internal static class RouteRecordCreation
         IRecordOwnershipResolver ownership,
         IFieldMappingDataverseService appOnly,
         SecureRootFilingGate? gate = null,
-        IServiceScopeFactory? scopes = null) =>
+        IServiceScopeFactory? scopes = null,
+        Func<string, RecordTableRule?>? tableRules = null) =>
         Over(ownership, appOnly,
             new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().Restamper,
             Sprk.Bff.Api.Tests.DataMutation.ExternalAccess.SecureChildShareWorld.Standard()
                 .Synchronizer(new Sprk.Bff.Api.Tests.AccessControl.FakeRecordShareTable()),
-            gate ?? SecureRootFilingGateFixtures.NothingSecure(), scopes);
+            gate ?? SecureRootFilingGateFixtures.NothingSecure(), scopes, tableRules: tableRules);
 
     /// <summary>
     /// The service's own app-only reads, answered so they add nothing a route suite did not see before: a team's business

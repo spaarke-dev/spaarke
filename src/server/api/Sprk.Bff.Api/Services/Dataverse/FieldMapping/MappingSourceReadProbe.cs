@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Core.Auth;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.FieldMapping;
 using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Communication;
@@ -117,7 +118,8 @@ internal readonly record struct CallerReadCheck(
 /// that is gated by it.
 /// </summary>
 /// <remarks>
-/// <para><b>One implementation, two consumers.</b> <see cref="CheckCallerReadAsync"/> is the sequence
+/// <para><b>One implementation</b> for quick create, the create's mapping read, push, the Office to-do filter and the record family
+/// read. <see cref="CheckCallerReadAsync"/> is the sequence
 /// <see cref="QuickCreateSourceAccessFilter"/> ran inline (spaarkeai-word-add-in-r1 task 030): resolve the entity set through
 /// <see cref="EntityAccessFilter.TryResolveEntitySet"/> (a miss is NOT authorizable), ask
 /// <see cref="CallerRecordAccessProbe"/> as the caller (OBO <c>RetrievePrincipalAccess</c>), then
@@ -233,7 +235,7 @@ internal static class MappingSourceReadProbe
             return new CallerReadCheck(CallerReadDecision.EntityTypeNotAuthorizable, string.Empty, AccessRights.None, null);
         }
 
-        return await AskReadAsync(probe, callerBearerToken, entitySet, recordId, ct).ConfigureAwait(false);
+        return await CheckCallerReadOnSetAsync(probe, callerBearerToken, entitySet, recordId, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -258,11 +260,16 @@ internal static class MappingSourceReadProbe
             return new CallerReadCheck(CallerReadDecision.EntityTypeNotAuthorizable, string.Empty, AccessRights.None, null);
         }
 
-        return await AskReadAsync(probe, callerBearerToken, entitySet, recordId, ct).ConfigureAwait(false);
+        return await CheckCallerReadOnSetAsync(probe, callerBearerToken, entitySet, recordId, ct).ConfigureAwait(false);
     }
 
-    /// <summary>The probe, then <c>HasRequiredRights(rights, "read")</c>, on a resolved entity set (the shared second half).</summary>
-    private static async Task<CallerReadCheck> AskReadAsync(
+    /// <summary>
+    /// The probe, then <c>HasRequiredRights(rights, "read")</c>, on a resolved entity set: the shared second half. Called directly
+    /// only by a caller with its own table list (<see cref="TodoSourceAccessFilter"/>, and the record family read), which denies a
+    /// miss itself.
+    /// Never throws except a cancellation of <paramref name="ct"/>.
+    /// </summary>
+    internal static async Task<CallerReadCheck> CheckCallerReadOnSetAsync(
         CallerRecordAccessProbe probe, string? callerBearerToken, string entitySet, Guid recordId, CancellationToken ct)
     {
         AccessRights rights;

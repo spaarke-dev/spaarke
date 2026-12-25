@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="200" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Content layout and `Spaarke.Rules.Cli` (validate, analyze, golden)</title>
+    <phase>1 Phase 1 build - content, migration and release</phase>
+    <gate>startable after deps</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>New CLI project with more than 6 steps, and tests/CI-gate behaviour (task-create Step 3.5.5, "create service" trigger).</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Well-specified literal work against a closed acceptance list with a reference to copy (task-create Step 3.5.5b default).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W05b</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>105, 107</deps>
+    <tags>backend, ci-cd</tags>
+    <estimated-effort>6-8 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Fix the `content/docketing/` layout and build `Spaarke.Rules.Cli`, a console tool over the core with three commands: `validate`, `analyze` and `golden`. It exits non-zero on any error, which makes it the gate that the content CI (task 202) calls.</prompt>
+  <role>SPAARKE platform developer. Expert in .NET console tools and CI gates. Follow ADRs strictly.</role>
+  <goal>The `src/server/tools/Spaarke.Rules.Cli` project, its test project, the seed `content/docketing/catalog/GENERIC.json`, the empty area folders and the README layout section exist and are in `Spaarke.sln`; the three commands behave per the acceptance list.</goal>
+
+  <context>
+    <background>FR-10. Layout: schema/; rules/{JUR}/{AREA}/*.json; catalog/{JUR}-{AREA}.json and catalog/GENERIC.json; signal-map/{JUR}-{AREA}.json; calendars/, parameters/, golden/, releases/, drafts/, migration/. Each area has its own catalog and signal-map file so that content tasks never edit the same file. Design 13.1.</background>
+    <relevant-files>
+      <file role="new">src/server/tools/Spaarke.Rules.Cli/Spaarke.Rules.Cli.csproj, Program.cs and Commands/{Validate,Analyze,Golden}Command.cs</file>
+      <file role="new">tests/unit/Spaarke.Rules.Cli.Tests/</file>
+      <file role="new">content/docketing/catalog/GENERIC.json (seed) and the empty area folders (with .gitkeep)</file>
+      <file role="modify">content/docketing/README.md (add the layout section; task 001 created it)</file>
+      <file role="modify">Spaarke.sln</file>
+      <file role="canonical-reference">src/server/tools/Spaarke.Rules.Migration/ (task 003 tool: console structure to copy; do not merge raw-legacy readers into this CLI)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="105" status="pending">Validator.</dependency>
+      <dependency task="107" status="pending">Evaluator core (golden suites run it).</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="task 111">Scope: content CLI and CI gate. Call both StructuralChecks.Run and DeepChecks.Run (there is no combined runner); report SA1xx and SA2xx findings together in id order. Gap findings SA211, SA212, SA219 are warnings unless OQ-111-2 decides otherwise.</constraint>
+    <constraint source="IP filing-type subtype decision">Scope: rules for trademark and design filing types (IP owner decision 2026-12-08, commit 23c4aa427a). The filing-type subtype is empty for trademark and design types, so a trademark or design rule never matches on subtype: broad rules match on route or kind. A migrated rule that would need a trademark or design subtype is reported as a gap, not given an invented subtype.</constraint>
+    <constraint source="IP task 016">Scope: IP filing-type codes. The reference list is IP scripts/seed-data/reference/sprk_ipfilingtype_ref.json (IP commit ce84261759, 47 codes, hyphen style e.g. US-PAT-UTIL, EP-PAT-EPCT, WO-PAT-PCT, XX-PAT-VAL; the hyphen code is the key, upper snake case applies only to stage, closed-reason and link-type codes). Use it as Analysis IpReferenceCodes (filing types) and map every migrated or authored filingType to one of these codes; XX-TM-REREG and XX-DES-REREG are valid nowhere until IP seeds HK/SG offices. Stage, closed-reason and link-type lists (incl. MADRID_BASIC, TM_TRANSFORM_SOURCE, TM_CONVERSION_SOURCE, REREG_SOURCE) come later from IP task 017.</constraint>
+    <constraint source="task 110">Scope: analyze command. Pass the signal maps into Analysis (otherwise SA113 flags Actions only a signal map uses); fold validator/analysis pairs via AnalysisCheckInfo.ValidatorCode; pass IpReferenceCodes once the IP code lists exist (OQ-110-4).</constraint>
+    <constraint source="task 105">Scope: release validation. Load catalog, parameters and calendars, then validate at the Publish stage (RuleValidator), and call ContentReleaseValidator.CheckCatalog and CheckSignalMaps once per release. Run Ajv (JSON Schema draft 2020-12) over every content file in the CLI/CI: the core has no JSON Schema engine (owner question Q-105-1; ADR-029), and the typed model reports only the first schema error per document. UpdatableFields is caller-supplied until U-05 is decided.</constraint>
+    <constraint source="project">Scope: `src/server/tools/Spaarke.Rules.Cli/**`. The CLI may do file I/O; the core (`Spaarke.Rules`) may not (purity ArchTest from task 100). Exit codes: 0 clean, 1 errors, 2 usage.</constraint>
+    <constraint source="ADR-029">Scope: package references. No new package. Use `System.CommandLine` only if it is already in `Directory.Packages.props`; otherwise hand-parse the arguments.</constraint>
+    <constraint source="project">Scope: `content/docketing/`. Each area's catalog and signal-map are separate files so content tasks never edit the same file; only `GENERIC.json` is shared.</constraint>
+    <constraint source="ADR-038">Scope: the new test project. Tests go in `tests/unit/Spaarke.Rules.Cli.Tests/`, not under `tests/unit/domain/**`.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>src/server/shared/CLAUDE.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>.claude/adr/ADR-029-bff-publish-hygiene.md</file>
+      <file>content/docketing/README.md</file>
+      <file>.claude/skills/ci-cd/SKILL.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Write the layout folders, GENERIC.json seed and the README layout section.</step>
+    <step order="2">Write the `validate`, `analyze` and `golden` commands (analyze prints the 110/111 findings with check ids; golden runs the date and fact golden suites).</step>
+    <step order="3">Write the CLI tests, including an invalid-fixture copy and the unknown-command case.</step>
+    <step order="4">Add the CLI and its test project to Spaarke.sln and build.</step>
+    <step order="5">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable. Then run `pwsh scripts/check-task-status-drift.ps1`.</step>
+    <step order="6">If anything deviated from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If a package is needed for argument parsing, STOP and escalate.</trigger>
+    <trigger>If the core would need file I/O to support a command, STOP: the I/O belongs in the CLI.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>The task 003 migration tool (converts legacy data).</existing>
+    <extension>Not possible: merging would bundle raw-legacy readers into a CI tool.</extension>
+    <cost-of-doing-nothing>CI cannot gate content without it (FR-10).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test .NET projects</tool>
+    <tool name="terminal">Run shell commands (pwsh, git read-only)</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/tools/Spaarke.Rules.Cli/</output>
+    <output type="test">tests/unit/Spaarke.Rules.Cli.Tests/</output>
+    <output type="content">content/docketing/catalog/GENERIC.json and the layout folders</output>
+    <output type="docs">content/docketing/README.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">`dotnet run --project src/server/tools/Spaarke.Rules.Cli -- validate content/docketing` exits 0 on the seed.</criterion>
+    <criterion testable="true">Negative: `validate` exits 1 when an invalid fixture is added under a temp copy.</criterion>
+    <criterion testable="true">`analyze` prints the task 110/111 findings with check ids.</criterion>
+    <criterion testable="true">`golden` runs the date and fact golden suites and exits 0.</criterion>
+    <criterion testable="true">Negative: the exit code is 2 on an unknown command.</criterion>
+    <criterion testable="true">The CLI test project passes and is in `Spaarke.sln`, and the solution builds.</criterion>
+    <criterion testable="true">The README layout section matches the folders on disk.</criterion>
+  </acceptance-criteria>
+
+  <notes>Exit codes: 0 clean, 1 errors, 2 usage. Task 201 adds `build-bundle` and task 211 adds `diff` to this CLI.
+    Done 2026-12-08: validate, analyze (SA1xx + SA2xx, --with-validator folding) and golden (date + fact suites) in src/server/tools/Spaarke.Rules.Cli; 77 tests in tests/unit/Spaarke.Rules.Cli.Tests; seed catalog/GENERIC.json, area folders and the README "Layout and the CLI" section. Deviations, hand-offs and owner questions: notes/task-200-content-cli.md. Ajv is left to CI task 202. Adversarial review launch was refused at the agent cap; self-review done, the wave review is owed.
+    rework: fix-round-1 task 200</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

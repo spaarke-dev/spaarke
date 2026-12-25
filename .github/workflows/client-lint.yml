@@ -42,6 +42,7 @@ on:
       - 'src/solutions/CreateInvoiceWizard/**'
       - 'src/solutions/RuleReview/**'
       - 'src/solutions/RecordProcedures/**'
+      - 'src/solutions/RulesBrowser/**'
       - 'src/solutions/_ebilling-shared/**'
       - 'src/client/code-pages/SemanticSearch/**'
       - 'src/solutions/SpeAdminApp/**'
@@ -70,7 +71,7 @@ concurrency:
 jobs:
   client-lint:
     name: Client lint (type-aware ratchet)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci' || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
       - name: Classify changed paths
@@ -91,6 +92,7 @@ jobs:
               - 'src/solutions/CreateInvoiceWizard/**'
               - 'src/solutions/RuleReview/**'
               - 'src/solutions/RecordProcedures/**'
+              - 'src/solutions/RulesBrowser/**'
               - 'src/solutions/_ebilling-shared/**'
               - 'src/client/code-pages/SemanticSearch/**'
               - 'src/solutions/SpeAdminApp/**'
@@ -151,12 +153,12 @@ jobs:
         run: node scripts/quality/client-lint/client-lint.mjs orphans
 
       - name: Cache npm
-        if: steps.gate.outputs.run == 'true'
+        if: vars.CI_SELF_HOSTED != 'true' && steps.gate.outputs.run == 'true'
         uses: actions/cache@v6
         continue-on-error: true
         with:
           path: ~/.npm
-          key: ${{ runner.os }}-npm-client-lint-${{ hashFiles('src/client/shared/*/package-lock.json', 'src/solutions/SpaarkeAi/package-lock.json', 'src/solutions/LegalWorkspace/package-lock.json', 'src/solutions/Reporting/package-lock.json', 'src/solutions/InvoiceFiles/package-lock.json', 'src/solutions/InvoiceReview/package-lock.json', 'src/solutions/CreateInvoiceWizard/package-lock.json', 'src/solutions/RuleReview/package-lock.json', 'src/solutions/RecordProcedures/package-lock.json', 'src/solutions/DocumentUploadWizard/package-lock.json', 'src/solutions/SpeAdminApp/package-lock.json', 'src/client/code-pages/SemanticSearch/package-lock.json', 'src/client/code-pages/PlaybookBuilder/package-lock.json', 'scripts/quality/client-lint/package-lock.json') }}
+          key: ${{ runner.os }}-npm-client-lint-${{ hashFiles('src/client/shared/*/package-lock.json', 'src/solutions/SpaarkeAi/package-lock.json', 'src/solutions/LegalWorkspace/package-lock.json', 'src/solutions/Reporting/package-lock.json', 'src/solutions/InvoiceFiles/package-lock.json', 'src/solutions/InvoiceReview/package-lock.json', 'src/solutions/CreateInvoiceWizard/package-lock.json', 'src/solutions/RuleReview/package-lock.json', 'src/solutions/RecordProcedures/package-lock.json', 'src/solutions/RulesBrowser/package-lock.json', 'src/solutions/DocumentUploadWizard/package-lock.json', 'src/solutions/SpeAdminApp/package-lock.json', 'src/client/code-pages/SemanticSearch/package-lock.json', 'src/client/code-pages/PlaybookBuilder/package-lock.json', 'scripts/quality/client-lint/package-lock.json') }}
           restore-keys: |
             ${{ runner.os }}-npm-client-lint-
 

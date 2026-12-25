@@ -8,8 +8,7 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// the <c>sprk_communicationthread</c> lookup on it, so email reply-chains and chat conversations both
 /// map onto ONE queryable thread record. Invoked from BOTH the inbound capture path AND the outbound send
 /// path, for ALL channels — the thread analog of the direction-symmetric enrichment invocation (ADR-045
-/// rule 3): one inbound call site (email = <see cref="IncomingCommunicationProcessor"/>, chat =
-/// <see cref="Channels.MessagingIngestor"/>), one outbound (<see cref="CommunicationService"/>), one
+/// rule 3): one inbound call site (email = <see cref="IncomingCommunicationProcessor"/>), one outbound (<see cref="CommunicationService"/>), one
 /// channel-agnostic seam with a per-channel key strategy.
 /// </summary>
 /// <remarks>
@@ -133,6 +132,22 @@ public interface IThreadResolver
         Sprk.Bff.Api.Services.Access.SecureRemovalCaller? secureExitCaller,
         Func<CancellationToken, Task>? beforeMessageGrant,
         CancellationToken ct = default);
+
+    /// <summary>
+    /// Task 166: the overload above for the communication filing route, with that request's configuration cache
+    /// (<paramref name="ownerLookups"/>, <see cref="Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache"/>) for the owner questions
+    /// the step asks: R's team, the owner of a thread it creates, the email's owner on the move, and which team is the Secure
+    /// Record owner team. The email, the threads and their owners are read every time. An implementation without it reads as
+    /// before.
+    /// </summary>
+    Task ReconcileThreadForFilingAsync(
+        Guid communicationId,
+        FilingReconcileHost host,
+        Sprk.Bff.Api.Services.Access.SecureRemovalCaller? secureExitCaller,
+        Func<CancellationToken, Task>? beforeMessageGrant,
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups,
+        CancellationToken ct = default) =>
+        ReconcileThreadForFilingAsync(communicationId, host, secureExitCaller, beforeMessageGrant, ct);
 
     /// <summary>
     /// spaarkeai-word-add-in-r1 task 129 (backfill sweep): gives an ACTIVE, Open thread that is anchored to a record (a typed
@@ -328,6 +343,39 @@ public sealed record ThreadAssignment(
     string? AnchorEntityType = null,
     Guid? AnchorRecordId = null)
 {
+    /// <summary>
+    /// Who reads a Direct message with no pair, decided by the join's grant and kept for the later grants of the same send
+    /// (<see cref="AtJoin"/>). <c>null</c> on an assignment that is not a join's: a grant on it adds nobody to such a message.
+    /// Not part of the assignment's equality: it is what one send learned, not where the message was filed.
+    /// </summary>
+    internal Access.DirectJoinReaders? JoinReaders { get; private init; }
+
+    /// <summary>This assignment for a join whose grant has not run: that grant decides <see cref="JoinReaders"/>, once.</summary>
+    internal ThreadAssignment AtJoin() => this with { JoinReaders = new Access.DirectJoinReaders() };
+
+    /// <summary>
+    /// The request decided who reads the message (<see cref="DirectJoined"/>): a grant on this assignment never reads the thread for
+    /// them, and adds no reader to a message the Direct message owner team does not own. Not part of the assignment's equality.
+    /// </summary>
+    internal bool ReadersSettled { get; private init; }
+
+    /// <summary>#4504: a Direct join carried to the post-send job, with the readers its grant decided in the request
+    /// (<see cref="ReadersSettled"/>).</summary>
+    internal static ThreadAssignment DirectJoined(Guid threadId, IReadOnlyList<Guid>? readers, bool pair)
+    {
+        var decided = new Access.DirectJoinReaders();
+        decided.Decide(readers, pair);
+        return Direct(threadId) with { JoinReaders = decided, ReadersSettled = true };
+    }
+
+    /// <inheritdoc/>
+    public bool Equals(ThreadAssignment? other) =>
+        other is not null && ThreadId == other.ThreadId && Audience == other.Audience
+        && AnchorEntityType == other.AnchorEntityType && AnchorRecordId == other.AnchorRecordId;
+
+    /// <inheritdoc/>
+    public override int GetHashCode() => HashCode.Combine(ThreadId, Audience, AnchorEntityType, AnchorRecordId);
+
     /// <summary>No grant from this thread.</summary>
     public static ThreadAssignment NoGrant(Guid threadId) => new(threadId, ThreadGrantAudience.None);
 
@@ -342,14 +390,14 @@ public sealed record ThreadAssignment(
 /// <summary>
 /// Channel-neutral input to <see cref="IThreadResolver.ResolveAndAssignThreadAsync"/>. The resolver
 /// dispatches to a per-channel key strategy by <see cref="ChannelType"/> (email = <c>sprk_inreplyto</c>
-/// ancestry root; <c>Message</c> = ACS <see cref="AcsThreadId"/>).
+/// ancestry root; <c>Message</c> = <see cref="CreateWhenNoChannelKey"/>: a Message has no channel key, ADR-046 A1).
 /// </summary>
 public sealed record ThreadResolutionRequest
 {
     /// <summary>The already-persisted <c>sprk_communication</c> whose thread is being resolved.</summary>
     public required Guid CommunicationId { get; init; }
 
-    /// <summary>Channel dispatch key: <c>Email</c> → ancestry-root strategy; <c>Message</c> → ACS thread strategy.</summary>
+    /// <summary>Channel dispatch key: <c>Email</c> → ancestry-root strategy; <c>Message</c> → the Message strategy.</summary>
     public required CommunicationType ChannelType { get; init; }
 
     /// <summary>Direction (recorded for symmetry/provenance; the resolver does not branch on it).</summary>
@@ -362,14 +410,6 @@ public sealed record ThreadResolutionRequest
     public required NormalizedMessage Message { get; init; }
 
     /// <summary>
-    /// ACS <c>ChatThreadId</c> for the <c>Message</c> channel — the <c>sprk_communicationchannelref</c>
-    /// external key. Null for email and when unavailable (e.g. outbound chat in R1, where the authoritative
-    /// ACS thread id is carried by the inbound echo path). A <c>Message</c> request with no thread id is a
-    /// no-op (the resolver skips rather than creating an ungroupable thread).
-    /// </summary>
-    public string? AcsThreadId { get; init; }
-
-    /// <summary>
     /// Owner decision D8 (external-access r3 task 065 fix round 6, 2026-10-14). True only for a partner's portal post. The
     /// fallback ladder's per-record (and per-user) default-thread lookup then joins a default thread ONLY when it is
     /// EXPLICITLY Open, and otherwise finds-or-creates a new Open default thread, so a post is never filed into a Private
@@ -379,11 +419,29 @@ public sealed record ThreadResolutionRequest
     public bool RequireOpenDefaultThread { get; init; }
 
     /// <summary>
-    /// Task 054: the provider identity of an INBOUND message's sender (the ACS raw id of a chat message). When the message
-    /// joins a Direct thread and its row has no <c>sprk_sentby</c>, it is mapped to a systemuser through the existing identity
-    /// map and stamped with the recipient. Null on the send paths (their row carries <c>sprk_sentby</c>) and for email.
+    /// <c>Message</c> channel, messaging-communication-app-r4 task 022 (owner, 2026-12-10). True for an internal Message send
+    /// that names no thread, is filed under no record and was not routed into a Direct pair thread. With no channel key the
+    /// Message strategy then answers CREATE: a new Direct thread for this send, as each such send got before r4 (one thread per
+    /// send, not one catch-all thread for every such send of the sender). The caller also names the sender in
+    /// <see cref="DirectThreadOwnerSystemUserId"/> (owner, 2026-12-11; uac-r2 F2), so the new thread is the sender's and the Direct
+    /// grant lets the sender, and nobody else, read the message; the response names the recipients it did not reach. False (the
+    /// default) for every other caller, so a message filed under a record still joins that record's default thread.
     /// </summary>
-    public string? SenderChatIdentity { get; init; }
+    public bool CreateWhenNoChannelKey { get; init; }
+
+    /// <summary>
+    /// r4 task 022 (owner, 2026-12-11): the systemuser who owns a Direct thread this resolution CREATES (no regarding anchor), set
+    /// with <see cref="CreateWhenNoChannelKey"/> to the sender. The Direct grant reads the thread's owner and shares, so the sender can
+    /// read the message. <see langword="null"/> (every other caller): a created Direct thread keeps its creator, as before.
+    /// </summary>
+    public Guid? DirectThreadOwnerSystemUserId { get; init; }
+
+    /// <summary>
+    /// bff-performance-r1 task 010 (FR-06): the email send request's, or the post-send job run's, business-unit and team configuration
+    /// cache (<see cref="Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache"/>), read by the owner question of a record thread
+    /// this resolution creates. <see langword="null"/> (every other caller): each question reads, as before.
+    /// </summary>
+    public Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? OwnerLookups { get; init; }
 
     /// <summary>
     /// Ontology task 176 (D-216; unified-access-control-r2's ruling, review round 2 item 7). True only for a budget inquiry: the

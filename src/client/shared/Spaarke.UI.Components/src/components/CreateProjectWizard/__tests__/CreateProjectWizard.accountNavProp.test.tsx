@@ -42,8 +42,16 @@ const PROJECT_ID = 'c2909000-0000-4000-8000-000000000001';
 const ACCOUNT_ID = 'a2909000-0000-4000-8000-000000000002';
 
 const PROJECT_RELATIONSHIPS = [
-  { ReferencingAttribute: 'sprk_matter', ReferencingEntityNavigationPropertyName: 'sprk_Matter', ReferencedEntity: 'sprk_matter' },
-  { ReferencingAttribute: 'sprk_client', ReferencingEntityNavigationPropertyName: 'sprk_Client', ReferencedEntity: 'account' },
+  {
+    ReferencingAttribute: 'sprk_matter',
+    ReferencingEntityNavigationPropertyName: 'sprk_Matter',
+    ReferencedEntity: 'sprk_matter',
+  },
+  {
+    ReferencingAttribute: 'sprk_client',
+    ReferencingEntityNavigationPropertyName: 'sprk_Client',
+    ReferencedEntity: 'account',
+  },
 ];
 
 function metadataResponse(value: unknown[]): Response {
@@ -79,7 +87,9 @@ function finish(dataService: IDataService) {
       open
       onClose={jest.fn()}
       dataService={dataService}
-      authenticatedFetch={throwingAuthenticatedFetch(async () => ({ ok: true, status: 204 }) as unknown as Response) as never}
+      authenticatedFetch={
+        throwingAuthenticatedFetch(async () => ({ ok: true, status: 204 }) as unknown as Response) as never
+      }
       bffBaseUrl="https://bff.example.test"
       initialFormValues={{ projectName: 'Acme', isSecure: false }}
     />
@@ -125,8 +135,11 @@ describe('CreateProjectWizard — the account lookup uses the shared nav-prop di
     expect(metadataCalls[0]).toContain("EntityDefinitions(LogicalName='sprk_project')/ManyToOneRelationships");
   });
 
-  it("reuses a discovery the page already made: no second metadata request, the cached nav-prop is bound", async () => {
-    await discoverNavProps('sprk_project', jest.fn(async () => metadataResponse(PROJECT_RELATIONSHIPS)) as unknown as typeof fetch);
+  it('reuses a discovery the page already made: no second metadata request, the cached nav-prop is bound', async () => {
+    await discoverNavProps(
+      'sprk_project',
+      jest.fn(async () => metadataResponse(PROJECT_RELATIONSHIPS)) as unknown as typeof fetch
+    );
     globalFetch(() => {
       throw new Error('a second metadata request was sent');
     });

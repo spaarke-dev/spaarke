@@ -1,0 +1,21 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-NEG-MKT-001",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Marketing <news@vendor1.example>",
+    "to": [
+      "docketing@ashgrove-whitlow.example"
+    ],
+    "sentAt": "2026-03-19T19:13:00Z",
+    "subject": "Annual patent annuity service: save 20 percent on renewal fees",
+    "body": "Dear IP professional,\n\nBook your 2027 annuity payments before the end of the year and receive a discount on our service fee. Our platform covers more than 100 jurisdictions and sends reminders for non-payment. Request a demonstration today.\n\nSales team, LexiLedger Services"
+  },
+  "label": {
+    "kind": "negative",
+    "negativeCategory": "marketing",
+    "route": "ignore",
+    "routeReason": "Vendor or event marketing; not an office or associate communication."
+  }
+}

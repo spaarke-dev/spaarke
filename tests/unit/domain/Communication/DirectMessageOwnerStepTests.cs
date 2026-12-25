@@ -7,6 +7,7 @@ using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Communication.Access;
 using Sprk.Bff.Api.Services.Communication.Models;
@@ -19,7 +20,9 @@ namespace Sprk.Bff.Api.Tests.Services.Communication;
 /// field-mapping-server-write-path-r1 task 054 piece 3a: the one step after a message joins a thread
 /// (<see cref="DirectMessageOwnerStep"/>). It grants the message first, then assigns a Direct message filed under nothing, and its
 /// content rows, to the configured Direct message owner team. A lookup that is not configured writes nothing and refuses nothing;
-/// any other unresolved answer keeps today's owner with an Error. No owner is rolled back. It is also the 1:1 pre-send check.
+/// any other unresolved answer keeps today's owner with an Error. No owner is rolled back. A Message the Direct team owns from its
+/// create is not moved, but its content rows are. It is also the pre-send check of a Message filed under no record, and the move of
+/// one the share job finds still owned by an application user.
 /// </summary>
 /// <remarks>The lookup is the real <see cref="DirectMessageOwnerTeam"/> over <see cref="DirectMessageOwnerTeamDouble"/>; Dataverse is
 /// an in-memory row store behind <see cref="IGenericEntityService"/>.</remarks>
@@ -37,6 +40,9 @@ public partial class DirectMessageOwnerStepTests
     private static readonly Guid ReviewLog = Guid.Parse("a1a1a1a1-0000-0000-0000-000000000013");
     private static readonly Guid OwnDocument = Guid.Parse("a1a1a1a1-0000-0000-0000-000000000014");
     private static readonly Guid FiledDocument = Guid.Parse("a1a1a1a1-0000-0000-0000-000000000015");
+    private static readonly Guid MessageAttachmentDocument = Guid.Parse("a1a1a1a1-0000-0000-0000-000000000031");
+    private static readonly Guid SecondMessageAttachmentDocument = Guid.Parse("a1a1a1a1-0000-0000-0000-000000000032");
+    private static readonly Guid CreatorTeam = Guid.Parse("a1a1a1a1-0000-0000-0000-000000000033");
 
     private readonly Mock<IGenericEntityService> _dataverse = new();
     private readonly Mock<IDirectThreadAccessService> _access = new();
@@ -68,8 +74,30 @@ public partial class DirectMessageOwnerStepTests
                 Write(table, id, version, fields));
         _access
             .Setup(a => a.GrantMessageAccessAsync(It.IsAny<Guid>(), It.IsAny<ThreadAssignment>(), It.IsAny<CancellationToken>()))
-            .Callback<Guid, ThreadAssignment, CancellationToken>((_, assignment, _) => _calls.Add("grant " + assignment.Audience))
+            .Callback<Guid, ThreadAssignment, CancellationToken>((_, assignment, _) =>
+            {
+                _calls.Add("grant " + assignment.Audience);
+                _grants.Add(assignment);
+            })
             .Returns(Task.CompletedTask);
+    }
+
+    /// <summary>The assignment each grant was called with, in order.</summary>
+    private readonly List<ThreadAssignment> _grants = new();
+
+    [Fact]
+    public async Task TheJoinsGrant_AndTheGrantsAfterTheContent_CarryOneReaderSet()
+    {
+        var step = Step(Resolved());
+
+        var join = await step.GrantAtJoinAsync(MessageId, Direct(), CancellationToken.None);
+        WriteContentAfterJoin();
+        await step.OwnDirectAfterContentAsync(join!, CancellationToken.None);
+
+        _grants.Should().HaveCountGreaterThan(1);
+        _grants[0].JoinReaders.Should().NotBeNull();
+        _grants.Should().OnlyContain(g => ReferenceEquals(g.JoinReaders, _grants[0].JoinReaders));
+        Direct().JoinReaders.Should().BeNull("only a join decides readers");
     }
 
     // ── Resolved: the message and its content rows go to the Direct team, after the grant ────────────────────────────────────
@@ -416,13 +444,208 @@ public partial class DirectMessageOwnerStepTests
             It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    // ── A Message the Direct team owns from its create ──────────────────────────────────────────────────────────────────
+
+    /// <summary>A Message as its send creates it: owned by the Direct team, created by the application user; with no stamped pair when
+    /// <paramref name="recipient"/> is empty.</summary>
+    private void CreatedOwnedByTheDirectTeam(Guid? recipient = null)
+    {
+        var row = DirectMessage(recipient);
+        row["ownerid"] = new EntityReference("team", DirectTeam);
+        row["owningteam"] = new EntityReference("team", DirectTeam);
+        row["createdby"] = Owner(AppUser);
+        Store(row);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CreatedOwnedByTheDirectTeam_IsNotWrittenAgain_ItsCreatorsContentRowsFollow_ThenItIsGrantedAgain(bool pair)
+    {
+        CreatedOwnedByTheDirectTeam(pair ? null : Guid.Empty);
+        var step = Step(Resolved());
+        var join = await step.GrantAtJoinAsync(MessageId, Direct(), CancellationToken.None);
+        WriteContentAfterJoin();
+
+        await step.OwnDirectAfterContentAsync(join!, CancellationToken.None);
+
+        _calls.Should().NotContain("owner sprk_communication " + MessageId, "it has its owner already");
+        OwningTeam("sprk_communicationattachment", Attachment).Should().Be(DirectTeam);
+        OwningTeam("sprk_communicationparticipant", Participant).Should().Be(DirectTeam);
+        OwningTeam("sprk_emailreviewlog", ReviewLog).Should().Be(DirectTeam);
+        OwningTeam("sprk_document", OwnDocument).Should().Be(DirectTeam);
+        OwningTeam("sprk_document", FiledDocument).Should().Be(OtherTeam, "a document another team owns is not the message's to move");
+        _calls.First().Should().Be("grant DirectParticipants");
+        _calls.Last().Should().Be("grant DirectParticipants", "the grant after the move covers the rows that moved");
+        _log.Errors.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("filed under a record")]
+    [InlineData("an email")]
+    [InlineData("in another thread")]
+    public async Task OwnedByTheDirectTeam_ButNotAnUnfiledMessageOfTheJoinedThread_MovesNoContentRow(string shape)
+    {
+        CreatedOwnedByTheDirectTeam();
+        var row = _rows[("sprk_communication", MessageId)];
+        if (shape == "filed under a record")
+            row["sprk_regardingmatter"] = new EntityReference("sprk_matter", Guid.NewGuid());
+        else if (shape == "an email")
+            row["sprk_communicationtype"] = new OptionSetValue((int)CommunicationType.Email);
+        else
+            row["sprk_communicationthread"] = new EntityReference("sprk_communicationthread", Guid.NewGuid());
+
+        await Step(Resolved()).GrantThenOwnDirectAsync(MessageId, Direct(), CancellationToken.None);
+
+        _calls.Should().Equal("grant DirectParticipants");
+    }
+
+    // ── The share job's move of a shared Message an application user still owns ──────────────────────────────────────────
+
+    private readonly Mock<IDataverseRecordShareService> _shares = new();
+    private readonly HashSet<Guid> _people = new() { Sender, Recipient };
+
+    private void SharedWith(params (Guid User, int Mask)[] shares) =>
+        _shares
+            .Setup(s => s.GetPrincipalAccessOrThrowAsync("sprk_communication", MessageId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(shares.Select(s => new DataversePrincipalAccess(DataversePrincipalRef.User(s.User), s.Mask, DateTimeOffset.UtcNow)).ToList());
+
+    private async Task<DirectMessageOwnerStep.SharedMessageMove> MoveShared(DirectMessageOwnerTeam? lookup = null) =>
+        (await MoveSharedWithReason(lookup)).Move;
+
+    private Task<(DirectMessageOwnerStep.SharedMessageMove Move, string? Reason)> MoveSharedWithReason(DirectMessageOwnerTeam? lookup = null) =>
+        new DirectMessageOwnerStep(_access.Object, _dataverse.Object, lookup ?? Resolved(), _log,
+                configuration: new ConfigurationBuilder().Build(), recordShares: _shares.Object)
+            .MoveSharedMessageAsync(MessageId, ThreadId, AppUser, CancellationToken.None);
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MoveShared_AMessageAPersonReads_MovesItAndItsContentRows_ThenGrants_WithOrWithoutAPair(bool pair)
+    {
+        Store(DirectMessage(pair ? null : Guid.Empty));
+        WriteContentAfterJoin();
+        SharedWith((Sender, 1));
+
+        (await MoveShared()).Should().Be(DirectMessageOwnerStep.SharedMessageMove.Moved);
+
+        OwningTeam("sprk_communication", MessageId).Should().Be(DirectTeam);
+        OwningTeam("sprk_communicationattachment", Attachment).Should().Be(DirectTeam);
+        OwningTeam("sprk_communicationparticipant", Participant).Should().Be(DirectTeam);
+        OwningTeam("sprk_document", FiledDocument).Should().Be(OtherTeam);
+        _calls.Last().Should().Be("grant DirectParticipants");
+    }
+
+    [Theory]
+    [InlineData("nobody")]
+    [InlineData("only the application user")]
+    [InlineData("only another application user")]
+    [InlineData("a share without Read")]
+    public async Task MoveShared_WhenNoPersonReadsIt_WritesNothing(string shape)
+    {
+        switch (shape)
+        {
+            case "nobody": SharedWith(); break;
+            case "only the application user": SharedWith((AppUser, 1)); break;
+            case "only another application user": SharedWith((Guid.NewGuid(), 1)); break; // not in _people
+            default: SharedWith((Sender, 2)); break;
+        }
+
+        (await MoveShared()).Should().Be(DirectMessageOwnerStep.SharedMessageMove.NoReader);
+
+        _calls.Should().BeEmpty();
+        OwningTeam("sprk_communication", MessageId).Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("owned by a person")]
+    [InlineData("filed under a record")]
+    [InlineData("in the master thread")]
+    [InlineData("in a thread not typed Direct")]
+    [InlineData("the team is not usable")]
+    public async Task MoveShared_AMessageTheStepMayNotAssign_KeepsItsOwner_AndIsNotGranted(string shape)
+    {
+        SharedWith((Sender, 1));
+        var row = _rows[("sprk_communication", MessageId)];
+        DirectMessageOwnerTeam? lookup = null;
+        switch (shape)
+        {
+            case "owned by a person": row["ownerid"] = Owner(Sender); break;
+            case "filed under a record": row["sprk_regardingmatter"] = new EntityReference("sprk_matter", Guid.NewGuid()); break;
+            case "in the master thread": Store(Thread(isDefault: true)); break;
+            case "in a thread not typed Direct": Store(Thread(threadType: 100000000)); break;
+            default: lookup = PartiallyConfigured(DirectMessageOwnerTeam.OwnerTeamNameConfigKey); break;
+        }
+
+        var (move, reason) = await MoveSharedWithReason(lookup);
+
+        move.Should().Be(DirectMessageOwnerStep.SharedMessageMove.KeepsOwner);
+        reason.Should().NotBeNullOrEmpty("the job logs it");
+
+        OwningTeam("sprk_communication", MessageId).Should().BeNull();
+        _calls.Should().NotContain(c => c.StartsWith("grant", StringComparison.Ordinal));
+        OwningTeam("sprk_communicationattachment", Attachment).Should().BeNull("no content row moves without its message");
+    }
+
+    /// <summary>A row that changed after it was read is nothing to do; a write that faults is an Error the job looks at again.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MoveShared_AnOwnerWriteThatDoesNotLand_IsChangedOnlyWhenTheRowChanged(bool rowChanged)
+    {
+        SharedWith((Sender, 1));
+        (rowChanged ? _changedRows : _refusedWrites).Add(MessageId);
+
+        (await MoveShared()).Should().Be(
+            rowChanged ? DirectMessageOwnerStep.SharedMessageMove.Changed : DirectMessageOwnerStep.SharedMessageMove.Faulted);
+
+        _log.Errors.Should().HaveCount(rowChanged ? 0 : 1);
+        OwningTeam("sprk_communication", MessageId).Should().BeNull();
+        OwningTeam("sprk_communicationattachment", Attachment).Should().BeNull("no content row moves without its message");
+        _calls.Should().NotContain(c => c.StartsWith("grant", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task MoveShared_AMessageTheDirectTeamAlreadyOwns_IsChanged_AndIsNotWritten()
+    {
+        SharedWith((Sender, 1));
+        var row = _rows[("sprk_communication", MessageId)];
+        row["ownerid"] = new EntityReference("team", DirectTeam);
+        row["owningteam"] = new EntityReference("team", DirectTeam);
+
+        (await MoveShared()).Should().Be(DirectMessageOwnerStep.SharedMessageMove.Changed);
+
+        _calls.Should().BeEmpty();
+        _log.Errors.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task MoveShared_WhenTheSharesCannotBeRead_Throws_AndWritesNothing()
+    {
+        _shares
+            .Setup(s => s.GetPrincipalAccessOrThrowAsync("sprk_communication", MessageId, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("simulated 429"));
+
+        await FluentActions.Awaiting(() => MoveShared()).Should().ThrowAsync<HttpRequestException>("the job reports it and looks again");
+
+        _calls.Should().BeEmpty();
+    }
+
     // ── The pre-send check ───────────────────────────────────────────────────────────────────────────────────────────────
 
     [Fact]
-    public async Task CheckBeforeSend_NotConfiguredOrResolved_Proceeds()
+    public async Task CheckBeforeSend_Resolved_Proceeds()
     {
-        (await Step(DirectMessageOwnerTeamDouble.Unconfigured()).CheckBeforeSendAsync(CancellationToken.None)).Should().Be(DirectOwnerSendCheck.Proceed);
         (await Step(Resolved()).CheckBeforeSendAsync(CancellationToken.None)).Should().Be(DirectOwnerSendCheck.Proceed);
+    }
+
+    [Fact]
+    public async Task CheckBeforeSend_NotConfigured_IsRefused_NotTransient()
+    {
+        var check = await Step(DirectMessageOwnerTeamDouble.Unconfigured()).CheckBeforeSendAsync(CancellationToken.None);
+
+        check.Should().Be(DirectOwnerSendCheck.Refused(DirectMessageOwnerTeamRefusal.NotConfigured));
+        check.IsTransient.Should().BeFalse();
     }
 
     [Theory]
@@ -698,6 +921,112 @@ public partial class DirectMessageOwnerStepTests
     }
 
     [Fact]
+    public async Task AfterReparent_AMessageAttachmentStillFiledUnderTheMatterItLeft_FollowsTheMessage_AHandLinkedDocumentStays()
+    {
+        // #3880 (uac-r2 F1): a Direct message filed to a matter, its attachment filed with it (matter, matter team), then unfiled
+        // back to Direct with the mirror not yet finished: the attachment still holds the matter. It is the message's content and
+        // follows the message to the Direct team (the mirror's later re-file keeps the owner it finds). A hand-linked document
+        // filed under the same matter with the same owner is the matter's and stays.
+        UnfiledFromRecordTeam();
+        var matter = new EntityReference("sprk_matter", Guid.NewGuid());
+        var attachment = Content("sprk_document", MessageAttachmentDocument, "sprk_relatedcommunication", new EntityReference("team", RecordTeam));
+        attachment["sprk_matter"] = matter;
+        attachment["sprk_sourcetype"] = new OptionSetValue(Sprk.Bff.Api.Services.Communication.EmailDocumentClassifier.SourceTypeMessageAttachment);
+        Store(attachment);
+        var handLinked = Content("sprk_document", FiledDocument, "sprk_relatedcommunication", new EntityReference("team", RecordTeam));
+        handLinked["sprk_matter"] = matter;
+        Store(handLinked);
+
+        await Step(Resolved()).AfterReparentAsync(MessageId, Due(leavesSecureOwner: false, matter), CancellationToken.None);
+
+        OwningTeam("sprk_communication", MessageId).Should().Be(DirectTeam);
+        OwningTeam("sprk_document", MessageAttachmentDocument).Should().Be(DirectTeam, "the message's attachment has the message's audience");
+        OwningTeam("sprk_document", FiledDocument).Should().Be(RecordTeam, "a hand-linked document filed under the matter is the matter's");
+        _log.Errors.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AfterReparent_AMessageAttachmentReFiledOnItsOwnToAnotherRecord_KeepsItsOwner_SoTheParticipantsAreNotGrantedIt()
+    {
+        // uac-r2 F1 (A): a Direct message filed to Standard matter A, its attachment then re-filed by hand to Restricted matter B
+        // in the same business unit (so the same team owns both), then the message is unfiled back to Direct. The attachment is
+        // B's now, not the message's: it keeps its owner, so the participant grant (which covers the Direct team's rows only)
+        // never reaches it.
+        UnfiledFromRecordTeam();
+        var matterA = new EntityReference("sprk_matter", Guid.NewGuid());
+        var restrictedB = new EntityReference("sprk_matter", Guid.NewGuid());
+        Store(MessageAttachmentFiledTo(MessageAttachmentDocument, restrictedB));
+
+        await Step(Resolved()).AfterReparentAsync(MessageId, Due(leavesSecureOwner: false, matterA), CancellationToken.None);
+
+        OwningTeam("sprk_communication", MessageId).Should().Be(DirectTeam, "control: the message itself moves");
+        OwningTeam("sprk_document", MessageAttachmentDocument).Should().Be(RecordTeam, "filed on its own under B, it is B's");
+        _calls.Should().NotContain(c => c.Contains(MessageAttachmentDocument.ToString()), "no owner write is tried for it");
+        _log.Errors.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AfterReparent_197a_AGroupMessagesAttachmentReFiledOnItsOwnToARestrictedRecord_StaysWithItsTeam()
+    {
+        // uac-r2 F1 (B): a group message filed to Standard matter A is unfiled to its creator's team (uac-r2 197a). Its attachment
+        // re-filed by hand to Restricted matter B stays with its team; its other attachment still holding only A follows it
+        // (control: the 197a path does move a filed attachment of the message's own filing).
+        UnfiledFromRecordTeam();
+        var matterA = new EntityReference("sprk_matter", Guid.NewGuid());
+        var restrictedB = new EntityReference("sprk_matter", Guid.NewGuid());
+        Store(MessageAttachmentFiledTo(MessageAttachmentDocument, restrictedB));
+        Store(MessageAttachmentFiledTo(SecondMessageAttachmentDocument, matterA));
+
+        await Step(Resolved()).AfterReparentAsync(MessageId, ToCreatorsTeam(matterA), CancellationToken.None);
+
+        OwningTeam("sprk_document", MessageAttachmentDocument).Should().Be(RecordTeam, "filed on its own under B, it is B's");
+        OwningTeam("sprk_document", SecondMessageAttachmentDocument).Should().Be(CreatorTeam, "it holds only the message's prior filing");
+        _calls.Should().NotContain(c => c.Contains(MessageAttachmentDocument.ToString()));
+        _log.Errors.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AfterReparent_197a_TheCommunicationTypeReadFaults_AMessageAttachmentFiledOnlyToThePriorFiling_KeepsItsOwner()
+    {
+        // uac-r2 F1 (D): the type read that decides whether the communication is a Message fails closed. When the sprk_communication
+        // read throws, the attachment (filed to the message's prior filing only, the very row that follows when the read answers)
+        // is not moved, and the fault does not escape: the message's own move stands.
+        UnfiledFromRecordTeam();
+        var matterA = new EntityReference("sprk_matter", Guid.NewGuid());
+        Store(MessageAttachmentFiledTo(MessageAttachmentDocument, matterA));
+        _dataverse
+            .Setup(d => d.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_communication"), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("simulated read fault"));
+
+        await Step(Resolved()).AfterReparentAsync(MessageId, ToCreatorsTeam(matterA), CancellationToken.None);
+
+        OwningTeam("sprk_document", MessageAttachmentDocument).Should().Be(RecordTeam, "the type could not be read, so it is not moved");
+        _calls.Should().NotContain(c => c.Contains(MessageAttachmentDocument.ToString()));
+        _log.Errors.Should().BeEmpty("a type read that fails is a warning with the narrower answer, not an error");
+    }
+
+    [Theory]
+    [InlineData("Direct return")]
+    [InlineData("197a creator's team")]
+    public async Task AfterReparent_AnEmailsLinkedDocumentCarryingTheMessageAttachmentSourceType_IsNotMoved(string path)
+    {
+        // uac-r2 F1 (C): sprk_sourcetype is not field-secured, so a user can set Message Attachment on an email's linked document
+        // (an invoice submission, say) filed to the email's own record. The source type only narrows: the communication, read from
+        // its row, is not a Message, so the document keeps its owner on either path.
+        UnfiledFromRecordTeam();
+        _rows[("sprk_communication", MessageId)]["sprk_communicationtype"] = new OptionSetValue((int)CommunicationType.Email);
+        var matterA = new EntityReference("sprk_matter", Guid.NewGuid());
+        Store(MessageAttachmentFiledTo(MessageAttachmentDocument, matterA));
+
+        // The "Direct return" arm is a regression guard only: that path refuses a non-Message at its eligibility check (WhyNotAMessage), never reaching IsAMessageAsync.
+        await Step(Resolved()).AfterReparentAsync(
+            MessageId, path == "Direct return" ? Due(leavesSecureOwner: false, matterA) : ToCreatorsTeam(matterA), CancellationToken.None);
+
+        OwningTeam("sprk_document", MessageAttachmentDocument).Should().Be(RecordTeam, "an email's document never follows as a message's");
+        _calls.Should().NotContain(c => c.Contains(MessageAttachmentDocument.ToString()));
+    }
+
+    [Fact]
     public async Task AfterReparent_WithNoMoveDue_DoesNothing()
     {
         UnfiledFromRecordTeam();
@@ -820,11 +1149,33 @@ public partial class DirectMessageOwnerStepTests
         Store(Content("sprk_document", OwnDocument, "sprk_relatedcommunication", new EntityReference("team", RecordTeam)));
     }
 
-    private static Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution Due(bool leavesSecureOwner) =>
+    /// <param name="filingBefore">The records the message was filed to before the unfile (#3880).</param>
+    private static Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution Due(bool leavesSecureOwner, params EntityReference[] filingBefore) =>
         Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution.Unchanged("unfiled") with
         {
-            DirectUnfile = new DirectUnfileDue(ThreadId, leavesSecureOwner),
+            DirectUnfile = new DirectUnfileDue(ThreadId, leavesSecureOwner) { MessageFilingBefore = Keys(filingBefore) },
         };
+
+    /// <summary>uac-r2 197a: the message moved from <see cref="RecordTeam"/> to its creator's team, filed before to
+    /// <paramref name="filingBefore"/>.</summary>
+    private static Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution ToCreatorsTeam(params EntityReference[] filingBefore) =>
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution.Owned(CreatorTeam) with
+        {
+            UnfiledContentFollows = new UnfiledContentMove(RecordTeam, CreatorTeam) { MessageFilingBefore = Keys(filingBefore) },
+        };
+
+    private static HashSet<(string Table, Guid Id)> Keys(IEnumerable<EntityReference> records) =>
+        records.Select(r => (r.LogicalName, r.Id)).ToHashSet();
+
+    /// <summary>A Message Attachment of the message, owned (as the message was) by <see cref="RecordTeam"/>, filed to
+    /// <paramref name="record"/>.</summary>
+    private static Entity MessageAttachmentFiledTo(Guid id, EntityReference record)
+    {
+        var document = Content("sprk_document", id, "sprk_relatedcommunication", new EntityReference("team", RecordTeam));
+        document[record.LogicalName] = record;
+        document["sprk_sourcetype"] = new OptionSetValue(EmailDocumentClassifier.SourceTypeMessageAttachment);
+        return document;
+    }
 
     private DirectMessageOwnerStep Step(DirectMessageOwnerTeam lookup, bool withConfiguration = true) =>
         new(_access.Object, _dataverse.Object, lookup, _log,
@@ -909,13 +1260,35 @@ public partial class DirectMessageOwnerStepTests
         if (q.EntityName == "businessunit")
             return new EntityCollection(_secureUnits.Select(id => new Entity("businessunit", id)).ToList());
 
+        if (q.EntityName == "systemuser")
+        {
+            // Whether any of these users is a person: a systemuser with no applicationid.
+            q.Criteria.Conditions.Should().Contain(c => c.AttributeName == "applicationid" && c.Operator == ConditionOperator.Null);
+            var asked = q.Criteria.Conditions.Single(c => c.AttributeName == "systemuserid").Values.Cast<Guid>();
+            return new EntityCollection(asked.Where(_people.Contains).Select(id => new Entity("systemuser", id)).ToList());
+        }
+
         var condition = q.Criteria.Conditions.Single();
         var value = (Guid)condition.Values.Single();
         var rows = condition.AttributeName == q.EntityName + "id"
             ? _rows.Values.Where(r => r.LogicalName == q.EntityName && r.Id == value)
             : _rows.Values.Where(r => r.LogicalName == q.EntityName
                                       && r.GetAttributeValue<EntityReference>(condition.AttributeName)?.Id == value);
-        return new EntityCollection(rows.ToList());
+        // As Dataverse does: a row comes back with the columns the query asks for only.
+        return new EntityCollection(rows.Select(r => Project(r, q.ColumnSet)).ToList());
+    }
+
+    private static Entity Project(Entity row, ColumnSet columns)
+    {
+        if (columns.AllColumns)
+            return row;
+        var projected = new Entity(row.LogicalName, row.Id) { RowVersion = row.RowVersion };
+        foreach (var column in columns.Columns)
+        {
+            if (row.Attributes.TryGetValue(column, out var value))
+                projected[column] = value;
+        }
+        return projected;
     }
 
     private Task Write(string table, Guid id, string version, Dictionary<string, object> fields)

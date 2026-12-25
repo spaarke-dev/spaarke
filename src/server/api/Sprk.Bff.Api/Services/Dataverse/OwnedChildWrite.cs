@@ -496,12 +496,16 @@ internal static class OwnedChildWrite
     /// <summary>The reads the planner asks: each path passes the reader it already has (the caller's client, or the app-only
     /// reader of the playbook and push paths), so no path gains a reader (design §2.2, item 4). <c>MovedRecord</c>, when set,
     /// is the reader of the display values of a pair the update itself moves (rule 3) only; rules 2 and 4 keep
-    /// <c>Record</c>, and without it rule 3 uses <c>Record</c> too.</summary>
+    /// <c>Record</c>, and without it rule 3 uses <c>Record</c> too. <c>TypesOfTable</c> (rule 5, task 157) reads the catalog
+    /// the other way, by table: the ids of the active <c>sprk_recordtype_ref</c> rows whose <c>sprk_recordlogicalname</c>
+    /// names the table (at most two are asked; more than one is no answer), with the same reader as <c>Type</c>; without it
+    /// rule 5 never fills.</summary>
     internal sealed record RegardingPairReaders(
         Func<CancellationToken, Task<RegardingPairRead<RegardingPairRow>>> Row,
         Func<Guid, CancellationToken, Task<RegardingPairRead<RegardingPairType>>> Type,
         Func<string, Guid, IReadOnlyList<string>, CancellationToken, Task<RegardingPairRead<IReadOnlyDictionary<string, string?>>>> Record,
-        Func<string, Guid, IReadOnlyList<string>, CancellationToken, Task<RegardingPairRead<IReadOnlyDictionary<string, string?>>>>? MovedRecord = null);
+        Func<string, Guid, IReadOnlyList<string>, CancellationToken, Task<RegardingPairRead<IReadOnlyDictionary<string, string?>>>>? MovedRecord = null,
+        Func<string, CancellationToken, Task<RegardingPairRead<IReadOnlyList<Guid>>>>? TypesOfTable = null);
 
     /// <summary>The planner's answer: the columns to write over the update's own (the id as text or <c>null</c>, the type as a
     /// catalog row id or <c>null</c>, each display column as text or <c>null</c>), what it did, or the read that failed.</summary>
@@ -621,6 +625,14 @@ internal static class OwnedChildWrite
     /// <item><b>A lookup the pair repeated</b> (same id, the type naming that lookup's table), moved or cleared by an update that
     /// writes no pair column, and no other lookup still repeating it: the pair moves with it (display columns re-derived) or is
     /// cleared with it (owner ruling Q4 (b)). A catalog read that fails refuses, as the work assignment's #1616 rule did.</item>
+    /// <item><b>A new id with no type</b> (task 157, owner 2026-12-15; asked after rule 2 and before rule 3): an update that
+    /// sets the id to X (not blank, not the id the row holds), sends no type, and leaves exactly one agreement lookup naming X
+    /// — counted over the lookups the row will hold (the update's own and the row's kept ones; an I-1 stamp column never while
+    /// an intermediate source is bound; a mapped lookup never), so two lookups naming X, of any tables, are no answer — has
+    /// its type filled from that lookup's table's catalog row (<see cref="RegardingPairReaders.TypesOfTable"/>, never from the
+    /// body), and rule 3 derives the display columns from the filled type. A catalog read answered 403 or 404, or naming no
+    /// row or several, fills nothing and the write goes as sent; any other failure is the read's own, and nothing is written.
+    /// The row's own type is not written again. An update that sends a type is left to the other rules.</item>
     /// </list>
     /// A whole pair, an empty pair and an id-only pair the update leaves alone are untouched. Columns the update itself sends
     /// are never overwritten, except a type-only pair's own type and id, which rule 2 completes or clears. The planner checks
@@ -655,6 +667,13 @@ internal static class OwnedChildWrite
             var idAfter = change.SetsId ? change.IdText : row.IdText;
             var typeAfter = change.SetsType ? change.TypeId : row.TypeId;
 
+            // Rules 2 and 5's candidates: the lookups the row will hold, or, on the push, only those it keeps (a mapped lookup
+            // never is one).
+            var fillFrom = lookupsAreMapped
+                ? row.Lookups.Where(l => !change.LookupsSet.ContainsKey(l.Key) && !change.LookupsCleared.Contains(l.Key))
+                    .ToDictionary(l => l.Key, l => l.Value, StringComparer.OrdinalIgnoreCase)
+                : after;
+
             // Rule 1: the update clears the id and names no type — the type and the display columns go with it.
             if (change.SetsId && string.IsNullOrWhiteSpace(change.IdText) && !(change.SetsType && change.TypeId is not null))
             {
@@ -677,10 +696,6 @@ internal static class OwnedChildWrite
                     return new RegardingPairPlan(new Dictionary<string, object?>(), null, typeRead.Status, typeRead.Failure);
                 var named = typeRead.Value ?? new RegardingPairType(null, null);
 
-                var fillFrom = lookupsAreMapped
-                    ? row.Lookups.Where(l => !change.LookupsSet.ContainsKey(l.Key) && !change.LookupsCleared.Contains(l.Key))
-                        .ToDictionary(l => l.Key, l => l.Value, StringComparer.OrdinalIgnoreCase)
-                    : after;
                 // The intermediate test is asked of the row as it will be (the update's own lookups too, mapped or not): a
                 // mapped intermediate makes a stamp column no candidate, though only the kept lookups are candidates.
                 var records = named.Table is null ? [] : FillRecords(key, fillFrom, after, named.Table);
@@ -696,6 +711,37 @@ internal static class OwnedChildWrite
                 ClearDisplay(columns, change);
                 return Planned(columns, "a type with no id and no single agreeing lookup; the type was cleared");
             }
+
+            // Rule 5 (task 157, owner 2026-12-15): a new id with no type, and exactly one lookup naming it — the type is that
+            // lookup's table's catalog row, so rule 3 below reads the new record in the right table. Candidates as rule 2's
+            // (FillRecords, one per lookup). A catalog read answered 403 or 404, or naming no row or several, fills nothing (the
+            // write goes as sent); any other failure is the read's own, and nothing is written. The row's own type is not
+            // written again.
+            var typeFilled = false;
+            if (change.SetsId && !change.SetsType && reads.TypesOfTable is { } typesOfTable
+                && Guid.TryParse(change.IdText?.Trim(), out var newId) && newId != Guid.Empty
+                && !(Guid.TryParse(row.IdText?.Trim(), out var heldId) && heldId == newId))
+            {
+                var naming = fillFrom
+                    .Where(l => l.Value == newId && agreement.TryGetValue(l.Key, out var target)
+                                && FillRecords(key, new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase) { [l.Key] = l.Value }, after, target).Count == 1)
+                    .Select(l => agreement[l.Key])
+                    .ToArray();
+                if (naming.Length == 1)
+                {
+                    var typesRead = await typesOfTable(naming[0], ct).ConfigureAwait(false);
+                    if (typesRead.Value is null && typesRead.Status is not (403 or 404))
+                        return new RegardingPairPlan(new Dictionary<string, object?>(), null, typesRead.Status, typesRead.Failure);
+                    if (typesRead.Value is [var filledType] && filledType != row.TypeId)
+                    {
+                        columns[SecureRootInheritance.PairTypeColumn] = filledType;
+                        typeAfter = filledType;
+                        typeFilled = true;
+                    }
+                }
+            }
+
+            var filledNote = typeFilled ? "; its type was filled from the one lookup naming the new id" : "";
 
             // Rule 3: the update moves the pair itself — a new id, or a new type (re-typing names another record) — and its
             // display columns follow.
@@ -715,14 +761,14 @@ internal static class OwnedChildWrite
                 {
                     var moved = await DeriveDisplayAsync(
                         columns, change, reads, movedTable, movedNamed.NumberColumn, movedTo, ct, reads.MovedRecord ?? reads.Record).ConfigureAwait(false);
-                    return moved.Failed ?? Planned(columns, "the pair was moved" + moved.Suffix);
+                    return moved.Failed ?? Planned(columns, "the pair was moved" + filledNote + moved.Suffix);
                 }
 
                 ClearDisplay(columns, change);
-                return Planned(columns, "the pair was moved; its type names no table this reader can see, so its display columns were cleared");
+                return Planned(columns, "the pair was moved" + filledNote + "; its type names no table this reader can see, so its display columns were cleared");
             }
 
-            return RegardingPairPlan.Nothing;
+            return typeFilled ? Planned(columns, "the pair was moved" + filledNote) : RegardingPairPlan.Nothing;
         }
 
         // Rule 4: the update moves or clears a lookup the pair repeated, and writes no pair column.
@@ -896,7 +942,43 @@ internal static class OwnedChildWrite
                     : null;
             return RegardingPairRead<RegardingPairType>.Ok(new RegardingPairType(pairTable, number));
         },
-        CallerRecordDisplay(user));
+        CallerRecordDisplay(user),
+        TypesOfTable: CallerTypesOfTable(user));
+
+    /// <summary>
+    /// Rule 5's catalog read AS THE CALLER (task 157): the ids of the active <c>sprk_recordtype_ref</c> rows whose
+    /// <c>sprk_recordlogicalname</c> names the table (at most two asked), or the caller's failed
+    /// read (403, 404 or any other status), or 500 for an answer that is not a list of rows with ids. The table is one the
+    /// planner names from <see cref="PairAgreementColumns"/>, never text from the request.
+    /// </summary>
+    private static Func<string, CancellationToken, Task<RegardingPairRead<IReadOnlyList<Guid>>>> CallerTypesOfTable(IDataverseUserClient user) =>
+        async (pairTable, ct) =>
+        {
+            var response = await user.GetAsync(
+                $"{RecordTypeEntitySet}?$select={RecordTypeTable}id" +
+                $"&$filter={RecordTypeLogicalNameColumn} eq '{pairTable}' and statecode eq 0&$top=2", ct).ConfigureAwait(false);
+            if (!response.IsSuccess)
+                return new RegardingPairRead<IReadOnlyList<Guid>>(null, response.StatusCode, response);
+            if (response.Body is not { ValueKind: JsonValueKind.Object } body
+                || !body.TryGetProperty("value", out var rows) || rows.ValueKind != JsonValueKind.Array)
+            {
+                return new RegardingPairRead<IReadOnlyList<Guid>>(null, 500, null);
+            }
+
+            var ids = new List<Guid>();
+            foreach (var found in rows.EnumerateArray())
+            {
+                if (!found.TryGetProperty($"{RecordTypeTable}id", out var idValue) || idValue.ValueKind != JsonValueKind.String
+                    || !Guid.TryParse(idValue.GetString(), out var typeId) || typeId == Guid.Empty)
+                {
+                    return new RegardingPairRead<IReadOnlyList<Guid>>(null, 500, null);
+                }
+
+                ids.Add(typeId);
+            }
+
+            return RegardingPairRead<IReadOnlyList<Guid>>.Ok(ids.Distinct().ToArray());
+        };
 
     /// <summary>
     /// A record's display columns read AS THE CALLER (<paramref name="user"/>'s own client): the record, or the caller's failed
@@ -967,6 +1049,27 @@ internal static class OwnedChildWrite
                 ? RegardingPairRead<IReadOnlyDictionary<string, string?>>.Ok(
                     asked.ToDictionary(c => c, c => (string?)row.GetAttributeValue<string>(c), StringComparer.OrdinalIgnoreCase))
                 : new RegardingPairRead<IReadOnlyDictionary<string, string?>>(null, read.Status, null);
+        },
+        TypesOfTable: async (pairTable, ct) =>
+        {
+            // Rule 5 (task 157): the active catalog rows naming the table, at most two; any fault answers 500.
+            try
+            {
+                var query = new Microsoft.Xrm.Sdk.Query.QueryExpression(RecordTypeTable)
+                {
+                    ColumnSet = new Microsoft.Xrm.Sdk.Query.ColumnSet($"{RecordTypeTable}id"),
+                    TopCount = 2,
+                };
+                query.Criteria.AddCondition(RecordTypeLogicalNameColumn, Microsoft.Xrm.Sdk.Query.ConditionOperator.Equal, pairTable);
+                query.Criteria.AddCondition("statecode", Microsoft.Xrm.Sdk.Query.ConditionOperator.Equal, 0);
+                var rows = await entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
+                return RegardingPairRead<IReadOnlyList<Guid>>.Ok(
+                    rows.Entities.Select(e => e.Id).Where(id => id != Guid.Empty).Distinct().ToArray());
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                return new RegardingPairRead<IReadOnlyList<Guid>>(null, 500, null);
+            }
         });
 
     /// <summary>
@@ -2340,6 +2443,8 @@ internal static class OwnedChildWrite
     /// so a root's lookups re-own nothing; any other table moved under a SECURE record is refused. An update that sets the
     /// ADR-024 pair, on ANY table, costs AppendTo on the record the pair will name (<see cref="CheckCallerMayRefileByPairAsync"/>)
     /// — the same uniform not-found as a lookup's — whether or not the update is otherwise a re-file.
+    /// Task 166: <paramref name="ownerLookups"/> and <paramref name="parallelFamilyProbes"/> are carried on the reparent
+    /// (<see cref="RecordReparent.LookupCache"/>) by the communication filing route only.
     /// </summary>
     internal static async Task<RefileOutcome> RefileAsync(
         IDataverseUserClient user,
@@ -2355,8 +2460,13 @@ internal static class OwnedChildWrite
         Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep? directOwner = null,
         IFieldMappingDataverseService? appOnlyFields = null,
         ILogger? logger = null,
-        string? traceId = null)
+        string? traceId = null,
+        RecordOwnerLookupCache? ownerLookups = null,
+        bool parallelFamilyProbes = false,
+        Sprk.Bff.Api.Services.Access.DeferredFamilyWalks? deferredWalks = null)
     {
+        RecordOwnerLookupCache.RequireRequestScoped(ownerLookups);
+
         // The core record pair is fixed after create on BFF update paths (RecordTableRule.FixedAfterCreateColumns): asked on the
         // item's shape alone, before any read or write, so the re-file core holds it for any table a caller passes. Nothing written.
         if (Sprk.Bff.Api.Services.RecordCreation.RecordTableRules.RefuseFixedAfterCreateColumns(table, item.Columns) is { } fixedRefusal)
@@ -2397,6 +2507,17 @@ internal static class OwnedChildWrite
                 .ConfigureAwait(false) is { } privateRefusal)
         {
             return new RefileOutcome { OwnerRefusal = privateRefusal };
+        }
+
+        // rules-engine task 408b (uac-r2 ruling 2026-12-11): an engine or system event's right, family and type are fixed after create.
+        // Asked once, before both the ordinary update and the re-file, on the columns this PATCH sends (app-only read of the stored origin;
+        // a fault or no app-only reader refuses: 503 check_unavailable; origin 1 or 5: 409 regarding_locked; a missing row: not_found, which
+        // each caller answers as its usual not-found, uac-r2 pass 1 F1-a). Nothing written.
+        if (await Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.RefuseUpdateAsync(
+                appOnlyEntities, table, recordId, item.Columns, logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, ct)
+                .ConfigureAwait(false) is { } lockRefusal)
+        {
+            return new RefileOutcome { OwnerRefusal = lockRefusal };
         }
 
         var isChild = RecordOwnershipResolver.IsReparentableChild(table);
@@ -2506,6 +2627,9 @@ internal static class OwnedChildWrite
                     AssociationStatusSet = AssociationStatusWrittenIn(table, item),
                     AssociationStatusCleared = AssociationStatusClearedIn(table, item),
                     SecureExitCaller = secureExitCaller,
+                    LookupCache = ownerLookups,
+                    ParallelFamilyProbes = parallelFamilyProbes,
+                    DeferredWalks = deferredWalks,
                 },
                 async token =>
                 {
@@ -2592,7 +2716,8 @@ internal static class OwnedChildWrite
     /// A refusal writes nothing and is answered through <see cref="RefusalOf"/>, as the re-file's is. Any other update, or a host
     /// without the mirror, is the caller's PATCH alone. Answers <see cref="RefileOutcome.NotARefile"/> when written (its
     /// <see cref="RefileOutcome.Resolution"/> carries <see cref="RecordOwnerResolution.DocumentFilingUnfinished"/>), else the
-    /// PATCH's own failure.
+    /// PATCH's own failure. Task 166: <paramref name="ownerLookups"/> and <paramref name="parallelFamilyProbes"/> as on
+    /// <see cref="RefileAsync"/>.
     /// </summary>
     internal static async Task<RefileOutcome> PlainUpdateAsync(
         IDataverseUserClient user,
@@ -2601,8 +2726,12 @@ internal static class OwnedChildWrite
         Guid recordId,
         DataverseWriteItemMapper.MappedItem item,
         Func<CancellationToken, Task<InvoiceFamilyLockedWrite.CallerPatch>> patch,
-        CancellationToken ct)
+        CancellationToken ct,
+        RecordOwnerLookupCache? ownerLookups = null,
+        bool parallelFamilyProbes = false,
+        Sprk.Bff.Api.Services.Access.DeferredFamilyWalks? deferredWalks = null)
     {
+        RecordOwnerLookupCache.RequireRequestScoped(ownerLookups);
         ArgumentNullException.ThrowIfNull(item);
         ArgumentNullException.ThrowIfNull(patch);
 
@@ -2635,6 +2764,9 @@ internal static class OwnedChildWrite
                     AssociationStatusCleared = statusCleared,
                     RegardingPairWritten = pair,
                     SecureExitCaller = PersonCaller(user, me.SystemUserId),
+                    LookupCache = ownerLookups,
+                    ParallelFamilyProbes = parallelFamilyProbes,
+                    DeferredWalks = deferredWalks,
                 },
                 current: null,
                 async token =>

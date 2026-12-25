@@ -1,0 +1,113 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-POSTREG-006",
+  "synthetic": true,
+  "channel": "emailWithAttachment",
+  "email": {
+    "from": "USPTO Trademark Notices <no-reply@tmnotices.uspto.example>",
+    "to": [
+      "docketing@pcd-ip.example"
+    ],
+    "sentAt": "2026-03-20T18:13:00Z",
+    "subject": "Office Action - Post Registration - Registration 7,481,438",
+    "body": "Please find attached the official communication for registration 7,481,438.\nThe full text is in the attached PDF. No further action has been taken on our side.\n\nDocket system notice, do not reply."
+  },
+  "attachments": [
+    {
+      "fileName": "communication-006.pdf",
+      "contentType": "application/pdf",
+      "textSource": "pdfText",
+      "text": "United States Patent and Trademark Office\nOffice Action - Post Registration\nRegistration Number: 7,481,438\nMark: PLINTHORPE\nIssue Date: 19 Mar 2026\nApplicant: Ardenwick Foods Technology LLC\nAttorney Docket No.: OKR-4637\n\nRe: a combined Section 8 and 15 declaration. The filing cannot be accepted as submitted. The owner must respond within THREE MONTHS from the issue date; extension is available once for a fee.\n\nGoods and services: Class 30: roasted coffee and tea blends.\n\nCompanion registration No. 6,264,421.\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+    }
+  ],
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.POSTREG.OA.ISSUED",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Office Action - Post Registration",
+          "span": {
+            "part": "email.subject",
+            "start": 0,
+            "end": 33,
+            "text": "Office Action - Post Registration"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-03-19",
+      "span": {
+        "part": "attachment.0",
+        "start": 136,
+        "end": 147,
+        "text": "19 Mar 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "attachment.0",
+          "start": 340,
+          "end": 352,
+          "text": "THREE MONTHS"
+        }
+      },
+      {
+        "name": "affectedFiling",
+        "value": "SECTION_8_15",
+        "span": {
+          "part": "attachment.0",
+          "start": 225,
+          "end": 264,
+          "text": "a combined Section 8 and 15 declaration"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "PLINTHORPE",
+        "span": {
+          "part": "attachment.0",
+          "start": 113,
+          "end": 123,
+          "text": "PLINTHORPE"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "registrationNumber",
+      "normalised": "7481438",
+      "span": {
+        "part": "email.subject",
+        "start": 49,
+        "end": 58,
+        "text": "7,481,438"
+      },
+      "distractors": [
+        {
+          "numberKind": "registrationNumber",
+          "normalised": "6264421",
+          "span": {
+            "part": "attachment.0",
+            "start": 503,
+            "end": 512,
+            "text": "6,264,421"
+          }
+        }
+      ]
+    },
+    "variant": [
+      "multi-number",
+      "day-month-date",
+      "attachment"
+    ]
+  }
+}

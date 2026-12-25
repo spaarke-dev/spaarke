@@ -11,6 +11,7 @@
 # 99 so a recipe that makes an unexpected call fails loudly instead of passing by accident.
 #
 # Pester 3.4:  Import-Module Pester -RequiredVersion 3.4.0 ; Invoke-Pester tests/scripts/Prereqs-Recipes.Tests.ps1
+# CI (Linux) runs it with Pester 4.10.1, which reads the same syntax: ci-router.yml "Provisioning prerequisites".
 # Requires bash (Git Bash on Windows) on PATH and the powershell-yaml module (installed by validate.ps1).
 # ---------------------------------------------------------------------------
 
@@ -189,8 +190,8 @@ Describe 'prereqs.yaml recipes honour the exit-code contract' {
             $r.Exit | Should Be 1
             $r.Output | Should Match 'Microsoft.Cache'
         }
-        It 'exits 1 for each of EventGrid, SignalRService, Communication, OperationalInsights and Security when it alone is not registered' {
-            foreach ($ns in 'Microsoft.EventGrid', 'Microsoft.SignalRService', 'Microsoft.Communication', 'Microsoft.OperationalInsights', 'Microsoft.Security') {
+        It 'exits 1 for each of SignalRService, OperationalInsights and Security when it alone is not registered' {
+            foreach ($ns in 'Microsoft.SignalRService', 'Microsoft.OperationalInsights', 'Microsoft.Security') {
                 Set-Rules $script:Dir az @(@("namespace $ns ", '0', 'NotRegistered\n'), @('provider show', '0', 'Registered\n'))
                 $r = Invoke-Recipe 'PRQ-S-03' $script:Common $script:Dir
                 $r.Exit | Should Be 1
@@ -276,15 +277,23 @@ Describe 'prereqs.yaml recipes honour the exit-code contract' {
     }
 
     Context 'PRQ-E-09 platform vault secrets' {
-        It 'exits 1 when one of the three seeded secrets is missing' {
+        It 'exits 0 on a new environment, which holds only the seeded secret (case-insensitive)' {
+            Set-Rules $script:Dir az @(, @('secret list', '0', 'sidecar-shared-secret\r\n'))
+            (Invoke-Recipe 'PRQ-E-09' $script:Common $script:Dir).Exit | Should Be 0
+        }
+        It 'exits 1 when the seeded secret is missing, even if older secrets are there' {
             Set-Rules $script:Dir az @(, @('secret list', '0', 'Dataverse-ClientSecret\nBFF-API-ClientSecret\n'))
             $r = Invoke-Recipe 'PRQ-E-09' $script:Common $script:Dir
             $r.Exit | Should Be 1
             $r.Output | Should Match 'Sidecar-Shared-Secret'
         }
-        It 'exits 0 when all three are present (case-insensitive)' {
-            Set-Rules $script:Dir az @(, @('secret list', '0', 'dataverse-clientsecret\r\nBFF-API-ClientSecret\r\nSidecar-Shared-Secret\r\n'))
+        It 'exits 0 when older secrets are kept beside the seeded one' {
+            Set-Rules $script:Dir az @(, @('secret list', '0', 'Dataverse-ClientSecret\nBFF-API-ClientSecret\nSidecar-Shared-Secret\n'))
             (Invoke-Recipe 'PRQ-E-09' $script:Common $script:Dir).Exit | Should Be 0
+        }
+        It 'exits 1 when the vault cannot be listed' {
+            Set-Rules $script:Dir az @(, @('secret list', '1', ''))
+            (Invoke-Recipe 'PRQ-E-09' $script:Common $script:Dir).Exit | Should Be 1
         }
     }
 
@@ -600,6 +609,60 @@ Describe 'prereqs.yaml recipes honour the exit-code contract' {
         }
     }
 
+    Context 'PRQ-C-15 deleted records are kept for 30 days' {
+        BeforeEach {
+            # The fake prints rows as az does: name, days, statecode, ready - tab separated, CRLF.
+            $script:Row = { param($Name, $Days = '30', $State = '0', $Ready = 'True') "$Name\t$Days\t$State\t$Ready\r\n" }
+            $script:C15 = {
+                param([string]$Rows, [string]$Solution = '', [string]$Created = '2027-01-10T08:00:00Z', [string]$RowsExit = '0', [string]$SolutionExit = '0')
+                Set-Rules $script:Dir az @(@('organizations?', '0', "$Created\r\n"), @('recyclebinconfigs?', $RowsExit, $Rows), @('solutions?', $SolutionExit, $Solution))
+                Invoke-Recipe 'PRQ-C-15' $script:Common $script:Dir
+            }
+        }
+        It 'exits 0 before the import when the organization and contact are ready at 30 days' {
+            $r = & $script:C15 ((& $script:Row 'organization') + (& $script:Row 'contact' '-1'))
+            $r.Exit | Should Be 0
+            $r.Output | Should Match 'ok: organization contact\s*$'
+        }
+        It 'exits 0 after the import only when sprk_matter is covered too' {
+            $base = (& $script:Row 'organization') + (& $script:Row 'contact')
+            $r = & $script:C15 $base 'SpaarkeMaster\r\n'
+            $r.Exit | Should Be 1
+            $r.Output | Should Match "not kept for 'sprk_matter'"
+            $r = & $script:C15 ($base + (& $script:Row 'sprk_matter' '-1')) 'SpaarkeMaster\r\n'
+            $r.Exit | Should Be 0
+            $r.Output | Should Match 'ok: organization contact sprk_matter'
+        }
+        It 'exits 1 when the setting is off (no rows)' {
+            $r = & $script:C15 ''
+            $r.Exit | Should Be 1
+            $r.Output | Should Match "not kept for 'organization'"
+        }
+        It 'exits 1 when a row is inactive, not ready, or keeps records for another number of days' {
+            $ok = & $script:Row 'organization'
+            (& $script:C15 ($ok + (& $script:Row 'contact' '30' '1'))).Exit | Should Be 1
+            (& $script:C15 ($ok + (& $script:Row 'contact' '30' '0' 'False'))).Exit | Should Be 1
+            (& $script:C15 ($ok + (& $script:Row 'contact' '7'))).Exit | Should Be 1
+            # -1 on the organization row is "no number set", not an inherited one.
+            (& $script:C15 ((& $script:Row 'organization' '-1') + (& $script:Row 'contact'))).Exit | Should Be 1
+        }
+        It 'says NOT CHECKED and exits 1 when a read fails' {
+            $all = (& $script:Row 'organization') + (& $script:Row 'contact')
+            foreach ($r in (& $script:C15 $all '' 'not-a-date'), (& $script:C15 '' '' '2027-01-10T08:00:00Z' '1'), (& $script:C15 $all '' '2027-01-10T08:00:00Z' '0' '1')) {
+                $r.Exit | Should Be 1
+                $r.Output | Should Match 'NOT CHECKED'
+            }
+        }
+        It 'does not refuse an environment created before the decision, and never reports it as ok' {
+            $r = & $script:C15 '' 'SpaarkeMaster\r\n' '2026-10-14T17:36:22Z'
+            $r.Exit | Should Be 0
+            $r.Output | Should Match 'SKIP: NOT CHECKED'
+            $r.Output | Should Not Match 'ok:'
+            (& $script:C15 '' '' '2026-12-24T23:59:59Z').Output | Should Match 'SKIP'
+            (& $script:C15 '' '' '2026-12-25T00:00:00Z').Exit | Should Be 1
+        }
+    }
+
     # PRQ-T-04 (Word add-in app) retired by T186 (2026-10-14): one shared client app serves Outlook and Word - PRQ-T-03.
     Context 'PRQ-T-03 shared client apps H3 pre-authorizes (T186: the per-host "Outlook/Word Add-in {env}" apps never existed)' {
         BeforeEach {
@@ -767,12 +830,13 @@ Describe 'prereqs.yaml mirrors the code that owns its constants' {
         $bicep = Get-Content -Raw $script:CustomerBicep
         # The intake engine (intake-engine-job.bicep: Microsoft.App, plus an `existing` Microsoft.ContainerRegistry reference) is gated on
         # `deployIntakeEngine`, default false, and no provisioning code sends that parameter, so no provisioned stamp deploys it yet
+        # The same holds for the rules engine job (rules-job.bicep, `deployRulesJob`; spaarke-rules-engine-r1 414b)
         # (controlplane-acr.bicep is not composed by customer.bicep at all: the platform ACR lives in the platform subscription).
-        # The source scan below is the control: the moment L2 starts sending deployIntakeEngine, this exclusion is stale and the test fails -
+        # The source scan below is the control: the moment L2 starts sending either switch, this exclusion is stale and the test fails -
         # then add Microsoft.App (and Microsoft.ContainerRegistry for a stamp-local registry) to PRQ-S-03 and H1's list.
         $coreSrc = Join-Path $repoRoot 'src/server/services/Sprk.Provisioning.ControlPlane.Core'
-        @(Get-ChildItem $coreSrc -Recurse -Filter *.cs | Where-Object { $_.FullName -notmatch '[\\/](obj|bin)[\\/]' } | Select-String -SimpleMatch 'deployIntakeEngine').Count | Should Be 0
-        $composed = [regex]::Matches($bicep, "(?m)^module \w+ 'modules/(?<f>[\w-]+\.bicep)'(?<rest>[^\r\n]*)") | Where-Object { $_.Groups['rest'].Value -notmatch 'if \(deployIntakeEngine\)' }
+        @(Get-ChildItem $coreSrc -Recurse -Filter *.cs | Where-Object { $_.FullName -notmatch '[\\/](obj|bin)[\\/]' } | Select-String -SimpleMatch 'deployIntakeEngine', 'deployRulesJob').Count | Should Be 0
+        $composed = [regex]::Matches($bicep, "(?m)^module \w+ 'modules/(?<f>[\w-]+\.bicep)'(?<rest>[^\r\n]*)") | Where-Object { $_.Groups['rest'].Value -notmatch 'if \((deployIntakeEngine|deployRulesJob)\)' }
         $files = @($script:CustomerBicep) + @($composed | ForEach-Object { Join-Path (Split-Path $script:CustomerBicep) "modules/$($_.Groups['f'].Value)" })
         $files.Count | Should BeGreaterThan 10
         $deployed = $files | ForEach-Object { [regex]::Matches((Get-Content -Raw $_), "'(Microsoft\.[A-Za-z]+)/") | ForEach-Object { $_.Groups[1].Value } } |

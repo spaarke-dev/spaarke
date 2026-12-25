@@ -29,6 +29,7 @@ import {
   type ChatUploadedFile,
 } from '../SubmitAsRequestAction';
 import { INTAKE_ERROR, NDA_REQUEST_TYPE } from '../../../services/intakeSubmitService';
+import { installLayout, uninstallLayout } from '../../../__tests__/helpers/jsdomLayout';
 
 const REQUEST_ID = '7a1c0000-0000-4000-8000-0000000000c1';
 const FILE_NAME = 'Acme NDA.docx';
@@ -55,7 +56,12 @@ function refused(status: number, errorCode: string): ApiError {
 
 type FetchMock = jest.MockedFunction<AuthenticatedFetchFn>;
 
-function renderAction(fetchMock: FetchMock, sessionId: string | null = nextSession(), sessionFileId: string | null = FILE_ID) {
+function renderAction(
+  fetchMock: FetchMock,
+  sessionId: string | null = nextSession(),
+  sessionFileId: string | null = FILE_ID,
+  fileName: string | null = FILE_NAME,
+) {
   const view = (id: string | null) => (
     <FluentProvider theme={webLightTheme}>
       <SubmitAsRequestAction
@@ -63,7 +69,7 @@ function renderAction(fetchMock: FetchMock, sessionId: string | null = nextSessi
         bffBaseUrl="https://bff.test"
         sessionId={id}
         sessionFileId={sessionFileId}
-        fileName={FILE_NAME}
+        fileName={fileName}
       />
     </FluentProvider>
   );
@@ -71,9 +77,14 @@ function renderAction(fetchMock: FetchMock, sessionId: string | null = nextSessi
   return { ...result, rerenderWith: (id: string | null) => result.rerender(view(id)) };
 }
 
+/**
+ * Opens the dialog and waits for what a user (and a screen reader) gets: the dialog in the accessibility tree.
+ * The trigger is found with `findByRole` because, after a dialog closes, tabster lifts the page's `aria-hidden` one
+ * hidden-update later (up to 250 ms); see `jsdomLayout.ts`.
+ */
 async function openDialog(user: ReturnType<typeof userEvent.setup>): Promise<void> {
-  await user.click(screen.getByRole('button', { name: /submit as a request/i }));
-  await screen.findByText('Submit for legal review');
+  await user.click(await screen.findByRole('button', { name: /submit as a request/i }));
+  await screen.findByRole('dialog', { name: 'Submit for legal review' });
 }
 
 const submitButton = () => screen.getByTestId('submit-as-request-submit');
@@ -100,6 +111,13 @@ describe('SubmitAsRequestAction', () => {
 
   beforeEach(() => {
     fetchMock = jest.fn() as FetchMock;
+    // Without browser geometry the Dialog focuses its own surface, its modalizer never activates, and tabster hides the
+    // surface (aria-hidden) 250 ms after it opens: role queries inside it then pass only on a fast machine.
+    installLayout();
+  });
+
+  afterEach(() => {
+    uninstallLayout();
   });
 
   it('renders nothing without a session or a file', () => {
@@ -110,14 +128,14 @@ describe('SubmitAsRequestAction', () => {
     expect(screen.getByRole('button', { name: /submit as a request/i })).toBeInTheDocument();
   });
 
-  it('shows the dialog with the file name, the request-type Dropdown defaulting to "Let Spaarke classify", and Submit / Cancel', async () => {
+  it('shows the dialog with the file name, the request-type Dropdown defaulting to "NDA review", and Submit / Cancel', async () => {
     const user = userEvent.setup();
     renderAction(fetchMock);
 
     await openDialog(user);
 
     expect(screen.getByTestId('submit-as-request-file')).toHaveTextContent(FILE_NAME);
-    expect(screen.getByRole('combobox')).toHaveValue('Let Spaarke classify');
+    expect(screen.getByRole('combobox')).toHaveValue('NDA review');
     expect(screen.getByRole('button', { name: 'Submit' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled();
     expect(fetchMock).not.toHaveBeenCalled();
@@ -156,24 +174,75 @@ describe('SubmitAsRequestAction', () => {
     expect(url).toBe('https://bff.test/api/intake/requests');
     expect((init as RequestInit).method).toBe('POST');
     const body = JSON.parse((init as RequestInit).body as string);
-    expect(body).toEqual({ sessionId: session, sessionFileId: FILE_ID });
+    expect(body).toEqual({ sessionId: session, sessionFileId: FILE_ID, requestType: NDA_REQUEST_TYPE });
     expect(JSON.stringify(init)).not.toContain(FILE_NAME);
     expect(keyOf(fetchMock, 0)).toMatch(/^[0-9a-f-]{36}$/);
   });
 
-  it('sends the NDA request type when "NDA review" is chosen', async () => {
+  it('lists "NDA review" first and "Let Spaarke classify" second', async () => {
+    const user = userEvent.setup();
+    renderAction(fetchMock);
+
+    await openDialog(user);
+    fireEvent.click(screen.getByRole('combobox'));
+
+    expect((await screen.findAllByRole('option')).map(o => o.textContent)).toEqual(['NDA review', 'Let Spaarke classify']);
+  });
+
+  it('sends no request type (null: the run classifies) when "Let Spaarke classify" is chosen', async () => {
     const user = userEvent.setup();
     fetchMock.mockResolvedValue(accepted());
     renderAction(fetchMock);
 
     await openDialog(user);
     fireEvent.click(screen.getByRole('combobox'));
-    fireEvent.click(await screen.findByRole('option', { name: 'NDA review' }));
-    expect(screen.getByRole('combobox')).toHaveValue('NDA review');
+    fireEvent.click(await screen.findByRole('option', { name: 'Let Spaarke classify' }));
+    expect(screen.getByRole('combobox')).toHaveValue('Let Spaarke classify');
     await user.click(submitButton());
     await screen.findByTestId('submit-as-request-success');
 
-    expect(JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string).requestType).toBe(NDA_REQUEST_TYPE);
+    expect(JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string)).not.toHaveProperty('requestType');
+  });
+
+  it('preselects "Let Spaarke classify" for a file that is not a .docx, disables "NDA review", and sends no request type', async () => {
+    const user = userEvent.setup();
+    fetchMock.mockResolvedValue(accepted());
+    renderAction(fetchMock, nextSession(), FILE_ID, 'Acme NDA.pdf');
+
+    await openDialog(user);
+    expect(screen.getByRole('combobox')).toHaveValue('Let Spaarke classify');
+    fireEvent.click(screen.getByRole('combobox'));
+    const nda = await screen.findByRole('option', { name: 'NDA review' });
+    expect(nda).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(nda);
+    expect(screen.getByRole('combobox')).toHaveValue('Let Spaarke classify');
+
+    await user.click(submitButton());
+    await screen.findByTestId('submit-as-request-success');
+    expect(JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string)).not.toHaveProperty('requestType');
+  });
+
+  it('keeps "NDA review" preselected and enabled for a .docx file, whatever the case of its extension', async () => {
+    const user = userEvent.setup();
+    renderAction(fetchMock, nextSession(), FILE_ID, 'ACME NDA.DOCX');
+
+    await openDialog(user);
+    expect(screen.getByRole('combobox')).toHaveValue('NDA review');
+    fireEvent.click(screen.getByRole('combobox'));
+    expect(await screen.findByRole('option', { name: 'NDA review' })).not.toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('explains a 400 INTAKE_NOT_REVIEWABLE: only Word (.docx) NDAs can be reviewed, choose "Let Spaarke classify"', async () => {
+    const user = userEvent.setup();
+    fetchMock.mockRejectedValue(refused(400, INTAKE_ERROR.notReviewable));
+    renderAction(fetchMock);
+
+    await openDialog(user);
+    await user.click(submitButton());
+
+    expect(await screen.findByTestId('submit-as-request-error')).toHaveTextContent(
+      "Only Word (.docx) NDAs can be reviewed. Choose 'Let Spaarke classify' to send it to the legal team.",
+    );
   });
 
   it('shows "Request {number} submitted" with a link to the request, and closes the dialog', async () => {
@@ -186,7 +255,8 @@ describe('SubmitAsRequestAction', () => {
 
     const bar = await screen.findByTestId('submit-as-request-success');
     expect(bar).toHaveTextContent('Request SR-0099 submitted');
-    const link = within(bar).getByRole('link', { name: 'Open request' });
+    // The bar appears as the dialog closes; tabster lifts the page's aria-hidden one hidden-update later (jsdomLayout.ts).
+    const link = await within(bar).findByRole('link', { name: 'Open request' });
     expect(link.getAttribute('href')).toContain('etn=sprk_servicerequest');
     expect(link.getAttribute('href')).toContain(`id=${REQUEST_ID}`);
     expect(screen.queryByText('Submit for legal review')).not.toBeInTheDocument();
@@ -307,6 +377,7 @@ describe('SubmitAsRequestAction', () => {
     [INTAKE_ERROR.containerRefused, 422],
     [INTAKE_ERROR.ownerUnresolved, 500],
     [INTAKE_ERROR.unavailable, 503],
+    [INTAKE_ERROR.notReviewable, 400],
   ];
 
   it.each(refusals)('shows an error MessageBar for %s (HTTP %i), keeps the dialog open and the action visible', async (code, status) => {

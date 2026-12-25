@@ -4,6 +4,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Tests.Api.Office;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
@@ -28,7 +29,15 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 /// </remarks>
 [Trait("status", "task-138-word-add-in-r1")]
 public class OfficeEmailReSaveFinalizationPendingTests
+    : SharedHostTest<OfficeVersionSaveSharedHost>, IClassFixture<OfficeVersionSaveSharedHost>
 {
+    // bff-test-host-sharing-r1 task 012: one host for the class; each test takes a fresh world (Fixture.UseNewWorld()), and the
+    // fixture empties the distributed and memory caches between tests, so no idempotency replay or finalization mark leaks.
+    public OfficeEmailReSaveFinalizationPendingTests(OfficeVersionSaveSharedHost fixture)
+        : base(fixture)
+    {
+    }
+
     private const string RfcId = "<CAF0-138-pending@mail.example.com>";
     private const string A = "Settlement terms.pdf";
     private const string B = "Exhibit A.pdf";
@@ -43,9 +52,8 @@ public class OfficeEmailReSaveFinalizationPendingTests
     [Fact]
     public async Task ReSave_WhileTheFirstSavesWorkerHasNotFinished_AddsNothing_AndQueuesNothing()
     {
-        var world = new OfficeVersionSaveWorld { WorkersFinishInstantly = false };
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseWorld(new OfficeVersionSaveWorld { WorkersFinishInstantly = false });
+        var client = Fixture.CreateClient();
         await FirstSave(client, world, A);
 
         // The worker is still running: no child exists yet, so every ticked attachment would read as missing.
@@ -60,11 +68,10 @@ public class OfficeEmailReSaveFinalizationPendingTests
     [Fact]
     public async Task ReSave_OnceTheFirstSavesWorkerHasFinished_AddsTheMissingAttachment()
     {
-        var world = new OfficeVersionSaveWorld { WorkersFinishInstantly = false };
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseWorld(new OfficeVersionSaveWorld { WorkersFinishInstantly = false });
+        var client = Fixture.CreateClient();
         var emlId = await FirstSave(client, world, A);
-        await factory.MarkFinalizationProcessedAsync(world.FinalizationMessageKeys.Single());
+        await Fixture.MarkFinalizationProcessedAsync(world.FinalizationMessageKeys.Single());
         world.SeedAttachmentChild(emlId, A);
 
         var response = await client.SendAsync(Post(EmailSave(new List<string> { A, B }), "after-finished"));
@@ -77,9 +84,8 @@ public class OfficeEmailReSaveFinalizationPendingTests
     [Fact]
     public async Task ReSave_WhenTheFirstSavesWorkerNeverFinished_ButTheJobIsPastTheAbandonedAge_PlansTheAddAnyway()
     {
-        var world = new OfficeVersionSaveWorld { WorkersFinishInstantly = false };
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseWorld(new OfficeVersionSaveWorld { WorkersFinishInstantly = false });
+        var client = Fixture.CreateClient();
         var emlId = await FirstSave(client, world, A);
         world.SeedAttachmentChild(emlId, A);
         world.AgeJob(world.JobRows.Keys.Single(), TimeSpan.FromMinutes(6));
@@ -95,11 +101,10 @@ public class OfficeEmailReSaveFinalizationPendingTests
     {
         // The matched job is now the ADD job: its mark is under its own message key, not the first save's. Reading the first
         // save's key would see "processed" and add B and C over documents the add worker is still creating.
-        var world = new OfficeVersionSaveWorld { WorkersFinishInstantly = false };
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseWorld(new OfficeVersionSaveWorld { WorkersFinishInstantly = false });
+        var client = Fixture.CreateClient();
         var emlId = await FirstSave(client, world, A);
-        await factory.MarkFinalizationProcessedAsync(world.FinalizationMessageKeys.Single());
+        await Fixture.MarkFinalizationProcessedAsync(world.FinalizationMessageKeys.Single());
         world.SeedAttachmentChild(emlId, A);
         (await client.SendAsync(Post(EmailSave(new List<string> { A, B }), "add-b"))).StatusCode.Should().Be(HttpStatusCode.Accepted);
         world.FinalizationPayloads.Should().HaveCount(2);
@@ -111,7 +116,7 @@ public class OfficeEmailReSaveFinalizationPendingTests
         world.FinalizationPayloads.Should().HaveCount(2, "the add job's worker has not finished");
 
         // The add worker finishes (its child exists, its mark is set): the next re-save plans what is still missing.
-        await factory.MarkFinalizationProcessedAsync(world.FinalizationMessageKeys.Last());
+        await Fixture.MarkFinalizationProcessedAsync(world.FinalizationMessageKeys.Last());
         world.SeedAttachmentChild(emlId, B);
         var afterFinished = await client.SendAsync(Post(EmailSave(new List<string> { A, B, C }), "add-c"));
 
@@ -124,11 +129,10 @@ public class OfficeEmailReSaveFinalizationPendingTests
     {
         // H1: the pane never says "added" at queue time; a worker that fails leaves the names without a child and never sets its
         // mark. Past the abandoned age, the next re-save plans the same names again.
-        var world = new OfficeVersionSaveWorld { WorkersFinishInstantly = false };
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseWorld(new OfficeVersionSaveWorld { WorkersFinishInstantly = false });
+        var client = Fixture.CreateClient();
         var emlId = await FirstSave(client, world, A);
-        await factory.MarkFinalizationProcessedAsync(world.FinalizationMessageKeys.Single());
+        await Fixture.MarkFinalizationProcessedAsync(world.FinalizationMessageKeys.Single());
         world.SeedAttachmentChild(emlId, A);
 
         var first = await client.SendAsync(Post(EmailSave(new List<string> { A, B }), "add-b-first"));

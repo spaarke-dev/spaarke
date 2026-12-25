@@ -1,0 +1,115 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-ISSUE-006",
+  "synthetic": true,
+  "channel": "emailWithAttachment",
+  "email": {
+    "from": "USPTO Patent Center Notices <no-reply@notices.uspto.example>",
+    "to": [
+      "docketing@tavistock-rune.example"
+    ],
+    "sentAt": "2026-09-09T14:23:00Z",
+    "subject": "Notice of Issue Notification - Application 18/778889",
+    "body": "Please find attached the official communication for application 18/778889.\nThe full text is in the attached PDF. No further action has been taken on our side.\n\nDocket system notice, do not reply."
+  },
+  "attachments": [
+    {
+      "fileName": "communication-006.pdf",
+      "contentType": "application/pdf",
+      "textSource": "pdfText",
+      "text": "United States Patent and Trademark Office\nNotice of Issue Notification\nDocument Code: ISSUE.NTF\nMail Date: 7 Sep 2026\nApplication No.: 18/778889\nExaminer: Tavish Ormerod    Art Unit: 2281\nApplicant: Brindlecombe Instruments Ltd\nAttorney Docket No.: MRB-2718\n\nThis application is scheduled to issue on 29 Sep 2026 with patent number 11,841,579. Corrections to the data on the issue sheet must be requested before the issue date.\n\nContinuation of earlier application 18/783,839.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+    }
+  ],
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.ISSUE.NOTIFICATION",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "documentCode",
+      "signals": [
+        {
+          "kind": "ifwDocumentCode",
+          "value": "ISSUE.NTF",
+          "span": {
+            "part": "attachment.0",
+            "start": 86,
+            "end": 95,
+            "text": "ISSUE.NTF"
+          }
+        },
+        {
+          "kind": "titlePhrase",
+          "value": "Notice of Issue Notification",
+          "span": {
+            "part": "email.subject",
+            "start": 0,
+            "end": 28,
+            "text": "Notice of Issue Notification"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-09-07",
+      "span": {
+        "part": "attachment.0",
+        "start": 107,
+        "end": 117,
+        "text": "7 Sep 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "issueDate",
+        "value": "2026-09-29",
+        "span": {
+          "part": "attachment.0",
+          "start": 301,
+          "end": 312,
+          "text": "29 Sep 2026"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "18778889",
+      "span": {
+        "part": "email.subject",
+        "start": 43,
+        "end": 52,
+        "text": "18/778889"
+      },
+      "alternates": [
+        {
+          "numberKind": "patentNumber",
+          "normalised": "11841579",
+          "span": {
+            "part": "attachment.0",
+            "start": 332,
+            "end": 342,
+            "text": "11,841,579"
+          }
+        }
+      ],
+      "distractors": [
+        {
+          "numberKind": "applicationNumber",
+          "normalised": "18783839",
+          "span": {
+            "part": "attachment.0",
+            "start": 465,
+            "end": 475,
+            "text": "18/783,839"
+          }
+        }
+      ]
+    },
+    "variant": [
+      "multi-number",
+      "day-month-date",
+      "attachment"
+    ]
+  }
+}

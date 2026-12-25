@@ -1,0 +1,30 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "XX-TEST-LOOP-WATCH-LAPSE",
+  "version": 1,
+  "title": "Loop fixture: a watch whose lapse Action is its own trigger",
+  "description": "Test fixture (task 108, for task 111). SYNTHETIC - not legal content. MUST be reported as a cycle: each lapse records XX.LOOP.WINDOW.LAPSED, which triggers a new watch, which lapses again, with no person in the chain.",
+  "ruleType": "Watch",
+  "assurance": "authored-draft",
+  "effective": { "from": "2000-01-01" },
+  "governingDate": { "kind": "actionBaseDate" },
+  "scope": { "offices": ["ANY"], "ipTypes": ["TRADEMARK"] },
+  "match": { "trigger": "XX.LOOP.WINDOW.LAPSED", "tests": [] },
+  "hitPolicy": "Unique",
+  "slot": "XX-TEST-LOOP-WATCH-LAPSE",
+  "watch": {
+    "taskType": "XX.LOOP.WINDOW",
+    "class": "Optional",
+    "gate": "Auto",
+    "closeMode": "quick",
+    "formula": [
+      { "op": "anchor", "kind": "actionBaseDate" },
+      { "op": "plus", "period": "P1M" },
+      { "op": "roll", "mode": "none" }
+    ],
+    "confirmingActions": ["XX.LOOP.EVENT.RECORDED"],
+    "lapseAction": "XX.LOOP.WINDOW.LAPSED"
+  },
+  "sources": [{ "authorityCode": "SYNTHETIC", "part": "general", "locator": "Test fixture; no authority" }]
+}

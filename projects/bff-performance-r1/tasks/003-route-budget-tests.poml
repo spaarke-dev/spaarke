@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="003" project="bff-performance-r1">
+  <metadata>
+    <title>Per-route call-count budget tests with ratchet baseline</title>
+    <phase>0 Baseline and guard</phase>
+    <gate>after 002</gate>
+    <status>completed</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Tests only (tags testing, integration-test); creates new test files</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Test authoring on a helper built in 002, with explicit routes</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>B</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>002</deps>
+    <tags>testing, integration-test, bff-api</tags>
+    <estimated-effort>3-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add one call-count budget test per hot route (matter create, document create, attach, send) on the route call profile from task 002, with a checked-in ratchet baseline, so a later change cannot add calls or duplicate metadata reads unnoticed (spec FR-08).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in BFF integration tests.</role>
+  <goal>Budget tests for the four routes pass on current master code; a ratchet baseline file records each route's counts; raising a count fails the test unless the baseline is changed in the same PR.</goal>
+
+  <context>
+    <background>Spec FR-08 and assessment §5 item 2. `index-file` is not budgeted: after task 030/031 the wizards no longer call it. Task 021 (send) and 010 (owner lookups) lower the send's counts later; lowering is allowed and the baseline is updated by those tasks.</background>
+    <relevant-files>
+      <file role="canonical-reference">tests/integration/data-mutation/Signals/DecisionCommitCallProfile.cs</file>
+      <file role="new">tests/integration/performance/RouteCallBudgetTests.cs (or the folder TEST-ARCHITECTURE.md names for cross-route integration tests)</file>
+      <file role="new">tests/integration/performance/route-call-budgets.json</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="002" status="pending">The route call profile</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-038">Each budget test drives the real endpoint through the WebApplicationFactory fixture; no unit test of a handler against mocked facades.</constraint>
+    <constraint source="project">This task changes test code and the baseline file only; no file under src/ is modified.</constraint>
+    <constraint source="project">The baseline records today's counts per route; if a route has duplicate metadata reads today, record the count (do not assert zero yet) and file it via /project-defer-issue-tracking unless task 011 covers it.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>tests/CLAUDE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>docs/assessments/bff-performance-2026-12.md</file>
+    </files>
+    <patterns>
+      <pattern name="ratchet baseline" location="root CLAUDE.md §16 Enforcement ladder">New violations fail; known ones are listed and worked down.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Find the existing integration fixtures that can drive each route (child-record create for sprk_matter and sprk_document, document attach, communications send).</step>
+    <step order="2">Write one test per route asserting Dataverse/Graph/Service Bus counts ≤ the baseline entry and duplicate metadata reads ≤ the baseline entry (zero where today is zero).</step>
+    <step order="3">Write the baseline file with today's counts and a header line on how to change it (same PR, reviewer sees it).</step>
+    <step order="4">Show the ratchet fires: temporarily lower one baseline value, confirm the test fails, restore.</step>
+    <step order="5">Run the tests; all pass.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If a route cannot be driven end to end in the integration fixture without new production seams, STOP and report the route rather than mocking around it.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan row 1: `DecisionCommitCallProfile` (generalised in 002); CAPABILITY-INDEX: no row for route budget tests (grep "CallBudget|call budget" in tests/ → none).</existing>
+    <extension>No — the profile is the extended piece; these are the per-route tests that use it, which do not exist anywhere.</extension>
+    <cost-of-doing-nothing>A change can re-add serial Dataverse calls or duplicate metadata reads to the create, attach or send routes with no test failing; today's regressions were only found by a manual App Insights trace.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">dotnet test</tool>
+  </tools>
+
+  <outputs>
+    <output type="test">tests/integration/performance/RouteCallBudgetTests.cs (path per TEST-ARCHITECTURE.md)</output>
+    <output type="test">tests/integration/performance/route-call-budgets.json</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Four budget tests exist (matter create, document create, attach, send) and pass on current code.</criterion>
+    <criterion testable="true">Each test reads its limits from the checked-in baseline file.</criterion>
+    <criterion testable="true">Ratchet: a call count above the baseline fails the test (demonstrated once, then restored).</criterion>
+    <criterion testable="true">Duplicate metadata reads are asserted per route against the baseline.</criterion>
+    <criterion testable="true">Negative: no file under src/ changed.</criterion>
+    <criterion testable="true">Test scope: the four routes and the ratchet demonstration; anything beyond that needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Completed 2026-12-08. Four budget tests (matter create, document create, attach, send) on the route call profile, one ratchet baseline file, and the ratchet's controls. Placed under tests/integration/data-mutation/ (a KEEP path that already compiles into Sprk.Bff.Api.Tests), not tests/integration/performance/, which is no KEEP path and compiles nowhere. Details, per-route numbers and known limits: projects/bff-performance-r1/notes/task-003-notes.md.
+rework: none task 003</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

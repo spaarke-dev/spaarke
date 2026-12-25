@@ -136,36 +136,4 @@ describe('SdapApiClient', () => {
       });
     });
   });
-
-  // field-mapping-server-write-path-r1 task 035 (FR-40): the server's index-file request has no index member; the index
-  // follows the document's content type. The client never names one, even when a caller hands it a stale extra member.
-  describe('indexFile', () => {
-    it('posts a body with no searchIndexName key, even when the request object carries one', async () => {
-      const bodies: Array<Record<string, unknown>> = [];
-      const client = new SdapApiClient({
-        baseUrl: 'https://api.example.com',
-        authenticatedFetch: async (_url: string, init?: RequestInit) => {
-          bodies.push(JSON.parse(String(init?.body)));
-          return {
-            ok: true,
-            status: 200,
-            json: async () => ({ success: true, chunksIndexed: 1 }),
-          } as unknown as Response;
-        },
-      });
-
-      const request = {
-        driveId: 'b!drive',
-        itemId: '01ITEM',
-        fileName: 'a.docx',
-        tenantId: 'tenant-1',
-        searchIndexName: 'a-stale-index',
-      } as Parameters<SdapApiClient['indexFile']>[0];
-      const result = await client.indexFile(request);
-
-      expect(result.success).toBe(true);
-      expect(Object.keys(bodies[0])).not.toContain('searchIndexName');
-      expect(JSON.stringify(bodies[0])).not.toContain('a-stale-index');
-    });
-  });
 });

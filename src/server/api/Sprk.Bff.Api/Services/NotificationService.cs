@@ -73,6 +73,11 @@ public sealed class NotificationService
     /// app's notification bell turns into a link. Omitted, the card has no link (the earlier behaviour, kept for every
     /// caller that does not pass it); <c>actionUrl</c> itself is read only by Spaarke surfaces such as the Daily Briefing.
     /// </param>
+    /// <param name="kind">
+    /// Optional bell kind (bff-performance-r1 FR-02), written into the <c>data</c> JSON as <c>kind</c> with its wire value
+    /// (<see cref="Notifications.Envelopes.NotificationKindJsonConverter"/>), so a surface can tell the bell apart without
+    /// reading its text. Omitted, <c>data</c> carries no kind (every earlier caller).
+    /// </param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The ID of the created appnotification record.</returns>
     /// <exception cref="ArgumentNullException">Thrown when userId is empty or title is null/empty.</exception>
@@ -87,6 +92,7 @@ public sealed class NotificationService
         Guid? regardingId = null,
         Dictionary<string, object?>? aiMetadata = null,
         string? actionTitle = null,
+        Notifications.Envelopes.NotificationKind? kind = null,
         CancellationToken cancellationToken = default)
     {
         if (userId == Guid.Empty)
@@ -134,9 +140,9 @@ public sealed class NotificationService
             }
 
             // Action data with deep link
-            if (!string.IsNullOrWhiteSpace(actionUrl) || regardingId.HasValue || aiMetadata is not null)
+            if (!string.IsNullOrWhiteSpace(actionUrl) || regardingId.HasValue || aiMetadata is not null || kind.HasValue)
             {
-                var actionData = BuildActionData(actionUrl, regardingId, category, aiMetadata, actionTitle);
+                var actionData = BuildActionData(actionUrl, regardingId, category, aiMetadata, actionTitle, kind);
                 entity["data"] = JsonSerializer.Serialize(actionData, JsonOptions);
             }
 
@@ -194,9 +200,16 @@ public sealed class NotificationService
         Guid? regardingId,
         string? category,
         Dictionary<string, object?>? aiMetadata,
-        string? actionTitle)
+        string? actionTitle,
+        Notifications.Envelopes.NotificationKind? kind)
     {
         var data = new Dictionary<string, object?>();
+
+        if (kind.HasValue)
+        {
+            // Boxed enum: System.Text.Json serializes it through NotificationKindJsonConverter (its wire value).
+            data["kind"] = kind.Value;
+        }
 
         if (!string.IsNullOrWhiteSpace(actionUrl))
         {

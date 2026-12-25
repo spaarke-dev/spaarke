@@ -97,7 +97,7 @@ function global:Invoke-RestMethod {
             DefaultValue = $false; Targets = @($a.Target)
         }
         if ($a.Type -eq 'Picklist') {
-            $opts = if ($a.Global) { @(@(100000000, 'Procedure source'), @(100000001, 'Invoice PDF'), @(100000002, 'Invoice supporting file'), @(100000003, 'Export file')) } else { @(@(100000000, 'Not yet servable'), @(100000001, 'Servable'), @(100000002, 'Removed')) }
+            $opts = if ($a.Global) { @(@(100000000, 'Procedure source'), @(100000001, 'Invoice PDF'), @(100000002, 'Invoice supporting file'), @(100000003, 'Export file'), @(100000004, 'Import report'), @(100000005, 'Rules release bundle'), @(100000006, 'Rules simulation report')) } else { @(@(100000000, 'Not yet servable'), @(100000001, 'Servable'), @(100000002, 'Removed')) }
             $o | Add-Member -NotePropertyName OptionSet -NotePropertyValue ([pscustomobject]@{ IsGlobal = [bool]$a.Global; Name = $(if ($a.Global) { 'sprk_storedfilepurpose' } else { 'x' }); Options = @($opts | ForEach-Object { [pscustomobject]@{ Value = $_[0]; Label = (New-FakeLabel $_[1]) } }) })
         }
         return $o
@@ -120,7 +120,7 @@ function global:Invoke-RestMethod {
     }
     if ($p -match "^RelationshipDefinitions\(SchemaName='") { New-FakeNotFound }
     if ($p -match "^GlobalOptionSetDefinitions\(Name='sprk_storedfilepurpose'\)") {
-        return [pscustomobject]@{ MetadataId = 'os-1'; Options = @(@(@(100000000, 'Procedure source'), @(100000001, 'Invoice PDF'), @(100000002, 'Invoice supporting file'), @(100000003, 'Export file')) | ForEach-Object { [pscustomobject]@{ Value = $_[0]; Label = (New-FakeLabel $_[1]) } }) }
+        return [pscustomobject]@{ MetadataId = 'os-1'; Options = @(@(@(100000000, 'Procedure source'), @(100000001, 'Invoice PDF'), @(100000002, 'Invoice supporting file'), @(100000003, 'Export file'), @(100000004, 'Import report'), @(100000005, 'Rules release bundle'), @(100000006, 'Rules simulation report')) | ForEach-Object { [pscustomobject]@{ Value = $_[0]; Label = (New-FakeLabel $_[1]) } }) }
     }
     # The ontology writer business unit (OntologyWriterUnit.ps1) does not exist in this world: nothing to leave out.
     if ($p -like 'businessunits?*') { return [pscustomobject]@{ value = @() } }

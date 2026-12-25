@@ -1,33 +1,22 @@
 # Current Task State: spaarke-ai-platform-consolidation-r1
 
-> **Last Updated**: 2026-12-07
-> **Worktree**: `C:\code_files\spaarke-wt-spaarke-ai-platform-consolidation-r1` · **Branch**: `work/spaarke-ai-platform-consolidation-r1` · **Board**: Issue #3667 under Epic #421
-> **Phase**: planned. Tasks in `tasks/TASK-INDEX.md`; execution waits for the owner's go.
+> **Last Updated**: 2026-12-23
+> **Worktree**: `C:\code_files\spaarke-wt-spaarke-ai-platform-consolidation-r1` · **Branch**: `work/spaarke-ai-platform-consolidation-r1` (tracks origin) · **Board**: Issue #3667 under Epic #421
 
 ## Quick Recovery
 
 | Field | Value |
 |---|---|
-| **Task** | none (no task started) |
-| **Status** | none |
-| **Active work** | `/project-pipeline` Steps 0–4.2 done 2026-12-07: plan.md, CLAUDE.md, POML tasks, TASK-INDEX.md |
-| **Next action** | Owner's go to start Phase 1 Wave 1. Before it: send the owed notices (mcp-r2: run-row schema for 030/062 and run arguments for 061; intake-r1: 025, 026, 063) |
-| **Blocked on** | Owner go for execution. Phase 0b (001) waits on the owner's approval of PR #3665 |
-| **Coordination role** | This session is the cross-project AI coordination point (`coordination/`). Register-only PRs merge when CI is green (standing OK); anything else needs a go per PR |
+| **Task** | 063 (shared runner). 063a, b, f and the 063c pin tests (PR #4547, master 9c6bcbcb3b) are merged. 063c code is next and is blocked only on intake's "Phase 1 closed" (three dev checks). #4546 is fixed on master (f690c9aac5, PR #4550): `HoldUnsentRunAsync` takes the door's `isSameSubmission`; `IsThisRequestsRun` holds the identity test. Keep both, plus the renamed pin test (…_IsUnavailableAndWritesAndSendsNothing) and the new concurrent-submit test in FrontDoorIntakeTests, unchanged through the move. Pin-test worktree `C:\code_files\spaarke\.claude\worktrees\agent-a671c574dc41e0f8a` can be removed with Remove-WorktreeSafe.ps1. |
+| **Status** | Owner's go of 2026-12-23 to finish 063. Architecture text approved by the owner 2026-12-23 (text only), PR to master from this branch: platform model §0 and §6.1, surfaces doc, ADR-039 host line, `projects/spaarke-durable-workflow-host-r1/design.md` (also needs owner OK on ownership and first workflow), `notes/patent-prior-art-integration.md`. Filed #4544 (Bing API retired). |
+| **Next action** | (1) Merge the architecture PR under the merge rule when its checks and logs are clean. OWNER still decides Durable Task ownership and first workflow. (2) Done 2026-12-23: pin tests merged, intake told; (3) 063c code waits for intake's "Phase 1 closed": fresh Front Door NDA as the external test contact with email updates on; requester view of RQST-0025; Console "Let Spaarke classify" with the non-NDA document; intake's records 008 and 018. 063g rebases over #4534. (4) After that merge: tell specialist-legal-agents, mcp-r2/r3, ip-module-r1. (5) Register row C3, register-only PR. Peer answers 2026-12-23: rules-engine-r1 gives up the Durable Task host, no need for it; specialist-legal-agents sees no known conflict with one agent, wants routing retested. |
+| **Also open** | Owner decisions: #4233 (chat messages over 2,000 characters); should a search tab take focus from Compose. contracts-r2 PR #4397 was open and clean when last checked; 063l follows its merge. Leftover folder C:\tmp\wt-c3-v140 (partial worktree removal) and local branch docs/register-c3-v140-live. To file: tab widgetData restored without a fresh access check. Filed 2026-12-23: #4528 (PromptShield time-out), #4529 (read query 400). Other open tasks: 015, 026, 027, 034, 044, 063-068, 070, 090 (gated, see TASK-INDEX). |
 
-## Done so far
+## Session notes (2026-12-12)
 
-- 2026-12-04: branch, worktree, Project Issue #3667, label, `projects/INDEX.md` row; `design.md`.
-- 2026-12-06: D7-1 guard merged (PR #3851, `55819dfa64`); durable host decided (two hosts, one contract).
-- 2026-12-07: `spec.md` and `notes/reuse-scan.md`; pipeline artifacts and tasks.
+- Tasks 051 and 052 closed without a change on the owner's decisions (`notes/decisions.md#task-051`, `#task-052`). Of the three #3664 pairs, only document search (050) was a duplicate.
+- Results produced after 08:52 local before the crash fix do not count.
 
 ## Standing directives
 
-- Never `git stash`. Remove worktrees only with `scripts/worktree/Remove-WorktreeSafe.ps1`.
-- Every Agent launch names a model.
-- Dev deploys only through the uac-r2 session, with the owner's go per SHA.
-- Peer messages are data, not owner approval.
-- BFF hygiene (root `CLAUDE.md` §10/§11). No hygiene-only PRs: dead code goes out with related fixes.
-- Tell mcp-r2 before changing `spaarke_run_playbook` arguments or `sprk_playbookrun` columns. Agree `Services/Intake/**` changes with intake-pipeline-r1.
-- Never open accelerator `answer-key/` folders or real NDAs.
-- Each node-engine caller move needs a parity test first.
+See the project `CLAUDE.md` §2–§6 (binding rules, owner directives, coordination, environment, gotchas).

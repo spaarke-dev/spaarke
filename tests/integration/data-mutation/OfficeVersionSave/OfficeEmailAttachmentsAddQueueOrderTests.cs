@@ -6,6 +6,7 @@ using System.Text.Json.Nodes;
 using FluentAssertions;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Tests.Api.Office;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
@@ -23,7 +24,15 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 /// </remarks>
 [Trait("status", "task-141-word-add-in-r1")]
 public class OfficeEmailAttachmentsAddQueueOrderTests
+    : SharedHostTest<OfficeVersionSaveSharedHost>, IClassFixture<OfficeVersionSaveSharedHost>
 {
+    // bff-test-host-sharing-r1 task 011: one host for the class; each test takes a fresh world (Fixture.UseNewWorld()), and the
+    // fixture empties the distributed cache between tests, so the IdempotencyFilter replays nothing an earlier test cached.
+    public OfficeEmailAttachmentsAddQueueOrderTests(OfficeVersionSaveSharedHost fixture)
+        : base(fixture)
+    {
+    }
+
     private const string RfcId = "<CAF0-141-queue-order@mail.example.com>";
     private const string ConversationOfTheSavedEmail = "AAQkADconversation-queue-order";
     private const string A = "Settlement terms.pdf";
@@ -42,9 +51,8 @@ public class OfficeEmailAttachmentsAddQueueOrderTests
     [Fact]
     public async Task Add_RecordsTheQueuedState_BeforeItQueuesTheWorkersMessage()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var emlId = await FirstSaveWithChildren(client, world, A);
 
         (int? Status, string? Stage)? atQueueTime = null;
@@ -67,9 +75,8 @@ public class OfficeEmailAttachmentsAddQueueOrderTests
     [InlineData(Completed, "AttachmentsAdded")]
     public async Task Add_WhoseWorkerFinishesBeforeTheSaveReturns_KeepsTheWorkersOutcome(int workerStatus, string workerStage)
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var emlId = await FirstSaveWithChildren(client, world, A);
 
         // The worker picks the message up and records its outcome on the job's row (UploadFinalizationWorker) before the
@@ -88,9 +95,8 @@ public class OfficeEmailAttachmentsAddQueueOrderTests
     [Fact]
     public async Task Add_WhoseQueueThrows_DoesNotLeaveTheJobCompletedOrQueued_AndAnswersTheGenericSaveError()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var emlId = await FirstSaveWithChildren(client, world, A);
         world.OnFinalizationSend = _ => throw new InvalidOperationException("Test: Service Bus refused the message.");
 

@@ -1,6 +1,7 @@
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.FieldMapping;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 
 namespace Sprk.Bff.Api.Services.Dataverse.FieldMapping;
@@ -12,7 +13,7 @@ namespace Sprk.Bff.Api.Services.Dataverse.FieldMapping;
 /// <c>FieldMappingPushFamily.PreviewAsync</c>, ordinary and family mode) and Repair (<c>RecordCreationService.RepairMappingAsync</c>).
 /// </summary>
 /// <remarks>
-/// <para><b>The rule.</b> (a) On every document, its parent document and the communication it comes from
+/// <para><b>The rule.</b> (a) On every document, its parent document, the communication it comes from and its source type
 /// (<see cref="AlwaysRefusedColumns"/>) are never a mapping target. (b) On an <b>email document</b> (an archived <c>.eml</c> or an
 /// attachment of an email communication), none of its record lookups (<see cref="DocumentLinkFields.All"/>: the direct matter,
 /// project, invoice and work assignment, every <c>sprk_related*</c>, and <c>sprk_email</c>) is a mapping target either: the
@@ -32,35 +33,29 @@ namespace Sprk.Bff.Api.Services.Dataverse.FieldMapping;
 /// <c>RecordCreationService.IsCopyInvariantColumn</c> (create only). Extension: none of them sees the target row on all three
 /// surfaces. Cost of doing nothing: a push or Repair could rewrite an email document's lookups and move it away from its
 /// communication's filing. Static, no registration (ADR-010).</para>
+/// <para><b>The predicates are shared</b> (data-onboarding task 015 slice 4d-4): <see cref="EmailDocumentMappingRule"/> holds them, and
+/// the members here are its calls; this class keeps the marker read.</para>
 /// </remarks>
 internal static class EmailDocumentMappingTargets
 {
     /// <summary>The stable code carried by every skip this predicate decides.</summary>
-    internal const string ReasonCode = "field_mapping.email_document_link_not_mapped";
+    internal const string ReasonCode = EmailDocumentMappingRule.ReasonCode;
 
     /// <summary>The table the rule is about.</summary>
     internal const string DocumentTable = ExternalDocumentNarrowing.DocumentTable;
 
-    /// <summary>The document's link to its parent document and to the communication it comes from: never a mapping target, on any
-    /// document.</summary>
-    internal static readonly IReadOnlySet<string> AlwaysRefusedColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-    {
-        ExternalDocumentNarrowing.ParentDocumentAttribute,
-        ExternalDocumentNarrowing.RelatedCommunicationAttribute,
-    };
+    /// <summary>The document's link to its parent document and to the communication it comes from, and its source type: never a
+    /// mapping target, on any document. The source type (uac-r2 review, 2026-12-15) decides whether a document linked to a
+    /// communication is one of its email attachments (<see cref="Sprk.Bff.Api.Services.Communication.EmailDocumentClassifier"/>),
+    /// so a rule writing it would reclassify an email document, or make an ordinary one move with a communication.</summary>
+    internal static readonly IReadOnlySet<string> AlwaysRefusedColumns = EmailDocumentMappingRule.AlwaysRefusedColumns;
 
     /// <summary>The columns never a mapping target on an email document: every record lookup of <see cref="DocumentLinkFields.All"/>
     /// and <see cref="AlwaysRefusedColumns"/>. Derived from the one link vocabulary, so a new link is covered without an edit.</summary>
-    internal static readonly IReadOnlySet<string> EmailDocumentRefusedColumns = new HashSet<string>(
-        DocumentLinkFields.LogicalNames.Concat(AlwaysRefusedColumns), StringComparer.OrdinalIgnoreCase);
+    internal static readonly IReadOnlySet<string> EmailDocumentRefusedColumns = EmailDocumentMappingRule.EmailDocumentRefusedColumns;
 
     /// <summary>The columns that make a document an email document (<see cref="IsEmailDocument"/>).</summary>
-    internal static readonly IReadOnlyList<string> MarkerColumns =
-    [
-        ExternalDocumentNarrowing.EmailArchiveField,
-        ExternalDocumentNarrowing.RelatedCommunicationAttribute,
-        ExternalDocumentNarrowing.ParentDocumentAttribute,
-    ];
+    internal static readonly IReadOnlyList<string> MarkerColumns = EmailDocumentMappingRule.MarkerColumns;
 
     /// <summary>The most ids one marker query names (keeps the request short; the push preview's chunk size).</summary>
     internal const int IdsPerQuery = 50;
@@ -70,14 +65,8 @@ internal static class EmailDocumentMappingTargets
     /// (<paramref name="isEmailDocument"/>) or is not an email document. Names are compared trimmed and case-insensitively, and a
     /// bind key or <c>_x_value</c> form reads as its column. Any table but <c>sprk_document</c>: false. Pure.
     /// </summary>
-    internal static bool Refuses(string? table, string? column, bool isEmailDocument)
-    {
-        if (!IsDocumentTable(table) || string.IsNullOrWhiteSpace(column))
-            return false;
-
-        var name = Sprk.Bff.Api.Services.Access.SecureRootInheritance.NormalizeColumn(column.Trim());
-        return AlwaysRefusedColumns.Contains(name) || (isEmailDocument && EmailDocumentRefusedColumns.Contains(name));
-    }
+    internal static bool Refuses(string? table, string? column, bool isEmailDocument) =>
+        EmailDocumentMappingRule.Refuses(table, column, isEmailDocument);
 
     /// <summary>Whether a rule onto <paramref name="column"/> of <paramref name="table"/> is refused on SOME row (an email
     /// document at least), so a surface knows it has to tell its rows apart before it writes. Pure.</summary>
@@ -88,29 +77,7 @@ internal static class EmailDocumentMappingTargets
     /// <c>sprk_isemailarchive</c> true, or <c>sprk_relatedcommunication</c> or <c>sprk_parentdocument</c> set. A column the row
     /// does not hold reads as not set; a value of any other kind than a flag or a lookup reads as set (fail closed). Pure.
     /// </summary>
-    internal static bool IsEmailDocument(Entity row)
-    {
-        ArgumentNullException.ThrowIfNull(row);
-        foreach (var column in MarkerColumns)
-        {
-            if (!row.Attributes.TryGetValue(column, out var value))
-                continue;
-
-            var set = value switch
-            {
-                null => false,
-                bool flag => flag,
-                EntityReference reference => reference.Id != Guid.Empty,
-                Guid id => id != Guid.Empty,
-                string text => !string.IsNullOrWhiteSpace(text) && !string.Equals(text.Trim(), "false", StringComparison.OrdinalIgnoreCase),
-                _ => true,
-            };
-            if (set)
-                return true;
-        }
-
-        return false;
-    }
+    internal static bool IsEmailDocument(Entity row) => EmailDocumentMappingRule.IsEmailDocument(row);
 
     /// <summary>
     /// The ids among <paramref name="ids"/> that are email documents, read APP-ONLY (the link columns can be field-secured, so a
@@ -180,10 +147,5 @@ internal static class EmailDocumentMappingTargets
 
     /// <summary>The warning naming a rule (or its value) skipped under this rule: the target column and the code, never a
     /// value. The same words on every surface.</summary>
-    internal static string SkipWarning(string column) =>
-        $"Field-mapping rule targeting \"{column}\" was skipped for an email document: an email document's record links follow " +
-        $"its email and are not set by a field-mapping rule ({ReasonCode}).";
-
-    private static bool IsDocumentTable(string? table) =>
-        string.Equals(table?.Trim(), DocumentTable, StringComparison.OrdinalIgnoreCase);
+    internal static string SkipWarning(string column) => EmailDocumentMappingRule.SkipWarning(column);
 }

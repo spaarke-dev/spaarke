@@ -19,7 +19,7 @@ import { FormWizardHostRoot } from './FormWizardHostRoot';
  * attribute (a visible footer would break "renders nothing", task 060 UI test 1).
  */
 // Not exported: pcf-scripts allows exactly one export in this module ([pcf-1023]).
-const CONTROL_VERSION = '1.0.0';
+const CONTROL_VERSION = '1.0.1';
 
 export class FormWizardHost implements ComponentFramework.ReactControl<IInputs, IOutputs> {
   public init(

@@ -12,6 +12,7 @@ import type { ICreateRecordWizardConfig, IFinishContext } from '../../CreateReco
 import type { IDataService } from '../../../types/serviceInterfaces';
 import { TodoWizardDialog } from '../TodoWizardDialog';
 import { SPRK_TODO_CHANNEL_NAME, SPRK_TODO_CREATED } from '../todoWizardHostSupport';
+import { EMPTY_COMPOSED_EMAIL } from '../../EmailComposer/composeOnlySend';
 
 const mockShell: { config?: ICreateRecordWizardConfig } = {};
 jest.mock('../../CreateRecordWizard', () => ({
@@ -113,5 +114,82 @@ describe('TodoWizardDialog — onFinish creates through the BFF route', () => {
     await expect(mockShell.config!.onFinish(finishContext())).rejects.toThrow(/You may not create this/);
     expect(dataService.createRecord).not.toHaveBeenCalled();
     expect(posted).toEqual([]);
+  });
+
+  // bff-performance-r1 FR-03 (task 033): the dialog hands the Finish email to the create, which sends it as soon as its
+  // inputs exist; the dialog shows the email's warnings after the create's own, as it did when it sent the email itself.
+  describe('the Finish email', () => {
+    const sends: Array<Record<string, unknown>> = [];
+    function bff(sendStatus: number) {
+      sends.length = 0;
+      return jest.fn(async (url: string, init?: RequestInit) => {
+        if (String(url).endsWith('/api/communications/send')) {
+          sends.push(JSON.parse(String(init?.body)));
+          return {
+            ok: sendStatus < 300,
+            status: sendStatus,
+            json: async () => (sendStatus < 300 ? { communicationId: 'c-1' } : {}),
+            text: async () => (sendStatus < 300 ? '' : JSON.stringify({ title: 'Failed', status: sendStatus })),
+          } as unknown as Response;
+        }
+        return {
+          ok: true,
+          status: 201,
+          json: async () => ({ id: NEW_ID, warnings: ['create warning'] }),
+          text: async () => '',
+        } as unknown as Response;
+      });
+    }
+    function open(fetchMock: jest.Mock) {
+      renderWithProviders(
+        <TodoWizardDialog
+          open
+          onClose={jest.fn()}
+          dataService={makeDataService() as unknown as IDataService}
+          authenticatedFetch={fetchMock as never}
+          bffBaseUrl="https://bff.example.test"
+        />
+      );
+    }
+    const withEmail = (selectedActions: string[], to: Array<{ email: string }>): IFinishContext =>
+      ({
+        ...finishContext(),
+        selectedActions,
+        followOn: { email: { ...EMPTY_COMPOSED_EMAIL, to, subject: 'About the to do' } },
+      }) as unknown as IFinishContext;
+
+    beforeEach(() => jest.spyOn(console, 'error').mockImplementation(() => undefined));
+    afterEach(() => jest.restoreAllMocks());
+
+    it('is sent once, filed under the new to do, when Send Email is chosen with a recipient', async () => {
+      const fetchMock = bff(200);
+      open(fetchMock);
+
+      const success = await mockShell.config!.onFinish(withEmail(['send-email'], [{ email: 'a@example.test' }]));
+
+      expect(sends).toHaveLength(1);
+      expect(sends[0].associations).toEqual([expect.objectContaining({ entityType: 'sprk_todo', entityId: NEW_ID })]);
+      expect(success.warnings).toEqual(['create warning']);
+    });
+
+    it('a failed send is shown after the create’s own warnings', async () => {
+      const fetchMock = bff(500);
+      open(fetchMock);
+
+      const success = await mockShell.config!.onFinish(withEmail(['send-email'], [{ email: 'a@example.test' }]));
+
+      expect(sends).toHaveLength(1);
+      expect(success.warnings).toHaveLength(2);
+      expect(success.warnings![0]).toBe('create warning');
+    });
+
+    it('is not sent without a recipient, or when Send Email is not chosen (negative)', async () => {
+      const fetchMock = bff(200);
+      open(fetchMock);
+      await mockShell.config!.onFinish(withEmail(['send-email'], []));
+      await mockShell.config!.onFinish(withEmail([], [{ email: 'a@example.test' }]));
+
+      expect(sends).toHaveLength(0);
+    });
   });
 });

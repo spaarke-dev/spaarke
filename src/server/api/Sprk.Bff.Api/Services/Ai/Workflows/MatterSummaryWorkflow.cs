@@ -46,7 +46,11 @@ namespace Sprk.Bff.Api.Services.Ai.Workflows;
 /// The document rows are then trimmed by <see cref="InternalPlaneDocumentNarrowing.ForCallerAsync"/>, as every internal-plane
 /// document list is. Finance is read only when THE matter finance rule allows the caller
 /// (<see cref="FinanceAuthorizationFilter.AuthorizeMatterFinanceReadAsync"/>, the rule of the REST summary route and of
-/// <c>spaarke_get_matter_finance</c>); then <see cref="IFinanceSummaryService"/> is called as those callers call it. A matter
+/// <c>spaarke_get_matter_finance</c>); then <see cref="IFinanceSummaryService"/> is called as those callers call it. <b>The summary never
+/// carries spend, budget or utilization alerts</b> (ebilling-r1 task 201, owner decision 2026-12-15): the narrative is saved onto the matter as
+/// the card's summary, a store every reader of the matter shares, and alerts are per caller (what one caller may see another may not), so the
+/// workflow reads none and the narrator is told nothing about them (never "no alerts"). Per-caller alerts are offered only by
+/// <c>spaarke_get_matter_finance</c>, which never saves them. A matter
 /// the caller cannot read and one that does not exist fail alike. A secondary section that cannot be read is marked
 /// unavailable in the input (the prompt says not to infer from it) rather than failing the whole summary, EXCEPT when the
 /// caller's token could not be exchanged (<see cref="DataverseUserClientErrorCodes.OboExchangeFailed"/>) on any caller read:
@@ -58,6 +62,7 @@ namespace Sprk.Bff.Api.Services.Ai.Workflows;
 /// <para><b>ADR-015.</b> Logs carry ids, counts, error codes and timings, never row content.</para>
 /// <para>Non-sealed only for the ADR-032 kill-switch peer <see cref="NullMatterSummaryWorkflow"/> (compound AI gate OFF).</para>
 /// </remarks>
+[WorkflowHost(WorkflowHost.InRequest)] // Task 061 (FR-26): runs inside the request; no fan-out, no timer.
 public class MatterSummaryWorkflow : ICodedWorkflow
 {
     /// <summary>The prompted Action that narrates the collected facts (<c>sprk_analysisaction.sprk_actioncode</c>).</summary>
@@ -90,7 +95,6 @@ public class MatterSummaryWorkflow : ICodedWorkflow
     // breaks the bound fails the test suite rather than a run.
     internal const int MaxEvents = 20;
     internal const int MaxDocuments = 20;
-    internal const int MaxSignals = 10;
     internal const int MaxPeoplePerRole = 2;
     internal const int MaxNameChars = 160;
     internal const int MaxCodeChars = 60;
@@ -529,10 +533,10 @@ public class MatterSummaryWorkflow : ICodedWorkflow
     };
 
     /// <summary>
-    /// The finance totals the model may see: spend, budget, variance, velocity, and the active signals' type and severity. The
-    /// signal message and the recent invoice rows are left out, as <c>spaarke_get_matter_finance</c> leaves them out (ADR-015).
-    /// An empty signal list is passed as nothing (null, omitted from the operand), not as <c>[]</c>: the summary has no read of spend or
-    /// budget alerts yet (EB-D-277; task 201 adds one), so an empty list means "not known", and the narrator must not report "no alerts".
+    /// The finance totals the model may see: spend, budget, variance and velocity. Never alerts, and never the summary's own
+    /// <see cref="FinanceSummaryDto.ActiveSignals"/> (not read at all): the narrative is saved to the matter for every reader, and alerts are
+    /// per caller (ebilling-r1 task 201, owner decision 2026-12-15). So the facts and the operand have no alert member, and the narrator says
+    /// nothing about alerts. The recent invoice rows are left out too (ADR-015).
     /// </summary>
     internal static FinanceSection BuildFinance(FinanceSummaryDto? summary) =>
         summary is null
@@ -542,13 +546,7 @@ public class MatterSummaryWorkflow : ICodedWorkflow
                 summary.CurrentSpend,
                 summary.Budget,
                 summary.BudgetVariance,
-                summary.VelocityPct,
-                summary.ActiveSignals.Count == 0
-                    ? null
-                    : summary.ActiveSignals
-                        .Take(MaxSignals)
-                        .Select(s => new SignalFact(Clip(s.SignalType, MaxCodeChars) ?? "", Clip(s.Severity, MaxCodeChars) ?? ""))
-                        .ToList());
+                summary.VelocityPct);
 
     /// <summary>The prompt operand: the collected facts as camelCase JSON, nulls omitted.</summary>
     internal static JsonElement ToOperand(MatterSummaryInput input) =>
@@ -736,8 +734,7 @@ public class MatterSummaryWorkflow : ICodedWorkflow
         decimal? CurrentSpend = null,
         decimal? Budget = null,
         decimal? BudgetVariance = null,
-        decimal? VelocityPct = null,
-        IReadOnlyList<SignalFact>? ActiveSignals = null)
+        decimal? VelocityPct = null)
     {
         /// <summary>What <see cref="VelocityPct"/> measures, passed beside it to the narrator (ebilling-r1 task 198). The summary's velocity is
         /// month to date, so early in a month it reads low (a "fall" that is only the month not being over yet). The narrator's prompt does
@@ -749,8 +746,6 @@ public class MatterSummaryWorkflow : ICodedWorkflow
         /// <summary>The basis of <see cref="VelocityPct"/>: present exactly when the velocity is (null is omitted from the operand).</summary>
         public string? VelocityBasis => VelocityPct is null ? null : VelocityBasisText;
     }
-
-    internal sealed record SignalFact(string Type, string Severity);
 
     internal sealed record EventsSection(bool Available, IReadOnlyList<EventFact> Items)
     {

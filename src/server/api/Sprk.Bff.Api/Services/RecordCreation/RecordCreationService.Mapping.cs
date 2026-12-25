@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.FieldMapping;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Access;
@@ -102,6 +103,11 @@ internal sealed partial class RecordCreationService
         /// (<see cref="SourceIsCallersFilingRecordAsync"/>), so step 5 may write an ordinary one without the caller's checks
         /// (<see cref="MayCopyWithoutCallerChecks"/>).</summary>
         public bool FromFilingParent { get; init; }
+
+        /// <summary>#4315 (uac-r2 ruling): the columns Copy rules filled from the record the caller's row is filed under (by table
+        /// and id), and no other kind of rule targets. Empty when the source is any other record. Only such a value of the row's own
+        /// Access Permission is inherited (<see cref="OwnAccessPermissionMapped"/>); every other one is the row's own.</summary>
+        public IReadOnlySet<string> CopiedFromFilingParent { get; init; } = NoDefaultColumns;
 
         /// <summary>Task 064c: how many mapped values step 5 wrote without the caller's checks (for the step trace).</summary>
         public int CopiedWithoutCallerChecks { get; init; }
@@ -274,10 +280,11 @@ internal sealed partial class RecordCreationService
     /// still fills: a document's Access Permission (<see cref="InheritedAccessPermission.Column"/>). UAC-r2 D7 decided it stays
     /// fill-only at create (<c>RecordTableRules.cs</c>, the <c>sprk_document</c> entry, lines 195-201): on a CREATE a document has
     /// no own narrowing for a mapped value to lower, so a fill is safe. The refusal guards UPDATE writers, which could lower an
-    /// existing narrowing.
+    /// existing narrowing. #4311: a communication records its own narrowing too, so the same holds for it (every
+    /// <c>InheritedAccessPermission.RecordTables</c> table).
     /// </summary>
     private static bool IsFillOnlyAtCreateExemption(string table, string target) =>
-        string.Equals(table.Trim(), ExternalDocumentNarrowing.DocumentTable, StringComparison.OrdinalIgnoreCase)
+        InheritedAccessPermission.RecordsOwnNarrowing(table.Trim())
         && string.Equals(target.Trim(), InheritedAccessPermission.Column, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
@@ -299,9 +306,12 @@ internal sealed partial class RecordCreationService
                     table, [target], InheritedAccessPermission.WriteIdentity.AppOnly) is { } refused)
             {
                 var code = refused.RefusalCode ?? InheritedAccessPermission.AppOnlyDocumentWriteReasonCode;
+                // Task 015 slice 4b commit 3: a malformed target (not a column name) gets its own words; only this rule is skipped.
                 warnings.Add(new RecordCreationWarning(RecordCreationWarning.MappingRuleSkippedCode, target,
-                    $"Field-mapping rule targeting \"{target}\" was skipped: that field is managed by the server and cannot be " +
-                    $"set by a field-mapping rule ({code})."));
+                    code == InheritedAccessPermission.ColumnKeyMalformedReasonCode
+                        ? InheritedAccessPermission.MalformedMappingTargetSkipped(target)
+                        : $"Field-mapping rule targeting \"{target}\" was skipped: that field is managed by the server and cannot be " +
+                          $"set by a field-mapping rule ({code})."));
                 continue;
             }
 
@@ -523,7 +533,33 @@ internal sealed partial class RecordCreationService
         // Task 064c: step 5's skip asks for the filing parent by table AND id (the gate above keeps its own question).
         return (await MapMergedAsync(user, table, callerItem, values, warnings, ct).ConfigureAwait(false))
             with
-        { Gate = gate, FromFilingParent = sourceIsFilingRecord };
+        {
+            Gate = gate,
+            FromFilingParent = sourceIsFilingRecord,
+            CopiedFromFilingParent = sourceIsFilingRecord ? CopiedOnly(copyable, values.Keys) : NoDefaultColumns,
+        };
+    }
+
+    /// <summary>
+    /// #4315: of the <paramref name="mapped"/> columns, those every rule targeting them is a Copy rule of the SAME column (its
+    /// source field names the target column): what the parent holds in that column, passed down. A column a Default, Concat or
+    /// Template rule also targets, or a Copy from another column, is left out, whichever rule filled it (uac-r2 pass 2: when
+    /// unsure, the value is the row's own). Case- and space-insensitive, as the engine names a column. Pure.
+    /// </summary>
+    internal static IReadOnlySet<string> CopiedOnly(IEnumerable<FieldMappingRuleEntity> rules, IEnumerable<string> mapped)
+    {
+        var byTarget = rules
+            .Where(r => !string.IsNullOrWhiteSpace(r.TargetField))
+            .GroupBy(r => r.TargetField.Trim(), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(
+                g => g.Key,
+                g => g.All(r => r.MappingType == CreateTimeFieldMapping.MappingTypeCopy
+                                && string.Equals(r.SourceField?.Trim(), g.Key, StringComparison.OrdinalIgnoreCase)),
+                StringComparer.OrdinalIgnoreCase);
+        return mapped
+            .Where(c => byTarget.TryGetValue(c.Trim(), out var copyOnly) && copyOnly)
+            .Select(c => c.Trim())
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>A copy of <paramref name="row"/> (its name, id and values), so a probe of the engine leaves the row as it is.</summary>
@@ -655,7 +691,7 @@ internal sealed partial class RecordCreationService
             return false;
 
         var row = callerRow.Attributes.Where(a => a.Value is not null).ToArray();
-        if (RecordOwnershipContext.ParentsOf(row, table).Any(p =>
+        if (RecordOwnershipContext.FilingParentsOf(row, table).Any(p =>
                 p.RecordId == source.RecordId
                 && string.Equals(p.EntityLogicalName, source.EntityLogicalName, StringComparison.OrdinalIgnoreCase)))
         {
@@ -685,7 +721,7 @@ internal sealed partial class RecordCreationService
             return false;
 
         var row = callerRow.Attributes.Where(a => a.Value is not null).ToArray();
-        if (RecordOwnershipContext.ParentsOf(row, table).Any(p =>
+        if (RecordOwnershipContext.FilingParentsOf(row, table).Any(p =>
                 p.RecordId == source.RecordId
                 && string.Equals(p.EntityLogicalName, source.EntityLogicalName, StringComparison.OrdinalIgnoreCase)))
         {
@@ -925,22 +961,6 @@ internal sealed partial class RecordCreationService
         return (checkedRow.Item, checkedRow.Values, withRefilled);
     }
 
-    /// <summary>Task 022b: what a mapping source's Access Permission says for the Restricted-source rule.</summary>
-    internal enum MappingSourceAccess
-    {
-        /// <summary>The source's table carries no <see cref="InheritedAccessPermission.Column"/>: the rule does not apply.</summary>
-        NoColumn,
-
-        /// <summary>Standard or Limited (an empty value counts as Standard, the inheritance walk's own rule).</summary>
-        NotRestricted,
-
-        /// <summary>Restricted.</summary>
-        Restricted,
-
-        /// <summary>The table carries the column, and its value could not be read: no read, or a value that is no known level.</summary>
-        Unreadable,
-    }
-
     /// <summary>Task 022b: the source column the Restricted-source rule reads, in step 3's one app-only read, when the source's
     /// table carries it as a source (<see cref="InheritedAccessPermission.SourceCarriesColumn"/>); none otherwise. Pure.</summary>
     internal static IEnumerable<string> MappingSourceAccessColumns(string sourceTable) =>
@@ -953,24 +973,10 @@ internal sealed partial class RecordCreationService
     /// column is <see cref="MappingSourceAccess.NoColumn"/> whatever the read holds; a value of another type, or an option
     /// that is not Standard, Limited or Restricted, is <see cref="MappingSourceAccess.Unreadable"/> (fail closed). Pure.
     /// </summary>
-    internal static MappingSourceAccess MappingSourceAccessOf(string? sourceTable, Entity? read)
-    {
-        if (read is null || sourceTable is null)
-            return MappingSourceAccess.Unreadable;
-        if (!InheritedAccessPermission.SourceCarriesColumn(sourceTable))
-            return MappingSourceAccess.NoColumn;
-        if (!read.Attributes.TryGetValue(InheritedAccessPermission.Column, out var value) || value is null)
-            return MappingSourceAccess.NotRestricted;
-
-        return value is OptionSetValue option
-            ? option.Value switch
-            {
-                InheritedAccessPermission.Restricted => MappingSourceAccess.Restricted,
-                InheritedAccessPermission.Standard or InheritedAccessPermission.Limited => MappingSourceAccess.NotRestricted,
-                _ => MappingSourceAccess.Unreadable,
-            }
-            : MappingSourceAccess.Unreadable;
-    }
+    /// <remarks>The rule is the shared <see cref="MappingSourceAccessRule.AccessOf"/>; which tables carry the column is the BFF's.</remarks>
+    internal static MappingSourceAccess MappingSourceAccessOf(string? sourceTable, Entity? read) =>
+        MappingSourceAccessRule.AccessOf(
+            sourceTable is not null && InheritedAccessPermission.SourceCarriesColumn(sourceTable), sourceTable is null ? null : read);
 
     /// <summary>Task 022c: the column the Restricted-source rule reads on a STORED row (a row Repair maps into, a child a push
     /// writes), when the row's table carries it (<see cref="InheritedAccessPermission.CarriesColumn"/>); none otherwise. Pure.</summary>
@@ -1007,13 +1013,13 @@ internal sealed partial class RecordCreationService
             IReadOnlyDictionary<string, JsonElement> mappedValues, IReadOnlySet<string> defaultColumns,
             IReadOnlyCollection<(string Column, string Source)> copiedDefaults, IReadOnlySet<string> stepThreeMappedColumns,
             DisplacedDefaults displaced, IReadOnlyDictionary<string, object>? stampPlan, AccessPermissionFloor? rootFloor,
-            List<RecordCreationWarning> warnings, string noun, CancellationToken ct)
+            bool ownMapped, List<RecordCreationWarning> warnings, string noun, CancellationToken ct)
     {
         var source = MappingSourceAccessOf(gate.SourceTable, gate.Read);
         if (source is MappingSourceAccess.NoColumn or MappingSourceAccess.NotRestricted)
             return (null, item, mappedValues, defaultColumns, null);
 
-        var access = await InCreateAccessPermissionAsync(table, item, stampPlan, rootFloor, ct).ConfigureAwait(false);
+        var access = await InCreateAccessPermissionAsync(table, item, stampPlan, rootFloor, ownMapped, ct).ConfigureAwait(false);
         if (access.EndsRestricted)
             return (null, item, mappedValues, defaultColumns, access);
 
@@ -2181,19 +2187,7 @@ internal sealed partial class RecordCreationService
     }
 
     /// <summary>Whether a mapped SDK value fits a column of <paramref name="attributeType"/> (the Web API's <c>AttributeType</c>).</summary>
-    internal static bool Fits(string attributeType, object? value) => attributeType switch
-    {
-        "String" or "Memo" => value is string,
-        "Integer" => value is int,
-        "BigInt" => value is int or long,
-        "Decimal" or "Double" or "Money" => value is int or long or decimal or double or Money,
-        "Boolean" => value is bool,
-        "Picklist" or "State" or "Status" => value is OptionSetValue,
-        "Virtual" => value is OptionSetValueCollection, // a multi-select choice
-        "DateTime" => value is DateTime,
-        "Lookup" or "Customer" => value is EntityReference,
-        _ => false,
-    };
+    internal static bool Fits(string attributeType, object? value) => MappedValueFit.Fits(attributeType, value);
 
     /// <summary>
     /// A mapped SDK value as the create's item value (<see cref="DataverseWriteItemMapper"/>'s contract): a lookup as
@@ -2262,23 +2256,5 @@ internal sealed partial class RecordCreationService
     /// source's column is found, and asked about for field security, by the same name. A copy: the profile reader's rules are
     /// never changed.
     /// </summary>
-    internal static FieldMappingRuleEntity NormalizedRule(FieldMappingRuleEntity rule) => new()
-    {
-        Id = rule.Id,
-        Name = rule.Name,
-        ProfileId = rule.ProfileId,
-        SourceField = rule.SourceField?.Trim().ToLowerInvariant()!,
-        SourceFieldType = rule.SourceFieldType,
-        TargetField = rule.TargetField?.Trim().ToLowerInvariant()!,
-        TargetFieldType = rule.TargetFieldType,
-        MappingType = rule.MappingType,
-        CompatibilityMode = rule.CompatibilityMode,
-        IsRequired = rule.IsRequired,
-        DefaultValue = rule.DefaultValue,
-        Expression = rule.Expression,
-        IsCascadingSource = rule.IsCascadingSource,
-        ExecutionOrder = rule.ExecutionOrder,
-        IsActive = rule.IsActive,
-        SyncMode = rule.SyncMode,
-    };
+    internal static FieldMappingRuleEntity NormalizedRule(FieldMappingRuleEntity rule) => MappingColumnRules.NormalizedRule(rule);
 }

@@ -172,6 +172,8 @@ const ThreadModeCommunicationTimeline: React.FC<CommunicationTimelineThreadModeP
     onQuoteIntoEmail,
     onSearchRecipients,
     threadIsPrivate,
+    onUploadLocalAttachment,
+    onLookupRecord,
     associations,
     sendMode,
     archiveToSpe,
@@ -361,6 +363,8 @@ const ThreadModeCommunicationTimeline: React.FC<CommunicationTimelineThreadModeP
         // Optimistically advance last-seen for our own outbound send; the
         // next poll cycle reconciles the actual row (echo-dedup is server-side).
         dispatch({ type: 'ADVANCE_LAST_SEEN', lastSeenAt: new Date().toISOString() });
+        // The box keeps and names any file the server reports as not attached.
+        return result;
       } catch (err) {
         if (err instanceof Error) onError?.(err);
         throw err;
@@ -406,6 +410,8 @@ const ThreadModeCommunicationTimeline: React.FC<CommunicationTimelineThreadModeP
         onSend={handleSend}
         onSearchRecipients={onSearchRecipients}
         threadIsPrivate={threadIsPrivate}
+        onUploadLocalAttachment={onUploadLocalAttachment}
+        onLookupRecord={onLookupRecord}
       />
     </div>
   );
@@ -452,7 +458,7 @@ const RegardingModeCommunicationTimeline: React.FC<CommunicationTimelineRegardin
     [onError]
   );
 
-  useRegardingPoll({
+  const { notifyUserAction } = useRegardingPoll({
     entityType,
     id,
     authenticatedFetch,
@@ -474,6 +480,8 @@ const RegardingModeCommunicationTimeline: React.FC<CommunicationTimelineRegardin
       className={mergeClasses(styles.root, className)}
       role="region"
       aria-label={`Communications for ${entityType} ${id}`}
+      onPointerDownCapture={notifyUserAction}
+      onKeyDownCapture={notifyUserAction}
     >
       {error && (
         <Text role="alert" className={styles.errorBar}>

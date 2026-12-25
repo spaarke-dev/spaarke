@@ -1053,6 +1053,39 @@ public sealed class StoredFileServiceTests
         rig.Gateway.Calls.Should().NotContain(c => c.StartsWith("delete", StringComparison.Ordinal));
     }
 
+    [Fact(DisplayName = "Must-fire (#4484): a timeout of that re-read (a cancellation the caller did not ask for) is 'not known': the create's own fault is thrown and the blob is kept")]
+    public async Task CreateFails_RereadTimesOut_TheCreateFaultIsThrown_BlobKept()
+    {
+        var rig = new StoredFileRig();
+        rig.Dataverse.CreateFault = new InvalidOperationException("Dataverse refused the create");
+        rig.Dataverse.RetrieveFault = new TaskCanceledException("simulated Dataverse timeout");
+        var spec = Spec(purpose: StoredFilePurpose.InvoiceSupportingFile);
+
+        var act = () => rig.Service.CreateForAppAsync(spec, new MemoryStream(Pdf), requestedBy: null, CancellationToken.None);
+
+        await act.Should().ThrowAsync<InvalidOperationException>();
+        rig.Gateway.Get("invoice-files", StoredFileBlobName.Build(StoredFileRig.Tenant, Invoice, spec.FileId)).Should().NotBeNull();
+        rig.Gateway.Calls.Should().NotContain(c => c.StartsWith("delete", StringComparison.Ordinal));
+    }
+
+    [Fact(DisplayName = "Must-not-fire (#4484): the caller's own cancellation during that re-read is a cancellation")]
+    public async Task CreateFails_CallerCancelsDuringTheReread_IsThrown()
+    {
+        var rig = new StoredFileRig();
+        using var cts = new CancellationTokenSource();
+        rig.Dataverse.CreateFault = new InvalidOperationException("Dataverse refused the create");
+        rig.Dataverse.Mock.Setup(e => e.RetrieveAsync("sprk_storedfile", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                cts.Cancel();
+                return Task.FromException<Entity>(new OperationCanceledException(cts.Token));
+            });
+
+        var act = () => rig.Service.CreateForAppAsync(Spec(purpose: StoredFilePurpose.InvoiceSupportingFile), new MemoryStream(Pdf), requestedBy: null, cts.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+    }
+
     [Fact(DisplayName = "Must-fire (review F3): a failed create over a REUSED blob (another attempt's) never deletes it")]
     public async Task CreateFails_ReusedBlob_Kept()
     {
@@ -1077,6 +1110,154 @@ public sealed class StoredFileServiceTests
         result.RefusalCode.Should().Be(StoredFileRefusal.OwnerUnresolved);
         rig.Gateway.StorageCalls.Should().Be(0);
         rig.Dataverse.Writes.Should().Be(0);
+    }
+
+    [Fact(DisplayName = "Official release file (Q-700-1): a rules release bundle under a rule set is asked the Official release question, never its own")]
+    public async Task CreateOfficialRulesReleaseFile_AsksTheOfficialQuestion()
+    {
+        var rig = new StoredFileRig();
+        var spec = Spec(purpose: StoredFilePurpose.RulesReleaseBundle, parent: new StoredFileParent(StoredFileParentKind.RuleSet, Guid.NewGuid()))
+            with
+        { ContentType = "application/json", Name = "bundle.json" };
+        var admin = Guid.NewGuid();
+
+        var result = await rig.Service.CreateOfficialRulesReleaseFileAsync(spec, new MemoryStream(Pdf), admin, CancellationToken.None);
+
+        result.IsCreated.Should().BeTrue();
+        rig.OwnerContexts.Should().ContainSingle();
+        rig.OwnerContexts[0].OfficialRulesRelease.Should().BeTrue();
+        rig.OwnerContexts[0].ChildEntityLogicalName.Should().Be("sprk_storedfile");
+        rig.OwnerContexts[0].RequestedBy!.SystemUserId.Should().Be(admin);
+    }
+
+    [Fact(DisplayName = "Official release file (Q-700-1, must not fire): any other file is refused before any read or write")]
+    public async Task CreateOfficialRulesReleaseFile_RefusesEveryOtherFile()
+    {
+        var ruleSet = new StoredFileParent(StoredFileParentKind.RuleSet, Guid.NewGuid());
+        var bundle = Spec(purpose: StoredFilePurpose.RulesReleaseBundle, parent: ruleSet) with { ContentType = "application/json", Name = "bundle.json" };
+        var others = new[]
+        {
+            Spec(purpose: StoredFilePurpose.InvoiceSupportingFile),
+            bundle with { Parent = new StoredFileParent(StoredFileParentKind.RuleSimulation, Guid.NewGuid()) },
+            bundle with { FirmVisible = true },
+            bundle with { SourceDocumentId = Guid.NewGuid() },
+        };
+
+        foreach (var spec in others)
+        {
+            var rig = new StoredFileRig();
+            var result = await rig.Service.CreateOfficialRulesReleaseFileAsync(spec, new MemoryStream(Pdf), Guid.NewGuid(), CancellationToken.None);
+            result.RefusalCode.Should().Be(StoredFileRefusal.InvalidRequest);
+            rig.OwnerContexts.Should().BeEmpty();
+            rig.Gateway.StorageCalls.Should().Be(0);
+            rig.Dataverse.Writes.Should().Be(0);
+        }
+    }
+
+    [Fact(DisplayName = "App create (Q-700-1, must not fire): a rules release bundle through the generic create keeps the row's own question")]
+    public async Task CreateForApp_RulesReleaseBundle_KeepsItsOwnQuestion()
+    {
+        var rig = new StoredFileRig();
+        var spec = Spec(purpose: StoredFilePurpose.RulesReleaseBundle, parent: new StoredFileParent(StoredFileParentKind.RuleSet, Guid.NewGuid()))
+            with
+        { ContentType = "application/json", Name = "bundle.json" };
+
+        await rig.Service.CreateForAppAsync(spec, new MemoryStream(Pdf), Guid.NewGuid(), CancellationToken.None);
+
+        rig.OwnerContexts.Should().ContainSingle().Which.OfficialRulesRelease.Should().BeFalse();
+    }
+
+    private static StoredFileRowSpec ChangeSetReportSpec() =>
+        Spec(purpose: StoredFilePurpose.RulesSimulationReport, parent: new StoredFileParent(StoredFileParentKind.RuleSimulation, Guid.NewGuid()))
+            with
+        { ContentType = "application/json", Name = "recalculation.json" };
+
+    [Fact(DisplayName = "413a-2b (D6): a change-set report is asked the change-set question (no parent, no caller), never its own; the requester is only recorded")]
+    public async Task CreateRulesChangeSetReportFile_AsksTheChangeSetQuestion()
+    {
+        var rig = new StoredFileRig();
+        var requester = Guid.NewGuid();
+
+        var result = await rig.Service.CreateRulesChangeSetReportFileAsync(ChangeSetReportSpec(), new MemoryStream(Pdf), requester, CancellationToken.None);
+
+        result.IsCreated.Should().BeTrue();
+        var question = rig.OwnerContexts.Should().ContainSingle().Subject;
+        question.RulesChangeSet.Should().BeTrue();
+        question.OfficialRulesRelease.Should().BeFalse();
+        question.ChildEntityLogicalName.Should().Be("sprk_storedfile");
+        question.Parents.Should().BeEmpty();
+        question.CallerSystemUserId.Should().BeNull("the requester's business unit decides nothing (D6)");
+        question.CallerObjectId.Should().BeNull();
+        question.RequestedBy!.SystemUserId.Should().Be(requester);
+    }
+
+    [Fact(DisplayName = "413a-2b (D6, must not fire): any other file is refused before any read or write")]
+    public async Task CreateRulesChangeSetReportFile_RefusesEveryOtherFile()
+    {
+        var report = ChangeSetReportSpec();
+        var others = new[]
+        {
+            Spec(purpose: StoredFilePurpose.InvoiceSupportingFile),
+            report with { Purpose = StoredFilePurpose.RulesReleaseBundle },
+            report with { Parent = new StoredFileParent(StoredFileParentKind.RuleSet, Guid.NewGuid()) },
+            report with { FirmVisible = true },
+            report with { SourceDocumentId = Guid.NewGuid() },
+        };
+
+        foreach (var spec in others)
+        {
+            var rig = new StoredFileRig();
+            var result = await rig.Service.CreateRulesChangeSetReportFileAsync(spec, new MemoryStream(Pdf), Guid.NewGuid(), CancellationToken.None);
+            result.RefusalCode.Should().Be(StoredFileRefusal.InvalidRequest);
+            rig.OwnerContexts.Should().BeEmpty();
+            rig.Gateway.StorageCalls.Should().Be(0);
+            rig.Dataverse.Writes.Should().Be(0);
+        }
+    }
+
+    // uac-r2 pass 1 F3: the remaining refusal clauses of CreateRulesChangeSetReportFileAsync, one case each. Every case is a report
+    // spec that passes StoredFileRowSpec.Invalid() and every other clause, so only its own clause can refuse it (the first case, an
+    // empty file id, is the Invalid() clause itself).
+    [Theory(DisplayName = "413a-2b (D6, must fire): each remaining refusal clause of the change-set report create refuses on its own, before any read or write")]
+    [InlineData("invalid spec (no file id)")]
+    [InlineData("source communication")]
+    [InlineData("source attachment identity")]
+    [InlineData("source version")]
+    [InlineData("source SHA-256")]
+    [InlineData("submission id")]
+    public async Task CreateRulesChangeSetReportFile_RefusesEachRemainingClause(string clause)
+    {
+        var report = ChangeSetReportSpec();
+        var spec = clause switch
+        {
+            "invalid spec (no file id)" => report with { FileId = Guid.Empty },
+            "source communication" => report with { SourceCommunicationId = Guid.NewGuid() },
+            "source attachment identity" => report with { SourceAttachmentIdentity = "attachment-1" },
+            "source version" => report with { SourceVersion = 1 },
+            "source SHA-256" => report with { SourceSha256 = new string('a', 64) },
+            "submission id" => report with { SubmissionId = Guid.NewGuid() },
+            _ => throw new ArgumentOutOfRangeException(nameof(clause), clause, null),
+        };
+        if (clause != "invalid spec (no file id)")
+            spec.Invalid().Should().BeNull("the case must reach its own clause, not the spec check");
+        var rig = new StoredFileRig();
+
+        var result = await rig.Service.CreateRulesChangeSetReportFileAsync(spec, new MemoryStream(Pdf), Guid.NewGuid(), CancellationToken.None);
+
+        result.RefusalCode.Should().Be(StoredFileRefusal.InvalidRequest);
+        rig.OwnerContexts.Should().BeEmpty();
+        rig.Gateway.StorageCalls.Should().Be(0);
+        rig.Dataverse.Writes.Should().Be(0);
+    }
+
+    [Fact(DisplayName = "413a-2b (D6, must not fire): a change-set report through the generic create keeps the row's own question")]
+    public async Task CreateForApp_RulesSimulationReport_KeepsItsOwnQuestion()
+    {
+        var rig = new StoredFileRig();
+
+        await rig.Service.CreateForAppAsync(ChangeSetReportSpec(), new MemoryStream(Pdf), Guid.NewGuid(), CancellationToken.None);
+
+        rig.OwnerContexts.Should().ContainSingle().Which.RulesChangeSet.Should().BeFalse();
     }
 
     // =============================================================================================================================

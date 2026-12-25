@@ -45,7 +45,7 @@ public sealed class DecisionCapabilityCallerTests
             users.Object, entities.Object, new Mock<IIdentityNormalizationService>(MockBehavior.Strict).Object,
             Unused<SignalSuppressionService>(), Unused<DecisionRecordWriter>(), new EarlierInvoiceReadability(NullLogger<EarlierInvoiceReadability>.Instance),
             new Mock<ICallerSystemUserResolver>(MockBehavior.Strict).Object, new Mock<ISystemUserIdentityResolver>(MockBehavior.Strict).Object,
-            TimeProvider.System, NullLogger<SignalReadService>.Instance);
+            TimeProvider.System, NullLogger<SignalReadService>.Instance, new HttpContextAccessor());
 
         var result = await Capability(signalRead: signalRead, caller: users.Object).ListDecideAsync(Request(caller)?.User, CancellationToken.None);
 
@@ -64,7 +64,7 @@ public sealed class DecisionCapabilityCallerTests
             users.Object, entities.Object, new Mock<IIdentityNormalizationService>(MockBehavior.Strict).Object,
             Unused<SignalSuppressionService>(), Unused<DecisionRecordWriter>(), new EarlierInvoiceReadability(NullLogger<EarlierInvoiceReadability>.Instance),
             new Mock<ICallerSystemUserResolver>(MockBehavior.Strict).Object, new Mock<ISystemUserIdentityResolver>(MockBehavior.Strict).Object,
-            TimeProvider.System, NullLogger<SignalReadService>.Instance);
+            TimeProvider.System, NullLogger<SignalReadService>.Instance, new HttpContextAccessor());
 
         var result = await Capability(signalRead: signalRead, caller: users.Object).GetWorkItemAsync(Request(caller)?.User, SignalId, CancellationToken.None);
 

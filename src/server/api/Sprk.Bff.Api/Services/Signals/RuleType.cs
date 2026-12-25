@@ -108,4 +108,19 @@ public enum RuleType
     /// agreed discounted rate"; per line, so an invoice-level discount is not seen): Flag, never an adjustment, never reject-eligible (FR-26).
     /// </summary>
     Discount = 100000016,
+
+    // ── Docketing domain (spaarke-rules-engine-r1 task 302; notes/policy-store-fit.md 4.3, U-06 approved 2026-12-09) ──────────────
+    // Reserved, NOT members (ontology-r1 review, U-06 Q4 narrowed): 100000017 DeadlineFamily, 100000018 Watch, 100000019 CycleSchedule,
+    // 100000020 FieldDerivation and 100000021 Notice are held for the docketing organization rules of R2. They are added (as members, as
+    // options and in RuleDomains.DomainOf) only when R2 ships them; until then no option and no member exists, so a row cannot carry one.
+
+    /// <summary>
+    /// A SYSTEM rule type of the Docketing domain (precedent: <see cref="SubmissionIntegrity"/>): the marker of the docketing settings
+    /// policy version (<c>DK-SETTINGS</c>), whose body is the settings JSON. Never authorable as a rule and never evaluated as a predicate:
+    /// <see cref="PolicyVersionValidator"/> refuses it on every Ontology and Billing save and evaluation path (<c>RuleTypeWrongDomain</c>
+    /// when a domain is expected, otherwise <c>RuleTypeUnsupported</c>), and <see cref="RuleBodySchemaValidator"/> has no schema for it.
+    /// The docketing settings service validates the body against <c>content/docketing/schema/settings.schema.json</c>. Added to
+    /// <c>sprk_policyversion.sprk_ruletype</c> by <c>scripts/rules/Deploy-RulesPolicyStoreSchema.ps1</c>.
+    /// </summary>
+    DocketingSettings = 100000022,
 }

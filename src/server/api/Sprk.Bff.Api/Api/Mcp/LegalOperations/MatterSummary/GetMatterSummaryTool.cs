@@ -319,7 +319,7 @@ internal sealed class GetMatterSummaryTool : McpToolDefinition
                 try
                 {
                     started = await runs.StartBindingRunAsCallerAsync(
-                        http, BindingConsumerType, BindingConsumerCode, MatterEntity, matterId, cancellationToken);
+                        http, BindingConsumerType, BindingConsumerCode, MatterEntity, matterId, arguments: null, cancellationToken);
                 }
                 catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
                 {

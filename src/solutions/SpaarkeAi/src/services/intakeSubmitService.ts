@@ -40,7 +40,14 @@ export const INTAKE_ERROR = {
   containerRefused: 'INTAKE_CONTAINER_REFUSED',
   ownerUnresolved: 'INTAKE_OWNER_UNRESOLVED',
   unavailable: 'INTAKE_UNAVAILABLE',
+  /** 400: the chosen request type cannot review the file's format (NDA review: Word .docx only). Nothing was created. */
+  notReviewable: 'INTAKE_NOT_REVIEWABLE',
 } as const;
+
+/** True when the file can be submitted for NDA review: the NDA harness reviews Word (.docx) files only (the BFF's same rule). */
+export function isNdaReviewableFileName(fileName: string): boolean {
+  return /\.docx$/i.test(fileName);
+}
 
 export interface IntakeSubmitArgs {
   readonly authenticatedFetch: AuthenticatedFetchFn;

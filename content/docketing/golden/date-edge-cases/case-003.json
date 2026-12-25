@@ -1,0 +1,119 @@
+{
+  "schemaVersion": "golden-case-v1",
+  "id": "case-003",
+  "title": "Event on 28 February (non-leap) + N months keeps the 28th; 29 February + 12 months",
+  "category": "month-year-arithmetic",
+  "origin": {
+    "kind": "research-3.3",
+    "item": "3"
+  },
+  "jurisdiction": "US",
+  "assurance": "authored-draft",
+  "status": "active",
+  "phase": 1,
+  "description": "Month-end is not sticky: an anchor on the last day of a short month does not jump to the last day of the target month (contrast EPO renewal surcharge periods, case-027, which use endOfMonth by rule).",
+  "operatorChain": [
+    {
+      "op": "anchor",
+      "from": "actionBaseDate"
+    },
+    {
+      "op": "plus",
+      "period": "P3M"
+    },
+    {
+      "op": "roll",
+      "mode": "forward",
+      "calendar": "FIX-USPTO"
+    }
+  ],
+  "inputs": {
+    "dates": {
+      "actionBaseDate": "2027-02-28"
+    },
+    "calendarKnownAt": "2026-12-08T00:00:00Z"
+  },
+  "calendarRefs": [
+    "FIX-USPTO"
+  ],
+  "expected": {
+    "computed": "2027-05-28",
+    "rolled": "2027-05-28"
+  },
+  "variants": [
+    {
+      "key": "feb28-plus-1m",
+      "title": "28 Feb 2027 + 1 month = 28 March (not 31 March)",
+      "inputs": {
+        "dates": {
+          "actionBaseDate": "2027-02-28"
+        },
+        "calendarKnownAt": "2026-12-08T00:00:00Z"
+      },
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P1M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "FIX-USPTO"
+        }
+      ],
+      "expected": {
+        "computed": "2027-03-28",
+        "rolled": "2027-03-29",
+        "rollReason": "2027-03-28 Sunday"
+      }
+    },
+    {
+      "key": "feb29-plus-12m",
+      "title": "29 Feb 2028 + 12 months = 28 Feb 2029",
+      "inputs": {
+        "dates": {
+          "actionBaseDate": "2028-02-29"
+        },
+        "calendarKnownAt": "2026-12-08T00:00:00Z"
+      },
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P12M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "FIX-USPTO"
+        }
+      ],
+      "expected": {
+        "computed": "2029-02-28",
+        "rolled": "2029-02-28"
+      }
+    }
+  ],
+  "source": [
+    {
+      "kind": "office-practice",
+      "citation": "MPEP 710.01(a) (statutory period computed by calendar date from the date on the action)",
+      "evidence": "S",
+      "url": "https://www.uspto.gov/web/offices/pac/mpep/s710.html"
+    },
+    {
+      "kind": "statute",
+      "citation": "35 U.S.C. 21(b); 37 CFR 1.7(a)",
+      "evidence": "K",
+      "url": "https://www.law.cornell.edu/uscode/text/35/21",
+      "note": "Saturday, Sunday or Federal holiday within the District of Columbia: next succeeding business day."
+    }
+  ]
+}

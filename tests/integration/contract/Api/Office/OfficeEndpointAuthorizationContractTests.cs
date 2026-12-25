@@ -12,6 +12,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Moq;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Services.Office;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api.Office;
@@ -23,11 +24,15 @@ namespace Sprk.Bff.Api.Tests.Api.Office;
 /// callers with 401, and <c>JobOwnershipFilter</c> (job-scoped) rejects a caller who does
 /// not own the job with 403 while admitting the owner with 200.
 /// </summary>
-public class OfficeEndpointAuthorizationContractTests : IClassFixture<OfficeTestWebAppFactory>
+public class OfficeEndpointAuthorizationContractTests
+    : SharedHostTest<OfficeJobOwnershipSharedHost>, IClassFixture<OfficeJobOwnershipSharedHost>
 {
-    private readonly OfficeTestWebAppFactory _factory;
+    // bff-test-host-sharing-r1 task 025: one host for the class. A test about job ownership takes the IOfficeService mock for
+    // the rest of the test (Fixture.UseOfficeServiceMock()); a test that does not, runs on the host's own IOfficeService.
+    private readonly OfficeJobOwnershipSharedHost _factory;
 
-    public OfficeEndpointAuthorizationContractTests(OfficeTestWebAppFactory factory)
+    public OfficeEndpointAuthorizationContractTests(OfficeJobOwnershipSharedHost factory)
+        : base(factory)
     {
         _factory = factory;
     }
@@ -67,15 +72,15 @@ public class OfficeEndpointAuthorizationContractTests : IClassFixture<OfficeTest
     public async Task Get_OfficeJobStatus_WhenCallerIsNotOwner_Returns403()
     {
         var jobId = Guid.NewGuid();
-        using var factory = new OfficeJobOwnershipTestWebAppFactory();
+        var officeService = _factory.UseOfficeServiceMock();
 
         // JobOwnershipFilter resolves the job via the (jobId, ct) overload to check ownership.
         // Owner differs from the TestAuthHandler caller ("test-user-oid") -> must be rejected.
-        factory.OfficeServiceMock
+        officeService
             .Setup(s => s.GetJobStatusAsync(jobId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(BuildJob(jobId, createdBy: "a-different-owner-oid"));
 
-        var client = factory.CreateClient();
+        var client = _factory.CreateClient();
 
         var response = await client.GetAsync($"/api/office/jobs/{jobId}");
 
@@ -86,19 +91,19 @@ public class OfficeEndpointAuthorizationContractTests : IClassFixture<OfficeTest
     public async Task Get_OfficeJobStatus_WhenCallerIsOwner_Returns200()
     {
         var jobId = Guid.NewGuid();
-        using var factory = new OfficeJobOwnershipTestWebAppFactory();
+        var officeService = _factory.UseOfficeServiceMock();
 
         // Ownership-check overload: owner matches the caller "test-user-oid".
-        factory.OfficeServiceMock
+        officeService
             .Setup(s => s.GetJobStatusAsync(jobId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(BuildJob(jobId, createdBy: "test-user-oid"));
 
         // Handler overload: returns the job to the authorized caller.
-        factory.OfficeServiceMock
+        officeService
             .Setup(s => s.GetJobStatusAsync(jobId, It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(BuildJob(jobId, createdBy: "test-user-oid"));
 
-        var client = factory.CreateClient();
+        var client = _factory.CreateClient();
 
         var response = await client.GetAsync($"/api/office/jobs/{jobId}");
 
@@ -126,23 +131,23 @@ public class OfficeEndpointAuthorizationContractTests : IClassFixture<OfficeTest
     public async Task Get_OfficeJobStatus_WhenJobRecordsNoOwner_IsRefused(string? unownedValue)
     {
         var jobId = Guid.NewGuid();
-        using var factory = new OfficeJobOwnershipTestWebAppFactory();
+        var officeService = _factory.UseOfficeServiceMock();
 
         // The filter resolves the job through the (jobId, ct) overload — the one that deliberately carries
         // no caller, so the filter sees the raw record. With no recorded owner there is nothing to compare
         // the caller against, so the ONLY safe answer is refusal.
-        factory.OfficeServiceMock
+        officeService
             .Setup(s => s.GetJobStatusAsync(jobId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(BuildJob(jobId, createdBy: unownedValue));
 
         // Deliberately also satisfy the handler overload. If the filter were to admit the caller, the
         // request would succeed end to end — which is what makes the fail-open exploitable rather than
         // merely untidy, and what makes a 200 here a genuine RED rather than an incidental one.
-        factory.OfficeServiceMock
+        officeService
             .Setup(s => s.GetJobStatusAsync(jobId, It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(BuildJob(jobId, createdBy: unownedValue));
 
-        var client = factory.CreateClient();
+        var client = _factory.CreateClient();
 
         var response = await client.GetAsync($"/api/office/jobs/{jobId}");
 
@@ -189,9 +194,47 @@ public class OfficeEndpointAuthorizationContractTests : IClassFixture<OfficeTest
 /// real job store. Inherits all configuration (test auth, in-memory cache, disabled rate
 /// limiting) from <see cref="OfficeTestWebAppFactory"/>.
 /// </summary>
+/// <remarks>
+/// Two modes. <c>new OfficeJobOwnershipTestWebAppFactory()</c> is one host per test with the mock always registered (no test class
+/// builds it that way any more; both of its consumers take <see cref="OfficeJobOwnershipSharedHost"/>). <see cref="OfficeJobOwnershipSharedHost"/> is the
+/// shared-host mode (bff-test-host-sharing-r1 task 025): one host for a test class that derives from
+/// <c>SharedHostTest&lt;TFixture&gt;</c>, where the mock is an override: <see cref="UseOfficeServiceMock"/> makes it the
+/// <see cref="IOfficeService"/> for the rest of the test, and until then the host serves the registered one, as the plain
+/// <see cref="OfficeTestWebAppFactory"/> host did for the tests that did not swap it.
+/// </remarks>
 public class OfficeJobOwnershipTestWebAppFactory : OfficeTestWebAppFactory
 {
+    // Per-test mode: always set (to the mock). Shared-host mode: a slot the fixture unsets before every test.
+    private Slot<IOfficeService> _officeService = new();
+
+    public OfficeJobOwnershipTestWebAppFactory()
+    {
+        _officeService.Set(OfficeServiceMock.Object);
+    }
+
     public Mock<IOfficeService> OfficeServiceMock { get; } = new(MockBehavior.Loose);
+
+    /// <summary>
+    /// Shared-host mode: registers with <paramref name="sharedHost"/> the resets of what a test writes to this host (the base
+    /// factory's: ownership double, caches) and of this factory's: the mock, emptied of setups, and the override, unset (the
+    /// host serves the registered <see cref="IOfficeService"/>). Call it from the derived constructor, before the host is built.
+    /// </summary>
+    protected void EnableJobOwnershipSharedHost(SharedHostFixture sharedHost)
+    {
+        EnableSharedHost(sharedHost);
+        _officeService = sharedHost.CreateSlot<IOfficeService>();
+        sharedHost.Register(OfficeServiceMock.Reset);
+    }
+
+    /// <summary>
+    /// Makes <see cref="OfficeServiceMock"/> the <see cref="IOfficeService"/> for the rest of the current test (a shared host
+    /// serves the registered one until a test calls this; the next test starts without it) and returns it.
+    /// </summary>
+    public Mock<IOfficeService> UseOfficeServiceMock()
+    {
+        _officeService.Set(OfficeServiceMock.Object);
+        return OfficeServiceMock;
+    }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -199,8 +242,30 @@ public class OfficeJobOwnershipTestWebAppFactory : OfficeTestWebAppFactory
 
         builder.ConfigureTestServices(services =>
         {
+            // What IOfficeService resolved to without the swap, read from the registration in place when this runs.
+            var registered = RegisteredDefault.Of<IOfficeService>(services);
+
             services.RemoveAll<IOfficeService>();
-            services.AddScoped<IOfficeService>(_ => OfficeServiceMock.Object);
+            services.AddScoped<IOfficeService>(sp => _officeService.IsSet ? _officeService.Current : registered(sp));
         });
     }
+}
+
+/// <summary>
+/// bff-test-host-sharing-r1 task 025: <see cref="OfficeJobOwnershipTestWebAppFactory"/> in its shared-host mode, as the class
+/// fixture of a test class that derives from <c>SharedHostTest&lt;TFixture&gt;</c> (copy
+/// <c>OfficeEndpointAuthorizationContractTests</c>). A test that is about job ownership calls
+/// <see cref="OfficeJobOwnershipTestWebAppFactory.UseOfficeServiceMock"/>; every other test runs on the host's own
+/// <see cref="IOfficeService"/>.
+/// </summary>
+public sealed class OfficeJobOwnershipSharedHost : OfficeJobOwnershipTestWebAppFactory, ISharedHostFixture
+{
+    public OfficeJobOwnershipSharedHost()
+    {
+        SharedHost = new SharedHostFixture(GetType());
+        EnableJobOwnershipSharedHost(SharedHost);
+    }
+
+    /// <summary>The reset registry and overlap guard.</summary>
+    public SharedHostFixture SharedHost { get; }
 }

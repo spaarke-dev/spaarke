@@ -1,0 +1,72 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-ABN-005",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Ysolde Fairweather <ysolde@sablecrest.example>",
+    "to": [
+      "docketing@tavistock-rune.example"
+    ],
+    "sentAt": "2026-09-03T14:20:00Z",
+    "subject": "FW: letter from the patent office",
+    "body": "Hello,\n\nWe received the letter below on September 3, 2026 and we are not sure what it means for us. Can you tell us what has to happen and by when?\n\nThanks,\nYsolde Fairweather\n\n---------- Forwarded letter ----------\n\nUnited States Patent and Trademark Office\nOffice Communication\nMail Date: September 2, 2026\nApplication No.: 19/898,001\nExaminer: Wystan Pell    Art Unit: 3474\nApplicant: Sablecrest Diagnostics Inc.\nAttorney Docket No.: OKR-7897\n\nThe patent office reports that the application has been dropped because the applicant did not respond in time to its earlier letter of April 20, 2026 (failure to reply in time to the Office action). The applicant can ask to revive it, but should do so quickly.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.ABANDONED.NOTICE",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "interpreter",
+      "signals": []
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-09-02",
+      "span": {
+        "part": "email.body",
+        "start": 291,
+        "end": 308,
+        "text": "September 2, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "referencedActionDate",
+        "value": "2026-04-20",
+        "span": {
+          "part": "email.body",
+          "start": 582,
+          "end": 596,
+          "text": "April 20, 2026"
+        }
+      },
+      {
+        "name": "abandonmentReason",
+        "value": "NO_REPLY",
+        "span": {
+          "part": "email.body",
+          "start": 598,
+          "end": 643,
+          "text": "failure to reply in time to the Office action"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "19898001",
+      "span": {
+        "part": "email.body",
+        "start": 326,
+        "end": 336,
+        "text": "19/898,001"
+      }
+    },
+    "variant": [
+      "interpreter-only",
+      "forwarded-by-client",
+      "no-code-no-title"
+    ]
+  }
+}

@@ -468,7 +468,50 @@ public class ADR010_DITests
         // ───────── Ceiling 177 → 176, 2026-12-05 (spaarke-intake-pipeline-r1 task 022) ─────────
         // IIntakeDoorReturn now has two implementations (FrontDoorReturn and the Console door's ConsoleReturn, both over
         // IntakeDoorReturnBase), so it is no longer a 1:1 mapping: 177 - 1 = 176. This is the second door the task 021b entry above planned for.
-        const int knownOneToOneCeiling = 176;
+        // ───────── Ceiling 176 → 177, 2026-12-09 (spaarke-rules-engine-r1 task 301) ─────────
+        // IReleaseImportedHandler (task 210's post-import seam, declared for several handlers: the event type catalog sync is the first;
+        // later tasks may add more) has one implementation for now: EventTypeCatalogSync.
+        // Accepted. Falsifiable: when a second handler is registered the interface is no longer a 1:1 mapping and the ceiling drops by 1.
+        // ───────── Ceiling 177 → 178, 2026-12-09 (spaarke-rules-engine-r1 task 403) ─────────
+        // IOutcomeHandler -> CreateTaskHandler. IOutcomeHandler is task 402's closed outcome-handler registry seam: OutcomeHandlerRegistry
+        // takes IEnumerable<IOutcomeHandler> keyed by IntentKind, and tasks 404-409 each add a handler (CloseTask, reschedule, and so on).
+        // 403's CreateTaskHandler is the first, so it is 1:1 for now. Doubled in tests (PlanExecutorTests handler fakes). Accepted.
+        // Falsifiable: when the second handler is registered the mapping is no longer 1:1 and the ceiling drops by 1.
+        // ───────── Ceiling 178 → 176, 2026-12-10 (spaarke-rules-engine-r1 task 404) ─────────
+        // IOutcomeHandler now has two implementations (CreateTaskHandler, UpdateFieldHandler) and IEngineManualValueGuard two
+        // (FailClosedManualValueGuard, TrustOrderManualValueGuard): neither is 1:1 any more, so the ratchet tightens by 2. This test counts
+        // IMPLEMENTING TYPES, not registrations: UpdateFieldHandler implements IOutcomeHandler but is not registered in the registry until
+        // task 405 / 413 gives it a writable target (task 404 D-404-1; it is registered concretely for the acceptance). Measured with the
+        // ceiling at 0, 2026-12-10 after the task 404 review fixes: 176, neither interface listed.
+        // ───────── Ceiling 176 → 179, 2026-12-11 (spaarke-rules-engine-r1 task 500; +3 interfaces) ─────────
+        // ICandidateStore -> UnavailableCandidateStore, ICandidateActionRecorder -> UnavailableCandidateActionRecorder, ICandidateAccess ->
+        // FactResolverCandidateAccess (Services/Rules/Intake/Gate). The first two are seams the engine's write guard FORCES: their Dataverse adapters
+        // call the engine create route, which EngineEventWriterCallerGuardTests allows only from Services/Rules/Execution, so the gate in
+        // Services/Rules/Intake cannot depend on the concrete adapters; today only the fail-closed Null Objects (ADR-032) implement them, the
+        // adapters follow (task 500 notes, open decisions 1 and 2). The third has a planned second implementation (a reader of a system user's
+        // access, for reassign) and is doubled in tests. Accepted. Falsifiable: each drops out of the 1:1 list the moment its second implementation
+        // lands, and the ceiling drops by 1 each time.
+        // ───────── Ceiling 179 → 181, 2026-12-11 (spaarke-rules-engine-r1 task 505; +2 interfaces) ─────────
+        // IOfficeNumberMatcher -> UnavailableOfficeNumberMatcher and IOfficeAssetSuggester -> NullOfficeAssetSuggester (Services/Rules/Intake/OfficeNotice).
+        // The first mirrors the IP module's IpRightNumberMatcher (spec U-18, one matcher, reused): that class is on the IP project's branch only, and
+        // the Rules area must not take its code before it is on master, so the seam holds today's only implementation, the fail-closed default
+        // (ADR-032); the adapter that calls the IP matcher is the second implementation and drops this entry from the 1:1 list when it lands
+        // (task 505 notes, "Wiring"). The second is the AI Null Object (ADR-018, ADR-032) for the last, suggestion-only asset step; task 508
+        // registers the real one. Accepted. Falsifiable: each drops out of the list the moment its second implementation lands, and the ceiling
+        // drops by 1 each time.
+        // ───────── Ceiling 181 → 182, 2026-12-06 (specialist-legal-agents-contracts-r2 task 011; applied after rules-engine 404, 500 and 505 at the 2026-12-11 and 2026-12-13 master merges) ─────────
+        // IAgentProfileToolAccess -> AgentProfileResolver. A Services/Ai/PublicContracts facade (ADR-013, CLAUDE.md §10 bullet 3): the MCP host
+        // narrows tools/list per caller and may name only PublicContracts types, so it cannot name the AI-internal resolver. Same category as
+        // IPlaybookRunAi and IAnalysisStartAi above. It carries only the compiled tool list and a refusal code, never a position or a tier.
+        // Doubled in tests (McpProfileNarrowingTests.ScriptedProfileAccess). Named further consumers: the contracts tools of tasks 020-025 read
+        // the same facade through the MCP host. Accepted. Falsifiable: if the contracts tools never consume it beyond the host's pre-filter,
+        // the host takes the concrete resolver through a PublicContracts static entry point and the ceiling drops by 1.
+        // ───────── Ceiling 182 → 183, 2026-12-11 (specialist-legal-agents-contracts-r2 task 020, counted at the 2026-12-11 master merge; renumbered 2026-12-13) ─────────
+        // IContractReviewAi -> ContractReviewService. A Services/Ai/PublicContracts facade (ADR-013, CLAUDE.md §10 bullet 3), same category as
+        // IAgentProfileToolAccess above: the MCP agreement tools may name only PublicContracts types, so they cannot name the AI-internal service.
+        // Doubled in tests (the agreement tool tests' scripted facade). Accepted. Falsifiable: when consolidation 063l moves the contract review onto
+        // the runner core and the tools reach it through a runner-owned contract instead, the ceiling drops by 1.
+        const int knownOneToOneCeiling = 183;
 
         Assert.True(
             oneToOneInterfaces.Count <= knownOneToOneCeiling,

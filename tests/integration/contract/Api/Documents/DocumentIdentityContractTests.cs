@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Moq;
@@ -15,6 +16,7 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Infrastructure.Graph;
 using Sprk.Bff.Api.Tests.Services.Documents;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api.Documents;
@@ -48,7 +50,15 @@ namespace Sprk.Bff.Api.Tests.Api.Documents;
 /// factory variant, just an unauthenticated client.</para>
 /// </remarks>
 public class DocumentIdentityContractTests
+    : SharedHostTest<DocumentIdentitySharedHost>, IClassFixture<DocumentIdentitySharedHost>
 {
+    // bff-test-host-sharing-r1 task 032: one host for the class. Each test states the doubles it used to hand to a host of its own
+    // (Fixture.Use(..)); the fixture unsets them before the next test, so a test never runs on the previous test's doubles.
+    public DocumentIdentityContractTests(DocumentIdentitySharedHost fixture)
+        : base(fixture)
+    {
+    }
+
     private const string DocumentUrl =
         "https://spaarke.sharepoint.com/contentstorage/CSP_585db4c8-8043-4676-965e-c92e45f07221/Document Library/Examiner report draft.docx";
     private const string DriveId = "b!yLMdWD2AdkaWXsktRe9yIW7Hn0uXvZVBnuXhwwvLvZWY-YU6-G3sQ7t6c1tKzXJM";
@@ -61,7 +71,7 @@ public class DocumentIdentityContractTests
         var entityService = ResolvingEntityService(documentId);
         var accessSource = GrantingAccessSource(documentId);
 
-        using var factory = new DocumentIdentityTestWebAppFactory(
+        var factory = Fixture.Use(
             DocumentUrlIdentityResolutionTests.Spe(DocumentUrlIdentityResolutionTests.ResolvedFor(DriveId, ItemId)),
             entityService,
             accessSource);
@@ -92,7 +102,7 @@ public class DocumentIdentityContractTests
             .ThrowsAsync(new InvalidOperationException(
                 "Failed to retrieve sprk_document by alternate key: sprk_document not found with provided alternate key values."));
 
-        using var factory = new DocumentIdentityTestWebAppFactory(
+        var factory = Fixture.Use(
             DocumentUrlIdentityResolutionTests.Spe(DocumentUrlIdentityResolutionTests.ResolvedFor(DriveId, ItemId)),
             entityService,
             new Mock<IAccessDataSource>(MockBehavior.Strict)); // never reached — the filter short-circuits
@@ -112,7 +122,7 @@ public class DocumentIdentityContractTests
     public async Task ResolveIdentity_WhenUnauthenticated_Returns401()
     {
         var documentId = Guid.NewGuid();
-        using var factory = new DocumentIdentityTestWebAppFactory(
+        var factory = Fixture.Use(
             DocumentUrlIdentityResolutionTests.Spe(DocumentUrlIdentityResolutionTests.ResolvedFor(DriveId, ItemId)),
             ResolvingEntityService(documentId),
             GrantingAccessSource(documentId));
@@ -142,7 +152,7 @@ public class DocumentIdentityContractTests
                 AccessRights = AccessRights.None, // resolvable, but the caller may not read the record
             });
 
-        using var factory = new DocumentIdentityTestWebAppFactory(
+        var factory = Fixture.Use(
             DocumentUrlIdentityResolutionTests.Spe(DocumentUrlIdentityResolutionTests.ResolvedFor(DriveId, ItemId)),
             entityService,
             accessSource);
@@ -174,7 +184,7 @@ public class DocumentIdentityContractTests
         var documentId = Guid.NewGuid();
         // Neither mock is reached — DocumentUrlIdentityFilter's ParseDocumentUrl throws 400 before any
         // Graph or Dataverse call. Strict mocks make that provable: an unexpected call fails the test.
-        using var factory = new DocumentIdentityTestWebAppFactory(
+        var factory = Fixture.Use(
             DocumentUrlIdentityResolutionTests.Spe(DocumentUrlIdentityResolutionTests.ResolvedFor(DriveId, ItemId)),
             new Mock<IGenericEntityService>(MockBehavior.Strict),
             new Mock<IAccessDataSource>(MockBehavior.Strict));
@@ -215,7 +225,7 @@ public class DocumentIdentityContractTests
         FiledTo(entityService, communicationId, matterId);
         var probe = Probe(matterId, AccessRights.Read);
 
-        using var factory = new DocumentIdentityTestWebAppFactory(
+        var factory = Fixture.Use(
             DocumentUrlIdentityResolutionTests.Spe(DocumentUrlIdentityResolutionTests.ResolvedFor(DriveId, ItemId)),
             entityService, GrantingAccessSource(documentId), probe);
         var response = await AuthenticatedClient(factory).PostAsJsonAsync(
@@ -235,7 +245,7 @@ public class DocumentIdentityContractTests
         CommunicationFiledTo(entityService, communicationId, matterId);
         var probe = Probe(matterId, AccessRights.None);
 
-        using var factory = new DocumentIdentityTestWebAppFactory(
+        var factory = Fixture.Use(
             DocumentUrlIdentityResolutionTests.Spe(DocumentUrlIdentityResolutionTests.ResolvedFor(DriveId, ItemId)),
             entityService, GrantingAccessSource(documentId), probe);
         var response = await AuthenticatedClient(factory).PostAsJsonAsync(
@@ -254,7 +264,7 @@ public class DocumentIdentityContractTests
         FiledTo(entityService, communicationId, matterId);
         var probe = Probe(matterId, AccessRights.Read);
 
-        using var factory = new DocumentIdentityTestWebAppFactory(
+        var factory = Fixture.Use(
             DocumentUrlIdentityResolutionTests.Spe(DocumentUrlIdentityResolutionTests.ResolvedFor(DriveId, ItemId)),
             entityService, GrantingAccessSource(documentId), probe);
         var response = await AuthenticatedClient(factory).GetAsync($"/api/documents/{documentId:D}/identity");
@@ -272,7 +282,7 @@ public class DocumentIdentityContractTests
         CommunicationFiledTo(entityService, communicationId, matterId);
         var probe = Probe(matterId, AccessRights.None);
 
-        using var factory = new DocumentIdentityTestWebAppFactory(
+        var factory = Fixture.Use(
             DocumentUrlIdentityResolutionTests.Spe(DocumentUrlIdentityResolutionTests.ResolvedFor(DriveId, ItemId)),
             entityService, GrantingAccessSource(documentId), probe);
         var response = await AuthenticatedClient(factory).GetAsync($"/api/documents/{documentId:D}/identity");
@@ -285,7 +295,7 @@ public class DocumentIdentityContractTests
     {
         var documentId = Guid.NewGuid();
 
-        using var factory = new DocumentIdentityTestWebAppFactory(
+        var factory = Fixture.Use(
             DocumentUrlIdentityResolutionTests.Spe(DocumentUrlIdentityResolutionTests.ResolvedFor(DriveId, ItemId)),
             ResolvingEntityService(documentId), GrantingAccessSource(documentId));
         var response = await AuthenticatedClient(factory).PostAsJsonAsync(
@@ -442,13 +452,43 @@ internal static class IdentityJson
 /// <see cref="CustomWebAppFactory"/>'s general BFF test host (FakeAuthHandler, baseline boot config, stub
 /// token credential, IDataverseService/IHostedService/IGraphClientFactory already handled there).
 /// </summary>
-internal sealed class DocumentIdentityTestWebAppFactory : CustomWebAppFactory
+/// <remarks>
+/// <para><b>Two modes.</b> <c>new DocumentIdentityTestWebAppFactory(spe, entities, access[, probe])</c> is one host, one set of
+/// doubles, per test (unchanged for every consumer that still builds one per test). The shared-host mode
+/// (bff-test-host-sharing-r1 task 032) is one host per test class: a class takes <see cref="DocumentIdentitySharedHost"/> (or a
+/// fixture derived from this factory through the protected <see cref="HostMode"/> constructor) as its <c>IClassFixture</c> and
+/// derives from <c>SharedHostTest&lt;TFixture&gt;</c> (copy <c>DocumentIdentityContractTests</c>).</para>
+/// <para><b>Shared mode.</b> The test states its doubles with <see cref="Use"/>, which takes what the per-test constructor took and
+/// sets the slots. <see cref="Spe"/>, <see cref="Entities"/> and <see cref="AccessSource"/> are strict <see cref="Slot{T}"/>s: a
+/// request that reaches one while the test has not set it throws <see cref="SlotNotSetException"/> instead of answering as the
+/// previous test's double. <see cref="Probe"/> is an <b>optional override</b> (conversion-procedure section 2): unset, the host
+/// resolves the caller-rights probe it registers itself (the per-test host left it so whenever no probe was passed), read from the
+/// registration in place (<see cref="RegisteredDefault.Of{T}"/>). Nothing else is reset: this host keeps no state of its own that a
+/// test writes (the route reads no cache; the caller's rights come from the doubles). A derived fixture registers the slots of the
+/// seams it adds with <c>SharedHost.CreateSlot&lt;T&gt;()</c>, as <c>OfficeVersionSaveNarrowingHost</c> does.</para>
+/// <para>A shared host is built once; <c>WithWebHostBuilder</c> on it throws. Vary the configuration with a fixture of its own.</para>
+/// </remarks>
+public class DocumentIdentityTestWebAppFactory : CustomWebAppFactory, ISharedHostFixture
 {
-    private readonly Mock<SpeFileStore> _speFileStoreMock;
-    private readonly Mock<IGenericEntityService> _entityServiceMock;
-    private readonly Mock<IAccessDataSource> _accessDataSourceMock;
+    /// <summary>Selects the shared-host mode in the protected constructor.</summary>
+    public enum HostMode
+    {
+        /// <summary>One host for a test class; every test states its own doubles (see the type remarks).</summary>
+        Shared,
+    }
+
+    // Per-test mode: the doubles the constructor was given. Null in shared mode.
+    private readonly Mock<SpeFileStore>? _speFileStoreMock;
+    private readonly Mock<IGenericEntityService>? _entityServiceMock;
+    private readonly Mock<IAccessDataSource>? _accessDataSourceMock;
     private readonly Mock<Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe>? _callerAccessProbeMock;
 
+    private readonly bool _shared;
+    private bool _hostBuilt;
+
+    /// <param name="speFileStoreMock">The SharePoint Embedded double the URL route's filter reads through.</param>
+    /// <param name="entityServiceMock">The Dataverse alternate-key and retrieve double.</param>
+    /// <param name="accessDataSourceMock">The authorization decision.</param>
     /// <param name="callerAccessProbeMock">
     /// Task 132: the caller-rights probe the identity handler asks about a record derived through the document's
     /// communication. Optional: without it the host's own probe runs, which has no OBO configuration here and so
@@ -459,11 +499,92 @@ internal sealed class DocumentIdentityTestWebAppFactory : CustomWebAppFactory
         Mock<IGenericEntityService> entityServiceMock,
         Mock<IAccessDataSource> accessDataSourceMock,
         Mock<Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe>? callerAccessProbeMock = null)
+        : this()
     {
         _speFileStoreMock = speFileStoreMock;
         _entityServiceMock = entityServiceMock;
         _accessDataSourceMock = accessDataSourceMock;
         _callerAccessProbeMock = callerAccessProbeMock;
+    }
+
+    /// <summary>
+    /// The shared-host mode (see the type remarks): one host for every test of the class that takes the fixture. The constructor of
+    /// a fixture derived from this factory calls it.
+    /// </summary>
+    protected DocumentIdentityTestWebAppFactory(HostMode mode)
+        : this()
+    {
+        if (mode != HostMode.Shared)
+        {
+            throw new ArgumentOutOfRangeException(nameof(mode), mode, "The shared-host constructor takes HostMode.Shared.");
+        }
+
+        _shared = true;
+    }
+
+    private DocumentIdentityTestWebAppFactory()
+    {
+        SharedHost = new SharedHostFixture(GetType());
+        Spe = SharedHost.CreateSlot<SpeFileStore>();
+        Entities = SharedHost.CreateSlot<IGenericEntityService>();
+        AccessSource = SharedHost.CreateSlot<IAccessDataSource>();
+        Probe = SharedHost.CreateSlot<Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe>();
+    }
+
+    /// <summary>The reset registry and overlap guard; used only in the shared-host mode.</summary>
+    public SharedHostFixture SharedHost { get; }
+
+    /// <summary>Shared-host mode: the SharePoint Embedded double of the current test (strict: unset throws).</summary>
+    public Slot<SpeFileStore> Spe { get; }
+
+    /// <summary>Shared-host mode: the Dataverse alternate-key and retrieve double of the current test (strict: unset throws).</summary>
+    public Slot<IGenericEntityService> Entities { get; }
+
+    /// <summary>Shared-host mode: the authorization decision of the current test (strict: unset throws).</summary>
+    public Slot<IAccessDataSource> AccessSource { get; }
+
+    /// <summary>Shared-host mode, override: the caller-rights probe of the current test (unset = the host's own, as registered).</summary>
+    public Slot<Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe> Probe { get; }
+
+    /// <summary>
+    /// Shared-host mode: states the doubles of the current test, as the per-test constructor takes them, and returns the host. The
+    /// probe is set only when given; without it the host's own probe answers, as it did on a per-test host built without one.
+    /// </summary>
+    public DocumentIdentityTestWebAppFactory Use(
+        Mock<SpeFileStore> speFileStoreMock,
+        Mock<IGenericEntityService> entityServiceMock,
+        Mock<IAccessDataSource> accessDataSourceMock,
+        Mock<Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe>? callerAccessProbeMock = null)
+    {
+        if (!_shared)
+        {
+            throw new InvalidOperationException("Use(..) is for the shared-host mode; a per-test host takes its doubles in the constructor.");
+        }
+
+        Spe.Set(speFileStoreMock.Object);
+        Entities.Set(entityServiceMock.Object);
+        AccessSource.Set(accessDataSourceMock.Object);
+        if (callerAccessProbeMock is not null)
+        {
+            Probe.Set(callerAccessProbeMock.Object);
+        }
+
+        return this;
+    }
+
+    protected override IHost CreateHost(IHostBuilder builder)
+    {
+        // A shared host is built once. WithWebHostBuilder on it would run CreateHost/ConfigureWebHost again on this instance;
+        // vary the configuration with a fixture of its own instead.
+        if (_shared && _hostBuilt)
+        {
+            throw new InvalidOperationException(
+                $"{GetType().Name} is a shared host and is built once; use a separate fixture instead of WithWebHostBuilder.");
+        }
+
+        var host = base.CreateHost(builder);
+        _hostBuilt = true;
+        return host;
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -472,14 +593,33 @@ internal sealed class DocumentIdentityTestWebAppFactory : CustomWebAppFactory
 
         builder.ConfigureTestServices(services =>
         {
+            if (_shared)
+            {
+                // What the caller-rights probe resolved to without a swap, read from the registration in place before it is replaced.
+                var defaultProbe = RegisteredDefault.Of<Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe>(services);
+
+                services.RemoveAll<SpeFileStore>();
+                services.AddScoped(_ => Spe.Current);
+
+                services.RemoveAll<IGenericEntityService>();
+                services.AddSingleton(Entities.Proxy);
+
+                services.RemoveAll<IAccessDataSource>();
+                services.AddSingleton(AccessSource.Proxy);
+
+                services.RemoveAll<Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe>();
+                services.AddScoped(sp => Probe.IsSet ? Probe.Current : defaultProbe(sp));
+                return;
+            }
+
             services.RemoveAll<SpeFileStore>();
-            services.AddScoped(_ => _speFileStoreMock.Object);
+            services.AddScoped(_ => _speFileStoreMock!.Object);
 
             services.RemoveAll<IGenericEntityService>();
-            services.AddSingleton(_entityServiceMock.Object);
+            services.AddSingleton(_entityServiceMock!.Object);
 
             services.RemoveAll<IAccessDataSource>();
-            services.AddSingleton(_accessDataSourceMock.Object);
+            services.AddSingleton(_accessDataSourceMock!.Object);
 
             if (_callerAccessProbeMock is not null)
             {
@@ -487,5 +627,19 @@ internal sealed class DocumentIdentityTestWebAppFactory : CustomWebAppFactory
                 services.AddSingleton(_callerAccessProbeMock.Object);
             }
         });
+    }
+}
+
+/// <summary>
+/// The class fixture of a test class that needs nothing beyond <see cref="DocumentIdentityTestWebAppFactory"/>'s shared-host mode.
+/// xUnit builds a class fixture through its only public constructor, and the factory keeps its public per-test constructor for the
+/// consumers that still build one host per test, so the shared mode is this type (or a derived fixture) — the same split as
+/// <c>OfficeVersionSaveSharedHost</c>.
+/// </summary>
+public sealed class DocumentIdentitySharedHost : DocumentIdentityTestWebAppFactory
+{
+    public DocumentIdentitySharedHost()
+        : base(HostMode.Shared)
+    {
     }
 }

@@ -143,24 +143,22 @@ public class CommunicationJobProcessor : BackgroundService
             // Route by JobType, resolving ONLY the matching handler — NO broad GetServices<IJobHandler>
             // enumeration (keeps a broken cross-domain handler from failing this queue) and no wasteful
             // construction of the unused handler's object graph (the email handler pulls a heavy dependency
-            // graph). The communication queue carries two job types: "IncomingCommunication" (email inbound,
-            // Graph webhook) and "IncomingMessaging" (ACS chat inbound, Event Grid — task 030/031).
+            // graph). The communication queue carries one job type: "IncomingCommunication" (email inbound, Graph webhook).
+            // The ACS "IncomingMessaging" job was removed with ACS (messaging-communication-app-r4 task 023); a stray one
+            // dead-letters as WrongQueue below.
             IJobHandler? handler = job.JobType switch
             {
                 IncomingCommunicationJobHandler.JobTypeName =>
                     scope.ServiceProvider.GetRequiredService<IncomingCommunicationJobHandler>(),
-                IncomingMessagingJobHandler.JobTypeName =>
-                    scope.ServiceProvider.GetRequiredService<IncomingMessagingJobHandler>(),
                 _ => null
             };
 
             if (handler is null)
             {
                 _logger.LogError(
-                    "Unexpected job type {JobType} on communication queue (expected {Expected1} or {Expected2})",
+                    "Unexpected job type {JobType} on communication queue (expected {Expected})",
                     job.JobType,
-                    IncomingCommunicationJobHandler.JobTypeName,
-                    IncomingMessagingJobHandler.JobTypeName);
+                    IncomingCommunicationJobHandler.JobTypeName);
                 await DeadLetterAsync(args, "WrongQueue", $"Job type '{job.JobType}' does not belong on the communication queue");
                 return;
             }

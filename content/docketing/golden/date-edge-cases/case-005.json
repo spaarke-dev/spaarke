@@ -1,0 +1,115 @@
+{
+  "schemaVersion": "golden-case-v1",
+  "id": "case-005",
+  "title": "EPO extension computed from the start of the original period (4 + 2 = 6 months from the anchor)",
+  "category": "month-year-arithmetic",
+  "origin": {
+    "kind": "research-3.3",
+    "item": "5"
+  },
+  "jurisdiction": "EP",
+  "assurance": "authored-draft",
+  "status": "active",
+  "phase": 1,
+  "description": "Chaining from the rolled original date (31 May + 2 months = 31 July) is wrong; the extended period ends 29 July.",
+  "operatorChain": [
+    {
+      "op": "anchor",
+      "from": "documentDate"
+    },
+    {
+      "op": "plus",
+      "period": "P6M"
+    },
+    {
+      "op": "notificationFiction",
+      "kind": "EPO-7-DAY-EXCESS",
+      "documentDate": "documentDate",
+      "receivedDate": "receivedDate"
+    },
+    {
+      "op": "roll",
+      "mode": "forward",
+      "calendar": "FIX-EPO"
+    }
+  ],
+  "inputs": {
+    "dates": {
+      "documentDate": "2027-01-29",
+      "receivedDate": "2027-02-01"
+    },
+    "calendarKnownAt": "2026-12-08T00:00:00Z"
+  },
+  "calendarRefs": [
+    "FIX-EPO"
+  ],
+  "expected": {
+    "computed": "2027-07-29",
+    "rolled": "2027-07-29"
+  },
+  "variants": [
+    {
+      "key": "original-4m",
+      "title": "Original 4-month period: 29 May (Saturday) rolls to 31 May",
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "documentDate"
+        },
+        {
+          "op": "plus",
+          "period": "P4M"
+        },
+        {
+          "op": "notificationFiction",
+          "kind": "EPO-7-DAY-EXCESS",
+          "documentDate": "documentDate",
+          "receivedDate": "receivedDate"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "FIX-EPO"
+        }
+      ],
+      "expected": {
+        "computed": "2027-05-29",
+        "rolled": "2027-05-31",
+        "rollReason": "2027-05-29 Saturday; 2027-05-30 Sunday"
+      }
+    }
+  ],
+  "source": [
+    {
+      "kind": "treaty",
+      "citation": "EPC Rule 132(2); Guidelines E-VIII, 1.6 (extension computed from the start of the original period)",
+      "evidence": "K"
+    },
+    {
+      "kind": "treaty",
+      "citation": "EPC Rule 131(2)-(5) (start the day after the event; same-numbered day, else last day of the month)",
+      "evidence": "K",
+      "url": "https://www.epo.org/en/legal/epc/2020/r131.html"
+    },
+    {
+      "kind": "treaty",
+      "citation": "EPC Rules 126(2) and 127(2) as amended with effect from 1 November 2023 (document date; excess over 7 days extends the period); 10-day rule for documents dated before 1 November 2023",
+      "evidence": "S",
+      "url": "https://www.epo.org/en/legal/epc/2020/r126.html",
+      "note": "Research section 3.1 [S]."
+    },
+    {
+      "kind": "treaty",
+      "citation": "EPC Rule 134(1) (closure of any EPO filing office extends to the first day all are open)",
+      "evidence": "V",
+      "url": "https://www.epo.org/en/legal/epc/2020/r134.html",
+      "note": "Research section 3.1 [V]."
+    },
+    {
+      "kind": "official-notice",
+      "citation": "OJ EPO 2026, A30 (closing days 2027, notice of 27 May 2026)",
+      "evidence": "V",
+      "note": "Research section 3.2 [V]. Office assignment of office-specific days is inferred (Munich; Berlin; The Hague)."
+    }
+  ]
+}

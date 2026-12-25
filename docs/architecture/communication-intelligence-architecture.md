@@ -28,7 +28,7 @@ The design principle throughout: **matching is best-effort and non-fatal** — a
 | Envelope boundary | `Services/Communication/Engine/GraphMessageNormalizer.cs`, `Services/Communication/Models/NormalizedMessage.cs` |
 | Status mapping / auto-file | `Services/Communication/Engine/AssociationStatusMapper.cs`, `Services/Communication/Engine/AutoFileGate.cs` |
 | Channel seams | `Services/Communication/Channels/` |
-| Messaging channel (ACS Chat) — second channel | `Services/Communication/Channels/MessagingChannelSender.cs`, `MessagingArchiver.cs`, `MessagingIngestor.cs`, `Services/Communication/Acs/` (see §9) |
+| Messaging channel — second channel (Spaarke-native since r4; the ACS code was removed) | `Services/Communication/Channels/MessagingChannelSender.cs`, `MessagingArchiver.cs` (see §9) |
 | Suggestion endpoint | `Api/CommunicationEndpoints.cs` (`POST /api/communications/{id}/suggest-associations`) |
 | Inbound orchestration | `Services/Communication/IncomingCommunicationProcessor.cs` |
 
@@ -49,9 +49,9 @@ The engine — and every rung — operates over a channel-neutral **`NormalizedM
 1. **Association** — run the Association Engine (§4–§7). **No-op on the enrichment path for inbound** — the engine already ran at the capture boundary (`IncomingCommunicationProcessor`), so re-running here would double-resolve; **outbound** associations come from the client-supplied set at record creation (`CommunicationService.MapAssociationFields`). Direction-symmetric engine invocation through this seam is deferred (tasks 012/013/015/017).
 2. **AI analysis** — **no-op here**: app-only analysis of the archived `.eml` is already enqueued at the archival site in both paths (`DocAnalysis:{documentId}` idempotency); re-enqueuing would be redundant.
 3. **RAG indexing** — index message + attachment text into the knowledge index (§12).
-4. **Email triage** — the AI triage Action: writes `sprk_triagepriority` / `sprk_triagecategory` / `sprk_triagesummary` / `sprk_reviewoutcome` / `sprk_riconfidence`, **reusing the rung-5 classification signal** (reconstructed from provenance — no second LLM pass). Routed via the `email-triage` catalog row (`sprk_playbookconsumer` → `sprk_analysisaction`).
+4. **Email triage** — the AI triage Action: writes `sprk_triagepriority` / `sprk_triagecategory` / `sprk_triagesummary` / `sprk_reviewoutcome` / `sprk_riconfidence`, **reusing the rung-5 classification signal** (reconstructed from provenance — no second LLM pass; for an email saved from Outlook, see §4 rung 5). Routed via the `email-triage` catalog row (`sprk_playbookconsumer` → `sprk_analysisaction`).
 5. **Email propose (Job B)** — proposes field updates as PENDING `sprk_emailreviewlog` "Proposed" rows (never auto-written), grounded in the hoisted triage result; routed via `email-propose`.
-6. **Email create-task (Job C)** — extracts implied follow-up tasks; routed via `email-create-task`.
+6. **Email create-task (Job C)** — extracts implied follow-up tasks; routed via `email-create-task`. A task with no due date found in a **received** message is created at once; one with a due date, or found in a **sent** message (a reply quotes the request it answers; this includes an email saved from Outlook by the person who sent it), stays a PENDING proposal until a person confirms it (#4448).
 7. **Email attachment-action** — extracts an action stated only in an attachment and feeds the same Job C create leg (no forked create).
 8. **Email regarding-intent** — annotates the persisted triage summary with the regarding-vs-related cross-reference + the gated "create new record" proposal (proposal-only, human-confirmed).
 9. **Assessment event** — emit the `communication_assessed` structured signal (§14).
@@ -96,6 +96,8 @@ Registered in `Infrastructure/DI/CommunicationModule.cs`; evaluated by ascending
 Legend: ✅ auto-file-eligible · ⚙️ auto-files only when the `Rung2And3AutoFileEnabled` kill-switch is on (§5.2), else Suggested · ❌ never auto-files.
 
 The AI rungs (4/5) reach AI **only through the `Services/Ai/PublicContracts/` facades** (`IRecordMatchingAi`, `ICommunicationClassificationAi`) per ADR-013 — never internal AI types. **Every non-core rung is individually feature-gated** (`Communication:SemanticMatch:Enabled`, `Communication:AiClassification:Enabled`, `Communication:RecordNameMatch:Enabled`, `Communication:ContactNameMatch:Enabled`, `Communication:Affinity:Enabled` — the last per-tenant) and registered unconditionally (ADR-010/032). Rung 5 may **flag** privilege but never **decides** it (ADR-015).
+
+**Rung 5 and the Outlook save.** Rung 5 names no record, so it cannot change a filing, a status or an owner. An email saved from Outlook therefore does not wait for it: the save evaluates every other rung (`AssociationContext.DeferClassification`), and the email's `CommunicationPostSend` job calls `IncomingAssociationResolver.AddDeferredClassificationAsync` just before enrichment. That adds rung 5's signals to the stored `sprk_associationprovenance` (only `signals` and `rungsFired` change; the write is conditional on the row version), where triage reads them. A save that files an email already in Spaarke keeps the stored signals, or adds them in the save when there are none. Mailbox intake and previews run rung 5 inside the evaluation.
 
 ### 4.2 Structural detectors
 
@@ -171,6 +173,8 @@ These make the ladder observable per message without exposing message content.
 
 ## 9. The messaging channel (ACS Chat) — second channel as-built
 
+> **Amended by messaging-communication-app-r4 (ADR-046 A1, tasks 022 and 023): the ACS transport is gone.** The Message channel is Spaarke-native: `MessagingChannelSender` transmits nothing and returns no provider ids, the send persists exactly one `sprk_communication` and a failed create fails the send (503 `sdap.communication.message_not_saved`), and there is no inbound transport (no Event Grid ingress, no `IncomingMessaging` job, no `MessagingIngestor`; the `ICommunicationChannelIngestor` seam stays with no implementation). Removed with it: `Services/Communication/Acs/**`, the ACS identity and thread planes, the Event Grid endpoint `POST /api/communications/acs/eventgrid` (retired, pinned by `AcsEventGridRouteRetirementTests`), the membership reconcile job and sweep, and the per-boundary ACS provisioning plan. Access is Dataverse security only (shares), not a projection onto an ACS thread. `sprk_acsmessageid`, `sprk_acsthreadid`, `sprk_communicationuserid` and `sprk_communicationchannelref` stay as readable history. **Read the ACS parts of §9.1 and all of §9.3 to §9.5 below as the r1 design that was removed. The thread model in §9.1 and the resolver in §9.2 describe live behaviour.**
+
 **Codified in [ADR-046](../../.claude/adr/ADR-046-acs-messaging-channel.md)** (concise; full: [`docs/adr/ADR-046-acs-messaging-channel.md`](../adr/ADR-046-acs-messaging-channel.md)). Messaging is not a new subsystem — it is the second provider on the ADR-045 process (§8), proving the channel-seam abstraction against a genuinely different transport and completing the **inbound ingestor seam** ADR-045 asserted but left unbuilt. It also adds the platform's first **first-class thread model**, which email retroactively adopts (§9.2). **Azure Communication Services (ACS) Chat is the transport; `sprk_communication` remains the sole system of record.**
 
 **Code entry points**
@@ -178,12 +182,8 @@ These make the ladder observable per message without exposing message content.
 | Concern | Entry point |
 |---|---|
 | Thread resolver (direction-symmetric find-or-create) | `Services/Communication/IThreadResolver.cs`, `ThreadResolver.cs`, `Threads/IThreadKeyStrategy.cs`, `Threads/EmailThreadKeyStrategy.cs`, `Threads/MessagingThreadKeyStrategy.cs` |
-| Messaging channel seam impls | `Services/Communication/Channels/MessagingChannelSender.cs`, `MessagingArchiver.cs`, `MessagingIngestor.cs`, `Channels/ICommunicationChannelIngestor.cs` |
-| ACS identity + server-side token minting | `Services/Communication/Acs/AcsIdentityService.cs`, `IAcsIdentityService.cs` |
-| ACS thread lifecycle (create, retention, participants) | `Services/Communication/Acs/AcsThreadService.cs`, `IAcsThreadService.cs` |
-| Membership derivation + reconcile (ADR-034 projection) | `Services/Communication/Membership/ThreadMembershipDerivationService.cs`, `IThreadMembershipDerivationService.cs`, `MembershipReconciler.cs`, `MembershipReconcileSweepService.cs` |
-| Event Grid ingress (webhook) | `Api/AcsEventGridEndpoints.cs`, `Services/Communication/Acs/AcsEventGridIngressService.cs` |
-| Inbound normalizer + job handler | `Services/Communication/Engine/AcsEventNormalizer.cs`, `Services/Jobs/Handlers/IncomingMessagingJobHandler.cs` |
+| Messaging channel seam impls | `Services/Communication/Channels/MessagingChannelSender.cs` (native: transmits nothing), `MessagingArchiver.cs`, `Channels/ICommunicationChannelIngestor.cs` (seam kept, no implementation since r4 task 023) |
+| Membership derivation (Direct grant path) | `Services/Communication/Membership/ThreadMembershipDerivationService.cs`, `IThreadMembershipDerivationService.cs` (the reconcile job and sweep were removed with ACS) |
 | Impersonated read + access filter (privacy enforcement) | `Services/Communication/IImpersonatedCommunicationQuery.cs`, `CommunicationThreadReadService.cs`, `Access/CommunicationAccessFilter.cs`, `Access/ICommunicationAccessFilter.cs` |
 | Read/compose UI | `src/client/pcf/CommunicationTimeline/` (polling timeline), `src/client/pcf/CommunicationMessageActions/` (send/respond accessories) |
 
@@ -197,11 +197,11 @@ These make the ladder observable per message without exposing message content.
 
 ### 9.2 The IThreadResolver — direction-symmetric find-or-create
 
-`IThreadResolver` (impl `ThreadResolver`) is the thread analog of the direction-symmetric enrichment invocation (§3 / ADR-045 rule 3): **one** resolver, invoked from **both** the inbound capture path and the outbound send path, for **every** channel — mirroring how `ICommunicationEnrichmentService` is invoked symmetrically. It dispatches to a per-channel `IThreadKeyStrategy`: `EmailThreadKeyStrategy` resolves the thread from the `sprk_inreplyto`/`sprk_internetmessageid` ancestry the engine already walks (§4.1 rung 1); `MessagingThreadKeyStrategy` resolves it from the ACS `ChatThreadId` via the `sprk_communicationchannelref` lookup (§9.1). A `Message`-channel request with no ACS thread id yet (e.g. outbound send before the inbound echo carries the authoritative id) is a no-op rather than creating an ungroupable orphan thread.
+`IThreadResolver` (impl `ThreadResolver`) is the thread analog of the direction-symmetric enrichment invocation (§3 / ADR-045 rule 3): **one** resolver, invoked from **both** the inbound capture path and the outbound send path, for **every** channel — mirroring how `ICommunicationEnrichmentService` is invoked symmetrically. It dispatches to a per-channel `IThreadKeyStrategy`: `EmailThreadKeyStrategy` resolves the thread from the `sprk_inreplyto`/`sprk_internetmessageid` ancestry the engine already walks (§4.1 rung 1); `MessagingThreadKeyStrategy` has no channel key since ACS was removed (ADR-046 A1): it creates a thread only when the request asks for one (`CreateWhenNoChannelKey`: an internal send filed under no record and not routed to a Direct pair) and otherwise skips, so the resolver files the Message into its record's default thread. It writes no `sprk_communicationchannelref` row.
 
-Call sites: inbound email extends `ThreadContinuityRung` (§4.1 rung 1) so the ancestry walk it already performs also assigns the thread — no new matching logic; inbound chat runs through `MessagingIngestor` / `IncomingMessagingJobHandler`; outbound (both channels) runs through the `CommunicationService` send path. This is the concrete mechanism behind the design's "email conversations become grouped threads" feature (design.md §6.5) — an extension of shipped email matching, not a rewrite. Resolution is **best-effort and non-fatal** (NFR-02): a failure logs and returns `null`; the message still persists without a thread.
+Call sites: inbound email extends `ThreadContinuityRung` (§4.1 rung 1) so the ancestry walk it already performs also assigns the thread — no new matching logic; there is no inbound chat path since r4 task 023; outbound (both channels) runs through the `CommunicationService` send path. This is the concrete mechanism behind the design's "email conversations become grouped threads" feature (design.md §6.5) — an extension of shipped email matching, not a rewrite. Resolution is **best-effort and non-fatal** (NFR-02): a failure logs and returns `null`; the message still persists without a thread.
 
-### 9.3 ACS as transport, `sprk_communication` as record
+### 9.3 ACS as transport, `sprk_communication` as record (r1 design, removed by r4)
 
 Per ADR-046 rule 1, an ACS chat message is a transport artifact exactly as an email's `.eml` is — the BFF processes it into a durable `sprk_communication` record; ACS threads are reconstructible and never a second system of record. `AcsIdentityService` (`IAcsIdentityService`) maps the ACS `communicationUserId` to the Dataverse `systemuser`/`contact` via the `sprk_communicationuserid` column present on both entities, and mints `chat`-scoped tokens server-side from a `CommunicationIdentityClient` rooted in the central `TokenCredential` (ADR-028 / NFR-05 — no inline credential). `AcsThreadService` (`IAcsThreadService`) creates ACS threads with a 30-day auto-delete retention policy set at create time (design §8.7), so ACS never becomes a shadow record store.
 
@@ -209,7 +209,7 @@ Tokens are minted server-side only, and **R1 has no client-side ACS SDK at all**
 
 ACS thread **membership is a reconciled projection of Dataverse-derived access, never a parallel ACL** (ADR-034; ADR-046 rule 6). `ThreadMembershipDerivationService` (`IThreadMembershipDerivationService`, `Services/Communication/Membership/`) derives open-thread membership from the thread's anchor record the same way the platform's other membership derivation does; `MembershipReconciler` and `MembershipReconcileSweepService` push that derived set onto the ACS thread's participant list event-driven plus a periodic sweep, since ACS membership is eventually consistent with Dataverse. ACS membership must never exceed what the derived Dataverse access already grants.
 
-### 9.4 The inbound ingestor seam
+### 9.4 The inbound ingestor seam (r1 design; only the seam interface remains after r4)
 
 `ICommunicationChannelIngestor` (`Services/Communication/Channels/`) is the net-new third leg of the channel-seam triad ADR-045 stated but left unbuilt — the inbound counterpart to `ICommunicationChannelSender` / `ICommunicationArchiver` (§8), resolved by the same `CommunicationChannelDispatcher`. `MessagingIngestor` is its first (R1's only) implementation: given an already-normalized `NormalizedMessage`, it persists a `sprk_communication` (`sprk_communicationtype = Message = 100000004`, `Direction = Incoming`) via `IGenericEntityService` and invokes shared enrichment best-effort (NFR-02) — reusing the same persist + enrichment services email inbound uses, so inbound capture is not forked per channel.
 

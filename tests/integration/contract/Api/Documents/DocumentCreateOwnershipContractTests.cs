@@ -14,6 +14,7 @@ using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Tests.Api.Office;
 using Sprk.Bff.Api.Tests.Services.Compose;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api.Documents;
@@ -40,13 +41,21 @@ namespace Sprk.Bff.Api.Tests.Api.Documents;
 /// </remarks>
 [Trait("status", "new")]
 public class DocumentCreateOwnershipContractTests
+    : SharedHostTest<DocumentCreateOwnershipContractTests.DocumentCreateTestWebAppFactory>,
+        IClassFixture<DocumentCreateOwnershipContractTests.DocumentCreateTestWebAppFactory>
 {
+    // bff-test-host-sharing-r1 task 032: one host for the class; the fixture starts every test as a new factory was (see its remarks).
+    public DocumentCreateOwnershipContractTests(DocumentCreateTestWebAppFactory fixture)
+        : base(fixture)
+    {
+    }
+
     private const string Route = "/api/v1/documents";
 
     [Fact]
     public async Task PostDocument_WhenTheBodyNamesAnOwnerTeamAndAnId_OwnsItByTheCallersTeam_AndNeverTakesTheId()
     {
-        using var factory = new DocumentCreateTestWebAppFactory();
+        var factory = Fixture;
         var attackerChosenTeam = Guid.Parse("d9ec0b6f-0000-4000-8000-000000000002");
 
         var response = await factory.CallerClient().PostAsJsonAsync(Route, new
@@ -70,9 +79,31 @@ public class DocumentCreateOwnershipContractTests
     }
 
     [Fact]
+    [Trait("status", "task-155g-word-add-in-r1")]
+    public async Task PostDocument_WhenTheBodyNamesAnEmailClassification_NeverTakesIt()
+    {
+        // Task 155g: the source type and the archive flag decide whether a document moves with an email communication, so a body
+        // may never set them. Removing [JsonIgnore] from either member turns this test red.
+        var factory = Fixture;
+
+        var response = await factory.CallerClient().PostAsJsonAsync(Route, new
+        {
+            name = "Summary input.pdf",
+            containerId = TestActingUserBusinessUnit.ContainerId,
+            sourceType = 659490004,
+            isEmailArchive = true,
+        });
+
+        response.StatusCode.Should().Be(HttpStatusCode.Created);
+        var created = factory.CreatedRequests.Should().ContainSingle().Subject;
+        created.SourceType.Should().BeNull("the email classification is a server decision, never a wire field");
+        created.IsEmailArchive.Should().BeNull("the email classification is a server decision, never a wire field");
+    }
+
+    [Fact]
     public async Task PostDocument_WhenNoOwnerTeamResolves_Returns403_AndCreatesNothing()
     {
-        using var factory = new DocumentCreateTestWebAppFactory();
+        var factory = Fixture;
         factory.Ownership.TeamId = null;
 
         var response = await factory.CallerClient().PostAsJsonAsync(Route, new
@@ -90,7 +121,7 @@ public class DocumentCreateOwnershipContractTests
     [Fact]
     public async Task PostDocument_ACallerWithCreateNamingTheirOwnBusinessUnitContainer_Creates_AfterAskingCreateAsTheCaller()
     {
-        using var factory = new DocumentCreateTestWebAppFactory();
+        var factory = Fixture;
 
         var response = await factory.CallerClient().PostAsJsonAsync(Route, new
         {
@@ -111,7 +142,8 @@ public class DocumentCreateOwnershipContractTests
     [Fact]
     public async Task PostDocument_ACallerWithoutCreateOnDocuments_Is403_AndWritesNothing()
     {
-        using var factory = new DocumentCreateTestWebAppFactory { HoldsCreate = false };
+        var factory = Fixture;
+        factory.HoldsCreate = false;
 
         var response = await factory.CallerClient().PostAsJsonAsync(Route, new
         {
@@ -130,14 +162,17 @@ public class DocumentCreateOwnershipContractTests
     [Fact]
     public async Task PostDocument_AContainerThatIsNotTheCallersBusinessUnitContainer_IsTheSame403_AndWritesNothing()
     {
-        using var otherContainer = new DocumentCreateTestWebAppFactory();
-        using var noPrivilege = new DocumentCreateTestWebAppFactory { HoldsCreate = false };
+        // One host serves both callers, one after the other: the first request runs with the privilege held (the container is what is refused),
+        // the second with it removed.
+        var otherContainer = Fixture;
+        var noPrivilege = Fixture;
 
         var mismatch = await otherContainer.CallerClient().PostAsJsonAsync(Route, new
         {
             name = "Summary input.pdf",
             containerId = "b!some-other-business-unit-container",
         });
+        noPrivilege.HoldsCreate = false;
         var denied = await noPrivilege.CallerClient().PostAsJsonAsync(Route, new
         {
             name = "Summary input.pdf",
@@ -157,7 +192,7 @@ public class DocumentCreateOwnershipContractTests
     [Fact]
     public async Task PostDocument_WhenTheCallersBusinessUnitHasNoContainer_IsRefused_AndWritesNothing()
     {
-        using var factory = new DocumentCreateTestWebAppFactory();
+        var factory = Fixture;
         TestActingUserBusinessUnit.ArrangeWithNoContainer(factory.Dataverse);
 
         var response = await factory.CallerClient().PostAsJsonAsync(Route, new
@@ -177,7 +212,8 @@ public class DocumentCreateOwnershipContractTests
     // no-privilege test); an unexpected exception from it, or a timeout, still denies with the system-failure code.
     public async Task PostDocument_WhenThePrivilegeProbeThrowsUnexpectedly_Is403SystemFailure_AndWritesNothing()
     {
-        using var factory = new DocumentCreateTestWebAppFactory { HoldsCreate = null };
+        var factory = Fixture;
+        factory.HoldsCreate = null;
 
         var response = await factory.CallerClient().PostAsJsonAsync(Route, new
         {
@@ -204,17 +240,27 @@ public class DocumentCreateOwnershipContractTests
     /// The Office test host, with a Dataverse double that records every document create and answers the caller's
     /// business-unit container reads, and a privilege probe whose answer each test sets.
     /// </summary>
-    private sealed class DocumentCreateTestWebAppFactory : OfficeTestWebAppFactory
+    /// <remarks>
+    /// bff-test-host-sharing-r1 task 032: ONE host for the test class (it takes this as its <c>IClassFixture</c> and derives from
+    /// <c>SharedHostTest&lt;TFixture&gt;</c>), where it was one host per test. Before every test the fixture is what a new factory was:
+    /// <see cref="Dataverse"/> is reset and given the constructor's setups again, the three request logs are empty,
+    /// <see cref="HoldsCreate"/> is <see langword="true"/>, and the base shared mode
+    /// (<see cref="OfficeTestWebAppFactory.EnableSharedHost"/>) has given the test a fresh <see cref="OfficeTestWebAppFactory.Ownership"/>
+    /// double and emptied the caches. The probe registration reads <see cref="HoldsCreate"/> and the logs on every request, so a test
+    /// sets its answer before its request. A shared host is built once; <c>WithWebHostBuilder</c> on it throws.
+    /// </remarks>
+    public sealed class DocumentCreateTestWebAppFactory : OfficeTestWebAppFactory, ISharedHostFixture
     {
         public DocumentCreateTestWebAppFactory()
         {
-            Dataverse.Setup(d => d.TestConnectionAsync()).ReturnsAsync(true);
-            Dataverse
-                .Setup(d => d.CreateDocumentAsync(It.IsAny<CreateDocumentRequest>(), It.IsAny<CancellationToken>()))
-                .Callback<CreateDocumentRequest, CancellationToken>((request, _) => CreatedRequests.Add(request))
-                .ReturnsAsync(() => Guid.NewGuid().ToString());
-            TestActingUserBusinessUnit.Arrange(Dataverse);
+            SharedHost = new SharedHostFixture(GetType());
+            EnableSharedHost(SharedHost);
+            SharedHost.Register(ResetDoubles);
+            ApplyDefaults();
         }
+
+        /// <summary>The reset registry and overlap guard for this fixture (<see cref="ISharedHostFixture"/>).</summary>
+        public SharedHostFixture SharedHost { get; }
 
         public List<CreateDocumentRequest> CreatedRequests { get; } = new();
 
@@ -222,7 +268,7 @@ public class DocumentCreateOwnershipContractTests
         public Mock<IDataverseService> Dataverse { get; } = new();
 
         /// <summary>The caller's answer for a table privilege: held, not held, or <c>null</c> = the check throws.</summary>
-        public bool? HoldsCreate { get; init; } = true;
+        public bool? HoldsCreate { get; set; } = true;
 
         /// <summary>Every table privilege the endpoint asked about, in order.</summary>
         public List<string> PrivilegesAsked { get; } = new();
@@ -232,6 +278,29 @@ public class DocumentCreateOwnershipContractTests
 
         /// <summary>The caller's bearer token, sent by <see cref="CallerClient"/>.</summary>
         public const string CallerToken = "caller-token-under-test";
+
+        /// <summary>Shared-host mode: back to what a new factory holds, before every test.</summary>
+        private void ResetDoubles()
+        {
+            Dataverse.Reset();
+            ApplyDefaults();
+        }
+
+        /// <summary>What a new factory holds. Run by the constructor and, before every test, by <see cref="ResetDoubles"/>.</summary>
+        private void ApplyDefaults()
+        {
+            CreatedRequests.Clear();
+            PrivilegesAsked.Clear();
+            TokensPassed.Clear();
+            HoldsCreate = true;
+
+            Dataverse.Setup(d => d.TestConnectionAsync()).ReturnsAsync(true);
+            Dataverse
+                .Setup(d => d.CreateDocumentAsync(It.IsAny<CreateDocumentRequest>(), It.IsAny<CancellationToken>()))
+                .Callback<CreateDocumentRequest, CancellationToken>((request, _) => CreatedRequests.Add(request))
+                .ReturnsAsync(() => Guid.NewGuid().ToString());
+            TestActingUserBusinessUnit.Arrange(Dataverse);
+        }
 
         /// <summary>A client signed in as <see cref="TestSessionOwner.Oid"/>, the caller the Dataverse double knows.</summary>
         public HttpClient CallerClient()

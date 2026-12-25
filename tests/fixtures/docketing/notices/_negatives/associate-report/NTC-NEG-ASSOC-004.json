@@ -1,0 +1,32 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-NEG-ASSOC-004",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Matteo Brancaleoni-Rizzo <matteo@sorrento-ferrante.example>",
+    "to": [
+      "docketing@ashgrove-whitlow.example"
+    ],
+    "sentAt": "2026-03-18T08:38:00Z",
+    "subject": "Summary of foreign office letter - family of 19/439831",
+    "body": "Dear colleagues,\n\nThe local office has issued a letter listing reasons for refusal against the counterpart of your US application 19/439831. In summary: lack of inventive step over two cited documents, and a clarity objection to claim 3. The local deadline for our reply, as we compute it, is 2026-10-02. We would like your instructions on whether to argue or amend.\n\nThe local office letter is not enclosed.\n\nRegards,\nMatteo Brancaleoni-Rizzo\nSorrento Ferrante Studio Legale"
+  },
+  "label": {
+    "kind": "negative",
+    "negativeCategory": "associate-report",
+    "route": "intake",
+    "routeReason": "Associate summary of a foreign office action plus a request for instructions; not a US office notice.",
+    "lookAlikeOf": "US.PAT.OA.FINAL.MAILED",
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "19439831",
+      "span": {
+        "part": "email.subject",
+        "start": 45,
+        "end": 54,
+        "text": "19/439831"
+      }
+    }
+  }
+}

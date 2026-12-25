@@ -1,0 +1,91 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-NOA-002",
+  "synthetic": true,
+  "channel": "emailWithAttachment",
+  "email": {
+    "from": "USPTO Trademark Notices <no-reply@tmnotices.uspto.example>",
+    "to": [
+      "docketing@tavistock-rune.example"
+    ],
+    "sentAt": "2026-08-17T18:26:00Z",
+    "subject": "Notice of Allowance - Serial 97/523918",
+    "body": "Please find attached the official communication for serial 97/523918.\nThe full text is in the attached PDF. No further action has been taken on our side.\n\nDocket system notice, do not reply."
+  },
+  "attachments": [
+    {
+      "fileName": "communication-002.pdf",
+      "contentType": "application/pdf",
+      "textSource": "pdfText",
+      "text": "United States Patent and Trademark Office\nNotice of Allowance\nSerial Number: 97/523918\nMark: PLINTHORPE\nIssue Date: 2026-08-12\nApplicant: Oakhallow Robotics Corporation\nAttorney Docket No.: MRB-2629\n\nAllowance issued. The deadline for the statement of use is 6 months from the date of issue of this notice. Extension requests may be filed before the deadline.\n\nGoods and services: Class 41: educational workshops in woodworking.\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+    }
+  ],
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.NOA.ISSUED",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Notice of Allowance",
+          "span": {
+            "part": "email.subject",
+            "start": 0,
+            "end": 19,
+            "text": "Notice of Allowance"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-08-12",
+      "span": {
+        "part": "attachment.0",
+        "start": 116,
+        "end": 126,
+        "text": "2026-08-12"
+      }
+    },
+    "fields": [
+      {
+        "name": "statementOfUsePeriod",
+        "value": "P6M",
+        "span": {
+          "part": "attachment.0",
+          "start": 259,
+          "end": 267,
+          "text": "6 months"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "PLINTHORPE",
+        "span": {
+          "part": "attachment.0",
+          "start": 93,
+          "end": 103,
+          "text": "PLINTHORPE"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97523918",
+      "span": {
+        "part": "email.subject",
+        "start": 29,
+        "end": 38,
+        "text": "97/523918"
+      }
+    },
+    "variant": [
+      "clean-attachment",
+      "iso-date",
+      "number-no-commas"
+    ]
+  }
+}

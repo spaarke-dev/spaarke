@@ -170,12 +170,32 @@ public static class DataverseDocumentsEndpoints
                 if (existingDocument == null)
                 {
                     logger.LogWarning("Document not found for update: {DocumentId}", id);
-                    return TypedResults.NotFound(new
+                    return DocumentNotFound(id, traceId);
+                }
+
+                // spaarkeai-word-add-in-r1 task 156b (E-1): THE email-document write gate, after the existence read and before the
+                // document re-file core. An email document that moves with its communication is re-filed by re-filing the
+                // communication (the filing route's own handler; the mirror moves the document); an identity link is refused on
+                // every document. Unchanged and own re-files take the path below as before (DocumentPutEmailRefile).
+                var emailRefile = await DocumentPutEmailRefile.DecideAsync(
+                    id, Guid.Parse(id), request, context, ownershipResolver, restamper, children, authorization, callerAccessProbe,
+                    logger, context.RequestAborted);
+                if (emailRefile.Answer is { } emailRefileAnswer)
+                {
+                    return emailRefileAnswer;
+                }
+
+                if (emailRefile.Delegated)
+                {
+                    return TypedResults.Ok(new
                     {
-                        status = 404,
-                        title = "Document Not Found",
-                        detail = $"Document with ID {id} was not found",
-                        traceId
+                        data = await dataverseService.GetDocumentAsync(id),
+                        metadata = new
+                        {
+                            requestId = traceId,
+                            timestamp = DateTime.UtcNow,
+                            version = "v1"
+                        }
                     });
                 }
 
@@ -192,12 +212,13 @@ public static class DataverseDocumentsEndpoints
                 // F3 rights, then the re-stamp and the step after a re-file. Only an update with no parent lookup is a plain
                 // write, then the re-stamp. A denial or
                 // refusal writes nothing (403 / 409 + reason code); a Dataverse fault propagates to the 500 below.
+                var parentChanges = Sprk.Bff.Api.Services.Dataverse.RecordReparent.ParentChangesOf(request);
                 var refile = await new Sprk.Bff.Api.Services.Documents.DocumentRefileCore(ownershipResolver, restamper, children, logger)
                     .RefileAsync(
                         new Sprk.Bff.Api.Services.Documents.DocumentRefileRequest
                         {
                             DocumentId = Guid.Parse(id),
-                            ParentChanges = Sprk.Bff.Api.Services.Dataverse.RecordReparent.ParentChangesOf(request),
+                            ParentChanges = parentChanges,
                             Caller = Sprk.Bff.Api.Services.Documents.DocumentRefileCaller.ForRequest(
                                 context, authorization, callerAccessProbe),
                             WriteAsync = token => dataverseService.UpdateDocumentAsync(id, request, token),
@@ -213,6 +234,18 @@ public static class DataverseDocumentsEndpoints
                 if (refile.Refusal is { } refusal)
                 {
                     return ProblemDetailsHelper.RecordOwnerRefused(refusal, "document", traceId);
+                }
+
+                // Task 156 review (F1; a master defect on this route): after a written re-file the document shows what its parents
+                // give it now (max(own narrowing, inherited); task 189), as every other re-file writer does (RefileCompletionStep).
+                // Here, not in DocumentRefileCore: the core's other caller, the email-document mirror, refreshes each document it
+                // moves itself (after C's own refresh, R1-K3), so a refresh in the core would run twice there. The delegated re-file
+                // of an email document returned above; the mirror refreshes those documents. Never throws (the reconcile job
+                // corrects a failure).
+                if (refile.IsWritten && parentChanges.Count > 0)
+                {
+                    await Sprk.Bff.Api.Services.Dataverse.RefileCompletionStep.RefreshInheritedAccessPermissionAsync(
+                        "sprk_document", Guid.Parse(id), restamper);
                 }
 
                 var updatedDocument = await dataverseService.GetDocumentAsync(id);
@@ -245,11 +278,7 @@ public static class DataverseDocumentsEndpoints
             catch (Exception ex)
             {
                 logger.LogError(ex, "Failed to update document {DocumentId}", id);
-                return TypedResults.Problem(
-                    statusCode: 500,
-                    title: "Internal Server Error",
-                    detail: "An unexpected error occurred while updating the document",
-                    extensions: new Dictionary<string, object?> { ["traceId"] = traceId });
+                return UpdateFailed(traceId);
             }
         })
         // Finding H2 (task 022) — app-only tamper by GUID: any authenticated caller could rewrite any
@@ -1005,6 +1034,23 @@ public static class DataverseDocumentsEndpoints
     /// </summary>
     internal const string PointerFieldRefusedReasonCode = "sdap.documents.pointer_field_refused";
 
+    /// <summary>PUT <c>/api/v1/documents/{id}</c>'s not-found body (task 156b: also every refused re-file of an email document,
+    /// so a refusal that concerns its communication reads as this one).</summary>
+    internal static IResult DocumentNotFound(string id, string traceId) => TypedResults.NotFound(new
+    {
+        status = 404,
+        title = "Document Not Found",
+        detail = $"Document with ID {id} was not found",
+        traceId
+    });
+
+    /// <summary>PUT <c>/api/v1/documents/{id}</c>'s 500 body, naming no fault.</summary>
+    internal static IResult UpdateFailed(string traceId) => TypedResults.Problem(
+        statusCode: 500,
+        title: "Internal Server Error",
+        detail: "An unexpected error occurred while updating the document",
+        extensions: new Dictionary<string, object?> { ["traceId"] = traceId });
+
     /// <summary>
     /// The resource-naming fields a caller set on a document update body: the columns that name the drive item the BFF
     /// follows AS THE APPLICATION (sprk_graphdriveid / sprk_graphitemid / sprk_parentgraphitemid / sprk_filepath) and
@@ -1025,6 +1071,9 @@ public static class DataverseDocumentsEndpoints
         string id,
         [FromBody] AttachDocumentFileRequest? request,
         [FromServices] Sprk.Bff.Api.Services.Documents.DocumentContainerRelocator relocator,
+        [FromServices] Sprk.Bff.Api.Services.Ai.PublicContracts.IRelocatedFileIndexing fileIndexing,
+        [FromServices] Sprk.Bff.Api.Services.Jobs.IIdempotencyService idempotency,
+        [FromServices] Sprk.Bff.Api.Services.NotificationService notifications,
         ILogger<Program> logger,
         HttpContext context,
         CancellationToken ct,
@@ -1056,6 +1105,11 @@ public static class DataverseDocumentsEndpoints
 
             if (result.Outcome == Sprk.Bff.Api.Services.Documents.PointerAttachOutcome.Attached)
             {
+                if (!result.AlreadyAttached)
+                {
+                    await EnqueueAttachedFileIndexingAsync(fileIndexing, idempotency, notifications, documentId, result, context, logger);
+                }
+
                 return TypedResults.Ok(new AttachDocumentFileResponse(
                     documentId, result.DriveId!, result.ItemId!, result.AlreadyAttached));
             }
@@ -1095,6 +1149,104 @@ public static class DataverseDocumentsEndpoints
                 extensions: new Dictionary<string, object?> { ["traceId"] = traceId });
         }
     }
+
+    /// <summary>The <c>Source</c> tag of the index job the attach route queues (telemetry / debugging).</summary>
+    internal const string AttachIndexingSource = "DocumentAttach";
+
+    /// <summary>
+    /// bff-performance-r1 FR-02: after a FIRST successful attach, queue the app-only RAG index of the file through the ADR-013 indexing
+    /// facade (<see cref="Sprk.Bff.Api.Services.Ai.PublicContracts.IRelocatedFileIndexing.IndexBffUploadedDocumentAsync"/>, over
+    /// <c>IPostUploadIndexingEnqueuer</c>): the document id and no parent (the job reads the bytes app-only after the
+    /// document-pointer check and takes the parent from the row), the caller's tenant and the uploader's Entra object id from the
+    /// validated token (the job sends that person one bell if the index fails on its final delivery), and the first-index flag (the
+    /// job clears no parent when the row names no record). A same-file replay queues nothing: its first attach did. Never fails
+    /// the attach.
+    /// <para>Decision #enqueue-fail: the enqueue is bounded by <see cref="AttachIndexEnqueueTimeout"/> (its own timer, not the
+    /// request's cancellation, so a client that disconnects after the pointer was stamped does not leave the file unqueued). When
+    /// it faults, answers pending, or runs out of time, the uploader gets the same index-failed bell at once (same marker as the
+    /// job's, so at most one per document), also bounded; the attach response is unchanged.</para>
+    /// <para>Shared with <see cref="Sprk.Bff.Api.Services.Documents.StagedDocumentPersistService"/> (spaarkeai-mcp-bff-api-r3 task 022),
+    /// which attaches a server-held file for the same caller and queues its index the same way. Returns whether the index job was
+    /// queued; the route ignores the answer (its response is unchanged), the service reports a <c>false</c> as a warning.</para>
+    /// </summary>
+    internal static async Task<bool> EnqueueAttachedFileIndexingAsync(
+        Sprk.Bff.Api.Services.Ai.PublicContracts.IRelocatedFileIndexing fileIndexing,
+        Sprk.Bff.Api.Services.Jobs.IIdempotencyService idempotency,
+        Sprk.Bff.Api.Services.NotificationService notifications,
+        Guid documentId,
+        Sprk.Bff.Api.Services.Documents.PointerAttachResult attached,
+        HttpContext context,
+        ILogger logger)
+    {
+        var uploader = CallerResolution.ResolveObjectId(context.User);
+        string? notQueued;
+        using (var enqueueTimeout = new CancellationTokenSource(AttachIndexEnqueueTimeout))
+        {
+            try
+            {
+                var outcome = await fileIndexing.IndexBffUploadedDocumentAsync(
+                    new Sprk.Bff.Api.Services.Ai.PublicContracts.UploadedDocumentIndexRequest(
+                        DriveId: attached.DriveId!,
+                        ItemId: attached.ItemId!,
+                        FileName: attached.FileName ?? string.Empty,
+                        FileSizeBytes: attached.FileSizeBytes,
+                        ContentType: null,
+                        DocumentId: documentId.ToString("D"),
+                        Source: AttachIndexingSource,
+                        CorrelationId: context.TraceIdentifier,
+                        UploaderObjectId: uploader,
+                        CallerTenantId: Sprk.Bff.Api.Infrastructure.Authentication.TenantResolution.ResolveTenantId(context.User),
+                        FirstIndex: true),
+                    enqueueTimeout.Token).WaitAsync(AttachIndexEnqueueTimeout);
+
+                notQueued = outcome.Settled ? null : outcome.Detail;
+            }
+            catch (Exception ex) when (ex is TimeoutException or OperationCanceledException)
+            {
+                notQueued = $"not queued within {AttachIndexEnqueueTimeout.TotalSeconds:0} s";
+            }
+            catch (Exception ex)
+            {
+                notQueued = ex.GetType().Name;
+            }
+        }
+
+        if (notQueued is null)
+        {
+            return true;
+        }
+
+        logger.LogWarning(
+            "Document {DocumentId}: the file was attached but its search index was not queued ({Detail}); the uploader is told.",
+            documentId, notQueued);
+
+        if (string.IsNullOrWhiteSpace(uploader))
+        {
+            return false; // unreachable: the attach succeeds only for the caller who uploaded the file
+        }
+
+        try
+        {
+            using var bellTimeout = new CancellationTokenSource(AttachIndexEnqueueTimeout);
+            await Sprk.Bff.Api.Services.Jobs.Handlers.RagIndexingJobHandler.RaiseIndexFailedBellOnceAsync(
+                    idempotency, notifications, logger, documentId.ToString("D"), uploader, "Document attach", bellTimeout.Token)
+                .WaitAsync(AttachIndexEnqueueTimeout);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(
+                "Document {DocumentId}: the index-failed bell for an unqueued index was not created ({ExceptionType}).",
+                documentId, ex.GetType().Name);
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// How long the attach route waits for its index job to be queued (and, if it was not, for the bell): short, so a queue outage
+    /// never holds the attach near the App Service request limit (the Service Bus SDK's own retries can take minutes).
+    /// </summary>
+    internal static readonly TimeSpan AttachIndexEnqueueTimeout = TimeSpan.FromSeconds(8);
 }
 
 /// <summary>The file a client uploaded (the drive and item ids the upload route returned). Task 166 f1.</summary>

@@ -1,0 +1,319 @@
+using Sprk.Bff.Api.Services.RecordCreation;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Execution.Core;
+using Sprk.Bff.Api.Services.Rules.Interactive;
+using Xunit;
+
+namespace Spaarke.ArchTests;
+
+/// <summary>
+/// spaarke-rules-engine-r1 task 402 (unified-access-control-r2 condition C1, 2026-12-09): the engine's write routes on <c>sprk_event</c>
+/// write app-only and past the writer-only refusal (<see cref="EngineEventWriter"/>, the update route of task 305;
+/// <see cref="EngineEventCreator"/> and its seam <see cref="IEngineEventCreator"/>, the create route and atomic claim of task 402). Only
+/// the engine's own run handlers, in <c>Services/Rules/Execution</c> (tasks 402 to 417), may call them: never an endpoint, an AI or MCP
+/// tool, or a field-mapping path. And only <see cref="EngineEventCreator.CreateAsync"/> may set <see cref="RecordCreationRequest.EngineRoute"/>,
+/// the typed route that lifts the stamp refusal (C3).
+/// </summary>
+/// <remarks>
+/// <para><b>Why IL.</b> <see cref="IlCallScan"/> reads compiled method references, so a call inside an async state machine or a lambda counts,
+/// and a comment, string or <c>nameof</c> does not.</para>
+/// <para><b>Controls.</b> <see cref="Detector_MustFireAndMustNotFire"/> runs the same detector over the <c>EngineWriterControl*</c> fixtures.</para>
+/// </remarks>
+public class EngineEventWriterCallerGuardTests
+{
+    /// <summary>The namespace of the engine's run handlers (and its sub-namespaces): the only callers.</summary>
+    internal const string EngineNamespace = "Sprk.Bff.Api.Services.Rules.Execution";
+
+    private const string RouteSetter = "set_" + nameof(RecordCreationRequest.EngineRoute);
+
+    private static readonly Type[] Routes = [typeof(EngineEventWriter), typeof(EngineEventCreator), typeof(IEngineEventCreator)];
+
+    /// <summary>
+    /// Task 413a-3 (design escalation D7): the one engine run handler outside <c>Services/Rules/Execution</c> that calls a route: recalculation's
+    /// apply writes the new-version claim-only row through <see cref="IEngineEventCreator.CreateAsync"/> (app-only, a background run, no
+    /// endpoint). Named, never a namespace, so nothing else in <c>Services/Rules/Recalculation</c> gains the route. uac-r2 reviews this entry.
+    /// </summary>
+    private static readonly Type[] AllowedOutsideTheEngine = [typeof(Sprk.Bff.Api.Services.Rules.Recalculation.RecalculationService)];
+
+    private static readonly Lazy<IReadOnlyList<Type>> BffTypes = new(() => typeof(Program).Assembly.GetTypes());
+
+    [Fact(DisplayName = "402 C1: only the engine's run handlers in Services/Rules/Execution call the engine write routes on sprk_event")]
+    public void OnlyTheEngineCallsItsWriteRoutes()
+    {
+        var outside = Outside(BffTypes.Value);
+        Assert.True(outside.Length == 0,
+            "The engine write routes write sprk_event app-only and past the writer-only refusal; only the engine's run handlers in " +
+            "Services/Rules/Execution may call them (uac-r2 C1). Outside:\n" + string.Join("\n", outside));
+
+        // The guard is armed: the executor itself is found calling the create route.
+        Assert.Contains(Callers(BffTypes.Value), c => c.Type.FullName!.StartsWith(EngineNamespace + ".Core", StringComparison.Ordinal));
+
+        // Task 413a-3: the named exemption is real (recalculation is found calling the create route), and it is the claim create alone.
+        var recalculation = Callers(BffTypes.Value).Where(c => AllowedOutsideTheEngine.Contains(c.Type)).ToArray();
+        Assert.NotEmpty(recalculation);
+        Assert.All(IlCallScan.MethodReferences(AllowedOutsideTheEngine.SelectMany(IlCallScan.WithNested))
+                .Where(r => Routes.Contains(r.Target.DeclaringType) && r.Target.Name is not ".ctor"),
+            r => Assert.Equal(nameof(IEngineEventCreator.CreateAsync), r.Target.Name));
+    }
+
+    [Fact(DisplayName = "402 C1 (review F2-1): only the rules evaluation job runs a plan (IPlanExecutor), so no endpoint can hand the executor a made-up plan")]
+    public void OnlyTheEvaluationJobRunsAPlan()
+    {
+        var callers = PlanRunners(BffTypes.Value);
+        var outside = callers.Where(c => !AllowedPlanRunners.Contains(c)).ToArray();
+
+        Assert.True(outside.Length == 0,
+            "Only the rules evaluation job (task 401) and the interactive service (task 408, which evaluates the plan itself, never takes one from a request) " +
+            "may run a plan; the executor writes engine rows app-only under the plan's Action. Found:\n" +
+            string.Join("\n", outside.Select(c => c.FullName)));
+
+        // The guard is armed: both allowed callers are found calling it.
+        Assert.Contains(typeof(EvaluateActionJobHandler), callers);
+        Assert.Contains(typeof(InteractiveRulesService), callers);
+    }
+
+    [Fact(DisplayName = "408 guard controls: a plan run from any other class fires; naming the executor does not")]
+    public void PlanRunnerDetector_MustFireAndMustNotFire()
+    {
+        Assert.Contains(typeof(PlanRunnerControlOutsider), PlanRunners(IlCallScan.WithNested(typeof(PlanRunnerControlOutsider))));
+        Assert.Empty(PlanRunners([typeof(PlanRunnerControlNameOnly)]));
+        Assert.DoesNotContain(typeof(PlanRunnerControlOutsider), AllowedPlanRunners);
+    }
+
+    /// <summary>The only classes that hand a plan to the executor: the background job (401) and the interactive service (408).</summary>
+    private static readonly Type[] AllowedPlanRunners = [typeof(EvaluateActionJobHandler), typeof(InteractiveRulesService)];
+
+    private static Type[] PlanRunners(IEnumerable<Type> types)
+    {
+        Type[] executors = [typeof(IPlanExecutor), typeof(PlanExecutor), typeof(NullPlanExecutor)];
+        return IlCallScan.MethodReferences(types)
+            .Where(r => executors.Contains(r.Target.DeclaringType) && r.Target.Name == nameof(IPlanExecutor.ExecuteAsync))
+            .Select(r => IlCallScan.Outermost(r.Caller))
+            .Distinct()
+            .ToArray();
+    }
+
+    [Fact(DisplayName = "402 C3: only EngineEventCreator.CreateAsync sets RecordCreationRequest.EngineRoute")]
+    public void OnlyTheEngineCreatorSetsTheEngineRoute()
+    {
+        var setters = Setters(BffTypes.Value);
+
+        Assert.True(setters.All(s => s.Type == typeof(EngineEventCreator) && s.Method == nameof(EngineEventCreator.CreateAsync)),
+            "RecordCreationRequest.EngineRoute lifts the engine stamp refusal; only the engine create route may set it. Found:\n" +
+            string.Join("\n", setters.Select(s => $"{s.Type.FullName}.{s.Method}")));
+        Assert.NotEmpty(setters);
+    }
+
+    [Fact(DisplayName = "402 C1 guard controls: a call from outside the engine fires (directly, in a lambda, of the seam); naming one does not")]
+    public void Detector_MustFireAndMustNotFire()
+    {
+        Type[] fire = [typeof(EngineWriterControlDirectCall), typeof(EngineWriterControlLambdaCall), typeof(EngineWriterControlSeamCall)];
+        Type[] quiet = [typeof(EngineWriterControlNameOnly), typeof(Sprk.Bff.Api.Services.Rules.Execution.ArchControls.EngineWriterControlInsideTheEngine)];
+
+        foreach (var type in fire)
+            Assert.True(Outside(IlCallScan.WithNested(type)).Length > 0, type.Name + " must fire");
+        foreach (var type in quiet)
+            Assert.True(Outside(IlCallScan.WithNested(type)).Length == 0, type.Name + " must not fire");
+
+        Assert.NotEmpty(Setters(IlCallScan.WithNested(typeof(EngineWriterControlRouteSetter))));
+        Assert.Empty(Setters([typeof(EngineWriterControlNameOnly)]));
+    }
+
+    /// <summary>
+    /// The reviewed callers outside the engine's namespace, each allowed ONE route method only (task 409a, design D1, notes/task-409-closure-endpoints.md):
+    /// <see cref="Sprk.Bff.Api.Services.Rules.Closures.ClosureService"/> calls <see cref="EngineEventWriter.CloseAsync"/>, which takes only the
+    /// <see cref="EngineRunKind.Closure"/> route and requires the closing person; the closing route checks the caller's Write on the Task (route filter)
+    /// and on every sibling the close writes, as the caller, before it is reached. Any other route method from it (an update, a create) still fires.
+    /// </summary>
+    private static readonly (Type Caller, Type Route, string Method, string Reason)[] AllowedOutsideCalls =
+    [
+        (typeof(Sprk.Bff.Api.Services.Rules.Closures.ClosureService), typeof(EngineEventWriter), nameof(EngineEventWriter.CloseAsync),
+            "task 409a D1: a person's quick close; the route checks Write as the caller on the Task and every sibling first"),
+        (typeof(Sprk.Bff.Api.Services.Rules.Closures.ClosureService), typeof(EngineEventWriter), nameof(EngineEventWriter.ClosureStatusFor),
+            "task 409a D1: the outcome-to-status mapping the writer enforces, read so the service builds a close the writer accepts; a pure function that writes nothing"),
+        // Its own row (uac-r2 409a Q6): the confirm is a different write with a different route, so it is not covered by the close's allowance.
+        (typeof(Sprk.Bff.Api.Services.Rules.Closures.ClosureService), typeof(EngineEventWriter), nameof(EngineEventWriter.ConfirmAsync),
+            "task 409b D2: a person's confirmation of a held CreateTask item into its Task; takes only the Confirmation route and requires the confirming person; "
+            + "the route checks Write as the caller on the item first, then the origin check (EngineTaskOrigin), the right and the run's stored plan"),
+        // Its own row (task 411a, design decision 2): the Miss route is a different write, not covered by the close's allowance.
+        (typeof(Sprk.Bff.Api.Services.Rules.Sweeps.Miss.MissSweepService), typeof(EngineEventWriter), nameof(EngineEventWriter.MarkMissedAsync),
+            "task 411b: the miss sweep (an ADR-036 IScheduledJob, app-only) marks an open, engine-stamped, app-created Task missed once its due date has passed "
+            + "in its office's local date; takes only the Miss route; the writer re-reads the row and refuses a person-made row, a watch item, a moved due date "
+            + "and a row no longer open, and records the application's own systemuser as the closer"),
+    ];
+
+    /// <summary>Whether <paramref name="caller"/> calling <paramref name="route"/>.<paramref name="method"/> is a reviewed outside call.</summary>
+    internal static bool IsAllowedOutsideCall(Type caller, Type? route, string method) =>
+        AllowedOutsideCalls.Any(a => a.Caller == caller && a.Route == route && a.Method == method);
+
+    [Fact(DisplayName = "409a guard: the closure service calls the engine writer's CloseAsync (and its pure status mapping) and nothing else of the routes")]
+    public void TheClosureService_CallsOnlyTheCloseRoute()
+    {
+        var calls = Callers(BffTypes.Value).Where(c => c.Type == typeof(Sprk.Bff.Api.Services.Rules.Closures.ClosureService)).ToArray();
+
+        Assert.NotEmpty(calls);
+        Assert.Contains(calls, c => c.Route == typeof(EngineEventWriter) && c.Target == nameof(EngineEventWriter.CloseAsync));
+        Assert.All(calls, c => Assert.True(IsAllowedOutsideCall(c.Type, c.Route, c.Target),
+            $"ClosureService calls {c.Route?.Name}.{c.Target}; only EngineEventWriter.CloseAsync and ClosureStatusFor are reviewed"));
+    }
+
+    [Fact(DisplayName = "409b guard: the closure service calls the engine writer's ConfirmAsync, and each of its route calls has its own reviewed row")]
+    public void TheClosureService_CallsTheConfirmRoute_UnderItsOwnAllowance()
+    {
+        var calls = Callers(BffTypes.Value).Where(c => c.Type == typeof(Sprk.Bff.Api.Services.Rules.Closures.ClosureService)).ToArray();
+
+        Assert.Contains(calls, c => c.Route == typeof(EngineEventWriter) && c.Target == nameof(EngineEventWriter.ConfirmAsync));
+        Assert.Single(AllowedOutsideCalls, a => a.Method == nameof(EngineEventWriter.ConfirmAsync));
+    }
+
+    [Fact(DisplayName = "409b guard controls: the confirm route from any other class fires; the close's allowance does not cover it and the confirm's does not cover an update")]
+    public void ConfirmRouteAllowance_MustFireAndMustNotFire()
+    {
+        var closure = typeof(Sprk.Bff.Api.Services.Rules.Closures.ClosureService);
+        Assert.True(Outside(IlCallScan.WithNested(typeof(EngineWriterControlConfirmCall))).Length > 0, "an outsider calling ConfirmAsync must fire");
+        Assert.True(IsAllowedOutsideCall(closure, typeof(EngineEventWriter), nameof(EngineEventWriter.ConfirmAsync)));
+        Assert.False(IsAllowedOutsideCall(typeof(EngineWriterControlConfirmCall), typeof(EngineEventWriter), nameof(EngineEventWriter.ConfirmAsync)));
+        // Another writer route from the closure service is still not allowed (the creator and the field update).
+        Assert.False(IsAllowedOutsideCall(closure, typeof(EngineEventWriter), nameof(EngineEventWriter.UpdateAsync)));
+        Assert.False(IsAllowedOutsideCall(closure, typeof(EngineEventCreator), nameof(EngineEventCreator.DecideAssigneeAsync)));
+    }
+
+    [Fact(DisplayName = "409a guard controls: the close route from any other class fires; any other route method from the closure service is not allowed")]
+    public void CloseRouteAllowance_MustFireAndMustNotFire()
+    {
+        Assert.True(Outside(IlCallScan.WithNested(typeof(EngineWriterControlCloseCall))).Length > 0, "an outsider calling CloseAsync must fire");
+        Assert.True(IsAllowedOutsideCall(typeof(Sprk.Bff.Api.Services.Rules.Closures.ClosureService), typeof(EngineEventWriter), nameof(EngineEventWriter.CloseAsync)));
+        Assert.False(IsAllowedOutsideCall(typeof(Sprk.Bff.Api.Services.Rules.Closures.ClosureService), typeof(EngineEventWriter), nameof(EngineEventWriter.UpdateAsync)));
+        Assert.False(IsAllowedOutsideCall(typeof(Sprk.Bff.Api.Services.Rules.Closures.ClosureService), typeof(IEngineEventCreator), nameof(IEngineEventCreator.CreateAsync)));
+        Assert.False(IsAllowedOutsideCall(typeof(EngineWriterControlCloseCall), typeof(EngineEventWriter), nameof(EngineEventWriter.CloseAsync)));
+    }
+
+    /// <summary>
+    /// Task 411a (design decision 2; uac-r2 standing rule): the ONLY classes that may call <see cref="EngineEventWriter.MarkMissedAsync"/>, the
+    /// Miss route, anywhere in the BFF, the engine's own namespace included. Each also has its row in <see cref="AllowedOutsideCalls"/> when it
+    /// sits outside <c>Services/Rules/Execution</c>.
+    /// </summary>
+    private static readonly Type[] MissRouteCallers = [typeof(Sprk.Bff.Api.Services.Rules.Sweeps.Miss.MissSweepService)];
+
+    private static Type[] MissCallers(IEnumerable<Type> types) =>
+        Callers(types).Where(c => c.Route == typeof(EngineEventWriter) && c.Target == nameof(EngineEventWriter.MarkMissedAsync))
+            .Select(c => c.Type).Distinct().ToArray();
+
+    [Fact(DisplayName = "411a guard: only the miss sweep calls the engine writer's Miss route (MarkMissedAsync), anywhere in the BFF")]
+    public void OnlyTheMissSweep_CallsTheMissRoute()
+    {
+        var callers = MissCallers(BffTypes.Value);
+
+        Assert.True(callers.All(MissRouteCallers.Contains),
+            "Only the miss sweep may mark a Task missed (task 411a): the Miss route closes engine Tasks app-only as the system. Found:\n"
+            + string.Join("\n", callers.Where(c => !MissRouteCallers.Contains(c)).Select(c => c.FullName)));
+        Assert.True(MissRouteCallers.All(callers.Contains), "every reviewed miss caller is found calling the route (the allowance is not stale)");
+    }
+
+    [Fact(DisplayName = "411a guard controls: a Miss route call from any other class fires; naming it does not; the close's allowance does not cover it")]
+    public void MissRouteGuard_MustFireAndMustNotFire()
+    {
+        Assert.Contains(typeof(EngineWriterControlMissCall), MissCallers(IlCallScan.WithNested(typeof(EngineWriterControlMissCall))));
+        Assert.DoesNotContain(typeof(EngineWriterControlMissCall), MissRouteCallers);
+        Assert.True(Outside(IlCallScan.WithNested(typeof(EngineWriterControlMissCall))).Length > 0, "an outsider calling MarkMissedAsync must fire");
+        Assert.Empty(MissCallers([typeof(EngineWriterControlNameOnly)]));
+        Assert.False(IsAllowedOutsideCall(typeof(Sprk.Bff.Api.Services.Rules.Closures.ClosureService), typeof(EngineEventWriter), nameof(EngineEventWriter.MarkMissedAsync)));
+        // Inside the engine's namespace the general guard is silent, so the Miss route's own guard is what refuses it there.
+        Assert.Contains(typeof(Sprk.Bff.Api.Services.Rules.Execution.ArchControls.EngineWriterControlMissInsideTheEngine),
+            MissCallers(IlCallScan.WithNested(typeof(Sprk.Bff.Api.Services.Rules.Execution.ArchControls.EngineWriterControlMissInsideTheEngine))));
+    }
+
+    private static string[] Outside(IEnumerable<Type> types) =>
+        Callers(types)
+            .Where(c => !AllowedOutsideTheEngine.Contains(c.Type))
+            .Where(c => c.Type.Namespace is not { } ns || (ns != EngineNamespace && !ns.StartsWith(EngineNamespace + ".", StringComparison.Ordinal)))
+            .Where(c => !IsAllowedOutsideCall(c.Type, c.Route, c.Target))
+            .Select(c => $"{c.Type.FullName}.{c.Method}")
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+
+    private static IReadOnlyList<(Type Type, string Method, Type? Route, string Target)> Callers(IEnumerable<Type> types) =>
+        IlCallScan.MethodReferences(types)
+            .Where(r => Routes.Contains(r.Target.DeclaringType) && r.Target.Name is not ".ctor"
+                        && Routes.All(route => IlCallScan.Outermost(r.Caller) != route))
+            .Select(r => (IlCallScan.Outermost(r.Caller), IlCallScan.SourceMethodName(r.Caller, r.CallerMethod), r.Target.DeclaringType, r.Target.Name))
+            .ToArray();
+
+    private static IReadOnlyList<(Type Type, string Method)> Setters(IEnumerable<Type> types) =>
+        IlCallScan.MethodReferences(types)
+            .Where(r => r.Target.DeclaringType == typeof(RecordCreationRequest) && r.Target.Name == RouteSetter)
+            .Select(r => (IlCallScan.Outermost(r.Caller), IlCallScan.SourceMethodName(r.Caller, r.CallerMethod)))
+            .ToArray();
+}
+
+// Compiled control fixtures for EngineEventWriterCallerGuardTests.Detector_MustFireAndMustNotFire. Never run; only their IL is read.
+
+/// <summary>MUST FIRE: an outside caller of the create route.</summary>
+internal static class EngineWriterControlDirectCall
+{
+    internal static Task<EngineEventCreateResult> Run(EngineEventCreator creator, EngineRunRoute route, EngineEventCreate create) =>
+        creator.CreateAsync(route, create, null, CancellationToken.None);
+}
+
+/// <summary>MUST FIRE: an outside caller of the update route, inside a lambda.</summary>
+internal static class EngineWriterControlLambdaCall
+{
+    internal static Func<Task<EngineEventWriteResult>> Run(EngineEventWriter writer, EngineRunRoute route, EngineEventUpdate update) =>
+        () => writer.UpdateAsync(route, update, CancellationToken.None);
+}
+
+/// <summary>MUST FIRE: an outside caller of the seam.</summary>
+internal static class EngineWriterControlSeamCall
+{
+    internal static Task<bool> Run(IEngineEventCreator creator, EngineRunRoute route) =>
+        creator.ReleaseClaimAsync(route, Guid.NewGuid(), "k", CancellationToken.None);
+}
+
+/// <summary>MUST FIRE (task 409a): an outside caller of the close route that is not the reviewed closure service.</summary>
+internal static class EngineWriterControlCloseCall
+{
+    internal static Task<EngineEventWriteResult> Run(EngineEventWriter writer, EngineRunRoute route, IReadOnlyList<EngineEventUpdate> closes) =>
+        writer.CloseAsync(route, closes, CancellationToken.None);
+}
+
+/// <summary>MUST FIRE (task 409b): an outside caller of the confirm route that is not the reviewed closure service.</summary>
+internal static class EngineWriterControlConfirmCall
+{
+    internal static Task<EngineEventWriteResult> Run(EngineEventWriter writer, EngineRunRoute route, EngineEventConfirm confirm) =>
+        writer.ConfirmAsync(route, confirm, CancellationToken.None);
+}
+
+/// <summary>MUST FIRE (task 411a): a caller of the Miss route that is not the miss sweep.</summary>
+internal static class EngineWriterControlMissCall
+{
+    internal static Task<EngineEventWriteResult> Run(EngineEventWriter writer, EngineRunRoute route, EngineEventMiss miss) =>
+        writer.MarkMissedAsync(route, miss, CancellationToken.None);
+}
+
+/// <summary>MUST NOT FIRE: only names the routes.</summary>
+internal static class EngineWriterControlNameOnly
+{
+    internal static string Name() => nameof(EngineEventCreator.CreateAsync) + nameof(RecordCreationRequest.EngineRoute);
+}
+
+/// <summary>MUST FIRE (setter): sets the engine route outside the creator.</summary>
+internal static class EngineWriterControlRouteSetter
+{
+    internal static RecordCreationRequest Build(RecordCreationPayload payload) =>
+        new("sprk_event", payload) { EngineRoute = new EngineRunRoute(EngineRunKind.Evaluation, Guid.NewGuid()) };
+}
+
+/// <summary>MUST FIRE (task 408): a class that is not an allowed plan runner hands the executor a plan.</summary>
+internal static class PlanRunnerControlOutsider
+{
+    internal static Task<PlanExecutionResult> Run(IPlanExecutor executor, PlanExecutionRequest request) =>
+        executor.ExecuteAsync(request, CancellationToken.None);
+}
+
+/// <summary>MUST NOT FIRE (task 408): only names the executor's method.</summary>
+internal static class PlanRunnerControlNameOnly
+{
+    internal static string Name() => nameof(IPlanExecutor.ExecuteAsync);
+}

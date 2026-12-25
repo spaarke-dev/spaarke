@@ -52,7 +52,7 @@ Ensure completed project branch work is merged back into master so new projects 
 
 | Calling Skill | When | Mode |
 |---------------|------|------|
-| `task-execute` | After completing the **final task** in a project | Prompt: "Merge branch to master?" → Single Merge |
+| `task-execute` | After completing the **final task** in a project | Single Merge, without a prompt (root §6) |
 | `project-pipeline` | Before Step 1 (validate spec.md) | Audit only — warn if master is stale |
 | `project-continue` | During Step 2 (sync with master) | Audit only — warn if branches have unmerged work |
 | `push-to-github` | After successful push | Reminder: "Branch pushed. Run `/merge-to-master` when ready to merge to master." |
@@ -164,7 +164,7 @@ CHECK 4 - Conflict preview (read-only; touches no working tree, no checkout need
 
   IF conflicts:
     REPORT: "{N} files will have conflicts: {list}"
-    ASK: "Proceed with merge? Conflicts will need manual resolution. [y/n]"
+    Merge master into the branch, resolve there, re-run the build and affected tests, continue. Ask (root §6) only when a conflict forces a choice between two projects' behaviour.
   ELSE:
     REPORT: "Clean merge — no conflicts expected ✅"
 ```
@@ -324,12 +324,12 @@ STEP A.3 — Create the PR:
 
     🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
-STEP A.4 — Enable auto-merge:
+STEP A.4 — Enable auto-merge (merge commit, not squash or rebase: it keeps branch history), only when:
+  - `gh pr checks {pr-number}` shows zero fail and zero pending;
+  - the unit-test verdict in the Tier 2 PR comment is pass. fail: fix or delete the test in this PR (root §6).
+    no verdict / cancelled: `gh run rerun {run-id} --failed` once, wait; still none → 🔔 report, do not merge;
+  - a review another project owns for the touched paths (root §6) is done at this head commit.
   gh pr merge {pr-number} --auto --merge
-
-  This tells GitHub: "merge as a merge commit (NOT squash) automatically the moment all
-  required checks pass." Choose --merge over --squash to preserve branch commit history.
-  Choose --merge over --rebase unless the repo explicitly prefers linear history.
 
 STEP A.5 — Wait for auto-merge:
   Set a Monitor watching `gh pr view {pr-number} --json state,mergedAt` for state→MERGED.
@@ -472,21 +472,16 @@ Master is now at: {commit-hash} {commit-message}
 
 ---
 
-### Step 6: Post-Merge Sync (Worktrees)
-
-**If worktrees exist**, sync them with the updated master using `worktree-sync`:
+### Step 6: Post-Merge Worktrees (remove or sync)
 
 ```
-CHECK for worktrees:
-  git worktree list
-
-FOR EACH worktree on a branch that was just merged:
-  REPORT: "Worktree at {path} is on branch {branch} which was merged to master"
-  SUGGEST: "Run `/worktree-sync` in the worktree to update from master"
-
-RECOMMENDED: Use `worktree-sync` (Update Only mode) in each active worktree
-  to guarantee they have the latest master commits.
-  See: .claude/skills/worktree-sync/SKILL.md
+AFTER the PR shows MERGED (not merely auto-merge enabled), for each worktree on a merged branch:
+  TEMPORARY and created by THIS session -> remove it, one path per call, never with -Force:
+      pwsh scripts/worktree/Remove-WorktreeSafe.ps1 -Path {path}
+    Only when HEAD equals the PR's headRefOid and it is clean, ignored files included.
+    Checks: docs/procedures/parallel-claude-sessions.md "Remove your temporary worktrees"
+  A project's long-lived worktree -> keep it; run worktree-sync (Update Only mode) in it
+  The main checkout, a session's home folder, another session's worktree -> leave it alone
 ```
 
 ---

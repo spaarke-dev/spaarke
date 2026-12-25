@@ -46,10 +46,14 @@ public static class WorkItemClaimStates
 /// <param name="CanClaim">Meaningful only for <see cref="WorkItemClaimStates.Unclaimed"/>: true when the caller could claim the item
 /// right now (the same checks the claim write runs: record Read and Write, owning team, one linked contact, a claimable stage), so a client
 /// offers Claim only to someone who can use it. The claim write stays the authority. Not serialized when false.</param>
+/// <param name="ClaimabilityUnknown">True on an <see cref="WorkItemClaimStates.Unclaimed"/> claim whose "can the caller claim it" answer could not be read
+/// (a faulted owning-team read or rights probe): <c>CanClaim</c> is then false, so the decision plan keeps its unsatisfied claim gate, but the worklist
+/// must NOT treat the item as "waiting on others": it stays in the Decide lane with no claim member. Never serialized (server-side only).</param>
 public sealed record WorklistClaim(
     string State,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ClaimedByName = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CanClaim = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CanClaim = false,
+    [property: JsonIgnore] bool ClaimabilityUnknown = false);
 
 /// <summary>
 /// One prerequisite of a decision plan (task 025): something the caller must do before the plan's actions can be taken. The plan's
@@ -186,6 +190,14 @@ public interface IWorkItemClaimHandler
     /// except for the caller's own cancellation: a fault is <see cref="WorkItemRefusedEditsRead.Unanswered"/>.
     /// </summary>
     Task<WorkItemRefusedEditsRead> ReadRefusedEditsAsync(Guid coreId, CancellationToken ct) => Task.FromResult(WorkItemRefusedEditsRead.None);
+
+    /// <summary>
+    /// Whether items of this kind can have such edits at all: a fact about the handler, never about one item (#4478). When true, the plan
+    /// tells an external or unresolved caller, for every item of the kind that <see cref="DescribeAsync"/> described, that they are not
+    /// listed, without reading them, and is unavailable when who the caller is cannot be read. When false, <see cref="ReadRefusedEditsAsync"/>
+    /// is not called for anyone, so a handler that overrides it answers true. Default: false, as that member's default is none.
+    /// </summary>
+    bool CanHaveRefusedEdits => false;
 
     /// <summary>Claims <paramref name="coreId"/> for the caller of <paramref name="http"/>, running the handler's own checks as that
     /// caller first. Never throws for a refusal or a fault.</summary>

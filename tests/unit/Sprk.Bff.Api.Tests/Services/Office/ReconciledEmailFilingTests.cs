@@ -9,8 +9,10 @@ using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
+using Sprk.Bff.Api.Models.Ai.Communication;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Services.Access;
+using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Communication.Engine;
 using Sprk.Bff.Api.Services.Communication.Engine.Rungs;
@@ -20,6 +22,7 @@ using Sprk.Bff.Api.Services.Signals;
 using Sprk.Bff.Api.Tests.AccessControl;
 using Sprk.Bff.Api.Tests.DataMutation.ExternalAccess;
 using Sprk.Bff.Api.Tests.Domain.Signals;
+using Sprk.Bff.Api.Tests.Services.Communication;
 using Sprk.Bff.Api.Tests.Services.Signals;
 using Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
@@ -92,11 +95,16 @@ public class ReconciledEmailFilingTests
                 new AutoFileGate(Mock.Of<IOptionsMonitor<AutoFileOptions>>(m => m.CurrentValue == options)),
                 NullLogger<AssociationStatusMapper>.Instance);
             var resolver = new IncomingAssociationResolver(
-                new IAssociationRung[] { new ExplicitReferenceRung(Dataverse.Object) },
+                new IAssociationRung[]
+                {
+                    new ExplicitReferenceRung(Dataverse.Object),
+                    new AiClassificationRung(RungTestSupport.ScopeFactoryFor(Classifier.Object), Options.Create(new AiClassificationOptions()),
+                        NullLogger<AiClassificationRung>.Instance),
+                },
                 Dataverse.Object, Dataverse.Object, mapper, CoreAncestorResolverFixtures.Inert(), Ownership,
                 NullLogger<IncomingAssociationResolver>.Instance, Threads.Object);
             var capture = new EmailUploadCaptureService(
-                Dataverse.Object, resolver, Mock.Of<ICommunicationEnrichmentService>(), Ownership,
+                Dataverse.Object, resolver, EmailCaptureEnrichmentQueue.Accepting(), EmailCaptureEnrichmentQueue.NoScope, Ownership,
                 NullLogger<EmailUploadCaptureService>.Instance, Threads.Object, Grants.Object);
 
             // The reconciler's share mirror and descendant pass run over loose doubles; it never throws by contract.
@@ -125,6 +133,49 @@ public class ReconciledEmailFilingTests
                 outcome = outcome with { Decision = rewrite(outcome.Decision) };
             return (outcome, await filing.FileIfUnfiledAsync(request, outcome, "caller-token", CancellationToken.None));
         }
+
+        /// <summary>Task 167: the AI classifier behind rung 5 (no answer unless a test gives one).</summary>
+        public Mock<ICommunicationClassificationAi> Classifier { get; } = new();
+
+        /// <summary>Task 167: the row's stored trail: each read of it takes the next answer (the last one repeats) until a write
+        /// replaces it. A read runs <paramref name="onRead"/> first.</summary>
+        public void Trail(string? stored, Action<int>? onRead = null)
+        {
+            StoredTrail = stored;
+            var reads = 0;
+            Dataverse
+                .Setup(d => d.RetrieveAsync("sprk_communication", CanonicalId,
+                    It.Is<string[]>(c => c.Contains("sprk_associationprovenance") && !c.Contains("sprk_regardingmatter")), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() =>
+                {
+                    var row = new DataverseEntity("sprk_communication", CanonicalId)
+                    {
+                        ["sprk_associationprovenance"] = StoredTrail,
+                        ["versionnumber"] = 7L,
+                    };
+                    onRead?.Invoke(++reads);
+                    return row;
+                });
+            Dataverse
+                .Setup(d => d.UpdateAsync("sprk_communication", CanonicalId, It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+                .Callback<string, Guid, Dictionary<string, object>, CancellationToken>((_, _, f, _) =>
+                {
+                    CommunicationWrites.Add(new(f));
+                    if (f.TryGetValue("sprk_associationprovenance", out var trail)) StoredTrail = (string)trail;
+                })
+                .Returns(Task.CompletedTask);
+            Dataverse
+                .Setup(d => d.UpdateIfRowVersionMatchesAsync("sprk_communication", CanonicalId, "7", It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+                .Callback<string, Guid, string, Dictionary<string, object>, CancellationToken>((_, _, _, f, _) => StoredTrail = (string)f["sprk_associationprovenance"])
+                .Returns(Task.CompletedTask);
+            Classifier
+                .Setup(c => c.ClassifyAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new CommunicationClassificationResult { Category = "new-label", Rationale = "From this save." });
+        }
+
+        public string? StoredTrail { get; private set; }
+
+        public void StoreMeanwhile(string trail) => StoredTrail = trail;
 
         /// <summary>Optionally changes the evaluated decision before the filing sees it (a second engine proposal).</summary>
         public Func<AssociationDecision, AssociationDecision>? Rewrite { get; set; }
@@ -268,6 +319,69 @@ public class ReconciledEmailFilingTests
             isolation.OwnerOf(table, id).Should().Be(DataversePrincipalRef.Team(SecureChildShareWorld.SecureTeam),
                 $"the {table} follows the communication into isolation in the same operation");
         }
+    }
+
+    private const string UnfiledTrail =
+        """{"version":2,"direction":"Incoming","decision":{"status":"Unresolved"},"rungsFired":[],"candidates":[],"signals":[]}""";
+
+    private const string LabelledTrail =
+        """{"version":2,"direction":"Incoming","decision":{"status":"Unresolved","overrideReason":"Client asked","overriddenField":"sprk_regardingmatter","overriddenAt":"2026-12-23T10:00:00Z"},"rungsFired":["AiClassification"],"candidates":[],"signals":[{"category":"court-notice","confidence":0.6,"provenance":"ai-classify:category=court-notice:urgency=urgent:types=[]:actions=[]:Deadline.","obligations":["deadline-response"],"triageCategory":"Court / Filing"},{"category":"structural","confidence":0.5,"provenance":"structural:ai-classify:x","obligations":[]}]}""";
+
+    private static JsonElement[] SignalsOf(World world) =>
+        JsonDocument.Parse(world.StoredTrail!).RootElement.GetProperty("signals").EnumerateArray().ToArray();
+
+    [Fact(DisplayName = "Task 167: filing a reconciled email keeps its stored AI labels and a reviewer's override reason, and asks the AI nothing")]
+    public async Task FileIfUnfiled_KeepsTheStoredLabelsAndTheOverrideReason()
+    {
+        var world = new World(reconciled: true, Unfiled());
+        world.Trail(LabelledTrail);
+
+        var (_, result) = await world.SaveAsync(PaneSave(Matter()));
+
+        result.Should().Be(ReconciledFilingResult.Filed);
+        world.Classifier.Invocations.Should().BeEmpty();
+        var label = SignalsOf(world).Should().ContainSingle("only rung 5's own signals are carried").Subject;
+        label.GetProperty("category").GetString().Should().Be("court-notice");
+        label.GetProperty("triageCategory").GetString().Should().Be("Court / Filing");
+        label.GetProperty("obligations")[0].GetString().Should().Be("deadline-response");
+        var trail = JsonDocument.Parse(world.StoredTrail!).RootElement;
+        trail.GetProperty("rungsFired").EnumerateArray().Select(r => r.GetString()).Should().Equal("AiClassification", "ExplicitReference");
+        var decision = trail.GetProperty("decision");
+        decision.GetProperty("status").GetString().Should().Be("Resolved", "the decision itself is the filing's");
+        decision.GetProperty("overrideReason").GetString().Should().Be("Client asked");
+        decision.GetProperty("overriddenField").GetString().Should().Be("sprk_regardingmatter");
+        decision.GetProperty("overriddenAt").GetString().Should().Be("2026-12-23T10:00:00Z");
+        trail.GetProperty("candidates").GetArrayLength().Should().Be(1, "the filing's own candidates are written");
+    }
+
+    [Theory(DisplayName = "Task 167: a reconciled email whose labels are missing, overwritten during the filing or unreadable is filed and gets labels")]
+    [InlineData("none")]
+    [InlineData("stored during the filing")]
+    [InlineData("unreadable")]
+    public async Task FileIfUnfiled_AnEmailLeftWithoutLabels_GetsThem(string stored)
+    {
+        var world = new World(reconciled: true, Unfiled());
+        // The first save's job stores labels just after the filing read the trail; the filing's write then replaces them.
+        Action<int>? onRead = stored == "stored during the filing" ? read => { if (read == 1) world.StoreMeanwhile(LabelledTrail); } : null;
+        world.Trail(stored == "unreadable" ? "{ not json" : UnfiledTrail, onRead);
+
+        var (_, result) = await world.SaveAsync(PaneSave(Matter()));
+
+        result.Should().Be(ReconciledFilingResult.Filed);
+        SignalsOf(world).Should().ContainSingle().Which.GetProperty("category").GetString().Should().Be("new-label");
+        world.CommunicationWrites.Should().ContainSingle("the labels are not a second filing write");
+    }
+
+    [Fact(DisplayName = "Task 167: the stored labels cannot be read; the email is still filed")]
+    public async Task FileIfUnfiled_TheStoredTrailCannotBeRead_StillFiles()
+    {
+        var world = new World(reconciled: true, Unfiled());
+        world.Trail(LabelledTrail, onRead: _ => throw new TimeoutException("Dataverse did not answer"));
+
+        var (_, result) = await world.SaveAsync(PaneSave(Matter()));
+
+        result.Should().Be(ReconciledFilingResult.Filed);
+        world.CommunicationWrites.Should().ContainSingle();
     }
 
     [Fact(DisplayName = "Ontology task 144: a filing that is refused re-stamps nothing")]
