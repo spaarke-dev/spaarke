@@ -157,6 +157,41 @@ Describe 'unit-test-verdict (one shard)' {
     }
 }
 
+Describe 'the number of retried tests (information only)' {
+    BeforeAll {
+        function Get-Retried($Case) { Get-Content (Join-Path $Case.Root 'verdict' 'retried-v.txt') -Raw -ErrorAction SilentlyContinue }
+        function Get-AggregateOutput([hashtable]$Files) {
+            $dir = Join-Path $TestDrive ([guid]::NewGuid().ToString('N')); $out = "$dir.out"
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+            foreach ($s in $Shards) { Set-Content -Path (Join-Path $dir "verdict-Debug-$s.txt") -Value 'pass' -NoNewline }
+            foreach ($k in $Files.Keys) { Set-Content -Path (Join-Path $dir $k) -Value $Files[$k] -NoNewline }
+            $saved = $env:GITHUB_OUTPUT; $env:GITHUB_OUTPUT = $out
+            try { & $Aggregate -VerdictDirectory $dir -ExpectedShard $Shards -ShardJobResult success *>$null } finally { $env:GITHUB_OUTPUT = $saved }
+            (Get-Content $out) -join ';'
+        }
+    }
+    It 'counts the methods that passed on retry, not the known failures' {
+        $c = New-Case
+        New-Trx $c.P1 @((T Save Failed), (T Load Failed), (T Old Failed)); New-Trx $c.P2 @((T Save Passed), (T Load Passed), (T Old Failed))
+        Set-Known $c @(@{ test = 'Ns.Area.FooTests.Old'; issue = 4512; reason = 'fails on master' })
+        Get-Verdict $c | Should -Be 'pass'
+        Get-Retried $c | Should -Be '2'
+    }
+    It 'writes nothing for a clean pass or a failure' {
+        $c = New-Case; New-Trx $c.P1 @($Ok)
+        Get-Verdict $c -Pass1Outcome success -RetryNeeded false | Should -Be 'pass'
+        Get-Retried $c | Should -BeNullOrEmpty
+        $c = New-Case; New-Trx $c.P1 @((T Save Failed), (T Load Failed)); New-Trx $c.P2 @((T Save Passed), (T Load Failed))
+        Get-Verdict $c | Should -Be 'fail'
+        Get-Retried $c | Should -BeNullOrEmpty
+    }
+    It 'is summed over the shards, and never changes the result' {
+        Get-AggregateOutput @{} | Should -Be 'result=pass;retried=0'
+        Get-AggregateOutput @{ 'retried-verdict-Debug-a.txt' = '1'; 'retried-verdict-Debug-c.txt' = '2' } | Should -Be 'result=pass;retried=3'
+        Get-AggregateOutput @{ 'retried-verdict-Debug-a.txt' = 'x'; 'retried-verdict-Debug-b.txt' = '' } | Should -Be 'result=pass;retried=0'
+    }
+}
+
 Describe 'aggregate-unit-test-verdicts (all shards)' {
     It 'passes when every shard passed' { Get-Aggregate @{ a = 'pass'; b = 'pass'; c = 'pass' } | Should -Be 'pass' }
     It 'FAILS when a shard failed' { Get-Aggregate @{ a = 'pass'; b = 'fail'; c = 'pass' } | Should -Be 'fail' }
