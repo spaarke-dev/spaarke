@@ -9,6 +9,11 @@ Agreed with uac-r2, provisioning-r1 and rules-engine-r1, 2026-12-25. This text g
 3. **`sprk_ipright.sprk_familyvalues` exists before the BFF with the IP module starts.** On DEV since 2026-12-24; customers get it with the package.
 4. **The Ontology writer's identity is configured and resolves** before engine jobs run on contract 1.9.0 or later.
 5. **`Rules:IpRenewals:Enabled` stays off** until the conditions of the switch-on list hold.
+6. **Before the first BFF with the IP module: the code of the creating Action** (`sprk_ipfilingtype_ref.sprk_creatingactioncode`), the column and a code on every filing type (`NONE` for EP-PAT-UP).
+   - Column: it comes with the package; on DEV with `Set-IpReferenceSchema.ps1 -Apply`. Check: `Set-IpReferenceSchema.ps1 -Verify`, exit 0. It covers the column, not the codes.
+   - Codes: a new environment gets them with the reference seed. The seeder never updates an existing row, so an environment whose filing types were seeded before the column gets them with `Set-IpFilingTypeCreatingActions.ps1` (dry run, then `-Apply`), after the column.
+   - Read-only check of the codes, in every environment, new ones included: `Set-IpFilingTypeCreatingActions.ps1 -EnvironmentUrl <url> -Verify`, exit 0 and "PASS: 50 of 50" with the seed of today. It compares every filing type with the seed file, so an empty code fails.
+7. **A family number pattern with the client in it** needs `sprk_organization.sprk_organization_number` in the environment. The default pattern does not use the client, so this is no condition for the build.
 
 ## Releases
 - The release with the IP features is planned as **SpaarkeMaster 1.6.0.0**.
@@ -49,7 +54,6 @@ Notes:
 - Between steps 1 and 4 the IP buttons and the IP Administration page answer with an error and create nothing.
 
 ## Also before a build of this branch runs in an environment
-- The code of the creating Action (`sprk_ipfilingtype_ref.sprk_creatingactioncode`): the column is there, and every filing type has its code. `Set-IpReferenceSchema.ps1` (dry run, `-Apply`, `-Verify`) for the column, then `Set-IpFilingTypeCreatingActions.ps1` (the same three modes) for the 50 codes. The provisioning seeder creates missing rows and never updates one, so an environment whose filing types were seeded before the column needs the second script; a new environment gets the codes with the seed.
 - The engine seal (rules task 405h): the seal column and the writer profile are live there first.
 - The person who last changed a right (`sprk_keychangebyid`): the column and its audit exist there first (`Set-IpRecordSchema.ps1`), and both writer identities can write it. Customers get the column with the package.
 - The closing role: stage and closed reason are secured first, then the roles.
