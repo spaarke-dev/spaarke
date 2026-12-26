@@ -1,6 +1,6 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-26 ~19:27Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-26 ~20:18Z. State, not history: rewrite at every checkpoint.
 > Deployed work: `notes/deploy-log.md`. How-to, and uac-r2's handover: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -42,7 +42,7 @@ Panel rollback: see the deploy log.
 | Office add-ins | `e25dd1a715`, 2026-12-26 02:51Z | The same workflow with `95ed14b0dc` |
 | `sprk_recorddecisions` | `28fa3ef6a6` (19:45Z) | Restore points |
 | Other web resources | No single commit; full read-back of 301 on 2026-12-23 ~19:00Z | Restore points, `drift-20261223T1900Z` |
-| PCF | 24 controls, own versions; newest from `e25dd1a715` (2026-12-26): CommunicationActions 1.3.36, CommunicationConversationPanel 1.18.21, CommunicationMessageActions 1.0.15, CommunicationTimeline 1.0.15, SemanticSearchControl 1.1.103 | Previous solution version; live files `pcf\*-build102-round` |
+| PCF | 24 controls, own versions; newest from `e25dd1a715` (2026-12-26): CommunicationActions 1.3.36, CommunicationConversationPanel 1.18.21, CommunicationMessageActions 1.0.15, SemanticSearchControl 1.1.103; CommunicationTimeline 1.0.16 from `447f147c7a` (20:15Z) | Previous solution version; live files `pcf\*-build102-round` |
 
 ## Build 102: conditions still running
 

@@ -2,6 +2,14 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-26 — PCF CommunicationTimeline 1.0.16 at master `447f147c7a`: LIVE
+
+- **Asked by:** messaging (#4732, for #4687). **Contents:** under a conversation that holds Messages or is empty, the form's reply box sends a Message into it; an email-only conversation still replies by email. No server change.
+- **Checks before:** PR head `4d2d512218` 38 passed, 10 skipped, 0 failed; dev served the committed 1.0.15 exactly; every route the bundle calls is in the live server (`e25dd1a715`), the only new one is `/api/config`; clean worktree build equal to the committed bundle (without CR).
+- **Import (scoped publish):** 20:14:56Z; solution 1.0.16, import job 100, no failure in the job data. Live bundle 20:15:26Z, identical to the build (831,412 bytes).
+- **Browser:** not checked by me; messaging looks at the form without sending. A real send is untested and needs the owner's yes.
+- **Rollback:** solution 1.0.15 packed from `447f147c7a^1`; live files in `C:\code_files\spaarke-restore-points\dev\pcf\20261226T200920Z-timeline-1016`.
+
 ## 2026-12-26 — Control plane (provisioning service) at master `2b99622153`: LIVE, API and Worker
 
 - **Asked by:** provisioning-r1, because the live one was too old for the published SpaarkeMaster 1.6.0.0. It also reaches ACME. **Owner's go:** in this session, 2026-12-26 ("Yes to both", for this commit).
