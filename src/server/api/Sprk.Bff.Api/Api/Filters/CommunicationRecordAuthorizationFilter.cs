@@ -936,7 +936,7 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
                         continue;
 
                     var entityLogicalName = RegardingFieldMap.All.FirstOrDefault(x => x.RegardingField == field).EntityLogicalName;
-                    var set = entityLogicalName is null ? null : RegardingNameFields.EntitySetName(entityLogicalName);
+                    var set = RegardingNameFields.EntitySetName(entityLogicalName); // no set for a field that is not in the map (its name is null)
                     if (set is null)
                         return Forbidden(reasonCode); // a copied regarding we cannot address is never guessed
                     targets.Add((set, copiedId));
