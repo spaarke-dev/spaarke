@@ -1,6 +1,6 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-26 ~11:55Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-26 ~12:03Z. State, not history: rewrite at every checkpoint.
 > Deployed work: `notes/deploy-log.md`. How-to, and uac-r2's handover: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -68,7 +68,7 @@ Keep one row per surface; add the order it needs (usually BFF first; when a serv
 
 | Surface | On dev | Waiting on master |
 |---|---|---|
-| BFF | `e25dd1a715` | #4703 `eb83671777`, #4705 `6dfc10772c`, IP module #4702 `85c236d745`, #4707 `4f59bc1a78`, #4713 `f4a184ebcd` (office-notice timeout outcome, rules-engine 505; behind `Rules:OfficeNotice:Enabled`, absent on dev; no setting, schema or package), #4695 `9aad3e9ac4` (data onboarding: admin routes; new start-up checks pass with nothing configured; no new package in the BFF; the new onboarding routes need schema from SpaarkeMaster 1.6.0.0), #4716 `e765e74359` (rules review queue routes, rules-engine 501), #4715 `bfa5427373` (inbound mail resume; no new setting, schema or package): next build (master at `ce5d42f603` has a green full test run 51902754117), on hold for the IP conditions |
+| BFF | `e25dd1a715` | #4703 `eb83671777`, #4705 `6dfc10772c`, IP module #4702 `85c236d745`, #4707 `4f59bc1a78`, #4713 `f4a184ebcd` (office-notice timeout outcome, rules-engine 505; behind `Rules:OfficeNotice:Enabled`, absent on dev; no setting, schema or package), #4695 `9aad3e9ac4` (data onboarding: admin routes; new start-up checks pass with nothing configured; no new package in the BFF; the new onboarding routes need schema from SpaarkeMaster 1.6.0.0), #4716 `e765e74359` (rules review queue routes, rules-engine 501), #4715 `bfa5427373` (inbound mail resume; no new setting, schema or package), #4721 `859f725d4d` (its follow-up; same): next build (master at `ce5d42f603` has a green full test run 51902754117), on hold for the IP conditions |
 | Other pages that bundle `EntityCreationService` or the email composer (the create wizards, for one) | Before #4632 | #4632 changed both files; mcp-r3 asked only for the Console. Goes out with their next deploy |
 | `sprk_agentprofile`, `sprk_rulereviewpage` | Before #4598 | #4598 `e9ee1c1f5c`: a refactor with no behaviour change. Goes out with the next deploy of either page |
 
@@ -100,7 +100,7 @@ Procedure: `docs/procedures/dev-bff-deploy-coordination.md`. Plus: read "Failed:
 
 ## Conditions for later builds (peers' information)
 
-- **#4715 inbound mail (field-mapping, `bfa5427373`), for the release notes:** `Communication:ArchiveContainerId` is needed for inbound mail with files, otherwise such an email ends unfinished; `Communication:OwnershipHoldAlertUserIds` is recommended (who gets the notices; without it only the error log tells). Both filled on dev (checked by name). While Redis is down inbound mail is not captured: each email is retried for about 15 minutes, then goes to the dead-letter and must be resubmitted. Nothing to run after the deploy. Follow-up #4717 on the same job handler: do not wait for it.
+- **#4715 inbound mail (field-mapping, `bfa5427373`), for the release notes:** `Communication:ArchiveContainerId` is needed for inbound mail with files, otherwise such an email ends unfinished; `Communication:OwnershipHoldAlertUserIds` is recommended (who gets the notices; without it only the error log tells). Both filled on dev (checked by name). While Redis is down inbound mail is not captured: each email is retried for about 15 minutes, then goes to the dead-letter and must be resubmitted. Nothing to run after the deploy. With #4721 (`859f725d4d`): an inbound email that fails before its record exists is retried until the last try, then the administrators are told once; in a Graph or Dataverse outage that can be one notice per email, and those messages can be resubmitted from the dead-letter.
 - **#4695 data onboarding (`local_88c89de6-2882-460f-aa55-f624cc20a6fd`, `9aad3e9ac4`):** `deployOnboardingJob` stays false (on = owner's go per environment); its scripts (049 and others) are not part of a deploy, each run needs the owner's go; nothing may rely on the new columns before SpaarkeMaster 1.6.0.0 is imported there. Customer environments: import 1.6.0.0 BEFORE any BFF build that contains #4695 (provisioning). `ebilling-file-store.bicep` adds the `onboarding-reports` container and a role assignment to every eBilling environment even with the job off: name it when asking for the go on any infrastructure run. `cloud-init.yaml` changed: takes effect when CI runners are rebuilt. After the build, check the reads that skip a missing column.
 
 - **#4506 ebilling, outside dev:** the BFF writer profile first needs create, update and read on `sprk_ratecard.sprk_procedureversion`.
@@ -139,7 +139,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 17. system-monitor `local_c77256be-5437-4c17-a693-ba947ce9cd45` (NEW 11:40Z): stop the stuck Python script in the `rre-t414-c457f2` worktree, still using a processor core (recommend yes, if rre-414 is not using it); should the nightly cleanup at 3:00 AM local keep temporary folders of projects that are still open (recommend yes).
 Answered: IP's merge to master, "after build 102" (owner, reported by IP 2026-12-26). Answered since the last survey: rules-engine's ten lapse questions, code-reuse's two decisions, word-add-in's count, data-onboarding's import columns. Later, not now: docketing in intake needs a new request type (schema).
 
-11:50Z: one nudge, field-mapping: #4721 (follow-up to #4715) may be merged when its last check is green, root `CLAUDE.md` §6; its earlier stop asked the owner for this. Working: rules-engine (two agents), IP (full test run), rre-408b (#4718 USPTO poller, ships off; #4720), data-onboarding, provisioning (#4723, SpaarkeMaster 1.6.0.0, checks running), daily triage. intake waits for its item 1.
+11:50Z: one nudge, field-mapping (#4721); it merged it. Working: rules-engine (two agents), IP (full test run), rre-408b (#4718 USPTO poller, ships off; #4720), data-onboarding, provisioning (#4723, SpaarkeMaster 1.6.0.0, checks running), daily triage. intake waits for its item 1.
 
 provisioning's #4670 (one step in `ci-router.yml`): no objection; it goes before ci-self-hosting's router changes.
 
