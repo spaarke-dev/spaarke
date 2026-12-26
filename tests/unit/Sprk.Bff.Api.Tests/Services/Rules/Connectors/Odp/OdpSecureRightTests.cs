@@ -6,6 +6,7 @@ using Moq;
 using Spaarke.Scheduling;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Rules.Connectors;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
 using Xunit;
 using static Sprk.Bff.Api.Tests.Services.Rules.Connectors.FeedWorld;
@@ -111,6 +112,121 @@ public sealed class OdpSecureRightTests
         LeftOut(result).Should().Be(1);
         result.Success.Should().BeTrue();
     }
+
+    // ── Parent rights above the parent right ─────────────────────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(2, OrdinaryFamily, true)]
+    [InlineData(2, RestrictedFamily, false)]
+    [InlineData(5, RestrictedFamily, false)]
+    [InlineData(5, RestrictedRight, false)]
+    [InlineData(2, MissingRight, false)]
+    [InlineData(2, MissingFamily, false)]
+    [InlineData(3, Loop, false)]
+    [InlineData(WatchedRightReader.MaxParentRights, OrdinaryFamily, true)]
+    [InlineData(WatchedRightReader.MaxParentRights, RestrictedFamily, false)]
+    [InlineData(WatchedRightReader.MaxParentRights + 1, OrdinaryFamily, false)]
+    public async Task A_right_is_asked_about_only_when_every_parent_right_up_to_the_top_is_known_and_unrestricted(int parents, string top, bool asked)
+    {
+        using var world = TwoRights(second => second["sprk_parentrightid"] = new EntityReference("sprk_ipright", ParentRight(1)));
+        AddChain(world, parents, top);
+
+        var result = await world.RunAsync();
+
+        world.Office.Numbers.Should().Equal(asked ? [WatchedNumber, OtherNumber] : [WatchedNumber]);
+        LeftOut(result).Should().Be(asked ? 0 : 1);
+        result.Success.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task A_right_that_names_itself_as_its_parent_is_not_asked_about()
+    {
+        using var world = TwoRights(second => second["sprk_parentrightid"] = new EntityReference("sprk_ipright", SecondRight));
+        world.Parents.Add(world.Rights[1]);
+
+        var result = await world.RunAsync();
+
+        world.Office.Numbers.Should().Equal(WatchedNumber);
+        LeftOut(result).Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_page_of_a_thousand_rights_reads_their_parents_in_batches(bool secureUnit)
+    {
+        using var world = new OdpWorld();
+        if (!secureUnit)
+            world.SecureUnits.Clear();
+        world.Rights.Clear();
+        for (var i = 1; i <= WatchedRightReader.PageSize; i++)
+        {
+            var row = RightRow(Id('1', i), $"9900{i:D4}");
+            row["sprk_familyid"] = new EntityReference("sprk_ipfamily", Id('2', i));
+            row["sprk_parentrightid"] = new EntityReference("sprk_ipright", Id('3', i));
+            world.Rights.Add(row);
+            world.Parents.Add(OrdinaryRow("sprk_ipfamily", Id('2', i)));
+            var parent = OrdinaryRow("sprk_ipright", Id('3', i));
+            parent["sprk_familyid"] = new EntityReference("sprk_ipfamily", Id('4', i));
+            world.Parents.Add(parent);
+            world.Parents.Add(OrdinaryRow("sprk_ipfamily", Id('4', i)));
+        }
+
+        var result = await world.RunAsync();
+
+        LeftOut(result).Should().Be(0);
+        Count(result, "watched").Should().Be(WatchedRightReader.PageSize);
+        var reads = world.Rows.Mock.Invocations.Select(i => i.Arguments[0]).OfType<QueryExpression>()
+            .Where(q => q.EntityName is "sprk_ipfamily" or "sprk_ipright" && q.LinkEntities.Count == 0).ToList();
+        reads.Count(q => q.ColumnSet.Columns.Contains(InheritedAccessPermission.Column)).Should().Be(15, "three sets of 1000 parents, 200 a read");
+        reads.Should().HaveCountLessThan(60, "the secure walk reads in batches too");
+
+        static Guid Id(char kind, int i) => Guid.Parse($"5020000{kind}-0000-4000-8000-{i:D12}");
+    }
+
+    private const string OrdinaryFamily = "ordinary family";
+    private const string RestrictedFamily = "restricted family";
+    private const string RestrictedRight = "restricted right";
+    private const string MissingRight = "right not found";
+    private const string MissingFamily = "family not found";
+    private const string Loop = "loop";
+
+    private static Guid ParentRight(int number) => Guid.Parse($"50200000-0000-4000-8000-0000000{number:D3}a1");
+
+    /// <summary>Parent rights 1 to <paramref name="count"/>, each filed under the next, every one with an ordinary owner; the last ends as told.</summary>
+    private static void AddChain(OdpWorld world, int count, string top)
+    {
+        var restricted = new OptionSetValue(InheritedAccessPermission.Restricted);
+        for (var i = 1; i <= count; i++)
+        {
+            var row = OrdinaryRow("sprk_ipright", ParentRight(i));
+            if (i < count)
+                row["sprk_parentrightid"] = new EntityReference("sprk_ipright", ParentRight(i + 1));
+            else if (top == Loop)
+                row["sprk_parentrightid"] = new EntityReference("sprk_ipright", ParentRight(1));
+            else if (top == RestrictedRight)
+                row[InheritedAccessPermission.Column] = restricted;
+            else if (top == MissingRight)
+                row["sprk_parentrightid"] = new EntityReference("sprk_ipright", ParentRight(count + 1));
+            else
+                row["sprk_familyid"] = new EntityReference("sprk_ipfamily", Family);
+            world.Parents.Add(row);
+        }
+
+        if (top is OrdinaryFamily or RestrictedFamily)
+        {
+            var family = OrdinaryRow("sprk_ipfamily", Family);
+            if (top == RestrictedFamily)
+                family[InheritedAccessPermission.Column] = restricted;
+            world.Parents.Add(family);
+        }
+    }
+
+    private static Entity OrdinaryRow(string table, Guid id) => new(table, id)
+    {
+        ["owningteam"] = new EntityReference("team", OrdinaryTeam),
+        ["sprk_issecure"] = false,
+    };
 
     [Fact]
     public async Task When_data_alone_leaves_every_right_out_the_run_succeeds_and_warns_once_with_the_count()

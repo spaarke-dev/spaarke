@@ -25,10 +25,10 @@ internal sealed record WatchedRights(IReadOnlyList<WatchedAsset> Assets, int Lef
 /// <c>IpFactSource</c> reads one right's facts. (2) Extension: neither lists rights. (3) Cost of doing nothing: no connector knows what to ask
 /// the office about.
 /// <para><b>Secure and Restricted rights are left out.</b> A right's number leaves the environment, so a right is returned only when its own
-/// <c>sprk_issecure</c> reads "No", neither it nor what it is filed under ranks as Restricted, no secure root is above it and the Secure
-/// Record owner team does not own it: the decision <c>UpdateFieldHandler.HeldSecureAsync</c> makes, over the same
-/// <c>RestrictedReasonAsync</c> and <see cref="SecureChildShareSynchronizer"/>. An answer that cannot be told, a fault included, leaves the
-/// right out. Asked again on every read; nothing is kept and no setting turns it off.</para>
+/// <c>sprk_issecure</c> reads "No", no secure root is above it, the Secure Record owner team does not own it, and neither it, nor any parent
+/// right above it, nor what one of them is filed under ranks as Restricted: the decision <c>UpdateFieldHandler.HeldSecureAsync</c> makes, over
+/// the same <c>RestrictedReasonAsync</c> and <see cref="SecureChildShareSynchronizer"/>, with the parent rights followed to the top. An answer
+/// that cannot be told, a fault included, leaves the right out. Asked again on every read; nothing is kept and no setting turns it off.</para>
 /// </remarks>
 internal sealed class WatchedRightReader
 {
@@ -40,6 +40,12 @@ internal sealed class WatchedRightReader
     private const string OwningUserColumn = "owninguser";
     internal const int PageSize = 1000;
     private const int MaxPages = 500;
+
+    /// <summary>Parent rights followed above a right. Chains of continuations are long; a longer one than this cannot be told.</summary>
+    internal const int MaxParentRights = 20;
+
+    /// <summary>Ids in one read of parents.</summary>
+    internal const int ParentsPerQuery = 200;
 
     private readonly IGenericEntityService _entities;
     private readonly SecureChildShareSynchronizer _shares;
@@ -110,7 +116,7 @@ internal sealed class WatchedRightReader
 
     /// <summary>
     /// The ids of one page's rows that may be named to an office (see the class remarks), and whether the check could not be made: then none
-    /// that needed it is named. The walk is asked once for the page.
+    /// that needed it is named. Parents are read in batches and the walk is asked once for the page.
     /// </summary>
     private async Task<(HashSet<Guid> Cleared, bool Failed)> ClearedAsync(IReadOnlyList<Entity> rows, CancellationToken ct)
     {
@@ -124,11 +130,11 @@ internal sealed class WatchedRightReader
         try
         {
             var lineage = SecureChildLineage.Children[RightTable];
-            var parents = new Dictionary<(string Table, Guid Id), Entity?>();
+            var parents = await ReadParentsAsync(lineage, open, ct).ConfigureAwait(false);
             var unrestricted = new List<Entity>();
             foreach (var row in open)
             {
-                if (await UpdateFieldHandler.RestrictedReasonAsync(_entities, lineage, row, ct, parents).ConfigureAwait(false) is null)
+                if (await UnrestrictedAsync(lineage, row, parents, ct).ConfigureAwait(false))
                     unrestricted.Add(row);
             }
 
@@ -170,6 +176,71 @@ internal sealed class WatchedRightReader
         {
             _logger.LogWarning("[RULES-CONNECTOR] the secure check faulted ({ExceptionType}); a page of rights is left out.", ex.GetType().Name);
             return ([], true);
+        }
+    }
+
+    /// <summary>
+    /// What the rows are filed under and, level by level, what their parent rights are filed under; null for a parent that does not come back.
+    /// Every parent named by a row at most <see cref="MaxParentRights"/> parent rights up is in the answer.
+    /// </summary>
+    private async Task<Dictionary<(string Table, Guid Id), Entity?>> ReadParentsAsync(
+        SecureChildLineage.Table lineage, IReadOnlyList<Entity> rows, CancellationToken ct)
+    {
+        var read = new Dictionary<(string Table, Guid Id), Entity?>();
+        var level = rows;
+        for (var depth = 0; depth <= MaxParentRights && level.Count > 0; depth++)
+        {
+            var wanted = level
+                .SelectMany(row => lineage.Lookups.Select(l => (Table: l.Value, Id: row.GetAttributeValue<EntityReference>(l.Key)?.Id ?? Guid.Empty)))
+                .Where(p => p.Id != Guid.Empty && InheritedAccessPermission.SourceCarriesColumn(p.Table) && !read.ContainsKey(p))
+                .Distinct()
+                .ToList();
+
+            var next = new List<Entity>();
+            foreach (var table in wanted.GroupBy(p => p.Table, p => p.Id, StringComparer.Ordinal))
+            {
+                foreach (var ids in table.Chunk(ParentsPerQuery))
+                {
+                    var query = new QueryExpression(table.Key)
+                    {
+                        ColumnSet = table.Key == RightTable
+                            ? new ColumnSet([.. UpdateFieldHandler.RestrictedColumns(lineage)])
+                            : new ColumnSet(InheritedAccessPermission.Column),
+                        NoLock = false,
+                    };
+                    query.Criteria.AddCondition(table.Key + "id", ConditionOperator.In, ids.Cast<object>().ToArray());
+                    var found = (await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.ToDictionary(e => e.Id);
+                    foreach (var id in ids)
+                        read[(table.Key, id)] = found.GetValueOrDefault(id);
+                    if (table.Key == RightTable)
+                        next.AddRange(found.Values);
+                }
+            }
+
+            level = next;
+        }
+
+        return read;
+    }
+
+    /// <summary>
+    /// Whether neither the right nor any parent right above it is Restricted or filed under something Restricted. A parent that does not come
+    /// back, a loop and more than <see cref="MaxParentRights"/> parent rights cannot be told, which is no.
+    /// </summary>
+    private async Task<bool> UnrestrictedAsync(
+        SecureChildLineage.Table lineage, Entity row, Dictionary<(string Table, Guid Id), Entity?> parents, CancellationToken ct)
+    {
+        var parentRight = lineage.Lookups.Single(l => l.Value == RightTable).Key;
+        var passed = new HashSet<Guid> { row.Id };
+        for (var current = row; ;)
+        {
+            if (await UpdateFieldHandler.RestrictedReasonAsync(_entities, lineage, current, ct, parents).ConfigureAwait(false) is not null)
+                return false;
+            if (current.GetAttributeValue<EntityReference>(parentRight) is not { } above || above.Id == Guid.Empty)
+                return true;
+            if (!passed.Add(above.Id) || passed.Count > MaxParentRights + 1 || parents.GetValueOrDefault((RightTable, above.Id)) is not { } parent)
+                return false;
+            current = parent;
         }
     }
 
