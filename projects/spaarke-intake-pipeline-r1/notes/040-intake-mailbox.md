@@ -25,18 +25,19 @@ Status 2026-12-26: reading done, no code yet. Worktree `C:\code_files\wt-intake-
 
 `GetCachedAccountsAsync` answers an EMPTY list when its query fails, so an unknown column in `ReceiveEnabledSelect` would stop all inbound mail on that environment. Hence item 13. With the door on, a failed read of the two columns is a fault (retry, dead-letter, alert), never "not an intake mailbox": that would lose a request silently. The script must run before the door is switched on.
 
-## Built (branch `work/intake-040-mailbox`, local commits, not pushed)
+## Built (branch `work/intake-040-mailbox`, not pushed)
 
-- Part 1: `scripts/Add-IntakeMailboxColumns.ps1` (parses; NOT run anywhere), Entity.xml, data-model rows, `Email` in `DoorsOffUnlessEnabled`, `IntakeEmailDoorOptions`, and the switch test (`Email` off, `Copilot` still on). Not built or tested yet.
+- Part 1 (committed): column script (parses; NOT run anywhere), Entity.xml, data-model rows, `Email` in `DoorsOffUnlessEnabled`, `IntakeEmailDoorOptions`, switch test.
+- Part 2 (written 2026-12-26, first build running): `IntakeMailboxStep` (switch, mailbox columns, automatic mail, thread, cap, requester), `IntakeRequestSubmitService.SubmitMailAsync` (writes request, copies, run; faults propagate), `IntakeRunStarter.CreateHeldAsync` and a nullable seed, code `intake.reply_waits_for_open_review`, DI, meter `Sprk.Bff.Api.Intake`, step 10 in `CompleteAsync` (`RunIntakeDoorAsync`, `ReadIntakeFilesAsync`).
+- Rules chosen while writing: no thread and no In-Reply-To/References = new request; a reply with no thread = fault and retry (never a new request). A reply on a Front Door or Console request = filed only, Warning. Requester only when exactly ONE active contact has the address. A reply filed to a secure record copies nothing. Stored names carry the document id.
 
 ## Open
 
-- **No thread.** Step 4.6 returns null on failure. A reply must then not become a new request silently.
-- **Loops.** Mail this server sent (`verifiedServerSend`) never creates a request. A case-insensitive search of `Services/Communication` finds NO handling of automatic replies (`Auto-Submitted`, out of office). Risk: our status email -> the requester's automatic reply on the thread -> a new run -> another status email. The step must read the message headers and start nothing for an automatic reply or a bounce (still filed), and the cap must count reply runs too. Needs a test.
-- **Requester.** `ICommunicationDataverseService.QueryContactByEmailAsync` exists. Unknown senders have no contact, so the status email has no recipient.
 - **Missing files.** A file that cannot be read or copied: fault and retry (item 6), so a run never starts on part of an email. Attached emails and links are not files: start the run on the files there are, or triage (`triage.no_content`) when there is none. Report to the owner as a default.
-- **Known rows without a marker.** `RunAsync` returns early for them, so intake accounts need their own request/run check there.
-- **Second mailbox.** An email first captured by an ordinary mailbox is only merged when it reaches the intake mailbox. Decide what happens.
+- **Second mailbox (not built).** An email first captured by another mailbox takes the duplicate paths of `IncomingCommunicationProcessor` (`IsResumableAsync` near lines 194, 369, 444; merges near 382, 462) and never reaches step 10. FR-17 says every mail to an intake mailbox makes a request, so call the door there too with the canonical communication id and THIS delivery's mailbox and message (ids are deterministic, so two intake mailboxes still give one request). `verifiedServerSend` is not known on that path: establish it first, never skip it.
+- **Known rows without a marker (not built).** Same call, same ids: harmless when the request exists.
+- **uac-r2 to review:** owner from the mailbox's unit, the container rule, and the requester taken from an unauthenticated From address (that contact can then see the request).
+- **Not bounded:** how many files of one email are copied and classified. Consider a limit that triages the whole email, never one that drops files.
 
 ## Reuse of the Console submit
 

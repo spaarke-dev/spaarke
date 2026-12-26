@@ -7,10 +7,10 @@
 | Field | Value |
 |---|---|
 | **Task** | 040 Intake mailbox (`tasks/040-intake-mailbox.poml`), FULL, opus / high, directional |
-| **Step** | Part 1 (columns, script, switch, cap setting) committed locally; `IntakeMailboxStep` not written; no build or test run |
+| **Step** | Parts 1 and 2 written in `wt-intake-040` (part 2 uncommitted until it builds); no test run yet |
 | **Status** | in progress. Owner's go 2026-12-26: continue without the two Tony Howe checks ("will do it later") |
 | **Worktree** | `C:\code_files\wt-intake-040`, branch `work/intake-040-mailbox` (from master a3c96ea498), local commits not pushed |
-| **Next Action** | Read `notes/040-intake-mailbox.md`; settle its "Open" list (a reply with no thread, known rows without a marker, second mailbox); then write `Services/Intake/IntakeMailboxStep.cs`, its registration and its call in `CompleteAsync` |
+| **Next Action** | Build `src/server/api/Sprk.Bff.Api` in `wt-intake-040`, fix errors, commit part 2; then the duplicate paths ("Second mailbox" in the notes), then the tests |
 
 ### Critical context
 The door ships switched off. The schema script needs the owner's OK before it runs on dev. Never add the new columns to `ReceiveEnabledSelect`: it can stop all inbound mail (see the notes).
