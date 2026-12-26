@@ -1,6 +1,6 @@
 # #2625 (DI-020): inbound mail, finish what was started. Design v2, 2026-12-25
 
-Status: v2.2, design agreed by all four reviewers, no code yet. messaging-communication-app-r4 (code owner), word-add-in-r1 (storage step), intake-pipeline-r1, unified-access-control-r2 (access; its AGREE on the final head is needed before the merge). Start from master after PR #4702. Two Opus reviews of the code. Everything here comes from reading master; nothing was run. Access-related conditions are kept in the shared side-session notes.
+Status: v2.3, code written (branch `fix/2625-inbound-mail-resume`); "Changes after the code review" at the end wins over the text above it. Design v2.2 was agreed by all four reviewers: messaging-communication-app-r4 (code owner), word-add-in-r1 (storage step), intake-pipeline-r1, unified-access-control-r2 (access; its AGREE on the final head is needed before the merge). Start from master after PR #4702. Two Opus reviews of the code. Everything here comes from reading master; nothing was run. Access-related conditions are kept in the shared side-session notes.
 
 ## Defects
 
@@ -82,6 +82,17 @@ Per file, in this order:
 - Alert and dead-letter text: fixed wording, the count and the communication's id; no subject, sender, file name or record name. A link only through the existing check that the recipient can read the email. Log lines: ids and counts, no file names.
 - The backup poll normally doesn't list such an email again. The delta reconciliation does when the message changes; that gives one more bounded series of tries, without a second alert.
 - The message is gone from the mailbox on a resume: Error in the log, finish, no retry.
+
+## Changes after the code review (v2.3, 2026-12-26)
+
+- **Markers per row.** `file`, `container`, `arrived`, `notified` and `alerted` also carry the communication id, so an email whose row was deleted and that is delivered again starts over. Before the create, `finished` and the opposite `serversend` answer are cleared; a clearing that fails is a retry (reason `NotStarted`), nothing is created.
+- **Unreadable is not absent.** When neither state marker is seen, the cache must answer with this run's own lock before "none" is believed, after one more read; otherwise the delivery is retried (reason `StateUnknown`). The same for `serversend`. A run that ends unfinished writes its start markers again.
+- **Consequence:** while the cache is down, new inbound mail is retried and then dead-lettered with an alert, instead of being filed without a way to resume it.
+- **Message gone** is only Graph's `ErrorItemNotFound`, and the administrators are told once. Any other 404 is retried.
+- **Attachment list.** A message that says it has attachments but lists none, or whose list is cut, has its list read on its own, page by page. A list that cannot be read stores nothing: `Incomplete`. Files are handled in the order of their attachment ids, so names are the same on every run.
+- **The `.eml` is archived whole.** Attachments still without content are fetched first; one that cannot be fetched leaves the `.eml` for the next run.
+- An email archive whose file is gone does not count as an archive.
+- The number of missing files is told as "up to n".
 
 ## Not covered
 
