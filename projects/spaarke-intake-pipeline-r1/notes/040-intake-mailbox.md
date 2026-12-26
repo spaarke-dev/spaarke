@@ -16,16 +16,23 @@ Status 2026-12-26: reading done, no code yet. Worktree `C:\code_files\wt-intake-
 9. **Link and replies.** Set `sprk_regardingcommunication` on the request; do NOT stamp `sprk_regardingservicerequest` on the filed email (it would hold the email's own files, see Open). `RecordContainerResolver` already drops an exact back-reference. A reply finds its request through the communications on its thread: the request whose `sprk_regardingcommunication` is one of them, or a communication on the thread already filed to an Email-channel request.
 10. **Status email threading.** `IntakeStatusNotifier` finds its thread parent by `sprk_regardingservicerequest`; add a fallback to the request's `sprk_regardingcommunication`.
 
+11. **Second run for a reply (default, owner may change it).** `IntakeApprovalService` acts only on the request's CURRENT run, and a run becomes current only when the current one is gone or terminal. So: current run gone or terminal -> the reply's run starts normally. Current run still live -> the run row is created but HELD at Receive with its own code and attention text (the starter's hold path, re-driven by task 023 once the open review ends), plus a Warning. Never cancel the open review: the reply may only say thanks. Pass key per communication. A reply skips `OpenRequestAsync` (it answers `Elsewhere` past Submitted).
+
+12. **Cap.** Setting `IntakePipeline:Email:PerSenderDailyCap` (20; replaces the POML's `Intake:Email:PerSenderDailyCap`). The run's correlation id is the communication's id. Count: the sender's incoming communications created since 00:00 UTC (`sprk_from`, oldest first, first 500), then the runs whose `sprk_correlationid` is one of those ids. It counts new requests and replies alike and needs no new column. A full page of 500 is treated as over the cap.
+13. **Mailbox columns.** The step reads `sprk_isintakemailbox` and `sprk_intakedefaultrequesttype` itself, by mailbox id, only while the door is on. They are NOT in `ReceiveEnabledSelect` and NOT on the `CommunicationAccount` model (deviation from the POML).
+
 ## Deploy order risk
 
-`CommunicationAccountService` passes `ReceiveEnabledSelect` straight into a Dataverse column set. A column that does not exist makes that read fail, and that read is what all inbound mail uses. So the two new columns must not go into `ReceiveEnabledSelect` unless they are on the environment first. Preferred: read them in a separate query, only when the door is on, and treat a failure as "not an intake mailbox" plus a Warning. Test it.
+`GetCachedAccountsAsync` answers an EMPTY list when its query fails, so an unknown column in `ReceiveEnabledSelect` would stop all inbound mail on that environment. Hence item 13. With the door on, a failed read of the two columns is a fault (retry, dead-letter, alert), never "not an intake mailbox": that would lose a request silently. The script must run before the door is switched on.
+
+## Built (branch `work/intake-040-mailbox`, local commits, not pushed)
+
+- Part 1: `scripts/Add-IntakeMailboxColumns.ps1` (parses; NOT run anywhere), Entity.xml, data-model rows, `Email` in `DoorsOffUnlessEnabled`, `IntakeEmailDoorOptions`, and the switch test (`Email` off, `Copilot` still on). Not built or tested yet.
 
 ## Open
 
-- **Replies, second run.** `MakeCurrentRunAsync` and `WriteRequestStageAsync(makeCurrentRun)` only let a run become current when the current one is gone or terminal; `OpenRequestAsync` answers `Elsewhere` for a request past Submitted. So a reply while a run waits for approval needs its own rule (start and stay not current, or wait).
 - **No thread.** Step 4.6 returns null on failure. A reply must then not become a new request silently.
 - **Loops.** Mail this server sent (`verifiedServerSend`) never creates a request. A case-insensitive search of `Services/Communication` finds NO handling of automatic replies (`Auto-Submitted`, out of office). Risk: our status email -> the requester's automatic reply on the thread -> a new run -> another status email. The step must read the message headers and start nothing for an automatic reply or a bounce (still filed), and the cap must count reply runs too. Needs a test.
-- **Cap.** `Intake:Email:PerSenderDailyCap` (20, from 00:00 UTC). No sender column was found on the request; candidate: count Email-channel requests through their communication's sender.
 - **Requester.** `ICommunicationDataverseService.QueryContactByEmailAsync` exists. Unknown senders have no contact, so the status email has no recipient.
 - **Missing files.** A file that cannot be read or copied: fault and retry (item 6), so a run never starts on part of an email. Attached emails and links are not files: start the run on the files there are, or triage (`triage.no_content`) when there is none. Report to the owner as a default.
 - **Known rows without a marker.** `RunAsync` returns early for them, so intake accounts need their own request/run check there.
