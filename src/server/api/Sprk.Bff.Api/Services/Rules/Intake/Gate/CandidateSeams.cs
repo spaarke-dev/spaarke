@@ -34,10 +34,19 @@ internal enum CandidateQueryScope
     Corrected,
 }
 
+/// <summary>
+/// Where a row stands in the store's order: the day its earliest source was received, then its id (task 501). A query starts after one.
+/// </summary>
+internal sealed record CandidatePosition(DateOnly ReceivedOn, Guid Id)
+{
+    internal static CandidatePosition Of(DocketCandidate candidate) =>
+        new(candidate.Sources.Count == 0 ? DateOnly.MinValue : candidate.Sources.Min(s => s.ReceivedOn), candidate.Id);
+}
+
 /// <summary>One page of the candidates (task 501). Every filter that is set must hold.</summary>
 /// <param name="Scope">Which candidates.</param>
 /// <param name="PageSize">The most candidates the page may hold (at least 1).</param>
-/// <param name="Continuation">The token of the previous page, or null for the first one.</param>
+/// <param name="After">The position of the last row already read, or null for the start.</param>
 /// <param name="OwnerId">Only the candidates this system user owns.</param>
 /// <param name="Band">Only this band.</param>
 /// <param name="OfficeCode">Only candidates whose right is filed at this office (two-letter code). The candidate carries no office: the store resolves it from the right.</param>
@@ -45,14 +54,14 @@ internal enum CandidateQueryScope
 internal sealed record CandidateQuery(
     CandidateQueryScope Scope,
     int PageSize,
-    string? Continuation = null,
+    CandidatePosition? After = null,
     Guid? OwnerId = null,
     ConfidenceBand? Band = null,
     string? OfficeCode = null,
     DateOnly? ReceivedOnOrBefore = null);
 
-/// <summary>A page of candidates, oldest first. <see cref="Continuation"/> is the store's own token, null on the last page.</summary>
-internal sealed record CandidatePage(IReadOnlyList<DocketCandidate> Items, string? Continuation);
+/// <summary>A page of candidates, oldest first. <see cref="HasMore"/> says whether rows follow the last one; a page that says so holds at least one.</summary>
+internal sealed record CandidatePage(IReadOnlyList<DocketCandidate> Items, bool HasMore);
 
 /// <summary>
 /// Where candidates live: <c>sprk_event</c> rows of catalog type <see cref="DocketCandidate.TypeCode"/> (task 500), one row per candidate, the
@@ -89,13 +98,18 @@ internal interface ICandidateStore
     Task<CandidateStoreResult> ReplaceAsync(DocketCandidate candidate, int expectedVersion, CancellationToken ct);
 
     /// <summary>
-    /// One page of the candidates <paramref name="query"/> asks for, oldest first (earliest source received, then id), or null when
-    /// <see cref="CandidateQuery.Continuation"/> is not a token this store issued. The store does not decide who may see a candidate: the reader
-    /// checks every item (<see cref="ICandidateAccess"/>), so no count of the matching candidates is returned. A candidate's state, for the scope
-    /// and for what is shown, is the payload's (<see cref="DocketCandidate.State"/> and <see cref="DocketCandidate.ActionEventId"/>), never a
-    /// column copied from it.
+    /// One page of the candidates <paramref name="query"/> asks for, after <see cref="CandidateQuery.After"/>. A store that cannot answer throws.
     /// </summary>
-    Task<CandidatePage?> QueryAsync(CandidateQuery query, CancellationToken ct);
+    /// <remarks>
+    /// <para>The order is the earliest source received, then id (<see cref="CandidatePosition"/>).</para>
+    /// <para>Owner, band, office and age may be answered from copied columns only when the answer cannot miss a waiting candidate (a superset is
+    /// allowed); the reader checks again, from the candidate itself, the state, owner, band and age. A candidate carries no office, so the office
+    /// is the store's answer.</para>
+    /// <para>The store does not decide who may see a candidate: the reader checks every item (<see cref="ICandidateAccess"/>), so no count of the
+    /// matching candidates is returned. A candidate's state, for the scope and for what is shown, is the payload's
+    /// (<see cref="DocketCandidate.State"/> and <see cref="DocketCandidate.ActionEventId"/>), never a column copied from it.</para>
+    /// </remarks>
+    Task<CandidatePage> QueryAsync(CandidateQuery query, CancellationToken ct);
 }
 
 /// <summary>
@@ -163,7 +177,7 @@ internal sealed class UnavailableCandidateStore : ICandidateStore
 
     public Task<CandidateStoreResult> ReplaceAsync(DocketCandidate candidate, int expectedVersion, CancellationToken ct) => throw Unavailable();
 
-    public Task<CandidatePage?> QueryAsync(CandidateQuery query, CancellationToken ct) => throw Unavailable();
+    public Task<CandidatePage> QueryAsync(CandidateQuery query, CancellationToken ct) => throw Unavailable();
 
     private static CandidateUnavailableException Unavailable() => new("No candidate store is registered.");
 }

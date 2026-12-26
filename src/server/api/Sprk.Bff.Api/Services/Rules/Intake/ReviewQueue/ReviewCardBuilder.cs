@@ -7,8 +7,9 @@ namespace Sprk.Bff.Api.Services.Rules.Intake.ReviewQueue;
 /// <remarks>
 /// <b>Quoted text.</b> A span names a source and a position in it. Quoted text may only come from the source itself, read as the caller. No
 /// reader returns a source's text, as the caller, in the positions a span uses, so every span is returned without text and marked
-/// <see cref="Withheld"/>. The candidate's payload is never a source of quoted text. A fact VALUE is shown only when the caller can read the part
-/// it was read from (<see cref="CandidateFactVisibility"/>).
+/// <see cref="Withheld"/>. The candidate's payload is never a source of quoted text. A fact VALUE, its span and its evidence are shown only when
+/// <see cref="CandidateFactVisibility"/> says the caller may see the value; a source reference and the source document only when the caller can
+/// read what they name.
 /// </remarks>
 internal static class ReviewCardBuilder
 {
@@ -36,21 +37,21 @@ internal static class ReviewCardBuilder
 
     /// <param name="candidate">The candidate.</param>
     /// <param name="today">The day ages are counted from.</param>
-    /// <param name="readable">One answer per fact, in order (<see cref="CandidateFactVisibility.ReadableAsync"/>).</param>
-    internal static ReviewCard Card(DocketCandidate candidate, DateOnly today, IReadOnlyList<bool> readable) => new(
+    /// <param name="visible">What the caller may see (<see cref="CandidateFactVisibility.CardAsync"/>).</param>
+    internal static ReviewCard Card(DocketCandidate candidate, DateOnly today, ReviewCardVisibility visible) => new(
         Item(candidate, today),
         candidate.RightMatch.ToString(),
         candidate.Resolution.Method.ToString(),
         candidate.Resolution.Confidence,
         candidate.ActionEventId,
-        candidate.SourceDocumentId,
-        candidate.Sources.Select(s => new ReviewCardSource(s.Channel.ToString(), s.SignalRef, s.ReceivedOn)).ToList(),
-        candidate.Facts.Select((f, i) => new ReviewCardFact(
-            f.Name, readable[i] ? f.Value : null, readable[i] ? Shown : Withheld,
-            f.Span is { } span ? new ReviewCardSpan(span.SourceRef, span.Start, span.Length) : null)).ToList(),
-        candidate.Facts.Where(f => f.Span is not null)
+        visible.SourceDocument ? candidate.SourceDocumentId : null,
+        candidate.Sources.Select((s, i) => new ReviewCardSource(s.Channel.ToString(), visible.Sources[i] ? s.SignalRef : null, s.ReceivedOn)).ToList(),
+        candidate.Facts.Select((f, i) => visible.Facts[i]
+            ? new ReviewCardFact(f.Name, f.Value, Shown, f.Span is { } span ? new ReviewCardSpan(span.SourceRef, span.Start, span.Length) : null)
+            : new ReviewCardFact(f.Name, Value: null, Withheld, Grounding: null)).ToList(),
+        candidate.Facts.Where((f, i) => visible.Facts[i] && f.Span is not null)
             .Select(f => new ReviewCardEvidence(f.Name, f.Span!.SourceRef, f.Span.Start, f.Span.Length, Text: null, Withheld)).ToList(),
-        Preview(candidate.Plan, candidate.Facts.Select((_, i) => readable[i]).All(shown => shown)));
+        Preview(candidate.Plan, visible.OriginalFacts && visible.Facts.All(shown => shown)));
 
     private static ReviewCardPlan? Preview(ProposedPlan? plan, bool everyValueShown)
     {
@@ -58,7 +59,7 @@ internal static class ReviewCardBuilder
             return null;
 
         if (!everyValueShown)
-            return new ReviewCardPlan(PlanPreviewLabel, plan.PlanHash, plan.ReleaseId, Withheld, Plan: null);
+            return new ReviewCardPlan(PlanPreviewLabel, PlanHash: null, plan.ReleaseId, Withheld, Plan: null);
 
         JsonElement? body = null;
         try

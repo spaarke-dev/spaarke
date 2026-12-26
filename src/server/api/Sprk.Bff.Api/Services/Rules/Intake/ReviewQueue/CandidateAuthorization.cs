@@ -1,4 +1,5 @@
 using Sprk.Bff.Api.Api.Filters;
+using Sprk.Bff.Api.Api.Rules;
 using Sprk.Bff.Api.Infrastructure.Errors;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Events;
@@ -12,16 +13,16 @@ namespace Sprk.Bff.Api.Services.Rules.Intake.ReviewQueue;
 /// </summary>
 /// <remarks>
 /// <list type="bullet">
-/// <item><b>Read</b> (<see cref="ICandidateAccess"/>): no candidate, a caller who cannot read its right and a check that faults all answer the one
-/// uniform 404.</item>
+/// <item><b>Read</b> (<see cref="ICandidateAccess"/>): no candidate, a caller who cannot read its right and a check that faults (the check throws;
+/// this filter denies) all answer the one uniform 404.</item>
 /// <item><b>Write</b> (every disposition): also the fixed-entity-set decision of the record routes
 /// (<see cref="RecordRouteAccessAuthorizationFilter.DecideRouteRecordAsync"/> over <see cref="CallerRecordAccessProbe"/>) on the candidate's right:
 /// Read without Write is a 403; anything else not known to allow is the same uniform 404.</item>
 /// <item><b>Confirm and correct</b> also need what an ordinary create of an event under the right needs
 /// (<see cref="RecordRouteAccessAuthorizationFilter.DecideDeclaredTargetAsync"/> with <see cref="EventsCapability.CreateEventPrivilege"/> and
 /// <see cref="EventsCapability.AttachRegardingOperation"/>, the decision of <c>IEventsCapability.CreateAsync</c>), and every fact value readable by
-/// the caller (<see cref="CandidateFactVisibility"/>): the stored facts and, for a correction, the facts it names. A withheld value is a 403
-/// <see cref="ReviewQueueCodes.SourceWithheld"/>.</item>
+/// the caller (<see cref="CandidateFactVisibility"/>): the stored facts and, for a correction, each fact it names with a span (a value typed
+/// without one is accepted). A withheld value is a 403 <see cref="ReviewQueueCodes.SourceWithheld"/>.</item>
 /// <item>A candidate store that does not answer is a 503 <see cref="GateCodes.Unavailable"/>.</item>
 /// </list>
 /// The candidate that passed is left for the handler (<see cref="AuthorizedCandidate"/>).
@@ -149,11 +150,12 @@ internal static class CandidateAuthorization
                     RecordRouteAccessAuthorizationFilter.InsufficientRightsDetail, http.TraceIdentifier);
         }
 
-        // A correction's own facts are asked too, so nobody states a value against a part they cannot read. A null entry is the handler's 400.
-        var named = context.Arguments.OfType<CandidateCorrectionRequest>().FirstOrDefault()?.Facts?.Where(f => f is not null) ?? [];
-        var facts = candidate.Facts.Concat(named).ToList();
-        var readable = await services.GetRequiredService<CandidateFactVisibility>().ReadableAsync(facts, http, ct).ConfigureAwait(false);
-        return readable.All(shown => shown)
+        // A correction's own spans are asked too, so nobody states a value against a part they cannot read. A null entry is the handler's 400.
+        var named = context.Arguments.OfType<CandidateCorrectionRequest>().FirstOrDefault()?.Facts?.Where(f => f?.Span is not null).ToList() ?? [];
+        var visibility = services.GetRequiredService<CandidateFactVisibility>();
+        var stored = await visibility.StoredReadableAsync(candidate, RulesEndpoints.ReviewerOf(http), http, ct).ConfigureAwait(false);
+        var stated = await visibility.ReadableAsync(named, http, ct).ConfigureAwait(false);
+        return stored.Concat(stated).All(shown => shown)
             ? null
             : Results.Problem(
                 statusCode: StatusCodes.Status403Forbidden,

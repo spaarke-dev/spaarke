@@ -1,15 +1,22 @@
+using System.Security.Claims;
 using System.Text.Json;
 using FluentAssertions;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using Moq;
+using Spaarke.Rules.Model;
 using Sprk.Bff.Api.Infrastructure.DI;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Identity;
 using Sprk.Bff.Api.Services.Rules.Intake.Gate;
 using Sprk.Bff.Api.Services.Rules.Intake.ReviewQueue;
+using Sprk.Bff.Api.Services.Rules.Provenance;
+using Sprk.Bff.Api.Services.Rules.Store;
 using Sprk.Bff.Api.Tests.Services.Rules.Intake.Gate;
+using Sprk.Bff.Api.Tests.Services.Rules.Store;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Intake.ReviewQueue;
@@ -22,8 +29,40 @@ public sealed class ReviewQueueTests
 
     private readonly InMemoryCandidateStore _store = new();
     private readonly FakeCandidateAccess _access = new();
+    private readonly FakeTimeProvider _time = new(new DateTimeOffset(Today.ToDateTime(new TimeOnly(10, 0)), TimeSpan.Zero));
+    private readonly EphemeralDataProtectionProvider _protection = new();
+    private readonly ListLogger<ReviewQueueService> _log = new();
+    private ReviewQueueRelease _release = _ => Task.FromResult(new ReleaseContentRead(ReleaseContentState.NotFound));
 
-    private ReviewQueueService Service() => new(_store, _access, new FixedTime());
+    private ReviewQueueService Service(ICandidateStore? store = null) => new(store ?? _store, _access, _release, _protection, _time, _log);
+
+    private static ClaimsPrincipal Person(string objectId = "oid-a", string tenant = "tenant-a") =>
+        new(new ClaimsIdentity([new Claim("oid", objectId), new Claim("tid", tenant)], "test"));
+
+    private static ReviewQueueFilter Filter(
+        int pageSize = 25, string? continuation = null, Guid? owner = null, ConfidenceBand? band = null, string? office = null, int? age = null) =>
+        new(pageSize, continuation, owner, band, office, age);
+
+    /// <summary>A candidate received on the given day of December, of a right the caller can read or one they cannot.</summary>
+    private DocketCandidate Received(int day, bool readable = true, Guid? owner = null)
+    {
+        var candidate = Cand.Candidate(Cand.Signal(right: readable ? Cand.Right : Cand.OtherRight)) with
+        {
+            Sources = [new CandidateSource(CandidateChannel.OfficeFeed, "feed-1", new DateOnly(2026, 12, day))],
+            OwnerId = owner,
+        };
+        _store.Put(candidate);
+        _access.Walled.Add(Cand.OtherRight);
+        return candidate;
+    }
+
+    /// <summary>The committed release, read by the reader the module registers.</summary>
+    private static async Task<ReviewQueueRelease> CommittedReleaseAsync()
+    {
+        var rig = new RulesStoreRig();
+        (await rig.ImportAsync()).Outcome.Should().Be(ReleaseImportOutcome.Applied);
+        return new ReleaseRulesReader(rig.Store, new VerifiedReleaseCache(), NullLogger<ReleaseRulesReader>.Instance).ReadCurrentContentAsync;
+    }
 
     private DocketCandidate Put(
         ConfidenceBand band = ConfidenceBand.Yellow, CandidateState state = CandidateState.Pending, Guid? action = null, Guid? owner = null,
@@ -40,8 +79,8 @@ public sealed class ReviewQueueTests
         return candidate;
     }
 
-    private Task<ReviewQueuePage?> ListAsync(ReviewQueueFilter? filter = null) =>
-        Service().ListAsync(filter ?? new ReviewQueueFilter(25, null, null, null, null, null), Cand.User(), CancellationToken.None);
+    private Task<ReviewQueuePage?> ListAsync(ReviewQueueFilter? filter = null, ICandidateStore? store = null) =>
+        Service(store).ListAsync(filter ?? Filter(), Person(), CancellationToken.None);
 
     [Fact(DisplayName = "501: the queue holds waiting candidates only: open and finishing, never confirmed, corrected or dismissed")]
     public async Task TheQueue_HoldsWaitingCandidatesOnly()
@@ -107,40 +146,183 @@ public sealed class ReviewQueueTests
         _access.CallerChecks.Select(c => c.RightId).Should().BeEquivalentTo(new[] { Cand.Right, Cand.OtherRight });
     }
 
-    [Fact(DisplayName = "501: a page whose candidates are all unreadable is empty and still continues")]
-    public async Task AFullyWithheldPage_Continues()
+    [Fact(DisplayName = "501: a match the caller cannot read answers exactly as no match does")]
+    public async Task AHiddenMatch_AnswersAsNoMatch()
     {
-        Put(right: Cand.OtherRight);
-        Put(right: Cand.OtherRight);
-        _access.Walled.Add(Cand.OtherRight);
+        foreach (var day in new[] { 1, 2, 3 })
+            Received(day, readable: false, owner: Cand.Reviewer);
 
-        var page = await ListAsync(new ReviewQueueFilter(1, null, null, null, null, null));
+        var hidden = await ListAsync(Filter(pageSize: 1, owner: Cand.Reviewer));
+        var none = await ListAsync(Filter(pageSize: 1, owner: Guid.NewGuid()));
 
-        page!.Items.Should().BeEmpty();
-        page.Continuation.Should().NotBeNull();
+        JsonSerializer.Serialize(hidden, JsonSerializerOptions.Web).Should().Be(JsonSerializer.Serialize(none, JsonSerializerOptions.Web));
+        hidden!.Continuation.Should().BeNull();
     }
 
-    [Fact(DisplayName = "501: the next page starts from the store's continuation; a token the store did not issue gives no page")]
-    public async Task Paging_UsesTheStoresToken()
+    [Fact(DisplayName = "501: the pages lose and repeat no readable candidate, and only the last may be short")]
+    public async Task Pages_LoseAndRepeatNothing()
     {
-        var all = new[] { Put().Id, Put().Id, Put().Id };
+        var readable = new List<Guid>();
+        for (var day = 1; day <= 12; day++)
+        {
+            var candidate = Received(day, readable: day % 3 != 0);
+            if (day % 3 != 0)
+                readable.Add(candidate.Id);
+        }
 
-        var first = await ListAsync(new ReviewQueueFilter(2, null, null, null, null, null));
-        var second = await ListAsync(new ReviewQueueFilter(2, first!.Continuation, null, null, null, null));
-        var foreign = await ListAsync(new ReviewQueueFilter(2, "someone-elses", null, null, null, null));
+        var seen = new List<Guid>();
+        var sizes = new List<int>();
+        string? continuation = null;
+        do
+        {
+            var page = await ListAsync(Filter(pageSize: 3, continuation: continuation));
+            seen.AddRange(page!.Items.Select(i => i.CandidateId));
+            sizes.Add(page.Items.Count);
+            continuation = page.Continuation;
+        }
+        while (continuation is not null);
 
-        first.Items.Concat(second!.Items).Select(i => i.CandidateId).Should().BeEquivalentTo(all);
+        seen.Should().Equal(readable);
+        sizes.Should().Equal(3, 3, 2);
+    }
+
+    [Fact(DisplayName = "501: a continuation is returned only when a further readable candidate was found")]
+    public async Task AContinuation_NeedsAFurtherReadableCandidate()
+    {
+        Received(1);
+        Received(2);
+        foreach (var day in new[] { 3, 4, 5 })
+            Received(day, readable: false);
+
+        var complete = await ListAsync(Filter(pageSize: 2));
+        Received(6);
+        var more = await ListAsync(Filter(pageSize: 2));
+
+        complete!.Continuation.Should().BeNull();
+        more!.Continuation.Should().NotBeNull();
+    }
+
+    [Fact(DisplayName = "501: one request looks at no more than the row budget and continues from there")]
+    public async Task TheRowBudget_EndsOneRequest()
+    {
+        for (var i = 0; i <= ReviewQueueService.ScanBudget; i++)
+            Received(1, readable: false);
+        var last = Received(2);
+
+        var first = await ListAsync(Filter(pageSize: 5));
+        var looked = _store.RowsReturned;
+        var second = await ListAsync(Filter(pageSize: 5, continuation: first!.Continuation));
+
+        looked.Should().Be(500);
+        first.Items.Should().BeEmpty();
+        first.Continuation.Should().NotBeNull();
+        second!.Items.Should().ContainSingle().Which.CandidateId.Should().Be(last.Id);
         second.Continuation.Should().BeNull();
-        foreign.Should().BeNull();
+    }
+
+    [Fact(DisplayName = "501: a budget's worth of rows with nothing after them ends without a continuation")]
+    public async Task TheRowBudget_WithNothingAfter_DoesNotContinue()
+    {
+        for (var i = 0; i < ReviewQueueService.ScanBudget; i++)
+            Received(1, readable: false);
+
+        var page = await ListAsync(Filter(pageSize: 5));
+
+        page!.Continuation.Should().BeNull();
+    }
+
+    [Fact(DisplayName = "501: a continuation continues only for its own caller, tenant and filters, unaltered and within 15 minutes")]
+    public async Task AContinuation_IsBound()
+    {
+        Received(1);
+        var second = Received(2);
+        var token = (await ListAsync(Filter(pageSize: 1)))!.Continuation!;
+        Task<ReviewQueuePage?> Continue(ReviewQueueFilter filter, ClaimsPrincipal? person = null) =>
+            Service().ListAsync(filter with { Continuation = filter.Continuation ?? token }, person ?? Person(), CancellationToken.None);
+
+        (await Continue(Filter(pageSize: 1)))!.Items.Single().CandidateId.Should().Be(second.Id);
+        (await Continue(Filter(pageSize: 1), Person("oid-b"))).Should().BeNull("another caller");
+        (await Continue(Filter(pageSize: 1), Person(tenant: "tenant-b"))).Should().BeNull("another tenant");
+        (await Continue(Filter(owner: Cand.Reviewer))).Should().BeNull("another owner filter");
+        (await Continue(Filter(band: ConfidenceBand.Red))).Should().BeNull("another band filter");
+        (await Continue(Filter(office: "US"))).Should().BeNull("another office filter");
+        (await Continue(Filter(age: 0))).Should().BeNull("another age filter");
+        (await Continue(Filter(continuation: token[..10] + (token[10] == 'A' ? 'B' : 'A') + token[11..]))).Should().BeNull("altered");
+        (await Continue(Filter(continuation: "someone-elses"))).Should().BeNull("not a token");
+        _time.Advance(TimeSpan.FromMinutes(14));
+        (await Continue(Filter())).Should().NotBeNull();
+        _time.Advance(TimeSpan.FromMinutes(2));
+        (await Continue(Filter())).Should().BeNull("expired");
+    }
+
+    [Fact(DisplayName = "501: the export's continuation is its own: the list's is refused there and the other way round")]
+    public async Task TheExportContinuation_HasItsOwnScope()
+    {
+        _release = await CommittedReleaseAsync();
+        for (var day = 1; day <= 2; day++)
+        {
+            var original = Received(day);
+            _store.Put(original with { State = CandidateState.Corrected, Original = original });
+        }
+
+        var list = (await ListAsync(Filter(pageSize: 1)))!.Continuation!;
+        var export = (await Service().LabelledExamplesAsync(1, null, Person(), CancellationToken.None))!.Continuation!;
+
+        (await ListAsync(Filter(pageSize: 1, continuation: export))).Should().BeNull();
+        (await Service().LabelledExamplesAsync(1, list, Person(), CancellationToken.None)).Should().BeNull();
+        (await Service().LabelledExamplesAsync(1, export, Person("oid-b"), CancellationToken.None)).Should().BeNull();
+        var next = await Service().LabelledExamplesAsync(1, export, Person(), CancellationToken.None);
+        next!.Examples.Should().ContainSingle();
+        next.Continuation.Should().BeNull();
     }
 
     [Fact(DisplayName = "501: the owner, band, office and age filters are the store query's; age counts back from today")]
     public async Task Filters_BecomeTheQuery()
     {
-        await ListAsync(new ReviewQueueFilter(10, null, Cand.Reviewer, ConfidenceBand.Red, "US", 7));
+        await ListAsync(Filter(pageSize: 10, owner: Cand.Reviewer, band: ConfidenceBand.Red, office: "US", age: 7));
 
         _store.Queries.Should().ContainSingle().Which.Should().Be(new CandidateQuery(
-            CandidateQueryScope.Open, 10, null, Cand.Reviewer, ConfidenceBand.Red, "US", Today.AddDays(-7)));
+            CandidateQueryScope.Open, 100, null, Cand.Reviewer, ConfidenceBand.Red, "US", Today.AddDays(-7)));
+    }
+
+    [Fact(DisplayName = "501: the reader checks state, owner, band and age again, whatever the store returns")]
+    public async Task TheReader_ChecksTheFiltersAgain()
+    {
+        var match = Cand.Candidate() with { Band = ConfidenceBand.Red, OwnerId = Cand.Reviewer };
+        var others = new[]
+        {
+            match with { Id = Guid.NewGuid(), Band = ConfidenceBand.Yellow },
+            match with { Id = Guid.NewGuid(), OwnerId = Cand.Person },
+            match with { Id = Guid.NewGuid(), Sources = [new CandidateSource(CandidateChannel.OfficeFeed, "feed-1", Today)] },
+            match with { Id = Guid.NewGuid(), State = CandidateState.Dismissed },
+        };
+
+        var page = await ListAsync(Filter(owner: Cand.Reviewer, band: ConfidenceBand.Red, age: 7), Superset([.. others, match]));
+
+        page!.Items.Should().ContainSingle().Which.CandidateId.Should().Be(match.Id);
+    }
+
+    [Fact(DisplayName = "501: a right whose read check faults is left out, the rest are listed and the page is incomplete")]
+    public async Task AFaultedRight_DoesNotCloseTheList()
+    {
+        var mine = Put();
+        Put(right: Cand.OtherRight);
+        _access.FaultedRights.Add(Cand.OtherRight);
+
+        var page = await ListAsync();
+
+        page!.Items.Should().ContainSingle().Which.CandidateId.Should().Be(mine.Id);
+        page.Incomplete.Should().BeTrue();
+        _log.Lines.Should().ContainSingle()
+            .Which.Should().StartWith("Warning ").And.Contain(Cand.OtherRight.ToString()).And.Contain(nameof(CandidateUnavailableException));
+    }
+
+    [Fact(DisplayName = "501: a page with every check answered is not incomplete")]
+    public async Task AnsweredChecks_AreNotIncomplete()
+    {
+        Put();
+
+        (await ListAsync())!.Incomplete.Should().BeFalse();
     }
 
     [Fact(DisplayName = "501: an item's age is the days since its earliest source")]
@@ -154,7 +336,7 @@ public sealed class ReviewQueueTests
         item.AgeDays.Should().Be(10);
     }
 
-    [Fact(DisplayName = "501: a read check that faults fails the read; nothing is returned")]
+    [Fact(DisplayName = "501: when no read check answers and one faults the read fails; nothing is returned")]
     public async Task AFaultedCheck_FailsTheRead()
     {
         Put();
@@ -168,10 +350,10 @@ public sealed class ReviewQueueTests
     [Fact(DisplayName = "501: the stand-in store's query is unavailable, never an empty page")]
     public async Task TheStandInStore_IsUnavailable()
     {
-        var service = new ReviewQueueService(new UnavailableCandidateStore(), _access, new FixedTime());
+        var service = Service(new UnavailableCandidateStore());
 
-        var list = () => service.ListAsync(new ReviewQueueFilter(25, null, null, null, null, null), Cand.User(), CancellationToken.None);
-        var export = () => service.LabelledExamplesAsync(25, null, CancellationToken.None);
+        var list = () => service.ListAsync(Filter(), Person(), CancellationToken.None);
+        var export = () => service.LabelledExamplesAsync(25, null, Person(), CancellationToken.None);
 
         await list.Should().ThrowAsync<CandidateUnavailableException>();
         await export.Should().ThrowAsync<CandidateUnavailableException>();
@@ -184,7 +366,7 @@ public sealed class ReviewQueueTests
             facts: [Cand.Fact("assetNumber", "7654321", start: 14), new ExtractedFact("kindCode", "B2")],
             plan: new ProposedPlan("{\"tasks\":[{\"code\":\"X\"}]}", "sha256:abc", "release-1")));
 
-        var card = ReviewCardBuilder.Card(candidate, Today, [true, true]);
+        var card = ReviewCardBuilder.Card(candidate, Today, Visible(candidate));
 
         card.Sources.Should().Equal(new ReviewCardSource("OfficeFeed", "feed-1", new DateOnly(2026, 12, 2)));
         card.Facts.Should().Equal(
@@ -200,27 +382,89 @@ public sealed class ReviewQueueTests
     [Fact(DisplayName = "501: a card with no plan has none; a stored plan that is not JSON keeps its hash and shows no body")]
     public void TheCard_WithoutAReadablePlan()
     {
-        ReviewCardBuilder.Card(Cand.Candidate(), Today, []).Plan.Should().BeNull();
+        ReviewCardBuilder.Card(Cand.Candidate(), Today, Visible(Cand.Candidate())).Plan.Should().BeNull();
 
-        var card = ReviewCardBuilder.Card(Cand.Candidate(Cand.Signal(plan: new ProposedPlan("not json", "sha256:abc", "release-1"))), Today, []);
+        var candidate = Cand.Candidate(Cand.Signal(plan: new ProposedPlan("not json", "sha256:abc", "release-1")));
+        var card = ReviewCardBuilder.Card(candidate, Today, Visible(candidate));
 
         card.Plan!.Plan.Should().BeNull();
         card.Plan.PlanHash.Should().Be("sha256:abc");
     }
 
-    [Fact(DisplayName = "501 uac-r2: a withheld value leaves the card, and the plan body computed from the facts with it")]
+    [Fact(DisplayName = "501 uac-r2: a withheld value takes its span, evidence, plan body and plan hash off the card")]
     public void AWithheldValue_LeavesTheCard()
     {
         var candidate = Cand.Candidate(Cand.Signal(
-            facts: [Cand.Fact("assetNumber", "7654321"), Cand.Fact("kindCode", "B2-SECRET")],
+            facts: [Cand.Fact("assetNumber", "7654321"), Cand.Fact("kindCode", "B2-SECRET", start: 987654321)],
             plan: new ProposedPlan("{\"note\":\"B2-SECRET\"}", "sha256:abc", "release-1")));
 
-        var card = ReviewCardBuilder.Card(candidate, Today, [true, false]);
+        var card = ReviewCardBuilder.Card(candidate, Today, new ReviewCardVisibility([true, false], true, true, [true]));
 
-        card.Facts.Select(f => (f.Value, f.ValueState)).Should().Equal(("7654321", "shown"), ((string?)null, "withheld"));
+        card.Facts.Should().Equal(
+            new ReviewCardFact("assetNumber", "7654321", "shown", new ReviewCardSpan("doc-1", 0, 7)),
+            new ReviewCardFact("kindCode", null, "withheld", null));
+        card.Evidence.Should().ContainSingle().Which.FactName.Should().Be("assetNumber");
+        card.Plan.Should().Be(new ReviewCardPlan("preview", null, "release-1", "withheld", null));
+        JsonSerializer.Serialize(card, JsonSerializerOptions.Web).Should().NotContain("B2-SECRET").And.NotContain("sha256:abc").And.NotContain("987654321");
+    }
+
+    [Fact(DisplayName = "501 uac-r2: the plan body needs the original's values too")]
+    public void AWithheldOriginalValue_TakesThePlanOff()
+    {
+        var candidate = Cand.Candidate(Cand.Signal(plan: new ProposedPlan("{}", "sha256:abc", "release-1")));
+
+        var card = ReviewCardBuilder.Card(candidate, Today, new ReviewCardVisibility([], OriginalFacts: false, true, [true]));
+
         card.Plan!.PlanState.Should().Be("withheld");
         card.Plan.Plan.Should().BeNull();
-        JsonSerializer.Serialize(card, JsonSerializerOptions.Web).Should().NotContain("B2-SECRET");
+        card.Plan.PlanHash.Should().BeNull();
+    }
+
+    [Fact(DisplayName = "501 uac-r2: the source document and a source reference are returned only when the caller can read them")]
+    public async Task TheCard_NamesOnlyReadableSources()
+    {
+        var world = new CandidateSourceWorld();
+        var hidden = Guid.NewGuid();
+        var candidate = Cand.Candidate() with
+        {
+            SourceDocumentId = hidden,
+            Sources =
+            [
+                new CandidateSource(CandidateChannel.Email, CandidateSourcePart.Email(CandidateSourceWorld.Email).ToRef(), Today),
+                new CandidateSource(CandidateChannel.Email, CandidateSourcePart.Email(hidden).ToRef(), Today),
+                new CandidateSource(CandidateChannel.OfficeFeed, "feed-1", Today),
+            ],
+        };
+
+        var card = await CardAsync(world, candidate);
+        var readable = await CardAsync(world, candidate with { SourceDocumentId = CandidateSourceWorld.Attachment });
+
+        card.SourceDocumentId.Should().BeNull();
+        card.Sources.Select(s => s.SignalRef).Should().Equal(CandidateSourcePart.Email(CandidateSourceWorld.Email).ToRef(), null, null);
+        card.Sources.Should().OnlyContain(s => s.ReceivedOn == Today);
+        card.Sources.Select(s => s.Channel).Should().Equal("Email", "Email", "OfficeFeed");
+        readable.SourceDocumentId.Should().Be(CandidateSourceWorld.Attachment);
+    }
+
+    [Fact(DisplayName = "501 uac-r2: a value typed in a correction, with no span, is shown to the person who typed it and to nobody else")]
+    public async Task ATypedValue_IsForItsTypistOnly()
+    {
+        var typed = new ExtractedFact("baseDate", "2026-12-01");
+        var candidate = Cand.Candidate(Cand.Signal(plan: new ProposedPlan("{}", "sha256:abc", "release-1"))) with
+        {
+            // The second fact has no span and no correction set it.
+            Facts = [typed, new ExtractedFact("assetNumber", "7654321")],
+            Correction = new CandidateCorrection(Cand.Person, DateTimeOffset.UnixEpoch, null, null, [typed]),
+        };
+        var world = new CandidateSourceWorld();
+
+        var typist = await CardAsync(world, candidate, Cand.Person);
+        var other = await CardAsync(world, candidate, Cand.Reviewer);
+        var nobody = await CardAsync(world, candidate);
+
+        typist.Facts.Select(f => f.Value).Should().Equal("2026-12-01", null);
+        other.Facts.Select(f => f.Value).Should().Equal(null, null);
+        nobody.Facts.Select(f => f.Value).Should().Equal(null, null);
     }
 
     [Theory(DisplayName = "501 uac-r2: only email:{id} and document:{id} name a part whose read can be checked")]
@@ -274,17 +518,30 @@ public sealed class ReviewQueueTests
         var open = Cand.Candidate();
         var done = Cand.Candidate() with { State = CandidateState.Confirmed, ActionEventId = Action };
         var dismissed = Cand.Candidate() with { State = CandidateState.Dismissed };
-        var store = new Mock<ICandidateStore>(MockBehavior.Strict);
-        store.Setup(s => s.QueryAsync(It.IsAny<CandidateQuery>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new CandidatePage([done, open, dismissed], null));
-
-        var page = await new ReviewQueueService(store.Object, _access, new FixedTime())
-            .ListAsync(new ReviewQueueFilter(25, null, null, null, null, null), Cand.User(), CancellationToken.None);
+        var page = await ListAsync(store: Superset(done, open, dismissed));
 
         page!.Items.Should().ContainSingle().Which.CandidateId.Should().Be(open.Id);
     }
 
-    private static async Task<IReadOnlyList<bool>> VisibilityAsync(CandidateSourceWorld? world, IReadOnlyList<ExtractedFact> facts)
+    /// <summary>A store that answers these rows to any query.</summary>
+    private static ICandidateStore Superset(params DocketCandidate[] rows)
+    {
+        var store = new Mock<ICandidateStore>(MockBehavior.Strict);
+        store.Setup(s => s.QueryAsync(It.IsAny<CandidateQuery>(), It.IsAny<CancellationToken>())).ReturnsAsync(new CandidatePage(rows, false));
+        return store.Object;
+    }
+
+    private static Task<IReadOnlyList<bool>> VisibilityAsync(CandidateSourceWorld? world, IReadOnlyList<ExtractedFact> facts) =>
+        WithVisibilityAsync(world, (visibility, http) => visibility.ReadableAsync(facts, http, CancellationToken.None));
+
+    private static async Task<ReviewCard> CardAsync(CandidateSourceWorld world, DocketCandidate candidate, Guid? reviewer = null) =>
+        ReviewCardBuilder.Card(candidate, Today,
+            await WithVisibilityAsync(world, (visibility, http) => visibility.CardAsync(candidate, reviewer, http, CancellationToken.None)));
+
+    private static ReviewCardVisibility Visible(DocketCandidate candidate) =>
+        new(candidate.Facts.Select(_ => true).ToList(), true, true, candidate.Sources.Select(_ => true).ToList());
+
+    private static async Task<T> WithVisibilityAsync<T>(CandidateSourceWorld? world, Func<CandidateFactVisibility, HttpContext, Task<T>> ask)
     {
         var services = new ServiceCollection();
         if (world is not null)
@@ -304,7 +561,7 @@ public sealed class ReviewQueueTests
         await using var scope = provider.CreateAsyncScope();
         var visibility = new CandidateFactVisibility(scope.ServiceProvider, NullLogger<CandidateFactVisibility>.Instance);
         var http = new DefaultHttpContext { User = Cand.User(), RequestServices = scope.ServiceProvider };
-        return await visibility.ReadableAsync(facts, http, CancellationToken.None);
+        return await ask(visibility, http);
     }
 
     [Fact(DisplayName = "501 AC4: a labelled example is codes, channel, method, band, confidence, fact names and what changed, and nothing else")]
@@ -325,7 +582,7 @@ public sealed class ReviewQueueTests
             Correction = new CandidateCorrection(Cand.Person, DateTimeOffset.UnixEpoch, "US.PAT.OA.FINAL.MAILED", null, null),
         };
 
-        var example = LabelledExampleExporter.From(corrected)!;
+        var example = LabelledExampleExporter.From(corrected, Words("kindCode"))!;
 
         example.ActionTypeCode.Should().Be(Cand.Code);
         example.CorrectedActionTypeCode.Should().Be("US.PAT.OA.FINAL.MAILED");
@@ -333,10 +590,10 @@ public sealed class ReviewQueueTests
         example.Method.Should().Be("Ai");
         example.Confidence.Should().Be(0.75);
         example.Band.Should().Be(original.Band.ToString().ToLowerInvariant());
-        example.FactNames.Should().Equal("assetNumber", "dropped", "kindCode");
-        example.CorrectedFactNames.Should().Equal("added", "assetNumber", "kindCode");
+        example.FactNames.Should().Equal("assetNumber", "kindCode", "unknown");
+        example.CorrectedFactNames.Should().Equal("assetNumber", "kindCode", "unknown");
         example.ChangedFields.Should().Equal("actionTypeCode", "facts");
-        example.ChangedFactNames.Should().Equal("added", "assetNumber", "dropped");
+        example.ChangedFactNames.Should().Equal("assetNumber", "unknown");
 
         var json = JsonSerializer.Serialize(example, JsonSerializerOptions.Web);
         json.Should().NotContainAny("7654321", "7654322", "secret-", "doc-1", "feed-1", "2026", "50000000-", original.Id.ToString("D"));
@@ -345,30 +602,62 @@ public sealed class ReviewQueueTests
             "changedFields", "changedFactNames");
     }
 
-    [Fact(DisplayName = "501: a fact name that is not a name is left out of the example")]
-    public void ATextThatIsNotAName_IsNotExported()
+    [Fact(DisplayName = "501: a code or a fact name that neither the release nor the extraction declares is exported as unknown")]
+    public void AnUndeclaredWord_IsUnknown()
     {
-        var original = Cand.Candidate(Cand.Signal(facts: [Cand.Fact("Jane Roe, 12 High Street", "x")]));
+        var original = Cand.Candidate(Cand.Signal(
+            code: "JaneRoe.12HighStreet", facts: [Cand.Fact("janeRoe", "x"), Cand.Fact("baseDate", "2026-12-01"), Cand.Fact("Jane Roe", "y")]));
 
-        var example = LabelledExampleExporter.From(original with { State = CandidateState.Corrected, Original = original, Facts = [] })!;
+        var example = LabelledExampleExporter.From(original with { State = CandidateState.Corrected, Original = original, Facts = [] }, Words())!;
 
-        example.FactNames.Should().BeEmpty();
-        example.ChangedFactNames.Should().BeEmpty();
+        example.ActionTypeCode.Should().Be("unknown");
+        example.CorrectedActionTypeCode.Should().Be("unknown");
+        example.FactNames.Should().Equal("baseDate", "unknown");
+        example.ChangedFactNames.Should().Equal("baseDate", "unknown");
         example.ChangedFields.Should().Equal("facts");
     }
 
     [Fact(DisplayName = "501: the examples are the corrected candidates that keep an original; the query asks for corrected ones")]
     public async Task Examples_AreTheCorrectedCandidates()
     {
-        var original = Cand.Candidate();
+        _release = await CommittedReleaseAsync();
+        var original = Cand.Candidate(Cand.Signal(facts: [Cand.Fact("notDeclared", "x")]));
         _store.Put(original with { State = CandidateState.Corrected, Original = original, OfficeDate = original.OfficeDate.AddDays(2) });
         Put(state: CandidateState.Confirmed, action: Action);
         Put();
 
-        var page = await Service().LabelledExamplesAsync(25, null, CancellationToken.None);
+        var page = await Service().LabelledExamplesAsync(25, null, Person(), CancellationToken.None);
 
-        page!.Examples.Should().ContainSingle().Which.ChangedFields.Should().Equal("officeDate");
+        var example = page!.Examples.Should().ContainSingle().Subject;
+        example.ChangedFields.Should().Equal("officeDate");
+        example.ActionTypeCode.Should().Be(Cand.Code, "the committed release declares it");
+        example.FactNames.Should().Equal("unknown");
         _store.Queries.Single().Scope.Should().Be(CandidateQueryScope.Corrected);
+    }
+
+    [Theory(DisplayName = "501: without a readable release there is no export")]
+    [InlineData(ReleaseContentState.NotFound)]
+    [InlineData(ReleaseContentState.Pending)]
+    [InlineData(ReleaseContentState.Broken)]
+    public async Task NoReadableRelease_FailsTheExport(ReleaseContentState state)
+    {
+        _release = _ => Task.FromResult(new ReleaseContentRead(state));
+
+        var export = () => Service().LabelledExamplesAsync(25, null, Person(), CancellationToken.None);
+
+        await export.Should().ThrowAsync<CandidateUnavailableException>();
+    }
+
+    /// <summary>A release that declares the two codes and the given facts.</summary>
+    private static LabelledExampleWords Words(params string[] facts)
+    {
+        var declared = facts.Select(name => new CatalogDeclaredFact(name, CatalogFactType.Code, false)).ToList();
+        var actions = new[] { Cand.Code, "US.PAT.OA.FINAL.MAILED" }
+            .Select(code => new CatalogActionType(code, code, CatalogActionKind.Office, new ContentScope([], [], []), null, declared, []))
+            .ToList();
+        var catalog = CatalogSet.Create(
+            [new KeyValuePair<string, CatalogDocument>("test.json", new CatalogDocument("TEST", null, default, [], actions, [], null))]).Value!;
+        return LabelledExampleWords.Of(catalog);
     }
 
     [Fact(DisplayName = "501: the module registers the queue service over the intake's store and access registrations")]
@@ -378,10 +667,5 @@ public sealed class ReviewQueueTests
         services.AddRulesModule();
 
         services.Should().ContainSingle(d => d.ServiceType == typeof(ReviewQueueService) && d.Lifetime == ServiceLifetime.Scoped);
-    }
-
-    private sealed class FixedTime : TimeProvider
-    {
-        public override DateTimeOffset GetUtcNow() => new(Today.ToDateTime(new TimeOnly(10, 0)), TimeSpan.Zero);
     }
 }

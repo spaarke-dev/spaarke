@@ -1681,16 +1681,16 @@ public partial class RouteAuthorizationGuardTests
 
         // ---- added at the task-167 integration (2026-10-05), from the fix tasks' ledger inputs; each filter read ----
         new CreditedForm("RequireReadableCandidate", "Services/Rules/Intake/ReviewQueue/CandidateAuthorization.cs",
-            "Reads the route's candidate and asks ICandidateAccess.CanCallerReadAsync on its right, as the caller; no candidate, no read and a check that faults "
-            + "are the uniform 404 (spaarke-rules-engine-r1 task 501)."),
+            "Reads the route's candidate and asks ICandidateAccess.CanCallerReadAsync on its right, as the caller (CandidateAuthorization.cs:93-106); no candidate, "
+            + "an unreadable right and a check that faults (the check throws, this filter denies) are the uniform 404 (spaarke-rules-engine-r1 task 501)."),
         new CreditedForm("RequireWritableCandidate", "Services/Rules/Intake/ReviewQueue/CandidateAuthorization.cs",
             "The read decision of RequireReadableCandidate, then the caller's Write on the candidate's right (sprk_iprights) with "
-            + "RecordRouteAccessAuthorizationFilter.DecideRouteRecordAsync over CallerRecordAccessProbe: Read without Write is 403, anything else not allowed the "
-            + "uniform 404 (spaarke-rules-engine-r1 task 501)."),
+            + "RecordRouteAccessAuthorizationFilter.DecideRouteRecordAsync over CallerRecordAccessProbe (CandidateAuthorization.cs:108-124): Read without Write is "
+            + "403, anything else not allowed the uniform 404 (spaarke-rules-engine-r1 task 501)."),
         new CreditedForm("RequireConfirmableCandidate", "Services/Rules/Intake/ReviewQueue/CandidateAuthorization.cs",
             "The decision of RequireWritableCandidate, then the ordinary event create's own (RecordRouteAccessAuthorizationFilter.DecideDeclaredTargetAsync: "
-            + "prvCreatesprk_Event and Read + AppendTo on the right, 403), then every fact value readable by the caller on the email or document it was read "
-            + "from (CandidateFactVisibility; 403 rules.review.source_withheld) (spaarke-rules-engine-r1 task 501)."),
+            + "prvCreatesprk_Event and Read + AppendTo on the right, 403), then every stored fact value, and each fact a correction names with a span, readable "
+            + "by the caller (CandidateFactVisibility; 403 rules.review.source_withheld): CandidateAuthorization.cs:133-164 (spaarke-rules-engine-r1 task 501)."),
         new CreditedForm("AddAnalysisRecordAuthorizationFilter", "Api/Filters/AnalysisAuthorizationFilter.cs",
             "Task 162 (was NonDeciding): AnalysisAccess mode resolves the analysis-read rule (ResolveAnalysisReadTargetsAsync) "
             + "and hands it to FinanceAuthorizationFilter (AnalysisAuthorizationFilter.cs:382-401, :860-879) — Read on EVERY "
@@ -2576,9 +2576,11 @@ public partial class RouteAuthorizationGuardTests
             + "before any event is read), then its recorded events through IDataverseUserClient as the caller (ActualEventReader.cs:153, row security decides: an event the "
             + "caller cannot read is in no entry; their refusal is 403). Nothing is written. 401/403/404 are proven by TimelineAuthTests."),
         new HandlerDecision("GET /api/rules/review-queue", "ListReviewQueue", "ICandidateAccess", new[] { "ReviewQueueService.ListAsync" },
-            "spaarke-rules-engine-r1 task 501: the list names no record. ReviewQueueService.ListAsync asks ICandidateAccess.CanCallerReadAsync, as the caller, for the right "
-            + "of every candidate of the page before it is shown; a candidate of an unreadable right is left out and nothing counts it; a check that faults fails the page "
-            + "(503). Proven by tests/integration/auth/Rules/ReviewQueueAuthTests.cs."),
+            "spaarke-rules-engine-r1 task 501: the list names no record. ReviewQueueService.ListAsync asks ICandidateAccess.CanCallerReadAsync, as the caller, for a "
+            + "candidate's right before the candidate is shown (ReviewQueueService.cs:101). A candidate of an unreadable right is left out with no count or flag; a "
+            + "continuation is returned only when a further readable candidate was found or the row budget ended the reading. The check throws on a fault and the "
+            + "list denies that right: its candidates are left out and the page says it is incomplete; 503 when no check answered. "
+            + "Proven by tests/integration/auth/Rules/ReviewQueueAuthTests.cs."),
         new HandlerDecision("POST /api/ai/rag/send-to-index", "SendToIndex", "AuthorizationService", Array.Empty<string>(),
             "Every body DocumentId is authorized as the caller "
             + "(AuthorizationService.GetCallerRecordAccessAsync, RagEndpoints.cs:765) before any read, and the "
@@ -3363,8 +3365,8 @@ public partial class RouteAuthorizationGuardTests
         "IDataversePrivilegeChecker",    // DataverseAuthorizationFilter: entity-level Read privilege (schema routes)
         "WorkspaceLayoutService",        // owner-scoped layout lookups, deny on mismatch
         "CallerRecordAccessProbe",       // OBO RetrievePrincipalAccess, fails closed
-        "ICandidateAccess",              // spaarke-rules-engine-r1 task 501: whether the caller can read a docket candidate's right (the
-                                         // caller-scoped fact resolver behind it); every fault denies
+        "ICandidateAccess",              // spaarke-rules-engine-r1 task 501: whether the caller can read a docket candidate's right. Only its
+                                         // caller check (CanCallerReadAsync) counts, not the named-user one; it throws on a fault and callers deny
         "IntakeApprovalService",         // spaarke-intake-pipeline-r1 task 017: AuthorizeAsync asks CallerRecordAccessProbe (Read AND Write
                                          // on the request), then owning-team membership and the caller's own contact; every fault denies
     };

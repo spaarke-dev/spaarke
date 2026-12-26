@@ -32,7 +32,7 @@ public static partial class RulesEndpoints
             .AddEndpointFilter(RequireInternalCallerAsync)
             .WithName("ListRulesReviewQueue")
             .WithSummary("The docket candidates waiting for review")
-            .WithDescription("Internal users only. Yellow and red candidates that wait for a person, of rights the caller can read, oldest first. Filters: ownerId, band (yellow|red), office (two-letter code), minAgeDays; pageSize 1-100 (default 25). Pass the continuation back for the next page; a page may hold fewer than pageSize items while a continuation remains. No total is returned. status is open or finishing (confirmed, the Action not yet recorded). needsOwner marks an unowned red candidate. 503 rules.candidate.unavailable when candidates cannot be read.")
+            .WithDescription("Internal users only. Yellow and red candidates that wait for a person, of rights the caller can read, oldest first. Filters: ownerId, band (yellow|red), office (two-letter code), minAgeDays; pageSize 1-100 (default 25). Pass the continuation back, with the same filters and within 15 minutes, for the next page; it is returned when another candidate follows, or when the read stopped at its row budget (the page may then hold fewer than pageSize items). incomplete is true when a read check faulted and those candidates are not listed. No total is returned. status is open or finishing (confirmed, the Action not yet recorded). needsOwner marks an unowned red candidate. 503 rules.candidate.unavailable when candidates cannot be read.")
             .Produces<ReviewQueuePage>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -44,7 +44,7 @@ public static partial class RulesEndpoints
             .RequireDocketingAdministrator()
             .WithName("ExportRulesLabelledExamples")
             .WithSummary("Corrected candidates as labelled examples")
-            .WithDescription("Rules administrators only. Codes, channels, method, band, confidence, fact names and which fields changed; no ids, values, dates, spans, references or people. pageSize 1-100 (default 25) and continuation.")
+            .WithDescription("Rules administrators only. Codes, channels, method, band, confidence, fact names and which fields changed; no ids, values, dates, spans, references or people. A code or fact name that the applied release or the extraction does not declare is \"unknown\"; 503 when the release cannot be read. pageSize 1-100 (default 25) and continuation.")
             .Produces<LabelledExamplePage>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -56,7 +56,7 @@ public static partial class RulesEndpoints
             .RequireReadableCandidate()
             .WithName("GetRulesReviewCard")
             .WithSummary("One docket candidate's review card")
-            .WithDescription("Internal users only; the caller needs Read on the candidate's right. Sources by reference, evidence spans, facts with their grounding, and the stored plan labelled as a preview. A fact value is shown only when the caller can read the email or document it was read from (otherwise valueState withheld, and the plan body with it). Evidence text is withheld: the spans carry positions only.")
+            .WithDescription("Internal users only; the caller needs Read on the candidate's right. Sources, evidence spans, facts with their grounding, and the stored plan labelled as a preview. A fact value is shown only when the caller can read the email or document it was read from, or typed it in a correction (otherwise valueState withheld, with no span, and the plan body and hash with it). A source reference and the source document id are returned only when the caller can read them. Evidence text is withheld: the spans carry positions only.")
             .Produces<ReviewCard>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden)
@@ -76,7 +76,7 @@ public static partial class RulesEndpoints
             .RequireConfirmableCandidate()
             .WithName("CorrectRulesCandidate")
             .WithSummary("Correct a docket candidate and confirm it")
-            .WithDescription("Internal users only; the caller needs what confirm needs, and each fact in the body names a source part they can read. Body: actionTypeCode, officeDate and/or facts (the whole list); at least one. The original is kept beside the correction, then the corrected Action is recorded as by confirm.")
+            .WithDescription("Internal users only; the caller needs what confirm needs, and each span in the body names a source part they can read; a fact may be typed without one. Body: actionTypeCode, officeDate and/or facts (the whole list); at least one. The original is kept beside the correction, then the corrected Action is recorded as by confirm.")
             .ProducesDisposition();
 
         group.MapPost("/review-queue/{id:guid}/reassign", ReassignCandidate)
@@ -141,6 +141,8 @@ public static partial class RulesEndpoints
 
         if (!TryReadPage(pageSize, continuation, http, out var size, out var invalid))
             return invalid;
+        if (ReviewQueueCursor.Holder.Of(http.User) is null)
+            return ReviewerUnknown(http);
 
         try
         {
@@ -161,11 +163,13 @@ public static partial class RulesEndpoints
     {
         if (!TryReadPage(pageSize, continuation, http, out var size, out var invalid))
             return invalid;
+        if (ReviewQueueCursor.Holder.Of(http.User) is null)
+            return ReviewerUnknown(http);
 
         try
         {
             var service = http.RequestServices.GetRequiredService<ReviewQueueService>();
-            var page = await service.LabelledExamplesAsync(size, continuation, ct);
+            var page = await service.LabelledExamplesAsync(size, continuation, http.User, ct);
             return page is null ? InvalidContinuation(http) : Results.Ok(page);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -180,16 +184,19 @@ public static partial class RulesEndpoints
         if (CandidateAuthorization.AuthorizedCandidate(http) is not { } candidate || candidate.Id != id)
             return ProblemDetailsHelper.UniformRecordNotFound(http);
 
-        var readable = await http.RequestServices.GetRequiredService<CandidateFactVisibility>().ReadableAsync(candidate.Facts, http, ct);
-        return Results.Ok(ReviewCardBuilder.Card(candidate, http.RequestServices.GetRequiredService<ReviewQueueService>().Today, readable));
+        var visible = await http.RequestServices.GetRequiredService<CandidateFactVisibility>().CardAsync(candidate, ReviewerOf(http), http, ct);
+        return Results.Ok(ReviewCardBuilder.Card(candidate, http.RequestServices.GetRequiredService<ReviewQueueService>().Today, visible));
     }
 
     internal static async Task<IResult> ConfirmCandidate(Guid id, HttpContext http, CancellationToken ct)
     {
         if (Closer(http) is not { } reviewer)
             return ReviewerUnknown(http);
+        if (CandidateAuthorization.AuthorizedCandidate(http) is not { } checkedCandidate || checkedCandidate.Id != id)
+            return ProblemDetailsHelper.UniformRecordNotFound(http);
 
-        return DispositionAnswer(await Dispositions(http).ConfirmAsync(id, http.User, reviewer, http.TraceIdentifier, ct), http);
+        return DispositionAnswer(
+            await Dispositions(http).ConfirmAsync(id, checkedCandidate.Version, http.User, reviewer, http.TraceIdentifier, ct), http);
     }
 
     internal static async Task<IResult> CorrectCandidate(Guid id, [FromBody] CandidateCorrectionRequest? body, HttpContext http, CancellationToken ct)
@@ -200,8 +207,11 @@ public static partial class RulesEndpoints
             return InvalidReviewRequest("The request names no correction.", http);
         if (body.Facts is { } facts && facts.Any(f => f is null || !LabelledExampleExporter.IsFactName(f.Name)))
             return InvalidReviewRequest("Each fact needs a name of letters and digits that starts with a small letter.", http);
+        if (CandidateAuthorization.AuthorizedCandidate(http) is not { } checkedCandidate || checkedCandidate.Id != id)
+            return ProblemDetailsHelper.UniformRecordNotFound(http);
 
-        return DispositionAnswer(await Dispositions(http).CorrectAsync(id, body, http.User, reviewer, http.TraceIdentifier, ct), http);
+        return DispositionAnswer(
+            await Dispositions(http).CorrectAsync(id, checkedCandidate.Version, body, http.User, reviewer, http.TraceIdentifier, ct), http);
     }
 
     internal static async Task<IResult> ReassignCandidate(Guid id, [FromBody] ReviewReassignRequest? body, HttpContext http, CancellationToken ct)
@@ -219,6 +229,9 @@ public static partial class RulesEndpoints
 
         return DispositionAnswer(await Dispositions(http).DismissAsync(id, http.User, reviewer, ct), http);
     }
+
+    /// <summary>The reviewer the internal-caller filter published, or null.</summary>
+    internal static Guid? ReviewerOf(HttpContext http) => Closer(http);
 
     private static CandidateDispositions Dispositions(HttpContext http) => http.RequestServices.GetRequiredService<CandidateDispositions>();
 
@@ -260,7 +273,8 @@ public static partial class RulesEndpoints
         ReviewProblem(StatusCodes.Status400BadRequest, ReviewQueueCodes.InvalidRequest, detail, http);
 
     private static IResult InvalidContinuation(HttpContext http) =>
-        ReviewProblem(StatusCodes.Status400BadRequest, ReviewQueueCodes.InvalidContinuation, "The continuation is not one this queue issued.", http);
+        ReviewProblem(StatusCodes.Status400BadRequest, ReviewQueueCodes.InvalidContinuation,
+            "The continuation is not one this queue issued to you for this request, or it has expired.", http);
 
     /// <summary>The internal-caller filter did not publish a reviewer (the route lost it): refuse rather than decide as nobody.</summary>
     private static IResult ReviewerUnknown(HttpContext http) => ProblemDetailsHelper.Forbidden(

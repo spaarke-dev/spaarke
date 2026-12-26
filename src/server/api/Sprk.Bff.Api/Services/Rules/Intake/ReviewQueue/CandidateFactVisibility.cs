@@ -50,6 +50,13 @@ internal readonly record struct CandidateSourcePart(CandidateSourcePartKind Kind
     }
 }
 
+/// <summary>What of a candidate's card a caller may see.</summary>
+/// <param name="Facts">One answer per fact, in order.</param>
+/// <param name="OriginalFacts">Every value of the original (before a correction) is readable too; true when there is no original.</param>
+/// <param name="SourceDocument">The caller can read the source document.</param>
+/// <param name="Sources">One answer per source, in order: its reference names a part the caller can read.</param>
+internal sealed record ReviewCardVisibility(IReadOnlyList<bool> Facts, bool OriginalFacts, bool SourceDocument, IReadOnlyList<bool> Sources);
+
 /// <summary>
 /// Which of a candidate's fact values a caller may see (task 501; uac-r2): a value follows the part it was read from, asked AS THE CALLER and
 /// fail closed. A right's reader always sees that the candidate exists, its Action type, state and reviewer; a VALUE only with its source.
@@ -58,7 +65,9 @@ internal readonly record struct CandidateSourcePart(CandidateSourcePartKind Kind
 /// <para><b>Email:</b> <see cref="CommunicationThreadReadService.ReadVisibleCommunicationAsync"/> (the caller's own read of the row, then the
 /// communication access rules). <b>Document:</b> <see cref="IAiAuthorizationService"/> (the caller's own Read on the document, then the
 /// document narrowing).</para>
-/// <para>Withheld: a fact with no grounding, a reference that names no checkable part, a part that is gone or not readable, and a check that
+/// <para><b>A typed value:</b> a fact without a span that a correction set is shown to the person who made that correction, and to nobody
+/// else.</para>
+/// <para>Withheld: any other fact with no grounding, a reference that names no checkable part, a part that is gone or not readable, and a check that
 /// faults or cannot be built.</para>
 /// </remarks>
 internal sealed class CandidateFactVisibility
@@ -72,24 +81,64 @@ internal sealed class CandidateFactVisibility
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
-    /// <summary>One answer per fact, in the facts' order: whether the caller may see its value. Each source part is asked once.</summary>
+    // One answer per part for the request (the service is scoped), whoever asks for it again.
+    private readonly Dictionary<CandidateSourcePart, bool> _asked = new();
+
+    /// <summary>One answer per fact, in the facts' order: whether the part it names is readable. Each source part is asked once.</summary>
     internal async Task<IReadOnlyList<bool>> ReadableAsync(IReadOnlyList<ExtractedFact> facts, HttpContext http, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(facts);
         ArgumentNullException.ThrowIfNull(http);
 
-        var asked = new Dictionary<CandidateSourcePart, bool>();
         var readable = new bool[facts.Count];
         for (var i = 0; i < facts.Count; i++)
-        {
-            if (!CandidateSourcePart.TryParse(facts[i].Span?.SourceRef, out var part))
-                continue;
-            if (!asked.TryGetValue(part, out var allowed))
-                asked[part] = allowed = await CanReadAsync(part, http, ct).ConfigureAwait(false);
-            readable[i] = allowed;
-        }
-
+            readable[i] = await IsReadableRefAsync(facts[i].Span?.SourceRef, http, ct).ConfigureAwait(false);
         return readable;
+    }
+
+    /// <summary>
+    /// As <see cref="ReadableAsync"/> for the candidate's stored facts, and also the values <paramref name="reviewer"/> typed in a correction.
+    /// </summary>
+    internal async Task<IReadOnlyList<bool>> StoredReadableAsync(DocketCandidate candidate, Guid? reviewer, HttpContext http, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(candidate);
+        var readable = await ReadableAsync(candidate.Facts, http, ct).ConfigureAwait(false);
+        return candidate.Facts.Select((fact, i) => readable[i] || TypedBy(candidate, fact, reviewer)).ToList();
+    }
+
+    /// <summary>What the caller may see on the candidate's card.</summary>
+    internal async Task<ReviewCardVisibility> CardAsync(DocketCandidate candidate, Guid? reviewer, HttpContext http, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(candidate);
+        var facts = await StoredReadableAsync(candidate, reviewer, http, ct).ConfigureAwait(false);
+        var original = candidate.Original is null
+            || (await ReadableAsync(candidate.Original.Facts, http, ct).ConfigureAwait(false)).All(shown => shown);
+        var document = candidate.SourceDocumentId is { } id
+            && await IsReadableRefAsync(CandidateSourcePart.Document(id).ToRef(), http, ct).ConfigureAwait(false);
+        var sources = new bool[candidate.Sources.Count];
+        for (var i = 0; i < sources.Length; i++)
+            sources[i] = await IsReadableRefAsync(candidate.Sources[i].SignalRef, http, ct).ConfigureAwait(false);
+
+        return new ReviewCardVisibility(facts, original, document, sources);
+    }
+
+    // A value with no span that this person's correction set.
+    private static bool TypedBy(DocketCandidate candidate, ExtractedFact fact, Guid? reviewer) =>
+        fact.Span is null
+        && reviewer is { } person && person != Guid.Empty
+        && candidate.Correction is { Facts: { } set } correction && correction.CorrectedBy == person
+        && set.Any(f => f.Span is null
+            && string.Equals(f.Name, fact.Name, StringComparison.Ordinal)
+            && string.Equals(f.Value, fact.Value, StringComparison.Ordinal));
+
+    // A reference that names no checkable part is not readable.
+    private async Task<bool> IsReadableRefAsync(string? sourceRef, HttpContext http, CancellationToken ct)
+    {
+        if (!CandidateSourcePart.TryParse(sourceRef, out var part))
+            return false;
+        if (!_asked.TryGetValue(part, out var allowed))
+            _asked[part] = allowed = await CanReadAsync(part, http, ct).ConfigureAwait(false);
+        return allowed;
     }
 
     private async Task<bool> CanReadAsync(CandidateSourcePart part, HttpContext http, CancellationToken ct)

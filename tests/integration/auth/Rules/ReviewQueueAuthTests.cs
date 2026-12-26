@@ -22,6 +22,8 @@ using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Events;
 using Sprk.Bff.Api.Services.Identity;
 using Sprk.Bff.Api.Services.Rules.Intake.Gate;
+using Sprk.Bff.Api.Services.Rules.Intake.ReviewQueue;
+using Sprk.Bff.Api.Services.Rules.Store;
 using Sprk.Bff.Api.Tests.Api.Events;
 using Sprk.Bff.Api.Tests.Services.Rules.Intake.Gate;
 using Sprk.Bff.Api.Tests.Services.Rules.Intake.ReviewQueue;
@@ -41,6 +43,7 @@ public sealed class ReviewQueueAuthTests : IAsyncLifetime
     private const string Rights = "sprk_iprights";
 
     private static readonly Guid Person = Guid.Parse("5b1c7a8e-2d4f-4e6a-9b3c-1f0e2d3c4b5a");
+    private static readonly Guid Colleague = Guid.Parse("5b1c7a8e-2d4f-4e6a-9b3c-1f0e2d3c4b5b");
 
     private WebApplication? _app;
     private HttpClient _client = null!;
@@ -55,7 +58,7 @@ public sealed class ReviewQueueAuthTests : IAsyncLifetime
 
     private CandidateSourceWorld Sources { get; } = new();
 
-    /// <summary>Who the caller is: internal, flagged external, a contact (no systemuser) or a lookup that faults.</summary>
+    /// <summary>Who the caller is: internal, a colleague (another internal user), flagged external, a contact (no systemuser) or a lookup that faults.</summary>
     private string Caller { get; set; } = "internal";
 
     public Task InitializeAsync() => StartAsync(standIns: false);
@@ -82,6 +85,7 @@ public sealed class ReviewQueueAuthTests : IAsyncLifetime
             })
             .AddScheme<AuthenticationSchemeOptions, EventsAuthzTestAuthHandler>(EventsAuthzTestAuthHandler.SchemeName, _ => { });
         builder.Services.AddAuthorization();
+        builder.Services.AddSingleton<IClaimsTransformation>(new CallerClaims(() => Caller));
         builder.Services.AddSingleton<CallerRecordAccessProbe>(Probe);
         builder.Services.AddRulesModule();
         Sources.AddTo(builder.Services);
@@ -102,10 +106,11 @@ public sealed class ReviewQueueAuthTests : IAsyncLifetime
             {
                 "contact" => Task.FromResult(CallerSystemUserResolution.Unresolved("no-matching-systemuser")),
                 "fault" => Task.FromException<CallerSystemUserResolution>(new TaskCanceledException("the lookup timed out")),
+                "colleague" => Task.FromResult(CallerSystemUserResolution.Resolved(Colleague.ToString("D"))),
                 _ => Task.FromResult(CallerSystemUserResolution.Resolved(Person.ToString("D"))),
             });
         var identities = new Mock<ISystemUserIdentityResolver>(MockBehavior.Strict);
-        identities.Setup(i => i.IsExternalAsync(Person, It.IsAny<CancellationToken>())).ReturnsAsync(() => Caller == "external");
+        identities.Setup(i => i.IsExternalAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync(() => Caller == "external");
         builder.Services.RemoveAll<ICallerSystemUserResolver>();
         builder.Services.AddSingleton(callers.Object);
         builder.Services.RemoveAll<ISystemUserIdentityResolver>();
@@ -343,7 +348,8 @@ public sealed class ReviewQueueAuthTests : IAsyncLifetime
         facts[0].GetProperty("valueState").GetString().Should().Be("shown");
         facts[1].GetProperty("value").ValueKind.Should().Be(JsonValueKind.Null);
         facts[1].GetProperty("valueState").GetString().Should().Be("withheld");
-        card.Should().NotContain("B2-SECRET");
+        facts[1].GetProperty("grounding").ValueKind.Should().Be(JsonValueKind.Null);
+        card.Should().NotContain("B2-SECRET").And.NotContain(CandidateSourceWorld.Attachment.ToString("D"));
         card.Should().Contain(candidate.Resolution.ActionTypeCode).And.Contain("\"status\":\"open\"", "a right's reader still sees the candidate");
         await AssertConfirmAndCorrectRefusedAsync(candidate.Id);
 
@@ -562,7 +568,7 @@ public sealed class ReviewQueueAuthTests : IAsyncLifetime
         all.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("candidateId").GetGuid())
             .Should().BeEquivalentTo(seeded.Where(c => c.RightId == Cand.Right).Select(c => c.Id));
         all.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("band").GetString()).Should().OnlyContain(b => b == "yellow" || b == "red");
-        all.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo("items", "continuation");
+        all.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo("items", "continuation", "incomplete");
         page.GetProperty("continuation").GetString().Should().NotBeNullOrEmpty();
     }
 
@@ -576,6 +582,146 @@ public sealed class ReviewQueueAuthTests : IAsyncLifetime
 
         response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
         (await response.Content.ReadAsStringAsync()).Should().NotContain("\"items\"");
+    }
+
+    [Fact(DisplayName = "501: a right whose read check faults is left out of the list, which says it is incomplete")]
+    public async Task AFaultedRight_LeavesTheListIncomplete()
+    {
+        var mine = Seed();
+        var faulted = Seed(right: Cand.OtherRight);
+        Access.FaultedRights.Add(Cand.OtherRight);
+
+        var response = await SendAsync("GET", Queue);
+        var page = await JsonOf(response);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        page.GetProperty("items").EnumerateArray().Single().GetProperty("candidateId").GetGuid().Should().Be(mine.Id);
+        page.GetProperty("incomplete").GetBoolean().Should().BeTrue();
+        page.ToString().Should().NotContain(faulted.Id.ToString("D"));
+    }
+
+    [Fact(DisplayName = "501: a match the caller cannot read gives the same list body as no match")]
+    public async Task AHiddenMatch_GivesTheSameList()
+    {
+        Seed(right: Cand.OtherRight, owner: Cand.Reviewer);
+        Seed(right: Cand.OtherRight, owner: Cand.Reviewer);
+        Access.Walled.Add(Cand.OtherRight);
+
+        var hidden = await SendAsync("GET", $"{Queue}?pageSize=1&ownerId={Cand.Reviewer:D}");
+        var none = await SendAsync("GET", $"{Queue}?pageSize=1&ownerId={Guid.NewGuid():D}");
+
+        hidden.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await hidden.Content.ReadAsStringAsync()).Should().Be(await none.Content.ReadAsStringAsync());
+    }
+
+    [Fact(DisplayName = "501: a continuation is refused to another caller and under other filters")]
+    public async Task AContinuation_IsTheCallersOwn()
+    {
+        Seed();
+        Seed();
+        var token = (await JsonOf(await SendAsync("GET", $"{Queue}?pageSize=1"))).GetProperty("continuation").GetString();
+        var url = $"{Queue}?pageSize=1&continuation={token}";
+
+        var own = await SendAsync("GET", url);
+        var otherFilters = await SendAsync("GET", url + "&band=yellow");
+        Caller = "colleague";
+        var otherCaller = await SendAsync("GET", url);
+
+        own.StatusCode.Should().Be(HttpStatusCode.OK);
+        foreach (var refused in new[] { otherFilters, otherCaller })
+        {
+            refused.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            (await ErrorCodeOf(refused)).Should().Be("rules.review.invalid_continuation");
+        }
+    }
+
+    [Fact(DisplayName = "501 uac-r2: the card names no source reference or document the caller cannot read, and no plan beside a withheld value")]
+    public async Task TheCard_NamesOnlyReadableSources()
+    {
+        var emailRef = CandidateSourcePart.Email(CandidateSourceWorld.Email).ToRef();
+        var candidate = Cand.Candidate(Cand.Signal(facts: TwoSourceFacts(), plan: new ProposedPlan("{}", "sha256:abc", "release-1"))) with
+        {
+            SourceDocumentId = CandidateSourceWorld.Attachment,
+            Sources = [new CandidateSource(CandidateChannel.Email, emailRef, new DateOnly(2026, 12, 2))],
+        };
+        Store.Put(candidate);
+
+        var readable = await JsonOf(await SendAsync("GET", $"{Queue}/{candidate.Id:D}"));
+        Sources.ReadableEmails.Clear();
+        Sources.ReadableDocuments.Clear();
+        var withheld = await JsonOf(await SendAsync("GET", $"{Queue}/{candidate.Id:D}"));
+
+        readable.GetProperty("sources")[0].GetProperty("signalRef").GetString().Should().Be(emailRef);
+        readable.GetProperty("sourceDocumentId").GetGuid().Should().Be(CandidateSourceWorld.Attachment);
+        readable.GetProperty("plan").GetProperty("planHash").GetString().Should().Be("sha256:abc");
+        withheld.GetProperty("sources")[0].GetProperty("signalRef").ValueKind.Should().Be(JsonValueKind.Null);
+        withheld.GetProperty("sources")[0].GetProperty("channel").GetString().Should().Be("Email");
+        withheld.GetProperty("sourceDocumentId").ValueKind.Should().Be(JsonValueKind.Null);
+        withheld.GetProperty("evidence").GetArrayLength().Should().Be(0);
+        withheld.GetProperty("plan").GetProperty("planHash").ValueKind.Should().Be(JsonValueKind.Null);
+        withheld.GetProperty("plan").GetProperty("planState").GetString().Should().Be("withheld");
+    }
+
+    [Fact(DisplayName = "501 uac-r2: a plan computed from an original value the caller cannot read is not shown")]
+    public async Task ThePlan_NeedsTheOriginalsValuesToo()
+    {
+        var original = Cand.Candidate(Cand.Signal(facts: TwoSourceFacts()));
+        var candidate = original with
+        {
+            Facts = [CandidateSourceWorld.EmailFact("assetNumber", "7654321")],
+            Original = original,
+            Plan = new ProposedPlan("{}", "sha256:abc", "release-1"),
+        };
+        Store.Put(candidate);
+        Sources.ReadableDocuments.Clear();
+
+        var card = await JsonOf(await SendAsync("GET", $"{Queue}/{candidate.Id:D}"));
+
+        card.GetProperty("facts")[0].GetProperty("valueState").GetString().Should().Be("shown");
+        card.GetProperty("plan").GetProperty("planState").GetString().Should().Be("withheld");
+        card.GetProperty("plan").GetProperty("planHash").ValueKind.Should().Be(JsonValueKind.Null);
+    }
+
+    [Fact(DisplayName = "501: a correction may type a value with no span; only the person who typed it sees it and may finish the candidate")]
+    public async Task ATypedValue_IsTheTypistsOwn()
+    {
+        var candidate = Seed();
+        Grant(candidate.RightId);
+        Recorder.Force = new CandidateRecordResult(CandidateRecordState.Unavailable, null, GateCodes.Unavailable);
+
+        var corrected = await SendAsync("POST", $"{Queue}/{candidate.Id:D}/correct", new { facts = new[] { new { name = "baseDate", value = "2026-11-30" } } });
+        var typist = (await CardFactsAsync(candidate.Id)).Single();
+        Recorder.Force = null;
+        Caller = "colleague";
+        var colleague = (await CardFactsAsync(candidate.Id)).Single();
+        var refused = await DispositionAsync(candidate.Id, "confirm");
+        Caller = "internal";
+        var finished = await DispositionAsync(candidate.Id, "confirm");
+
+        corrected.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable, "the correction is stored; the recording is what did not answer");
+        typist.GetProperty("value").GetString().Should().Be("2026-11-30");
+        colleague.GetProperty("value").ValueKind.Should().Be(JsonValueKind.Null);
+        colleague.GetProperty("valueState").GetString().Should().Be("withheld");
+        refused.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await ErrorCodeOf(refused)).Should().Be("rules.review.source_withheld");
+        finished.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Theory(DisplayName = "501: confirm and correct act on the version that was checked: a candidate changed since is 409 and nothing is written")]
+    [InlineData("confirm")]
+    [InlineData("correct")]
+    public async Task AChangedCandidate_Is409(string verb)
+    {
+        var candidate = Seed();
+        Grant(candidate.RightId);
+        // The change lands after the route's filter has read the candidate.
+        Store.AfterNextFind = store => store.Mutate(candidate.Id, c => c with { OwnerId = Cand.Reviewer });
+
+        var response = await DispositionAsync(candidate.Id, verb);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await ErrorCodeOf(response)).Should().Be(GateCodes.Conflict);
+        NothingWritten();
     }
 
     [Fact(DisplayName = "501: the list's owner, band, office, age and page filters reach the store")]
@@ -644,6 +790,17 @@ public sealed class ReviewQueueAuthTests : IAsyncLifetime
     }
 }
 
+/// <summary>Gives the test host's caller the tenant claim, and a colleague their own object id.</summary>
+file sealed class CallerClaims(Func<string> caller) : IClaimsTransformation
+{
+    public Task<ClaimsPrincipal> TransformAsync(ClaimsPrincipal principal)
+    {
+        var objectId = caller() == "colleague" ? "6f0c1a52-0000-4000-8000-000000000501" : principal.FindFirst("oid")?.Value;
+        var claims = new[] { new Claim("oid", objectId!), new Claim("tid", "11111111-2222-3333-4444-555555555555") };
+        return Task.FromResult(new ClaimsPrincipal(new ClaimsIdentity(claims, "test")));
+    }
+}
+
 /// <summary>
 /// spaarke-rules-engine-r1 task 501: <c>GET /api/rules/review-queue/labelled-examples</c> behind the real host: the "SystemAdmin" policy and the
 /// docketing administrator marker (task 418).
@@ -704,31 +861,52 @@ public sealed class ReviewQueueExportAuthTests : IClassFixture<RulesHostFixture>
         body.Should().Contain(GateCodes.Unavailable).And.NotContain("\"examples\"");
     }
 
-    [Fact(DisplayName = "501 AC4: a docketing administrator exports the corrected candidates as labelled examples")]
+    [Fact(DisplayName = "501 AC4: a docketing administrator exports the corrected candidates as labelled examples, in known words only")]
     public async Task ADocketingAdministrator_GetsTheExamples()
     {
+        (await _fixture.Rig.ImportAsync()).Outcome.Should().Be(ReleaseImportOutcome.Applied);
+        var candidate = Cand.Candidate(Cand.Signal(facts: [Cand.Fact("assetNumber", "7654321"), Cand.Fact("notDeclared", "x")]));
+        var store = Corrected(candidate);
+        _fixture.Candidates = store;
+        using var client = _fixture.CreateCaller(["SystemAdmin"]);
+
+        var response = await client.GetAsync(Url);
+        var body = await response.Content.ReadAsStringAsync();
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        store.Queries.Should().ContainSingle("the export read the test's store");
+        var example = JsonDocument.Parse(body).RootElement.GetProperty("examples").EnumerateArray().Should().ContainSingle().Subject;
+        example.GetProperty("changedFields").EnumerateArray().Select(f => f.GetString()).Should().Equal("officeDate");
+        example.GetProperty("actionTypeCode").GetString().Should().Be(Cand.Code);
+        example.GetProperty("factNames").EnumerateArray().Select(f => f.GetString()).Should().Equal("assetNumber", "unknown");
+        body.Should().NotContain("7654321").And.NotContain("notDeclared")
+            .And.NotContain(candidate.Id.ToString("D")).And.NotContain(candidate.RightId.ToString("D"));
+    }
+
+    [Fact(DisplayName = "501: with no rules release to read the export is 503, never an unchecked one")]
+    public async Task WithNoRelease_TheExportIs503()
+    {
+        var store = Corrected(Cand.Candidate());
+        _fixture.Candidates = store;
+        using var client = _fixture.CreateCaller(["SystemAdmin"]);
+
+        var response = await client.GetAsync(Url);
+        var body = await response.Content.ReadAsStringAsync();
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable, body);
+        store.Queries.Should().ContainSingle("the export read the test's store");
+        body.Should().Contain(GateCodes.Unavailable).And.NotContain("\"examples\"");
+    }
+
+    private static InMemoryCandidateStore Corrected(DocketCandidate candidate)
+    {
         var store = new InMemoryCandidateStore();
-        var candidate = Cand.Candidate(Cand.Signal(facts: [Cand.Fact("assetNumber", "7654321")]));
         store.Put(candidate with
         {
             State = CandidateState.Corrected,
             Original = candidate,
             OfficeDate = candidate.OfficeDate.AddDays(1),
         });
-        using var factory = _fixture.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
-        {
-            services.RemoveAll<ICandidateStore>();
-            services.AddSingleton<ICandidateStore>(store);
-        }));
-        using var client = factory.CreateClient();
-        client.DefaultRequestHeaders.Add(Sprk.Bff.Api.Tests.Auth.SpeAdmin.AdminSurfaceHostFixture.RolesHeader, "SystemAdmin");
-
-        var response = await client.GetAsync(Url);
-        var body = await response.Content.ReadAsStringAsync();
-
-        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
-        var example = JsonDocument.Parse(body).RootElement.GetProperty("examples").EnumerateArray().Should().ContainSingle().Subject;
-        example.GetProperty("changedFields").EnumerateArray().Select(f => f.GetString()).Should().Equal("officeDate");
-        body.Should().NotContain("7654321").And.NotContain(candidate.Id.ToString("D")).And.NotContain(candidate.RightId.ToString("D"));
+        return store;
     }
 }

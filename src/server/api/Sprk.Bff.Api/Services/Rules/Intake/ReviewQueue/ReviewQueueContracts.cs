@@ -55,18 +55,24 @@ internal sealed record ReviewQueueItem(
     int? AgeDays,
     IReadOnlyList<string> Channels);
 
-/// <summary>A page of the queue. There is deliberately no total: a short page simply continues.</summary>
-internal sealed record ReviewQueuePage(IReadOnlyList<ReviewQueueItem> Items, string? Continuation);
+/// <summary>A page of the queue. There is deliberately no total.</summary>
+/// <param name="Items">The candidates.</param>
+/// <param name="Continuation">Set when another candidate follows, or when the read stopped at its row budget (the page may then be short).</param>
+/// <param name="Incomplete">A right's read check faulted, so its candidates are not listed.</param>
+internal sealed record ReviewQueuePage(IReadOnlyList<ReviewQueueItem> Items, string? Continuation, bool Incomplete);
 
-/// <summary>A source of a candidate: a channel signal, by reference.</summary>
-internal sealed record ReviewCardSource(string Channel, string SignalRef, DateOnly ReceivedOn);
+/// <summary>
+/// A source of a candidate: a channel signal. <see cref="SignalRef"/> is set only when it names a part (<see cref="CandidateSourcePart"/>) the
+/// caller can read.
+/// </summary>
+internal sealed record ReviewCardSource(string Channel, string? SignalRef, DateOnly ReceivedOn);
 
 /// <summary>Where in a source a fact was read.</summary>
 internal sealed record ReviewCardSpan(string SourceRef, int Start, int Length);
 
 /// <summary>
-/// A fact and its grounding (null: the fact has none). <see cref="Value"/> is null and <see cref="ValueState"/> is "withheld" when the caller
-/// cannot read the part it was read from (<see cref="CandidateFactVisibility"/>).
+/// A fact and its grounding (null: the fact has none). When the caller may not see the value (<see cref="CandidateFactVisibility"/>),
+/// <see cref="ValueState"/> is "withheld" and <see cref="Value"/> and <see cref="Grounding"/> are null.
 /// </summary>
 internal sealed record ReviewCardFact(string Name, string? Value, string ValueState, ReviewCardSpan? Grounding);
 
@@ -74,10 +80,10 @@ internal sealed record ReviewCardFact(string Name, string? Value, string ValueSt
 internal sealed record ReviewCardEvidence(string FactName, string SourceRef, int Start, int Length, string? Text, string TextState);
 
 /// <summary>
-/// The stored plan, as a preview: the evaluation that follows a confirm computes the plan again. The body is computed from the facts, so it is
-/// null, with <see cref="PlanState"/> "withheld", when any fact value is withheld.
+/// The stored plan, as a preview: the evaluation that follows a confirm computes the plan again. The plan is computed from the facts, so its body
+/// and hash are null, with <see cref="PlanState"/> "withheld", when any fact value, the original's included, is withheld.
 /// </summary>
-internal sealed record ReviewCardPlan(string Label, string PlanHash, string ReleaseId, string PlanState, JsonElement? Plan);
+internal sealed record ReviewCardPlan(string Label, string? PlanHash, string ReleaseId, string PlanState, JsonElement? Plan);
 
 /// <summary>The card of one candidate.</summary>
 internal sealed record ReviewCard(
@@ -94,7 +100,8 @@ internal sealed record ReviewCard(
 
 /// <summary>
 /// A labelled example: what the channels proposed and what a person made of it, for measuring and tuning the extraction. Codes, channel, method,
-/// band, confidence, fact names and which fields changed; no id, value, date, span, reference or person.
+/// band, confidence, fact names and which fields changed; no id, value, date, span, reference or person. A code or name that is not a known word
+/// (<see cref="LabelledExampleWords"/>) is "unknown".
 /// </summary>
 internal sealed record LabelledExample(
     string ActionTypeCode,
