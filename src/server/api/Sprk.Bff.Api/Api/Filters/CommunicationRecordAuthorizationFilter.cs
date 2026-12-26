@@ -1028,16 +1028,16 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
                     return Forbidden(reasonCode);
 
                 AccessRights? rights = null;
-                await Safely($"rights on {entitySet}", async () =>
+                var answered = await Safely($"rights on {entitySet}", async () =>
                 {
                     rights = await Required<CallerRecordAccessProbe>()
                         .GetCallerRightsForAuthorizationGateOrUnknownAsync(_token, entitySet, recordId, Ct);
                     return rights is not null;
                 });
 
-                if (rights is null)
+                if (!answered)
                     unanswered = true;
-                else if ((rights.Value & needed) != needed)
+                else if ((rights!.Value & needed) != needed)
                     return Forbidden(reasonCode);
             }
 
