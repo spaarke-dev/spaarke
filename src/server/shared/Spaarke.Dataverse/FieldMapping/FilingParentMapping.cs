@@ -99,6 +99,9 @@ public sealed record FilingParentMappingResult(
     /// <summary>The value of each target left out because its column does not take it (<see cref="MappedValueFit"/>), as the rules made
     /// it. A load asks whether a part of the metadata that was not stated is the only reason; Repair does not read it. Never logged.</summary>
     internal IReadOnlyDictionary<string, object> Misfits { get; init; } = new Dictionary<string, object>();
+
+    /// <summary>The engine's warnings as rule and code, beside the texts <see cref="FilingParentMapping.PlanFill"/> adds.</summary>
+    internal IReadOnlyList<MappingRuleWarning> RuleWarnings { get; init; } = [];
 }
 
 /// <summary>Which source columns a mapping may read and copy.</summary>
@@ -237,12 +240,13 @@ public static class FilingParentMapping
         // is written as a Money.
         var written = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var faulted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var ruleWarnings = new List<MappingRuleWarning>();
         var writtenBy = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
         CreateTimeFieldMapping.ApplyFillOnly(
             plan.AppliedRules, target, MappingColumnRules.CopyableSource(input.Source, copyable),
             new HashSet<string>(neverFilled.Keys, StringComparer.OrdinalIgnoreCase), warnings, logger,
             moneyAttributes: MappingColumnRules.MoneyColumns(input.TargetColumns), mappedColumns: written, faultedColumns: faulted,
-            writtenBy: writtenBy);
+            ruleWarnings: ruleWarnings, writtenBy: writtenBy);
 
         var refused = new Dictionary<string, string>(input.AlsoRefused, StringComparer.OrdinalIgnoreCase);
         var isEmailDocument = input.IsEmailDocument || EmailDocumentMappingRule.IsEmailDocument(input.Row);
@@ -306,7 +310,7 @@ public static class FilingParentMapping
 
         return new FilingParentMappingResult(
             fill, outcomes, SecuredCopiesOf(plan.AppliedRules, plan.CopiedSecured, fill, writtenBy), plan.AccessModelColumns, faulted)
-        { Misfits = misfits };
+        { Misfits = misfits, RuleWarnings = ruleWarnings };
     }
 
     /// <summary>
@@ -327,7 +331,7 @@ public static class FilingParentMapping
                    l => string.Equals(l.LookupAttribute, column, StringComparison.OrdinalIgnoreCase))
                || (value is EntityReference reference
                    && OwnershipParents.Contains(reference.LogicalName)
-                   && !OwnershipParents.IsCitation(table, column));
+                   && !OwnershipParents.IsCitation(table, column, reference.LogicalName));
     }
 
     /// <summary>Whether the shared lists say <paramref name="column"/> files a row of an onboarding table; false for another table.</summary>

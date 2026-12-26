@@ -186,6 +186,18 @@ public class AppOnlyDocumentAnalysisJobHandler : IJobHandler
                 // Call AppOnlyAnalysisService to perform analysis
                 var result = await _analysisService.AnalyzeDocumentAsync(documentId, playbookName, ct);
 
+                // Data onboarding task 016 (FR-19): the service's MigrationGuard check suppressed the document (an unreleased
+                // batch, or content not migrated). Nothing was profiled, so nothing is re-indexed and nothing is retried; the
+                // processed marker is not written, so a request after the batch's release still runs.
+                if (result.SuppressedReasonCode is { } suppressedReason)
+                {
+                    _logger.LogInformation(
+                        "App-only document analysis job {JobId}: document {DocumentId} skipped, suppressed ({ReasonCode})",
+                        job.JobId, documentId, suppressedReason);
+                    await RecordRequestRowAsync(job, payload, OfficeJobStatus.Completed, null, ct);
+                    return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
+                }
+
                 if (!result.IsSuccess)
                 {
                     _logger.LogError(

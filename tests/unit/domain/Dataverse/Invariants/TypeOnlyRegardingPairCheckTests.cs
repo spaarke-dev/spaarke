@@ -349,6 +349,29 @@ public class TypeOnlyRegardingPairCheckTests
     private static CheckResult Check(string table, InvariantRow row) =>
         new TypeOnlyRegardingPairCheck(table).Check(row, Context, ReferenceSnapshot.Empty);
 
+    /// <summary>Slice 4e-2: the pair is what the row is filed by, so the advice is always to complete it, on every table.</summary>
+    [Theory]
+    [InlineData("sprk_communication")]
+    [InlineData("sprk_event")]
+    [InlineData("sprk_project")]
+    public void HalfAPair_IsCompletedFromTheSource_AndNeverDropped(string table)
+    {
+        foreach (var half in new[]
+                 {
+                     new Entity(table) { [TypeColumn] = Type() },
+                     new Entity(table) { [IdColumn] = Regarded.ToString("D") },
+                 })
+        {
+            foreach (var row in new[] { Create(half), Update(half, new Entity(table, Guid.NewGuid())) })
+            {
+                Check(table, row).Reason.Should()
+                    .Contain("complete the pair from the source record and do not drop it")
+                    .And.Contain("a person decides when the source has only half")
+                    .And.NotContainEquivalentOf("neither").And.NotContainEquivalentOf("without the pair").And.NotContainEquivalentOf("leave");
+            }
+        }
+    }
+
     private static InvariantRow Create(Entity payload) => new(payload, InvariantOperation.Create);
 
     private static InvariantRow Update(Entity payload, Entity stored) => new(payload, InvariantOperation.Update(stored));

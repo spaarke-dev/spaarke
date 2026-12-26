@@ -48,6 +48,8 @@ public sealed class ProcedureDryRunPlanningContractTests
         nameof(IGenericEntityService.CreateAsync), nameof(IGenericEntityService.UpsertAsync), nameof(IGenericEntityService.UpdateAsync),
         nameof(IGenericEntityService.UpdateIfRowVersionMatchesAsync), nameof(IGenericEntityService.BulkUpdateAsync),
         nameof(IGenericEntityService.BulkUpdateIfRowVersionsMatchAsync), nameof(IGenericEntityService.ExecuteTransactionAsync),
+        nameof(IGenericEntityService.CreateMultipleAsync), nameof(IGenericEntityService.UpsertMultipleAsync),
+        nameof(IGenericEntityService.ExecuteMultipleContinueOnErrorAsync),
         nameof(IGenericEntityService.DeleteAsync), nameof(IGenericEntityService.AssociateAsync),
     };
 
@@ -103,6 +105,10 @@ public sealed class ProcedureDryRunPlanningContractTests
                 () => service.BulkUpdateIfRowVersionsMatchAsync(row.LogicalName, new() { (row.Id, fields, 1L) }, Ct),
             nameof(IGenericEntityService.ExecuteTransactionAsync) =>
                 () => service.ExecuteTransactionAsync(new OrganizationRequest[] { new Microsoft.Xrm.Sdk.Messages.CreateRequest { Target = row } }, Ct),
+            nameof(IGenericEntityService.CreateMultipleAsync) => () => service.CreateMultipleAsync(new[] { row }, Ct),
+            nameof(IGenericEntityService.UpsertMultipleAsync) => () => service.UpsertMultipleAsync(new[] { row }, Ct),
+            nameof(IGenericEntityService.ExecuteMultipleContinueOnErrorAsync) =>
+                () => service.ExecuteMultipleContinueOnErrorAsync(new OrganizationRequest[] { new Microsoft.Xrm.Sdk.Messages.CreateRequest { Target = row } }, Ct),
             nameof(IGenericEntityService.DeleteAsync) => () => service.DeleteAsync(row.LogicalName, row.Id, Ct),
             nameof(IGenericEntityService.AssociateAsync) =>
                 () => service.AssociateAsync(row.LogicalName, row.Id, "sprk_rel", new[] { new EntityReference(Matter, MatterId) }, Ct),

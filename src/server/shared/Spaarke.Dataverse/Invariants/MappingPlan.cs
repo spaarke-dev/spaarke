@@ -27,22 +27,28 @@ public enum MappingPlanState
 /// <remarks>
 /// <para><b>What a loader must prove.</b></para>
 /// <list type="number">
-/// <item>Every key gets an entry. A read that failed is <see cref="Undetermined"/>, never <see cref="NoProfile"/>.</item>
+/// <item>Every key gets an entry. A read that failed is <see cref="Undetermined"/>, never <see cref="NoProfile"/>; so is one without any
+/// record type, without the target table's, or without any rule of the profile, active or not.</item>
 /// <item>Every active profile of the pair was read: none is <see cref="NoProfile"/>, two or more is <see cref="SeveralProfiles"/>.</item>
 /// <item>Every active rule of the profile was read.</item>
 /// <item><c>sourceColumns</c> and <c>targetColumns</c> are the WHOLE metadata of the two tables, by logical name: a column missing
-/// from it is taken as one the table does not have. A flag the metadata did not state is null, never false, and so is every other part.
+/// from it is taken as one the table does not have. With no active rule nothing reads them, and they may be empty. A flag the metadata
+/// did not state is null, never false, and so is every other part.
 /// What has to be stated: of each source column a rule reads, whether it is field-secured; of each target column a rule fills, its type,
 /// whether a create may set it for a new row and whether an update may for a stored one, and by its type the smallest and the largest
 /// value of a number, the tables of a lookup (never an empty list) and the options of a choice. A target that would be filled but for a
-/// part that is not stated leaves the row undecided.</item>
+/// part that is not stated leaves the row undecided. The one part that may be missing is <see cref="ColumnMetadata.MaxLength"/>:
+/// Dataverse itself refuses a text that is too long.</item>
+/// <item>Rules may be given in any order. They apply by execution order, and two rules with the same one apply by rule id, which
+/// <see cref="Found"/> sees to; of two rules onto one column, the later one is what is filled.</item>
 /// <item>For a key that names a record type, <c>sourceTable</c> is the table <see cref="RegardingRecordUrlCheck.RecordTypeTable"/>
 /// gives for it.</item>
 /// <item><c>conferringColumns</c> is the target's list from Spaarke's own answer: the union of its canonical and its bound registry of
 /// access-conferring columns. An empty list is an answer. A list that was not received, or that does not name the table, is null,
 /// which leaves an Update undecided.</item>
 /// </list>
-/// <para><b>Value equality</b>, rule by rule in the order given and column by column. The rules are copied into their normal form.</para>
+/// <para><b>Value equality</b>, rule by rule in the order they apply and column by column, so two reads that return the same rules in
+/// another order are equal and fill the same. The rules are copied into their normal form.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: <see cref="FieldMappingProfileEntity"/>, which holds no metadata and
 /// cannot say "could not be read". Extension: it is the profile reader's own model. Cost of doing nothing: a load could not tell a
 /// failed read from a table that maps nothing.</para>
@@ -61,7 +67,9 @@ public sealed class MappingPlan : IEquatable<MappingPlan>
     {
         State = state;
         SourceTable = sourceTable?.Trim().ToLowerInvariant();
-        Rules = rules is null ? [] : [.. rules.Where(r => r.IsActive).Select(MappingColumnRules.NormalizedRule)];
+        Rules = rules is null
+            ? []
+            : [.. rules.Where(r => r.IsActive).Select(MappingColumnRules.NormalizedRule).OrderBy(r => r.ExecutionOrder).ThenBy(r => r.Id)];
         SourceColumns = sourceColumns?.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase) ?? NoColumns;
         TargetColumns = targetColumns?.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase) ?? NoColumns;
         ConferringColumns = conferringColumns?.Select(c => c.Trim()).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
@@ -82,7 +90,7 @@ public sealed class MappingPlan : IEquatable<MappingPlan>
 
     /// <summary>The one active profile's rules. An inactive rule is not kept.</summary>
     /// <param name="sourceTable">The table the rules read.</param>
-    /// <param name="rules">The profile's active rules.</param>
+    /// <param name="rules">The profile's active rules, in any order.</param>
     /// <param name="sourceColumns">The source table's whole column metadata.</param>
     /// <param name="targetColumns">The target table's whole column metadata.</param>
     /// <param name="conferringColumns">The target's access-conferring columns; null when they are not known.</param>
@@ -106,7 +114,7 @@ public sealed class MappingPlan : IEquatable<MappingPlan>
     /// <summary>The table the rules read, lower case; null unless the plan is found.</summary>
     public string? SourceTable { get; }
 
-    /// <summary>The active rules, in normal form and in the order given.</summary>
+    /// <summary>The active rules, in normal form and in the order they apply: by execution order, then by rule id.</summary>
     public ImmutableArray<FieldMappingRuleEntity> Rules { get; }
 
     /// <summary>The source table's columns.</summary>

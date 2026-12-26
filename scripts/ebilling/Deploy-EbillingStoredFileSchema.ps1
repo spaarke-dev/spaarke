@@ -15,8 +15,9 @@
       F1  Global choice sprk_storedfilepurpose: Procedure source 100000000, Invoice PDF 100000001, Invoice supporting file 100000002,
           Export file 100000003, Import report 100000004 (data-onboarding-r1 task 011), Rules release bundle 100000005 and
           Rules simulation report 100000006 (rules-engine-r1 task 303; both agreed with ebilling-r1 on 2026-12-08). An existing set with other
-          values stops the script (never edited); a live set that lacks a value this list names needs its option inserted first (the rules
-          script scripts/rules/Deploy-RulesSimulationTable.ps1 -IncludeStoredFile inserts 100000005 and 100000006).
+          values stops the script (never edited); a live set that lacks a value this list names needs its option inserted first
+          (scripts/dataverse/Setup-OnboardingBatchSchema.ps1 inserts 100000004; the rules script
+          scripts/rules/Deploy-RulesSimulationTable.ps1 -IncludeStoredFile inserts 100000005 and 100000006).
       F2  Table sprk_storedfile (user-owned, IsAuditEnabled, primary sprk_name = the file name, max length 400):
             parent lookups (exactly one is set on a row, enforced by the BFF, task 090), each RemoveLink and optional:
               sprk_procedureversion (-> sprk_procedureversion), sprk_invoice (-> sprk_invoice), sprk_billingexport (-> sprk_billingexport);

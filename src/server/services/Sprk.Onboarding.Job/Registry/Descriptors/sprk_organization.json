@@ -1,0 +1,43 @@
+{
+  "table": "sprk_organization",
+  "entitySet": "sprk_organizations",
+  "primaryKey": "sprk_organizationid",
+  "alternateKeyName": "sprk_organization_sourcekey",
+  "columns": ["sprk_organizationname", "sprk_organization_number", "sprk_domain", "statuscode"],
+  "parentLookups": [
+    {
+      "column": "sprk_organizationtype",
+      "navigationProperty": "sprk_OrganizationType",
+      "targetTable": "sprk_organizationtype_ref",
+      "targetEntitySet": "sprk_organizationtype_refs",
+      "reference": true
+    },
+    {
+      "column": "sprk_primarycontact1",
+      "navigationProperty": "sprk_PrimaryContact1",
+      "targetTable": "contact",
+      "targetEntitySet": "contacts",
+      "deferred": true
+    },
+    {
+      "column": "sprk_primarycontact2",
+      "navigationProperty": "sprk_PrimaryContact2",
+      "targetTable": "contact",
+      "targetEntitySet": "contacts",
+      "deferred": true
+    },
+    {
+      "column": "sprk_billingcontact",
+      "navigationProperty": "sprk_BillingContact",
+      "targetTable": "contact",
+      "targetEntitySet": "contacts",
+      "deferred": true
+    }
+  ],
+  "hasSourceChoice": false,
+  "triggerPolicy": {
+    "statusColumn": "statuscode",
+    "codeColumns": ["sprk_organizationtype"],
+    "activeStatusCodes": [1]
+  }
+}

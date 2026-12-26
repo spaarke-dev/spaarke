@@ -139,6 +139,13 @@ public enum ProcessingJobType
     IntakeRun = 7,
 
     /// <summary>
+    /// One stage run of an onboarding batch (spaarke-data-onboarding-r1 task 036, spec FR-02): a <c>sprk_processingjob</c> row
+    /// linked to its batch by <c>sprk_importbatch</c>. Not an Office job. The value is created by task 011's schema script;
+    /// <c>ImportBatchStageRuns.JobType</c> in <c>Spaarke.Dataverse</c> carries the same number.
+    /// </summary>
+    OnboardingStage = 8,
+
+    /// <summary>
     /// One evaluation of one Action by the docketing rules engine (spaarke-rules-engine-r1 task 401, FR-17): the run record of
     /// <c>rules.evaluate</c>. Not an Office job and not an intake run: no run-status reader of those kinds selects it, and it records
     /// no initiator, so the Office ownership proof never passes for it. The option value 9 ("Rules evaluation"; 8 is "Onboarding stage", spaarke-data-onboarding-r1, already on DEV) must exist on

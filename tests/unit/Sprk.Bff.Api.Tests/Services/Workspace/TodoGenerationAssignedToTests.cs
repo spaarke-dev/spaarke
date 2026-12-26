@@ -305,6 +305,66 @@ public class TodoGenerationAssignedToTests
         InvoiceTodos().Should().OnlyContain(t => !t.Contains("sprk_createdbyperson"), "system work: no creator person");
     }
 
+    // ── Rule 4 and MigrationGuard (data onboarding task 016, owner decision E-4, 2026-12-14) ───────────────────────────
+    // sprk_invoice carries the sprk_importbatch lookup. An invoice of an unreleased batch is skipped before the approver read and
+    // any to-do; a released one is handled as native. Where the lookup does not exist yet, the query leaves it out (tolerant).
+
+    private static readonly Guid UnreleasedBatch = Guid.Parse("01600000-0000-4000-8000-0000000e4001");
+    private static readonly Guid ReleasedBatch = Guid.Parse("01600000-0000-4000-8000-0000000e4002");
+
+    private readonly List<QueryExpression> _invoiceQueries = new();
+
+    private void InvoicesUnderReviewInBatches(params (Guid Id, string Name, Guid? Batch)[] invoices) =>
+        _dataverse.Setup(d => d.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_invoice"), It.IsAny<CancellationToken>()))
+            .Callback<QueryExpression, CancellationToken>((q, _) => _invoiceQueries.Add(q))
+            .ReturnsAsync(new EntityCollection(invoices.Select(i =>
+            {
+                var row = new Entity("sprk_invoice", i.Id) { ["sprk_name"] = i.Name };
+                if (i.Batch is { } batch) row["sprk_importbatch"] = new EntityReference("sprk_importbatch", batch);
+                return row;
+            }).ToList()));
+
+    [Fact]
+    public async Task Rule4_AnInvoiceOfAnUnreleasedBatch_IsSkippedBeforeTheApproverReadAndAnyTodo()
+    {
+        _dataverse.WithBatch(UnreleasedBatch, Spaarke.Dataverse.Onboarding.ImportBatchStatus.Verified);
+        _dataverse.WithBatch(ReleasedBatch, Spaarke.Dataverse.Onboarding.ImportBatchStatus.Released);
+        _dataverse.WithColumns("sprk_invoice", "sprk_importbatch");
+        InvoicesUnderReviewInBatches((InvoiceId, "INV-E4-1", UnreleasedBatch), (SecondInvoiceId, "INV-E4-2", ReleasedBatch));
+        var portionQueries = new List<QueryExpression>();
+        _dataverse.Setup(d => d.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == ApprovalEntity), It.IsAny<CancellationToken>()))
+            .Callback<QueryExpression, CancellationToken>((q, _) => portionQueries.Add(q))
+            .ReturnsAsync(new EntityCollection());
+        TodoTableIsWhatWasCreated();
+
+        await CreateService().RunGenerationPassAsync(CancellationToken.None);
+
+        InvoiceTodos().Select(t => t.GetAttributeValue<EntityReference>("sprk_regardinginvoice").Id)
+            .Should().Equal(new[] { SecondInvoiceId }, "only the released invoice gets a to-do");
+        portionQueries.Should().NotBeEmpty();
+        portionQueries.Should().OnlyContain(q => !AsksFor(q, "sprk_invoice", ConditionOperator.In, InvoiceId),
+            "a suppressed invoice is skipped before the approver read");
+        _invoiceQueries.Should().OnlyContain(q => q.ColumnSet.Columns.Contains("sprk_importbatch"), "the rule reads the batch with the row");
+        _logger.Entries.Should().Contain(e => e.Message.Contains("Rule 4") && e.Message.Contains(InvoiceId.ToString())
+                                              && e.Message.Contains(Spaarke.Dataverse.Onboarding.MigrationGuard.ReasonUnreleasedBatch));
+        _logger.Entries.Should().NotContain(e => e.Message.Contains("INV-E4-1") && e.Message.Contains("suppressed"), "ids and a code only");
+    }
+
+    [Fact]
+    public async Task Rule4_WhereTheInvoiceBatchLookupIsAbsent_TheQueryLeavesItOut_AndEveryInvoiceIsHandled()
+    {
+        _dataverse.WithColumns("sprk_invoice"); // E-4's lookup not applied in this environment
+        InvoicesUnderReviewInBatches((InvoiceId, "INV-E4-3", null));
+        TodoTableIsWhatWasCreated();
+
+        await CreateService().RunGenerationPassAsync(CancellationToken.None);
+
+        _invoiceQueries.Should().NotBeEmpty();
+        _invoiceQueries.Should().OnlyContain(q => !q.ColumnSet.Columns.Contains("sprk_importbatch"),
+            "selecting a column the table lacks fails the whole read");
+        InvoiceTodos().Should().ContainSingle("the invoice reads as native");
+    }
+
     [Fact]
     public async Task Rule4_ApproversOfTheInvoiceAfterTheFirstBatch_AreReadWithTheSecondBatch()
     {

@@ -618,7 +618,12 @@ public class DataverseWebApiServiceImpersonationTests
         new Sprk.Bff.Api.Services.Ai.Membership.NullMembershipCacheInvalidator(
             NullLogger<Sprk.Bff.Api.Services.Ai.Membership.NullMembershipCacheInvalidator>.Instance),
         confidentialClients: null,
-        credential: new StaticTokenCredential());
+        credential: new StaticTokenCredential())
+    {
+        // These tests count the requests of one read; the landing-column metadata probe (data onboarding task 016) is its own
+        // question, answered in TolerantLandingReadTests, so here it answers "present" without a request.
+        protected override Task<bool> LandingColumnExistsAsync(string table, string column, CancellationToken ct) => Task.FromResult(true);
+    }
 
     /// <summary>A request as it left the client: method, target and every header, copied before disposal.</summary>
     private sealed record SentRequest(HttpMethod Method, Uri? Target, IReadOnlyDictionary<string, string[]> Headers)

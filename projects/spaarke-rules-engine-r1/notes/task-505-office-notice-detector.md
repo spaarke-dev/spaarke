@@ -130,3 +130,18 @@ rework: none task 505
   - the unresolved-notice home (500b).
   The flag stays off until all three land.
 - **Map content gap** (Notice of Abandonment, Final Office Action, Notice of Publication): task 512.
+
+## A time-out has an outcome of its own (2026-12-26)
+
+Every pattern has a time limit of one second, measured on the clock, so a busy machine can reach it on ordinary mail. The five places that caught the time-out answered as if nothing was there. Now nothing catches it below `OfficeNoticeDetector.Recognise`, which drops what was read so far and answers with the code `rules.office.timed_out`:
+
+| Sender | Detector | Processor | Engine's rung 3 |
+|---|---|---|---|
+| On an office's own domain | `OfficeNoticeUnclassified` | `Unclassified` | the unclassified signal, as for any unplaced office mail |
+| Any other | `Undetermined` (new) | `Unresolved`, for a person | nothing, and one log line |
+
+- **A person, not a retry.** No caller exists that could retry, and a text that always runs out of time would be retried for ever. When the call site lands it may try again on this code first.
+- **One log line** for each reading, with the message or communication id, the code and the kind.
+- **Patterns in one record** (`OfficeNoticePatterns`), passed to the detector. Tests run without a limit, so they no longer depend on the machine's speed, and force a time-out at one chosen place with a pattern that cannot finish. The limit in production is unchanged, and a test holds it.
+- **Component justification.** Existing: the static patterns in three classes. Extension: they are the same patterns, moved. Cost of doing nothing: a time-out could not be forced at each place, and the tests would fail on a busy machine.
+- **Same pattern elsewhere in `Services/Rules/Intake`:** none. `DocketSpanVerifier` has time limits and catches nothing, so a time-out there is thrown to the caller, not answered as "no". `SignalMapResolver` answers `PATTERN-TIMEOUT` as unresolved, but the office path gives it no pattern rules, so it cannot happen there today.
