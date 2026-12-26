@@ -3488,3 +3488,5 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-26 PR 4716 merged e765e74359 and PR 4712 merged 31744102ff: both checked, clean merges of the agreed heads.
 - 2026-12-26 PR 4718 (rules task 502, USPTO poller, ships off): AGREE 8797cad8eef56dc6307cae242a78312821e675d2 once every check is clean. Before it is switched on anywhere: the conditions sent by message, one scoped Opus pass on the right filter, and the owner's go per environment. Task 503 comes to uac-r2.
 - 2026-12-26 IP, close a renewal period by hand, point H: AGREE for the work branch at 4ee15da870a90cf63b131f6c0cd4df4cf363632c on a clean complete run including ArchTests; the capabilities stay false. Two more tests come with S8, before pass 2b.
+- 2026-12-26 PR 4720 (rules task 417 part 2a, origin rules in the bulk writer): AGREE caadc69dbfc3733063bf7804404fe43ed1fb0b6b once every check is clean and onboarding agrees as the writer's owner.
+- 2026-12-26 PR 4718: the AGREE on 8797cad8ee is on hold at the rules session's request (the cursor must follow the application number); a new head comes.
