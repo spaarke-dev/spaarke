@@ -160,28 +160,31 @@ public sealed partial class IpRenewalDecisionWriterTests
     // ── The close ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
     [Theory]
-    [InlineData(null)]
-    [InlineData(IpRenewalDecisionKey.Pay)]
-    [InlineData(IpRenewalDecisionKey.Hold)]
-    public async Task ThePersonsClose_IsRecordedThenWrittenThenRaised(string? decision)
+    [InlineData(null, OtherChannel)]
+    [InlineData(IpRenewalDecisionKey.Pay, OtherChannel)]
+    [InlineData(IpRenewalDecisionKey.Hold, OtherChannel)]
+    [InlineData(null, NotPayable)]
+    public async Task ThePersonsClose_IsRecordedThenWrittenThenRaised(string? decision, string outcome)
     {
         if (decision is not null)
             await Decide(decision, SecretReason);
         _records.Clear(); // the engine's record of that decision, by another writer than the one here
         var due = new DateOnly(2026, 6, 1);
+        var (stored, kind) = outcome == NotPayable
+            ? (IpFactCodes.OutcomeNotPayable, IpPeriodClosedRaise.NotPayableKind) : (IpFactCodes.OutcomePaidOtherChannel, IpPeriodClosedRaise.CompletedKind);
 
-        var closed = Answered<IpRenewalByHand.PeriodClosed>(await SendPeriodClose());
+        var closed = Answered<IpRenewalByHand.PeriodClosed>(await SendPeriodClose(outcome));
 
-        closed.Should().Be(new IpRenewalByHand.PeriodClosed(Renewal, OtherChannel, AlreadyRecorded: false, FollowUp: null));
-        Option(Row, "sprk_outcome").Should().Be(IpFactCodes.OutcomePaidOtherChannel);
+        closed.Should().Be(new IpRenewalByHand.PeriodClosed(Renewal, outcome, AlreadyRecorded: false, FollowUp: null));
+        Option(Row, "sprk_outcome").Should().Be(stored);
         Row.GetAttributeValue<EntityReference>("sprk_decidedbyid").Id.Should().Be(Ann);
         var record = _recordStore.Created.Should().ContainSingle().Subject;
         record.GetAttributeValue<EntityReference>("sprk_confirmedby").Id.Should().Be(Ann);
         record.GetAttributeValue<string>("sprk_reason").Should().Be(Why);
         var raise = _engine.Raises.Should().ContainSingle().Which.Should().BeOfType<IpPeriodClosedRaise>().Subject;
         (raise.Kind, raise.RenewalId, raise.RightId, raise.PeriodNumber, raise.BaseDate, raise.DecisionRecordId)
-            .Should().Be((IpPeriodClosedRaise.CompletedKind, Renewal, Right, 4, due, record.Id));
-        _engine.RowWhenRaised.Should().Equal(IpFactCodes.OutcomePaidOtherChannel);
+            .Should().Be((kind, Renewal, Right, 4, due, record.Id));
+        _engine.RowWhenRaised.Should().Equal(stored);
         _handLog.Messages.Should().NotContain(m => m.Contains("secret-qwop"));
     }
 
@@ -765,7 +768,7 @@ public sealed partial class IpRenewalDecisionWriterTests
         var shown = Answered<IpRenewalByHand.PeriodClosePreview>(await Preview());
 
         shown.Should().BeEquivalentTo(new IpRenewalByHand.PeriodClosePreview(4, "2026-06-01", "2026-12-01", "NONE", "1",
-            [new(OtherChannel, true), new(NotPayable, Version.Parse(IpFactReadModel.ContractVersion) >= IpRenewalCloseAvailability.NotPayableContract)], null, true));
+            [new(OtherChannel, true), new(NotPayable, true)], null, true));
         (_recordStore.Created.Count, _transactions.Count, _engine.Raises.Count).Should().Be((0, 0, 0));
     }
 

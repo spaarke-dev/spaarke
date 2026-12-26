@@ -8,7 +8,7 @@ using Sprk.Bff.Api.Services.Ip.Renewals;
 namespace Sprk.Bff.Api.Services.Ip;
 
 /// <summary>
-/// spaarke-ip-module-r1 task 061 (FR-21, FR-23; contract <c>notes/ip-fact-contract-v1.md</c> 1.9.0): the IP fact read model. Builds the
+/// spaarke-ip-module-r1 task 061 (FR-21, FR-23; contract <c>notes/ip-fact-contract-v1.md</c> 1.10.0): the IP fact read model. Builds the
 /// <c>IpRightFacts</c> document of ONE right from rows that were already read, so the same code serves the engine's port
 /// (<see cref="IpFactSource"/>) and <c>GET /api/ip/rights/{id}/facts</c> (<see cref="Sprk.Bff.Api.Api.Ip.IpFactEndpoints"/>).
 /// </summary>
@@ -45,7 +45,7 @@ namespace Sprk.Bff.Api.Services.Ip;
 internal static class IpFactReadModel
 {
     /// <summary>The contract version this builder emits.</summary>
-    internal const string ContractVersion = "1.9.0";
+    internal const string ContractVersion = "1.10.0";
 
     /// <summary>What <c>unavailableFacts</c> holds when the right's latest reinstatement record is not one to be used.</summary>
     internal const string ReinstatementPath = "renewal.reinstatement";
@@ -474,6 +474,10 @@ internal static class IpFactReadModel
             ["lastPaidOn"] = Date(paidOn),
             ["openPeriodNumber"] = IpRenewalHistory.OpenPeriod(history, designItemId: null),
         };
+
+        // Contract 1.10.0: left out when there is none.
+        if (IpRenewalHistory.LastNotPayablePeriod(history, designItemId: null) is { } lastNotPayable)
+            facts["lastNotPayablePeriod"] = lastNotPayable;
 
         // Contract 1.9.0: left out when there is none.
         if (reinstatement is { RecordId: var recordId, Facts: var stated, SkippedThroughPeriod: var limit })

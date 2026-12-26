@@ -39,17 +39,7 @@ public sealed partial class IpRenewalDecisionWriterTests
     /// <summary>A period that Ann closed; a minute later.</summary>
     private async Task AClosedPeriod(string outcome = OtherChannel)
     {
-        if (outcome == NotPayable)
-        {
-            // The route takes this outcome from version 1.10.0 of the engine's contract on (slice S8); W5 takes it now.
-            (await ClosePeriod(outcome)).Outcome.Should().Be(IpRenewalWriteOutcome.Written);
-            ByHand();
-        }
-        else
-        {
-            Answered<IpRenewalByHand.PeriodClosed>(await SendPeriodClose(outcome));
-        }
-
+        Answered<IpRenewalByHand.PeriodClosed>(await SendPeriodClose(outcome));
         _time.Advance(TimeSpan.FromMinutes(1));
         _steps.Clear();
     }
@@ -500,6 +490,7 @@ public sealed partial class IpRenewalDecisionWriterTests
     [InlineData(OtherChannel, Paid, null)]
     [InlineData(NotPayable, Paid, null)]
     [InlineData(OtherChannel, OtherChannel, null)]
+    [InlineData(OtherChannel, NotPayable, null)]
     [InlineData(OtherChannel, Abandoned, 4)]
     public async Task AReinstatement_CountsAStatedPeriodAsNotPaid_UntilItsTrueOutcomeIsRecorded(string closed, string truth, int? lapsedAfter)
     {
@@ -528,6 +519,8 @@ public sealed partial class IpRenewalDecisionWriterTests
     [InlineData(OtherChannel, Paid, IpFactCodes.OutcomePaid)]
     [InlineData(NotPayable, Paid, IpFactCodes.OutcomePaid)]
     [InlineData(OtherChannel, OtherChannel, IpFactCodes.OutcomePaidOtherChannel)]
+    [InlineData(OtherChannel, NotPayable, IpFactCodes.OutcomeNotPayable)]
+    [InlineData(NotPayable, NotPayable, IpFactCodes.OutcomeNotPayable)]
     [InlineData(NotPayable, Abandoned, IpFactCodes.OutcomeAbandoned)]
     public async Task ATrueOutcome_IsRecordedThenWrittenThenRaised_AndEndsTheStatement(string closed, string truth, long stored)
     {
@@ -581,15 +574,18 @@ public sealed partial class IpRenewalDecisionWriterTests
 
     /// <summary>A true outcome that is itself a close by hand can be stated as a mistake too; the engine then never hears again that the period is settled.</summary>
     [Theory]
-    [InlineData("trusted")]
-    [InlineData("not trusted")]
-    [InlineData("with facts that cannot be read")]
-    public async Task TheSameTrueOutcomeAgain_WhileItIsStatedAsAMistakeToo_RaisesNothing(string second)
+    [InlineData(NotPayable, OtherChannel, "trusted")]
+    [InlineData(NotPayable, OtherChannel, "not trusted")]
+    [InlineData(NotPayable, OtherChannel, "with facts that cannot be read")]
+    [InlineData(OtherChannel, NotPayable, "trusted")]
+    [InlineData(OtherChannel, NotPayable, "not trusted")]
+    [InlineData(OtherChannel, NotPayable, "with facts that cannot be read")]
+    public async Task TheSameTrueOutcomeAgain_WhileItIsStatedAsAMistakeToo_RaisesNothing(string closed, string truth, string second)
     {
-        var first = await AStatedMistake(NotPayable);
+        var first = await AStatedMistake(closed);
         _engine.Outcome = new IpRaiseOutcome(IpRaiseOutcomeKind.Unavailable, "ip_engine.fault");
         var seen = Row.RowVersion;
-        Answered<IpRenewalByHand.TrueOutcomeRecorded>(await SendTrueOutcome(first, OtherChannel, seen)).FollowUp.Should().Be(IpRenewalByHand.FollowUps.NotTaken);
+        Answered<IpRenewalByHand.TrueOutcomeRecorded>(await SendTrueOutcome(first, truth, seen)).FollowUp.Should().Be(IpRenewalByHand.FollowUps.NotTaken);
         _engine.Outcome = new IpRaiseOutcome(IpRaiseOutcomeKind.Enqueued, string.Empty);
         _time.Advance(TimeSpan.FromMinutes(1));
 
@@ -604,16 +600,73 @@ public sealed partial class IpRenewalDecisionWriterTests
         _caller.Person = Ann;
         var (raises, records) = (_engine.Raises.Count, _recordStore.Created.Count);
 
-        Answered<IpRenewalByHand.TrueOutcomeRecorded>(await SendTrueOutcome(first, OtherChannel, seen)).Should().Be(
-            new IpRenewalByHand.TrueOutcomeRecorded(Renewal, OtherChannel, AlreadyRecorded: true, FollowUp: null));
+        Answered<IpRenewalByHand.TrueOutcomeRecorded>(await SendTrueOutcome(first, truth, seen)).Should().Be(
+            new IpRenewalByHand.TrueOutcomeRecorded(Renewal, truth, AlreadyRecorded: true, FollowUp: null));
 
         (_engine.Raises.Count, _recordStore.Created.Count).Should().Be((raises, records));
         (await StillInForce()).Should().ContainSingle().Which.StatementId.Should().Be(statement);
     }
 
+    /// <summary>
+    /// The same request twice at once: the other one wrote the row between this one's record and its lease, so W5 answers that the row already holds the outcome
+    /// although this request did not start as a repeat. It raises only on a record that is trusted then, and only when no later statement is in force.
+    /// </summary>
+    [Theory]
+    [InlineData(NotPayable, "trusted", 1, null)]
+    [InlineData(OtherChannel, "trusted", 1, null)]
+    [InlineData(Paid, "trusted", 1, null)]
+    [InlineData(NotPayable, "trusted, and stated as a mistake since", 0, null)]
+    [InlineData(OtherChannel, "trusted, and stated as a mistake since", 0, null)]
+    [InlineData(NotPayable, "not trusted", 0, IpRenewalByHand.FollowUps.NotConfirmed)]
+    [InlineData(NotPayable, "not there", 0, IpRenewalByHand.FollowUps.NotConfirmed)]
+    public async Task AnOutcomeThatTheSameRequestWroteFirst_IsRaisedOnlyOnATrustedRecordWithoutALaterStatement(
+        string truth, string record, int raisedAgain, string? followUp)
+    {
+        var statement = await AStatedMistake();
+        var (seen, sent, raises) = (Row.RowVersion, _transactions.Count, 0);
+        IResult? other = null;
+        _lease.OnAcquire = _ =>
+        {
+            _lease.OnAcquire = null;
+            other = SendTrueOutcome(statement, truth, seen).GetAwaiter().GetResult();
+            if (record.EndsWith("since", StringComparison.Ordinal))
+            {
+                _time.Advance(TimeSpan.FromMinutes(1));
+                Answered<IpRenewalByHand.MistakeStated>(SendStatement().GetAwaiter().GetResult());
+            }
+
+            raises = _engine.Raises.Count;
+            _lease.OnRelease = () =>
+            {
+                _lease.OnRelease = null;
+                TakeWhatWasRecorded();
+                var answer = _recordStore.Created[^1].Id;
+                if (record == "not trusted")
+                {
+                    SomebodyChanged(answer);
+                }
+                else if (record == "not there")
+                {
+                    _records.Remove(answer);
+                    _recordStore.Created.RemoveAll(c => c.Id == answer);
+                }
+            };
+        };
+
+        var answered = Answered<IpRenewalByHand.TrueOutcomeRecorded>(await SendTrueOutcome(statement, truth, seen));
+
+        Answered<IpRenewalByHand.TrueOutcomeRecorded>(other!).AlreadyRecorded.Should().BeFalse();
+        answered.Should().Be(new IpRenewalByHand.TrueOutcomeRecorded(Renewal, truth, AlreadyRecorded: true, followUp));
+        _transactions.Should().HaveCount(sent + 1, "the row is written once");
+        _engine.Raises.Should().HaveCount(raises + raisedAgain);
+        if (raisedAgain == 1)
+            ((IpClosedByMistakeRaise)_engine.Raises[^1]).RaiseKey.Should().Be(((IpClosedByMistakeRaise)_engine.Raises[^2]).RaiseKey, "the engine takes a key once");
+    }
+
     [Theory]
     [InlineData(OtherChannel)]
     [InlineData(Paid)]
+    [InlineData(NotPayable)]
     public async Task TheSameTrueOutcomeAgain_WhenTheStatementsAreNotRead_RaisesNothing_AndSaysThatTheRestIsNotConfirmed(string truth)
     {
         var statement = await AStatedMistake(NotPayable);
@@ -636,9 +689,10 @@ public sealed partial class IpRenewalDecisionWriterTests
     }
 
     [Fact]
-    public async Task ATrueOutcomeNotPayable_IsNotAvailable_WhileTheEnginesContractDoesNotHaveIt()
+    public async Task ATrueOutcomeNotPayable_IsNotAvailable_WhileTheEngineDoesNotTakeIt()
     {
         var statement = await AStatedMistake();
+        _engine.Capabilities = new(TakesClosedByMistake: true, TakesNotPayable: false, EndsLaterPeriod: false);
         foreach (var send in new Func<Task<IResult>>[] { () => SendTrueOutcome(statement, NotPayable), () => SendAdministratorsOutcome(statement, NotPayable) })
             await IsRefusedWithNothingWritten(send, 503, IpErrorCodes.RenewalCloseNotAvailable);
     }

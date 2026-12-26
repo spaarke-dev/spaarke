@@ -618,6 +618,9 @@ public sealed partial class IpRenewalDecisionWriterTests
         /// <summary>Runs with the lease's id before each acquire: after W5's first read of the row, before its second.</summary>
         public Action<string>? OnAcquire { get; set; }
 
+        /// <summary>Runs after each release: W5 has given its answer, and the request goes on without the lease.</summary>
+        public Action? OnRelease { get; set; }
+
         /// <summary>What a renewal throws instead of answering (the lease store can't be reached); null: it answers.</summary>
         public Exception? RenewFault { get; set; }
 
@@ -633,7 +636,11 @@ public sealed partial class IpRenewalDecisionWriterTests
             RenewFault is { } fault ? Task.FromException<bool>(fault)
             : ++Renewals == LoseOnRenew ? Task.FromResult(false) : _inner.RenewAsync(jobId, token, duration, cancellationToken);
 
-        public Task ReleaseAsync(string jobId, string token, CancellationToken cancellationToken) => _inner.ReleaseAsync(jobId, token, cancellationToken);
+        public async Task ReleaseAsync(string jobId, string token, CancellationToken cancellationToken)
+        {
+            await _inner.ReleaseAsync(jobId, token, cancellationToken);
+            OnRelease?.Invoke();
+        }
     }
 
     private sealed class StubConfirmation : IIpRenewalTaskConfirmation
