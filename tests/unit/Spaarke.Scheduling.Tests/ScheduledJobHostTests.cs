@@ -278,7 +278,34 @@ public class ScheduledJobHostTests
             .Should().ContainSingle("exactly one dispatched run of 'slow' was in flight at stop").Subject;
         slowRun.Result.Should().NotBeNull();
         slowRun.Result!.Success.Should().BeFalse();
-        slowRun.Result.ErrorMessage.Should().Contain("Cancelled");
+        slowRun.Result.ErrorMessage.Should().Be("Cancelled by host shutdown (NFR-07)");
+        slowRun.Result.Cancelled.Should().BeTrue("the host stopped the run");
+        (await store.GetRecentRunsAsync("slow", int.MaxValue, CancellationToken.None))
+            .Single(r => r.RunId == slowRun.RunId).Status.Should().Be("Failed", "a cancelled run is recorded as before");
+    }
+
+    [Theory]
+    [InlineData(true)]  // every attempt throws
+    [InlineData(false)] // the handler returns "not successful"
+    public async Task TriggerNowAsync_JobThatFails_IsNotMarkedCancelled(bool throws)
+    {
+        var job = new FakeScheduledJob("failing-job", (_, _) => throws
+            ? throw new InvalidOperationException("boom")
+            : Task.FromResult(new JobRunResult(false, "boom", 0, TimeSpan.Zero)));
+        var registry = new ScheduledJobRegistry();
+        registry.Register(job);
+        var store = new InMemoryBackgroundJobStore();
+        var (host, time) = HostWithVirtualClock(registry, store, VirtualClockOptions());
+
+        await host.TriggerNowAsync("failing-job", parameters: null, CancellationToken.None);
+        await AdvanceUntilAsync(time, () => store.RunRecords.Any(r => r.Result is not null),
+            "the run is recorded once its attempts are over");
+
+        job.InvocationCount.Should().Be(throws ? new JobRetryPolicy().MaxAttempts : 1);
+        var result = store.RunRecords.Single().Result!;
+        result.Success.Should().BeFalse();
+        result.ErrorMessage.Should().Be("boom");
+        result.Cancelled.Should().BeFalse("the job failed, nothing stopped it");
     }
 
     [Fact]

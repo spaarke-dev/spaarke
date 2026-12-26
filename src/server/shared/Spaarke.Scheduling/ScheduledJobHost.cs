@@ -925,7 +925,7 @@ public sealed class ScheduledJobHost : BackgroundService
     private static JobRunResult Cancelled(Stopwatch sw, string message)
     {
         sw.Stop();
-        return new JobRunResult(Success: false, ErrorMessage: message, ProcessedItems: null, Duration: sw.Elapsed);
+        return new JobRunResult(Success: false, ErrorMessage: message, ProcessedItems: null, Duration: sw.Elapsed, Cancelled: true);
     }
 
     /// <summary>
