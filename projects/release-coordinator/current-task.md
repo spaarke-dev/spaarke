@@ -77,12 +77,13 @@ Keep one row per surface; add the order it needs (usually BFF first; when a serv
 | Open on dev | Whose | Owner's go |
 |---|---|---|
 | `sprk_ipright.sprk_keychangebyid` with audit, writable by both writer identities (column absent 03:45Z) | IP gives the dry run, uac-r2 checks, asks the owner, runs it, then tells me | yes |
-| Engine seal column and writer profile (405h) | rules-engine says whether it is done; uac-r2 runs it | yes |
-| Ontology writer's identity resolves; its membership | rules-engine, uac-r2 | yes, membership |
+| 405h: seal column and writer profile done 2026-12-23 (rules-engine's records, by uac-r2). Open: a fresh `Deploy-RulesEventSchema.ps1 -Verify` on dev (part 1 must pass; part 2 fails on purpose) | uac-r2 (asked by rules-engine) | no, read only |
+| Engine jobs off during the deploy, and during any rollback, until the old process has stopped | me; asked rules-engine ~04:15Z which settings, and their present values | if it needs a setting change: yes |
+| Ontology writer's identity resolves (does not stop the build, IP must know the result); its membership | uac-r2 (asked by rules-engine) | yes, membership |
 | Counts 0; no active mapping profile from a right | IP repeats them: tell IP before I plan the build | no |
 | `Rules:IpRenewals:Enabled` off; #4487, #4490, #4660 live; `Set-IpFieldOwnershipSchema.ps1 -Verify`; full tests green on the exact commit | me, at the gate | no |
 
-Reported met: builds 101 and later, `sprk_familyvalues`, `sprk_purposekey`, the two Secure Record Owners entries (uac-r2, 50 of 50). After the build: field-security memberships read back, then the columns are secured (uac-r2, owner's go). Something urgent before that: a build from `6dfc10772c`, the last commit before the merge (has #4703, #4705; needs its own full test run), agreed with uac-r2 first. **The Console workflow and the add-ins also carry IP from master now:** publish them from a pinned commit or with the IP round.
+Reported met: builds 101 and later, `sprk_familyvalues`, `sprk_purposekey`, the two Secure Record Owners entries (uac-r2, 50 of 50). After the build, jobs still off: `Deploy-RulesEventSchema.ps1 -RecordSealStart` twice, `-Verify` both parts, one engine row checked, then the jobs on (`task-405h-engine-seal.md`, steps 6a to 8; asked rules-engine whether it applies, who runs it and whether the owner gave a go: the recorded start is never replaced by the scripts). Also: prove that the application can read `sprk_engineseal`; field-security memberships read back, then the columns are secured (uac-r2, owner's go). Something urgent before that: a build from `6dfc10772c`, the last commit before the merge (has #4703, #4705; needs its own full test run), agreed with uac-r2 first. **The Console workflow and the add-ins also carry IP from master now:** publish them from a pinned commit or with the IP round.
 
 **First build with the IP module, every environment:** the column `sprk_ipright.sprk_familyvalues` must exist in the environment BEFORE the build runs there, dev included; otherwise field-mapping pushes into IP rights are refused and Repair fails. Gate: `scripts/Set-IpFieldOwnershipSchema.ps1 -Verify` passes (script on `work/spaarke-ip-module-r1`, `3ad2d8f440`). On dev the column exists since 2026-12-25 03:27Z (read by me; `-Verify` still to be run at the gate). At every gate, check whether the diff brings in `sprk_familyvalues`.
 
@@ -132,7 +133,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 15. rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`: (a) one live run of the interpreter check, 184 calls, about $0.13 (recommend yes); (b) where a larger set of test notices comes from (its proposal: B for the documents, A for the emails around them, D from first use; C, customer mail, only on the owner's decision; options in `projects/spaarke-rules-engine-r1/notes/task-509-interpreter-calibration.md` in #4707).
 Answered: IP's merge to master, "after build 102" (owner, reported by IP 2026-12-26). Answered since the last survey: rules-engine's ten lapse questions, code-reuse's two decisions, word-add-in's count, data-onboarding's import columns. Later, not now: docketing in intake needs a new request type (schema).
 
-No nudge open. rre-414 merges #4707 itself (master brought in after #4702, checks again; uac-r2's agreement holds on a clean merge). field-mapping is working on #2625. Next check: has rules-engine said whether 405h is done?
+No nudge open. rre-414 merges #4707 itself (master brought in after #4702, checks again; uac-r2's agreement holds on a clean merge). field-mapping is working on #2625.
 
 provisioning's #4670 (one step in `ci-router.yml`): no objection; it goes before ci-self-hosting's router changes.
 
