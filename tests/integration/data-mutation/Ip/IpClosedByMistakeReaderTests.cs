@@ -183,7 +183,8 @@ public sealed class IpClosedByMistakeReaderTests
         }
     }
 
-    /// <summary>The row holds another outcome or another decided-on than the statement names.</summary>
+    /// <summary>The row holds another outcome or another decided-on than the statement names, and no answer explains it: it was changed directly, or an answer was
+    /// recorded and never written on it. The statement is listed as ended, with a code and without a moment.</summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -208,11 +209,21 @@ public sealed class IpClosedByMistakeReaderTests
                  })
         {
             Holds(outcome, decidedOn);
-            (await ReadAsync()).Should().BeEquivalentTo(new IpMistakeStatements([], []), $"{outcome} at {decidedOn}");
+            _log.Invocations.Clear();
+            var read = await ReadAsync();
+            (read.InForce.Count, read.Settled.Count, read.Clashes.Count, read.OfEarlierRows.Count).Should().Be((0, 0, 0, 0), $"{outcome} at {decidedOn}");
+            read.SettledNotTrusted.Should().Equal(new IpSettledMistake(Right, Mistake().RecordId, RenewalOf(Right), null, 4)
+            {
+                MistakenOutcome = IpRenewalDecisionKey.OutcomePaidOtherChannel,
+                NotTrustedCode = IpClosedByMistakeReader.EndedWithoutAnswerCode,
+            });
+            Lines().Should().ContainSingle(l => l.Level == LogLevel.Warning).Which.Text.Should().Contain(IpClosedByMistakeReader.EndedWithoutAnswerCode);
         }
 
         Holds(IpFactCodes.OutcomePaidOtherChannel, ClosedAt.AddMilliseconds(300));
-        (await ReadAsync()).InForce.Should().ContainSingle("a time is compared to the second");
+        var again = await ReadAsync();
+        again.InForce.Should().ContainSingle("a time is compared to the second");
+        again.SettledNotTrusted.Should().BeEmpty();
     }
 
     [Fact]

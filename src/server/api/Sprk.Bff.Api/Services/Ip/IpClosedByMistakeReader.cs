@@ -48,6 +48,10 @@ internal sealed class IpClosedByMistakeReader
     /// outcome whose facts cannot be read, so that it cannot be told whether that one answers it.</summary>
     internal const string AnswerNotReadCode = "ip_mistake_read.answer_not_read";
 
+    /// <summary>Not a fault of the read: as <see cref="AnswerNotReadCode"/>, while every true outcome of the right can be read. No route ends a statement this
+    /// way: the row was changed directly, or changed after an answer that was recorded and never written on it.</summary>
+    internal const string EndedWithoutAnswerCode = "ip_mistake_read.ended_without_answer";
+
     /// <summary>The reinstatement of a right with a statement in force could not be read or checked.</summary>
     internal const string ReinstatementUnavailableCode = "ip_mistake_read.reinstatement_unavailable";
 
@@ -136,12 +140,12 @@ internal sealed class IpClosedByMistakeReader
             else if (row is not null && judgedAnswers.FirstOrDefault(a => a.Code is not null && a.RightId == statement.RightId
                          && a.Facts is IpTrueOutcomeFacts facts && facts.StatementId == statement.Row.Id && facts.RenewalId == row.Id) is { Code: { } code } notTrusted)
                 settled.Add(SettledOf(statement, notTrusted.Facts!) with { NotTrustedCode = code, NotTrustedId = notTrusted.Row.Id });
-            else if (row is not null && TrustedFactsOf(statement) is { } ended
-                     && judgedAnswers.Any(a => a.RightId == statement.RightId && a.Facts is not IpTrueOutcomeFacts))
+            else if (row is not null && TrustedFactsOf(statement) is { } ended)
             {
-                _logger.LogWarning("[IP-MISTAKE] statement ended without an answer that can be read | RightId: {RightId} | RecordId: {RecordId} | Code: {Code}",
-                    statement.RightId, statement.Row.Id, AnswerNotReadCode);
-                settled.Add(SettledOf(statement, ended) with { NotTrustedCode = AnswerNotReadCode });
+                var why = judgedAnswers.Any(a => a.RightId == statement.RightId && a.Facts is not IpTrueOutcomeFacts) ? AnswerNotReadCode : EndedWithoutAnswerCode;
+                _logger.LogWarning("[IP-MISTAKE] statement ended without an answer to it | RightId: {RightId} | RecordId: {RecordId} | Code: {Code}",
+                    statement.RightId, statement.Row.Id, why);
+                settled.Add(SettledOf(statement, ended) with { NotTrustedCode = why });
             }
         }
 

@@ -92,13 +92,14 @@ internal sealed record IpMistakeStatements(IReadOnlyList<IpClosedByMistake> InFo
 
     /// <summary>The trusted statements that ended with a trusted true outcome, each about the row that is there now. In the order of
     /// <see cref="IpSettledMistake.SettledOn"/>, oldest first, then by the id of the statement: a row that was corrected more than once has one for each time, and
-    /// its last one here is its last settlement, unless <see cref="SettledNotTrusted"/> has one of that row.</summary>
+    /// its last one here is its last settlement, unless <see cref="SettledNotTrusted"/> or <see cref="Clashes"/> has one of that row.</summary>
     internal IReadOnlyList<IpSettledMistake> Settled { get; init; } = [];
 
     /// <summary>The statements that ended, but not with two trusted records, so they are never among <see cref="Settled"/>. Either the statement's own record is not
     /// trusted and the row was written with a trusted true outcome: what an administrator's true outcome leaves behind, because the damaged record stays as it is
     /// and nothing it says is used. Or the row was written again and the only true outcome recorded is not trusted, so that whether the row held it is not known.
-    /// Or the right has a true outcome whose facts cannot be read (<see cref="IpClosedByMistakeReader.AnswerNotReadCode"/>). In the order
+    /// Or the right has a true outcome whose facts cannot be read (<see cref="IpClosedByMistakeReader.AnswerNotReadCode"/>),
+    /// or the row no longer holds the mistake and has no answer (<see cref="IpClosedByMistakeReader.EndedWithoutAnswerCode"/>). In the order
     /// of <see cref="Settled"/>; those without a <see cref="IpSettledMistake.SettledOn"/> come last, which says nothing of when they ended.</summary>
     internal IReadOnlyList<IpSettledMistake> SettledNotTrusted { get; init; } = [];
 }
