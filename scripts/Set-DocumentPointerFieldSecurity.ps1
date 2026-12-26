@@ -223,7 +223,8 @@
     Write mode. Without it the script never writes.
 
 .PARAMETER Verify
-    Read-only check with a pass/fail exit code (1 names each gap). Cannot be combined with -Apply.
+    Read-only check with a pass/fail exit code (1 names each gap). Cannot be combined with -Apply. IP targets also: 3 when there is no
+    gap, but an IP role has no holder to ask (the help of scripts/Set-IpFieldSecurity.ps1).
 
 .PARAMETER ListSystemAdministrators
     Every target: print the NAMES of the System Administrator role holders (users and teams) in the informational
@@ -438,9 +439,13 @@ function Invoke-DvGet([string]$Path, [hashtable]$Extra = @{}) {
     $uri = if ($Path -match '^https?://') { $Path } else { "$Api/$Path" }
     Invoke-RestMethod -Uri $uri -Headers $h -Method Get
 }
-# Every page of a collection.
-function Get-DvAll([string]$Path, [int]$PageSize = 250) {
-    for ($next = $Path; $next; $next = $page.'@odata.nextLink') { $page = Invoke-DvGet $next @{ Prefer = "odata.maxpagesize=$PageSize" }; @($page.value) }
+# Every page of a collection. -ListRequired: an answer without a list is a failed read, not an empty one.
+function Get-DvAll([string]$Path, [int]$PageSize = 250, [switch]$ListRequired) {
+    for ($next = $Path; $next; $next = $page.'@odata.nextLink') {
+        $page = Invoke-DvGet $next @{ Prefer = "odata.maxpagesize=$PageSize" }
+        if ($ListRequired -and $null -eq $page.value) { throw 'the answer holds no list' }
+        @($page.value)
+    }
 }
 # The column's IsSecured (and what else $Select names). IP targets: an answer without a true or false is unreadable, never "not secured".
 function Read-ColumnSecurity([string]$TableName, [string]$ColumnName, [string]$Select = 'IsSecured') {
@@ -1139,6 +1144,8 @@ function Write-MaskedRecovery([string]$Column, [string]$Cause) {
 
 $unsecuredColumns = [System.Collections.Generic.List[string]]::new()   # IP targets, -Verify
 $rowlessColumns = [System.Collections.Generic.List[string]]::new()     # the same: secured, and a profile has no row
+$unheldRoles = [System.Collections.Generic.List[string]]::new()        # the same: an IP role without a holder to ask
+$unheldTeamRoles = [System.Collections.Generic.List[string]]::new()    # the same: of those, the roles that a team has
 foreach ($pairToLock in $Pairs) {
     # Get-Permission, Grant-Permission, Set-ColumnSecured and Write-MaskedRecovery read $Table from this scope.
     $Table = $pairToLock.Table
@@ -1219,35 +1226,52 @@ foreach ($pairToLock in $Pairs) {
 if ($IsIpTarget -and $Verify) {
     # The platform's own answer per person (rights through teams included), as counts. An unsecured column was reported above.
     Write-Host "`nReaders (RetrievePrincipalAttributePrivileges)"
-    $admins = @{}; $holdersOf = @{}
+    # A role that is not there, or a read that fails, is a FAIL, never "no holder". Its error text is not printed: it can hold an id.
+    $admins = $null; $holdersOf = @{}; $teamsOf = @{}
     foreach ($roleName in 'System Administrator', 'Spaarke IP User', 'Spaarke IP Administrator') {
-        $holders = @{}
-        foreach ($role in @((Invoke-DvGet "roles?`$select=roleid&`$filter=name eq '$roleName'").value)) {
-            $users = @(Get-DvAll "roles($($role.roleid))/systemuserroles_association?`$select=systemuserid,isdisabled")
-            foreach ($tm in @(Get-DvAll "roles($($role.roleid))/teamroles_association?`$select=teamid")) { $users += @(Get-DvAll "teams($($tm.teamid))/teammembership_association?`$select=systemuserid,isdisabled") }
-            foreach ($u in @($users | Where-Object { $_ -and -not $_.isdisabled })) { $holders["$($u.systemuserid)"] = $true }
-        }
-        if ($roleName -eq 'System Administrator') { $admins = $holders } else { $holdersOf[$roleName] = @($holders.Keys | Where-Object { -not $admins.ContainsKey($_) }) }
+        $holders = @{}; $teamsOf[$roleName] = 0
+        try {
+            $roles = @(Get-DvAll "roles?`$select=roleid&`$filter=name eq '$roleName'" -ListRequired)
+            if ($roles.Count -eq 0) { Report 'FAIL' "${roleName}: the role is not in this environment, so Read is not proved"; continue }
+            foreach ($role in $roles) {
+                $users = @(Get-DvAll "roles($($role.roleid))/systemuserroles_association?`$select=systemuserid,isdisabled" -ListRequired)
+                foreach ($tm in @(Get-DvAll "roles($($role.roleid))/teamroles_association?`$select=teamid" -ListRequired)) { $teamsOf[$roleName]++; $users += @(Get-DvAll "teams($($tm.teamid))/teammembership_association?`$select=systemuserid,isdisabled" -ListRequired) }
+                foreach ($u in @($users | Where-Object { $_ -and -not $_.isdisabled })) { $holders["$($u.systemuserid)"] = $true }
+            }
+        } catch { Report 'FAIL' "${roleName}: its holders could not be counted (a read failed), so Read is not proved"; continue }
+        if ($roleName -eq 'System Administrator') { $admins = $holders }
+        elseif ($null -ne $admins) { $holdersOf[$roleName] = @($holders.Keys | Where-Object { -not $admins.ContainsKey($_) }) }
     }
     $securedIds = @{}
     foreach ($p in $Pairs) {
         $a = try { Read-ColumnSecurity $p.Table $p.Column 'MetadataId,IsSecured' } catch { Report 'FAIL' "Read is not proved for one column: $($_.Exception.Message)"; $null }
         if ($a.IsSecured) { $securedIds["$($p.Table).$($p.Column)"] = "$($a.MetadataId)" }
     }
-    $groups = @(
-        @{ Name = 'writer application users'; Ids = @(@($bffUsers) + @($ontologyWriterUser) | Where-Object { $_ } | ForEach-Object { "$($_.systemuserid)" } | Select-Object -Unique) }
-        @{ Name = 'Spaarke IP User holders without System Administrator'; Ids = $holdersOf['Spaarke IP User'] }
-        @{ Name = 'Spaarke IP Administrator holders without System Administrator'; Ids = $holdersOf['Spaarke IP Administrator'] }
-    )
+    # Without the System Administrators nobody can be told apart from them: that FAIL is reported above, and nobody is asked. An IP role
+    # that was not counted has its FAIL above, too.
+    $groups = @(if ($null -ne $admins) {
+            @{ Name = 'writer application users'; Ids = @(@($bffUsers) + @($ontologyWriterUser) | Where-Object { $_ } | ForEach-Object { "$($_.systemuserid)" } | Select-Object -Unique) }
+            foreach ($roleName in 'Spaarke IP User', 'Spaarke IP Administrator') { if ($holdersOf.ContainsKey($roleName)) { @{ Name = "$roleName holders without System Administrator"; Role = $roleName; Ids = $holdersOf[$roleName] } } }
+        })
     foreach ($g in $groups) {
-        if (@($g.Ids).Count -eq 0) { Report 'FAIL' "$($g.Name): none enabled in this environment, so Read is not proved"; continue }
-        $canRead = @{}; foreach ($k in $securedIds.Keys) { $canRead[$k] = 0 }
-        foreach ($id in $g.Ids) {
-            $readable = if ($admins.ContainsKey($id)) { $null } else {
-                @((Invoke-DvGet "systemusers($id)/Microsoft.Dynamics.CRM.RetrievePrincipalAttributePrivileges()").AttributePrivileges | Where-Object { $_.CanRead -eq 4 -or $_.CanRead -eq $true } | ForEach-Object { "$($_.AttributeId)" })
+        if (@($g.Ids).Count -eq 0) {
+            if ($g.Role) {
+                # A member of a team can be missing from the answer, so a role that a team has is not proved to be held by nobody.
+                $unheldRoles.Add($g.Role); $teamCount = $teamsOf[$g.Role]; if ($teamCount -gt 0) { $unheldTeamRoles.Add($g.Role) }
+                Write-Host "  NOT CHECKED: no holder of $($g.Role) is enabled in this environment but System Administrators, so Read was not asked for this role$(if ($teamCount -gt 0) { "; $teamCount team(s) have the role, so that nobody holds it is not proved" })" -ForegroundColor Yellow
             }
-            foreach ($k in $securedIds.Keys) { if ($admins.ContainsKey($id) -or $securedIds[$k] -in $readable) { $canRead[$k]++ } }
+            else { Report 'FAIL' "$($g.Name): none enabled in this environment, so Read is not proved" }
+            continue
         }
+        $canRead = @{}; foreach ($k in $securedIds.Keys) { $canRead[$k] = 0 }
+        try {
+            foreach ($id in $g.Ids) {
+                $readable = if ($admins.ContainsKey($id)) { $null } else {
+                    @((Invoke-DvGet "systemusers($id)/Microsoft.Dynamics.CRM.RetrievePrincipalAttributePrivileges()").AttributePrivileges | Where-Object { $_.CanRead -eq 4 -or $_.CanRead -eq $true } | ForEach-Object { "$($_.AttributeId)" })
+                }
+                foreach ($k in $securedIds.Keys) { if ($admins.ContainsKey($id) -or $securedIds[$k] -in $readable) { $canRead[$k]++ } }
+            }
+        } catch { Report 'FAIL' "$($g.Name): the platform's answer could not be read, so Read is not proved"; continue }
         foreach ($k in @($securedIds.Keys | Sort-Object)) { Report $(if ($canRead[$k] -eq @($g.Ids).Count) { 'OK' } else { 'FAIL' }) "$k read by $($canRead[$k]) of $(@($g.Ids).Count) $($g.Name): $(if ($canRead[$k] -eq @($g.Ids).Count) { 'yes' } else { 'no' })" }
     }
 }
@@ -1282,6 +1306,15 @@ if ($Apply) {
 
 if ($Verify -or $Apply) {
     $who = if ($IsMarkerTarget) { "only the internal business units' default teams and the BFF (and System Administrator) can write them; the '$ExternalBusinessUnitName' unit's default team holds neither profile (OQ-1 (a))" } elseif ($ontologyWriterUser) { 'only the BFF and the Ontology writer (and System Administrator) can write them' } else { 'only the BFF (and System Administrator) can write them' }
+    if ($gaps.Count -eq 0 -and $unheldRoles.Count -gt 0) {
+        # IP targets, -Verify: no gap, and at least one IP role had nobody to ask.
+        Write-Host "`nNOT COMPLETE (exit code 3): part 1 passed. Not checked, because the role has no holder to ask: $($unheldRoles -join ', ')." -ForegroundColor Yellow
+        if ($unheldTeamRoles.Count -gt 0) { Write-Host "  Given to a team: $($unheldTeamRoles -join ', '). After an IP role has been given, a release run does not accept this result." -ForegroundColor Yellow }
+        Write-Host '  Part 1 is everything but the look as a holder of the two IP roles. Required next, for this target:' -ForegroundColor Yellow
+        Write-Host '    1. -Verify again, with no FAIL, before the first IP role is given in this environment;' -ForegroundColor Yellow
+        Write-Host '    2. assign the first holders of both IP roles together, then the full -Verify with exit code 0, before either of them works with the role. If it fails, both roles are taken back.' -ForegroundColor Yellow
+        exit 3
+    }
     if ($gaps.Count -eq 0) { Write-Host "`nPASS: $($Targets[$Target].What) are locked, every business unit's default team but the reserved units' reads them, and $who." -ForegroundColor Green; exit 0 }
     Write-Host "`nFAIL ($($gaps.Count)):" -ForegroundColor Red
     $gaps | ForEach-Object { Write-Host "  - $_" -ForegroundColor Red }

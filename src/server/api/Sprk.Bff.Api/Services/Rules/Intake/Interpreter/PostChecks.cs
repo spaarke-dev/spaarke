@@ -23,7 +23,8 @@ internal static class PostCheckCodes
     /// <summary>A quote is not verbatim in the source.</summary>
     internal const string QuoteNotInSource = "rules.interpreter.check.quote_not_in_source";
 
-    /// <summary>A quote is in more than one part, so it does not say where the evidence is. The asset number is exempt: a repeat states the same value.</summary>
+    /// <summary>A quote is in more than one part, so it does not say where the evidence is. Exempt: the asset number (a repeat states the same value), and
+    /// an Action type passage repeated only in the subject of the email whose attachment also holds the base date.</summary>
     internal const string QuoteInSeveralParts = "rules.interpreter.check.quote_several_parts";
 
     /// <summary>The base date, the number or a required fact is missing.</summary>
@@ -71,10 +72,10 @@ internal static class PostChecks
         DocketInterpretationRequest request, DocketActionTypeDescriptor chosen, DocketInterpretationProposal proposal, int maxBaseDateAgeDays)
     {
         var verified = DocketSpanVerifier.Verify(request.Parts, chosen, proposal.Fields, NumberKinds(request.Right));
-        var span = DocketSpanVerifier.FindSpan(request.Parts, proposal.ActionTypeQuote);
+        var (span, repeated) = ActionTypeEvidence(request.Parts, proposal.ActionTypeQuote, verified);
 
         var failed = new List<string>();
-        failed.AddRange(QuoteFailures(request.Parts, proposal, verified, span));
+        failed.AddRange(QuoteFailures(request.Parts, proposal, verified, span, repeated));
         failed.AddRange(verified.Rejected.Select(r => CodeOf(r.Reason)));
         if (verified.Missing.Count > 0)
         {
@@ -124,7 +125,8 @@ internal static class PostChecks
     }
 
     private static IEnumerable<string> QuoteFailures(
-        IReadOnlyList<DocketSourcePart> parts, DocketInterpretationProposal proposal, DocketExtractionResult verified, DocketSourceSpan? actionSpan)
+        IReadOnlyList<DocketSourcePart> parts, DocketInterpretationProposal proposal, DocketExtractionResult verified,
+        DocketSourceSpan? actionSpan, bool actionRepeated)
     {
         if (string.IsNullOrWhiteSpace(proposal.ActionTypeQuote))
         {
@@ -137,11 +139,34 @@ internal static class PostChecks
 
         // The verifier takes the first part that holds a quote. Evidence must be in exactly one (task 507): a repeated passage or date can come from
         // an older quoted message about another event. A repeated asset number states the same value, so its first place stands (task 509).
-        var spans = verified.Fields.Where(f => f.Name != DocketExtractionFields.AssetNumber).Select(f => f.Span).Append(actionSpan).OfType<DocketSourceSpan>();
-        if (spans.Any(s => InSeveralParts(parts, parts[s.PartIndex].Text[s.Start..s.End])))
+        var spans = verified.Fields.Where(f => f.Name != DocketExtractionFields.AssetNumber).Select(f => f.Span);
+        if (actionRepeated || spans.Any(s => InSeveralParts(parts, parts[s.PartIndex].Text[s.Start..s.End])))
         {
             yield return PostCheckCodes.QuoteInSeveralParts;
         }
+    }
+
+    /// <summary>
+    /// Where the Action type's passage is, and whether a repeat leaves that open. An email's subject often repeats the title of the notice it
+    /// carries. That repeat is no doubt when the passage is otherwise in one attachment only and the base date is quoted from that same attachment:
+    /// the date ties the passage to one event, and the attachment is its place. In the body too it stays open, because a body can quote an older message.
+    /// </summary>
+    private static (DocketSourceSpan? Span, bool Repeated) ActionTypeEvidence(
+        IReadOnlyList<DocketSourcePart> parts, string? quote, DocketExtractionResult verified)
+    {
+        var first = DocketSpanVerifier.FindSpan(parts, quote);
+        if (first is null || !InSeveralParts(parts, quote!))
+        {
+            return (first, false);
+        }
+
+        var beyondSubject = Enumerable.Range(0, parts.Count)
+            .Where(i => parts[i].Name != DocketSourcePart.EmailSubject && parts[i].Text?.Contains(quote!, StringComparison.Ordinal) == true).ToList();
+        return beyondSubject is [var only]
+            && parts[only].Name.StartsWith(DocketSourcePart.AttachmentPrefix, StringComparison.Ordinal)
+            && verified.Find(DocketExtractionFields.BaseDate)?.Span.PartIndex == only
+            ? (DocketSpanVerifier.FindSpan([parts[only]], quote)! with { PartIndex = only }, false)
+            : (first, true);
     }
 
     private static bool InSeveralParts(IReadOnlyList<DocketSourcePart> parts, string quote) =>
