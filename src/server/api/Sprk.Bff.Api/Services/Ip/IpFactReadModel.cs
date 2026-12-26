@@ -961,6 +961,9 @@ internal static class IpFactCodes
     internal const long OutcomeCancelled = 100000004;
     internal const long OutcomeOnHold = 100000005;
 
+    /// <summary>Contract code NOT_PAID: not in the schema yet, and <see cref="IsKnownOutcome"/> does not know it until every reader does.</summary>
+    internal const long OutcomeNotPaid = 100000006;
+
     /// <summary>Paid or paid by another channel.</summary>
     internal static bool IsPaidOutcome(long? v) => v is OutcomePaid or OutcomePaidOtherChannel;
 
