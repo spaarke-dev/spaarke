@@ -193,6 +193,7 @@ public class IncomingCommunicationJobHandler : IJobHandler
                         InboundEmailUnfinishedReason.NotCreated => IncomingCommunicationProcessor.InboundAlert.NotCreated,
                         InboundEmailUnfinishedReason.MessageGone => IncomingCommunicationProcessor.InboundAlert.MessageGoneUnprocessed,
                         InboundEmailUnfinishedReason.StateUnknown => IncomingCommunicationProcessor.InboundAlert.StateUnknown,
+                        InboundEmailUnfinishedReason.IntakeIncomplete => IncomingCommunicationProcessor.InboundAlert.IntakeIncomplete,
                         _ => IncomingCommunicationProcessor.InboundAlert.NotFinished,
                     },
                     graphMessageId, unfinished.CommunicationId, unfinished.MissingFiles, ct);

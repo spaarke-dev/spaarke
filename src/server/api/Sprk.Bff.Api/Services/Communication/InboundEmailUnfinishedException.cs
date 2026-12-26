@@ -24,6 +24,9 @@ public enum InboundEmailUnfinishedReason
     /// <summary>Another run works on the same email.</summary>
     LockNotAcquired,
 
+    /// <summary>The email is filed at an intake mailbox, but its request or the request's run is not complete (intake-pipeline-r1 task 040).</summary>
+    IntakeIncomplete,
+
     /// <summary>Any other failure after the row was created.</summary>
     Other,
 }
@@ -64,6 +67,7 @@ public sealed class InboundEmailUnfinishedException : Exception
             InboundEmailUnfinishedReason.MessageGone => "The inbound email left the mailbox before it was processed.",
             InboundEmailUnfinishedReason.StateUnknown =>
                 "The inbound email is in Spaarke, but whether its processing finished could not be read.",
+            InboundEmailUnfinishedReason.IntakeIncomplete => "The inbound email is filed, but its intake request is not complete.",
             InboundEmailUnfinishedReason.LockNotAcquired => "Another run is working on the inbound email.",
             _ => "The processing of the inbound email stopped before its end.",
         };

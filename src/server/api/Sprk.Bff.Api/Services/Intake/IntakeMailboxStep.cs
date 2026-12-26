@@ -1,0 +1,310 @@
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.Extensions.Options;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
+using Spaarke.Dataverse;
+using Sprk.Bff.Api.Configuration;
+using Sprk.Bff.Api.Models;
+
+namespace Sprk.Bff.Api.Services.Intake;
+
+/// <summary>One filed email at a monitored mailbox, as the intake step needs it. The address and the files are never logged.</summary>
+/// <param name="MailboxId">The <c>sprk_communicationaccount</c> the email arrived at.</param>
+/// <param name="CommunicationId">The filed email.</param>
+/// <param name="Sender">The From address.</param>
+/// <param name="IsReply">The email carries In-Reply-To or References.</param>
+/// <param name="IsAutomatic">An automatic reply, a bounce or other machine mail (<see cref="IntakeMailboxStep.IsAutomatic"/>).</param>
+/// <param name="ReadFilesAsync">Reads the email's files that count (the inbound filter applied). Called only when a run will start.</param>
+public sealed record IntakeMail(
+    Guid MailboxId, Guid CommunicationId, string? Sender, bool IsReply, bool IsAutomatic,
+    Func<CancellationToken, Task<IReadOnlyList<IntakeMailFile>>> ReadFilesAsync);
+
+/// <summary>What <see cref="IntakeMailboxStep.RunAsync"/> did with one email.</summary>
+public enum IntakeMailOutcome
+{
+    /// <summary>The email door is off, or the mailbox is not an intake mailbox. Nothing was written.</summary>
+    NotIntake,
+
+    /// <summary>An automatic email: filed, no request and no run.</summary>
+    Automatic,
+
+    /// <summary>The sender is over the daily cap: filed, no request and no run; an administrator sees the Warning and the metric.</summary>
+    OverCap,
+
+    /// <summary>A reply on the thread of a request that came in by another door: filed, no request and no run.</summary>
+    OtherDoorsRequest,
+
+    /// <summary>A new request and its run exist.</summary>
+    NewRequest,
+
+    /// <summary>The reply's run exists on the thread's request.</summary>
+    ReplyRun,
+}
+
+/// <summary>
+/// The email door (spaarke-intake-pipeline-r1 task 040, FR-17, NFR-04): an email at an intake mailbox, from any sender, becomes one
+/// Email-channel request and one run; a reply on that request's thread becomes a second run on the same request.
+/// </summary>
+/// <remarks>
+/// <para><b>Placement (ADR-052).</b> A step of the existing <c>IncomingCommunication</c> job, after the email is filed; no new queue, timer or
+/// host. It starts the ordinary intake run (ADR-004 <c>IJobHandler</c>).</para>
+/// <para><b>Kill switch (ADR-032).</b> <c>IntakePipeline:Doors:Email</c>, off when absent. Off, nothing is read: the mailbox's two intake
+/// columns may not exist on the environment.</para>
+/// <para><b>Faults throw.</b> The email is already filed. The caller lets a fault reach the job, which retries and in the end dead-letters and
+/// tells the administrators; a failed read is never taken for "not an intake mailbox", which would lose a request without a trace.</para>
+/// <para><b>Once per email.</b> The request id is a name-based Guid of the communication and the run's pass key names it too, so a redelivery
+/// or a run resumed after a crash finds the same rows (<see cref="IntakeRequestSubmitService.SubmitMailAsync"/>).</para>
+/// <para><b>ADR-015.</b> Logs and metrics carry ids, codes and a hash of the sender; never the subject, body, a file name or the address.</para>
+/// <para>§11: <i>Existing</i> - <see cref="IntakeRequestSubmitService"/> (one signed-in person, one file) does the writing here too.
+/// <i>Extension</i> - it cannot own the mailbox, thread and cap rules without every other door carrying them. <i>Cost of doing nothing</i> -
+/// mail to an intake mailbox is filed and nobody reviews it (FR-17).</para>
+/// </remarks>
+public class IntakeMailboxStep
+{
+    /// <summary>The door's name in <see cref="IntakePipelineOptions.Doors"/>.</summary>
+    public const string Door = "Email";
+
+    internal const string MailboxEntity = "sprk_communicationaccount";
+    internal const string IsIntakeMailbox = "sprk_isintakemailbox";
+    internal const string DefaultRequestType = "sprk_intakedefaultrequesttype";
+    internal const string CommunicationEntity = "sprk_communication";
+    internal const string CommunicationThread = "sprk_communicationthread";
+    internal const string CommunicationRequest = "sprk_regardingservicerequest";
+    internal const string CommunicationFrom = "sprk_from";
+    internal const string CommunicationDirection = "sprk_direction";
+    internal const string RunCorrelation = "sprk_correlationid";
+    private const int IncomingDirection = 100000000;
+
+    /// <summary>The most emails of one sender (one day) or one thread that are read. A full page is treated as "over the cap" / "cannot tell".</summary>
+    internal const int MaxEmailsRead = 500;
+
+    private readonly IntakeRequestSubmitService _submit;
+    private readonly IGenericEntityService _entities;
+    private readonly IOptionsMonitor<IntakePipelineOptions> _options;
+    private readonly TimeProvider _time;
+    private readonly ILogger<IntakeMailboxStep> _logger;
+
+    public IntakeMailboxStep(
+        IntakeRequestSubmitService submit,
+        IGenericEntityService entities,
+        IOptionsMonitor<IntakePipelineOptions> options,
+        TimeProvider time,
+        ILogger<IntakeMailboxStep> logger)
+    {
+        _submit = submit ?? throw new ArgumentNullException(nameof(submit));
+        _entities = entities ?? throw new ArgumentNullException(nameof(entities));
+        _options = options ?? throw new ArgumentNullException(nameof(options));
+        _time = time ?? throw new ArgumentNullException(nameof(time));
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    }
+
+    /// <summary>Whether the door is on. Asked before anything is read for it.</summary>
+    public bool IsOn => _options.CurrentValue.IsDoorEnabled(Door);
+
+    /// <summary>The run pass of one email: each email starts at most one run.</summary>
+    internal static IntakeRunPass PassFor(Guid communicationId) => new("Email", $"email-{communicationId:N}", "email-enqueued");
+
+    /// <summary>
+    /// True for mail a machine sent on its own (RFC 3834 <c>Auto-Submitted</c> other than <c>no</c>, the older auto-reply headers, an empty
+    /// <c>Return-Path</c>: a bounce). Without this rule our own status email and the requester's out-of-office reply would start run after run.
+    /// </summary>
+    public static bool IsAutomatic(IEnumerable<(string Name, string? Value)> headers)
+    {
+        ArgumentNullException.ThrowIfNull(headers);
+        foreach (var (name, raw) in headers)
+        {
+            var value = raw?.Trim() ?? string.Empty;
+            if ((Is(name, "Auto-Submitted") && value.Length > 0 && !value.StartsWith("no", StringComparison.OrdinalIgnoreCase))
+                || Is(name, "X-Autoreply") || Is(name, "X-Autorespond")
+                || (Is(name, "Return-Path") && value == "<>"))
+            {
+                return true;
+            }
+        }
+
+        return false;
+
+        static bool Is(string name, string expected) => string.Equals(name, expected, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Runs the step for one filed email.</summary>
+    /// <exception cref="IntakeMailUnfinishedException">The request or its run could not be completed; the same email can be run again.</exception>
+    public virtual async Task<IntakeMailOutcome> RunAsync(IntakeMail mail, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(mail);
+        if (!IsOn)
+        {
+            return IntakeMailOutcome.NotIntake;
+        }
+
+        var mailbox = await _entities.RetrieveAsync(MailboxEntity, mail.MailboxId, [IsIntakeMailbox, DefaultRequestType], ct).ConfigureAwait(false);
+        if (mailbox.GetAttributeValue<bool?>(IsIntakeMailbox) != true)
+        {
+            return IntakeMailOutcome.NotIntake;
+        }
+
+        if (mail.IsAutomatic)
+        {
+            _logger.LogInformation("Email door: {CommunicationId} is an automatic email; filed, no request", mail.CommunicationId);
+            return IntakeMailOutcome.Automatic;
+        }
+
+        // Its own request first (a redelivery resumes it, whatever the thread says by now), then the thread's.
+        var ownRequestId = IntakeRequestSubmitService.MailRequestIdFor(mail.CommunicationId);
+        Guid? replyTo = null;
+        var hasOwnRequest = await _submit.FindRequestAsync(ownRequestId, ct).ConfigureAwait(false) is not null;
+        if (!hasOwnRequest)
+        {
+            var (thread, email) = await FindThreadRequestAsync(mail, ct).ConfigureAwait(false);
+            if (thread is not null && !email)
+            {
+                _logger.LogWarning(
+                    "Email door: {CommunicationId} replies on request {RequestId}, which came in by another door; filed, no run", mail.CommunicationId, thread);
+                return IntakeMailOutcome.OtherDoorsRequest;
+            }
+
+            replyTo = thread;
+        }
+
+        // A repeat of an email whose run exists reads no file again. The cap is asked only before anything of the email exists.
+        var hasRun = await _submit.HasRunAsync(replyTo ?? ownRequestId, PassFor(mail.CommunicationId), ct).ConfigureAwait(false);
+        if (!hasRun && !hasOwnRequest && await IsOverCapAsync(mail, ct).ConfigureAwait(false))
+        {
+            return IntakeMailOutcome.OverCap;
+        }
+
+        var files = hasRun ? [] : await mail.ReadFilesAsync(ct).ConfigureAwait(false);
+        var result = await _submit.SubmitMailAsync(
+            new IntakeMailSubmission(
+                PassFor(mail.CommunicationId), mail.MailboxId, mail.CommunicationId,
+                mailbox.GetAttributeValue<OptionSetValue>(DefaultRequestType)?.Value, replyTo,
+                replyTo is null ? await FindRequesterAsync(mail.Sender, ct).ConfigureAwait(false) : null, files), ct).ConfigureAwait(false);
+        if (result.Outcome != IntakeSubmitOutcome.Accepted)
+        {
+            _logger.LogWarning("Email door: {CommunicationId} not submitted for request {RequestId} ({Outcome}, {ReasonCode})",
+                mail.CommunicationId, result.RequestId, result.Outcome, result.RefusalCode);
+            throw new IntakeMailUnfinishedException(mail.CommunicationId, result.Outcome);
+        }
+
+        _logger.LogInformation("Email door: {CommunicationId} started run {RunId} of request {RequestId} (reply: {IsReply})",
+            mail.CommunicationId, result.RunId, result.RequestId, replyTo is not null);
+        return replyTo is null ? IntakeMailOutcome.NewRequest : IntakeMailOutcome.ReplyRun;
+    }
+
+    /// <summary>
+    /// The request the email's thread belongs to, and whether it came in by email. Told by the thread the email was filed on and by record
+    /// links only; never by subject or body text.
+    /// </summary>
+    private async Task<(Guid? RequestId, bool IsEmail)> FindThreadRequestAsync(IntakeMail mail, CancellationToken ct)
+    {
+        var row = await _entities.RetrieveAsync(CommunicationEntity, mail.CommunicationId, [CommunicationThread, CommunicationRequest], ct).ConfigureAwait(false);
+        if (row.GetAttributeValue<EntityReference>(CommunicationThread)?.Id is not { } threadId || threadId == Guid.Empty)
+        {
+            // Threading is best effort in the filing. A new email needs none; a reply without one cannot be told from a new request.
+            return mail.IsReply ? throw new IntakeMailUnfinishedException(mail.CommunicationId, null) : (null, false);
+        }
+
+        var onThread = await ReadAsync(CommunicationEntity, [CommunicationRequest], MaxEmailsRead, ct,
+            new ConditionExpression(CommunicationThread, ConditionOperator.Equal, threadId)).ConfigureAwait(false);
+
+        // The request a mail on the thread started, else the request a mail on the thread is filed to.
+        var ids = onThread.Select(e => (object)e.Id).Append(mail.CommunicationId).Distinct().ToArray();
+        var started = await ReadAsync(IntakeRunStore.RequestEntity, [IntakeRunStore.RequestChannel, IntakeRunStore.RequestIntakeStage], 1, ct,
+            new ConditionExpression(IntakeRequestSubmitService.RequestCommunication, ConditionOperator.In, ids),
+            new ConditionExpression(IntakeRunStore.RequestIntakeStage, ConditionOperator.NotNull)).ConfigureAwait(false);
+        var filedTo = onThread.Append(row).Select(e => e.GetAttributeValue<EntityReference>(CommunicationRequest)?.Id)
+            .OfType<Guid>().Where(id => id != Guid.Empty).Distinct().Select(id => (object)id).ToArray();
+        if (started.Count == 0 && filedTo.Length > 0)
+        {
+            started = await ReadAsync(IntakeRunStore.RequestEntity, [IntakeRunStore.RequestChannel, IntakeRunStore.RequestIntakeStage], 1, ct,
+                new ConditionExpression("sprk_servicerequestid", ConditionOperator.In, filedTo),
+                new ConditionExpression(IntakeRunStore.RequestIntakeStage, ConditionOperator.NotNull)).ConfigureAwait(false);
+        }
+
+        return started.Count == 0
+            ? (null, false)
+            : (started[0].Id, started[0].GetAttributeValue<OptionSetValue>(IntakeRunStore.RequestChannel)?.Value == IntakeChannels.Email);
+    }
+
+    /// <summary>
+    /// NFR-04: the runs today's mail of this sender started, new requests and replies alike, at every intake mailbox. A run carries its email's id
+    /// as its correlation id, so no new column is needed. An email with no sender address counts with the others that have none.
+    /// </summary>
+    private async Task<bool> IsOverCapAsync(IntakeMail mail, CancellationToken ct)
+    {
+        var cap = _options.CurrentValue.Email.EffectivePerSenderDailyCap();
+        var midnight = _time.GetUtcNow().UtcDateTime.Date;
+        var emails = await ReadAsync(CommunicationEntity, [CommunicationFrom], MaxEmailsRead, ct,
+            new ConditionExpression(CommunicationFrom, ConditionOperator.Equal, NormalizeSender(mail.Sender)),
+            new ConditionExpression(CommunicationDirection, ConditionOperator.Equal, IncomingDirection),
+            new ConditionExpression("createdon", ConditionOperator.GreaterEqual, midnight)).ConfigureAwait(false);
+        var others = emails.Where(e => e.Id != mail.CommunicationId).Select(e => (object)e.Id.ToString("D")).ToArray();
+        var runs = others.Length < cap
+            ? 0 // fewer emails than the cap cannot have started that many runs
+            : (await ReadAsync(IntakeRunStore.RunEntity, [RunCorrelation], cap, ct,
+                new ConditionExpression(RunCorrelation, ConditionOperator.In, others)).ConfigureAwait(false)).Count;
+        if (!IsOverCap(runs, emails.Count, cap))
+        {
+            return false;
+        }
+
+        IntakeEmailMetrics.SenderCapExceeded.Add(1);
+        _logger.LogWarning("Email door: {CommunicationId} filed without a request: sender {SenderHash} reached the daily cap of {Cap} (Intake.SenderCapExceeded)",
+            mail.CommunicationId, SenderHash(mail.Sender), cap);
+        return true;
+    }
+
+    /// <summary>The cap rule: the cap is reached, or the sender mailed so much today that the runs cannot all be counted.</summary>
+    internal static bool IsOverCap(int runsToday, int emailsRead, int cap) => runsToday >= cap || emailsRead >= MaxEmailsRead;
+
+    /// <summary>The address as it is compared and hashed: trimmed, lower case; <c>unknown</c> (as the filing writes it) when there is none.</summary>
+    internal static string NormalizeSender(string? sender) =>
+        string.IsNullOrWhiteSpace(sender) ? "unknown" : sender.Trim().ToLowerInvariant();
+
+    /// <summary>A short one-way name of the sender for logs, so an administrator can tell one sender's warnings from another's.</summary>
+    internal static string SenderHash(string? sender) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(NormalizeSender(sender))))[..12];
+
+    /// <summary>The ONE active contact with the address. None, or more than one: the request names no requester (it is not guessed).</summary>
+    private async Task<Guid?> FindRequesterAsync(string? sender, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(sender))
+        {
+            return null;
+        }
+
+        var contacts = await ReadAsync("contact", ["contactid"], 2, ct,
+            new ConditionExpression("emailaddress1", ConditionOperator.Equal, sender.Trim()),
+            new ConditionExpression("statecode", ConditionOperator.Equal, 0)).ConfigureAwait(false);
+        return contacts.Count == 1 ? contacts[0].Id : null;
+    }
+
+    /// <summary>One page of rows, oldest first.</summary>
+    private async Task<IReadOnlyList<Entity>> ReadAsync(
+        string entity, string[] columns, int top, CancellationToken ct, params ConditionExpression[] conditions)
+    {
+        var query = new QueryExpression(entity) { ColumnSet = new ColumnSet(columns), TopCount = top };
+        foreach (var condition in conditions)
+        {
+            query.Criteria.AddCondition(condition);
+        }
+
+        query.AddOrder("createdon", OrderType.Ascending);
+        return [.. (await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities];
+    }
+}
+
+/// <summary>The email is filed, but its intake request or run is not complete. The message carries ids and codes only: it becomes dead-letter text.</summary>
+public sealed class IntakeMailUnfinishedException(Guid communicationId, IntakeSubmitOutcome? outcome)
+    : Exception($"The intake request of email {communicationId:D} is not complete ({outcome?.ToString() ?? "ThreadUnknown"}).");
+
+/// <summary>The email door's metric (NFR-04): how often a sender's mail was filed without a request because of the daily cap.</summary>
+internal static class IntakeEmailMetrics
+{
+    public const string MeterName = "Sprk.Bff.Api.Intake";
+
+    private static readonly System.Diagnostics.Metrics.Meter Meter = new(MeterName);
+
+    public static readonly System.Diagnostics.Metrics.Counter<long> SenderCapExceeded = Meter.CreateCounter<long>("Intake.SenderCapExceeded");
+}

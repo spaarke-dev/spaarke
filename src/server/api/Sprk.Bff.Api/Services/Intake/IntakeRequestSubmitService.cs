@@ -31,6 +31,24 @@ public sealed record IntakeSubmitFile(string FileName, byte[] Content, string? C
 public sealed record IntakeSubmission(
     IntakeRunPass Pass, int Channel, IntakeSubmitCaller Caller, string IdempotencyKey, string SourceKey, int? RequestType, IntakeSubmitFile File);
 
+/// <summary>One file of an email. <paramref name="Key"/> names it within the email the same way on every run.</summary>
+public sealed record IntakeMailFile(string Key, IntakeSubmitFile File);
+
+/// <summary>
+/// One email turned into a request (or, with <see cref="ReplyToRequestId"/>, into a further run of one): task 040. Nobody is signed in: the
+/// request is owned by the team of the mailbox's business unit.
+/// </summary>
+/// <param name="Pass">The email's own run pass.</param>
+/// <param name="MailboxId">The mailbox record the email arrived at: the only parent of the owner question.</param>
+/// <param name="CommunicationId">The filed email; it names the request, and the request points at it.</param>
+/// <param name="RequestType">The mailbox's default request type, or null to let the run classify.</param>
+/// <param name="ReplyToRequestId">The Email-channel request the email replies on, or null for a new request.</param>
+/// <param name="RequesterContactId">The one contact with the sender's address, or null.</param>
+/// <param name="Files">The email's files. None is a valid email: its run goes to manual triage.</param>
+public sealed record IntakeMailSubmission(
+    IntakeRunPass Pass, Guid MailboxId, Guid CommunicationId, int? RequestType, Guid? ReplyToRequestId, Guid? RequesterContactId,
+    IReadOnlyList<IntakeMailFile> Files);
+
 /// <summary>What <see cref="IntakeRequestSubmitService.SubmitAsync"/> did.</summary>
 public enum IntakeSubmitOutcome
 {
@@ -101,6 +119,13 @@ public class IntakeRequestSubmitService
     private const string RequestNumberColumn = "sprk_servicerequestnumber";
     private const int MaxRequestNameLength = 200;
     private const string DocumentSource = "ConsoleUpload";
+    private const string MailDocumentSource = "IntakeEmail";
+    private const string MailboxEntity = "sprk_communicationaccount";
+    private const string CommunicationEntity = "sprk_communication";
+    private const string CommunicationRequest = "sprk_regardingservicerequest";
+
+    /// <summary>The email a request came in by.</summary>
+    internal const string RequestCommunication = "sprk_regardingcommunication";
 
     private readonly IntakeRunStore _store;
     private readonly IntakeRunStarter _starter;
@@ -175,7 +200,9 @@ public class IntakeRequestSubmitService
             var created = false;
             if (request is null)
             {
-                var ownerRefusal = await CreateRequestAsync(submission, requestId, await ActingAsync().ConfigureAwait(false), ct).ConfigureAwait(false);
+                var ownerRefusal = await CreateRequestAsync(
+                    requestId, RequestNameOf(submission.File.FileName), submission.RequestType, await ActingAsync().ConfigureAwait(false), more: null, ct)
+                    .ConfigureAwait(false);
                 if (ownerRefusal is not null)
                 {
                     return Result(IntakeSubmitOutcome.OwnerUnresolved, ownerRefusal);
@@ -238,7 +265,9 @@ public class IntakeRequestSubmitService
                 return Result(IntakeSubmitOutcome.KeyReused);
             }
 
-            var documentRefusal = await EnsureDocumentAsync(submission, requestId, documentId, decision.ContainerId!, correlationId, ct).ConfigureAwait(false);
+            var documentRefusal = await EnsureDocumentAsync(
+                requestId, documentId, decision.ContainerId!, submission.File, $"intake-{requestId:N}_{submission.File.FileName}", submission.Caller.ObjectId,
+                DocumentSource, correlationId, ct).ConfigureAwait(false);
             if (documentRefusal is not null)
             {
                 return Result(IntakeSubmitOutcome.OwnerUnresolved, documentRefusal, created);
@@ -279,6 +308,166 @@ public class IntakeRequestSubmitService
         }
     }
 
+    /// <summary>The request id of an email: the same email always names the same request.</summary>
+    public static Guid MailRequestIdFor(Guid communicationId) => IntakeRunStore.NameGuid($"intake-request|email|{communicationId:N}");
+
+    /// <summary>The request, or null.</summary>
+    public virtual Task<IntakeRequestSnapshot?> FindRequestAsync(Guid requestId, CancellationToken ct) => _store.ReadRequestAsync(requestId, ct);
+
+    /// <summary>Whether the pass's run of the request exists.</summary>
+    public virtual async Task<bool> HasRunAsync(Guid requestId, IntakeRunPass pass, CancellationToken ct) =>
+        await _store.ReadRunAsync(IntakeRunStore.RunIdFor(requestId, pass.PassKey), ct).ConfigureAwait(false) is not null;
+
+    /// <summary>
+    /// The email door's submit (task 040): the order of <see cref="SubmitAsync"/>, for an email with any number of files and no signed-in
+    /// person. A reply skips the request's create and open and starts a further run on it; while the request's current run is still open that
+    /// run is created held (<see cref="IntakeRunCodes.ReplyWaitsForOpenReview"/>), because an approval acts on the current run only and the
+    /// open review is never cancelled by an email.
+    /// </summary>
+    /// <remarks>
+    /// <para>Every step is skipped when an earlier attempt did it, so the same email can be run again. Unlike <see cref="SubmitAsync"/>, faults
+    /// PROPAGATE: the caller is a job that retries.</para>
+    /// <para>The request points at its email (<see cref="RequestCommunication"/>), so the email's own filing decides the request's container:
+    /// an email filed to a secure record gives no <see cref="ContainerDecisionOutcome.ResolvedFallback"/>, and nothing is copied out of it. A
+    /// reply's own filing is asked the same question before its files are copied.</para>
+    /// </remarks>
+    public virtual async Task<IntakeSubmitResult> SubmitMailAsync(IntakeMailSubmission mail, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(mail);
+        var requestId = mail.ReplyToRequestId ?? MailRequestIdFor(mail.CommunicationId);
+        var runId = IntakeRunStore.RunIdFor(requestId, mail.Pass.PassKey);
+        var correlation = mail.CommunicationId.ToString("D");
+        var created = false;
+        IntakeSubmitResult Result(IntakeSubmitOutcome outcome, string? code = null) => new(outcome, requestId, Guid.Empty, runId, created, code);
+
+        var request = await _store.ReadRequestAsync(requestId, ct).ConfigureAwait(false);
+        if (request is null)
+        {
+            if (mail.ReplyToRequestId is not null)
+            {
+                return Result(IntakeSubmitOutcome.Unavailable);
+            }
+
+            var owner = await _ownership.ResolveOwnerAsync(
+                new RecordOwnershipContext { TargetEntityLogicalName = MailboxEntity, TargetRecordId = mail.MailboxId }, ct).ConfigureAwait(false);
+            var more = new Dictionary<string, object> { [RequestCommunication] = new EntityReference(CommunicationEntity, mail.CommunicationId) };
+            if (mail.RequesterContactId is { } contact)
+            {
+                more[IntakeStatusNotifier.RequestRequestedBy] = new EntityReference("contact", contact);
+            }
+
+            var name = mail.Files.Count > 0 ? RequestNameOf(mail.Files[0].File.FileName) : "Email request";
+            if (await CreateRequestAsync(requestId, name, mail.RequestType, owner, more, ct).ConfigureAwait(false) is { } refusal)
+            {
+                return Result(IntakeSubmitOutcome.OwnerUnresolved, refusal);
+            }
+
+            created = true;
+            request = await _store.ReadRequestAsync(requestId, ct).ConfigureAwait(false)
+                ?? throw new InvalidOperationException($"Request {requestId}: created, but not found.");
+        }
+
+        var openReview = mail.ReplyToRequestId is not null && request.CurrentRunId is { } current && current != runId
+            && await _store.ReadRunAsync(current, ct).ConfigureAwait(false) is { } currentRun && !IntakeRunStore.IsTerminalStatus(currentRun.Status);
+
+        var existing = await _store.ReadRunAsync(runId, ct).ConfigureAwait(false);
+        if (existing is not null && openReview && _starter.AwaitsItsFirstSend(mail.Pass, existing, requestId))
+        {
+            // An earlier attempt stopped between the create and the hold.
+            return Result(OutcomeOf(await _starter.CreateHeldAsync(
+                mail.Pass, requestId, existing.State.ContentDocumentIds, seed: null, IntakeRunCodes.ReplyWaitsForOpenReview, correlation, ct).ConfigureAwait(false)));
+        }
+
+        if (existing is not null && existing.State.Held is null)
+        {
+            // The run id names the email, so an existing run is this email's own.
+            return Result(OutcomeOf(await _starter.ResubmitAsync(mail.Pass, requestId, runId, existing, _ => true, correlation, ct).ConfigureAwait(false)));
+        }
+
+        if (existing is not null)
+        {
+            return Result(IntakeSubmitOutcome.Accepted); // held for an administrator, who re-drives it
+        }
+
+        if (await MailContainerAsync(RequestEntity, requestId, ct).ConfigureAwait(false) is not { } containerId
+            || (mail.ReplyToRequestId is not null && mail.Files.Count > 0
+                && await MailContainerAsync(CommunicationEntity, mail.CommunicationId, ct, backTo: requestId).ConfigureAwait(false) is null))
+        {
+            return Result(IntakeSubmitOutcome.ContainerRefused);
+        }
+
+        var documents = new List<(Guid Id, string FileName)>();
+        foreach (var (key, file) in mail.Files)
+        {
+            var documentId = DocumentIdFor(requestId, $"{mail.CommunicationId:N}|{key}");
+            // The document's id in the stored name: two files of one name, or a reply with the same name, never replace each other.
+            if (await EnsureDocumentAsync(requestId, documentId, containerId, file, $"intake-{documentId:N}_{file.FileName}", callerObjectId: null,
+                    MailDocumentSource, correlation, ct).ConfigureAwait(false) is { } refusal)
+            {
+                return Result(IntakeSubmitOutcome.OwnerUnresolved, refusal);
+            }
+
+            documents.Add((documentId, file.FileName));
+        }
+
+        if (mail.ReplyToRequestId is null
+            && await _store.OpenRequestAsync(requestId, IntakeChannels.Email, ct).ConfigureAwait(false) != IntakeRequestOpenOutcome.Open)
+        {
+            return Result(IntakeSubmitOutcome.Unavailable);
+        }
+
+        // A type with a classifier (NDA) selects its own subjects. A type without one takes the files its harness can read.
+        var token = IntakeSubjectClassifier.RequestTypeToken(request.RequestType);
+        var subjects = token is null || IntakeSubjectClassifier.SubDomainOf(token) is not null
+            ? []
+            : documents.Where(d => IntakeSubjectClassifier.IsReviewableFileName(token, d.FileName)).Select(d => d.Id).ToList();
+        var seed = subjects.Count > 0 ? new IntakeRunSeed(subjects) : null;
+        var content = documents.Select(d => d.Id).ToList();
+
+        return Result(OutcomeOf(openReview
+            ? await _starter.CreateHeldAsync(mail.Pass, requestId, content, seed, IntakeRunCodes.ReplyWaitsForOpenReview, correlation, ct).ConfigureAwait(false)
+            : await _starter.CreateAndSendAsync(mail.Pass, requestId, content, seed, initiatedBy: null, _ => true, correlation, ct).ConfigureAwait(false)));
+    }
+
+    private static IntakeSubmitOutcome OutcomeOf(IntakeRunStartResult started) => started.Outcome switch
+    {
+        IntakeRunStartOutcome.Accepted => IntakeSubmitOutcome.Accepted,
+        IntakeRunStartOutcome.AlreadySubmitted => IntakeSubmitOutcome.KeyReused,
+        IntakeRunStartOutcome.OwnerUnresolved => IntakeSubmitOutcome.OwnerUnresolved,
+        _ => IntakeSubmitOutcome.Unavailable,
+    };
+
+    /// <summary>
+    /// The ordinary container of a row, or null when it is secure, fail-closed or unresolved: nothing is then copied. A reply filed to the very
+    /// request it replies on (<paramref name="backTo"/>) belongs where the request does, which was asked already.
+    /// </summary>
+    private async Task<string?> MailContainerAsync(string entity, Guid id, CancellationToken ct, Guid? backTo = null)
+    {
+        if (backTo is { } request
+            && (await RetrieveOrNullAsync(entity, id, [CommunicationRequest], ct).ConfigureAwait(false))
+                ?.GetAttributeValue<EntityReference>(CommunicationRequest)?.Id == request)
+        {
+            return string.Empty;
+        }
+
+        try
+        {
+            var decision = await _containers.ResolveForRecordAsync(entity, id, ct).ConfigureAwait(false);
+            if (decision.Outcome is ContainerDecisionOutcome.ResolvedFallback && !string.IsNullOrWhiteSpace(decision.ContainerId))
+            {
+                return decision.ContainerId;
+            }
+
+            _logger.LogWarning("Email submit: {Entity} {RecordId} has no ordinary container ({Outcome}); nothing is copied", entity, id, decision.Outcome);
+        }
+        catch (SdapProblemException problem) when (problem.StatusCode < 500)
+        {
+            _logger.LogWarning("Email submit: {Entity} {RecordId}: its container was refused ({Code}); nothing is copied", entity, id, problem.Code);
+        }
+
+        return null;
+    }
+
     /// <summary>
     /// The request has the submission's type. Owner decision 2026-12-10: the run of an untyped submission writes the type it inferred onto
     /// the request, so a repeat of that submission (no type) finds the type its own run inferred, and is still the same request. A TYPED
@@ -315,10 +504,11 @@ public class IntakeRequestSubmitService
     };
 
     /// <summary>
-    /// Creates the request with its primary key as the application, owned by the acting user's team. A duplicate-key answer (a concurrent twin of
+    /// Creates the request with its primary key as the application, owned by the resolved team (the acting user's, or the mailbox's). A duplicate-key answer (a concurrent twin of
     /// the same click) is taken as ours: the row is re-read. Returns the owner refusal code, or null when the request exists.
     /// </summary>
-    private async Task<string?> CreateRequestAsync(IntakeSubmission submission, Guid requestId, RecordOwnerResolution owner, CancellationToken ct)
+    private async Task<string?> CreateRequestAsync(
+        Guid requestId, string name, int? requestType, RecordOwnerResolution owner, IReadOnlyDictionary<string, object>? more, CancellationToken ct)
     {
         if (!owner.IsOwned)
         {
@@ -328,13 +518,18 @@ public class IntakeRequestSubmitService
 
         var row = new Entity(RequestEntity, requestId)
         {
-            [RequestName] = RequestNameOf(submission.File.FileName),
+            [RequestName] = name,
             [RequestDirection] = new OptionSetValue(DirectionInbound),
             ["ownerid"] = new EntityReference("team", owner.OwningTeamId!.Value),
         };
-        if (submission.RequestType is { } type)
+        if (requestType is { } type)
         {
             row[IntakeRunStore.RequestType] = new OptionSetValue(type);
+        }
+
+        foreach (var (column, value) in more ?? new Dictionary<string, object>())
+        {
+            row[column] = value;
         }
 
         try
@@ -385,9 +580,9 @@ public class IntakeRequestSubmitService
     /// code (nothing uploaded), or null.
     /// </summary>
     private async Task<string?> EnsureDocumentAsync(
-        IntakeSubmission submission, Guid requestId, Guid documentId, string containerId, string? correlationId, CancellationToken ct)
+        Guid requestId, Guid documentId, string containerId, IntakeSubmitFile file, string storedName, string? callerObjectId, string source,
+        string? correlationId, CancellationToken ct)
     {
-        var file = submission.File;
         var existing = await RetrieveOrNullAsync(IntakeRunStore.DocumentEntity, documentId, [IntakeRunStore.DocumentRequest, HasFileColumn], ct).ConfigureAwait(false);
         if (existing is not null && existing.GetAttributeValue<EntityReference>(IntakeRunStore.DocumentRequest)?.Id != requestId)
         {
@@ -402,9 +597,9 @@ public class IntakeRequestSubmitService
                 RecordOwnershipContext.ForRow(
                     IntakeRunStore.DocumentEntity,
                     [new(IntakeRunStore.DocumentRequest, new RecordOwnershipParent(RequestEntity, requestId))],
-                    callerObjectId: Guid.TryParse(submission.Caller.ObjectId, out var oid) ? oid : null)
+                    callerObjectId: Guid.TryParse(callerObjectId, out var oid) ? oid : null)
                 with
-                { RequestedBy = RecordRequester.OfObjectId(submission.Caller.ObjectId) }, ct).ConfigureAwait(false);
+                { RequestedBy = RecordRequester.OfObjectId(callerObjectId) }, ct).ConfigureAwait(false);
             if (!owner.IsOwned)
             {
                 _logger.LogWarning("Submit: request {RequestId}: no owner resolved for its document ({ReasonCode}); nothing uploaded", requestId, owner.RefusalCode);
@@ -412,7 +607,7 @@ public class IntakeRequestSubmitService
             }
 
             // A flat path (no folder segment), unique to this request and file: a retry replaces its own copy and nothing else's.
-            var uploadPath = SpeUploadPath.SanitizeFileName($"intake-{requestId:N}_{file.FileName}");
+            var uploadPath = SpeUploadPath.SanitizeFileName(storedName);
             using (var stream = new MemoryStream(file.Content, writable: false))
             {
                 handle = await _files.UploadSmallAsync(containerId, uploadPath, stream, ConflictBehavior.Replace, ct).ConfigureAwait(false)
@@ -467,7 +662,7 @@ public class IntakeRequestSubmitService
             await PostUploadFollowUp.QueueIndexingAndProfileAsync(
                 "ServiceRequest", requestId, documentId.ToString(),
                 new PostUploadFilePointers(containerId, handle.Id, file.FileName, file.Content.LongLength, handle.WebUrl),
-                file.ContentType, DocumentSource, "[INTAKE-SUBMIT]", _indexing, _jobs,
+                file.ContentType, source, "[INTAKE-SUBMIT]", _indexing, _jobs,
                 CorrelationFor(correlationId, documentId), _logger).ConfigureAwait(false);
         }
 

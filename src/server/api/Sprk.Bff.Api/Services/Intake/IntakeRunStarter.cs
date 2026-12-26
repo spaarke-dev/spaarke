@@ -94,14 +94,14 @@ public class IntakeRunStarter
     /// Creates the run and sends it (steps 1-4 above). Never throws: every fault, the caller's cancellation included, is an outcome.
     /// </summary>
     /// <param name="content">The run's content document ids (subjects first, then any listed content).</param>
-    /// <param name="seed">What the door decided before the run starts.</param>
+    /// <param name="seed">What the door decided before the run starts; null when it decided nothing (the run selects its subjects).</param>
     /// <param name="initiatedBy">The systemuser the run records as its initiator; null for a door with no internal person.</param>
     /// <param name="isSameSubmission">The door's test of an existing run: true when it is this submission's own run (a retry or a concurrent twin).</param>
     public virtual async Task<IntakeRunStartResult> CreateAndSendAsync(
         IntakeRunPass pass,
         Guid requestId,
         IReadOnlyList<Guid> content,
-        IntakeRunSeed seed,
+        IntakeRunSeed? seed,
         Guid? initiatedBy,
         Func<IntakeRunSnapshot, bool> isSameSubmission,
         string correlation,
@@ -164,6 +164,33 @@ public class IntakeRunStarter
 
             return IntakeRunStartResult.Unavailable(runId);
         }
+    }
+
+    /// <summary>
+    /// Task 040: creates the run and HOLDS it at Receive with <paramref name="code"/> instead of sending it, for a run that must wait for another
+    /// run of its request. It is not made the request's current run. A repeat finds it held (or re-driven) and changes nothing. Faults propagate.
+    /// </summary>
+    public virtual async Task<IntakeRunStartResult> CreateHeldAsync(
+        IntakeRunPass pass, Guid requestId, IReadOnlyList<Guid> content, IntakeRunSeed? seed, string code, string correlation, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(pass);
+        ArgumentException.ThrowIfNullOrWhiteSpace(code);
+
+        var runId = IntakeRunStore.RunIdFor(requestId, pass.PassKey);
+        try
+        {
+            await _store.TryCreateRunAsync(requestId, pass.PassKey, content, correlation, initiatedBy: null, ct, seed).ConfigureAwait(false);
+        }
+        catch (IntakeRunOwnerRefusedException ex)
+        {
+            _logger.LogWarning("{Door} submit: request {RequestId} run {RunId} not created: no owner resolved ({ReasonCode})",
+                pass.Label, requestId, runId, ex.RefusalCode);
+            return IntakeRunStartResult.OwnerUnresolved(runId);
+        }
+
+        return await HoldUnsentRunAsync(pass, requestId, runId, code: code).ConfigureAwait(false)
+            ? IntakeRunStartResult.Accepted(runId)
+            : IntakeRunStartResult.Unavailable(runId);
     }
 
     /// <summary>
@@ -304,8 +331,10 @@ public class IntakeRunStarter
     /// not written; the run then stays Pending and unclaimed, and a repeated submit sends it.
     /// </returns>
     /// <param name="isSameSubmission">The door's test, where the run may be a concurrent submit's; null when the run is known to be this submit's.</param>
+    /// <param name="code">Why the run is held (<see cref="IntakeRunCodes"/>).</param>
     private async Task<bool> HoldUnsentRunAsync(
-        IntakeRunPass pass, Guid requestId, Guid runId, Func<IntakeRunSnapshot, bool>? isSameSubmission = null)
+        IntakeRunPass pass, Guid requestId, Guid runId, Func<IntakeRunSnapshot, bool>? isSameSubmission = null,
+        string code = IntakeRunCodes.EnqueueFailed)
     {
         bool IsThisSubmits(IntakeRunSnapshot run) => IsThisRequestsRun(run, requestId) && (isSameSubmission is null || isSameSubmission(run));
 
@@ -360,21 +389,21 @@ public class IntakeRunStarter
             await _store.WriteRunAsync(
                 runId,
                 claimOwner,
-                s => s.Held = new IntakeRunHold(IntakeRunStage.Receive.ToString(), IntakeRunCodes.EnqueueFailed, _time.GetUtcNow()),
+                s => s.Held = new IntakeRunHold(IntakeRunStage.Receive.ToString(), code, _time.GetUtcNow()),
                 new Dictionary<string, object>
                 {
                     [IntakeRunStore.RunCurrentStage] = IntakeRunStage.Receive.ToString(),
-                    [IntakeRunStore.RunErrorCode] = IntakeRunCodes.EnqueueFailed,
-                    [IntakeRunStore.RunErrorMessage] = IntakeRunJobHandler.AttentionText(runId, IntakeRunStage.Receive, IntakeRunCodes.EnqueueFailed, null),
+                    [IntakeRunStore.RunErrorCode] = code,
+                    [IntakeRunStore.RunErrorMessage] = IntakeRunJobHandler.AttentionText(runId, IntakeRunStage.Receive, code, null),
                 },
                 release: true,
                 budget.Token).ConfigureAwait(false);
-            _logger.LogWarning("{Door} submit: run {RunId} held at {Stage} ({ReasonCode})", pass.Label, runId, IntakeRunStage.Receive, IntakeRunCodes.EnqueueFailed);
+            _logger.LogWarning("{Door} submit: run {RunId} held at {Stage} ({ReasonCode})", pass.Label, runId, IntakeRunStage.Receive, code);
             return true;
         }
         catch (Exception ex)
         {
-            _logger.LogWarning("{Door} submit: run {RunId}: the hold after a failed send was not written ({ExceptionType})", pass.Label, runId, ex.GetType().Name);
+            _logger.LogWarning("{Door} submit: run {RunId}: the hold ({ReasonCode}) was not written ({ExceptionType})", pass.Label, runId, code, ex.GetType().Name);
             if (owner is not null)
             {
                 // 021a finding 1: the hold took the claim and its write failed. Left in place, the claim keeps every later submit from
