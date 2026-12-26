@@ -262,7 +262,7 @@ public sealed class H8GraphReplicationRetryTests
     [Fact]
     public async Task Verify_ClientSideTimeout_IsRetried_ThenATransientFailure()
     {
-        var graph = new SequencedGraph { Delay = TimeSpan.FromSeconds(5) }.Queue("GET", Resp(HttpStatusCode.OK, "{}"));
+        var graph = new SequencedGraph { Delay = TimeSpan.FromMinutes(1) }.Queue("GET", Resp(HttpStatusCode.OK, "{}"));
 
         var result = await Verify(graph, retryCount: 2, graphRequestTimeout: TimeSpan.FromMilliseconds(50));
 

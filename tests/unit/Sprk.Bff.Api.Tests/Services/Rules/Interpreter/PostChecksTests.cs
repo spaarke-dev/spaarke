@@ -88,6 +88,50 @@ public class PostChecksTests
         result.Fields.Single(f => f.Name == "assetNumber").Span.Should().Be(new DocketSourceSpan(0, "email.subject", "FW: ".Length, "FW: ".Length + number.Length));
     }
 
+    [Fact]
+    public void AnActionTypeQuoteInTheSubjectAndTheAttachmentThatHoldsTheDate_IsYellowAtMost_AndPointsAtTheAttachment()
+    {
+        var result = Decide(Answer(), Email($"FW: {Quote}", "Please see the attached notice.", ("attachment.0", "Cover sheet"), ("attachment.1", Body)));
+
+        result.FailedChecks.Should().BeEmpty();
+        result.Band.Should().Be(ConfidenceBand.Yellow, "even at a perfect score");
+        var start = Body.IndexOf(Quote, StringComparison.Ordinal);
+        result.ActionTypeSpan.Should().Be(new DocketSourceSpan(3, "attachment.1", start, start + Quote.Length));
+    }
+
+    [Fact]
+    public void ThatRepeat_WithTheDateInTheBody_IsRed() =>
+        FailsOnly(Decide(Answer(), Email($"FW: {Quote}", Body.Replace(Quote, ""), ("attachment.0", Quote))), PostCheckCodes.QuoteInSeveralParts);
+
+    [Fact]
+    public void ThatRepeat_WithTheDateInAnotherAttachment_IsRed() =>
+        FailsOnly(
+            Decide(Answer(), Email($"FW: {Quote}", "", ("attachment.0", Quote), ("attachment.1", Body.Replace(Quote, "")))), PostCheckCodes.QuoteInSeveralParts);
+
+    [Fact]
+    public void ThatRepeat_WithTheDateInTheSubjectToo_IsRed() =>
+        FailsOnly(
+            Decide(Answer(), Email($"FW: {Quote} {Answer().GetProperty("baseDateQuote").GetString()}", "", ("attachment.0", Body))), PostCheckCodes.QuoteInSeveralParts);
+
+    [Fact]
+    public void ThatRepeat_InASecondAttachment_IsRed() =>
+        FailsOnly(Decide(Answer(), Email($"FW: {Quote}", "", ("attachment.0", Body), ("attachment.1", Quote))), PostCheckCodes.QuoteInSeveralParts);
+
+    [Theory]
+    [InlineData("FW: ")]
+    [InlineData("FW: " + Quote)]
+    public void ThatRepeat_InTheBody_IsRed(string subject) =>
+        FailsOnly(Decide(Answer(), Email(subject, Quote, ("attachment.0", Body))), PostCheckCodes.QuoteInSeveralParts);
+
+    [Fact]
+    public void ThatRepeat_InAPartThatIsNoAttachment_IsRed() =>
+        FailsOnly(Decide(Answer(), Email($"FW: {Quote}", "", ("document", Body))), PostCheckCodes.QuoteInSeveralParts);
+
+    private static DocketInterpretationRequest Email(string subject, string body, params (string Name, string Text)[] others) => Item() with
+    {
+        Parts = [new("email.subject", subject), new("email.body", body), .. others.Select(o => new DocketSourcePart(o.Name, o.Text))],
+    };
+
     /// <summary>The item with a passage of its body repeated in its subject, which comes first.</summary>
     private static DocketInterpretationRequest Repeated(string passage) =>
         Item() with { Parts = [new DocketSourcePart("email.subject", $"FW: {passage}"), new DocketSourcePart("email.body", Body)] };
