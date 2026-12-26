@@ -4,8 +4,8 @@ using Microsoft.Extensions.Logging;
 using Spaarke.Rules.Model;
 using Sprk.Bff.Api.Infrastructure.Cache;
 using Sprk.Bff.Api.Services.Rules.Connectors;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Intake.Gate;
-using Sprk.Bff.Api.Tests.Services.Rules.Connectors.Odp;
 using Sprk.Bff.Api.Tests.Services.Rules.Intake.Gate;
 using Xunit;
 
@@ -62,8 +62,65 @@ public class ConnectorPollerTests
         Taken(await world.RunAsync()).Should().Be(0);
 
         world.Numbers.Clear();
-        Taken(await world.RunAsync()).Should().Be(0, "a number set back finds what was taken for it");
-        world.Store.All.Should().ContainSingle();
+        var setBack = await world.RunAsync();
+        setBack.Unchanged.Should().Be(1, "a number set back starts a new window, and the candidate already cites the event");
+        (setBack.Created, setBack.Merged, setBack.Success).Should().Be((0, 0, true));
+        world.Store.All.Should().ContainSingle().Which.Sources.Should().HaveCount(2);
+        Taken(await world.RunAsync()).Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData(nameof(CandidateState.Dismissed), false)]
+    [InlineData(nameof(CandidateState.Corrected), true)]
+    [InlineData(nameof(CandidateState.Confirmed), false)]
+    public async Task A_number_set_back_brings_no_second_candidate_and_no_new_report_for_a_decided_one(string state, bool otherDate)
+    {
+        var world = new PollerWorld(rights: 1);
+        await world.RunAsync();
+        world.Numbers[R(1)] = "99990001";
+        await world.RunAsync();
+        var held = world.Store.All.Single();
+        await world.Store.ReplaceAsync(
+            held with
+            {
+                State = Enum.Parse<CandidateState>(state),
+                OfficeDate = otherDate ? held.OfficeDate.AddDays(-1) : held.OfficeDate,
+                Original = otherDate ? held : null,
+            },
+            held.Version,
+            CancellationToken.None);
+
+        world.Numbers.Clear();
+        var setBack = await world.RunAsync();
+
+        setBack.Unchanged.Should().Be(1);
+        setBack.DecidedForEarlierNumber.Should().Be(0);
+        setBack.Success.Should().BeTrue();
+        world.Store.All.Should().ContainSingle().Which.State.ToString().Should().Be(state);
+    }
+
+    [Fact]
+    public async Task Cache_keys_and_the_cache_s_own_log_hold_the_right_and_no_hash_of_its_number()
+    {
+        var kept = new Microsoft.Extensions.Caching.Memory.MemoryDistributedCacheOptions();
+        var bytes = new Microsoft.Extensions.Caching.Distributed.MemoryDistributedCache(Microsoft.Extensions.Options.Options.Create(kept));
+        using var log = new LogSink();
+        using var logs = new LoggerFactory([log]);
+        var ids = new List<string>();
+        var cache = new FaultableCache(new TenantCache(bytes, logs.CreateLogger<TenantCache>())) { AfterSet = ids.Add };
+        var store = new ConnectorCursorStore(cache);
+        var asset = new WatchedAsset(R(1), Number(1), null, null, false);
+
+        await store.WriteAsync(Connector, asset, new ConnectorCursor(asset.NumberHash, new DateOnly(2026, 1, 1), []), CancellationToken.None);
+        await store.WriteCountedAsync(Connector, asset, ["ABC|20260930"], CancellationToken.None);
+        // A value of another shape under the same keys: the cache logs the whole key and answers "nothing".
+        foreach (var id in ids.ToList())
+            await cache.SetAsync(EvaluateActionJobHandler.TenantKey, ConnectorCursorStore.Resource, id, ConnectorCursorStore.Version, "unreadable");
+
+        (await store.ReadAsync(Connector, asset, CancellationToken.None)).Should().BeNull();
+        (await store.ReadCountedAsync(Connector, asset, CancellationToken.None)).Should().BeEmpty();
+        log.Entries.Where(e => e.Contains(R(1).ToString("N"), StringComparison.Ordinal)).Should().HaveCount(2);
+        log.Entries.Concat(ids).Should().NotContain(e => e.Contains(asset.NumberHash, StringComparison.Ordinal));
     }
 
     [Theory]
@@ -224,7 +281,7 @@ public class ConnectorPollerTests
     {
         var world = new PollerWorld(rights: 4);
         using var stop = new CancellationTokenSource();
-        world.Cache.AfterSet = id => { if (id.Contains($":right:{R(2):N}.", StringComparison.Ordinal)) stop.Cancel(); };
+        world.Cache.AfterSet = id => { if (id.Contains($":right:{R(2):N}", StringComparison.Ordinal)) stop.Cancel(); };
 
         await FluentActions.Awaiting(() => world.RunAsync(stop.Token)).Should().ThrowAsync<OperationCanceledException>();
 
@@ -311,7 +368,7 @@ public class ConnectorPollerTests
     public async Task A_cursor_store_fault_ends_the_run_and_it_does_not_succeed(string fault)
     {
         var world = new PollerWorld(rights: 3);
-        bool OfRight2(string id) => id.Contains($":right:{R(2):N}.", StringComparison.Ordinal);
+        bool OfRight2(string id) => id.Contains($":right:{R(2):N}", StringComparison.Ordinal);
         if (fault == "read")
             world.Cache.FailGet = OfRight2;
         else
@@ -444,7 +501,7 @@ public class ConnectorPollerTests
         {
             _rights = rights;
             _logs = new LoggerFactory([Log]);
-            Cache = new FaultableCache(OdpWorld.NewCache());
+            Cache = new FaultableCache(FeedWorld.NewCache());
             Cursors = new ConnectorCursorStore(Cache);
         }
 

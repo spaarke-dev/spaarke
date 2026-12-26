@@ -429,7 +429,7 @@ internal sealed class ConnectorPoller
                 continue;
             }
 
-            var key = FormattableString.Invariant($"{officeEvent.Code}|{officeEvent.Date:yyyyMMdd}");
+            var key = officeEvent.Key;
             if (seen.Contains(key))
                 continue;
 
@@ -466,7 +466,8 @@ internal sealed class ConnectorPoller
                     continue;
             }
 
-            if (DecidedForEarlierNumber(connectorId, asset, signal, result.Candidate))
+            // Unchanged: the candidate already cites this event, so it was reported, if it had to be, when it joined.
+            if (result.State != IntakeState.Unchanged && DecidedForEarlierNumber(connectorId, asset, signal, result.Candidate))
             {
                 summary.DecidedForEarlierNumber++;
                 _logger.LogWarning(
@@ -488,7 +489,7 @@ internal sealed class ConnectorPoller
             if (stored is not null && !took)
                 return Taken.Done;
 
-            var cursor = new ConnectorCursor(since, [.. seen.Order(StringComparer.Ordinal)]);
+            var cursor = new ConnectorCursor(asset.NumberHash, since, [.. seen.Order(StringComparer.Ordinal)]);
             if (!took && !run.StoreTook)
                 run.FirstWindows.Add((asset, cursor));
             else

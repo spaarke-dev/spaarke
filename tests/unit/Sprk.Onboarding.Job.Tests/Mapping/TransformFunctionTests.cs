@@ -62,7 +62,7 @@ public sealed class TransformFunctionTests : IDisposable
     [Fact]
     public void Names_AreTheClosedListOfR1() => _fixture.Functions.Names.Should().BeEquivalentTo(
         "copy", "constant", "concat", "split", "trim", "upper", "lower", "parse_date", "parse_number", "parse_bool",
-        "normalise_identifier", "source_key", "parent_key");
+        "normalise_identifier", "source_key", "parent_key", "code_list");
 
     [Theory]
     [InlineData("copy", " a ", " a ")]
