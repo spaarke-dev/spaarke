@@ -430,7 +430,9 @@ describe('sending', () => {
   });
 
   it("knows every word of the server's for it", () => {
-    const words = [...byHand.matchAll(/internal const string (?:NeverPlanned|EndedNotPaid|NotTaken|NotConfirmed) = "(\w+)"/g)];
+    const words = [
+      ...byHand.matchAll(/internal const string (?:NeverPlanned|EndedNotPaid|NotTaken|NotConfirmed) = "(\w+)"/g),
+    ];
     expect(words.map(m => m[1])).toEqual(['never_planned', 'ended_not_paid', 'not_taken', 'not_confirmed']);
   });
 

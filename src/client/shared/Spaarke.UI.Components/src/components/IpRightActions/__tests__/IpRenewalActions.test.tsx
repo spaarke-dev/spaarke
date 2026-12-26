@@ -203,21 +203,24 @@ describe('Close period', () => {
   it.each([
     ['never_planned', 'The rules engine never planned this period, so there was no Task to close.'],
     ['ended_not_paid', "This renewal period ended without payment, so its Task can't be closed as paid."],
-  ])('a final answer about the Tasks (%s) is said, and nothing of a next period or another try', async (followUp, text) => {
-    const { posts, onClose } = renderPage({
-      action: 'close',
-      previews: [response(200, closeBody())],
-      changes: [response(200, { followsWithDailyCheck: true, followUp })],
-    });
-    await confirmClose();
-    await press('Close period');
-    expect((await screen.findByRole('alert')).textContent).toBe(`The period is closed${text}`);
-    expect(button('Send again')).toBeNull();
-    expect(onClose).not.toHaveBeenCalled();
-    await press('Close');
-    expect(onClose).toHaveBeenCalledTimes(1);
-    expect(posts).toHaveLength(1);
-  });
+  ])(
+    'a final answer about the Tasks (%s) is said, and nothing of a next period or another try',
+    async (followUp, text) => {
+      const { posts, onClose } = renderPage({
+        action: 'close',
+        previews: [response(200, closeBody())],
+        changes: [response(200, { followsWithDailyCheck: true, followUp })],
+      });
+      await confirmClose();
+      await press('Close period');
+      expect((await screen.findByRole('alert')).textContent).toBe(`The period is closed${text}`);
+      expect(button('Send again')).toBeNull();
+      expect(onClose).not.toHaveBeenCalled();
+      await press('Close');
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(posts).toHaveLength(1);
+    }
+  );
 
   it('Tasks that were not updated: "Send again" sends the identical request, and the period stays closed when that fails', async () => {
     const notTaken = { followsWithDailyCheck: true, followUp: 'not_taken' };
