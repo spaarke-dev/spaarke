@@ -92,6 +92,8 @@ public sealed class OdpSecureRightTests
 
         world.Office.Numbers.Should().Equal(WatchedNumber);
         LeftOut(result).Should().Be(1);
+        world.RecheckQueries.Should().ContainSingle("the first read left the other right out already")
+            .Which.Criteria.Conditions.Single(c => c.AttributeName == "sprk_iprightid").Values.Should().Equal(Right);
     }
 
     [Theory]

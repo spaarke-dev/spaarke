@@ -25,7 +25,8 @@ namespace Sprk.Bff.Api.Services.Rules.Connectors;
 /// <para><b>Asked again before a request.</b> Shortly before every request, the retry included, the run asks again whether the right is still
 /// to be asked about, for a small group of the next rights together (<see cref="RecheckGroup"/>). An answer counts until
 /// <see cref="RecheckLife"/> after its read began, the client's wait before sending included. A right that does not come back with the same
-/// number and type, or whose check could not be made, is counted as left out: its cursor and the resume point stay as they were.</para>
+/// number and type, or whose check could not be made, is counted as left out: its cursor stays as it was and it does not move the resume point; a later right
+/// that is asked about does, and then this one waits until its turn comes round again.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: the sweeps page Dataverse rows and write through the engine
 /// writer; <c>OfficeNoticeProcessor</c> handles one email. (2) Extension: neither polls an outside feed with a cursor and a back-off.
 /// (3) Cost of doing nothing: 502 and 503 each write this loop, and their cursor and 429 rules drift.</para>
@@ -45,7 +46,7 @@ internal sealed class ConnectorPoller
     /// <summary>A run of at least this many requests, every one answered "no record", did not succeed: the office's API may have changed.</summary>
     internal const int AllNoRecordMinimum = 5;
 
-    /// <summary>The longest time from the start of the check of a right to a request that names it.</summary>
+    /// <summary>The longest time from the start of the check of a right to the start of a request that names it. The connection is set up within the client's timeout.</summary>
     internal static readonly TimeSpan RecheckLife = TimeSpan.FromMinutes(2);
 
     /// <summary>
