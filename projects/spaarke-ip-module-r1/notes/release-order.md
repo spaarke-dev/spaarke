@@ -20,7 +20,7 @@ Agreed with uac-r2, provisioning-r1 and rules-engine-r1, 2026-12-25. This text g
 2. **Spaarke BFF-Managed Field Readers:** every business unit's default team is a member, except the reserved units' (the Ontology writer's and External Collaborators), which hold no profile.
 3. **Spaarke BFF-Managed Field Writers:** the BFF's application users are members, all of them and nobody else.
 4. **Spaarke Ontology Writer IP Right Writers:** the Ontology writer's application user is the one member. The profile is in SpaarkeMaster since 1.5.0.0.
-5. The memberships are read back before the import starts; after it, `Set-IpFieldSecurity.ps1 -Target IpRightStatus -Verify` passes.
+5. The memberships are read back before the import starts; after it, `Set-IpFieldSecurity.ps1 -Target IpRightStatus -Verify` exits 0. Exit 3 ("NOT CHECKED: no holder") is accepted for a release run while nobody but a System Administrator holds the role that it names, and the run's record names it; "Customers", step 6, then applies.
 
 An environment without the IP module follows "Customers" below: all steps in one maintenance window, and the IP roles are given last.
 
@@ -34,10 +34,13 @@ Steps 1 to 5 in one maintenance window.
 0. Before the import: the control plane contains #4559. Find who already holds one of the two IP roles, and settle that.
 1. Import SpaarkeMaster 1.6.0.0: the columns, the column security, the profiles' permissions.
 2. Profile memberships: the BFF's application users, the Ontology writer in its own profile, and every business unit's default team, except the reserved units', is on the reader profile. Read back.
-3. The release's field-security check (`-Verify`, every secured target) passes, and the memberships are read back, not only set.
+3. The release's field-security check (`-Verify`, every secured target) exits 0 or 3, and the memberships are read back, not only set. Exit 3 ("NOT CHECKED: no holder") is accepted for a release run until step 6, and the run's record names it.
 4. The BFF with the IP module, and its web pages.
 5. Read-back of the live BFF.
-6. Only then people get Spaarke IP User and Spaarke IP Administrator.
+6. Only then people get Spaarke IP User and Spaarke IP Administrator. Required:
+   - **A release with all four targets.** SpaarkeMaster 1.6.0.0 alone does not make an environment ready for the IP module. Nobody gets either role in a customer environment until a release holds all four targets of `scripts/Set-IpFieldSecurity.ps1` and `-Verify` passes for each: no FAIL before the first role is given, exit 0 right after, as follows.
+   - **Before the first IP role is given:** part 1 of `-Verify` again for each target: exit 0 or 3, no FAIL.
+   - **Right after the first holder of each role, and before that person works with it:** the full `-Verify` for each target, with exit 0. If it fails, the role is taken back.
 
 Notes:
 - The platform's customizer and administrator roles reach every table in any environment. That is no reason to wait with a step.

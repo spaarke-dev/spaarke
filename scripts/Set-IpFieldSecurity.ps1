@@ -38,11 +38,19 @@
     content or definition. Forms, views and business process flows are listed as information: they show a secured column read-only. The
     output holds counts, column names and the technical names or ids of components; it never names a person, a team or a business unit.
 
-    -VERIFY fails unless: every column is secured; the reader and writer profiles hold exactly their permissions; no other profile
-    grants create or update; each writer profile is held by its named application users and nobody else; the platform answers that the
-    writer application users and every holder of Spaarke IP User and Spaarke IP Administrator can read each column; and every column
-    that a change compares with the caller's own read (ComparedOnTheCallersRead in the list) is not secured. Each of the two roles needs at
-    least one enabled holder who is not a System Administrator.
+    -VERIFY has two parts.
+      Part 1, always: every column is secured; the reader and writer profiles hold exactly their permissions; no other profile grants
+        create or update; each writer profile is held by its named application users and nobody else; the platform answers that the writer
+        application users can read each column; every column that a change compares with the caller's own read (ComparedOnTheCallersRead
+        in the list) is not secured; and the roles Spaarke IP User and Spaarke IP Administrator exist.
+      Part 2, per role: the platform answers that every enabled holder, directly or through a team, who is not a System Administrator can
+        read each column. A role without such a holder is reported as "NOT CHECKED: no holder", and Read is not asked for it.
+    EXIT CODES of -Verify:
+      0  both parts passed, for both roles.
+      1  at least one FAIL or MISSING, a read that failed included; also when a role was not checked.
+      3  no FAIL, but at least one role was not checked. Required next: -Verify again, with no FAIL, before the first IP role is given in
+         the environment; then the full -Verify with exit code 0 right after the first holder of each role and before that person works
+         with it. If it fails, the role is taken back.
 
     ORDER, per target: deploy the build the target needs -> dry run, every precondition OK -> the owner's go -> -Apply with the
     confirmation switch -> -Verify. IpRenewalRow comes after the key removal. While a column is being secured, only a System Administrator
@@ -104,7 +112,8 @@
     Write mode. Without it the script never writes.
 
 .PARAMETER Verify
-    Read-only check with a pass/fail exit code (1 names each gap). Cannot be combined with -Apply or -Revert.
+    Read-only check: exit code 0, 1 (names each gap) or 3 (no gap, but an IP role has no holder to ask); see EXIT CODES above. Cannot be
+    combined with -Apply or -Revert.
 
 .PARAMETER Revert
     Makes this target's columns, and no others, not field-secured again, and publishes. A dry run unless -Apply is also passed. The

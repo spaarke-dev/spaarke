@@ -59,7 +59,9 @@ BeforeAll {
             Put = @{}; PublishFails = $false; DeleteFails = $false; RowsGoWithTheSecurity = $false
             # Reads of IsSecured: Unreadable faults; Empty answers without a value; EmptyAfterWrite does so once the column was written.
             Unreadable = @(); Empty = @(); EmptyAfterWrite = @()
-            IpAdminTeams = @('ops'); RolesMissing = @()
+            IpAdminTeams = @('ops'); IpUserTeams = @(); RolesMissing = @()
+            # Reads (patterns of the path) that fault, and that answer without a list. Asked: whose rights the script asked the platform for.
+            FailRead = $null; NoList = $null; Asked = [System.Collections.Generic.List[string]]::new()
         }
         $w.OntologyUsers = @($w.Ontology)
         $w.ReaderTeams = [System.Collections.Generic.List[string]]@($w.RootTeam, $w.UnitTeam)
@@ -140,6 +142,8 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
                 throw "Test: unexpected write ($Method $path)."
             }
 
+            if ($w.FailRead -and $path -match $w.FailRead) { throw "read refused: $path" }
+            if ($w.NoList -and $path -match $w.NoList) { return 'a page that is no list' }
             $answerOf = { param($path)
                 $userName = { param($id) switch ($id) { $w.Bff { 'Bea Backend' } $w.Ontology { 'Ontology App' } default { 'Mallory' } } }
                 switch -Regex ($path) {
@@ -184,12 +188,14 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
                         return @{ value = @(if ($Matches[1] -eq $w.Bff -and $w.BffAdmin -eq 'Team') { & $row @{ teamid = 'ops'; teamroles_association = @(& $row @{ name = 'System Administrator'; _roletemplateid_value = $null }) } }) }
                     }
                     '^roles\(Spaarke IP User\)/systemuserroles_association' { return @{ value = @($w.IpUsers | ForEach-Object { & $row $_ }) } }
+                    '^roles\(Spaarke IP User\)/teamroles_association' { return @{ value = @($w.IpUserTeams | ForEach-Object { & $row @{ teamid = $_; name = 'Ops Team' } }) } }
                     '^roles\(Spaarke IP Administrator\)/systemuserroles_association' { return @{ value = @() } }
                     '^roles\(Spaarke IP Administrator\)/teamroles_association' { return @{ value = @($w.IpAdminTeams | ForEach-Object { & $row @{ teamid = $_; name = 'Ops Team' } }) } }   # held through a team
                     '^roles\(.*/teamroles_association' { return @{ value = @() } }
                     '^teams\(ops\)/teammembership_association' { return @{ value = @(& $row @{ systemuserid = $w.IpAdmin; fullname = 'Ada Administrator'; isdisabled = $false }) } }
                     '^systemusers\(([0-9a-f-]+)\)/Microsoft\.Dynamics\.CRM\.RetrievePrincipalAttributePrivileges\(\)' {
                         $who = $Matches[1]
+                        $w.Asked.Add($who)
                         return & $row @{ AttributePrivileges = @($w.Pairs | ForEach-Object { & $row @{ AttributeId = "id-$_"; CanRead = $(if ($w.Masked[$who] -eq $_) { 0 } else { 4 }) } }) }
                     }
                     '^sprk_recordtype_refs\?' { return @{ value = @('sprk_iprenewal', 'sprk_ipright', 'sprk_ipfamily', 'sprk_event' | ForEach-Object { & $row @{ sprk_recordtype_refid = "type-$_"; sprk_recordlogicalname = $_ } }) } }
@@ -308,6 +314,14 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             $r = Invoke-Script $Name @{ Verify = $true }
             $r.ExitCode | Should -Be 1
             $r.Output | Should -Match ('MISSING\s+' + [regex]::Escape($w.Pairs[0]) + ' is NOT field-secured')
+            $w.Writes.Count | Should -Be 0
+        }
+        It '-Verify ends with 3, not 0 and not 1, while nobody holds either IP role' {
+            $w = Reset-World $Name 'Locked'; $w.IpUsers = @(); $w.IpAdminTeams = @()
+            $r = Invoke-Script $Name @{ Verify = $true }
+            $r.Error | Should -BeNullOrEmpty
+            $r.ExitCode | Should -Be 3
+            $r.Output | Should -Not -MatchExactly 'PASS'
             $w.Writes.Count | Should -Be 0
         }
         It 'where an import already did the work, the dry run has nothing to do, -Apply writes no column and no row, and -Verify passes' {
@@ -511,16 +525,72 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
                 $r.Output | Should -Not -Match 'FAIL\s+sprk_ipright\.sprk_lifecycle'
             }
         }
-        It '-Verify fails when nobody but administrators holds <Role>: <Case> (must fire)' -ForEach @(
-            @{ Role = 'Spaarke IP User'; Case = 'an administrator only'; Change = { param($w) $w.IpUsers = @($w.IpUsers[1]) } }
-            @{ Role = 'Spaarke IP User'; Case = 'a disabled holder only'; Change = { param($w) $w.IpUsers = @(@{ systemuserid = $w.User; fullname = 'Uma User'; isdisabled = $true }) } }
-            @{ Role = 'Spaarke IP Administrator'; Case = 'no holder'; Change = { param($w) $w.IpAdminTeams = @() } }
-            @{ Role = 'Spaarke IP Administrator'; Case = 'the role is not there'; Change = { param($w) $w.RolesMissing = @('Spaarke IP Administrator') } }
+        It '-Verify ends with 3 and names each IP role it could not check: <Case>' -ForEach @(
+            @{ Case = 'nobody holds either role'; Unheld = @('Spaarke IP User', 'Spaarke IP Administrator'); Change = { param($w) $w.IpUsers = @(); $w.IpAdminTeams = @() } }
+            @{ Case = 'only a System Administrator holds IP User'; Unheld = @('Spaarke IP User'); Change = { param($w) $w.IpUsers = @($w.IpUsers[1]) } }
+            @{ Case = 'only a disabled user holds IP User'; Unheld = @('Spaarke IP User'); Change = { param($w) $w.IpUsers = @(@{ systemuserid = $w.User; fullname = 'Uma User'; isdisabled = $true }) } }
+            @{ Case = 'nobody holds IP Administrator'; Unheld = @('Spaarke IP Administrator'); Change = { param($w) $w.IpAdminTeams = @() } }
+        ) {
+            $w = Reset-World 'IpRightStatus' 'Locked'; & $Change $w
+            $r = Invoke-Script 'IpRightStatus' @{ Verify = $true }
+            $r.Error | Should -BeNullOrEmpty
+            $r.ExitCode | Should -Be 3
+            $r.Output | Should -Not -MatchExactly 'PASS'
+            $r.Output | Should -Not -Match '(?m)^\s+(FAIL|MISSING)\s'
+            foreach ($role in @{ Name = 'Spaarke IP User'; Holder = $w.User }, @{ Name = 'Spaarke IP Administrator'; Holder = $w.IpAdmin }) {
+                $isUnheld = $role.Name -in $Unheld
+                $r.Output -match "NOT CHECKED: no holder of $($role.Name) [^\r\n]*Read was not asked for this role" | Should -Be $isUnheld
+                $r.Output -match "OK\s+\S+ read by 1 of 1 $($role.Name) holders" | Should -Be (-not $isUnheld)
+                $w.Asked.Contains($role.Holder) | Should -Be (-not $isUnheld)
+            }
+            $w.Asked.Contains($w.Admin) | Should -BeFalse
+            $r.Output | Should -Match "(?m)^NOT COMPLETE \(exit code 3\): part 1 passed\. Not checked, because the role has no holder to ask: $($Unheld -join ', ')\."
+            $r.Output | Should -Match 'before the first IP role is given in this environment'
+            $r.Output | Should -Match 'the full -Verify with exit code 0, right after the first holder of each role and before that person works with it\. If it fails, the role is taken back'
+        }
+        It '-Verify asks a holder who has the role only through a team, and ends with 0' {
+            $w = Reset-World 'IpRightStatus' 'Locked'; $w.IpUsers = @(); $w.IpUserTeams = @('ops')
+            $r = Invoke-Script 'IpRightStatus' @{ Verify = $true }
+            $r.ExitCode | Should -Be 0
+            $r.Output | Should -Match 'PASS: '
+            $r.Output | Should -Not -Match 'NOT CHECKED'
+            foreach ($role in 'Spaarke IP User', 'Spaarke IP Administrator') { $r.Output | Should -Match "OK\s+sprk_ipright\.sprk_stageid read by 1 of 1 $role holders" }
+            $w.Asked.Contains($w.IpAdmin) | Should -BeTrue
+        }
+        It 'a gap ends with 1, also while a role was not checked: <Case> (must fire)' -ForEach @(
+            @{ Case = 'the holder of the other role cannot read'; Change = { param($w) $w.IpAdminTeams = @(); $w.Masked = @{ $w.User = 'sprk_ipright.sprk_stageid' } }; Pattern = 'FAIL\s+sprk_ipright\.sprk_stageid read by 0 of 1 Spaarke IP User holders without System Administrator: no'; Unheld = 'Spaarke IP Administrator' }
+            @{ Case = 'a column is not secured'; Change = { param($w) $w.IpUsers = @(); $w.Secured['sprk_ipright.sprk_stageid'] = $false }; Pattern = 'MISSING\s+sprk_ipright\.sprk_stageid is NOT field-secured'; Unheld = 'Spaarke IP User' }
+            @{ Case = 'the other role is not there'; Change = { param($w) $w.IpUsers = @(); $w.RolesMissing = @('Spaarke IP Administrator') }; Pattern = 'FAIL\s+Spaarke IP Administrator: the role is not in this environment'; Unheld = 'Spaarke IP User' }
         ) {
             $w = Reset-World 'IpRightStatus' 'Locked'; & $Change $w
             $r = Invoke-Script 'IpRightStatus' @{ Verify = $true }
             $r.ExitCode | Should -Be 1
-            $r.Output | Should -Match "FAIL\s+$Role holders without System Administrator: none"
+            $r.Output | Should -Match $Pattern
+            $r.Output | Should -Match "NOT CHECKED: no holder of $Unheld "
+            $r.Output | Should -Match 'FAIL \(1\):'
+            $r.Output | Should -Not -Match 'NOT COMPLETE'
+        }
+        It 'a role that is not there, or a read that fails, is a FAIL and never "not checked": <Case> (must fire)' -ForEach @(
+            @{ Case = 'IP User is not there'; Change = { param($w) $w.RolesMissing = @('Spaarke IP User') }; Pattern = 'FAIL\s+Spaarke IP User: the role is not in this environment' }
+            @{ Case = 'IP Administrator is not there'; Change = { param($w) $w.RolesMissing = @('Spaarke IP Administrator') }; Pattern = 'FAIL\s+Spaarke IP Administrator: the role is not in this environment' }
+            @{ Case = 'the look for the role'; Change = { param($w) $w.FailRead = "^roles\?.*'Spaarke IP User'" }; Pattern = 'FAIL\s+Spaarke IP User: its holders could not be counted' }
+            @{ Case = 'the role''s users'; Change = { param($w) $w.IpUsers = @(); $w.FailRead = '^roles\(Spaarke IP User\)/systemuserroles_association' }; Pattern = 'FAIL\s+Spaarke IP User: its holders could not be counted' }
+            @{ Case = 'the role''s teams'; Change = { param($w) $w.FailRead = '^roles\(Spaarke IP User\)/teamroles_association' }; Pattern = 'FAIL\s+Spaarke IP User: its holders could not be counted' }
+            @{ Case = 'a team''s members'; Change = { param($w) $w.FailRead = '^teams\(ops\)/teammembership_association' }; Pattern = 'FAIL\s+Spaarke IP Administrator: its holders could not be counted' }
+            @{ Case = 'the second page of the role''s users'; Change = { param($w) $w.IpUsers = @($w.IpUsers[1], $w.IpUsers[0]); $w.Paged = '^roles\(Spaarke IP User\)/systemuserroles_association'; $w.FailRead = '^roles\(Spaarke IP User\)/systemuserroles_association.*&page=2$' }; Pattern = 'FAIL\s+Spaarke IP User: its holders could not be counted' }
+            @{ Case = 'an answer without a list'; Change = { param($w) $w.NoList = '^roles\(Spaarke IP User\)/systemuserroles_association' }; Pattern = 'FAIL\s+Spaarke IP User: its holders could not be counted' }
+            @{ Case = 'the System Administrators'; Change = { param($w) $w.FailRead = '^roles\(System Administrator\)/systemuserroles_association\?\$select=systemuserid' }; Pattern = 'FAIL\s+System Administrator: its holders could not be counted' }
+            @{ Case = 'the platform''s answer for a holder'; Change = { param($w) $w.FailRead = "^systemusers\($($w.User)\)/Microsoft" }; Pattern = 'FAIL\s+Spaarke IP User holders without System Administrator: the platform''s answer could not be read' }
+            @{ Case = 'the platform''s answer for a writer'; Change = { param($w) $w.FailRead = "^systemusers\($($w.Bff)\)/Microsoft" }; Pattern = 'FAIL\s+writer application users: the platform''s answer could not be read' }
+        ) {
+            $w = Reset-World 'IpRightStatus' 'Locked'; & $Change $w
+            $r = Invoke-Script 'IpRightStatus' @{ Verify = $true }
+            $r.Error | Should -BeNullOrEmpty
+            $r.ExitCode | Should -Be 1
+            $r.Output | Should -Match $Pattern
+            $r.Output | Should -Match 'FAIL \(1\):'
+            $r.Output | Should -Not -Match 'NOT CHECKED|NOT COMPLETE'
+            foreach ($id in $w.User, $w.Admin, $w.IpAdmin, $w.Bff) { $r.Output | Should -Not -Match $id -Because 'a failed read is reported without the id it asked for' }
         }
         It '-Verify does not ask a disabled holder' {
             $w = Reset-World 'IpRightStatus' 'Locked'
