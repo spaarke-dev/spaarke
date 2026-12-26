@@ -105,14 +105,14 @@ Procedure: `docs/procedures/dev-bff-deploy-coordination.md`. Plus: read "Failed:
 - **Rules job (#4555, rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`):** stays undeployed (`deployRulesJob = false`); the first deployment needs the owner's go.
 - **mcp-r3** (`local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`): tell it when the build with #4566 is live. Dev Redis (`spaarke-bff-redis-dev`, Balanced_B0, AllKeysLRU, about 1% used) is small for its 42 MB, 4-hour drafts: small files first. Its MCP route now takes 48 MiB requests (owner decision 2026-12-12; sign-in and rate limit run before the body is read); one such call can use about 250 to 420 MiB of BFF memory (#4242), so it tells me before a large test and I watch memory.
 
-## Open for the owner (survey of the sessions, 2026-12-26 ~01:50Z)
+## Open for the owner (survey of the sessions, 2026-12-26 ~04:00Z)
 
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6. Security details stay in the session that asked: this file is public.
 
 1. intake: as Tony Howe, look at RQST-0025, then submit the new NDA (`nda-01-bluefin-harbor-mutual3.docx`, NDA review, email updates on). Holds up the engine image, intake's Phase 1 close and ai-consolidation 063c.
 2. Sign-ins to dev in the session's own browser pane: mcp-r3 (Copilot and Console retest), ebilling (Procedures and Invoice Review pages).
 3. rre-408b `local_864c1c8b-d082-4476-ab70-226d6b6a85c0`: four decisions wait in its question box; two let work start at once.
-4. rules-engine: (a) at a lapse, keep a later renewal that has a recorded payment (recommend keep); (b) correct wrong engine dates through a checked step (recommend yes).
+4. rules-engine: correct wrong engine dates through a checked step (recommend yes). (Answered 2026-12-26: later renewals with a payment or "Not payable" stay and are listed.)
 5. (word-add-in: answered and closed.)
 6. messaging: the reply box under a Message conversation sends a Message, or hide it (recommend send). Also: permanently delete its own marked test message on dev, or keep it (recommend delete; covered by the test-data rule, but the session confirms every permanent deletion with the owner; do not message it about this again). Also: yes to two test sends for #4675 (a reply to Test User 1, a new marked conversation with both enabled test users; recommend yes). Three or more recipients cannot be tested on dev (two enabled test users).
 7. Admin monitoring list `local_734d80f5-4971-40eb-881a-328cd02b2d29` (#4688, draft): six design questions, "yes to all six" is enough (recommend yes).
@@ -124,9 +124,10 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 
 13. field-mapping `local_ea19e2cc-fbe1-4041-ac63-449ed8cccf6b`: #4343, leave copied fields empty when a new record does not get its access from the Restricted record they come from, with a message (recommend yes).
 14. uac-r2 `local_94feedd9-4df1-43b0-b64b-8f530ca3626a`: go to add two entries (read on the user's own rows) to the memberless Secure Record Owners role on dev, after IP's probe (recommend yes; needed before the first IP build).
+15. rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`: (a) one live run of the interpreter check, 184 calls, about $0.13 (recommend yes); (b) where a larger set of test notices comes from (its proposal: B for the documents, A for the emails around them, D from first use; C, customer mail, only on the owner's decision; options in `projects/spaarke-rules-engine-r1/notes/task-509-interpreter-calibration.md` in #4707).
 Answered: IP's merge to master, "after build 102" (owner, reported by IP 2026-12-26). Answered since the last survey: rules-engine's ten lapse questions, code-reuse's two decisions, word-add-in's count, data-onboarding's import columns. Later, not now: docketing in intake needs a new request type (schema).
 
-No nudge open (rre-414 merged #4696). CI session: #4701 waits for its checks, then it merges itself.
+No nudge open. rre-414 merges #4707 (uac-r2 agreed at `57c41cdb5c`) once its last two test jobs are done: tell it when they are. field-mapping starts #2625 after #4702 is on master.
 
 provisioning's #4670 (one step in `ci-router.yml`): no objection; it goes before ci-self-hosting's router changes.
 
