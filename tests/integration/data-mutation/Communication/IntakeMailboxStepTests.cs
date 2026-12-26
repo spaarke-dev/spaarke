@@ -10,6 +10,8 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
 using Moq;
 using Sprk.Bff.Api.Models;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Services.Communication.Engine;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Intake;
 using Sprk.Bff.Api.Services.Jobs;
@@ -30,11 +32,18 @@ public sealed class IntakeMailboxStepTests
         public InboundMailWorld Mail { get; }
         public int StepRuns { get; private set; }
 
+        /// <summary>How the filing left the email beyond what the mail world does.</summary>
+        public Action<Entity>? Filed { get; set; }
+
         public DoorWorld(bool on = true)
         {
             if (on)
                 Intake.Bed.Options.CurrentValue.Doors["Email"] = true;
             Mail = new InboundMailWorld(services: s => s.AddScoped<IntakeMailboxStep>(_ => new StepOverBothWorlds(this))) { Match = null };
+            IReadOnlySet<string> roots = new HashSet<string>(StringComparer.Ordinal) { "sprk_project", "sprk_matter", "sprk_workassignment" };
+            Intake.Registry.Setup(r => r.GetSecurableEntitiesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(roots);
+            Intake.Registry.Setup(r => r.GetSecurableContainerOwnersAsync(It.IsAny<CancellationToken>())).ReturnsAsync(roots);
+            Intake.Registry.Setup(r => r.ClassifyEntityAsync("sprk_matter", It.IsAny<CancellationToken>())).ReturnsAsync(EntitySecurability.Securable);
             SetMailbox(InboundMailWorld.MailboxId, intake: true);
             SetMailbox(InboundMailWorld.OtherMailboxId, intake: false);
         }
@@ -71,9 +80,14 @@ public sealed class IntakeMailboxStepTests
         }
 
         private sealed class StepOverBothWorlds(DoorWorld world) : IntakeMailboxStep(
-            world.Intake.Service(), world.Intake.Bed.Dataverse.Object, world.Intake.Bed.Options, world.Intake.Bed.Time,
+            world.Intake.Service(), world.Intake.Bed.Dataverse.Object, Containers(world), world.Intake.Bed.Options, world.Intake.Bed.Time,
             world.Intake.Bed.Logs.CreateLogger<IntakeMailboxStep>())
         {
+            private static CommunicationContainerResolver Containers(DoorWorld world) => new(
+                new RecordContainerResolver(
+                    world.Intake.Registry.Object, world.Intake.Bed.Dataverse.Object, world.Intake.Bed.Logs.CreateLogger<RecordContainerResolver>()),
+                world.Intake.Registry.Object, world.Intake.Bed.Logs.CreateLogger<CommunicationContainerResolver>());
+
             public override Task<IntakeMailOutcome> RunAsync(IntakeMail mail, CancellationToken ct)
             {
                 world.StepRuns++;
@@ -82,6 +96,8 @@ public sealed class IntakeMailboxStepTests
                     var copy = new Entity(email.LogicalName, email.Id) { ["createdon"] = world.Intake.Bed.Time.GetUtcNow().UtcDateTime };
                     foreach (var (column, value) in email.Attributes)
                         copy[column] = value;
+                    if (email.Id == mail.CommunicationId)
+                        world.Filed?.Invoke(copy);
                     world.Intake.Bed.Dataverse.Seed(copy);
                 }
 
@@ -355,13 +371,7 @@ public sealed class IntakeMailboxStepTests
     {
         var world = new DoorWorld();
         world.Mail.Match = new EntityReference("sprk_matter", InboundMailWorld.SecureMatter);
-        world.Intake.Bed.Dataverse.Seed(new Entity("sprk_matter", InboundMailWorld.SecureMatter)
-        {
-            ["sprk_issecure"] = true,
-            ["sprk_containerid"] = InboundMailWorld.SecureDrive,
-        });
-        world.Intake.Registry.Setup(r => r.ClassifyEntityAsync("sprk_matter", It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Sprk.Bff.Api.Infrastructure.Dataverse.EntitySecurability.Securable);
+        SeedSecureMatter(world);
 
         var outcome = await world.Mail.DeliverAsync();
 
@@ -370,6 +380,42 @@ public sealed class IntakeMailboxStepTests
         world.Intake.DocumentCreates.Should().BeEmpty();
         world.Requests.Should().BeEmpty("a request would carry the secure email's file name");
         world.Runs.Should().BeEmpty();
+    }
+
+    private static void SeedSecureMatter(DoorWorld world) =>
+        world.Intake.Bed.Dataverse.Seed(new Entity("sprk_matter", InboundMailWorld.SecureMatter)
+        {
+            ["sprk_issecure"] = true,
+            ["sprk_containerid"] = InboundMailWorld.SecureDrive,
+        });
+
+    /// <summary>A reply to a status email inherits that email's filing: the request itself.</summary>
+    [Theory]
+    [InlineData(false, 2)]
+    [InlineData(true, 1)] // it also names a secure matter: nothing is copied out of it
+    public async Task AReplyFiledOnItsRequest_StartsARun_UnlessItIsAlsoUnderASecureRecord(bool secureMatterToo, int runs)
+    {
+        var world = new DoorWorld();
+        await world.Mail.DeliverAsync();
+        world.EndRun(world.Runs.Single().Id);
+        SeedSecureMatter(world);
+        var request = world.Requests.Single().Id;
+        var uploaded = world.Intake.Uploads.Count;
+        world.Filed = email =>
+        {
+            email["sprk_regardingservicerequest"] = new EntityReference(IntakeRunStore.RequestEntity, request);
+            email["sprk_regardingrecordid"] = request.ToString("D");
+            if (secureMatterToo)
+                email["sprk_regardingmatter"] = new EntityReference("sprk_matter", InboundMailWorld.SecureMatter);
+        };
+
+        var outcome = await world.DeliverNextAsync("reply-1", InboundMailWorld.Thread, reply: true);
+
+        outcome.Status.Should().Be(secureMatterToo ? JobStatus.Failed : JobStatus.Completed);
+        world.Requests.Should().ContainSingle();
+        world.Runs.Should().HaveCount(runs);
+        if (secureMatterToo)
+            world.Intake.Uploads.Should().HaveCount(uploaded);
     }
 
     [Fact]

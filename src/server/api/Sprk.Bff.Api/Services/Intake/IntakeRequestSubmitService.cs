@@ -122,7 +122,6 @@ public class IntakeRequestSubmitService
     private const string MailDocumentSource = "IntakeEmail";
     private const string MailboxEntity = "sprk_communicationaccount";
     private const string CommunicationEntity = "sprk_communication";
-    private const string CommunicationRequest = "sprk_regardingservicerequest";
 
     /// <summary>The email a request came in by.</summary>
     internal const string RequestCommunication = "sprk_regardingcommunication";
@@ -327,9 +326,8 @@ public class IntakeRequestSubmitService
     /// <remarks>
     /// <para>Every step is skipped when an earlier attempt did it, so the same email can be run again. Unlike <see cref="SubmitAsync"/>, faults
     /// PROPAGATE: the caller is a job that retries.</para>
-    /// <para>The email's own filing is asked first: an email filed to a secure record gives no
-    /// <see cref="ContainerDecisionOutcome.ResolvedFallback"/>, and then nothing is written or copied. The request points at its email
-    /// (<see cref="RequestCommunication"/>), so the request's container is decided over the same filing.</para>
+    /// <para>The caller has asked that the email is not under a secure record (<see cref="IntakeMailboxStep"/>), before any file was read. The
+    /// request points at its email (<see cref="RequestCommunication"/>), so its container is decided over the same filing once more.</para>
     /// </remarks>
     public virtual async Task<IntakeSubmitResult> SubmitMailAsync(IntakeMailSubmission mail, CancellationToken ct)
     {
@@ -346,12 +344,6 @@ public class IntakeRequestSubmitService
             if (mail.ReplyToRequestId is not null)
             {
                 return Result(IntakeSubmitOutcome.Unavailable);
-            }
-
-            // Before the request exists: its name would carry a secure email's file name.
-            if (await MailContainerAsync(CommunicationEntity, mail.CommunicationId, ct).ConfigureAwait(false) is null)
-            {
-                return Result(IntakeSubmitOutcome.ContainerRefused);
             }
 
             var owner = await _ownership.ResolveOwnerAsync(
@@ -395,9 +387,7 @@ public class IntakeRequestSubmitService
             return Result(IntakeSubmitOutcome.Accepted); // held for an administrator, who re-drives it
         }
 
-        if (await MailContainerAsync(RequestEntity, requestId, ct).ConfigureAwait(false) is not { } containerId
-            || (mail.ReplyToRequestId is not null && mail.Files.Count > 0
-                && await MailContainerAsync(CommunicationEntity, mail.CommunicationId, ct, backTo: requestId).ConfigureAwait(false) is null))
+        if (await RequestContainerAsync(requestId, ct).ConfigureAwait(false) is not { } containerId)
         {
             return Result(IntakeSubmitOutcome.ContainerRefused);
         }
@@ -443,32 +433,22 @@ public class IntakeRequestSubmitService
         _ => IntakeSubmitOutcome.Unavailable,
     };
 
-    /// <summary>
-    /// The ordinary container of a row, or null when it is secure, fail-closed or unresolved: nothing is then copied. A reply filed to the very
-    /// request it replies on (<paramref name="backTo"/>) belongs where the request does, which was asked already.
-    /// </summary>
-    private async Task<string?> MailContainerAsync(string entity, Guid id, CancellationToken ct, Guid? backTo = null)
+    /// <summary>The request's ordinary container, or null when it is secure, fail-closed or unresolved: nothing is then copied.</summary>
+    private async Task<string?> RequestContainerAsync(Guid requestId, CancellationToken ct)
     {
-        if (backTo is { } request
-            && (await RetrieveOrNullAsync(entity, id, [CommunicationRequest], ct).ConfigureAwait(false))
-                ?.GetAttributeValue<EntityReference>(CommunicationRequest)?.Id == request)
-        {
-            return string.Empty;
-        }
-
         try
         {
-            var decision = await _containers.ResolveForRecordAsync(entity, id, ct).ConfigureAwait(false);
+            var decision = await _containers.ResolveForRecordAsync(RequestEntity, requestId, ct).ConfigureAwait(false);
             if (decision.Outcome is ContainerDecisionOutcome.ResolvedFallback && !string.IsNullOrWhiteSpace(decision.ContainerId))
             {
                 return decision.ContainerId;
             }
 
-            _logger.LogWarning("Email submit: {Entity} {RecordId} has no ordinary container ({Outcome}); nothing is copied", entity, id, decision.Outcome);
+            _logger.LogWarning("Email submit: request {RequestId} has no ordinary container ({Outcome}); nothing is copied", requestId, decision.Outcome);
         }
         catch (SdapProblemException problem) when (problem.StatusCode < 500)
         {
-            _logger.LogWarning("Email submit: {Entity} {RecordId}: its container was refused ({Code}); nothing is copied", entity, id, problem.Code);
+            _logger.LogWarning("Email submit: request {RequestId}: its container was refused ({Code}); nothing is copied", requestId, problem.Code);
         }
 
         return null;

@@ -5,7 +5,9 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Configuration;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Models;
+using Sprk.Bff.Api.Services.Communication.Engine;
 
 namespace Sprk.Bff.Api.Services.Intake;
 
@@ -81,6 +83,7 @@ public class IntakeMailboxStep
 
     private readonly IntakeRequestSubmitService _submit;
     private readonly IGenericEntityService _entities;
+    private readonly CommunicationContainerResolver _containers;
     private readonly IOptionsMonitor<IntakePipelineOptions> _options;
     private readonly TimeProvider _time;
     private readonly ILogger<IntakeMailboxStep> _logger;
@@ -88,12 +91,14 @@ public class IntakeMailboxStep
     public IntakeMailboxStep(
         IntakeRequestSubmitService submit,
         IGenericEntityService entities,
+        CommunicationContainerResolver containers,
         IOptionsMonitor<IntakePipelineOptions> options,
         TimeProvider time,
         ILogger<IntakeMailboxStep> logger)
     {
         _submit = submit ?? throw new ArgumentNullException(nameof(submit));
         _entities = entities ?? throw new ArgumentNullException(nameof(entities));
+        _containers = containers ?? throw new ArgumentNullException(nameof(containers));
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _time = time ?? throw new ArgumentNullException(nameof(time));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
@@ -174,6 +179,13 @@ public class IntakeMailboxStep
             return IntakeMailOutcome.OverCap;
         }
 
+        // Before a file is read or a row is written: a request would carry a secure email's file name.
+        if (!hasRun && !await IsOutsideSecureRecordsAsync(mail.CommunicationId, replyTo, ct).ConfigureAwait(false))
+        {
+            _logger.LogWarning("Email door: {CommunicationId} is filed under a secure record; nothing is copied out of it", mail.CommunicationId);
+            throw new IntakeMailUnfinishedException(mail.CommunicationId, IntakeSubmitOutcome.ContainerRefused);
+        }
+
         var files = hasRun ? [] : await mail.ReadFilesAsync(ct).ConfigureAwait(false);
         var result = await _submit.SubmitMailAsync(
             new IntakeMailSubmission(
@@ -190,6 +202,42 @@ public class IntakeMailboxStep
         _logger.LogInformation("Email door: {CommunicationId} started run {RunId} of request {RequestId} (reply: {IsReply})",
             mail.CommunicationId, result.RunId, result.RequestId, replyTo is not null);
         return replyTo is null ? IntakeMailOutcome.NewRequest : IntakeMailOutcome.ReplyRun;
+    }
+
+    /// <summary>
+    /// Whether the email is under no secure record, by the rule that places its own files (<see cref="CommunicationContainerResolver"/>; a
+    /// filing that cannot be verified throws). That rule refuses every email filed on a service request. A reply to a status email is filed
+    /// on the request it replies on, so exactly that link is left out of the question; every other record the email names still counts.
+    /// </summary>
+    private async Task<bool> IsOutsideSecureRecordsAsync(Guid communicationId, Guid? replyTo, CancellationToken ct)
+    {
+        const string ordinary = "ordinary"; // the answer for an email under no secure record; never used as a container
+        var links = RecordContainerResolver.ChildAncestorLinks.For(CommunicationEntity)
+            ?? throw new InvalidOperationException("The container rules do not know the communication table.");
+        var row = await _entities.RetrieveAsync(CommunicationEntity, communicationId, [.. links.AllColumns], ct).ConfigureAwait(false);
+        var asked = new Entity(CommunicationEntity, communicationId);
+        foreach (var (column, value) in row.Attributes)
+        {
+            asked[column] = value;
+        }
+
+        if (replyTo is { } request)
+        {
+            if (row.GetAttributeValue<EntityReference>(CommunicationRequest)?.Id == request)
+            {
+                asked.Attributes.Remove(CommunicationRequest);
+            }
+
+            if (Guid.TryParse(row.GetAttributeValue<string>("sprk_regardingrecordid"), out var regarding) && regarding == request)
+            {
+                foreach (var column in links.PairColumns)
+                {
+                    asked.Attributes.Remove(column);
+                }
+            }
+        }
+
+        return await _containers.ResolvePreparedContainerAsync(asked, ordinary, ct).ConfigureAwait(false) == ordinary;
     }
 
     /// <summary>
