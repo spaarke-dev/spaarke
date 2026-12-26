@@ -6,9 +6,9 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | None: design stage, no tasks yet |
+| **Task** | None: spec written, no tasks yet |
 | **Status** | Design agreed: the owner accepted all six recommendations (`design.md` §10) on 2026-12-25 |
-| **Next Action** | On the owner's go: `/design-to-spec projects/admin-monitoring-list-r1` |
+| **Next Action** | On the owner's go: `/project-pipeline projects/admin-monitoring-list-r1` |
 
 - Branch `work/admin-monitoring-list-r1`, draft PR 4688. Not merged; merging needs the owner's go.
 - The access requirements agreed with uac-r2 are in `design.md` §5 to §8.

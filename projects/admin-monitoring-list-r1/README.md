@@ -1,6 +1,6 @@
 # One monitoring list for administrators (admin-monitoring-list-r1)
 
-> **Status**: Design agreed by the owner (2026-12-25). No spec, tasks or code, and nothing changed on any environment.
+> **Status**: Design agreed by the owner and [spec](spec.md) written (2026-12-25). No tasks or code, and nothing changed on any environment.
 
 ## In plain language
 
@@ -24,5 +24,5 @@ If the whole system is down, this list cannot tell you. The Azure e-mail stays f
 
 ## Next steps
 
-1. `/design-to-spec projects/admin-monitoring-list-r1`.
+1. The owner reviews `spec.md`, above all its assumptions.
 2. `/project-pipeline`, which also registers the project on the portfolio board.
