@@ -70,6 +70,63 @@ public static class CreateTimeFieldMapping
         "sprk_regardingrecordnumber",
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// spaarke-ip-module-r1 task 034 (FR-20, rules engine D-DK-23; owner and rules engine agreed 2026-12-08,
+    /// <c>projects/spaarke-ip-module-r1/notes/purpose-key-proposal.md</c>): the closed list of purposes a creating flow may name.
+    /// A profile's <c>sprk_purposekey</c> holds one of these, or is blank (the general profile for its pair). The spelling is
+    /// the shared contract: the IP fact contract's <c>purpose</c> and the rules engine's <c>CreateFamilyMembers</c> use the
+    /// same codes. Adding a purpose is a change here.
+    /// </summary>
+    public static readonly IReadOnlySet<string> KnownPurposes = new[]
+    {
+        "paris-filing",
+        "pct-national-entry",
+        "pct-regional-entry",
+        "ep-validation",
+        "unitary-effect",
+        "madrid-designation",
+        "hague-designation",
+        "divisional",
+        "continuation",
+        "continuation-in-part",
+    }.ToFrozenSet(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Task 034: the purpose a flow named, as its code (trimmed, lower case), when it is on <see cref="KnownPurposes"/>.
+    /// <see langword="false"/> for anything else, an empty or whitespace value included: a named purpose is never ignored.
+    /// </summary>
+    public static bool TryNormalizePurpose(string? purpose, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out string? code)
+    {
+        code = purpose?.Trim().ToLowerInvariant();
+        if (code is not null && KnownPurposes.Contains(code))
+            return true;
+
+        code = null;
+        return false;
+    }
+
+    /// <summary>
+    /// Task 034: the profile a create applies when its flow names <paramref name="purposeCode"/> (a code from
+    /// <see cref="TryNormalizePurpose"/>), from the pair's purpose read: the first profile whose purpose key is that code; else
+    /// the first whose purpose key is blank; else none (nothing is mapped, as for a pair with no profile). A profile with any
+    /// other purpose key is never chosen. A flow that names no purpose never comes here: it reads the blank profile only.
+    /// </summary>
+    public static FieldMappingProfileEntity? SelectProfile(IEnumerable<FieldMappingProfileEntity> candidates, string purposeCode)
+    {
+        ArgumentNullException.ThrowIfNull(candidates);
+        FieldMappingProfileEntity? blank = null;
+        foreach (var profile in candidates)
+        {
+            var key = profile.PurposeKey?.Trim();
+            if (string.Equals(key, purposeCode, StringComparison.OrdinalIgnoreCase))
+                return profile;
+            if (string.IsNullOrEmpty(key))
+                blank ??= profile;
+        }
+
+        return blank;
+    }
+
     /// <summary>The <c>{field}</c> placeholder token shared by Concat and Template (one resolver serves both).</summary>
     private static readonly Regex PlaceholderPattern =
         new(@"\{([^{}]+)\}", RegexOptions.CultureInvariant | RegexOptions.Compiled);
@@ -129,6 +186,8 @@ public static class CreateTimeFieldMapping
     /// skipped column is never added.</param>
     /// <param name="faultedColumns">When given, the target column of every rule that faulted is added to it (the empty string for a
     /// rule with no target), as <see cref="ApplyCopyOverwrite"/> does. The caller decides what a faulted rule means.</param>
+    /// <param name="ruleWarnings">When given, receives each warning as the rule and a code (<see cref="MappingRuleWarningCode"/>), for a
+    /// caller that reports rules and not texts. A protected target is not in it: what became of it is the caller's own answer.</param>
     /// <param name="writtenBy">When given, the id of the rule whose value each written column holds, by target column: the last one
     /// that wrote it (#4673).</param>
     public static void ApplyFillOnly(
@@ -141,11 +200,13 @@ public static class CreateTimeFieldMapping
         IReadOnlySet<string>? moneyAttributes = null,
         ISet<string>? mappedColumns = null,
         ISet<string>? faultedColumns = null,
+        ICollection<MappingRuleWarning>? ruleWarnings = null,
         IDictionary<string, Guid>? writtenBy = null)
     {
         var ordered = InOrder(rules).ToList(); // the snapshot asks the rules in turn, so it follows the same order
         var callerSupplied = SnapshotSuppliedColumns(ordered, target, protectedAttributes);
-        ApplyAll(ordered, target, source, protectedAttributes, warnings, logger, moneyAttributes, callerSupplied, mappedColumns, faultedColumns, writtenBy);
+        ApplyAll(ordered, target, source, protectedAttributes, warnings, logger, moneyAttributes, callerSupplied, mappedColumns, faultedColumns,
+            ruleWarnings, writtenBy);
     }
 
     /// <summary>
@@ -209,6 +270,7 @@ public static class CreateTimeFieldMapping
         IReadOnlySet<string> callerSupplied,
         ISet<string>? written,
         ISet<string>? faulted = null,
+        ICollection<MappingRuleWarning>? ruleWarnings = null,
         IDictionary<string, Guid>? writtenBy = null)
     {
         foreach (var rule in InOrder(rules))
@@ -216,7 +278,7 @@ public static class CreateTimeFieldMapping
             var wrote = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             try
             {
-                ApplyRule(rule, target, source, protectedAttributes, warnings, moneyAttributes, callerSupplied, wrote);
+                ApplyRule(rule, target, source, protectedAttributes, warnings, moneyAttributes, callerSupplied, wrote, ruleWarnings);
             }
             catch (Exception ex)
             {
@@ -226,6 +288,7 @@ public static class CreateTimeFieldMapping
                     "[RECORD-CREATE] Field-mapping rule {RuleId} ({SourceField} -> {TargetField}) threw; skipped.",
                     rule.Id, rule.SourceField, rule.TargetField);
                 warnings.Add($"Field-mapping rule \"{rule.SourceField}\" -> \"{rule.TargetField}\" failed and was skipped.");
+                ruleWarnings?.Add(new MappingRuleWarning(rule.Id, MappingRuleWarningCode.Failed));
                 faulted?.Add(rule.TargetField?.Trim() ?? string.Empty);
             }
 
@@ -298,13 +361,15 @@ public static class CreateTimeFieldMapping
         List<string> warnings,
         IReadOnlySet<string>? moneyAttributes,
         IReadOnlySet<string> callerSupplied,
-        ISet<string>? written)
+        ISet<string>? written,
+        ICollection<MappingRuleWarning>? ruleWarnings)
     {
         // Rule fields come off the Dataverse wire through a mapper, so `required` is not a runtime guarantee here.
         var targetField = rule.TargetField?.Trim();
         if (string.IsNullOrWhiteSpace(targetField))
         {
             warnings.Add($"Field-mapping rule \"{rule.Name}\" has no target field; skipped.");
+            ruleWarnings?.Add(new MappingRuleWarning(rule.Id, MappingRuleWarningCode.NoTarget));
             return;
         }
 
@@ -316,6 +381,7 @@ public static class CreateTimeFieldMapping
             warnings.Add(
                 $"Field-mapping rule \"{rule.Name}\" targeting \"{targetField}\" was skipped: that field is part of the "
                 + "regarding association and is set by the caller, never by a field-mapping rule.");
+            ruleWarnings?.Add(new MappingRuleWarning(rule.Id, MappingRuleWarningCode.TargetIsRegarding));
             return;
         }
 
@@ -340,27 +406,29 @@ public static class CreateTimeFieldMapping
         switch (rule.MappingType)
         {
             case MappingTypeCopy:
-                ApplyCopy(rule, targetField, target, source, warnings, written);
+                ApplyCopy(rule, targetField, target, source, warnings, written, ruleWarnings);
                 return;
 
             case MappingTypeDefault:
-                ApplyDefault(rule, targetField, target, warnings, isMoney, written);
+                ApplyDefault(rule, targetField, target, warnings, isMoney, written, ruleWarnings);
                 return;
 
             case MappingTypeConcat:
             case MappingTypeTemplate:
-                ApplyExpression(rule, targetField, target, source, warnings, isMoney, written);
+                ApplyExpression(rule, targetField, target, source, warnings, isMoney, written, ruleWarnings);
                 return;
 
             default:
                 warnings.Add(
                     $"Field-mapping rule for \"{targetField}\" has an unknown mapping type ({rule.MappingType}); skipped.");
+                ruleWarnings?.Add(new MappingRuleWarning(rule.Id, MappingRuleWarningCode.UnknownMappingType));
                 return;
         }
     }
 
     private static void ApplyCopy(
-        FieldMappingRuleEntity rule, string targetField, Entity target, Entity? source, List<string> warnings, ISet<string>? written)
+        FieldMappingRuleEntity rule, string targetField, Entity target, Entity? source, List<string> warnings, ISet<string>? written,
+        ICollection<MappingRuleWarning>? ruleWarnings)
     {
         var sourceField = rule.SourceField?.Trim();
         if (source is null || string.IsNullOrEmpty(sourceField))
@@ -385,6 +453,7 @@ public static class CreateTimeFieldMapping
             }
 
             warnings.Add($"Copy rule \"{sourceField}\" -> \"{targetField}\" skipped: the source value is not a lookup.");
+            ruleWarnings?.Add(new MappingRuleWarning(rule.Id, MappingRuleWarningCode.SourceIsNoLookup));
             return;
         }
 
@@ -395,17 +464,20 @@ public static class CreateTimeFieldMapping
     }
 
     private static void ApplyDefault(
-        FieldMappingRuleEntity rule, string targetField, Entity target, List<string> warnings, bool isMoney, ISet<string>? written)
+        FieldMappingRuleEntity rule, string targetField, Entity target, List<string> warnings, bool isMoney, ISet<string>? written,
+        ICollection<MappingRuleWarning>? ruleWarnings)
     {
         if (string.IsNullOrEmpty(rule.DefaultValue))
         {
             warnings.Add($"Default rule for \"{targetField}\" skipped: it has no default value.");
+            ruleWarnings?.Add(new MappingRuleWarning(rule.Id, MappingRuleWarningCode.NoDefaultValue));
             return;
         }
 
         if (!TryConvertLiteral(rule.DefaultValue, rule.TargetFieldType, isMoney, out var converted))
         {
             warnings.Add($"Default rule for \"{targetField}\" skipped: its value cannot be written to a field of that type.");
+            ruleWarnings?.Add(new MappingRuleWarning(rule.Id, MappingRuleWarningCode.DefaultDoesNotConvert));
             return;
         }
 
@@ -415,19 +487,21 @@ public static class CreateTimeFieldMapping
 
     private static void ApplyExpression(
         FieldMappingRuleEntity rule, string targetField, Entity target, Entity? source, List<string> warnings, bool isMoney,
-        ISet<string>? written)
+        ISet<string>? written, ICollection<MappingRuleWarning>? ruleWarnings)
     {
         var label = rule.MappingType == MappingTypeConcat ? "Concat" : "Template";
 
         if (rule.TargetFieldType == FieldTypeLookup)
         {
             warnings.Add($"{label} rule for \"{targetField}\" skipped: a format string cannot set a lookup.");
+            ruleWarnings?.Add(new MappingRuleWarning(rule.Id, MappingRuleWarningCode.ExpressionOntoLookup));
             return;
         }
 
         if (string.IsNullOrEmpty(rule.Expression))
         {
             warnings.Add($"{label} rule for \"{targetField}\" skipped: it has no expression.");
+            ruleWarnings?.Add(new MappingRuleWarning(rule.Id, MappingRuleWarningCode.NoExpression));
             return;
         }
 
@@ -453,6 +527,7 @@ public static class CreateTimeFieldMapping
         {
             warnings.Add(
                 $"{label} rule for \"{targetField}\": \"{{{field}}}\" has no value on the related record and was left blank.");
+            ruleWarnings?.Add(new MappingRuleWarning(rule.Id, MappingRuleWarningCode.BlankPart));
         }
 
         if (rule.TargetFieldType is FieldTypeText or FieldTypeMemo)
@@ -468,6 +543,7 @@ public static class CreateTimeFieldMapping
         if (!TryConvertLiteral(resolved, rule.TargetFieldType, isMoney, out var converted))
         {
             warnings.Add($"{label} rule for \"{targetField}\" skipped: its result cannot be written to a field of that type.");
+            ruleWarnings?.Add(new MappingRuleWarning(rule.Id, MappingRuleWarningCode.ResultDoesNotConvert));
             return;
         }
 

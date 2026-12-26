@@ -123,6 +123,26 @@ public class TimelineServiceTests(Xunit.Abstractions.ITestOutputHelper output)
         timeline.Entries.Should().Contain(e => e.Source == TimelineSources.Projected && e.MemberKey == "period:2/due");
     }
 
+    [Theory(DisplayName = "405c: a do-not-renew period projects both alternatives; once a Task of one side is recorded, the other side is left out too")]
+    [InlineData(null, "period:1/do-not-pay,period:1/due", 0)]
+    [InlineData("period:1/due", "", 2)]
+    [InlineData("period:1/do-not-pay", "", 2)]
+    public async Task Right_DoNotRenew_ShowsBothAlternatives_UntilOneIsRecorded(string? recorded, string projected, int suppressed)
+    {
+        using var fixtures = new GrantedPatentFixtures(document => document["renewalInstruction"]!["code"] = "DO_NOT_RENEW", (RightA, "2026-06-01"));
+        var action = TimelineHarness.Action(RightA, GrantAction, GrantedPatentFixtures.GrantedCode, "2026-06-01");
+        var h = recorded is null
+            ? await GrantedAsync(fixtures, RightA, action)
+            : await GrantedAsync(fixtures, RightA, action,
+                TimelineHarness.EngineTask(RightA, Guid.NewGuid(), "PAT.MAINT.FEE", "US-PAT-MAINT-FEE", 1, recorded, "block-1", "2029-12-04", sourceAction: GrantAction));
+
+        var timeline = (await h.Service().GetRightAsync(RightA, true, TimelineHarness.Caller, CancellationToken.None)).Value!;
+
+        string.Join(',', timeline.Entries.Where(e => e.Source == TimelineSources.Projected && e.MemberKey!.Contains('/')).Select(e => e.MemberKey).Order(StringComparer.Ordinal))
+            .Should().Be(projected);
+        timeline.SuppressedProjected.Should().Be(suppressed);
+    }
+
     [Fact(DisplayName = "420: a Task that is not stamped by the engine suppresses nothing, and shows no rule or member")]
     public async Task Right_ManualTask_SuppressesNothing()
     {

@@ -92,9 +92,10 @@ public sealed class GraphMessageToEmlConverter
         // Date
         message.Date = graphMessage.SentDateTime ?? graphMessage.ReceivedDateTime ?? DateTimeOffset.UtcNow;
 
-        // Message-ID
-        message.MessageId = graphMessage.InternetMessageId
-            ?? $"{graphMessage.Id ?? Guid.NewGuid().ToString("N")}@graph.microsoft.com";
+        // Message-ID. A blank one is none (MimeKit refuses it).
+        message.MessageId = string.IsNullOrWhiteSpace(graphMessage.InternetMessageId)
+            ? $"{graphMessage.Id ?? Guid.NewGuid().ToString("N")}@graph.microsoft.com"
+            : graphMessage.InternetMessageId;
 
         // Threading headers from internetMessageHeaders
         if (graphMessage.InternetMessageHeaders is { Count: > 0 })

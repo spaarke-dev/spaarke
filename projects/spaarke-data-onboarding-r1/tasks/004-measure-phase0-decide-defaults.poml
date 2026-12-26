@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="004" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>Measure Phase 0 and decide defaults</title>
+    <phase>0 Research and measure</phase>
+    <gate>owner OK: customer-sized env (D-ON-09)</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Measurement and a decision note with explicit constraints (FR-32, NFR-01); no product code; depends on 3 tasks.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Interprets measurements against research and NFR-01 and proposes defaults that bind tasks 013, 014 and 037 (batch size, DOP, key strategy, staging default, second identity); a wrong reading sets the project's throughput contract.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Sequential: needs 001, 002 and 003, and runs live in a shared customer-sized environment that one measurement at a time may use.</parallel-reason>
+    <deps>001, 002, 003</deps>
+    <tags>dataverse</tags>
+    <estimated-effort>1-2 days elapsed (owner windows), 4-6 hours of agent time</estimated-effort>
+  </metadata>
+
+  <prompt>Run task 003's harness against a customer-sized dev environment (owner OK, D-ON-09) with rows shaped from task 002's Mid profile, record M-ON-1 to M-ON-4 and every other measure the spike can take in `notes/volume-test.md`, and propose the defaults (batch size, DOP, key strategy, staging default, second identity) with evidence. Delete the spike table and its data afterwards.</prompt>
+  <role>SPAARKE platform developer and performance analyst. Expert in Dataverse service protection limits, bulk messages, throughput measurement and reading results against requirements.</role>
+  <goal>`notes/volume-test.md` exists with: environment facts; every measure in design §10.4 marked measured (with value and method), partly measured, or deferred to task 066 (with reason); a comparison with `notes/dataverse-throughput-expectations.md`; and five proposed defaults each citing the measurement rows behind it. The spike table is gone from the measurement environment.</goal>
+
+  <context>
+    <background>Spec FR-32 (every measure recorded against its NFR target; each decision states its evidence), NFR-01 (Mid ≤ 8 h, Large ≤ 48 h; conditional on this task), NFR-04 (interference), NFR-05 (re-run), D-ON-03, D-ON-07 (deterministic GUIDs kept only if measurably faster), D-ON-09 (customer-sized environment). Design §10.2 arithmetic (≈66 rows/s for Mid in 8 h; ≤ ~54 ms server time per row on one web server) and §10.4 measure table. A trial or DEV environment has one web server and is not representative (research §3, §13). Measures that need the pipeline (M-ON-6 validation and staging stores, M-ON-7 end-to-end with kill and resume, M-ON-8 interference with a scripted user, M-ON-9 side effects, M-ON-10 correction) belong to task 066's rehearsal; this task records them as deferred unless the spike can measure them directly.</background>
+    <relevant-files>
+      <file role="new">projects/spaarke-data-onboarding-r1/notes/volume-test.md</file>
+      <file role="modify">projects/spaarke-data-onboarding-r1/notes/spikes/throughput-spike/ (only if a scenario needs a fix to run at volume; record each change in the notes)</file>
+      <file role="canonical-reference">projects/spaarke-data-onboarding-r1/notes/003-throughput-spike.md (commands, DEV findings, reserved-character matrix)</file>
+      <file role="canonical-reference">projects/spaarke-data-onboarding-r1/notes/dataverse-throughput-expectations.md (task 001: expectations and unknowns to compare against)</file>
+      <file role="canonical-reference">projects/spaarke-data-onboarding-r1/notes/002-synthetic-generator.md (task 002: generator commands and Mid row counts)</file>
+      <file role="canonical-reference">projects/spaarke-data-onboarding-r1/notes/research-dataverse-bulk-load-2026-12.md (§12 ceiling formula rows/s = 4.0 × W ÷ t; §13 measures)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="001" status="pending">The expectations and the unknowns list this task resolves.</dependency>
+      <dependency task="002" status="pending">The Mid profile; the harness payload is shaped from its history and docket tables (row widths and counts), never from customer data.</dependency>
+      <dependency task="003" status="pending">The harness and the spike-table scripts.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: the measurement environment. Runs only in the customer-sized dev environment the owner names (D-ON-09), never in a customer production environment and never in `spaarkedev1` for volume numbers. The environment URL, its licence and capacity, and the owner's OK are recorded in the notes before the first write.</constraint>
+    <constraint source="project">Scope: every live action (spike-table create, each load run, key build on a populated table, delete-all, table removal). Each needs its own owner OK in chat (project CLAUDE.md §5); rows are synthetic only (NFR-07); no customer data enters the environment or the notes.</constraint>
+    <constraint source="project">Scope: the measurement plan. Before running, write the plan into `volume-test.md`: the matrix (CreateMultiple vs UpsertMultiple × 100 / 250 / 500 / 1,000 rows × DOP 1, 2, 4, 8, hint, hint × 2, design §10.4 M-ON-2), rows per cell, one sustained run at the candidate defaults sized like the Mid history table (~1.4M rows) if the owner approves the capacity, and the threshold that counts deterministic GUIDs as "measurably faster" (stated before the data is seen).</constraint>
+    <constraint source="project">Scope: results. Every number in `volume-test.md` cites the results CSV it came from (`notes/spikes/throughput-spike/results/…`) and its method; server ms per row states its derivation (rate-limit header samples or DOP-1 latency). Numbers from DEV (task 003) may be quoted only as "DEV, not representative".</constraint>
+    <constraint source="project">Scope: decisions. The five proposed defaults (rows per request, DOP rule, key strategy, default staging store, second migration identity yes/no) are proposals for the owner; this task does not change spec.md, design.md or any code default. The staging default is argued from D-ON-06 and the job-side cost the spike can observe; its measured comparison (M-ON-6) stays with task 066.</constraint>
+    <constraint source="project">Scope: cleanup. After the last measurement, delete all spike rows and remove the spike table with `Remove-ThroughputSpikeTable.ps1`, and delete any exported synthetic data from the environment (owner rule: delete obsolete test artifacts, never archive).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-data-onboarding-r1/spec.md</file>
+      <file>projects/spaarke-data-onboarding-r1/design.md</file>
+      <file>projects/spaarke-data-onboarding-r1/CLAUDE.md</file>
+      <file>projects/spaarke-data-onboarding-r1/notes/research-dataverse-bulk-load-2026-12.md</file>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md (the volume test is a recorded measurement, not CI)</file>
+      <file>.claude/adr/ADR-052-workload-placement.md (host confirmation: the job's identity and throttle budget)</file>
+    </files>
+    <patterns>
+      <pattern name="Measurement note" location="projects/spaarke-data-onboarding-r1/notes/research-dataverse-bulk-load-2026-12.md">Section 13 lists the measures; section 12 the arithmetic the results are read against.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Confirm 001, 002 and 003 are done. Ask the owner to name the customer-sized environment and confirm capacity and licences (D-ON-09); record them in a new `notes/volume-test.md` with the measurement plan (constraint 3).</step>
+    <step order="2">With the owner's OK, create the spike table there with `New-ThroughputSpikeTable.ps1` (dry run first) and record the empty-table key build time (M-ON-5).</step>
+    <step order="3">With the owner's OK, run `env-facts` (M-ON-1: DOP hint at start and every 15 minutes, environment type, region, audit and search settings) and the M-ON-2 matrix, recording M-ON-3 (429s by error code, Retry-After count, total, maximum, share of wall-clock lost) and M-ON-4 (server ms per row) for every cell.</step>
+    <step order="4">With the owner's OK, run the key-strategy comparison (alternate key vs deterministic GUID, and lookup binding by alternate key vs by GUID; M-ON-5) and, if approved, the sustained Mid-history-sized run at the candidate defaults, including one idempotent re-run of a loaded slice (NFR-05 shape) and the operation count (M-ON-11).</step>
+    <step order="5">If the owner approves, build a second alternate key on the populated spike table and record its build time (M-ON-5, the risk in project gotcha 2); otherwise mark it deferred.</step>
+    <step order="6">With the owner's OK, run `delete-all` (M-ON-12 shape) and record its time, then remove the spike table with `Remove-ThroughputSpikeTable.ps1` and confirm it is gone.</step>
+    <step order="7">Complete `volume-test.md`: per measure M-ON-1 to M-ON-12 a status (measured / partly / deferred to 066 with reason), value, method and source CSV; the NFR-01 projection for Mid and Large using rows/s = 4.0 × W ÷ t with the measured W and t; a comparison with task 001's expectations; and the five proposed defaults, each with its evidence rows.</step>
+    <step order="8">Present the proposed defaults and the NFR-01 projection to the owner; record the owner's answer (accepted, changed, or targets revisited) in `notes/decisions.md` as a dated entry.</step>
+    <step order="9">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` — the bracketed ASCII token is mandatory, the emoji alone is not greppable (task-create Step 5, FAILURE-MODES G-16).</step>
+    <step order="10">Record any deviation from the plan (cells skipped, harness changes, capacity limits) in `projects/spaarke-data-onboarding-r1/notes/volume-test.md` under "Deviations".</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the NFR-01 projection from the measured server time per row and web-server count shows Mid above 8 h or Large above 48 h with the pre-load pattern applied, STOP and escalate to the owner (root CLAUDE.md §6): the targets are reconfirmed with the owner before Phase 1 depends on them (FR-31, NFR-01).</trigger>
+    <trigger>Before each live action in the customer-sized environment, STOP and get the owner's OK; an earlier OK does not cover the next action.</trigger>
+    <trigger>If the environment shows the request entitlement being enforced (a 429 or error naming the daily request allocation rather than a service protection limit), stop loading and escalate at once (D-ON-11).</trigger>
+    <trigger>If the spike table cannot be removed, STOP and escalate rather than leaving or archiving it.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>One project notes file, no product surface. Nearest neighbours: `notes/003-throughput-spike.md` (DEV findings) and `notes/dataverse-throughput-expectations.md` (task 001); reuse-scan.md has no row for measurement notes; CAPABILITY-INDEX: no row (grep "research|spike" returned nothing).</existing>
+    <extension>No: spec FR-32 and design §10.4 name `notes/volume-test.md` as the deliverable, and task 066 appends its rehearsal measures to the same file.</extension>
+    <cost-of-doing-nothing>FR-32 acceptance fails, NFR-01 stays unconfirmed, and tasks 013, 014 and 037 pick batch size, DOP and key strategy without evidence.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">dotnet run of the task 003 harness</tool>
+    <tool name="pwsh">New- / Remove-ThroughputSpikeTable.ps1</tool>
+    <tool name="dataverse-mcp">describe, to confirm table and key state</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/spaarke-data-onboarding-r1/notes/volume-test.md</output>
+    <output type="docs">projects/spaarke-data-onboarding-r1/notes/spikes/throughput-spike/results/*.csv</output>
+    <output type="docs">projects/spaarke-data-onboarding-r1/notes/decisions.md (dated entry for the owner's answer)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">`volume-test.md` lists M-ON-1 to M-ON-12, each with a status of measured, partly measured or deferred to task 066; every measured value names its method and its results CSV.</criterion>
+    <criterion testable="true">M-ON-1 to M-ON-4 are measured in the customer-sized environment: DOP hint samples at least every 15 minutes of run time, the full M-ON-2 matrix (or a recorded owner-approved reduction), 429 and Retry-After figures per cell, and server ms per row with its derivation.</criterion>
+    <criterion testable="true">The note projects Mid and Large Main-batch durations against NFR-01 from the measured values and states whether the targets hold; if they do not, the owner was escalated to and the answer is in `notes/decisions.md`.</criterion>
+    <criterion testable="true">Each of the five proposed defaults cites the result rows behind it; the key-strategy proposal applies the "measurably faster" threshold that was written down before the runs.</criterion>
+    <criterion testable="true">The note compares the measurements with task 001's expectations and states, for each of 001's unknowns, the measured answer or why it is still open.</criterion>
+    <criterion testable="true">Negative: after the task the spike table does not exist in the measurement environment, no synthetic export remains there, and no customer data, secret or token appears in any committed file.</criterion>
+    <criterion testable="true">Negative: no file under `src/`, `spec.md` or `design.md` is changed by this task, and every live action has a dated owner OK in the notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>No tests: a recorded measurement (ADR-038), so no test-scope clause applies. Task 066 repeats the end-to-end measures (M-ON-6 to M-ON-10) on the real pipeline and may supersede these numbers; this note says which defaults it expects 066 to confirm.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

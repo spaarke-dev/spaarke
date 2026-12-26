@@ -7,6 +7,7 @@ using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Interactive;
 using Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Events;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Closures;
@@ -33,7 +34,7 @@ public sealed class ClosureConfirmServiceTests
     {
         (fault ? _rig.FaultingWriteChecks : _rig.NotWritable).Add(ClosureTestRig.SourceAction);
         var asked = 0;
-        var service = _rig.Service((_, _, _) => { asked++; return Task.FromResult(ActionRightCheck.Matches); });
+        var service = _rig.Service((_, _, _, _, _) => { asked++; return Task.FromResult(ClosureRightCheck.Matches); });
 
         var result = await ConfirmAsync(service: service);
 
@@ -94,6 +95,7 @@ public sealed class ClosureConfirmServiceTests
     public async Task Confirm_KeepsTheOfficeZone()
     {
         Held[EngineEventColumns.OfficeTimeZone] = "America/New_York"; // as PlanExecutor.ClaimOf stamps every held Task item at create
+        Held.Sealed();
         EngineEventColumns.ReadOfficeTimeZone(Held, ClosureTestRig.Engine).Zone.Should().NotBeNull("the test's premise: the held item is an engine-stamped Task with a zone");
 
         (await ConfirmAsync()).Refusal.Should().BeNull();
@@ -148,7 +150,7 @@ public sealed class ClosureConfirmServiceTests
     [Fact(DisplayName = "409b binding for 406: the confirmer is the authenticated caller argument; the request body has no field that could carry one")]
     public async Task TheConfirmer_IsTheCaller_NeverTheBody()
     {
-        typeof(TaskConfirmRequest).GetProperties().Select(p => p.Name).Should().Equal(["RightId"]);
+        typeof(TaskConfirmRequest).GetProperties().Select(p => p.Name).Should().Equal(["RightId", "Version"], "task 405n adds the version the person looked at, and nobody");
 
         var result = await _rig.Service().ConfirmAsync(ClosureTestRig.HeldItem, ClosureTestRig.ConfirmRequest(), _rig.Caller(ClosureTestRig.Forger), CancellationToken.None);
 
@@ -224,10 +226,10 @@ public sealed class ClosureConfirmServiceTests
         }
 
         var asked = 0;
-        var result = await ConfirmAsync(service: _rig.Service((_, _, _) =>
+        var result = await ConfirmAsync(service: _rig.Service((_, _, _, _, _) =>
         {
             asked++;
-            return Task.FromResult(ActionRightCheck.Matches);
+            return Task.FromResult(ClosureRightCheck.Matches);
         }));
 
         result.Refusal!.Status.Should().Be(StatusCodes.Status422UnprocessableEntity);
@@ -249,7 +251,9 @@ public sealed class ClosureConfirmServiceTests
 
         _rig.Rows[ClosureTestRig.HeldItem] = ClosureTestRig.HeldRow(ClosureTestRig.HeldItem, ClosureTestRig.HeldMember);
         Held.Attributes.Remove(EngineEventColumns.SourceAction);
-        (await ConfirmAsync()).Refusal!.ErrorCode.Should().Be(ClosureCodes.NoSourceAction);
+        (await ConfirmAsync()).Refusal!.Should().Match<ClosureRefusal>(r => r.ErrorCode == ClosureCodes.NoSourceAction && r.Detail == ClosureService.NoSourceActionText, "it still waits");
+        Held.Attributes.Remove(EngineEventColumns.ConfirmationState);
+        (await ConfirmAsync()).Refusal!.Should().Match<ClosureRefusal>(r => r.ErrorCode == ClosureCodes.NoSourceAction && r.Detail != ClosureService.NoSourceActionText && !r.Detail.Contains("elete"), "a Task that does not wait has words of its own");
 
         var missing = Guid.Parse("40900000-0000-4000-8000-0000000000ff");
         (await ConfirmAsync(missing)).Refusal!.UniformNotFound.Should().BeTrue();
@@ -312,10 +316,10 @@ public sealed class ClosureConfirmServiceTests
 
     // ── The right (decision B2) ──
 
-    [Fact(DisplayName = "409b: with the production right source every confirmation is 503 unavailable before the plan is read or anything is written")]
-    public async Task ProductionRightSource_Is503_BeforeAnyRead()
+    [Fact(DisplayName = "409b: with no right source every confirmation is 503 unavailable before the plan is read or anything is written")]
+    public async Task NoRightSource_Is503_BeforeAnyRead()
     {
-        var result = await ConfirmAsync(service: _rig.ProductionService());
+        var result = await ConfirmAsync(service: _rig.UnwiredService());
 
         result.Refusal!.Status.Should().Be(StatusCodes.Status503ServiceUnavailable);
         result.Refusal.ErrorCode.Should().Be(ClosureCodes.Unavailable);
@@ -326,7 +330,7 @@ public sealed class ClosureConfirmServiceTests
     [Fact(DisplayName = "409b: a right that is not the Action's is the uniform 404; nothing is read or written")]
     public async Task ARightThatIsNotTheActions_IsTheUniform404()
     {
-        var result = await ConfirmAsync(service: _rig.Service((_, _, _) => Task.FromResult(ActionRightCheck.Mismatch)));
+        var result = await ConfirmAsync(service: _rig.Service((_, _, _, _, _) => Task.FromResult(ClosureRightCheck.RequestMismatch)));
 
         result.Refusal!.UniformNotFound.Should().BeTrue();
         _rig.RunReads.Should().Be(0);
@@ -474,6 +478,8 @@ public sealed class ClosureConfirmServiceTests
                 Held[EngineEventColumns.RuleVersion] = "4"; // a later stamped version still binds the key (a recalculation may restamp), but is not the plan's
                 break;
         }
+
+        Held.Sealed();
 
         (await ConfirmAsync()).Refusal!.ErrorCode.Should().Be(ClosureCodes.IntentNotInPlan);
         NothingWritten();

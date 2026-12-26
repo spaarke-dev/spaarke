@@ -30,10 +30,12 @@ namespace Spaarke.ArchTests;
 /// uac-r2's decision (e0d6279d0a, Q2 = a): their own guards pin them, and the script's runtime placement check covers EVERY role a
 /// flagged-external user holds (directly, through a team or through its unit's default team), whatever its source. The source-only scope
 /// is not a gap.</item>
-/// <item><b>The Stored File stays dark</b> (ebilling-r1 task 086; ontology-r1 088 gate K-d; uac-r2 condition 4): no source role holds ANY
-/// privilege on <c>sprk_storedfile</c>, until a separate uac-r2 agreement. Its rows are written and served only by the BFF
-/// (StoredFileService); its grants are held only by roles applied by script from <c>config/*-role.json</c>, which
-/// are not source role files.</item>
+/// <item><b>The Stored File stays dark, with one agreed exception</b> (ebilling-r1 task 086; ontology-r1 088 gate K-d; uac-r2 condition 4):
+/// no source role holds ANY privilege on <c>sprk_storedfile</c>, until a separate uac-r2 agreement. Its rows are written and served only
+/// by the BFF (StoredFileService); its grants are held only by roles applied by script from <c>config/*-role.json</c>, which are not
+/// source role files. The one agreement is <see cref="ApproverStoredFileRead"/>: Spaarke Onboarding Approver holds
+/// <c>prvReadsprk_StoredFile</c> at Basic (uac-r2, 2026-12-09, spaarke-data-onboarding-r1 036c). Basic is exactly that role, that
+/// privilege and that depth: Local on the same role is refused, as is every other role and every other verb.</item>
 /// <item><b>External roles hold nothing</b> on the three Procedure tables or the Stored File (uac-r2 condition 2): neither the External
 /// Collaborator role's definition (<c>config/external-collaborator-role.json</c>) nor a source
 /// role file carrying its name. The agreed list names no external role, so a role file is covered by the rule above; the JSON file is
@@ -41,8 +43,7 @@ namespace Spaarke.ArchTests;
 /// </list>
 /// Enforced by: this guard. Maintenance: a new grant on these tables is added to <c>config/billing-admin-role-grants.json</c>
 /// <c>procedureGrants</c> (which <see cref="AgreedGrants"/> reads) only with uac-r2's written agreement, cited in the row's <c>reason</c>;
-/// a grant on the Stored File needs a separate uac-r2 agreement that also retires
-/// <see cref="AnyOnStoredFile"/>.
+/// a further grant on the Stored File needs its own uac-r2 agreement, recorded beside <see cref="ApproverStoredFileRead"/>.
 /// </summary>
 /// <remarks>
 /// Scans every role definition in the repo: <c>src/dataverse/solutions/**/Roles/*.xml</c>, recursively, so a role added to any solution
@@ -76,9 +77,20 @@ public class ProcedureRolePrivilegeGuardTests
     private static readonly Regex AnyOnProcedureTables = new(
         $"^prv({Verbs})(sprk_procedure|sprk_procedureversion|sprk_procedureassignment)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    /// <summary>The Stored File rule (task 086), kept by uac-r2 condition 4 until a separate agreement.</summary>
+    /// <summary>The Stored File rule (task 086), kept by uac-r2 condition 4 until a separate agreement; the one agreement is
+    /// <see cref="ApproverStoredFileRead"/>.</summary>
     private static readonly Regex AnyOnStoredFile = new(
         $"^prv({Verbs})sprk_storedfile$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// The only privilege any source role holds on <c>sprk_storedfile</c>: (Spaarke Onboarding Approver, prvReadsprk_StoredFile, Basic).
+    /// uac-r2's agreement of 2026-12-09 (spaarke-data-onboarding-r1 task 036c, owner D-ON-24): AGREED at User (Basic) depth, NO at Local
+    /// (Business Unit). Local reads every sprk_storedfile row anyone in the unit owns, including other features' files; Basic reads the
+    /// rows the user, or an owner team the user belongs to, owns, and the validation report is owned by the approver team
+    /// (ImportBatchFilingLookups). Role, privilege and depth are all exact (the privilege name case-insensitive, as the scan).
+    /// </summary>
+    private static readonly (string Role, string Privilege, string Level) ApproverStoredFileRead =
+        ("Spaarke Onboarding Approver", "prvReadsprk_StoredFile", "Basic");
 
     private static readonly Regex AnyOnExternalNeverTables = new(
         $"^prv({Verbs})(sprk_procedure|sprk_procedureversion|sprk_procedureassignment|sprk_storedfile)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -102,8 +114,8 @@ public class ProcedureRolePrivilegeGuardTests
         Assert.True(violations.Count == 0,
             "A Spaarke role grants a privilege on a Procedure table or the Stored File that uac-r2 has not agreed. Procedures are written only "
             + "by the BFF (ebilling-r1 081; ontology-r1 080 review: sprk_procedureversion.sprk_procedure cannot be field-secured); the agreed "
-            + "grants are listed in this guard (task 121, uac-r2 e876f5b6ff / ca894866e3), and the Stored File gets none until a separate "
-            + "uac-r2 agreement. Remove the grant or agree it with uac-r2:\n  " + string.Join("\n  ", violations));
+            + "grants are listed in this guard (task 121, uac-r2 e876f5b6ff / ca894866e3), and the Stored File gets none beyond the Onboarding "
+            + "Approver's Read at Basic (uac-r2, 2026-12-09) until a further uac-r2 agreement. Remove the grant or agree it with uac-r2:\n  " + string.Join("\n  ", violations));
 
         // Non-vacuity: the agreed grants are really in the role files (a renamed role would otherwise pass by holding nothing).
         var held = roles.SelectMany(path => Grants(File.ReadAllText(path))).ToHashSet();
@@ -192,6 +204,46 @@ public class ProcedureRolePrivilegeGuardTests
         // the Stored File stays dark for every role, including the two that hold Procedure grants
         Assert.Single(Violations(Role(CoreUser, ("prvReadsprk_storedfile", "Global"))));
         Assert.Single(Violations(Role(BillingAdministrator, ("prvReadsprk_storedfile", "Deep"))));
+    }
+
+    [Fact(DisplayName = "036c/uac-r2 2026-12-09: only the Onboarding Approver's Read on the Stored File at Basic passes; Local, Deep, Global, another role or another verb is reported")]
+    public void GuardAllowsOnlyTheApproversStoredFileReadAtBasic()
+    {
+        var (approver, privilege, basic) = ApproverStoredFileRead;
+
+        // must-not-fire: the agreed grant, alone, in another spelling of the table part, and alongside the role's other two Reads
+        Assert.Empty(Violations(Role(approver, (privilege, basic))));
+        Assert.Empty(Violations(Role(approver, ("prvReadsprk_storedfile", basic))));
+        Assert.Empty(Violations(Role(approver, ("prvReadsprk_ImportBatch", basic), ("prvReadsprk_ProcessingJob", basic), (privilege, basic))));
+
+        // must-fire: the same role and privilege at Local (uac-r2 refused it), Deep or Global
+        foreach (var other in new[] { "Local", "Deep", "Global" })
+        {
+            var finding = Assert.Single(Violations(Role(approver, (privilege, other))));
+            Assert.Contains($"{privilege} ({other})", finding, StringComparison.Ordinal);
+            Assert.Contains("Stored File", finding, StringComparison.Ordinal);
+        }
+
+        // must-fire: every other role holding it, at Basic and at every other depth (a look-alike role name included)
+        foreach (var role in new[] { CoreUser, BillingAdministrator, "Spaarke Basic User", approver + " Copy", approver.ToUpperInvariant(), ExternalCollaboratorRoleGuardTests.RoleName })
+        {
+            foreach (var level in new[] { "Basic", "Local", "Deep", "Global" })
+            {
+                Assert.Single(Violations(Role(role, (privilege, level))));
+            }
+        }
+
+        // must-fire: every other verb on the Stored File for this role, at Basic and at Local
+        foreach (var verb in new[] { "Create", "Write", "Delete", "Append", "AppendTo", "Assign", "Share" })
+        {
+            foreach (var level in new[] { "Basic", "Local" })
+            {
+                Assert.Single(Violations(Role(approver, ($"prv{verb}sprk_storedfile", level))));
+            }
+        }
+
+        // must-not-fire: a look-alike table is not the Stored File
+        Assert.Empty(Violations(Role(approver, ("prvReadsprk_storedfileversion", "Local"))));
     }
 
     [Fact(DisplayName = "121 must-fire: a role file named for the External Collaborator holding any agreed Procedure grant is reported")]
@@ -441,12 +493,15 @@ public class ProcedureRolePrivilegeGuardTests
     }
 
     /// <summary>The rules no agreement lifts, for any role: never Create / Write on a version or an assignment, and nothing on the
-    /// Stored File (until a separate uac-r2 agreement). Null when the privilege breaks neither.</summary>
+    /// Stored File except <see cref="ApproverStoredFileRead"/> (until a further uac-r2 agreement). Null when the privilege breaks neither.</summary>
     private static string? NeverRuleViolation(string roleName, string name, string level)
     {
         if (CreateOrWriteOnVersionOrAssignment.IsMatch(name))
             return $"{roleName}: {name} ({level}) — never (the version's Procedure link cannot be field-secured)";
-        if (AnyOnStoredFile.IsMatch(name))
+        if (AnyOnStoredFile.IsMatch(name)
+            && !(roleName == ApproverStoredFileRead.Role
+                 && string.Equals(name, ApproverStoredFileRead.Privilege, StringComparison.OrdinalIgnoreCase)
+                 && level == ApproverStoredFileRead.Level))
             return $"{roleName}: {name} ({level}) — no role holds a Stored File privilege until a separate uac-r2 agreement";
         return null;
     }

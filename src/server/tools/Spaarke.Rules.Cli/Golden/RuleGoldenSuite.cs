@@ -23,14 +23,14 @@ namespace Spaarke.Rules.Cli.Golden;
 /// <c>action</c> (<c>typeCode</c>, <c>baseDate</c>), optional <c>facts</c> (merged over the file's), <c>omitFacts</c> (names made
 /// missing), <c>links</c> (<c>linkTypeCode</c>, <c>date</c>), <c>openBlocks</c> (<c>blockId</c>, <c>ruleKey</c>,
 /// <c>ruleVersion</c>, optional <c>baseDate</c>), <c>asOf</c>, <c>calendarKnownAt</c>, and <c>expect</c> (<c>tasks</c>,
-/// optional <c>closes</c>, <c>renewals</c> and <c>missingFacts</c>; an absent list expects none; optional boolean <c>notStarted</c>,
-/// absent meaning false). A RaiseRenewal (CycleSchedule rules) passes only when <c>renewals</c> lists it with the same fields (task 206,
+/// optional <c>closes</c>, <c>renewals</c> and <c>missingFacts</c>; an absent list expects none; optional booleans <c>notStarted</c>
+/// and <c>scopeOff</c>, absent meaning false; a task that is created already closed names its outcome in <c>closed</c>, and one of two alternatives its side in <c>alternative</c>). A RaiseRenewal (CycleSchedule rules) passes only when <c>renewals</c> lists it with the same fields (task 206,
 /// D-206-2). An informational NotStarted diagnostic (a cycle start refused by its stage gate, review R4c-7) passes only when the case
-/// sets <c>notStarted: true</c>, and such a case fails when the plan has none. A fact value that is an ISO date is a date; other
+/// sets <c>notStarted: true</c>, and such a case fails when the plan has none; an informational ScopeOff (task 405c) likewise with <c>scopeOff: true</c>. A fact value that is an ISO date is a date; other
 /// strings are text; a list of strings is a code list; null is a read null fact.</para>
 /// <para>Fails closed: a rule of the release with no case, a case file for a rule the release does not have or in another folder,
 /// a case without a source, an unexpected or missing intent, a diagnostic of the rule other than the expected missing facts (and the
-/// expected NotStarted), an expected NotStarted the plan does not have, an
+/// expected NotStarted or ScopeOff), an expected NotStarted or ScopeOff the plan does not have, an
 /// invalid or non-deterministic plan, and an explanation (of the rule, or of a plan with this rule's intents) that does not carry
 /// <see cref="AssuranceText.NotVerified"/>.</para>
 /// </remarks>
@@ -269,19 +269,24 @@ internal static class RuleGoldenSuite
         Compare("missingFacts", expectedMissing, actualMissing, problems);
 
         // An informational NotStarted (R4c-7) passes only when the case expects it; a case that expects it fails without one.
-        var expectNotStarted = expect["notStarted"] switch
-        {
-            null => false,
-            JsonValue flag when flag.GetValueKind() == JsonValueKind.True => true,
-            JsonValue flag when flag.GetValueKind() == JsonValueKind.False => false,
-            _ => throw new InvalidDataException("'notStarted' is not a boolean"),
-        };
+        var expectNotStarted = Flag(expect, "notStarted");
         if (expectNotStarted && !diagnostics.Any(d => d.Kind == PlanDiagnosticKind.NotStarted))
         {
             problems.Add("notStarted expected, but the plan has no NotStarted diagnostic of the rule");
         }
 
-        foreach (var diagnostic in diagnostics.Where(d => d.Kind != PlanDiagnosticKind.MissingFact && !(expectNotStarted && d.Kind == PlanDiagnosticKind.NotStarted)))
+        // The same for an informational ScopeOff (task 405c).
+        var expectScopeOff = Flag(expect, "scopeOff");
+        if (expectScopeOff && !diagnostics.Any(d => d.Kind == PlanDiagnosticKind.ScopeOff))
+        {
+            problems.Add("scopeOff expected, but the plan has no ScopeOff diagnostic of the rule");
+        }
+
+        // The informational kinds of task 405k say why a renewal rule planned nothing. The case already states that nothing is planned (its
+        // tasks and renewals are compared above), so they are not findings; any other kind the case does not expect is.
+        foreach (var diagnostic in diagnostics.Where(d => d.Kind is not (PlanDiagnosticKind.MissingFact or PlanDiagnosticKind.Abandoned
+                or PlanDiagnosticKind.SeriesComplete or PlanDiagnosticKind.OutsideRuleRange or PlanDiagnosticKind.RuleNotMatched)
+            && !(expectNotStarted && d.Kind == PlanDiagnosticKind.NotStarted) && !(expectScopeOff && d.Kind == PlanDiagnosticKind.ScopeOff)))
         {
             problems.Add("unexpected " + diagnostic.Kind + " diagnostic: " + diagnostic.Message);
         }
@@ -307,21 +312,31 @@ internal static class RuleGoldenSuite
         }
     }
 
+    private static bool Flag(JsonObject expect, string name) => expect[name] switch
+    {
+        null => false,
+        JsonValue flag when flag.GetValueKind() == JsonValueKind.True => true,
+        JsonValue flag when flag.GetValueKind() == JsonValueKind.False => false,
+        _ => throw new InvalidDataException("'" + name + "' is not a boolean"),
+    };
+
     private static string ExpectedTask(JsonObject task) =>
-        Task(Text(task, "member"), Text(task, "taskType"), Text(task, "class"), Optional(task, "computed"), Optional(task, "due"), Optional(task, "finalDue"));
+        Task(Text(task, "member"), Text(task, "taskType"), Text(task, "class"), Optional(task, "computed"), Optional(task, "due"), Optional(task, "finalDue"), Optional(task, "closed"), Optional(task, "alternative"));
 
     private static string ActualTask(CreateTaskIntent intent) =>
-        Task(intent.MemberKey, intent.TypeCode, intent.TaskClass?.ToString() ?? "-", Format(intent.ComputedDate), Format(intent.DueDate), Format(intent.FinalDueDate));
+        Task(intent.MemberKey, intent.TypeCode, intent.TaskClass?.ToString() ?? "-", Format(intent.ComputedDate), Format(intent.DueDate), Format(intent.FinalDueDate), intent.ClosedOutcome?.ToString() ?? "-",
+            intent.Alternative?.ToString() ?? "-");
 
-    private static string Task(string member, string taskType, string taskClass, string computed, string due, string finalDue) =>
-        member + " " + taskType + " " + taskClass + " computed " + computed + " due " + due + " final " + finalDue;
+    private static string Task(string member, string taskType, string taskClass, string computed, string due, string finalDue, string closed, string alternative) =>
+        member + " " + taskType + " " + taskClass + " computed " + computed + " due " + due + " final " + finalDue + (closed == "-" ? string.Empty : " closed " + closed)
+        + (alternative == "-" ? string.Empty : " alternative " + alternative);
 
     /// <summary>
     /// An expected RaiseRenewal: required <c>member</c>, <c>period</c> (integer), <c>basisDate</c> and <c>due</c> (the rolled due date);
     /// optional <c>throughPeriod</c> (integer), <c>periodKind</c>, <c>basisDateKind</c>, <c>designItem</c>, <c>graceEnd</c>,
     /// <c>windowOpen</c> (the earliest payable date, read from the trace fact <c>cycle.windowOpen</c> until the intent carries it,
     /// O-114-3), <c>instructionDeadline</c>, <c>nextRenewal</c> and <c>paidOtherChannel</c> (boolean). An absent optional field means
-    /// the plan must not carry it.
+    /// the plan must not carry it. <c>standingDecision</c> is optional too, and absent means <c>NONE</c>: a plan always carries it (task 405f).
     /// </summary>
     private static string ExpectedRenewal(JsonObject renewal) =>
         Renewal(
@@ -343,7 +358,8 @@ internal static class RuleGoldenSuite
                 JsonValue paid when paid.GetValueKind() == JsonValueKind.True => "paid-other-channel",
                 JsonValue paid when paid.GetValueKind() == JsonValueKind.False => "-",
                 _ => throw new InvalidDataException("'paidOtherChannel' is not a boolean"),
-            });
+            },
+            renewal["standingDecision"] is null ? RenewalStandingDecision.None : Text(renewal, "standingDecision"));
 
     private static string ActualRenewal(RaiseRenewalIntent intent) =>
         Renewal(
@@ -359,11 +375,12 @@ internal static class RuleGoldenSuite
             intent.Trace.Facts.FirstOrDefault(f => string.Equals(f.Name, "cycle.windowOpen", StringComparison.Ordinal))?.Value ?? "-",
             Format(intent.InstructionDeadline),
             Format(intent.NextRenewalDate),
-            intent.PaidOtherChannel == true ? "paid-other-channel" : "-");
+            intent.PaidOtherChannel == true ? "paid-other-channel" : "-",
+            intent.StandingDecision ?? "-");
 
-    private static string Renewal(string member, string period, string through, string kind, string designItem, string basis, string basisKind, string due, string graceEnd, string windowOpen, string instruction, string nextRenewal, string paidOther) =>
+    private static string Renewal(string member, string period, string through, string kind, string designItem, string basis, string basisKind, string due, string graceEnd, string windowOpen, string instruction, string nextRenewal, string paidOther, string standing) =>
         "renewal " + member + " period " + period + " through " + through + " " + kind + " design " + designItem + " basis " + basis + " " + basisKind
-        + " due " + due + " grace " + graceEnd + " window " + windowOpen + " instruction " + instruction + " next " + nextRenewal + " " + paidOther;
+        + " due " + due + " grace " + graceEnd + " window " + windowOpen + " instruction " + instruction + " next " + nextRenewal + " " + paidOther + " standing " + standing;
 
     private static string Integer(JsonObject node, string name) =>
         node[name] is JsonValue value && value.GetValueKind() == JsonValueKind.Number && value.TryGetValue<int>(out var number)

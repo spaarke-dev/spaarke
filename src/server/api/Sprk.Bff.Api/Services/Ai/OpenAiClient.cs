@@ -873,7 +873,29 @@ public class OpenAiClient : IOpenAiClient
         string? model = null,
         int? maxOutputTokens = null,
         float? temperature = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        (await CompleteStructuredAsync(prompt, jsonSchema, schemaName, model, maxOutputTokens, temperature, withProbabilities: false, cancellationToken)).Json;
+
+    /// <inheritdoc />
+    public Task<StructuredCompletion> GetStructuredCompletionWithProbabilitiesAsync(
+        string prompt,
+        BinaryData jsonSchema,
+        string schemaName,
+        string? model = null,
+        int? maxOutputTokens = null,
+        float? temperature = null,
+        CancellationToken cancellationToken = default) =>
+        CompleteStructuredAsync(prompt, jsonSchema, schemaName, model, maxOutputTokens, temperature, withProbabilities: true, cancellationToken);
+
+    private async Task<StructuredCompletion> CompleteStructuredAsync(
+        string prompt,
+        BinaryData jsonSchema,
+        string schemaName,
+        string? model,
+        int? maxOutputTokens,
+        float? temperature,
+        bool withProbabilities,
+        CancellationToken cancellationToken)
     {
         await EnsureUnderSpendLimitAsync(cancellationToken);
         var deploymentName = model ?? _options.SummarizeModel;
@@ -909,6 +931,10 @@ public class OpenAiClient : IOpenAiClient
         {
             chatOptions.Temperature = effectiveTemperature.Value;
         }
+        if (withProbabilities && !isReasoning)
+        {
+            chatOptions.IncludeLogProbabilities = true;
+        }
 
         var messages = new List<ChatMessage>
         {
@@ -939,7 +965,7 @@ public class OpenAiClient : IOpenAiClient
                 "Structured raw completion finished. Model={Model}, Schema={Schema}, ResponseLength={Length}",
                 deploymentName, schemaName, content.Length);
 
-            return content;
+            return new StructuredCompletion(content, withProbabilities ? TokensOf(response.Value) : []);
         }
         catch (BrokenCircuitException)
         {
@@ -958,6 +984,11 @@ public class OpenAiClient : IOpenAiClient
             throw;
         }
     }
+
+    private static IReadOnlyList<CompletionToken> TokensOf(ChatCompletion completion) =>
+        completion.ContentTokenLogProbabilities
+            .Select(t => new CompletionToken(t.Utf8Bytes ?? System.Text.Encoding.UTF8.GetBytes(t.Token), t.LogProbability))
+            .ToList();
 
     /// <summary>
     /// Stream a structured completion (json_schema strict mode + streaming).

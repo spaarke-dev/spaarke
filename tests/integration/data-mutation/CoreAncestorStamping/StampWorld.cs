@@ -105,6 +105,8 @@ internal sealed class StampWorld
             "sprk_regardingrecordtype",
             "sprk_matter", "sprk_project", "sprk_workassignment",
         ],
+        // spaarke-ip-module-r1: an IP right, stamped with the family it belongs to (solution source sprk_IPRight).
+        ["sprk_ipright"] = ["sprk_familyid", "sprk_regardingipfamily", "sprk_parentrightid"],
     };
 
     /// <summary>This world's columns per table: <see cref="Columns"/>, less any <see cref="WithoutColumn"/> dropped.</summary>
@@ -215,13 +217,16 @@ internal sealed class StampWorld
 
         Resolver = new CoreAncestorResolver(
             Service,
-            (entity, _) => Task.FromResult<IReadOnlySet<string>>(
+            (entity, _) => ProbeFault is { } probeFault ? Task.FromException<IReadOnlySet<string>>(probeFault) : Task.FromResult<IReadOnlySet<string>>(
                 new HashSet<string>(
                     _columns.TryGetValue(entity, out var c) ? c : Enumerable.Empty<string>(), StringComparer.OrdinalIgnoreCase)),
             resolverLogger ?? NullLogger<CoreAncestorResolver>.Instance);
 
         Restamper = new CoreAncestorRestamper(Service, Resolver, NullLogger<CoreAncestorRestamper>.Instance);
     }
+
+    /// <summary>Thrown by every read of a table's columns, when set.</summary>
+    public Exception? ProbeFault { get; set; }
 
     public IGenericEntityService Service { get; }
 

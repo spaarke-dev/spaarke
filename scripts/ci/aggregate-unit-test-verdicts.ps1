@@ -15,6 +15,9 @@
 
     Every file is read before the cancellation is considered: one timed-out shard must not hide
     a `fail` from another (runs 46114051956, 46113875258, 46075739809).
+
+    `retried` (GITHUB_OUTPUT only): how many test methods passed only on the retry, summed over the shards' `retried-*`
+    files. Information for the reader; the result never depends on it.
 #>
 [CmdletBinding()]
 param(
@@ -51,5 +54,11 @@ try {
     Write-Host "::error::verdicts could not be aggregated: $($_.Exception.Message)"
     $result = 'fail'
 }
-if ($env:GITHUB_OUTPUT) { "result=$result" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8 }
+$retried = 0
+foreach ($name in $expected) {
+    $text = Get-Content -LiteralPath (Join-Path $VerdictDirectory "retried-$name") -Raw -ErrorAction SilentlyContinue
+    if ("$text" -cmatch '\A[0-9]{1,6}\z') { $retried += [int]$text }
+}
+if ($retried -gt 0) { Write-Host "::warning::$retried test method(s) failed once and passed on the automatic retry" }
+if ($env:GITHUB_OUTPUT) { "result=$result", "retried=$retried" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8 }
 $result

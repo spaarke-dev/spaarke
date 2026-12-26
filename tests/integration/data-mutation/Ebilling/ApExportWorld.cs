@@ -110,7 +110,8 @@ internal sealed class ApExportWorld
             .Returns(() => Task.FromResult(new EbillingSettings { ApExportMappingJson = MappingJson }));
         Lifecycle = new WorldLifecycle(Dataverse);
         Files = new StoredFileService(Dataverse.Service, Blobs, new RecordingRightsProbe(), Owners.Object,
-            Microsoft.Extensions.DependencyInjection.ServiceCollectionContainerBuilderExtensions.BuildServiceProvider(new Microsoft.Extensions.DependencyInjection.ServiceCollection()), NullLogger<StoredFileService>.Instance);
+            Microsoft.Extensions.DependencyInjection.ServiceCollectionContainerBuilderExtensions.BuildServiceProvider(new Microsoft.Extensions.DependencyInjection.ServiceCollection()),
+            Sprk.Bff.Api.Tests.TestInfrastructure.TestLandingColumns.AllPresent(), NullLogger<StoredFileService>.Instance);
         Authorization = new ApExportAuthorization(
             new AuthorizationService(Access, Array.Empty<IAuthorizationRule>(), NullLogger<AuthorizationService>.Instance), Probe,
             NullLogger<ApExportAuthorization>.Instance);

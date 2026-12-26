@@ -1,5 +1,6 @@
 using Spaarke.Dataverse;
 using Spaarke.Rules.Canonical;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 
 namespace Sprk.Bff.Api.Services.Rules.Recalculation;
@@ -18,10 +19,19 @@ internal enum ChangeSetItemKind
 
     /// <summary>
     /// D10 / D12: a matched Task whose new-version intent id is not yet held and whose dates do not move under the new rule version: an open
-    /// Task with no date move, or a completed, closed or Pending one (never moved). Apply writes only the D7 claim for the new-version intent id, so a
-    /// later <c>rules.evaluate</c> is AlreadyApplied instead of a duplicate; rollback leaves it alone (the claim is kept, D7).
+    /// Task with no date move, a completed, closed or Pending one (never moved), or one that a later version of the rule made than the plan's (also an error,
+    /// <see cref="RecalculationCodes.TaskOfLaterVersion"/>; its dates may differ from the plan's). Apply writes only the D7 claim for the new-version intent id, so a
+    /// later <c>rules.evaluate</c> is AlreadyApplied instead of a duplicate; rollback leaves it alone (the claim is kept, D7). Never for a renewal period's
+    /// Task (task 405n, <see cref="ChangeSetItem.IsGuardedPeriodTask"/>): the executor looks for that Task before every create, and a claim that outlives it
+    /// would keep the period without a Task.
     /// </summary>
     ClaimOnly = 4,
+
+    /// <summary>
+    /// Task 405n: a date of a matched renewal Task that the plan leaves as it is, while a held change of that date is open. Apply writes nothing to the Task and
+    /// closes the held changes the date no longer needs. Any other date that does not move is only counted. Rollback leaves it alone.
+    /// </summary>
+    Unchanged = 5,
 }
 
 /// <summary>
@@ -85,11 +95,12 @@ internal sealed record ChangeSetItem
     /// <summary>The matched Task (<c>sprk_event</c> id). <see langword="null"/> for <see cref="ChangeSetItemKind.Created"/>.</summary>
     public Guid? TaskId { get; private init; }
 
-    /// <summary><see cref="ChangeSetItemKind.Changed"/> only: the date column that moves (one of <see cref="DateColumns"/>).</summary>
+    /// <summary><see cref="ChangeSetItemKind.Changed"/>: the date column that moves; <see cref="ChangeSetItemKind.Unchanged"/>: the one that stands (one of
+    /// <see cref="DateColumns"/>).</summary>
     public string? Column { get; private init; }
 
     /// <summary><see cref="ChangeSetItemKind.Changed"/> only: the value read when the change set was computed (<see langword="null"/>: empty).
-    /// Apply expects it (413a decision 3, <c>ExpectedFieldValue</c>).</summary>
+    /// Apply expects it (413a decision 3, <c>ExpectedFieldValue</c>). On an <see cref="ChangeSetItemKind.Unchanged"/> item it is <see cref="After"/>.</summary>
     public DateOnly? Before { get; private init; }
 
     /// <summary>The new date: required for <see cref="ChangeSetItemKind.Changed"/> (the writer cannot clear a date), optional for
@@ -99,7 +110,8 @@ internal sealed record ChangeSetItem
     /// <summary>
     /// The NEW-version intent id (<c>Spaarke.Rules.Plans.IntentId</c>, <c>sha256:</c> and 64 hex digits). For
     /// <see cref="ChangeSetItemKind.Changed"/>, apply writes the executor claim for this id pointing at the matched Task, so a later
-    /// <c>rules.evaluate</c> of the same Action gets AlreadyApplied instead of a duplicate (413a decision 1). For
+    /// <c>rules.evaluate</c> of the same Action gets AlreadyApplied instead of a duplicate (413a decision 1), except for a renewal period's Task
+    /// (<see cref="IsGuardedPeriodTask"/>). For
     /// <see cref="ChangeSetItemKind.Created"/>, the intent the new plan would create. Never set for <see cref="ChangeSetItemKind.Superseded"/>.
     /// </summary>
     public string? NewIntentId { get; private init; }
@@ -166,7 +178,7 @@ internal sealed record ChangeSetItem
     internal static ChangeSetItem Superseded(Guid taskId, ChangeSetMatchKey key) =>
         new(ChangeSetItemKind.Superseded, key) { TaskId = taskId };
 
-    /// <summary>D10: the new-version claim for the matched Task <paramref name="taskId"/>, whose dates do not move.</summary>
+    /// <summary>D10: the new-version claim for the matched Task <paramref name="taskId"/>, whose dates apply does not move.</summary>
     internal static ChangeSetItem ClaimOnly(
         Guid taskId, ChangeSetMatchKey key, string newIntentId, string newRuleVersion, string newContentHash, string? newEngineVersion,
         string? newCalendarVersion, Guid? actionRightId = null) =>
@@ -180,6 +192,36 @@ internal sealed record ChangeSetItem
             NewCalendarVersion = newCalendarVersion,
             ActionRightId = actionRightId,
         };
+
+    /// <summary>Task 405n: the plan leaves <paramref name="column"/> of the matched renewal Task <paramref name="taskId"/> at <paramref name="date"/>.</summary>
+    internal static ChangeSetItem Unchanged(
+        Guid taskId, string column, DateOnly date, ChangeSetMatchKey key, string newRuleVersion, string newContentHash, string? newEngineVersion,
+        string? newCalendarVersion, Guid? actionRightId = null) =>
+        new(ChangeSetItemKind.Unchanged, key)
+        {
+            TaskId = taskId,
+            Column = column,
+            Before = date,
+            After = date,
+            NewRuleVersion = newRuleVersion,
+            NewContentHash = newContentHash,
+            NewEngineVersion = newEngineVersion,
+            NewCalendarVersion = newCalendarVersion,
+            ActionRightId = actionRightId,
+        };
+
+    /// <summary>
+    /// Task 405n (slice 2g): the item is about a renewal period's Task that the executor looks for before every create, under any key
+    /// (<c>RenewalPeriodTaskGuard.FindAsync</c>), so the next evaluation makes no second one and no claim-only row is written for it. Which members those are is
+    /// <see cref="RenewalTaskMember.GuardedTaskPeriodOf"/>, the reading the executor uses too.
+    /// </summary>
+    /// <remarks>
+    /// The executor asks for a planned Task only, never for a system Action, and an item stores no event kind. An item that moves the base date is a system
+    /// Action's (a Task's dates are the other two), so it is not one. An item that names no date is judged by its member key alone, which is enough: only
+    /// <c>CycleScheduleEvaluator</c> plans these keys, always for a Task, and a member key a rule's author writes is letters and digits only, never with a colon
+    /// or a slash. If a system Action ever had such a key, its claim-only item would be refused, not written: compute counts it as an error.
+    /// </remarks>
+    internal bool IsGuardedPeriodTask() => Column != EngineEventColumns.BaseDate && RenewalTaskMember.GuardedTaskPeriodOf(Key.MemberKey) is not null;
 
     /// <summary>The same item, naming <paramref name="actionRightId"/> as its source Action's right (a test of a set that carries another).</summary>
     internal ChangeSetItem WithActionRight(Guid? actionRightId) => this with { ActionRightId = actionRightId };
@@ -219,9 +261,23 @@ internal sealed record ChangeSetItem
                     return "a claim-only item names its Action's right, or none";
                 if (Column is not null || Before is not null || After is not null || BeforeStamp is not null)
                     return "a claim-only item moves no date and carries no earlier stamp";
+                if (IsGuardedPeriodTask())
+                    return "a renewal period's Task has no claim-only item: calculate the change set again";
                 if (!ContentHash.IsWellFormed(NewIntentId))
                     return "a claim-only item carries the new version's intent id";
                 return NewStampProblem() is null ? null : "a claim-only item carries the new rule version and content hash";
+            case ChangeSetItemKind.Unchanged:
+                if (TaskId is not { } standing || standing == Guid.Empty)
+                    return "an unchanged item names its Task";
+                if (Column is null || !DateColumns.Contains(Column) || RenewalTaskMember.AnyPeriodOf(Key.MemberKey) is null)
+                    return "an unchanged item names one of the engine's date columns of a renewal Task";
+                if (ActionRightId == Guid.Empty)
+                    return "an unchanged item names its Action's right, or none";
+                if (After is null || Before != After)
+                    return "an unchanged item has one date";
+                if (NewIntentId is not null || BeforeStamp is not null)
+                    return "an unchanged item carries no intent id and no earlier stamp";
+                return NewStampProblem() is null ? null : "an unchanged item carries the rule version and content hash of the plan";
             case ChangeSetItemKind.Created:
                 if (TaskId is not null || Column is not null || Before is not null || HasStamps() || ActionRightId is not null)
                     return "a created item names no Task, column, earlier date or stamp";
@@ -243,6 +299,16 @@ internal sealed record ChangeSetItem
     // The new stamp's release is the set's: checked here with a placeholder release, and whole in RecalculationChangeSet.Problem.
     private string? NewStampProblem() =>
         NewRuleVersion is null || NewContentHash is null ? "no new stamp" : NewStamp("release").Problem();
+}
+
+/// <summary>Why a change set was computed (task 405n, slice 2b): what its rollback does with a renewal date depends on it.</summary>
+internal enum ChangeSetOrigin
+{
+    /// <summary>Another rules release was applied.</summary>
+    Release = 1,
+
+    /// <summary>A person corrected a date the plans are made from. Its renewal dates are changed back by correcting that date again, not by a rollback.</summary>
+    CorrectedDate = 2,
 }
 
 /// <summary>
@@ -269,7 +335,7 @@ internal sealed record SecureWaiting(int Partitions, int Items)
 /// (<see cref="ChangeSetStore"/>; 413a decision 4).
 /// </summary>
 /// <param name="RunId">The recalculation run. The simulation row id and the report file id are derived from it.</param>
-/// <param name="Items">The listed lines: changed, created and superseded. At most <see cref="MaxItems"/>.</param>
+/// <param name="Items">The listed lines: changed, created, superseded, claim-only and (task 405n) unchanged with an open held change. At most <see cref="MaxItems"/>.</param>
 internal sealed record RecalculationChangeSet(Guid RunId, IReadOnlyList<ChangeSetItem> Items)
 {
     /// <summary>413a decision 4: at most 5,000 items per change set; above that the store refuses (<see cref="ChangeSetStoreCodes.TooLarge"/>).</summary>
@@ -278,13 +344,14 @@ internal sealed record RecalculationChangeSet(Guid RunId, IReadOnlyList<ChangeSe
     /// <summary>D8: the release the change set was computed under, which apply stamps on every Task it changes.</summary>
     public required string ReleaseId { get; init; }
 
-    /// <summary>Matched Tasks found unchanged (counted, not listed).</summary>
+    /// <summary>Matched Tasks found unchanged (counted; listed only for <see cref="ChangeSetItemKind.Unchanged"/>).</summary>
     public int UnchangedCount { get; init; }
 
     /// <summary>Changes held for a person to accept (FR-17; counted, not listed).</summary>
     public int HeldCount { get; init; }
 
-    /// <summary>Items the run could not evaluate (counted, not listed).</summary>
+    /// <summary>What the run could not evaluate or a person must look at (counted, not listed; a Task that a later version of the rule made than the plan's may also
+    /// have a claim-only item).</summary>
     public int ErrorCount { get; init; }
 
     /// <summary>
@@ -294,6 +361,28 @@ internal sealed record RecalculationChangeSet(Guid RunId, IReadOnlyList<ChangeSe
     /// from the store has it. Never more than <see cref="ErrorCount"/>.
     /// </summary>
     public int NotSelectedCount { get; init; }
+
+    /// <summary>
+    /// Task 405n: why the set was computed. <see langword="null"/>: the set does not say (a report stored before it did), and its rollback then treats its
+    /// renewal dates as those of a corrected date.
+    /// </summary>
+    public ChangeSetOrigin? Origin { get; init; }
+
+    /// <summary>
+    /// Task 405n: what the renewal dates of the set were made from, one entry per source Action with a changed (or listed unchanged) renewal date, each with the periods of
+    /// those dates only. An Action without an entry recorded none: that is never "the same as now". Read through <see cref="RenewalOf"/>.
+    /// </summary>
+    public IReadOnlyList<ActionRenewalInputs> Renewals { get; init; } = [];
+
+    /// <summary>
+    /// What the date of <paramref name="item"/> (its Task, column and <see cref="ChangeSetItem.After"/>) was made from: the entry of its source Action, or
+    /// <see langword="null"/> when none was recorded.
+    /// </summary>
+    internal ActionRenewalInputs? RenewalOf(ChangeSetItem item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        return Renewals.FirstOrDefault(r => r.ActionId == item.Key.SourceActionId);
+    }
 
     /// <summary>
     /// The secure partitions waiting for 413c, as counts. <see langword="null"/> when not known: a change set read back from the store,
@@ -310,7 +399,7 @@ internal sealed record RecalculationChangeSet(Guid RunId, IReadOnlyList<ChangeSe
     /// <summary>The Tasks the new plan no longer has (<c>sprk_supersededcount</c>).</summary>
     public int SupersededCount => Items.Count(i => i.Kind == ChangeSetItemKind.Superseded);
 
-    /// <summary>D10: the matched Tasks whose dates do not move but whose new-version claim apply writes (counted in the report).</summary>
+    /// <summary>D10: the matched Tasks whose dates apply does not move but whose new-version claim it writes (counted in the report).</summary>
     public int ClaimOnlyCount => Items.Count(i => i.Kind == ChangeSetItemKind.ClaimOnly);
 
     /// <summary>True when the change set has more than <see cref="MaxItems"/> items.</summary>
@@ -331,6 +420,12 @@ internal sealed record RecalculationChangeSet(Guid RunId, IReadOnlyList<ChangeSe
             return "the rows not selected are part of the error count";
         if (SecureWaiting?.Problem() is { } secureProblem)
             return secureProblem;
+        if (Origin is { } origin && !Enum.IsDefined(origin))
+            return "a change set names a known origin, or none";
+        if (Renewals is null || Renewals.Any(r => r is null) || Renewals.GroupBy(r => r.ActionId).Any(g => g.Count() > 1))
+            return "a change set keeps one entry of renewal inputs per Action";
+        if (Renewals.Select(r => r.Problem()).FirstOrDefault(p => p is not null) is { } renewalProblem)
+            return renewalProblem;
 
         for (var i = 0; i < Items.Count; i++)
         {
@@ -341,19 +436,22 @@ internal sealed record RecalculationChangeSet(Guid RunId, IReadOnlyList<ChangeSe
         }
 
         // One line per change: a Task's column moves once, a Task is superseded once, and an intent is planned once.
-        if (Items.Where(i => i.Kind == ChangeSetItemKind.Changed).GroupBy(i => (i.TaskId, i.Column)).Any(g => g.Count() > 1))
-            return "a Task's column appears in more than one changed item";
+        if (Items.Where(i => i.Kind is ChangeSetItemKind.Changed or ChangeSetItemKind.Unchanged).GroupBy(i => (i.TaskId, i.Column)).Any(g => g.Count() > 1))
+            return "a Task's column appears in more than one changed or unchanged item";
+        if (Items.Where(i => i.Kind is ChangeSetItemKind.Changed or ChangeSetItemKind.Unchanged).GroupBy(i => i.TaskId)
+            .Any(g => g.Select(i => (i.Key, i.NewRuleVersion, i.NewContentHash)).Distinct().Count() > 1))
+            return "the changed and unchanged items of one Task disagree on its key or stamp";
 
         // D8: one row has one stamp, so every changed item of a Task carries the same key, intent, new stamp and earlier stamp.
         if (Items.Where(i => i.Kind == ChangeSetItemKind.Changed).GroupBy(i => i.TaskId)
             .Any(g => g.Select(i => (i.Key, i.NewIntentId, i.NewRuleVersion, i.NewContentHash, i.NewEngineVersion, i.NewCalendarVersion, i.BeforeStamp, i.ActionRightId)).Distinct().Count() > 1))
             return "the changed items of one Task disagree on its key, intent or stamps";
-        // Task 411c S2 (uac-r2 pass 2 F4, defence in depth): one Action has one trusted run right, so every Changed and ClaimOnly item under it names the
+        // Task 411c S2 (uac-r2 pass 2 F4, defence in depth): one Action has one trusted run right, so every Changed, ClaimOnly and Unchanged item under it names the
         // same one (or none: a report stored before it carried the right, which apply refuses).
-        if (Items.Where(i => i.Kind is ChangeSetItemKind.Changed or ChangeSetItemKind.ClaimOnly).GroupBy(i => i.Key.SourceActionId)
+        if (Items.Where(i => i.Kind is ChangeSetItemKind.Changed or ChangeSetItemKind.ClaimOnly or ChangeSetItemKind.Unchanged).GroupBy(i => i.Key.SourceActionId)
             .Any(g => g.Select(i => i.ActionRightId).Distinct().Count() > 1))
             return "the items of one source Action name more than one Action right";
-        if (Items.Any(i => (i.Kind is ChangeSetItemKind.Changed or ChangeSetItemKind.ClaimOnly) && i.NewStamp(ReleaseId).Problem() is not null))
+        if (Items.Any(i => (i.Kind is ChangeSetItemKind.Changed or ChangeSetItemKind.ClaimOnly or ChangeSetItemKind.Unchanged) && i.NewStamp(ReleaseId).Problem() is not null))
             return "an item's new stamp is not a writable engine stamp";
         if (Items.Where(i => i.Kind == ChangeSetItemKind.ClaimOnly).GroupBy(i => i.TaskId).Any(g => g.Count() > 1))
             return "a Task is claimed more than once";
@@ -361,12 +459,12 @@ internal sealed record RecalculationChangeSet(Guid RunId, IReadOnlyList<ChangeSe
             return "a Task is superseded more than once";
         if (Items.Where(i => i.Kind == ChangeSetItemKind.Created).GroupBy(i => i.NewIntentId, StringComparer.Ordinal).Any(g => g.Count() > 1))
             return "an intent is created more than once";
-        var changedTasks = Items.Where(i => i.Kind == ChangeSetItemKind.Changed).Select(i => i.TaskId).ToHashSet();
+        var changedTasks = Items.Where(i => i.Kind is ChangeSetItemKind.Changed or ChangeSetItemKind.Unchanged).Select(i => i.TaskId).ToHashSet();
         var claimedTasks = Items.Where(i => i.Kind == ChangeSetItemKind.ClaimOnly).Select(i => i.TaskId).ToHashSet();
         if (Items.Any(i => (i.Kind is ChangeSetItemKind.Changed or ChangeSetItemKind.Superseded) && claimedTasks.Contains(i.TaskId)))
             return "a claim-only Task is also changed or superseded";
         return Items.Any(i => i.Kind == ChangeSetItemKind.Superseded && changedTasks.Contains(i.TaskId))
-            ? "a Task is both changed and superseded"
+            ? "a Task is both changed (or listed unchanged) and superseded"
             : null;
     }
 }

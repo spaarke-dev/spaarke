@@ -26,7 +26,7 @@ internal enum DocketActionFailure
 }
 
 /// <summary>What one docketing Action call gave: an output, or a failure and the exception behind it (log its type name only, ADR-015).</summary>
-internal readonly record struct DocketActionOutput(DocketActionFailure Failure, JsonElement Output, Exception? Exception);
+internal readonly record struct DocketActionOutput(DocketActionFailure Failure, JsonElement Output, Exception? Exception, double? Probability = null);
 
 /// <summary>
 /// The one call path of the docketing facades (<see cref="DocketExtractionAi"/> task 506, <see cref="DocketSignalInterpreter"/> task 508) through
@@ -37,7 +37,7 @@ internal static class DocketActionCall
 {
     /// <summary>
     /// Runs the Action. Every runtime failure is a result; only the caller's own cancellation throws. <paramref name="input"/> is built only once
-    /// the Action is resolved and its tier accepted.
+    /// the Action is resolved and its tier accepted. With <paramref name="scoredField"/> the output also carries that field's probability.
     /// </summary>
     internal static async Task<DocketActionOutput> RunAsync(
         IActionResolver resolver,
@@ -47,7 +47,8 @@ internal static class DocketActionCall
         Func<JsonElement> input,
         string? tenantId,
         string? correlationId,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? scoredField = null)
     {
         AnalysisAction action;
         try
@@ -91,6 +92,12 @@ internal static class DocketActionCall
 
         try
         {
+            if (scoredField is not null)
+            {
+                var scored = await runner.RunScoredAsync(action, inputs, scoredField, runContext, ct).ConfigureAwait(false);
+                return new(DocketActionFailure.None, scored.Output, null, scored.Probability);
+            }
+
             var output = await runner.RunAsync(action, inputs, runContext, ct).ConfigureAwait(false);
             return new(DocketActionFailure.None, output, null);
         }

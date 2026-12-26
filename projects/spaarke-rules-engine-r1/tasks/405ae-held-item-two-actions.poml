@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="405ae" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Two Actions of one right on one held renewal item</title>
+    <phase>1 Phase 1 execution (workstream D)</phase>
+    <gate>405n slices 2g to 2i in the base branch.</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>bff-api: which plan may write a renewal item that waits for a person. FR-19.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Trust and precedence between two plans of one period.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>gated</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <deps>405n (slices 2g to 2i), 405h</deps>
+    <tags>bff-api</tags>
+  </metadata>
+  <prompt>Two Actions of one right can both plan the same renewal period. Decide which of them may plan the period's held item again, and show the item to a person when they differ.</prompt>
+  <goal>A held item is planned again only by the Action it was made from. Another Action never takes it over: its plan leaves the item as it is, and the item is shown when it does not answer for that plan.</goal>
+  <inputs>
+    <files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Core/PlanExecutor.HeldItem.cs, PlanExecutor.cs (ExecutorCodes), HeldItemDates.cs</file>
+      <file role="reference">src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Core/RenewalPeriodTaskGuard.cs; src/server/api/Sprk.Bff.Api/Services/Rules/Evaluation/RunRecorder.StoredPlan.cs; projects/spaarke-rules-engine-r1/notes/task-405n-renewal-executor-guards.md</file>
+    </files>
+  </inputs>
+  <constraints>
+    <constraint source="own Action (uac-r2 2026-12-24)">It may always plan the item again in place while it exists and is about this right. If it is not, the other Action never takes the item over. Own Action deleted: no second item, shown, the confirmation is refused, until a person deletes the item. Own Action about another right: the other Action makes its own item, and the old one is shown in every run that reads it.</constraint>
+    <constraint source="another Action in force">It never rewrites the item. This run's plan is not of now: the code an update would have. The item is not of now: rules.exec.held_item_not_updated, whatever its dates are. Both are, with a different date or only another type: the item keeps its dates and is shown with rules.exec.held_item_other_action. Both are, with equal date and type: nothing to show, one item. The same in both positions of the renewal switch.</constraint>
+    <constraint source="text">An earlier due date of the other Action is said, with both dates, only to a reader who may read both Actions. Any other reader gets no date and no word about an Action.</constraint>
+    <constraint source="fault">Whether the own Action is in force cannot be read: a retry, never "not in force".</constraint>
+    <constraint source="stop">No reliable stored sign for withdrawn or superseded: that part is not built, and it is binding for the task that first writes such a sign (the note says how).</constraint>
+    <constraint source="reuse">No new column, endpoint, job, registration or package.</constraint>
+  </constraints>
+  <steps mode="directional">
+    <step order="1">Write the finding: how the code decides, and which stored signs say that an Action is in force.</step>
+    <step order="2">Build the rule with its tests and one seed per condition.</step>
+    <step order="3">Write the note; run the rules suites and the guards.</step>
+  </steps>
+  <acceptance-criteria>
+    <criterion testable="true">In each order of the two Actions, for an ordinary run and a check pass, a different plan of the other Action leaves the item as it is, makes no second one and is shown with rules.exec.held_item_other_action. A repeat of the delivery says the same.</criterion>
+    <criterion testable="true">Equal dates and types, both of now: one item, nothing written, nothing shown, and it is confirmed into one Task that keeps the Action it was made from.</criterion>
+    <criterion testable="true">An item of another Action that is not of now (facts, its Action's own values, the release content, the planner, or nothing recorded) is not written, no second one is made, it is shown with rules.exec.held_item_not_updated, and its own Action's next evaluation plans it again.</criterion>
+    <criterion testable="true">A plan of another Action that is not of now, delivered once or again, before and after the item was planned again, gets the code an update would have, in both positions of the renewal switch.</criterion>
+    <criterion testable="true">The own Action is about another right now: the other Action makes its own item; the old one is shown in the first and every later run, ordinary and check pass, once a run; its confirmation is refused in both positions of the switch. A row that is not verified stays as it is.</criterion>
+    <criterion testable="true">The own Action updates the item in place, also after another Action's run planned it, and the person confirms it.</criterion>
+    <criterion testable="true">A deleted own Action: nothing is written and no second item is made. Once the item is deleted, the other Action makes the period's item.</criterion>
+    <criterion testable="true">An own Action that cannot be read is retried.</criterion>
+    <criterion testable="true">Another Action never takes over an item, whatever became of the item's own Action.</criterion>
+  </acceptance-criteria>
+</task>

@@ -5,15 +5,27 @@
  * Pinned:
  *  - each call posts the contract's body to the contract's route (task 409);
  *  - every documented errorCode of the closure routes (read from the server's `ClosureCodes`, a source scan so a new server code fails here)
- *    and every filter reason code has its own plain sentence, and the server's `detail` is never shown;
+ *    and every filter reason code has its own plain sentence, and the server's `detail` is shown only for
+ *    `right_link_mismatch`, which the server words per case (task 405ag);
  *  - a failure arrives both ways: a thrown ApiError / AuthError and a returned non-2xx Response; a network fault is its own sentence;
  *  - a 200 that is not the contract's shape is never a success;
- *  - "Missed" is never user wording.
+ *  - "Missed" is never user wording;
+ *  - a held renewal item (task 405n): the version is sent only when given; the members of a 409 are kept only in their expected shape; every
+ *    `RenewalItemCodes` code has its own sentence, and a confirmation's note has wording of its own.
  */
 
 import * as fs from 'fs';
 import * as path from 'path';
-import { createDocketClosingService, messageForFailure, outcomeLabel, closeNotes } from '../docketClosingService';
+import {
+  bulkItemState,
+  createDocketClosingService,
+  messageForBulkItem,
+  messageForConfirmNote,
+  messageForFailure,
+  outcomeLabel,
+  closeNotes,
+} from '../docketClosingService';
+import type { DocketBulkItemResult } from '../docketClosingService';
 
 const BASE = 'https://bff.example.test/';
 const TASK = '10000000-0000-4000-8000-000000000001';
@@ -27,19 +39,17 @@ const thrown = (name: string, extra: Record<string, unknown>): Error =>
 
 describe('docketClosingService wire contract', () => {
   it('close posts { outcome, rightId } to /api/rules/tasks/{id}/close (and the date only when given)', async () => {
-    const fetchFn = jest
-      .fn()
-      .mockResolvedValue(
-        json(200, {
-          taskId: TASK,
-          outcome: 'Completed',
-          status: 'Completed',
-          siblingsClosed: 0,
-          siblingsAwaitingConfirmation: 0,
-          completion: 'Enqueued',
-          repeated: false,
-        })
-      );
+    const fetchFn = jest.fn().mockResolvedValue(
+      json(200, {
+        taskId: TASK,
+        outcome: 'Completed',
+        status: 'Completed',
+        siblingsClosed: 0,
+        siblingsAwaitingConfirmation: 0,
+        completion: 'Enqueued',
+        repeated: false,
+      })
+    );
     const service = createDocketClosingService({ fetch: fetchFn, baseUrl: BASE });
     const answer = await service.close({ taskId: TASK, outcome: 'Completed', rightId: RIGHT });
     expect(answer.ok).toBe(true);
@@ -74,6 +84,108 @@ describe('docketClosingService wire contract', () => {
     expect(answer).toEqual({ ok: true, value: { taskId: TASK, confirmationState: 'Confirmed', repeated: false } });
     expect(fetchFn.mock.calls[0][0]).toBe(`https://bff.example.test/api/rules/tasks/${TASK}/confirm`);
     expect(JSON.parse(fetchFn.mock.calls[0][1].body)).toEqual({ rightId: RIGHT });
+  });
+
+  it('confirm sends the version only when given, and hands the note back', async () => {
+    const value = { taskId: TASK, confirmationState: 'Confirmed', repeated: false, note: 'rules.renewal.unavailable' };
+    const fetchFn = jest.fn().mockResolvedValue(json(200, value));
+    const service = createDocketClosingService({ fetch: fetchFn, baseUrl: BASE });
+    expect(await service.confirm({ itemId: TASK, rightId: RIGHT, version: '4815162342' })).toEqual({
+      ok: true,
+      value,
+    });
+    expect(JSON.parse(fetchFn.mock.calls[0][1].body)).toEqual({ rightId: RIGHT, version: '4815162342' });
+    await service.confirm({ itemId: TASK, rightId: RIGHT, version: undefined });
+    expect(Object.keys(JSON.parse(fetchFn.mock.calls[1][1].body))).toEqual(['rightId']);
+  });
+});
+
+describe('docketClosingService: the members of a held renewal item refusal', () => {
+  beforeEach(() => jest.spyOn(console, 'warn').mockImplementation(() => undefined));
+  afterEach(() => jest.restoreAllMocks());
+
+  const MEMBERS = ['currentVersion', 'dueDate', 'finalDueDate', 'baseDate', 'periodTaskId', 'periodTaskName'];
+  const ALL = {
+    currentVersion: '90210',
+    dueDate: '2027-03-01',
+    finalDueDate: '2027-09-01',
+    baseDate: '2026-09-01',
+    periodTaskId: TASK,
+    periodTaskName: 'Pay the renewal fee',
+  };
+
+  const answerTo = async (fetchFn: jest.Mock) => {
+    const answer = await createDocketClosingService({ fetch: fetchFn, baseUrl: BASE }).confirm({
+      itemId: TASK,
+      rightId: RIGHT,
+      version: '1',
+    });
+    if (answer.ok) throw new Error('expected a failure');
+    return answer;
+  };
+  const membersOf = async (status: number, code: string, extensions: Record<string, unknown>) => {
+    const answer = await answerTo(jest.fn().mockResolvedValue(json(status, { errorCode: code, ...extensions })));
+    return Object.fromEntries(Object.entries(answer).filter(([name]) => MEMBERS.includes(name)));
+  };
+  const UPDATED = 'rules.renewal.item_updated';
+  const UPDATED_MEMBERS = {
+    currentVersion: '90210',
+    dueDate: '2027-03-01',
+    finalDueDate: '2027-09-01',
+    baseDate: '2026-09-01',
+  };
+
+  it('item_updated carries the current version and the dates, from a returned response or a thrown error', async () => {
+    expect(await membersOf(409, UPDATED, ALL)).toEqual(UPDATED_MEMBERS);
+    const fetchFn = jest
+      .fn()
+      .mockRejectedValue(thrown('ApiError', { status: 409, problemDetails: { errorCode: UPDATED, ...ALL } }));
+    expect(await answerTo(fetchFn)).toMatchObject(UPDATED_MEMBERS);
+  });
+
+  it('item_updated leaves out what did not come', async () => {
+    expect(await membersOf(409, UPDATED, {})).toEqual({});
+    expect(await membersOf(409, UPDATED, { currentVersion: '7', dueDate: '2027-03-01' })).toEqual({
+      currentVersion: '7',
+      dueDate: '2027-03-01',
+    });
+  });
+
+  it.each([
+    ['a number', 90210],
+    ['text that is not digits', '90210a'],
+    ['an empty string', ''],
+    ['null', null],
+    ['an object', { value: '1' }],
+  ])('a current version that is %s is left out', async (_what, currentVersion) => {
+    expect(await membersOf(409, UPDATED, { currentVersion })).toEqual({});
+  });
+
+  it.each([
+    ['a number', 20270301],
+    ['a date with a time', '2027-03-01T00:00:00Z'],
+    ['another format', '03/01/2027'],
+    ['not a day of the calendar', '2027-02-30'],
+    ['other text', 'soon'],
+    ['null', null],
+    ['a list', ['2027-03-01']],
+  ])('a date that is %s is left out', async (_what, date) => {
+    expect(await membersOf(409, UPDATED, { dueDate: date, finalDueDate: date, baseDate: date })).toEqual({});
+  });
+
+  it.each(['rules.renewal.period_task_exists', 'rules.renewal.period_task_unproven'])(
+    '%s carries the Task when it came, and only in its expected shape',
+    async code => {
+      expect(await membersOf(409, code, ALL)).toEqual({ periodTaskId: TASK, periodTaskName: 'Pay the renewal fee' });
+      expect(await membersOf(409, code, {})).toEqual({});
+      expect(await membersOf(409, code, { periodTaskId: 12, periodTaskName: { name: 'x' } })).toEqual({});
+      expect(await membersOf(409, code, { periodTaskId: '', periodTaskName: null })).toEqual({});
+    }
+  );
+
+  it('no members are read from another status or another code', async () => {
+    expect(await membersOf(422, UPDATED, ALL)).toEqual({});
+    expect(await membersOf(409, 'rules.closure.row_changed', ALL)).toEqual({});
   });
 });
 
@@ -110,14 +222,12 @@ describe('docketClosingService failures', () => {
 
   it('a thrown ApiError is read the same way (status and problem details)', async () => {
     const answer = await failureOf(
-      jest
-        .fn()
-        .mockRejectedValue(
-          thrown('ApiError', {
-            status: 403,
-            problemDetails: { reasonCode: 'sdap.access.deny.insufficient_rights', detail: 'secret' },
-          })
-        )
+      jest.fn().mockRejectedValue(
+        thrown('ApiError', {
+          status: 403,
+          problemDetails: { reasonCode: 'sdap.access.deny.insufficient_rights', detail: 'secret' },
+        })
+      )
     );
     expect(answer.status).toBe(403);
     expect(answer.message).toBe("You can see this item but you don't have permission to change it.");
@@ -156,6 +266,64 @@ describe('docketClosingService failures', () => {
   });
 });
 
+describe('docketClosingService: a code the server words per case', () => {
+  beforeEach(() => jest.spyOn(console, 'warn').mockImplementation(() => undefined));
+  afterEach(() => jest.restoreAllMocks());
+
+  const MISMATCH = 'rules.closure.right_link_mismatch';
+  const GENERAL =
+    "This item and the Action it came from don't agree on what they are about, so nothing was changed. Ask an administrator to check them.";
+  const MOVED =
+    'The Action this Task was made from is about another right right now. Move the Action back, and record a new Action on the right it belongs to.';
+  const NO_RIGHT =
+    'This Action has no right any more. Its Tasks were left as they are. Check whether they are still needed.';
+
+  const service = (fetchFn: jest.Mock) => createDocketClosingService({ fetch: fetchFn, baseUrl: BASE });
+  const returned = (body: unknown) => jest.fn().mockResolvedValue(json(422, body));
+  const thrownWith = (body: Record<string, unknown>) =>
+    jest.fn().mockRejectedValue(thrown('ApiError', { status: 422, problemDetails: body }));
+  const close = (fetchFn: jest.Mock) => service(fetchFn).close({ taskId: TASK, outcome: 'Completed', rightId: RIGHT });
+  const confirm = (fetchFn: jest.Mock) => service(fetchFn).confirm({ itemId: TASK, rightId: RIGHT });
+
+  it.each([MOVED, NO_RIGHT])('a close and a confirmation show the sentence the server sent: %s', async detail => {
+    const body = { errorCode: MISMATCH, detail };
+    for (const answer of [
+      await close(returned(body)),
+      await close(thrownWith(body)),
+      await confirm(returned(body)),
+      await confirm(thrownWith(body)),
+    ]) {
+      expect(answer).toMatchObject({ ok: false, status: 422, errorCode: MISMATCH, message: detail });
+    }
+  });
+
+  it.each([
+    ['no detail', {}],
+    ['an empty detail', { detail: '' }],
+    ['a blank detail', { detail: '   ' }],
+    ['a detail that is not text', { detail: { text: 'x' } }],
+  ])('with %s the general sentence is shown', async (_what, extra) => {
+    const body = { errorCode: MISMATCH, ...extra };
+    for (const answer of [await close(returned(body)), await close(thrownWith(body))]) {
+      expect(answer).toMatchObject({ errorCode: MISMATCH, message: GENERAL });
+    }
+  });
+
+  it.each([
+    'rules.closure.stamp_mismatch',
+    'rules.closure.source_action_unproven',
+    'rules.renewal.period_task_unproven',
+  ])('%s shows its own sentence, never the server detail', async code => {
+    const answer = await close(returned({ errorCode: code, detail: MOVED }));
+    expect(answer).toMatchObject({ message: messageForFailure(422, code, null) });
+    expect(JSON.stringify(answer)).not.toContain(MOVED);
+  });
+
+  it('a bulk row carries no sentence, so it shows the general one', () => {
+    expect(messageForBulkItem({ taskId: TASK, result: 'failed', status: 422, errorCode: MISMATCH })).toBe(GENERAL);
+  });
+});
+
 describe('documented codes', () => {
   const closuresDir = path.resolve(__dirname, '../../../../../../../server/api/Sprk.Bff.Api/Services/Rules/Closures');
   const serverFile = path.join(closuresDir, 'ClosureModels.cs');
@@ -169,6 +337,7 @@ describe('documented codes', () => {
     'future_completion',
     'completion_before_task',
     'completed_date_mismatch',
+    'completed_date_required',
     'bulk_over_cap',
     'decision_member',
     'needs_confirm',
@@ -197,6 +366,25 @@ describe('documented codes', () => {
     'fact_source_unknown',
     'source_action_not_writable',
     'completion_refused',
+    'renewal_decision_required',
+    'renewal_state_unavailable',
+    'renewal_missing',
+    'renewal_untrusted',
+    'renewal_already_paid',
+    'renewal_ended',
+    'renewal_not_recorded',
+    'renewal_refused',
+    'record_mismatch',
+    'record_missing',
+    'record_untrusted',
+    'closed_task_reopened',
+    'closed_without_renewal_record',
+    'source_action_deleted',
+    'finish_changed',
+    'close_unconfirmed',
+    'right_link_mismatch',
+    'right_unavailable',
+    'source_action_unproven',
   ].map(code => `rules.closure.${code}`);
   const others = ['rules.close.outcome_not_in_catalog', 'rules.close.task_type_not_in_catalog'];
   const reasons = [
@@ -205,10 +393,21 @@ describe('documented codes', () => {
     'sdap.access.error.system_failure',
   ];
 
+  const renewalCodes = [
+    'version_required',
+    'item_updated',
+    'item_out_of_date',
+    'period_task_exists',
+    'period_task_unproven',
+    'unavailable',
+    'held_item_not_needed',
+    'held_item_not_planned',
+  ].map(code => `rules.renewal.${code}`);
+
   // Status 500 has no sentence of its own, so a code that is registered answers differently from the catch-all.
   const catchAll = messageForFailure(500, null, null);
 
-  it.each([...closureCodes, ...others])('%s has its own plain sentence', code => {
+  it.each([...closureCodes, ...others, ...renewalCodes])('%s has its own plain sentence', code => {
     const message = messageForFailure(500, code, null);
     expect(message).not.toBe(catchAll);
     expect(message).not.toMatch(/rules\.|errorCode|_/);
@@ -224,9 +423,205 @@ describe('documented codes', () => {
     const defined = [...source.matchAll(/internal const string \w+ = "(rules\.closure\.[a-z_]+)"/g)].map(m => m[1]);
     expect(defined.length).toBeGreaterThan(20);
     // Codes that only ride a 200's siblingsNotClosedCode are worded in `closeNotes`, not as an error sentence.
-    const notErrors = ['rules.closure.block_plan_unavailable', 'rules.closure.sibling_not_in_plan'];
+    const notErrors = [
+      'rules.closure.block_plan_unavailable',
+      'rules.closure.sibling_not_found',
+      'rules.closure.sibling_not_in_plan',
+      'rules.closure.sibling_right_mismatch',
+    ];
     const missing = defined.filter(code => !notErrors.includes(code) && !closureCodes.includes(code));
     expect(missing).toEqual([]);
+  });
+
+  it('every RenewalItemCodes code the server defines is covered here', () => {
+    if (!hasServerSource) return;
+    const source = fs.readFileSync(path.join(closuresDir, '../Evaluation/HeldRenewalItem.cs'), 'utf8');
+    const defined = [...source.matchAll(/internal const string \w+ = "(rules\.renewal\.[a-z_]+)"/g)].map(m => m[1]);
+    expect([...defined].sort()).toEqual([...renewalCodes].sort());
+  });
+
+  it.each([
+    ['item_out_of_date', 'OutOfDateText'],
+    ['held_item_not_needed', 'ReinstatedText'],
+  ])("the refusal %s reads as the server's %s", (code, constant) => {
+    if (!hasServerSource) return;
+    const source = fs.readFileSync(path.join(closuresDir, '../Evaluation/HeldRenewalItem.cs'), 'utf8');
+    const text = new RegExp(`internal const string ${constant} =\\s*"([^"]+)"`).exec(source)?.[1];
+    expect(text).toBeTruthy();
+    expect(messageForFailure(409, `rules.renewal.${code}`, null)).toBe(text);
+  });
+
+  it("a confirmation's note says it was confirmed and to check the dates, never that nothing was written", () => {
+    expect(messageForConfirmNote('rules.renewal.item_out_of_date')).toBe(
+      'This item was confirmed, but what it was planned from has changed. Check its dates.'
+    );
+    expect(messageForConfirmNote('rules.renewal.unavailable')).toBe(
+      'This item was confirmed, but whether what it was planned from has changed could not be checked. Check its dates.'
+    );
+  });
+
+  it.each([undefined, null, '', 'rules.renewal.something_new', 'toString', 7])('no note sentence for %p', note => {
+    expect(messageForConfirmNote(note)).toBeNull();
+  });
+
+  it.each([
+    'renewal_not_recorded',
+    'renewal_refused',
+    'record_mismatch',
+    'record_missing',
+    'closed_without_renewal_record',
+  ])('%s says the Task is closed and its payment is not recorded', code => {
+    const message = messageForFailure(500, `rules.closure.${code}`, null);
+    expect(message).toMatch(/Task (was|is) (already )?(closed|completed)/);
+    expect(message).toMatch(/isn't recorded|wasn't recorded/);
+  });
+
+  it.each(['renewal_missing', 'renewal_untrusted'])(
+    '%s says nothing was closed and the renewal record needs correcting',
+    code => {
+      const message = messageForFailure(409, `rules.closure.${code}`, null);
+      expect(message).toMatch(/nothing was closed/);
+      expect(message).toMatch(/needs correcting before this can be recorded as paid/);
+    }
+  );
+
+  it('an Action whose own source cannot be proven says what is known and what to do, never that rights disagree', () => {
+    const message = messageForFailure(422, 'rules.closure.source_action_unproven', null);
+    expect(message).toBe(
+      "The Action this item was raised by no longer names the Action it came from and couldn't be verified, so nothing was changed. Ask an administrator to check that Action."
+    );
+    expect(message).not.toMatch(/agree|deleted/);
+  });
+
+  it('an item that could not be verified says what to do next', () => {
+    expect(messageForFailure(422, 'rules.closure.stamp_mismatch', 'rules.exec.seal_refused')).toBe(
+      "This item couldn't be verified against the record it came from, so it can't be changed here. Ask an administrator to check it."
+    );
+  });
+
+  it('422 rules.closure.no_source_action says to record the Action again, and advises no delete', () => {
+    expect(messageForFailure(422, 'rules.closure.no_source_action', null)).toBe(
+      "This item doesn't name the Action it came from, so it can't be closed or confirmed here. If its date still matters, record the Action again."
+    );
+  });
+
+  it('a period with something unverified beside it says to ask an administrator', () => {
+    expect(messageForFailure(409, 'rules.renewal.period_task_unproven', null)).toBe(
+      'This renewal period has another item or Task whose rules marking could not be verified, so nothing was written. Ask an administrator to check it.'
+    );
+  });
+
+  it('a period that ended without a payment, and a missing date, each say what the person can do', () => {
+    expect(messageForFailure(409, 'rules.closure.renewal_ended', null)).toMatch(
+      /nothing was closed.*another outcome, or ask an administrator/
+    );
+    expect(messageForFailure(400, 'rules.closure.completed_date_required', null)).toMatch(/Enter the completion date/);
+  });
+
+  // Each code whose sentence says the Task is closed is shown as closed and not finished, and no other code is. The four codes that are already
+  // closed or not confirmed are pinned below.
+  const ownState = ['completed_date_mismatch', 'already_closed', 'close_unconfirmed', 'finish_changed'].map(
+    c => `rules.closure.${c}`
+  );
+  it.each(closureCodes.filter(code => !ownState.includes(code)))(
+    '%s: a bulk row says "closed, not finished" exactly when its sentence says the Task is, or may be, closed',
+    code => {
+      const item: DocketBulkItemResult = { taskId: 't', result: 'failed', status: 409, errorCode: code };
+      const saysClosed =
+        /^The Task (was|is already) (closed|completed)|^This Task was closed without|^The record of this Task's close/.test(
+          messageForBulkItem(item)
+        );
+      expect(bulkItemState(item).state).toBe(saysClosed ? 'unfinished' : 'notClosed');
+    }
+  );
+
+  it.each([
+    [
+      'completed_date_mismatch',
+      'This Task is already closed, with another completion date. This attempt changed nothing.',
+    ],
+    ['already_closed', 'This Task is already closed with another outcome.'],
+  ])('%s: the Task was closed before another way: it is already closed, and there is no retry', (code, sentence) => {
+    const item: DocketBulkItemResult = {
+      taskId: 't',
+      result: 'failed',
+      status: 409,
+      errorCode: `rules.closure.${code}`,
+    };
+    expect(messageForBulkItem(item)).toBe(sentence);
+    expect(bulkItemState(item)).toEqual({ state: 'alreadyClosed', retry: false });
+  });
+
+  it.each([
+    ['close_unconfirmed', "We couldn't confirm that the task was closed. Try again; it won't be closed twice."],
+    [
+      'finish_changed',
+      "The Task may be closed, but its next steps aren't confirmed. Close it again with the same outcome to retry.",
+    ],
+  ])(
+    '%s: the Task may be closed: not confirmed, never said to be closed or not closed, with a retry',
+    (code, sentence) => {
+      const item: DocketBulkItemResult = {
+        taskId: 't',
+        result: 'failed',
+        status: 503,
+        errorCode: `rules.closure.${code}`,
+      };
+      expect(messageForBulkItem(item)).toBe(sentence);
+      expect(bulkItemState(item)).toEqual({ state: 'unconfirmed', retry: true });
+    }
+  );
+
+  it('only the four codes whose sentence offers a retry can be retried', () => {
+    const retried = closureCodes.filter(
+      code => bulkItemState({ taskId: 't', result: 'failed', status: 503, errorCode: code }).retry
+    );
+    expect(retried).toEqual([
+      'rules.closure.completion_not_enqueued',
+      'rules.closure.renewal_not_recorded',
+      'rules.closure.finish_changed',
+      'rules.closure.close_unconfirmed',
+    ]);
+    for (const code of retried)
+      expect(messageForFailure(503, code, null)).toMatch(
+        /Close it again .* to retry|Try again; it won't be closed twice/
+      );
+  });
+
+  it('a change before the write is a plain refusal, and one after it says the Task may be closed', () => {
+    expect(messageForFailure(409, 'rules.closure.row_changed', null)).toBe(
+      'This item changed while you were working on it. Reload it and try again.'
+    );
+    expect(messageForFailure(409, 'rules.closure.finish_changed', null)).toBe(
+      "The Task may be closed, but its next steps aren't confirmed. Close it again with the same outcome to retry."
+    );
+  });
+
+  it('a Task that no longer names its Action says so, that it cannot be closed any more, and who can delete it', () => {
+    expect(messageForFailure(422, 'rules.closure.source_action_deleted', null)).toBe(
+      "This task no longer names the Action it came from (deleted or removed). It can't be closed any more; someone who may delete records can delete it."
+    );
+  });
+
+  it('a paid period says so, and that the Task can only be closed as Completed', () => {
+    expect(messageForFailure(409, 'rules.closure.renewal_already_paid', null)).toBe(
+      'The fee for this period is already recorded as paid, so this Task can only be closed as Completed.'
+    );
+  });
+
+  it('a Task closed without a renewal record says to reopen it, and gives no reason that may not be the real one', () => {
+    const message = messageForFailure(409, 'rules.closure.closed_without_renewal_record', null);
+    expect(message).toMatch(/Reopen it and close it again, or ask an administrator/);
+    expect(message).not.toMatch(/switched on|before renewals/);
+  });
+
+  it('no renewal or close-record sentence asks for a reload, which would not change the answer', () => {
+    for (const code of closureCodes.filter(c => /renewal|record_|reopened/.test(c))) {
+      expect({ code, reload: /reload|refresh/i.test(messageForFailure(500, code, null)) }).toEqual({
+        code,
+        reload: false,
+      });
+    }
   });
 
   it("falls back to the status's sentence for a code it does not know, and never to the server's text", () => {
@@ -259,6 +654,38 @@ describe('wording', () => {
     }
   });
 
+  it('closeNotes says when the renewal was already recorded as paid', () => {
+    const paid = {
+      taskId: TASK,
+      outcome: 'Completed',
+      status: 'Completed',
+      siblingsClosed: 0,
+      siblingsAwaitingConfirmation: 0,
+      completion: 'Enqueued',
+      repeated: false,
+      renewalAlreadyPaid: true,
+    };
+    expect(closeNotes(paid)).toEqual([
+      'The renewal was already recorded as paid, so its payment date was not changed.',
+    ]);
+  });
+
+  it('closeNotes says when the renewal record needs correcting and the period is still open', () => {
+    const closed = {
+      taskId: TASK,
+      outcome: 'Waived',
+      status: 'Closed',
+      siblingsClosed: 0,
+      siblingsAwaitingConfirmation: 0,
+      completion: 'NothingToRecord',
+      repeated: false,
+    };
+    expect(closeNotes({ ...closed, renewalRecordNeedsCorrection: true })).toEqual([
+      'The renewal record for this period needs correcting, and the period is still open. Ask an administrator to check the renewal.',
+    ]);
+    expect(closeNotes(closed)).toEqual([]);
+  });
+
   it('closeNotes words the siblings the close touched', () => {
     const base = {
       taskId: TASK,
@@ -283,7 +710,49 @@ describe('wording', () => {
       'It was already closed with this outcome.',
       '1 related Task was closed with it.',
       '2 related Tasks were left open until they are confirmed.',
-      '1 related Task was left open because its group could not be checked.',
+      '1 related Task was left open because it could not be checked.',
     ]);
+  });
+
+  it.each([
+    [
+      'rules.exec.seal_refused',
+      '1 related Task was left open because it could not be verified. Ask an administrator to check it.',
+      '3 related Tasks were not closed. At least one of them could not be verified. Ask an administrator to check them.',
+    ],
+    [
+      'rules.closure.sibling_not_found',
+      '1 related Task was not closed because it is no longer in the group. It may have been deleted.',
+      '3 related Tasks were not closed. At least one of them is no longer in the group. It may have been deleted.',
+    ],
+    [
+      'rules.closure.sibling_not_in_plan',
+      '1 related Task was left open because it was not planned in the same group.',
+      '3 related Tasks were not closed. At least one of them was not planned in the same group.',
+    ],
+    [
+      'rules.closure.sibling_right_mismatch',
+      '1 related Task was left open because it could not be confirmed that it is about the same right.',
+      '3 related Tasks were not closed. For at least one of them it could not be confirmed that it is about the same right.',
+    ],
+    [
+      'rules.closure.block_plan_unavailable',
+      '1 related Task was left open because it could not be checked.',
+      '3 related Tasks were left open because they could not be checked.',
+    ],
+  ])('closeNotes says why related Tasks were not closed: %s', (code, one, several) => {
+    const close = {
+      taskId: TASK,
+      outcome: 'Completed',
+      status: 'Completed',
+      siblingsClosed: 0,
+      siblingsAwaitingConfirmation: 0,
+      completion: 'Enqueued',
+      repeated: false,
+      siblingsNotClosedCode: code,
+    };
+    expect(closeNotes({ ...close, siblingsNotClosed: 1 })).toEqual([one]);
+    expect(closeNotes({ ...close, siblingsNotClosed: 3 })).toEqual([several]);
+    expect(closeNotes({ ...close, siblingsNotClosed: 0 })).toEqual([]);
   });
 });

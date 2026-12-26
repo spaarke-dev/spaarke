@@ -3,6 +3,7 @@ using System.Net;
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Xrm.Sdk;
@@ -447,6 +448,209 @@ public class MappingSourceReadProbeTests
             probe, http, NullLogger.Instance, CancellationToken.None);
 
         systemUserId.Should().BeNull("a push from an analysis is refused, as before the send fill");
+        _events.Should().BeEmpty();
+    }
+
+    // ── spaarke-ip-module-r1: an IP family is a mapping source for internal users; an IP right only for the read that asks ──
+
+    private const string Family = "sprk_ipfamily";
+    private const string Right = "sprk_ipright";
+
+    private Func<CancellationToken, Task<bool>> InternalCaller(bool answer) => _ =>
+    {
+        _events.Add("internal?");
+        return Task.FromResult(answer);
+    };
+
+    [Fact]
+    public async Task ReadAsync_AFamilyTheCallerCanRead_IsAskedOnTheFamilySet_ThenTheCaller_ThenRead()
+    {
+        var probe = new RightsProbe(AccessRights.Read, _events);
+
+        var result = await Read(
+            MappingSourceReader.ForCaller(probe, "caller-token", callerIsInternal: InternalCaller(true)), Family, Readable);
+
+        result.Readable.Should().BeTrue();
+        _events.Should().Equal($"probe sprk_ipfamilies({Readable})", "internal?", $"read sprk_ipfamily({Readable})");
+    }
+
+    [Theory]
+    [InlineData("not-internal")]
+    [InlineData("faults")]
+    [InlineData("times-out")]
+    public async Task ReadAsync_AFamily_ForACallerNotKnownToBeInternal_IsTheOneUnavailable_AndIsNeverRead(string shape)
+    {
+        var probe = new RightsProbe(AccessRights.Read, _events);
+        Func<CancellationToken, Task<bool>> decision = shape switch
+        {
+            "not-internal" => InternalCaller(false),
+            "faults" => _ => throw new HttpRequestException("the lookup failed"),
+            _ => _ => throw new TaskCanceledException("the lookup timed out"), // not the caller's own cancellation
+        };
+
+        var result = await Read(MappingSourceReader.ForCaller(probe, "caller-token", callerIsInternal: decision), Family, Readable);
+
+        result.Should().BeSameAs(MappingSourceRead.Unavailable);
+        _events.Should().NotContain(e => e.StartsWith("read ", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ReadAsync_AFamilyTheCallerCannotRead_IsUnavailable_BeforeTheCallerIsClassified()
+    {
+        var probe = new RightsProbe(AccessRights.Write, _events);
+
+        var result = await Read(
+            MappingSourceReader.ForCaller(probe, "caller-token", callerIsInternal: InternalCaller(true)), Family, Denied);
+
+        result.Should().BeSameAs(MappingSourceRead.Unavailable);
+        _events.Should().Equal($"probe sprk_ipfamilies({Denied})");
+    }
+
+    [Fact]
+    public async Task ReadAsync_AFamily_OnAReadWithNoInternalUserDecision_IsUnavailable_WithNothingAsked()
+    {
+        var probe = new RightsProbe(AccessRights.Read, _events);
+
+        var result = await Read(MappingSourceReader.ForCaller(probe, "caller-token", Shows(true), Shows(true)), Family, Readable);
+
+        result.Should().BeSameAs(MappingSourceRead.Unavailable);
+        _events.Should().BeEmpty("no other decision stands for this one");
+    }
+
+    [Fact]
+    public async Task ReadAsync_AFamily_TheCallersOwnCancellationWhileClassified_Propagates()
+    {
+        using var cancelled = new CancellationTokenSource();
+        var probe = new RightsProbe(AccessRights.Read, _events);
+        Func<CancellationToken, Task<bool>> decision = ct =>
+        {
+            cancelled.Cancel();
+            ct.ThrowIfCancellationRequested();
+            return Task.FromResult(true);
+        };
+
+        var act = () => Read(MappingSourceReader.ForCaller(probe, "caller-token", callerIsInternal: decision), Family, Readable, ct: cancelled.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    [Fact]
+    public async Task ReadAsync_AMatter_NeverAsksWhetherTheCallerIsInternal()
+    {
+        var probe = new RightsProbe(AccessRights.Read, _events);
+
+        var result = await Read(
+            MappingSourceReader.ForCaller(probe, "caller-token", callerIsInternal: InternalCaller(false)), "sprk_matter", Readable);
+
+        result.Readable.Should().BeTrue();
+        _events.Should().Equal($"probe sprk_matters({Readable})", $"read sprk_matter({Readable})");
+    }
+
+    [Fact]
+    public async Task ReadAsync_ARight_IsTheOneUnavailable_WithNothingAsked()
+    {
+        var probe = new RightsProbe(AccessRights.Read, _events);
+
+        var result = await Read(
+            MappingSourceReader.ForCaller(probe, "caller-token", Shows(true), Shows(true), InternalCaller(true)), Right, Readable);
+
+        result.Should().BeSameAs(MappingSourceRead.Unavailable);
+        _events.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(AccessRights.Read, true)]
+    [InlineData(AccessRights.Write, false)]
+    public async Task ReadAsync_ARight_ForTheReadThatAsksForIt_IsReadOnlyAfterTheCallersRead(AccessRights rights, bool readable)
+    {
+        var probe = new RightsProbe(rights, _events);
+
+        var result = await Read(MappingSourceReader.ForCaller(probe, "caller-token", includeIpRight: true), Right, Readable);
+
+        result.Readable.Should().Be(readable);
+        string[] asked = [$"probe sprk_iprights({Readable})"];
+        _events.Should().Equal(readable ? [.. asked, $"read sprk_ipright({Readable})"] : asked);
+    }
+
+    [Fact]
+    public async Task ReadAsync_AFamily_IsNotOpenedByTheRightsChoice()
+    {
+        var probe = new RightsProbe(AccessRights.Read, _events);
+
+        var result = await Read(MappingSourceReader.ForCaller(probe, "caller-token", includeIpRight: true), Family, Readable);
+
+        result.Should().BeSameAs(MappingSourceRead.Unavailable);
+        _events.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task PushSourceCheck_ARightAsTheSource_IsDenied_AndNeverAsksTheCallersRights()
+    {
+        var probe = new RightsProbe(AccessRights.Read | AccessRights.Write, _events);
+        var http = new DefaultHttpContext { RequestServices = CallerServices(CallerVerdictServices.Internal) };
+        http.Request.Headers.Authorization = "Bearer caller-token";
+        var request = new Sprk.Bff.Api.Api.FieldMappings.Dtos.PushFieldMappingsRequest
+        {
+            SourceEntity = Right,
+            SourceRecordId = Readable,
+            TargetEntity = "sprk_event",
+        };
+
+        var systemUserId = await Sprk.Bff.Api.Api.FieldMappings.FieldMappingEndpoints.AuthorizePushSourceAsync(
+            request, probe, http, NullLogger.Instance, CancellationToken.None);
+
+        systemUserId.Should().BeNull();
+        _events.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(CallerVerdictServices.Internal, true)]
+    [InlineData(CallerVerdictServices.FlaggedExternal, false)]
+    [InlineData(CallerVerdictServices.NoSystemUser, false)]
+    [InlineData(CallerVerdictServices.LookupFailed, false)]
+    [InlineData(CallerVerdictServices.FlagUnreadable, false)]
+    [InlineData(CallerVerdictServices.NotRegistered, false)]
+    public async Task IsInternalCallerAsync_IsTrueOnlyForACallerKnownToBeInternal(string caller, bool expected)
+    {
+        var http = new DefaultHttpContext { RequestServices = CallerServices(caller) };
+
+        (await MappingSourceReadProbe.IsInternalCallerAsync(http, NullLogger.Instance, default)).Should().Be(expected);
+        (await MappingSourceReadProbe.IsInternalCallerAsync(null, NullLogger.Instance, default)).Should().BeFalse("no request, no caller");
+    }
+
+    private static IServiceProvider CallerServices(string caller) => new ServiceCollection().AddCallerVerdict(caller).BuildServiceProvider();
+
+    [Fact]
+    public void TryResolveSourceEntitySet_AddsTheFamily_AndTheRightOnlyWhenAsked()
+    {
+        MappingSourceReadProbe.TryResolveSourceEntitySet(" SPRK_IpFamily ", out var families).Should().BeTrue("trimmed, any case");
+        families.Should().Be("sprk_ipfamilies");
+        MappingSourceReadProbe.TryResolveSourceEntitySet("ipfamily", out _).Should().BeFalse("only the logical name, no alias");
+        MappingSourceReadProbe.TryResolveSourceEntitySet("sprk_ipfamilies", out _).Should().BeFalse("only the logical name, no alias");
+        MappingSourceReadProbe.TryResolveSourceEntitySet(Right, out var none, includeAnalysis: true).Should().BeFalse();
+        none.Should().BeEmpty();
+        MappingSourceReadProbe.TryResolveSourceEntitySet(" SPRK_IpRight ", out var rights, includeIpRight: true).Should().BeTrue("trimmed, any case");
+        rights.Should().Be("sprk_iprights");
+        foreach (var alias in new[] { "ipright", "sprk_iprights", "sprk_iprightlink" })
+            MappingSourceReadProbe.TryResolveSourceEntitySet(alias, out _, includeIpRight: true).Should().BeFalse("only the logical name, no alias");
+        foreach (var table in new[] { Family, Right })
+        {
+            Sprk.Bff.Api.Api.Filters.EntityAccessFilter.TryResolveEntitySet(table, out _).Should().BeFalse(
+                "the association lockstep map itself is unchanged");
+        }
+    }
+
+    [Fact]
+    public async Task CheckCallerReadAsync_TheQuickCreateDecision_FindsAFamilyAndARightNotAuthorizable()
+    {
+        var probe = new RightsProbe(AccessRights.Read, _events);
+
+        foreach (var table in new[] { Family, Right })
+        {
+            (await MappingSourceReadProbe.CheckCallerReadAsync(probe, "caller-token", table, Readable, default))
+                .Decision.Should().Be(CallerReadDecision.EntityTypeNotAuthorizable);
+        }
+
         _events.Should().BeEmpty();
     }
 

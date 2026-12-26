@@ -1,3 +1,4 @@
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using System.Security.Claims;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -13,6 +14,7 @@ using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Interactive;
+using Sprk.Bff.Api.Tests.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Tests.Services.Rules.Recalculation;
 using Sprk.Bff.Api.Tests.Shared.RulesFacts;
 using Xunit;
@@ -81,6 +83,7 @@ public class OpenBlockHandOffTests
         var (rig, payload) = await JobRigAsync();
         var moved = OpenMember(Guid.NewGuid());
         moved[EngineEventColumns.RuleVersion] = "2";
+        moved.Sealed();
         Add(rig.Rows, moved);
 
         (await rig.RunAsync(payload)).Status.Should().Be(JobStatus.Completed);

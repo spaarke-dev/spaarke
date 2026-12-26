@@ -14,7 +14,7 @@
 BeforeAll {
     $script:RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..' '..')).Path
     $script:Saved = @{}
-    foreach ($n in 'GITHUB_OUTPUT', 'GITHUB_STEP_SUMMARY', 'TEST_SHA', 'VERDICT', 'TESTS_RESULT', 'GITHUB_EVENT_NAME', 'GITHUB_REF', 'GITHUB_REPOSITORY') {
+    foreach ($n in 'GITHUB_OUTPUT', 'GITHUB_STEP_SUMMARY', 'TEST_SHA', 'VERDICT', 'TESTS_RESULT', 'RETRIED', 'GITHUB_EVENT_NAME', 'GITHUB_REF', 'GITHUB_REPOSITORY') {
         $Saved[$n] = [Environment]::GetEnvironmentVariable($n); [Environment]::SetEnvironmentVariable($n, $null)
     }
 
@@ -224,6 +224,18 @@ Describe 'the commit status' {
         $global:FakePosts[0] | Should -Match "statuses/$C1 -f state=$state -f context=master-full-unit-tests"
         $r.Exit | Should -Be $(if ($state -eq 'success') { 0 } else { 1 })
         $r.Summary | Should -Match "${C1}: $state"
+    }
+    It 'says how many tests needed a retry, and stays <state>: <v>, "<n>"' -ForEach @(
+        @{ v = 'pass'; n = '1'; state = 'success'; text = 'shard passed; 1 test needed a retry\.' }
+        @{ v = 'pass'; n = '3'; state = 'success'; text = 'shard passed; 3 tests needed a retry\.' }
+        @{ v = 'pass'; n = '0'; state = 'success'; text = 'shard ran and passed\.' }
+        @{ v = 'pass'; n = ''; state = 'success'; text = 'shard ran and passed\.' }
+        @{ v = 'pass'; n = '2 x'; state = 'success'; text = 'shard ran and passed\.' }
+        @{ v = 'fail'; n = '2'; state = 'failure'; text = 'failed or lost its verdict\.' }
+    ) {
+        Invoke-FullTests @{ Mode = 'Result'; Sha = $C1; Verdict = $v; TestsResult = 'success'; Retried = $n } | Out-Null
+        $global:FakePosts | Should -HaveCount 1
+        $global:FakePosts[0] | Should -Match "-f state=$state .*-f description=[^=]*$text"
     }
     It 'is written for a full SHA only' {
         (Invoke-FullTests @{ Mode = 'Result'; Sha = ''; Verdict = 'pass'; TestsResult = 'success' }).Error | Should -Match 'full 40-character'

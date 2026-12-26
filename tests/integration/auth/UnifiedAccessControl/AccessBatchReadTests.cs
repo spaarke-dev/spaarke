@@ -46,6 +46,9 @@ public sealed class AccessBatchReadTests
     private const string Oid = "37300000-0000-0000-0000-0000000000f0";
     private const string CallerToken = "user-token";
 
+    /// <summary>Bounds a real hang only (#4699): every wait it guards ends on an event, never on a time.</summary>
+    private static readonly TimeSpan HangGuard = TimeSpan.FromMinutes(5);
+
     private static readonly string[] Documents = Enumerable.Range(1, 10)
         .Select(i => $"37300000-0000-0000-0000-{i:D12}")
         .ToArray();
@@ -58,10 +61,26 @@ public sealed class AccessBatchReadTests
     public async Task Batch_MakesOneExchange_OneUserLookup_AndOneRpaPerDocument_NeverMoreThanFourAtOnce()
     {
         await using var dataverse = await FakeDataverse.StartAsync();
-        dataverse.RpaDelay = TimeSpan.FromMilliseconds(100);
+        var asked = 0;
+        var allSlotsTaken = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        dataverse.RpaHeldUntil = _ =>
+        {
+            if (Interlocked.Increment(ref asked) == DataverseAccessDataSource.MaxConcurrentDocumentReads)
+            {
+                allSlotsTaken.SetResult();
+            }
+
+            return answer.Task;
+        };
         var source = new SeamAccessDataSource(dataverse.CreateClient());
 
-        var snapshots = (await source.GetUserAccessManyAsync(Oid, Documents, CallerToken))!;
+        // No document is answered until every slot is taken.
+        var batch = source.GetUserAccessManyAsync(Oid, Documents, CallerToken);
+        await allSlotsTaken.Task.WaitAsync(HangGuard);
+        await Task.Delay(100); // time for a read over the bound to arrive; too short a time can only miss one, never fail
+        answer.SetResult();
+        var snapshots = (await batch)!;
 
         snapshots.Should().HaveCount(Documents.Length);
         snapshots.Should().OnlyContain(s => s.AccessRights == (AccessRights.Read | AccessRights.Write) && !s.Faulted);
@@ -69,14 +88,14 @@ public sealed class AccessBatchReadTests
         dataverse.LookupCalls.Should().Be(1, "the oid → systemuser lookup depends only on the caller");
         dataverse.RpaCalls.Should().Be(Documents.Length, "each document is asked once");
         dataverse.MaxRpaInFlight.Should().BeLessThanOrEqualTo(DataverseAccessDataSource.MaxConcurrentDocumentReads);
-        dataverse.MaxRpaInFlight.Should().BeGreaterThan(1, "the documents are read concurrently, not one after another");
+        dataverse.MaxRpaInFlight.Should().BeGreaterThanOrEqualTo(DataverseAccessDataSource.MaxConcurrentDocumentReads,
+            "the documents are read concurrently, not one after another");
     }
 
     [Fact]
     public async Task Batch_ResultsAreInInputOrder_EachTheSingleReadsAnswer()
     {
         await using var dataverse = await FakeDataverse.StartAsync();
-        dataverse.RpaDelay = TimeSpan.FromMilliseconds(20);
         var rights = new[] { "ReadAccess", "", "ReadAccess,WriteAccess", "ReadAccess,DeleteAccess,ShareAccess", "" };
         var ids = Documents.Take(rights.Length).ToArray();
         for (var i = 0; i < ids.Length; i++)
@@ -84,11 +103,21 @@ public sealed class AccessBatchReadTests
             dataverse.Rights[ids[i]] = rights[i];
         }
 
-        // The LAST id answers first: completion order is the reverse of input order.
-        dataverse.RpaDelayFor[ids[0]] = TimeSpan.FromMilliseconds(200);
+        // The FIRST id answers last: it is held until every other one has been read.
+        var completed = new ConcurrentQueue<int>();
+        var answerTheFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        dataverse.RpaHeldUntil = id => id == ids[0] ? answerTheFirst.Task : Task.CompletedTask;
         var source = new SeamAccessDataSource(dataverse.CreateClient());
 
-        var batch = (await source.GetUserAccessManyAsync(Oid, ids, CallerToken))!;
+        var batch = (await source.GetUserAccessManyAsync(Oid, ids, CallerToken, onAnswered: (index, _) =>
+        {
+            completed.Enqueue(index);
+            if (completed.Count == ids.Length - 1)
+            {
+                answerTheFirst.TrySetResult();
+            }
+        }, CancellationToken.None).WaitAsync(HangGuard))!;
+        completed.Should().HaveCount(ids.Length).And.Subject.Last().Should().Be(0, "completion order is not input order (the instrument's precondition)");
         var single = new List<AccessSnapshot>();
         foreach (var id in ids)
         {
@@ -325,9 +354,9 @@ public sealed class AccessBatchReadTests
         world.Source.Streams = false; // a source that answers only when its whole batch ends: the age rule is for it (#3699)
         var early = Documents[0];
         var late = Documents[1];
-        world.Dataverse.RpaDelayFor[late] = CachedAccessDataSource.MaxBatchMissAgeToCache + TimeSpan.FromSeconds(2);
+        world.HoldUntilTheFirstAnswerIsTooOldToStore(late);
 
-        var snapshots = (await world.Cached.GetUserAccessManyAsync(Oid, new[] { early, late }, CallerToken))!;
+        var snapshots = (await world.Cached.GetUserAccessManyAsync(Oid, new[] { early, late }, CallerToken).WaitAsync(HangGuard))!;
         var batchEnded = DateTimeOffset.UtcNow;
 
         snapshots[0].AccessRights.Should().Be(AccessRights.Read | AccessRights.Write, "the early answer is still this request's answer");
@@ -351,19 +380,37 @@ public sealed class AccessBatchReadTests
         // #3699 (second review, F2): the mirror of the test above with the PRODUCTION source, which reports each document's
         // answer as its own read completes. The early answer is stored because it was reported fresh; were it only stored when the
         // whole batch ended it would be older than MaxBatchMissAgeToCache by then and be dropped.
+        // The age is measured on the real clock. When the machine itself pauses for longer than the limit between the read and its
+        // report, the answer is (correctly) not stored and the run proves nothing: it is run again.
+        var runs = 1;
+        while (!await AnEarlyReportIsStoredAsync())
+        {
+            runs++.Should().BeLessThan(20, "a pause of over a second at that one point does not happen every time");
+        }
+    }
+
+    /// <summary>False when the early answer was already too old to store as it was reported.</summary>
+    private static async Task<bool> AnEarlyReportIsStoredAsync()
+    {
         await using var world = await CacheWorld.StartAsync();
         world.Source.Streams.Should().BeTrue("this test is about the production source's own reports");
         var early = Documents[0];
         var late = Documents[1];
-        world.Dataverse.RpaDelayFor[late] = CachedAccessDataSource.MaxBatchMissAgeToCache + TimeSpan.FromSeconds(2);
+        world.HoldUntilTheFirstAnswerIsTooOldToStore(late);
 
-        var snapshots = (await world.Cached.GetUserAccessManyAsync(Oid, new[] { early, late }, CallerToken))!;
+        var snapshots = (await world.Cached.GetUserAccessManyAsync(Oid, new[] { early, late }, CallerToken).WaitAsync(HangGuard))!;
         var batchEnded = DateTimeOffset.UtcNow;
 
         (batchEnded - snapshots[0].CachedAt).Should().BeGreaterThan(CachedAccessDataSource.MaxBatchMissAgeToCache,
             "the early read finished well before the batch ended (the instrument's precondition)");
         snapshots[0].AccessRights.Should().Be(AccessRights.Read | AccessRights.Write);
+        if (world.FirstAnswerAgeOnceReported > CachedAccessDataSource.MaxBatchMissAgeToCache)
+        {
+            return false;
+        }
+
         (await world.EntryAsync(early)).Should().NotBeNull("an answer reported as its own read completed is stored, however long the rest of the batch takes");
+        return true;
     }
 
     [Fact]
@@ -375,17 +422,19 @@ public sealed class AccessBatchReadTests
         await using var world = await CacheWorld.StartAsync();
         var answered = Documents[0];
         var pending = Documents[1];
-        world.Dataverse.RpaDelayFor[pending] = TimeSpan.FromSeconds(60);
+        var never = new TaskCompletionSource();
+        world.Dataverse.RpaHeldUntil = id => id == pending ? never.Task : Task.CompletedTask;
         var reported = new ConcurrentBag<int>();
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var firstReport = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var cts = new CancellationTokenSource();
 
         var batch = world.Cached.GetUserAccessManyAsync(
-            Oid, new[] { answered, pending }, CallerToken, (index, _) => reported.Add(index), cts.Token);
-        var deadline = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(20);
-        while (!reported.Contains(0) && DateTimeOffset.UtcNow < deadline)
-        {
-            await Task.Delay(10);
-        }
+            Oid, new[] { answered, pending }, CallerToken, (index, _) =>
+            {
+                reported.Add(index);
+                firstReport.TrySetResult();
+            }, cts.Token);
+        await firstReport.Task.WaitAsync(HangGuard);
 
         reported.Should().Contain(0, "the completed read is reported before the batch ends");
         cts.Cancel();
@@ -619,7 +668,7 @@ public sealed class AccessBatchReadTests
 
         var source = new SeamAccessDataSource(dataverse.CreateClient());
 
-        var snapshots = (await source.GetUserAccessManyAsync(Oid, Documents, CallerToken).WaitAsync(TimeSpan.FromSeconds(60)))!;
+        var snapshots = (await source.GetUserAccessManyAsync(Oid, Documents, CallerToken).WaitAsync(HangGuard))!;
 
         snapshots.Should().HaveCount(Documents.Length)
             .And.OnlyContain(s => s.AccessRights == AccessRights.None && s.Faulted);
@@ -1072,6 +1121,37 @@ public sealed class AccessBatchReadTests
 
         public AuthorizationService Authorization() => Service(Cached);
 
+        /// <summary>How old the batch's first answer was once the source had reported it: at least the age the decorator saw.</summary>
+        public TimeSpan FirstAnswerAgeOnceReported { get; private set; }
+
+        /// <summary>
+        /// Holds <paramref name="documentId"/>'s read until the batch's FIRST document has been read and its answer has passed
+        /// <see cref="CachedAccessDataSource.MaxBatchMissAgeToCache"/> on the clock the product uses.
+        /// </summary>
+        public void HoldUntilTheFirstAnswerIsTooOldToStore(string documentId)
+        {
+            var tooOld = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Dataverse.RpaHeldUntil = id => id == documentId ? tooOld.Task : Task.CompletedTask;
+            Source.AnswerReported = (index, snapshot) =>
+            {
+                if (index == 0)
+                {
+                    FirstAnswerAgeOnceReported = DateTimeOffset.UtcNow - snapshot.CachedAt;
+                    _ = ReleaseOnceTooOldAsync(snapshot.CachedAt);
+                }
+            };
+
+            async Task ReleaseOnceTooOldAsync(DateTimeOffset readAt)
+            {
+                while (DateTimeOffset.UtcNow - readAt <= CachedAccessDataSource.MaxBatchMissAgeToCache)
+                {
+                    await Task.Delay(50);
+                }
+
+                tooOld.TrySetResult();
+            }
+        }
+
         /// <summary>The stored entry for one document, read without the decorator. The cache write is fire-and-forget, so
         /// a present entry is waited for briefly; an absent one is checked after the same wait.</summary>
         public async Task<string?> EntryAsync(string documentId)
@@ -1158,6 +1238,9 @@ public sealed class AccessBatchReadTests
         /// </summary>
         public bool Streams { get; set; } = true;
 
+        /// <summary>Called as the production source reports each document's answer, after the asker has handled a streamed one.</summary>
+        public Action<int, AccessSnapshot>? AnswerReported { get; set; }
+
         /// <summary>The streaming entry the cache decorator asks (#3699): counted as the same one batch.</summary>
         async Task<IReadOnlyList<AccessSnapshot>?> IAccessDataSource.GetUserAccessManyAsync(
             string userId, IReadOnlyList<string> resourceIds, string? userAccessToken,
@@ -1166,10 +1249,14 @@ public sealed class AccessBatchReadTests
             Interlocked.Increment(ref _batchCalls);
             if (Streams)
             {
-                return await GetUserAccessManyAsync(userId, resourceIds, userAccessToken, onAnswered, ct);
+                return await GetUserAccessManyAsync(userId, resourceIds, userAccessToken, (index, snapshot) =>
+                {
+                    onAnswered?.Invoke(index, snapshot);
+                    AnswerReported?.Invoke(index, snapshot);
+                }, ct);
             }
 
-            var reply = (await GetUserAccessManyAsync(userId, resourceIds, userAccessToken, ct))!;
+            var reply = (await GetUserAccessManyAsync(userId, resourceIds, userAccessToken, AnswerReported, ct))!;
             for (var i = 0; i < reply.Count; i++)
             {
                 onAnswered?.Invoke(i, reply[i]);
@@ -1218,7 +1305,8 @@ public sealed class AccessBatchReadTests
 
         public ConcurrentDictionary<string, int> ProbeStatusFor { get; } = new(StringComparer.OrdinalIgnoreCase);
 
-        public ConcurrentDictionary<string, TimeSpan> RpaDelayFor { get; } = new(StringComparer.OrdinalIgnoreCase);
+        /// <summary>When set, a document's RetrievePrincipalAccess is answered only once the task given for its id has completed.</summary>
+        public Func<string, Task>? RpaHeldUntil { get; set; }
 
         public TimeSpan RpaDelay { get; set; } = TimeSpan.Zero;
 
@@ -1260,7 +1348,7 @@ public sealed class AccessBatchReadTests
         {
             var client = _app.GetTestClient();
             client.BaseAddress = new Uri("http://localhost/api/data/v9.2/");
-            client.Timeout = TimeSpan.FromSeconds(30);
+            client.Timeout = HangGuard;
             return client;
         }
 
@@ -1309,10 +1397,14 @@ public sealed class AccessBatchReadTests
 
                 try
                 {
-                    var delay = RpaDelayFor.TryGetValue(documentId, out var own) ? own : RpaDelay;
-                    if (delay > TimeSpan.Zero)
+                    if (RpaDelay > TimeSpan.Zero)
                     {
-                        await Task.Delay(delay, context.RequestAborted);
+                        await Task.Delay(RpaDelay, context.RequestAborted);
+                    }
+
+                    if (RpaHeldUntil is { } heldUntil)
+                    {
+                        await heldUntil(documentId).WaitAsync(context.RequestAborted);
                     }
                 }
                 catch (OperationCanceledException)

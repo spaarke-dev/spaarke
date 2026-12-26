@@ -859,6 +859,16 @@ public static class DocumentLinkFields
         // casings above were all confirmed correct in the same sweep, including the three lowercase traps.
         // SchemaName is `sprk_Email` — FETCHED, never derived, per this type's own warning.
         new("sprk_email", "sprk_Email", "email"),
+        // spaarke-ip-module-r1 task 030, uac-r2 condition C1 (2026-12-09): the two IP links (owner decision 2026-12-08, DEF-2:
+        // documents follow their own sprk_related{target} vocabulary). Created on dev by scripts/Set-IpRegardingSchema.ps1, whose
+        // -Verify checks them (task 015); relationships sprk_document_RelatedIPFamily_sprk_ipfamily and
+        // sprk_document_RelatedIPRight_sprk_ipright (docs/data-model/sprk_ipright.md). The BFF writes neither column, but a
+        // family or right form's Related > Documents grid ("Add Existing") sets them, so every reader must see them: a
+        // document filed under a family, directly or through a right, is never external (the family is a non-grant root) and
+        // its container is the family's business unit's, like a matter's (task 032c, option 1a). Appended LAST so no existing order (the
+        // document's primary order, the derivation's primary container) changes. SchemaName as the script created it.
+        new("sprk_relatedipfamily", "sprk_RelatedIPFamily", "sprk_ipfamily"),
+        new("sprk_relatedipright", "sprk_RelatedIPRight", "sprk_ipright"),
     ];
 
     /// <summary>Logical names only, in the same order as <see cref="All"/> — the shape a <c>ColumnSet</c>
@@ -1277,6 +1287,18 @@ public class DocumentEntity
     /// During dual-write transition, set alongside the legacy <see cref="SearchIndexed"/> = true.
     /// </summary>
     public DateTime? SearchIndexCompletedOn { get; set; }
+
+    /// <summary>
+    /// The landing batch lookup (sprk_importbatch): the onboarding batch that last wrote the row; null for a native row
+    /// (data onboarding task 016, FR-19; read by <c>GetDocumentAsync</c> for <c>MigrationGuard</c>).
+    /// </summary>
+    public Guid? ImportBatchId { get; set; }
+
+    /// <summary>
+    /// sprk_contentnotmigrated: true when the record was migrated without its file, so no job profiles, indexes or opens it
+    /// (data onboarding task 012/016, design §9.3).
+    /// </summary>
+    public bool ContentNotMigrated { get; set; }
 }
 
 /// <summary>
@@ -1569,8 +1591,11 @@ public class EventEntity
     /// <summary>Priority (sprk_priority) — live <see cref="EventPriority"/> value: Low 100000000 … Urgent 100000003.</summary>
     public int? Priority { get; set; }
 
-    /// <summary>Source: User (0), System (1), Workflow (2), External (3)</summary>
+    /// <summary>Source: User (0), System (1), Workflow (2), External (3), Migration (4, data onboarding task 012)</summary>
     public int? Source { get; set; }
+
+    /// <summary>The landing batch lookup (sprk_importbatch): the onboarding batch that last wrote the row; null for a native row.</summary>
+    public Guid? ImportBatchId { get; set; }
 
     /// <summary>Remind at (sprk_remindat)</summary>
     public DateTime? RemindAt { get; set; }
@@ -1877,6 +1902,13 @@ public class FieldMappingProfileEntity
     /// <summary>Description (sprk_description)</summary>
     public string? Description { get; set; }
 
+    /// <summary>
+    /// Purpose key (sprk_purposekey; spaarke-ip-module-r1 task 034). Blank: the general profile for the pair. A value: a profile
+    /// used only when the creating flow names that purpose. Read only by
+    /// <see cref="IFieldMappingDataverseService.GetFieldMappingProfilesForPurposeWithRulesAsync"/>; null on every other read.
+    /// </summary>
+    public string? PurposeKey { get; set; }
+
     /// <summary>Child mapping rules (populated via expand or separate query)</summary>
     public List<FieldMappingRuleEntity>? Rules { get; set; }
 }
@@ -2102,6 +2134,13 @@ public static class RegardingRecordType
         "sprk_organization" => "sprk_organizationname",
         "contact" => "fullname",
         "account" => "name",
+        // spaarke-ip-module-r1 task 032 (FR-17): NAME-ONLY entries, like sprk_communication. A To Do, task, memo or analysis
+        // filed under an IP family or right takes its sprk_regardingrecordname from here (TaskActionCore, the generic create's
+        // pair derivation in OwnedChildWrite). RegardingNameFields.EntitySetName does not list them yet, so the communication
+        // routes that use it as their allow-list keep refusing an IP regarding until the association-engine vocabulary
+        // (RegardingFieldMap) admits them. Primary name sprk_name on both (docs/data-model/sprk_ipfamily.md, sprk_ipright.md).
+        "sprk_ipfamily" => "sprk_name",
+        "sprk_ipright" => "sprk_name",
         _ => null,
     };
 

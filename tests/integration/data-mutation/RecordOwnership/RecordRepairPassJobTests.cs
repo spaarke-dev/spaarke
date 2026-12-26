@@ -63,6 +63,55 @@ public sealed partial class RecordRepairPassJobTests
         PassWorld.Count(result, "scanned").Should().Be(1);
     }
 
+    // Data onboarding task 016 (2026-12-15, K2): the scan selects only the MigrationGuard columns this environment has, so the pass keeps
+    // repairing the landing tables before task 012 is applied instead of reporting a failed scan on every run.
+
+    [Fact]
+    public async Task WhereTask012sColumnsAreAbsent_TheScanOmitsThem_AndTheRowIsStillRepaired()
+    {
+        _pass.MigrationGuard = TestMigrationGuard.Over(new Mock<IGenericEntityService>().WithColumns("sprk_event").Object);
+        var id = _pass.NativeEvent();
+
+        var result = await _pass.RunAsync();
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        _pass.ScanQueries.First(q => q.EntityName == "sprk_event").ColumnSet.Columns
+            .Should().NotContain(["sprk_importbatch", "sprk_source"], "a column the table lacks fails the whole scan");
+        PassWorld.Count(result, "scanFailures").Should().Be(0);
+        World.Writes.Should().ContainSingle("the row is repaired as before task 016").Which.Id.Should().Be(id);
+    }
+
+    [Fact]
+    public async Task WhereTask012sColumnsArePresent_TheScanSelectsThem()
+    {
+        _pass.MigrationGuard = TestMigrationGuard.Over(new Mock<IGenericEntityService>().WithColumns("sprk_event", "sprk_importbatch", "sprk_source").Object);
+        _pass.NativeEvent();
+
+        var result = await _pass.RunAsync();
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        _pass.ScanQueries.First(q => q.EntityName == "sprk_event").ColumnSet.Columns.Should().Contain(["sprk_importbatch", "sprk_source"]);
+        World.Writes.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData(true, 0)]
+    [InlineData(false, 1)]
+    public async Task AMigratedEvent_IsNotRepaired_AndIsCountedApartWhenItHasNoBatch(bool withBatch, int withoutBatch)
+    {
+        _pass.MigrationGuard = TestMigrationGuard.Over(new Mock<IGenericEntityService>().WithColumns("sprk_event", "sprk_importbatch", "sprk_source").Object);
+        var row = World.Directory.Row("sprk_event", _pass.NativeEvent());
+        row["sprk_source"] = new OptionSetValue(4);
+        if (withBatch)
+            row["sprk_importbatch"] = new EntityReference("sprk_importbatch", Guid.NewGuid());
+
+        var result = await _pass.RunAsync();
+
+        World.Writes.Should().BeEmpty();
+        PassWorld.Count(result, "suppressed").Should().Be(1);
+        PassWorld.Count(result, "suppressedFlagWithoutBatch").Should().Be(withoutBatch);
+    }
+
     [Fact]
     public async Task ASystemUserOwnedContact_IsReOwnedToTheCustomerTeam_WithNothingMapped()
     {
@@ -212,27 +261,30 @@ public sealed partial class RecordRepairPassJobTests
     }
 
     // =====================================================================================
-    // AC3 (must fire): task and account are excluded
+    // AC3 (must fire): task, account and sprk_organization are excluded
     // =====================================================================================
 
     [Fact]
-    public async Task TaskAndAccount_AreNeverReadOrWrittenByThePass()
+    public async Task TaskAccountAndOrganization_AreNeverReadOrWrittenByThePass()
     {
         _pass.NativeRow("task");
         _pass.NativeRow("account");
+        _pass.NativeRow("sprk_organization");
 
         var result = await _pass.RunAsync();
 
-        _pass.ScanQueries.Select(q => q.EntityName).Should().NotContain(["task", "account"]);
+        _pass.ScanQueries.Select(q => q.EntityName).Should().NotContain(["task", "account", "sprk_organization"]);
         World.Writes.Should().BeEmpty();
         result.Success.Should().BeTrue(result.ErrorMessage);
-        RecordRepairPassJob.ExcludedTables.Should().Contain(["task", "account"]);
+        RecordRepairPassJob.ExcludedTables.Should().Contain(["task", "account", "sprk_organization"]);
+        _pass.Job().Tables.Should().NotContain("sprk_organization");
     }
 
     [Theory]
     [InlineData("task")]
     [InlineData("account")]
-    public async Task Repair_RefusesTaskAndAccount_WithoutReadingThem(string table)
+    [InlineData("sprk_organization")]
+    public async Task Repair_RefusesAnExcludedTable_WithoutReadingIt(string table)
     {
         var id = _pass.NativeRow(table);
 
@@ -789,7 +841,7 @@ public sealed partial class RecordRepairPassJobTests
     {
         RecordRepairPassJob.DefaultCronSchedule.Should().Be("*/5 * * * *");
         RecordRepairPassJob.ExcludedTables.Should().Contain(
-            ["task", "account", "sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection", "sprk_procedureversion", "sprk_processingjob",
+            ["task", "account", "sprk_organization", "sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection", "sprk_procedureversion", "sprk_processingjob",
                 "sprk_rulesimulation", "sprk_docketreminder", "sprk_policy", "sprk_policyversion", "sprk_notificationoutbox"]);
         _pass.Job().Tables.Should().NotIntersectWith(RecordRepairPassJob.ExcludedTables).And.Contain(["sprk_event", "contact"]);
     }
@@ -860,6 +912,9 @@ public sealed partial class RecordRepairPassJobTests
 
         /// <summary>Review F2-b: the customer-team lookup the job's gate asks, when it differs from the resolver's.</summary>
         public ContactIdentityBinder? GateLookup { get; set; }
+
+        /// <summary>Data onboarding task 016: the guard the pass asks; default, native rows only.</summary>
+        public Spaarke.Dataverse.Onboarding.MigrationGuard? MigrationGuard { get; set; }
 
         /// <summary>Review K6: the application users by <c>applicationid</c> (the Web API client's managed identity).</summary>
         public Dictionary<Guid, List<Guid>> ApplicationUsers { get; } = [];
@@ -944,6 +999,7 @@ public sealed partial class RecordRepairPassJobTests
                 .AddSingleton(entities.Object)
                 .AddSingleton<IIdempotencyService>(Claims)
                 .AddSingleton<IDistributedCache>(_cache)
+                .AddSingleton(MigrationGuard ?? TestMigrationGuard.Native())
                 .AddScoped(_ => World.ServiceForAPass());
             if ((GateLookup ?? World.CustomerContactOwner) is { } lookup)
                 collection.AddSingleton(lookup);
@@ -992,7 +1048,7 @@ public sealed partial class RecordRepairPassJobTests
             var page = rows.Take(cap).Select(row =>
             {
                 var copy = new Entity(row.LogicalName, row.Id) { [idColumn] = row.Id };
-                foreach (var column in new[] { "createdon", "createdby" })
+                foreach (var column in query.ColumnSet.Columns.Union(["createdon", "createdby"]))
                 {
                     if (row.Attributes.TryGetValue(column, out var value))
                         copy[column] = value;

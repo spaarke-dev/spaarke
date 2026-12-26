@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="405a" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Renewal periods to IP: the RaiseRenewal outcome handler (W3)</title>
+    <phase>1 Phase 1 execution (workstream D)</phase>
+    <gate>Branch from work/spaarke-ip-module-r1 (owner 2026-12-20); lands on master after IP does</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>bff-api; a new engine write into IP rows (cross-project seam); uac-r2 two Opus passes.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Cross-project write seam with trust rules (K3, identity, monitor-only and closed scope).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>gated</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <deps>109, 403, 412-ip</deps>
+    <tags>bff-api</tags>
+    <estimated-effort>6-8 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Replace the stale task 405 (see notes/task-405-split.md) with its first slice. Add an IOutcomeHandler for IntentKind.RaiseRenewal that writes each renewal period the cycle plan raises to the IP module through IP's own W3 writer: IpRenewalPeriod.FromIntent(intent, rightId, releaseId, runId) then IpRenewalPeriodWriter.WriteAsync. Today RaiseRenewal intents end HeldNoHandler (PlanExecutor.cs:139). The renewal's Tasks stay engine CreateTask intents (no change).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in ASP.NET Core, .NET 10, Dataverse write paths and the rules engine executor.</role>
+  <goal>Services/Rules/Execution/Outcomes/Ip/RaiseRenewalHandler.cs registered as an IOutcomeHandler in RulesModule.IpIntegration.cs; a RaiseRenewal intent writes exactly one W3 period row per (right, design item, period) and is idempotent; tests cover the criteria below.</goal>
+
+  <context>
+    <background>FR-04, FR-18. Owner decisions 2026-12-19 and 2026-12-21 and the agreed design note notes/renewal-decision-changes-design.md (master 1932613443) govern the renewal shape. Contract: projects/spaarke-ip-module-r1/notes/ip-fact-contract-v1.md (v1.4.0 on IP's branch; W3 §3.3). OQ-2 identity is settled (in-process seam; background path writes app-only as the BFF managed identity with actor "Rules engine"; no OBO to Dataverse). The handler never writes IP tables directly: IP's W3 writer is the one owner of the renewal row (ADR-002, one owner per invariant).</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Ip/RaiseRenewalHandler.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/RulesModule.IpIntegration.cs (add the TryAddEnumerable IOutcomeHandler registration; nothing else)</file>
+      <file role="modify">src/server/shared/Spaarke.Rules/Plans/PlanIntent.cs (only the stale comments at about :257 and :270 naming the dropped POST route / contract 1.2.0)</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Execution/Outcomes/Ip/RaiseRenewalHandlerTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Notify/NotifyHandler.cs (an IOutcomeHandler whose effect is not the claim row: copy its ClaimColumns / ApplyAsync / CompensateAsync shape and its registration in RulesModule.NotifyOutcomes.cs)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Core/IOutcomeHandler.cs (the contract: idempotent ApplyAsync on the intent id; throw = fault/retry; Refused = final)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/IpRenewalPeriod.cs (FromIntent, pinned to this executor) and IpRenewalPeriodWriter.cs (WriteAsync, IpRenewalWriteResult and its outcome enum)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Infrastructure/DI/IpModule.cs:80-109 (W3/W5 are built only by factories; IpRenewalWriterConstructionGuardTests, IpRenewalPeriodWriterCallerGuardTests)</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="IP W3 pins">IpRenewalPeriod.FromIntent and IpRenewalPeriodWriter.WriteAsync are IL-pinned to their allowed callers by IP's guard tests (IpRenewalPeriodWriterCallerGuardTests and the FromIntent pin). Add RaiseRenewalHandler as the one engine caller by editing those pin lists with must-fire and must-not-fire controls; never weaken a pin to a namespace or wildcard. Resolve IpRenewalPeriodWriter from DI (its factory), never construct it.</constraint>
+    <constraint source="write result mapping">Map IpRenewalWriteResult explicitly (a switch over every IpRenewalWriteOutcome member, no default branch): written and already-written are Done; a final refusal (IP's final codes, including ip_renewal.after_abandon) is OutcomeApplyResult.Refused with IP's code; Unavailable / a passing fault throws so the run is retried. Log ids and codes only (ADR-015).</constraint>
+    <constraint source="idempotency">ApplyAsync is idempotent on the intent id (two deliveries of one run may both reach it); the W3 row is idempotent on IpRenewalPeriod.IdempotencyKey. Test a second delivery writes nothing new. CompensateAsync does nothing to the W3 row (IP owns undo of its rows, UndoService.cs:71) and says so in a comment.</constraint>
+    <constraint source="Q-IP-4043 (owner 2026-12-10; never built, found 2026-12-21)">Build the Closed-right skip in the evaluation job (EvaluateActionJobHandler), per task 401's constraint text: read sprk_ipright.sprk_lifecycle app-only; Closed (659490003) ends the run Skipped with code rules.subject.inactive and a run diagnostic, no plan executed; Planned/Pending/In force evaluate as today; an unreadable lifecycle fails closed (retryable failure, never evaluated as active). Do NOT use statecode. Must-fire (Closed raises nothing, no W3 call) and must-not-fire (the three active values) tests.</constraint>
+    <constraint source="scope (OQ-6), revised 2026-12-21">Provider scope "off": W3 owns the refusal (IP asked 2026-12-21 to add it, one owner per ADR-002 WP-1); the handler maps IP's final code to Refused. Do not read sprk_renewalscope in the engine. Monitor-only "no instruction Task" is NOT this slice: the instruction Task is a separate CreateTask the planner emits, and dropping it needs a scope fact (contract 1.5.0) in task 405c, which must land before the IP module merges to master.</constraint>
+    <constraint source="W3 outcomes">IpRenewalWriteOutcome has six members: Written, AlreadyWritten and Updated are Done; a final refusal is Refused with IP's code; Unavailable throws (retry); NotDecided (W5-only, never returned by W3) is Refused with the engine code rules.renewal.unexpected_outcome.</constraint>
+    <constraint source="identity">Background path only: the handler runs inside rules.evaluate as the BFF managed identity (OQ-2). No new identity, privilege or app user; the W3 writer records the actor. If IP's writer needs a principal the engine cannot give, STOP and escalate (auth).</constraint>
+    <constraint source="office zone (uac-r2 405 binding)">The office IANA zone id the period carries comes only from trusted release data: the office calendar the period's dates were rolled on (the same source PlanExecutor.OfficeZoneOf uses for Task stamps), never a payload or a user-editable column. IP is adding the field (FromIntent officeZoneId parameter and a writer-only sprk_iprenewal column; asked 2026-12-21). If it is not on IP's branch when you start, implement the resolution as an internal method with its own tests, leave the FromIntent call without the argument, and record the follow-up in the task notes.</constraint>
+    <constraint source="ratchets">IP's CreatorPersonProvenanceOnlyGuardTests counts creator-person references per file (CompletionActionEnqueuer.cs = 3). Do not add creator-person filters to existing files; if a new file needs one, add its ratchet entry.</constraint>
+    <constraint source="Q-109-4">ThroughPeriodNumber (a period covering several terms) must reach W3; if IpRenewalPeriod cannot carry it, refuse that intent with a final code and record the gap - never drop it silently.</constraint>
+    <constraint source="bff-extensions">Placement Justification in the PR and notes (.claude/constraints/bff-extensions.md: execution needs the Dataverse write path and the job infrastructure that live in the BFF). Publish-size delta against a fresh master build; dotnet list package --vulnerable (no new HIGH).</constraint>
+    <constraint source="ADR-010">Register only in RulesModule.IpIntegration.cs. Concrete class, no new interface.</constraint>
+    <constraint source="ADR-038">Unit tests under tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Execution/Outcomes/Ip/.</constraint>
+    <constraint source="out of scope">Not in this slice (later 405b/405c/405d, task 410): the IpRenewalCompletion intake, ClosureService.cs:427, the planner following the latest decision, Task reconcile on decision change, reinstatement, the decision route. Do not touch them.</constraint>
+  </constraints>
+
+  <steps mode="directional">
+    <step order="1">Read IOutcomeHandler, PlanExecutor (dispatch and OfficeZoneOf), NotifyHandler and its registration, IpRenewalPeriod, IpRenewalPeriodWriter and IP's W3 pin tests.</step>
+    <step order="2">Write RaiseRenewalHandler and its registration; extend the IP pin lists for the one new caller.</step>
+    <step order="3">Tests: the acceptance criteria, each must-not-fire case, and a seeded check (disable the handler's write, the must-fire tests fail).</step>
+    <step order="4">dotnet build src/server/api/Sprk.Bff.Api/ -warnaserror; dotnet test tests/unit/Sprk.Bff.Api.Tests --filter "FullyQualifiedName~Services.Rules|FullyQualifiedName~Services.Ip"; the ArchTests. Record results in notes/task-405a-renewal-periods.md.</step>
+  </steps>
+
+  <acceptance-criteria>
+    <criterion testable="true">A RaiseRenewal intent in an executed plan calls IpRenewalPeriodWriter.WriteAsync exactly once with the period FromIntent builds (right, period number, through-period, kind, basis, due, grace end, instruction deadline, next renewal, paid-other-channel, rule key/version, release, run).</criterion>
+    <criterion testable="true">A second delivery of the same run writes no second row (idempotent on the intent id and IdempotencyKey).</criterion>
+    <criterion testable="true">Every IpRenewalWriteOutcome maps explicitly: final refusal -> Refused with IP's code; Unavailable -> retried; written / already written -> Done.</criterion>
+    <criterion testable="true">Negative: a Closed right (sprk_lifecycle 659490003) ends the run Skipped rules.subject.inactive with no plan executed and no W3 call; an unreadable lifecycle fails retryably; Planned, Pending and In force evaluate as today.</criterion>
+    <criterion testable="true">An IP final refusal (including scope off, once IP adds it) maps to Refused with IP's code.</criterion>
+    <criterion testable="true">Negative: IP's caller pins refuse any caller other than RaiseRenewalHandler (must-not-fire control still passes).</criterion>
+    <criterion testable="true">The office zone passed is the zone of the release calendar the period rolled on; with no calendar it is null (when IP's field exists).</criterion>
+    <criterion testable="true">Build 0 errors with -warnaserror; filtered unit tests and ArchTests green; publish-size delta and CVE scan recorded.</criterion>
+  </acceptance-criteria>
+
+  <justification>
+    <existing>IP's W3 writer owns the renewal row; the executor's IOutcomeHandler registry owns intent dispatch.</existing>
+    <extension>Yes: one new handler in the existing registry, calling IP's existing writer. No new service, interface or endpoint.</extension>
+    <cost-of-doing-nothing>Every RaiseRenewal intent ends HeldNoHandler: no renewal period ever reaches the IP record (FR-04, FR-18).</cost-of-doing-nothing>
+  </justification>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+  </execution>
+  <notes>
+    Completed 2026-12-22 at e14733c86a on work/spaarke-rules-engine-r1-t405 (based on IP's branch, including IP 064h e74be0444e).
+    - What was built: the RaiseRenewal handler writes periods through IP's W3, and the zone is passed from PlanExecutor.OfficeZoneOf. A refused period refuses its own Tasks. The Q-IP-4043 Closed-right skip covers fresh runs and resumed runs. Claim holders are verified like run rows (creator-only, uac-r2 ruling). The caller guards are pinned.
+    - Reviews: one internal Opus pass, then uac-r2's two Opus passes and an Opus re-check. AGREE at e14733c86a; full ArchTests 3,915/0.
+    - Go-live condition: DEF-40 field security (lifecycle, office zone, grace end, due date, sprk_event.sprk_intentkey) must be on DEV before the caller runs there. That needs the owner's go through uac-r2.
+    - Details and the K list: notes/task-405a-renewal-periods.md.
+    rework: fix-round-4 task 405a
+  </notes>
+</task>

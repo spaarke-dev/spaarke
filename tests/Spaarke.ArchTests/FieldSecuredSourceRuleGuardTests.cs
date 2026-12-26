@@ -44,7 +44,7 @@ public class FieldSecuredSourceRuleGuardTests
             [".ApplyOrLiftForFilingParentAsync(sourceIsFilingParent,", "AccessModelSourceColumns.TargetsOfRulesReadingOne("],
         ["Services/Dataverse/FieldMapping/MappingSourceCallerMask.cs"] = ["mappedColumns.Where(AccessModelSourceColumns.Contains)"],
         ["Services/RecordCreation/RecordCreationService.Repair.cs"] =
-            ["FilingParentMapping.PlanSource(", "AccessModelSourceColumns.NotCopiedByRepairWarning("],
+            ["FilingParentMapping.PlanSource(", "AccessModelSourceColumns.NotCopiedWarning("],
         // #4409: secured or not. Moved from Repair with the mapping member (onboarding task 015 slice 4d-4).
         [FilingParentMappingFile] = ["copyable.Concat(answer.Secured).Where(AccessModelSourceColumns.Contains)"],
     };

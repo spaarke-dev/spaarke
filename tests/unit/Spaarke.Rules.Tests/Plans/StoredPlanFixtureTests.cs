@@ -6,7 +6,7 @@ using Xunit;
 namespace Spaarke.Rules.Tests.Plans;
 
 /// <summary>
-/// spaarke-rules-engine-r1: plans written by the builds of tasks 405c, 405k, 405f and 405d are read here, one build before those writers ship, with the hash
+/// spaarke-rules-engine-r1: plans written by the builds of tasks 405c, 405k, 405f and 405d are read here, with the hash
 /// the writing build computed. An unknown kind or member is still refused.
 /// </summary>
 public sealed class StoredPlanFixtureTests

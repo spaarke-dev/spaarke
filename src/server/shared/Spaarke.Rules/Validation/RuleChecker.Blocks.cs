@@ -276,6 +276,11 @@ internal sealed partial class RuleChecker
     private void CheckCycle(ParametersCycleSchedule cycle)
     {
         CheckCycleDueDays(cycle);
+        if (RuleValidator.ServiceStartRefusal(cycle) is { } refusal)
+        {
+            Error(DiagnosticCodes.CycleServiceStartRefused, RuleValidator.ServiceStartPointer, refusal);
+        }
+
         TaskCode(cycle.DueTaskType, "/cycle/dueTaskType", "dueTaskType");
         if (cycle.InstructionTaskType is not null)
         {

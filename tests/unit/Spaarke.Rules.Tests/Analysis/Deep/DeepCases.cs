@@ -155,6 +155,29 @@ internal static class DeepCases
         f.AddRule(LoopFile, loop);
     }
 
+    /// <summary>The CycleSchedule rule answers two Actions (task 405ad, rule 18): the grant, and the paid Action second in the list.</summary>
+    private static Action<ReleaseFixture> CycleOnGrantAndPaid => Set(Cy, "/match/trigger", """["US.PAT.GRANTED", "US.PAT.MAINT_FEE.PAID"]""");
+
+    /// <summary>The loop rule of <see cref="AddCompletionLoop"/>, whose trigger is a list with the Action its Task records second.</summary>
+    private static void AddLoopThroughTheSecondTrigger(ReleaseFixture f)
+    {
+        AddCompletionLoop(f);
+        JsonEdit.Set(f.Rules.Single(r => r.File == LoopFile).Rule, "/match/trigger", J("[\"WO.DES.IR.PUBLISHED\", \"" + LoopAction + "\"]"));
+    }
+
+    /// <summary>
+    /// A loop through the notPayableAction of a Task type (task 405ad, rule 19): <see cref="LoopTask"/>, which a watch on <see cref="LoopAction"/>
+    /// creates, records another Action when it is Completed and <see cref="LoopAction"/> when its fee is not payable.
+    /// </summary>
+    private static void AddLoopThroughNotPayable(ReleaseFixture f)
+    {
+        AddCompletionLoop(f);
+        var task = f.Catalog["taskTypes"]!.AsArray().Single(t => t!["code"]!.GetValue<string>() == LoopTask)!;
+        task["category"] = "maintenance";
+        task["completionOutcomes"] = J("""[{ "outcome": "Completed", "completionAction": "US.PAT.OA.RESPONSE.FILED" }, { "outcome": "NotApplicable" }]""");
+        task["notPayableAction"] = LoopAction;
+    }
+
     private static List<DeepCase> Build() =>
     [
         // ── SA201 UniqueOverlap ──────────────────────────────────────────────────────────────────────────────────────────
@@ -244,6 +267,42 @@ internal static class DeepCases
         Quiet(DeepChecks.PriorityTie, "two Priority rules of one slot at different priorities", Many(
             Set(Dl, "/hitPolicy", "\"Priority\""), Set(Dl, "/priority", "5"),
             Rival(("/hitPolicy", "\"Priority\""), ("/priority", "6")))),
+
+        // ── A trigger that is a list (task 405ad, rule 18): each check runs under each trigger ───────────────────────────────
+        Fire(DeepChecks.UniqueOverlap, "TwoRulesShareOneTrigger_Overlap: a rival on the second trigger of the list", InCycle("/match"), CycleRivalKey, Many(
+            CycleOnGrantAndPaid,
+            CycleRival(("/match/trigger", "\"US.PAT.MAINT_FEE.PAID\"")))),
+        Fire(DeepChecks.UniqueOverlap, "TwoRulesShareOneTrigger_Overlap: the rival is reported too, naming the rule with the list", InCycleRival("/match"), CycleKey, Many(
+            CycleOnGrantAndPaid,
+            CycleRival(("/match/trigger", "\"US.PAT.MAINT_FEE.PAID\"")))),
+        Fire(DeepChecks.UniqueOverlap, "TwoRulesShareOneTrigger_Overlap: two lists with one Action in common", InCycle("/match"), CycleRivalKey, Many(
+            CycleOnGrantAndPaid,
+            CycleRival(("/match/trigger", """["US.PAT.EXTENSION.FILED", "US.PAT.MAINT_FEE.PAID"]""")))),
+        Quiet(DeepChecks.UniqueOverlap, "TwoRulesShareNone_DoNotOverlap: a rival on an Action the list does not name", Many(
+            CycleOnGrantAndPaid,
+            CycleRival(("/match/trigger", "\"US.PAT.EXTENSION.FILED\"")))),
+        Fire(DeepChecks.CoverageGap, "GapUnderTheSecondTrigger_IsFound: only the second trigger is shared, and two combinations under it are open", InCycle("/slot"), null, Many(
+            CycleOnGrantAndPaid,
+            Set(Ct, "/actionTypes/5/scope/offices", "[\"US\",\"EP\"]"),
+            CycleRival(("/match/trigger", "\"US.PAT.MAINT_FEE.PAID\""), ("/scope/offices", "[\"EP\"]"), ("/match/tests/0/values", "[\"PROVISIONAL\"]")))),
+        Quiet(DeepChecks.CoverageGap, "NoGapUnderEither_IsQuiet: two rules cover the second trigger between them, and one rule alone answers the first", Many(
+            CycleOnGrantAndPaid,
+            Set(Ct, "/actionTypes/5/scope/offices", "[\"US\",\"EP\"]"),
+            CycleRival(("/match/trigger", "\"US.PAT.MAINT_FEE.PAID\""), ("/scope/offices", "[\"EP\"]")))),
+        Fire(DeepChecks.CompletionActionCycle, "LoopThroughTheSecondTrigger_IsFound: the Task's completion Action is the second trigger of the rule that created it", InFile(LoopFile, LoopKey, "/watch/taskType"), LoopAction, AddLoopThroughTheSecondTrigger),
+        Quiet(DeepChecks.CompletionActionCycle, "LoopThroughACycleSchedule_IsStillQuiet: a renewal chain through a list of triggers", CycleOnGrantAndPaid),
+        Fire(DeepChecks.CompletionActionCycle, "NotPayableAction_CountsAsRecorded: the notPayableAction of the Task is the trigger of the rule that created it", InFile(LoopFile, LoopKey, "/watch/taskType"), LoopAction, AddLoopThroughNotPayable),
+        Quiet(DeepChecks.CompletionActionCycle, "a next-fee rule that answers the paid and the notPayableAction of its own due Task type", Many(
+            f => f.AddNotPayable(),
+            Set(Cy, "/match/trigger", "[\"US.PAT.MAINT_FEE.PAID\", \"" + ReleaseFixture.NotPayableAction + "\"]"))),
+        Fire(DeepChecks.WatchLapseIsTrigger, "the watch lapses by recording the second trigger of its list", InWatch("/watch/lapseAction"), "SYS.HAGUE.REFUSAL_PERIOD.LAPSED",
+            Set(Wt, "/match/trigger", """["WO.DES.IR.PUBLISHED", "SYS.HAGUE.REFUSAL_PERIOD.LAPSED"]""")),
+        Fire(DeepChecks.FieldWriteConflict, "two Collect rules that share the second trigger of a list write different stage codes", InDerivation("/outcomes/0/field"), "asset.status.stageCode", Many(
+            Set(Dv, "/match/trigger", """["US.PAT.GRANTED", "US.PAT.MAINT_FEE.PAID"]"""),
+            AddCopy(Dv, "US-PAT-GRANT-FIELDS-ALT.json", ("/ruleKey", "\"US-PAT-GRANT-FIELDS-ALT\""), ("/slot", "\"US-PAT-GRANT-FIELDS-ALT\""), ("/outcomes/0/value", "\"PENDING\""), ("/match/trigger", "\"US.PAT.MAINT_FEE.PAID\"")))),
+        Quiet(DeepChecks.FieldWriteConflict, "two Collect rules whose lists of triggers have no Action in common", Many(
+            Set(Dv, "/match/trigger", """["US.PAT.GRANTED", "US.PAT.MAINT_FEE.PAID"]"""),
+            AddCopy(Dv, "US-PAT-GRANT-FIELDS-ALT.json", ("/ruleKey", "\"US-PAT-GRANT-FIELDS-ALT\""), ("/slot", "\"US-PAT-GRANT-FIELDS-ALT\""), ("/outcomes/0/value", "\"PENDING\""), ("/match/trigger", """["US.PAT.EXTENSION.FILED", "US.PAT.ABANDONMENT.MAILED"]""")))),
 
         // ── SA203 SlotPolicyMismatch ─────────────────────────────────────────────────────────────────────────────────────
         Fire(DeepChecks.SlotPolicyMismatch, "a Collect rule in the deadline's Unique slot", InCopy("/hitPolicy"), "US-PAT-OA-RESPONSE", Rival(("/hitPolicy", "\"Collect\""))),
@@ -391,6 +450,11 @@ internal static class DeepCases
             TriggerAlsoInEp, Set(Dl, "/scope/offices", "[\"US\",\"EP\"]"), ClosedByResponseFiled)),
         Quiet(DeepChecks.UnclosableClosureGroup, "the block-closing Action also applies at EP", Many(
             TriggerAlsoInEp, Set(Dl, "/scope/offices", "[\"US\",\"EP\"]"), ClosedByResponseFiled, Set(Ct, "/actionTypes/3/scope/offices", "[\"US\",\"EP\"]"))),
+        Quiet(DeepChecks.UnclosableClosureGroup, "NotPayableAction_CountsAsRecorded: at EP the group closes on the notPayableAction of a Task type", Many(
+            TriggerAlsoInEp, Set(Dl, "/scope/offices", "[\"US\",\"EP\"]"), ClosedByResponseFiled, f => f.AddNotPayable(["EP"]), AlsoClosedBy(ReleaseFixture.NotPayableAction))),
+        Fire(DeepChecks.UnclosableClosureGroup, "ACodeNoTaskTypeRecords_IsStillReported: at EP only an Action that no Task type records", InDeadline("/closureGroups/1/closingActions"), "WORK", Many(
+            TriggerAlsoInEp, Set(Dl, "/scope/offices", "[\"US\",\"EP\"]"), ClosedByResponseFiled, f => f.AddNotPayable(), f => f.AddAction("US.PAT.ORPHAN.DONE", "completion", ["EP"]), AlsoClosedBy("US.PAT.ORPHAN.DONE")),
+            StructuralChecks.ClosingActionNeverRecorded),
         Quiet(DeepChecks.UnclosableClosureGroup, "a group whose Actions are never recorded is SA128's, not this check's", Many(
             f => f.AddAction("US.PAT.ORPHAN.DONE", "completion", ["EP"]),
             Set(Dl, "/closureGroups/1", """{ "code": "WORK", "policy": "closedByAction", "closeGate": "Confirm", "closingActions": [ { "actionTypeCode": "US.PAT.ORPHAN.DONE", "closeOutcome": "Completed", "target": "allOpen" } ] }"""),
@@ -432,6 +496,9 @@ internal static class DeepCases
     private static Action<ReleaseFixture> ClosedByResponseFiled => Set(Dl, "/closureGroups/1",
         """{ "code": "WORK", "policy": "closedByAction", "closeGate": "Confirm", "closingActions": [ { "actionTypeCode": "US.PAT.OA.RESPONSE.FILED", "closeOutcome": "Completed", "target": "allOpen" } ] }""");
 
+    /// <summary>The deadline's WORK group also closes on Action <paramref name="code"/>.</summary>
+    private static Action<ReleaseFixture> AlsoClosedBy(string code) => f =>
+        JsonEdit.Append(f.Deadline, "/closureGroups/1/closingActions", J("{ \"actionTypeCode\": \"" + code + "\", \"closeOutcome\": \"Completed\", \"target\": \"allOpen\" }"));
 }
 
 /// <summary>

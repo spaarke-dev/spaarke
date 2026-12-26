@@ -31,9 +31,11 @@ public sealed record InteractiveCommitRequest(Guid RightId, string? PlanHash, Gu
 /// <param name="DueDate">The date the planned Task (or renewal period) is due, <c>yyyy-MM-dd</c>; null when the intent has none (task 604: the read-only
 /// MCP tools carry the plan's dates in canonical ISO form, so an answer's dates can be checked against them, task 605).</param>
 /// <param name="FinalDueDate">The planned Task's final (last possible) due date, <c>yyyy-MM-dd</c>, when the rule gives one.</param>
+/// <param name="Alternative">Task 405c: the side of a renewal period the client does not renew (<c>DoNotPayRecord</c> or <c>OpenTasks</c>); both sides are
+/// shown, and one execution creates one at most. Null for every other intent.</param>
 public sealed record InteractiveIntentView(
     string IntentId, string Kind, string Gate, string RuleKey, int RuleVersion, string? TypeCode, string? MemberKey, string Explanation,
-    string? DueDate = null, string? FinalDueDate = null);
+    string? DueDate = null, string? FinalDueDate = null, string? Alternative = null);
 
 /// <summary>
 /// A reason the plan decided nothing, or less: kind, rule, member and the names of missing facts. A plan diagnostic never carries a message (it can
@@ -65,8 +67,8 @@ public sealed record InteractivePreviewResponse(
 /// <param name="IntentId">The intent id.</param>
 /// <param name="Kind">The intent kind name.</param>
 /// <param name="Gate">The effective gate.</param>
-/// <param name="State">Where the intent ended (<c>Applied</c>, <c>AlreadyApplied</c>, <c>AwaitingConfirmation</c>, <c>Drafted</c>, <c>ReviewItem</c>, <c>HeldNoHandler</c>, <c>Refused</c>).</param>
-/// <param name="Code">The stable code of a held or refused intent.</param>
+/// <param name="State">Where the intent ended (<c>Applied</c>, <c>AlreadyApplied</c>, <c>AwaitingConfirmation</c>, <c>Drafted</c>, <c>ReviewItem</c>, <c>HeldNoHandler</c>, <c>Refused</c>, <c>NotChosen</c>: the other side of its renewal period applies).</param>
+/// <param name="Code">The stable code of a held, refused or not chosen intent.</param>
 /// <param name="EventId">The <c>sprk_event</c> row that holds the intent (the created Task, or the held item).</param>
 public sealed record InteractiveCommittedIntent(string IntentId, string Kind, string Gate, string State, string? Code, Guid? EventId);
 
@@ -97,6 +99,9 @@ public static class InteractiveCodes
     /// <summary>The fact source answered in a contract version this build cannot read (503).</summary>
     public const string FactsContractVersion = "rules.interactive.facts_contract_version";
 
+    /// <summary>The right's family cannot be read now: try again (503). Only for a caller who may read the right and its family; anyone else gets the uniform "not found".</summary>
+    public const string FamilyUnreadable = "rules.interactive.family_unreadable";
+
     /// <summary>The engine's services cannot be built in this environment (the fact source is not configured) (503).</summary>
     public const string NotConfigured = "rules.interactive.not_configured";
 
@@ -126,6 +131,12 @@ public static class InteractiveCodes
     /// pre-master ruling 2026-12-13). Nothing is recorded, executed or written. Preview is unaffected.
     /// </summary>
     public const string SyntheticFacts = "rules.interactive.synthetic_facts";
+
+    /// <summary>
+    /// The plan has a renewal part, which only a background run applies (422; task 405n). The whole commit is refused, its other parts included: nothing
+    /// is recorded, executed or written. Preview is unaffected.
+    /// </summary>
+    public const string RenewalNotCommitted = "rules.interactive.renewal_not_committed";
 
     /// <summary>
     /// The code of the constant notice on EVERY preview (never conditional: a notice shown only when something is hidden would reveal that hidden

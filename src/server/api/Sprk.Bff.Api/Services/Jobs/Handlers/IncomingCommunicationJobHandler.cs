@@ -11,7 +11,7 @@ namespace Sprk.Bff.Api.Services.Jobs.Handlers;
 /// attachment processing, and .eml archival.
 ///
 /// Follows ADR-004 for job contract patterns and idempotency.
-/// The processor handles deduplication via sprk_graphmessageid checks.
+/// The processor handles deduplication via sprk_graphmessageid checks, and resumes an email whose run did not finish (#2625).
 /// </summary>
 /// <remarks>
 /// Job type: "IncomingCommunication"
@@ -106,7 +106,7 @@ public class IncomingCommunicationJobHandler : IJobHandler
 
             // Delegate to processor — GUID-to-email resolution is handled inside the processor
             // via subscription-based matching (shared mailboxes can't be resolved via Graph Users API)
-            await _processor.ProcessAsync(mailboxIdentifier, messageId, payload.SubscriptionId, ct);
+            await _processor.ProcessAsync(mailboxIdentifier, messageId, payload.SubscriptionId, ct, job.JobId, isRetry: job.DeliveryCount > 1);
 
             stopwatch.Stop();
             _logger.LogInformation(
@@ -115,6 +115,19 @@ public class IncomingCommunicationJobHandler : IJobHandler
                 job.JobId, stopwatch.ElapsedMilliseconds, mailboxIdentifier, messageId);
 
             return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // #2625: the host stops. The message is redelivered and the next run resumes the email.
+            stopwatch.Stop();
+            _logger.LogInformation("Incoming communication job {JobId} stopped with its host; it is redelivered.", job.JobId);
+            return JobOutcome.Failure(
+                job.JobId, JobType, "The host stopped while the inbound email was processed.", job.Attempt, stopwatch.Elapsed);
+        }
+        catch (InboundEmailUnfinishedException unfinished)
+        {
+            stopwatch.Stop();
+            return await UnfinishedAsync(job, unfinished, stopwatch.Elapsed, ct);
         }
         catch (Sprk.Bff.Api.Services.Dataverse.RecordOwnerUnresolvedException hold)
         {
@@ -141,6 +154,57 @@ public class IncomingCommunicationJobHandler : IJobHandler
                 job.JobId, JobType, ex.Message,
                 job.Attempt, stopwatch.Elapsed);
         }
+    }
+
+    /// <summary>
+    /// #2625: the email's run stopped before its end. Retried until the last delivery, whatever the cause: each run goes on where the
+    /// one before it stopped. At the last delivery the email stays as it is filed, its job is dead-lettered and the administrators are
+    /// told once, so a file that can never be stored ends as a visible gap and never as success. Another run holding the lock is no
+    /// failure of the email, so nobody is told.
+    /// </summary>
+    private async Task<JobOutcome> UnfinishedAsync(
+        JobContract job, InboundEmailUnfinishedException unfinished, TimeSpan elapsed, CancellationToken ct)
+    {
+        // The exception itself is not logged: what it wraps can carry a name.
+        if (!job.IsFinalDelivery)
+        {
+            _logger.LogWarning(
+                "Incoming communication job {JobId} unfinished ({Reason}, {Cause}) on attempt {Attempt}/{MaxAttempts} (delivery "
+                + "{DeliveryCount}/{MaxDeliveryCount}): {Error} Retrying.",
+                job.JobId, unfinished.Reason, unfinished.InnerException?.GetType().Name, job.Attempt, job.MaxAttempts,
+                job.DeliveryCount, JobContract.MaxDeliveryCount, unfinished.Message);
+            return JobOutcome.Failure(job.JobId, JobType, unfinished.Message, job.Attempt, elapsed);
+        }
+
+        _logger.LogError(
+            "Incoming communication job {JobId} dead-lettered unfinished ({Reason}, {Cause}): communication {CommunicationId}, "
+            + "up to {MissingFiles} file(s) missing. {Error}",
+            job.JobId, unfinished.Reason, unfinished.InnerException?.GetType().Name, unfinished.CommunicationId,
+            unfinished.MissingFiles, unfinished.Message);
+
+        if (unfinished.Reason != InboundEmailUnfinishedReason.LockNotAcquired
+            && ParsePayload(job.Payload)?.MessageId is { Length: > 0 } graphMessageId)
+        {
+            try
+            {
+                await _processor.AlertAdministratorsAsync(
+                    unfinished.Reason switch
+                    {
+                        InboundEmailUnfinishedReason.StorageIncomplete => IncomingCommunicationProcessor.InboundAlert.FilesMissing,
+                        InboundEmailUnfinishedReason.LookupFailed => IncomingCommunicationProcessor.InboundAlert.MayBeAbsent,
+                        InboundEmailUnfinishedReason.NotStarted => IncomingCommunicationProcessor.InboundAlert.NotStarted,
+                        InboundEmailUnfinishedReason.StateUnknown => IncomingCommunicationProcessor.InboundAlert.StateUnknown,
+                        _ => IncomingCommunicationProcessor.InboundAlert.NotFinished,
+                    },
+                    graphMessageId, unfinished.CommunicationId, unfinished.MissingFiles, ct);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Could not alert the administrators about the unfinished email of job {JobId}", job.JobId);
+            }
+        }
+
+        return JobOutcome.Poisoned(job.JobId, JobType, unfinished.Message, job.Attempt, elapsed);
     }
 
     /// <summary>

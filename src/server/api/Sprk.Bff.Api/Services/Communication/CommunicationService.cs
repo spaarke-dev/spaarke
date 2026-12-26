@@ -373,7 +373,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         // ISS-010 part E (Q3): one .eml archive of a communication at a time (the CommunicationPostSend job and this on-demand route).
         // A held lock is a 409 archive_in_progress (the job retries it); the lock fails open (#984), and the re-check before the
         // create below is the backstop. Once held, ask again: another archive may have finished between the check above and the lock.
-        await using var archiveLock = await AcquireArchiveLockAsync(communicationId, archiveLockOwner, ct);
+        await using var archiveLock = await AcquireArchiveLockAsync(_scopeFactory, _logger, communicationId, archiveLockOwner, ct);
         if (archiveLock.Held && await FindExistingArchiveDocumentAsync(communicationId, ct) is { } archivedMeanwhile)
         {
             if (archiveSentAttachments == true)
@@ -746,7 +746,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 {
                     // Fix round 1 (K3): never a second document on a file another document already names.
                     Guid? repairDocumentId;
-                    (refusal, repairDocumentId) = await ItemAlreadyBoundAsync(communicationId, itemId, linkedDocuments, ct);
+                    (refusal, repairDocumentId) = await ItemAlreadyBoundAsync(
+                        _genericEntityService, _logger, communicationId, itemId, linkedDocuments, ct);
                     refusalCode = AttachmentItemAlreadyBoundCode;
 
                     if (repairDocumentId is Guid repairId)
@@ -848,10 +849,12 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// returned for the row to be linked to. The source-type condition keeps a row pointed at the <c>.eml</c> from being
     /// linked to the <c>.eml</c> document. Any other match refuses.
     /// </para>
-    /// Fail closed: a lookup fault refuses; the caller's cancellation propagates.
+    /// Fail closed: a lookup fault refuses; the caller's cancellation propagates. Static, so the mailbox capture asks the same
+    /// question before it creates the row of an item an earlier run uploaded (#2625).
     /// </summary>
-    private async Task<(string? Refusal, Guid? RepairDocumentId)> ItemAlreadyBoundAsync(
-        Guid communicationId, string itemId, IReadOnlySet<Guid> linkedDocuments, CancellationToken ct)
+    internal static async Task<(string? Refusal, Guid? RepairDocumentId)> ItemAlreadyBoundAsync(
+        IGenericEntityService entities, ILogger logger, Guid communicationId, string itemId, IReadOnlySet<Guid> linkedDocuments,
+        CancellationToken ct)
     {
         var query = new QueryExpression("sprk_document")
         {
@@ -880,7 +883,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
         try
         {
-            var bound = await _genericEntityService.RetrieveMultipleAsync(query, ct);
+            var bound = await entities.RetrieveMultipleAsync(query, ct);
             if (bound.Entities.Count == 0)
             {
                 return (null, null);
@@ -911,7 +914,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            _logger.LogInformation(ex, "Whether a document already names attachment item {ItemId} could not be read.", itemId);
+            logger.LogInformation(ex, "Whether a document already names attachment item {ItemId} could not be read.", itemId);
             return ($"whether a document already names the item could not be read ({ex.GetType().Name})", null);
         }
     }
@@ -2652,6 +2655,15 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     public const int MaxThreadPostBodyLength = 10_000;
 
     /// <summary>
+    /// spaarke-ip-module-r1 task 032 fix (uac-r2 review F4): <c>true</c> for a regarding type <see cref="PostToRecordThreadAsync"/>
+    /// never files a post under: a secure root no external grant can name (<c>SecureChildLineage.IsNonGrantRoot</c>, the IP family)
+    /// or a table an external caller never reads (<c>SecureChildLineage.NeverExternalTables</c>, the IP right and its children).
+    /// </summary>
+    internal static bool IsNeverAnExternalThreadPostTarget(string regardingEntityType) =>
+        Sprk.Bff.Api.Services.Access.SecureChildLineage.IsNonGrantRoot(regardingEntityType)
+        || Sprk.Bff.Api.Services.Access.SecureChildLineage.NeverExternalTables.Contains(regardingEntityType);
+
+    /// <summary>
     /// Posts a message to a record's thread AS the resolved external-plane caller (FR-11): ONE <c>sprk_communication</c>
     /// (type Message) regarding the record, and nothing sent anywhere — no channel dispatch, no Graph, no OBO.
     /// The caller (the external route) has already decided the record is in the author's accessible set with Create.
@@ -2689,8 +2701,13 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
         var correlationId = Guid.NewGuid().ToString("D");
 
+        // spaarke-ip-module-r1 task 032 fix (uac-r2 review F4): this is the app-only EXTERNAL-plane post, so a record no external
+        // grant can name is refused HERE, not only by the route's fixed root list: the IP family (SecureChildLineage.NonGrantRoots)
+        // and every table an external caller never reads (NeverExternalTables: the IP right and its children among them). Since
+        // task 032 RegardingLookupMap lists the IP family and right for the internal writers; it is no external allow-list.
         if (string.IsNullOrWhiteSpace(regardingEntityType)
             || !RegardingLookupMap.ContainsKey(regardingEntityType)
+            || IsNeverAnExternalThreadPostTarget(regardingEntityType)
             || regardingId == Guid.Empty)
         {
             throw new SdapProblemException(
@@ -4122,6 +4139,12 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         ["sprk_servicerequest"] = ("sprk_regardingservicerequest", "sprk_servicerequests"),
         ["sprk_event"] = ("sprk_regardingevent", "sprk_events"),
         ["account"] = ("sprk_regardingaccount", "accounts"),
+        // spaarke-ip-module-r1 task 032 (FR-17, ADR-024): the IP family and the IP right (typed lookups live on
+        // sprk_communication since task 015). sprk_regardingipfamily is also the family stamp, so an association to a right
+        // sets sprk_regardingipright here and the stamp below copies the right's family. MIRRORED by
+        // EmailDraftToolHandler.RegardingLookupColumns (IpRegardingTargetTests pins the two for these keys).
+        ["sprk_ipfamily"] = ("sprk_regardingipfamily", "sprk_ipfamilies"),
+        ["sprk_ipright"] = ("sprk_regardingipright", "sprk_iprights"),
     };
 
     /// <summary>
@@ -4156,8 +4179,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
             // FR-26 core-ancestor stamp (task 052) - applied AFTER the typed lookup so it survives, and
             // after CopyRegardingFromSourceAsync so an explicit association's ancestor wins over an
-            // inherited one. Four of the twelve mapped targets are child-class (analysis, invoice, event
-            // and - via the reply path - communication), so an email filed against an invoice would
+            // inherited one. Five of the fourteen mapped targets are child-class (analysis, invoice, event,
+            // IP right and - via the reply path - communication), so an email filed against an invoice would
             // otherwise carry no matter stamp and stay invisible to everyone whose access comes from
             // that matter.
             await StampCoreAncestorOrThrowAsync(communication, primary.EntityType, primary.EntityId, correlationId, ct);
@@ -5602,14 +5625,16 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
     /// <summary>
     /// ISS-010 part E (Q3): takes the communication's archive lock (<see cref="IIdempotencyService"/>, reached through a scope). A held lock throws a 409 <see cref="ArchiveInProgressCode"/>. Without the cache,
-    /// or on a cache fault, there is no lock (fails open, #984): the re-check before the create is the backstop.
+    /// or on a cache fault, there is no lock (fails open, #984): the re-check before the create is the backstop. Static, so the mailbox
+    /// capture's .eml archive takes the same lock (#2625).
     /// </summary>
-    private async Task<ArchiveLock> AcquireArchiveLockAsync(Guid communicationId, string? owner, CancellationToken ct)
+    internal static async Task<ArchiveLock> AcquireArchiveLockAsync(
+        IServiceScopeFactory? scopes, ILogger logger, Guid communicationId, string? owner, CancellationToken ct)
     {
-        if (_scopeFactory is null)
+        if (scopes is null)
             return ArchiveLock.None;
 
-        var scope = _scopeFactory.CreateAsyncScope();
+        var scope = scopes.CreateAsyncScope();
         var key = ArchiveLockKeyFor(communicationId);
         owner ??= Guid.NewGuid().ToString("N");
         bool acquired;
@@ -5621,7 +5646,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            _logger.LogInformation(
+            logger.LogInformation(
                 "Archive lock not checked ({ExceptionType}); archiving without it | CommunicationId: {CommunicationId}",
                 ex.GetType().Name, communicationId);
             await scope.DisposeAsync();
@@ -5637,7 +5662,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         if (!acquired)
         {
             await scope.DisposeAsync();
-            _logger.LogInformation("Archive refused: another archive of communication {CommunicationId} is in progress", communicationId);
+            logger.LogInformation("Archive refused: another archive of communication {CommunicationId} is in progress", communicationId);
             throw new SdapProblemException(
                 code: ArchiveInProgressCode,
                 title: "Archive in progress",
@@ -5650,7 +5675,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     }
 
     /// <summary>A held archive lock (released on dispose), or <see cref="None"/>.</summary>
-    private sealed class ArchiveLock : IAsyncDisposable
+    internal sealed class ArchiveLock : IAsyncDisposable
     {
         public static readonly ArchiveLock None = new(null, null, string.Empty, string.Empty);
 
@@ -6695,15 +6720,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         if (!request.ThreadId.HasValue && primary is null)
             return FiledReadNeed.None;
 
-        var filedUnder = new List<(string EntityType, Guid RecordId)>();
-        foreach (var (entityType, field) in Engine.RegardingFieldMap.All)
-        {
-            if (preparedRecord.GetAttributeValue<EntityReference>(field) is { } regarding && regarding.Id != Guid.Empty
-                && (request.ThreadId.HasValue || !IsSameRecord((entityType, regarding.Id), (primary!.EntityType.Trim(), primary.EntityId))))
-            {
-                filedUnder.Add((entityType, regarding.Id));
-            }
-        }
+        var filedUnder = RecordsFiledUnder(preparedRecord)
+            .Where(record => request.ThreadId.HasValue || !IsSameRecord(record, (primary!.EntityType.Trim(), primary.EntityId)))
+            .ToList();
 
         // The Message joins the thread of a record that comes before the one it names: the route has checked every record.
         if (!request.ThreadId.HasValue
@@ -6754,6 +6773,16 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         static bool IsSameRecord((string EntityType, Guid RecordId) one, (string EntityType, Guid RecordId) other) =>
             one.RecordId == other.RecordId && string.Equals(one.EntityType, other.EntityType, StringComparison.OrdinalIgnoreCase);
     }
+
+    /// <summary>
+    /// Every record a communication row is filed under, over the lookups this service files it by (<see cref="RegardingLookupMap"/>): the
+    /// IP family and the IP right included, which <see cref="Engine.RegardingFieldMap.All"/> does not list until #4023.
+    /// </summary>
+    internal static IReadOnlyList<(string EntityType, Guid RecordId)> RecordsFiledUnder(DataverseEntity communication) =>
+        RegardingLookupMap
+            .Where(entry => communication.GetAttributeValue<EntityReference>(entry.Value.LookupField) is { } regarding && regarding.Id != Guid.Empty)
+            .Select(entry => (entry.Key, communication.GetAttributeValue<EntityReference>(entry.Value.LookupField)!.Id))
+            .ToList();
 
     /// <summary>#4211: what <see cref="CheckSenderCanReadAsync"/> learned about the sender of a just-filed Message.</summary>
     private enum SenderReadCheck

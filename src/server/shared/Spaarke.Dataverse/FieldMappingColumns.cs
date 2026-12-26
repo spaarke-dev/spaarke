@@ -24,6 +24,14 @@ internal static class FieldMappingColumns
         + "sprk_capabilitymode,sprk_defaultvalue,sprk_description,statecode";
 
     /// <summary>
+    /// The profile's purpose key (spaarke-ip-module-r1 task 034, owner 2026-12-08). Not in <see cref="ProfileSelect"/>: the
+    /// pair reads only FILTER on it (blank), and the purpose read selects it beside <see cref="ProfileSelect"/>, so
+    /// <c>FieldMappingSelectColumnsTests</c> keeps checking the select against the solution source until task 046 syncs the
+    /// column into it. The column must exist in every environment this BFF reads (owner decision, option (a)).
+    /// </summary>
+    internal const string PurposeKey = "sprk_purposekey";
+
+    /// <summary>
     /// Which active profile applies when a read finds more than one for a table pair: the oldest, then by id. A second
     /// profile added later therefore never takes over from the one in use (#4672).
     /// </summary>
@@ -54,4 +62,8 @@ internal static class FieldMappingColumns
         "sprk_fieldmappingruleid,sprk_name,_sprk_fieldmappingprofile_value,sprk_sourcefield,sprk_sourcefieldtype,"
         + "sprk_targetfield,sprk_targetfieldtype,sprk_mapping_type,sprk_compatibilitymode,sprk_isrequired,"
         + "sprk_defaultvalue,sprk_expression,sprk_iscascadingsource,sprk_executionorder,sprk_isactive,sprk_syncmode";
+
+    /// <summary><see cref="RuleSelect"/> by logical name, as the SDK reads them: the Web API calls a lookup <c>_name_value</c>.</summary>
+    internal static readonly string[] RuleColumns =
+        [.. RuleSelect.Split(',').Select(c => c.StartsWith('_') ? c[1..^"_value".Length] : c)];
 }

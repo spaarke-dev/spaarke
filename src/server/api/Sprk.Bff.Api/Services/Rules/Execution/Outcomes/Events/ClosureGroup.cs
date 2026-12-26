@@ -78,7 +78,7 @@ internal static class ClosureGroupDecision
     {
         ArgumentNullException.ThrowIfNull(closed);
         ArgumentNullException.ThrowIfNull(members);
-        if (policy != RuleClosurePolicy.FirstCompletes || outcome != ContentCompletionOutcome.Completed || string.IsNullOrWhiteSpace(closed.ClosureGroup))
+        if (!ClosesSiblings(policy, outcome, closed.ClosureGroup))
             return [];
 
         return members
@@ -90,6 +90,10 @@ internal static class ClosureGroupDecision
             .Distinct()
             .ToList();
     }
+
+    /// <summary>Whether a close with <paramref name="outcome"/> closes the other open members of <paramref name="closureGroup"/>, however many there are.</summary>
+    internal static bool ClosesSiblings(RuleClosurePolicy policy, ContentCompletionOutcome outcome, string? closureGroup) =>
+        policy == RuleClosurePolicy.FirstCompletes && outcome == ContentCompletionOutcome.Completed && !string.IsNullOrWhiteSpace(closureGroup);
 
     /// <summary>Why <paramref name="outcome"/> cannot be recorded on a Task of <paramref name="taskTypeCode"/>, or <see langword="null"/>.</summary>
     internal static string? OutcomeRefusal(CatalogSet catalog, string? taskTypeCode, ContentCompletionOutcome outcome)

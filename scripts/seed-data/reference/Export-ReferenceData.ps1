@@ -4,8 +4,8 @@
     source-controlled seed files that keep every row's primary key.
 
 .DESCRIPTION
-    Spaarke product code depends on rows in three reference tables (event types, agreement types,
-    triage categories). Some of it hard-codes their row ids. A new customer stamp must therefore
+    Spaarke product code depends on rows in its reference tables (event types, agreement types,
+    triage categories, reporting views, and the IP offices and filing types; see $tables below). Some of it hard-codes their row ids. A new customer stamp must therefore
     receive the SAME rows with the SAME primary keys. This script is the one-way bridge from the
     authoring environment (spaarkedev1) into git:
 
@@ -79,15 +79,15 @@ $tables = @(
     @{ LogicalName = 'sprk_eventtype_ref'; Exclude = @() },
     @{ LogicalName = 'sprk_agreementtype'; Exclude = @() },
     @{ LogicalName = 'sprk_triagecategory'; Exclude = @('sprk_labelledsetsize', 'sprk_measuredrecall', 'sprk_recallmeasuredon') },
-    # ISS-045: ONLY the 17 grid configurations that product code hard-codes by dev row id (external-SPA widgets and the BFF
+    # ISS-045: ONLY the 18 grid configurations that product code hard-codes by dev row id (external-SPA widgets and the BFF
     # external-grant allow-list, the workspace/assistant widgets, the Events/Calendar/KPI/Invoices/Communications pages, the
-    # Analysis Hub). Not the whole table: the 4 Communication Reconciliation rows have their own seeder (DataGrid scope), and a
+    # Analysis Hub, the IP Rights section of the Console). Not the whole table: the 4 Communication Reconciliation rows have their own seeder (DataGrid scope), and a
     # customer's own grid configurations are not product configuration. When product code starts hard-coding another grid
     # configuration id, add it here and re-export; the ReferenceRowIdLiteral guard fails until you do.
     @{
         LogicalName = 'sprk_gridconfiguration'; Exclude = @()
         Ids = @(
-            '113ad380-9e63-f111-ab0c-70a8a53ec687', '1cdd19d2-3964-f111-ab0c-7ced8ddc4cc6', '3019a06e-9b5e-f111-ab0c-7c1e521545d7',
+            '00000000-0000-4000-8000-000000005020', '113ad380-9e63-f111-ab0c-70a8a53ec687', '1cdd19d2-3964-f111-ab0c-7ced8ddc4cc6', '3019a06e-9b5e-f111-ab0c-7c1e521545d7',
             '3af4102c-1092-f111-b8dc-7ced8ddc4a05', '3ff4102c-1092-f111-b8dc-7ced8ddc4a05', '403e5d37-cb94-f111-b8db-00224835447a',
             '42f4102c-1092-f111-b8dc-7ced8ddc4a05', '5294c28a-f078-f111-ab0e-7ced8ddc4a05', '583a2a33-1092-f111-b8dc-7ced8ddc4a05',
             '61711823-1092-f111-b8dc-7ced8ddc4a05', '97ee98e7-7a63-f111-ab0c-70a8a53ec687', '9c5b0ee7-7a63-f111-ab0c-000d3a4d8152',
@@ -115,7 +115,22 @@ $tables = @(
     @{
         LogicalName = 'sprk_reportingview'; Exclude = @()
         KeyLookups = @(@{ Column = 'sprk_reportingentity'; TargetKeyColumn = 'sprk_logicalname' })
-    }
+    },
+    # spaarke-ip-module-r1 task 011 (FR-03, NFR-08): the IP offices (ST.3 code, kind, treaty flags, filing limits). sprk_regionaloffice is
+    # exported by the target office's ST.3 code (a regional office is another row of this table). sprk_defaultagent is NOT exported:
+    # it is a lookup to a customer's own organization row, never product reference data, and lookup columns are never exported by id.
+    @{
+        LogicalName = 'sprk_countryregion_ref'; Exclude = @()
+        KeyLookups = @(@{ Column = 'sprk_regionaloffice'; TargetKeyColumn = 'sprk_st3code' })
+    },
+    # spaarke-ip-module-r1 task 016 (FR-04, NFR-08): the 47 first IP filing types. The three firm-editable columns (rename, hide, suffix
+    # override) are excluded: they belong to the customer, a seed never carries them, and a reference-data release never overwrites them.
+    @{ LogicalName = 'sprk_ipfilingtype_ref'; Exclude = @('sprk_firmnameoverride', 'sprk_ishidden', 'sprk_firmsuffixoverride') },
+    # spaarke-ip-module-r1 task 017 (FR-05, FR-06, NFR-08): link types, stages and closed reasons. No exclusions: every custom column is
+    # reference content. sprk_applicablerighttypes is a multi-select choice, exported as its comma-separated option values.
+    @{ LogicalName = 'sprk_iplinktype_ref'; Exclude = @() },
+    @{ LogicalName = 'sprk_ipstage_ref'; Exclude = @() },
+    @{ LogicalName = 'sprk_ipclosedreason_ref'; Exclude = @() }
 )
 if ($OnlyTable.Count -gt 0) {
     $tables = @($tables | Where-Object { $_.LogicalName -in $OnlyTable })
@@ -161,7 +176,7 @@ foreach ($table in $tables) {
 
     $meta = Get-DataverseJson ("$api/EntityDefinitions(LogicalName='$logicalName')" +
         '?$select=LogicalName,EntitySetName,PrimaryIdAttribute' +
-        '&$expand=Attributes($select=LogicalName,IsCustomAttribute,IsValidForCreate,AttributeOf,AttributeType)')
+        '&$expand=Attributes($select=LogicalName,IsCustomAttribute,IsValidForCreate,AttributeOf,AttributeType,AttributeTypeName)')
 
     $entitySet = $meta.EntitySetName
     $primaryKey = $meta.PrimaryIdAttribute
@@ -170,7 +185,8 @@ foreach ($table in $tables) {
         $meta.Attributes |
             Where-Object {
                 $_.IsCustomAttribute -and $_.IsValidForCreate -and -not $_.AttributeOf -and
-                $_.AttributeType -notin @('Lookup', 'Owner', 'Customer', 'Virtual', 'State', 'Status') -and
+                ($_.AttributeType -notin @('Lookup', 'Owner', 'Customer', 'Virtual', 'State', 'Status') -or
+                    $_.AttributeTypeName.Value -eq 'MultiSelectPicklistType') -and
                 $_.LogicalName -notin $table.Exclude -and $_.LogicalName -ne $primaryKey
             } |
             ForEach-Object { $_.LogicalName } |

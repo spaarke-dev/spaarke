@@ -171,10 +171,14 @@ public sealed class IncomingAssociationResolver
     /// from the new primary record, and <c>SecureChildReconciler.AfterRefileAsync</c> runs after it. A refused owner move throws
     /// <see cref="Sprk.Bff.Api.Services.Dataverse.RecordOwnerUnresolvedException"/>; the caller logs it at Error.
     /// </summary>
-    public Task ApplyToNewRecordAsync(Guid communicationId, AssociationDecision decision, CancellationToken ct)
+    /// <param name="onlyIfRowVersion">#2625: set by a resumed capture whose row was never judged. The decision is written only while
+    /// the row still has this version; a changed row was decided by somebody else, and is left as it is (no second try).</param>
+    public Task ApplyToNewRecordAsync(
+        Guid communicationId, AssociationDecision decision, CancellationToken ct, string? onlyIfRowVersion = null)
     {
         ArgumentNullException.ThrowIfNull(decision);
-        return ApplyDecisionAsync(communicationId, decision, ownerAlreadyResolved: true, secureExitCaller: null, ct);
+        return ApplyDecisionAsync(
+            communicationId, decision, ownerAlreadyResolved: true, secureExitCaller: null, ct, onlyIfRowVersion: onlyIfRowVersion);
     }
 
     /// <summary>
@@ -675,7 +679,10 @@ public sealed class IncomingAssociationResolver
              // AI cost), so it runs in the deterministic pass to surface a learned suggestion — even though the
              // mapper keeps it OUT of auto-file AND deterministic-write eligibility (SUGGEST-ONLY, never
              // auto-file), exactly like RecordNameMatch / ContactNameMatch.
-             or RungKind.Affinity;
+             or RungKind.Affinity
+             // IpOfficeNumber (spaarke-ip-module-r1 task 033, FR-18) is an exact office + normalised-number match to an existing right
+             // (a Dataverse equality query, no AI cost), an explicit-identifier-tier signal that the mapper lists as auto-file eligible.
+             or RungKind.IpOfficeNumber;
 
     // ═════════════════════════════════════════════════════════════════════════════
     // Apply the ladder decision to the communication record
@@ -693,7 +700,8 @@ public sealed class IncomingAssociationResolver
         bool ownerAlreadyResolved,
         Sprk.Bff.Api.Services.Access.SecureRemovalCaller? secureExitCaller,
         CancellationToken ct,
-        bool keepStoredLabels = false)
+        bool keepStoredLabels = false,
+        string? onlyIfRowVersion = null)
     {
         var fields = await BuildDecisionFieldsAsync(communicationId, decision, ct);
         if (keepStoredLabels)
@@ -713,7 +721,8 @@ public sealed class IncomingAssociationResolver
                 throw Sprk.Bff.Api.Services.Communication.Access.PrivateMessageWriteGuard.UpdateRefused("sprk_communication", privateRefusal);
             }
 
-            await WriteWithEmailDocumentMirrorAsync(communicationId, fields, parentChanges, decision.Status, secureExitCaller, ct)
+            await WriteWithEmailDocumentMirrorAsync(
+                    communicationId, fields, parentChanges, decision.Status, secureExitCaller, onlyIfRowVersion, ct)
                 .ConfigureAwait(false);
         }
         else
@@ -787,11 +796,36 @@ public sealed class IncomingAssociationResolver
         IReadOnlyDictionary<string, EntityReference?> parentChanges,
         int status,
         Sprk.Bff.Api.Services.Access.SecureRemovalCaller? secureExitCaller,
+        string? onlyIfRowVersion,
         CancellationToken ct)
     {
+        // #2625: false when the row changed since it was read as never judged: nothing was written, and the other writer's filing stands.
+        async Task<bool> WriteAsync(CancellationToken token)
+        {
+            if (onlyIfRowVersion is null)
+            {
+                await _genericEntityService.UpdateAsync("sprk_communication", communicationId, fields, token);
+                return true;
+            }
+
+            try
+            {
+                await _genericEntityService.UpdateIfRowVersionMatchesAsync(
+                    "sprk_communication", communicationId, onlyIfRowVersion, fields, token);
+                return true;
+            }
+            catch (System.Data.DBConcurrencyException)
+            {
+                _logger.LogInformation(
+                    "Communication {CommunicationId} changed since it was read; the resumed capture leaves its filing as it is.",
+                    communicationId);
+                return false;
+            }
+        }
+
         if (_scopes is null)
         {
-            await _genericEntityService.UpdateAsync("sprk_communication", communicationId, fields, ct);
+            await WriteAsync(ct);
             return;
         }
 
@@ -811,11 +845,7 @@ public sealed class IncomingAssociationResolver
                 SecureExitCaller = secureExitCaller,
             },
             current: null,
-            async token =>
-            {
-                await _genericEntityService.UpdateAsync("sprk_communication", communicationId, fields, token);
-                return true;
-            },
+            WriteAsync,
             ct).ConfigureAwait(false);
 
         if (answer.IsRefused)
@@ -1185,6 +1215,21 @@ public sealed class IncomingAssociationResolver
         "sprk_regardingaccount",      // account
     };
 
+    /// <summary>
+    /// The regarding lookups the INBOUND write can name beyond <see cref="RegardingFieldMap.All"/>: the IP right (spaarke-ip-module-r1
+    /// task 033). Appended last, so no existing primary changes: a matter, project or other target written beside a right still headlines.
+    /// This is the one place the IP right is known to the pair; task 032b (DEF-21, #4023) puts the IP targets in
+    /// <see cref="RegardingFieldMap.All"/> after the reader audit and the SpaarkeMaster columns land, and this list is then deleted.
+    /// </summary>
+    private static readonly IReadOnlyList<(string EntityLogicalName, string RegardingField)> IpRegardingEntries =
+    [
+        ("sprk_ipright", "sprk_regardingipright"),
+    ];
+
+    /// <summary>The order the primary regarding is chosen in: <see cref="RegardingFieldMap.All"/>, then <see cref="IpRegardingEntries"/>.</summary>
+    private static readonly IReadOnlyList<(string EntityLogicalName, string RegardingField)> PrimaryRegardingEntries =
+        RegardingFieldMap.All.Concat(IpRegardingEntries).ToArray();
+
     private async Task PopulateResolverFieldsAsync(
         Dictionary<string, object> fields,
         string? preferredPrimaryField,
@@ -1258,9 +1303,10 @@ public sealed class IncomingAssociationResolver
                 };
             }
 
+            // ADR-015: no record name in a log (for an IP right it is the invention's title); the entity and the id say which record.
             _logger.LogDebug(
-                "Populated resolver fields: Entity={Entity}, Name={Name}, RecordType={RecordType}",
-                primaryEntityLogicalName, recordName ?? "(unknown)",
+                "Populated resolver fields: Entity={Entity}, RecordId={RecordId}, RecordType={RecordType}",
+                primaryEntityLogicalName, cleanId,
                 recordTypeRef?.DisplayName ?? "(not found)");
         }
         catch (Exception ex)
@@ -1283,13 +1329,13 @@ public sealed class IncomingAssociationResolver
         if (preferredField is not null
             && !FallbackRegardingFields.Contains(preferredField)
             && fields.TryGetValue(preferredField, out var preferredValue) && preferredValue is EntityReference preferredRef
-            && RegardingFieldMap.All.FirstOrDefault(m => string.Equals(m.RegardingField, preferredField, StringComparison.OrdinalIgnoreCase))
+            && PrimaryRegardingEntries.FirstOrDefault(m => string.Equals(m.RegardingField, preferredField, StringComparison.OrdinalIgnoreCase))
                 is { EntityLogicalName: { } preferredEntity })
         {
             return (preferredRef, preferredEntity);
         }
 
-        foreach (var (entityLogicalName, fieldName) in RegardingFieldMap.All)
+        foreach (var (entityLogicalName, fieldName) in PrimaryRegardingEntries)
         {
             if (FallbackRegardingFields.Contains(fieldName))
                 continue;

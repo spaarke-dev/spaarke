@@ -135,11 +135,16 @@ internal sealed class PlanBuilder
 {
     private readonly List<PlanIntent> _intents = [];
     private readonly List<PlanDiagnostic> _diagnostics = [];
+    private readonly List<RenewalPeriodPassedOver> _passedOver = [];
     private readonly SortedSet<string> _calendars = new(StringComparer.Ordinal);
 
     internal IReadOnlyList<PlanIntent> Intents => _intents;
 
     internal IReadOnlyList<PlanDiagnostic> Diagnostics => _diagnostics;
+
+    internal IReadOnlyList<RenewalPeriodPassedOver> PassedOver => _passedOver;
+
+    internal void AddAll(IEnumerable<RenewalPeriodPassedOver> periods) => _passedOver.AddRange(periods);
 
     internal void Add(PlanIntent intent) => _intents.Add(intent);
 
@@ -190,6 +195,15 @@ internal static class Diagnostics
         MissingFacts = [],
     };
 
+    /// <summary>
+    /// The standing instruction that covers a planned period holds a code the engine does not know (task 405f): for review, beside the period's
+    /// intents. Names the fact and its code, as a renewal scope code is named; hosts keep the message in the plan only.
+    /// </summary>
+    internal static PlanDiagnostic UnknownInstructionCode(string fact, string code, string ruleKey, string memberKey) => Defect(
+        "The renewal instruction code '" + code + "' (" + fact + ") is not one the engine knows, so it is read as ASK and the period is planned that way. Correct the code.",
+        ruleKey,
+        memberKey);
+
     internal static PlanDiagnostic Conflict(string message, string? ruleKey) => new()
     {
         Kind = PlanDiagnosticKind.HitPolicyConflict,
@@ -219,6 +233,52 @@ internal static class Diagnostics
         ActionTypeCode = actionTypeCode,
         StageCode = stageCode,
         StartStageCodes = startStageCodes.ToList(),
+    };
+
+    /// <summary>
+    /// Renewal planning switched off by the right's scope (task 405c): information only, never a review item. A scope code the engine does not
+    /// know is treated as Off and named, so the two can be told apart.
+    /// </summary>
+    internal static PlanDiagnostic ScopeOff(string ruleKey, string scopeCode) => new()
+    {
+        Kind = PlanDiagnosticKind.ScopeOff,
+        Message = string.Equals(scopeCode, Cycles.CyclePlanner.ScopeOffCode, StringComparison.Ordinal)
+            ? "Renewal planning is off for the right (renewal scope " + scopeCode + "). Nothing is planned for it; information only."
+            : "The right's renewal scope " + scopeCode + " is not one the engine knows, so it is treated as off. Nothing is planned for it; information only.",
+        RuleKey = ruleKey,
+        MissingFacts = [],
+    };
+
+    /// <summary>No next period after an abandoned one (task 405k): information only.</summary>
+    internal static PlanDiagnostic Abandoned(string ruleKey) => Decided(
+        PlanDiagnosticKind.Abandoned, ruleKey, "The latest renewal period of the right was abandoned, so no later period is planned; information only.");
+
+    /// <summary>No period left (task 405k): information only.</summary>
+    internal static PlanDiagnostic SeriesComplete(string ruleKey) => Decided(
+        PlanDiagnosticKind.SeriesComplete, ruleKey, "The series is complete: every period is recorded or past. Nothing is planned for it; information only.");
+
+    /// <summary>The cycle date is another rule's (task 405k): information only.</summary>
+    internal static PlanDiagnostic OutsideRuleRange(string ruleKey) => Decided(
+        PlanDiagnosticKind.OutsideRuleRange, ruleKey, "The period's date is outside the dates this rule covers. The rule plans nothing for it; information only.");
+
+    /// <summary>The rule does not apply to the right, and why (task 405k): information only.</summary>
+    internal static PlanDiagnostic RuleNotMatched(string ruleKey, string reason) => Decided(
+        PlanDiagnosticKind.RuleNotMatched, ruleKey, "The rule does not apply to the right: " + reason + ". The rule plans nothing for it; information only.");
+
+    /// <summary>The right's latest reinstatement is not trusted (task 405d): for review.</summary>
+    internal static PlanDiagnostic ReinstatementNotTrusted(string ruleKey) => Decided(
+        PlanDiagnosticKind.ReinstatementNotTrusted, ruleKey, "The right's latest reinstatement cannot be relied on, so nobody can say which of its renewal periods count. The rule plans nothing for it.");
+
+    /// <summary>A reinstated right with renewal rows of a design item (task 405d): for review.</summary>
+    internal static PlanDiagnostic ReinstatementDesignItems(string ruleKey) => Decided(
+        PlanDiagnosticKind.ReinstatementDesignItems, ruleKey, "The right was reinstated and has renewal periods of design items. The engine plans one series per right, so the rule plans nothing for it.");
+
+    private static PlanDiagnostic Decided(PlanDiagnosticKind kind, string ruleKey, string message) => new()
+    {
+        Kind = kind,
+        Message = message,
+        RuleKey = ruleKey,
+        MissingFacts = [],
     };
 
     internal static string Iso(LocalDate date) => LocalDatePattern.Iso.Format(date);

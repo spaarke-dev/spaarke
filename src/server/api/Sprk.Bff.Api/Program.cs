@@ -107,6 +107,9 @@ builder.Services.AddWorkspaceServices(builder.Configuration);
 // Finance Intelligence module
 builder.Services.AddFinanceModule(builder.Configuration);
 
+// spaarke-ip-module-r1 task 021: the IP module (its rules are static; the IP creates use RecordCreationService).
+builder.Services.AddIpModule();
+
 // Communication module (email sending via Graph API)
 builder.Services.AddCommunicationModule(builder.Configuration);
 
@@ -253,6 +256,10 @@ builder.Services.AddComposeModule();
 // scoped to a single new Endpoints/Onboarding/ folder (bounded per spec
 // ADR-010 tension row); NO AI-internal injection (ADR-013 forcing-function).
 builder.Services.AddOnboardingModule(builder.Configuration, builder.Environment);
+
+// Onboarding admin routes (spaarke-data-onboarding-r1 task 036c): batch approval, its options, the import batch state model and the
+// staged-report reader. Unconditional (ADR-032): an unset approver team or staging endpoint refuses at runtime (403 / 503).
+builder.Services.AddOnboardingAdminModule(builder.Configuration);
 
 // (The I4 tenant-container-resolver diagnostic was retired by customer-provisioning-orchestration-r1 task 227f:
 // SpeContainerOwnershipGuard is the BFF's one definition of this stamp's containers.)

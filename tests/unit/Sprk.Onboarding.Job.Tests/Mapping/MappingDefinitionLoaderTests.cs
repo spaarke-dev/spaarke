@@ -1,0 +1,291 @@
+using System.Globalization;
+using FluentAssertions;
+using Sprk.Onboarding.Job.Mapping;
+using Sprk.Onboarding.Job.Registry;
+using Xunit;
+
+namespace Sprk.Onboarding.Job.Tests.Mapping;
+
+/// <summary>Task 032 (spec FR-06): a definition loads whole or not at all, and every error names its line.</summary>
+public sealed class MappingDefinitionLoaderTests : IDisposable
+{
+    private readonly MappingFixture _fixture = new();
+
+    public void Dispose() => _fixture.Dispose();
+
+    private IReadOnlyList<MappingLoadError> ErrorsOf(string yaml)
+    {
+        var result = _fixture.Loader.Load(yaml);
+        result.Definition.Should().BeNull("a definition with an error does not load");
+        return result.Errors;
+    }
+
+    [Fact]
+    public void Load_DefinitionWithEveryPart_GivesTheModel()
+    {
+        var result = _fixture.Loader.Load(MappingFixture.Definition);
+
+        result.Errors.Should().BeEmpty();
+        var mapping = result.Definition!;
+        mapping.Name.Should().Be("Sample practice");
+        mapping.Source.System.Should().Be("legacy-ipms");
+        mapping.Source.Format.Should().Be("csv");
+        mapping.Source.Options.Should().Equal(new Dictionary<string, string> { ["delimiter"] = ";", ["headerRows"] = "1" });
+
+        mapping.Entities.Select(entity => (entity.Name, entity.Table)).Should().Equal(
+            ("clients", "sprk_organization"), ("people", "contact"), ("sprk_event", "sprk_event"),
+            ("patents", "sprk_matter"), ("trademarks", "sprk_matter"));
+        var patents = mapping.Entities.Single(entity => entity.Name == "patents");
+        patents.Source.Should().Be("CASES");
+        patents.Filters.Should().BeEquivalentTo(
+            [new SourceFilter("CASE_TYPE", ["PAT", "UM"], null), new SourceFilter("STATUS", null, ["DELETED", "9"])]);
+        patents.Fields.Select(field => (field.Column, field.Rule.Function)).Should().Equal(
+            ("sprk_highpriority", "parse_bool"), ("sprk_mattername", "concat"), ("sprk_openeddate", "parse_date"), ("sprk_sourceid", "source_key"));
+        patents.Fields.Single(field => field.Column == "sprk_mattername").Rule.Arguments.Should().Equal(
+            new TransformArgument(null, " - "), new TransformArgument("CASE_NO", null), new TransformArgument("TITLE", null));
+        var people = mapping.Entities.Single(entity => entity.Name == "people");
+        people.Fields.Single(field => field.Column == "firstname").Rule.Should().BeEquivalentTo(
+            new TransformRule("copy", [new TransformArgument("First Name", null)]), "an entry of 'columns' is a copy");
+
+        mapping.Relationships.Select(r => (r.Entity, r.Lookup, r.Parent, r.MatchOn, r.Rule.Function)).Should().Equal(
+            ("patents", "sprk_assignedattorney1", "people", "emailaddress1", "lower"),
+            ("patents", "sprk_assignedlawfirm1", "clients", null, "parent_key"),
+            ("sprk_event", "sprk_regardingmatter", "patents", null, "parent_key"));
+
+        var status = mapping.CodeLists["status"];
+        status.Target.Should().Be(new CodeListTarget(CodeListKind.Choice, "sprk_matter", "statuscode"));
+        status.Values.Should().Equal(new Dictionary<string, object> { ["PEND"] = 1L, ["007"] = 2L });
+        status.Default.Should().BeNull("'unmapped: reject' has no default");
+        var matterType = mapping.CodeLists["matter_type"];
+        matterType.Target.Should().Be(new CodeListTarget(CodeListKind.Reference, "sprk_mattertype_ref", "sprk_name"));
+        matterType.Default.Should().Be("Other");
+        matterType.IgnoreCase.Should().BeTrue();
+
+        mapping.Users!.Map.Should().Equal(new Dictionary<string, MappedUser>
+        {
+            ["JSMITH"] = new(MappedUserKind.SystemUser, "j.smith@example.test"),
+            ["AOLD"] = new(MappedUserKind.Contact, "P-100"),
+        });
+        mapping.Users.Departed.PlaceholderUpn.Should().Be("departed@example.test");
+        mapping.Users.DefaultPersonFields.Should().Equal(new Dictionary<string, string> { ["sprk_matter"] = "sprk_assignedattorney1" });
+
+        mapping.QualityRules["patents"].Should().BeEquivalentTo(new EntityQuality(
+            true,
+            [new QualityCheck("name_required", "sample_required", ["sprk_mattername"])],
+            [new DedupeKey("by_name", ["sprk_mattername", "sprk_openeddate"], SourceDuplicate.KeepFirst, ExistingDuplicate.Skip)]));
+    }
+
+    [Fact]
+    public void Load_FourErrorsOfFourKinds_ReportsEachWithItsLineAndReason()
+    {
+        var yaml = MappingFixture.With("lastname: { fn: trim,", "lastname: { fn: shout,")
+            .Replace("{ fn: copy, args: [ACTION] }", "{ fn: copy, args: [ACTION, REMARK] }", StringComparison.Ordinal)
+            .Replace("sprk_highpriority: {", "sprk_nosuchcolumn: {", StringComparison.Ordinal)
+            .Replace("ignoreCase: true", "ignoreCase: perhaps", StringComparison.Ordinal);
+
+        ErrorsOf(yaml).Should().SatisfyRespectively(
+            error => { error.Line.Should().Be(MappingFixture.LineOf(yaml, "shout")); error.Reason.Should().StartWith("There is no function 'shout'."); },
+            error => { error.Line.Should().Be(MappingFixture.LineOf(yaml, "sprk_nosuchcolumn")); error.Reason.Should().Be("The table 'sprk_matter' has no column 'sprk_nosuchcolumn' that a mapping may fill."); },
+            error => { error.Line.Should().Be(MappingFixture.LineOf(yaml, "REMARK")); error.Reason.Should().Be("The function 'copy' takes 1 argument(s), and 2 are given."); },
+            error => { error.Line.Should().Be(MappingFixture.LineOf(yaml, "perhaps")); error.Reason.Should().Be("Value is \"string\" but should be \"boolean\"."); });
+    }
+
+    [Theory]
+    [InlineData("      default: Other\n", "      default: Other\n      unmapped: reject\n")]
+    [InlineData("      default: Other\n", "")]
+    public void Load_CodeListWithBothOrNeitherOfDefaultAndReject_FailsOnItsLine(string text, string replacement)
+    {
+        var yaml = MappingFixture.With(text, replacement);
+
+        ErrorsOf(yaml).Should().Equal(new MappingLoadError(
+            MappingFixture.LineOf(yaml, "matter_type:"), "A code list has exactly one of 'default' and 'unmapped: reject'."));
+    }
+
+    // Each row changes one place of the good definition. The third text marks the line of the error.
+    [Theory]
+    // Shape, from the schema.
+    [InlineData("  description: Synthetic data for the tests\n", "  descriptoin: x\n", "descriptoin", "This member is not known here.")]
+    [InlineData("  name: Sample practice\n", "", "mapping:\n", "Required properties [\"name\"] are not present.")]
+    [InlineData("withinSource: keepFirst", "withinSource: keepBest", "keepBest", "The value must be one of: flag, keepFirst, keepLast.")]
+    [InlineData("    status:\n", "    Status List:\n", "Status List", "The name does not have the form ^[a-z][a-z0-9_]{0,63}$.")]
+    [InlineData("kind: contact, sourceKey: P-100", "kind: contact, upn: a@example.test", "a@example.test", "This member is not known here.")]
+    // Tables and columns.
+    [InlineData("table: sprk_organization", "table: account", "table: account", "The job loads no table 'account'.")]
+    [InlineData("E-Mail: emailaddress1", "E-Mail: emailaddress9", "emailaddress9", "The table 'contact' has no column 'emailaddress9'")]
+    [InlineData("sprk_eventname: {", "sprk_importbatch: {", "sprk_importbatch: {", "The column 'sprk_importbatch' is set by the load itself")]
+    [InlineData("First Name: firstname", "First Name: lastname", "lastname: { fn: trim", "The column 'lastname' already has a rule in this entity.")]
+    // The key.
+    [InlineData("        sprk_sourceid: { fn: source_key, args: [ACTION_ID] }\n", "", "    sprk_event:\n      source", "The entity has no rule for 'sprk_sourceid'")]
+    [InlineData("{ fn: source_key, args: [ACTION_ID] }", "{ fn: copy, args: [ACTION_ID] }", "[ACTION_ID]", "The column 'sprk_sourceid' takes the function 'source_key' only")]
+    [InlineData("{ fn: copy, args: [ACTION] }", "{ fn: parent_key, args: [ACTION] }", "[ACTION]", "The function 'parent_key' stands under 'relationships'")]
+    // The order of entities of one table.
+    [InlineData("order: 2", "order: 1", "    trademarks:", "Several entities fill the table 'sprk_matter' with the same 'order': patents, trademarks.")]
+    // Parents.
+    [InlineData("parent: clients", "parent: customers", "customers", "The definition has no entity 'customers'.")]
+    [InlineData("parent: clients", "parent: people", "sprk_assignedlawfirm1", "The lookup 'sprk_assignedlawfirm1' points at the table 'sprk_organization', and the entity 'people' fills 'contact'.")]
+    [InlineData("sprk_assignedlawfirm1: {", "sprk_mattertype: {", "sprk_mattertype: {", "points at the reference table 'sprk_mattertype_ref'; a code list fills it.")]
+    [InlineData("sprk_assignedlawfirm1: {", "sprk_mattername: {", "      sprk_mattername: { parent", "The column 'sprk_mattername' already has a rule in the entity 'patents'.")]
+    [InlineData("fn: parent_key, args: [OFFICE, CASE_ID]", "fn: parent_key, args: [CASE_ID]", "sprk_regardingmatter", "The values do not match the key of the entity 'patents': it is made of 2 value(s)")]
+    [InlineData("matchOn: emailaddress1, fn: lower", "matchOn: emailaddress1, fn: parent_key", "matchOn", "A parent is found by its source id with the function 'parent_key'")]
+    [InlineData("matchOn: emailaddress1, ", "", "[ATTORNEY]", "A parent is found by its source id with the function 'parent_key'")]
+    [InlineData("matchOn: emailaddress1", "matchOn: emailaddress9", "emailaddress9", "The table 'contact' has no column 'emailaddress9'")]
+    // Code lists, people and quality rules.
+    [InlineData("table: sprk_matter, column: statuscode", "table: sprk_matter, column: status9", "status9", "The table 'sprk_matter' has no column 'status9'")]
+    [InlineData("table: sprk_mattertype_ref", "table: sprk_other_ref", "sprk_other_ref", "points at a reference table 'sprk_other_ref'.")]
+    [InlineData("sprk_matter: sprk_assignedattorney1", "sprk_matter: sprk_mattername", "sprk_matter: sprk_mattername", "The table 'sprk_matter' has no lookup 'sprk_mattername'")]
+    [InlineData("rule: sample_required", "rule: guess", "guess", "There is no quality rule 'guess'. The rules are: sample_required.")]
+    [InlineData("args: [sprk_mattername]", "args: [sprk_nosuchcolumn]", "sprk_nosuchcolumn", "The quality rule 'sample_required': it takes one column of the table.")]
+    [InlineData("key: [sprk_mattername,", "key: [sprk_nosuchcolumn,", "sprk_nosuchcolumn", "The table 'sprk_matter' has no column 'sprk_nosuchcolumn'")]
+    [InlineData("  qualityRules:\n    patents:", "  qualityRules:\n    designs:", "    designs:", "The definition has no entity 'designs'.")]
+    // Values a row's value is compared with, after trimming.
+    [InlineData("values: { PEND: 1,", "values: { PEND: 1,\n        \"DONE \": 3,", "DONE", "This source value has white space around it")]
+    [InlineData("values: { PEND: 1,", "values: { PEND: 1,\n        \"\\u00A0DONE\": 3,", "DONE", "This source value has white space around it")]
+    [InlineData("values: { PAT: Patent,", "values: { PAT: Patent,\n        pat: Patent,", "pat: Patent", "in another case, and the list has 'ignoreCase: true'.")]
+    [InlineData("values: { PAT: Patent,", "values: { \u00C9T: Patent,\n        \u00E9t: Patent,", "\u00E9t: Patent", "in another case, and the list has 'ignoreCase: true'.")]
+    [InlineData("in: [TM]", "in: [TM,\n          ' SM']", "' SM'", "This source value has white space around it")]
+    [InlineData("notIn: [DELETED, 9]", "notIn: [DELETED,\n          \"9\\t\"]", "\"9", "This source value has white space around it")]
+    // The source.
+    [InlineData("system: legacy-ipms", "system: Legacy IPMS", "Legacy IPMS", "The source system must be a code of lower-case letters, digits and hyphens")]
+    public void Load_OneMistake_ReportsItsLineAndReason(string text, string replacement, string marker, string reason)
+    {
+        var yaml = MappingFixture.With(text, replacement);
+
+        ErrorsOf(yaml).Should().Contain(error => error.Line == MappingFixture.LineOf(yaml, marker) && error.Reason.Contains(reason, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Load_CodeListKeys_AreFoundByTheListsOwnComparison()
+    {
+        var yaml = MappingFixture.With("values: { PEND: 1,", "values: { PEND: 1, pend: 3, 1.0: 4, \"\": 5,");
+
+        var result = _fixture.Loader.Load(yaml);
+
+        result.Errors.Should().BeEmpty("the list compares exactly");
+        var exact = result.Definition!.CodeLists["status"].Values;
+        exact["pend"].Should().Be(3L);
+        exact["1.0"].Should().Be(4L);
+        exact.ContainsKey("1").Should().BeFalse();
+        result.Definition.CodeLists["matter_type"].Values["pat"].Should().Be("Patent", "the list has 'ignoreCase: true'");
+    }
+
+    [Fact]
+    public void Load_FileWithAByteOrderMark_IsTheSameDefinition()
+    {
+        var bad = MappingFixture.With("fn: trim", "fn: shout");
+
+        _fixture.Loader.Load("\uFEFF" + MappingFixture.Definition).Errors.Should().BeEmpty();
+        ErrorsOf("\uFEFF" + bad).Should().Equal(ErrorsOf(bad));
+        ErrorsOf("\uFEFF").Should().Equal(new MappingLoadError(1, "The file is empty."));
+    }
+
+    [Fact]
+    public void Load_ParentKeyWithAnotherConstantThanTheParentsKey_IsAnError()
+    {
+        const string key = "sprk_sourceid: { fn: source_key, args: [{ const: EP }, CLIENT_ID] }";
+        var good = MappingFixture.With("sprk_sourceid: { fn: source_key, args: [CLIENT_ID] }", key)
+            .Replace("fn: parent_key, args: [CLIENT_ID]", "fn: parent_key, args: [{ const: EP }, CLIENT_ID]", StringComparison.Ordinal);
+        var bad = good.Replace("fn: parent_key, args: [{ const: EP }", "fn: parent_key, args: [{ const: US }", StringComparison.Ordinal);
+
+        _fixture.Loader.Load(good).Errors.Should().BeEmpty();
+        ErrorsOf(bad).Should().ContainSingle().Which.Line.Should().Be(MappingFixture.LineOf(bad, "const: US"));
+    }
+
+    // The file comes from a customer: whatever it holds, the outcome is a line and a reason.
+    [Theory]
+    [InlineData("mapping: !!python/object:os.system x", 1, "A type tag (!) is not allowed.")]
+    [InlineData("a: 1\nmapping: !local {}", 2, "A type tag (!) is not allowed.")]
+    [InlineData("a: &x [1]\nb: 1", 1, "An anchor (&) or alias (*) is not allowed.")]
+    [InlineData("a: 1\nb: *x", 2, "An anchor (&) or alias (*) is not allowed.")]
+    [InlineData("a: 1\nb: 2\na: 3", 3, "This key already stands on line 1.")]
+    [InlineData("a: 1\n---\nb: 2", 2, "The file holds a second YAML document")]
+    [InlineData("a: 1\n[b, c]: 2", 2, "A key must be a single value.")]
+    [InlineData("a: 1\nb: [1, 2", 2, "The YAML cannot be read.")]
+    [InlineData("a: 1\nb: \"\\UFFFFFFFF\"", 2, "The YAML cannot be read.")]
+    [InlineData("a: 1\nb: [ #x]\nc: 2", 2, "The YAML cannot be read.")]
+    [InlineData("a: 1\nb: x\0c: y", 2, "The file holds a NUL character")]
+    [InlineData("a: 1\nb: \"\\uD83D\"", 2, "The YAML cannot be read.")]
+    [InlineData("", 1, "The file is empty.")]
+    [InlineData("# only a comment\n---\n", 1, "The file is empty.")]
+    [InlineData("just a sentence", 1, "Value is \"string\" but should be \"object\".")]
+    public void Load_FileThatIsNoPlainYaml_ReportsItsLineAndNeverThrows(string yaml, int line, string reason) =>
+        ErrorsOf(yaml).Should().Contain(error => error.Line == line && error.Reason.StartsWith(reason, StringComparison.Ordinal));
+
+    // An attribute cannot hold half a pair, so < and > stand for the two halves.
+    [Theory]
+    [InlineData("a: 1\nb: x<\nc: y", 2)]
+    [InlineData("a: 1\nb: >", 2)]
+    [InlineData("a: 1\nb: 1\nc: ><", 3)]
+    [InlineData("a: <>\nb: <<>", 2)]
+    public void Load_HalfASurrogatePair_ReportsItsLine(string yaml, int line) =>
+        ErrorsOf(yaml.Replace('<', '\uD83D').Replace('>', '\uDE00')).Should().Equal(
+            new MappingLoadError(line, "The file holds one half of a surrogate pair, so it is not a UTF-8 text file."));
+
+    [Fact]
+    public void Load_CharacterOfTwoHalves_IsText() =>
+        _fixture.Loader.Load(MappingFixture.With("Sample practice", "\U0001F600 \U0001F600")).Definition!.Name.Should().Be("\U0001F600 \U0001F600");
+
+    [Fact]
+    public void Load_AliasesThatWouldExpandWithoutBoundOrDeepNesting_AreRefusedAtOnce()
+    {
+        var bomb = "a0: &a0 [x, x]\n" + string.Concat(Enumerable.Range(1, 60).Select(i => $"a{i}: &a{i} [*a{i - 1}, *a{i - 1}, *a{i - 1}]\n"));
+        var deep = "a:\n" + new string('[', 100_000);
+
+        ErrorsOf(bomb).Should().Contain(error => error.Line == 61 && error.Reason.StartsWith("An anchor (&)", StringComparison.Ordinal));
+        ErrorsOf(deep).Should().ContainSingle().Which.Should().Be(new MappingLoadError(2, "The YAML cannot be read. It is nested deeper than 32 levels."));
+    }
+
+    [Fact]
+    public void Load_MistakesAtCustomerValues_NameTheLineAndNeverTheValue()
+    {
+        const string value = "Confidential Client";
+        var yaml = MappingFixture.With("JSMITH: { kind: systemuser, upn: j.smith@example.test }", $"\"{value}\": {{ kind: \"{value}\", upn: \"{value}\" }}")
+            .Replace("AOLD: { kind: contact, sourceKey: P-100 }", $"\"{value}\": {{ kind: contact }}", StringComparison.Ordinal)
+            .Replace("PEND: 1", $"\"{value}\": [\"{value}\"]", StringComparison.Ordinal)
+            .Replace("in: [TM]", $"in: \"{value}\"", StringComparison.Ordinal)
+            .Replace("{ const: UTC }", $"{{ const: \"{value}\" }}", StringComparison.Ordinal)
+            .Replace("name: Sample practice", $"name: [\"{value}\"]", StringComparison.Ordinal);
+
+        var errors = ErrorsOf(yaml);
+
+        errors.Should().HaveCountGreaterThanOrEqualTo(6);
+        errors.Should().OnlyContain(error => !error.Reason.Contains("Confidential", StringComparison.OrdinalIgnoreCase));
+        ErrorsOf(yaml + "\n\"" + value).Should().OnlyContain(error => !error.Reason.Contains("Confidential", StringComparison.OrdinalIgnoreCase));
+        _fixture.Logs.Lines.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("007", "007")]
+    [InlineData("no", "no")]
+    [InlineData("2026-01-02", "2026-01-02")]
+    [InlineData("1e3", "1e3")]
+    [InlineData("\"12\"", "12")]
+    [InlineData("true", true)]
+    [InlineData("12", 12L)]
+    [InlineData("12.0", 12L)]
+    public void Load_ConstantOfAnyForm_KeepsACodeAsTheFileWritesIt(string written, object expected)
+    {
+        var yaml = MappingFixture.With("{ fn: copy, args: [ACTION] }", $"{{ fn: constant, args: [{{ const: {written} }}] }}");
+
+        var result = _fixture.Loader.Load(yaml);
+
+        result.Errors.Should().BeEmpty();
+        result.Definition!.Entities.Single(entity => entity.Name == "sprk_event").Fields.Single(field => field.Column == "sprk_eventname")
+            .Rule.Arguments.Should().Equal(new TransformArgument(null, expected));
+    }
+
+    [Fact]
+    [Trait(JobSettingTests.Needs, JobSettingTests.Cultures)]
+    public void Load_ManyAtOnceInAnotherCulture_GivesEachItsOwnErrors()
+    {
+        var bad = MappingFixture.With("ignoreCase: true", "ignoreCase: 1.5");
+        var expected = ErrorsOf(bad);
+
+        var results = Enumerable.Range(0, 64).AsParallel().WithDegreeOfParallelism(8).Select(i =>
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("tr-TR");
+            return (Good: i % 2 == 0, Result: _fixture.Loader.Load(i % 2 == 0 ? MappingFixture.Definition : bad));
+        }).ToList();
+
+        results.Should().OnlyContain(r => r.Good ? r.Result.Errors.Count == 0 : r.Result.Errors.SequenceEqual(expected));
+    }
+}

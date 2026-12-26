@@ -563,39 +563,6 @@ public sealed class A42FicReconciliationTests
             NullLogger<H3EntraAppRegHandler>.Instance);
     }
 
-    /// <summary>
-    /// Deterministic virtual clock for the retry driver: timestamps are
-    /// TimeSpan ticks; Task.Delay(delay, timeProvider, ct) advances the clock
-    /// by the requested dueTime and fires synchronously — no real sleeps.
-    /// </summary>
-    private sealed class VirtualTimeProvider : TimeProvider
-    {
-        private long _ticks;
-
-        public TimeSpan Elapsed => TimeSpan.FromTicks(Interlocked.Read(ref _ticks));
-
-        public override long GetTimestamp() => Interlocked.Read(ref _ticks);
-
-        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
-
-        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
-        {
-            if (dueTime > TimeSpan.Zero)
-            {
-                Interlocked.Add(ref _ticks, dueTime.Ticks);
-            }
-            callback(state);
-            return new NoopTimer();
-        }
-
-        private sealed class NoopTimer : ITimer
-        {
-            public bool Change(TimeSpan dueTime, TimeSpan period) => false;
-            public void Dispose() { }
-            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
-        }
-    }
-
     /// <summary>Repository fake — records last written run (same idiom as H3EntraAppRegHandlerTests' private fake; local because that fake is private to its file).</summary>
     private sealed class FakeRepository : IProvisioningRunRepository
     {

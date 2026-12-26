@@ -59,7 +59,15 @@ public sealed class MetamorphicRelationTests
             CalendarKnownAt = knownAt ?? SuiteInputs.KnownAtNow,
         };
 
-    private static (JsonObject Rule, FactSnapshot Facts, LocalDate Date) Sample(Gen g) => (g.Pick(DraftJson.Value), g.Pick(Fixtures.Value), g.Date(Min, Max));
+    /// <summary>Each draft with each Action type it answers.</summary>
+    private static readonly Lazy<IReadOnlyList<(JsonObject Rule, string Trigger)>> Triggered = new(() =>
+        DraftJson.Value.SelectMany(rule => SuiteInputs.Triggers(rule).Select(trigger => (rule, trigger))).ToList());
+
+    private static (JsonObject Rule, string Trigger, FactSnapshot Facts, LocalDate Date) Sample(Gen g)
+    {
+        var (rule, trigger) = g.Pick(Triggered.Value);
+        return (rule, trigger, g.Pick(Fixtures.Value), g.Date(Min, Max));
+    }
 
     private static string Bytes(OutcomePlan plan) => Convert.ToHexString(PlanJson.Canonical(plan));
 
@@ -70,7 +78,7 @@ public sealed class MetamorphicRelationTests
     [Fact(DisplayName = "MR-1 drafts: shifting every input date by 28 years shifts every planned date by 28 years")]
     public void ShiftingAllDates_ShiftsTheDraftOutputs() => Property.ForAll(401, Samples, Sample, s =>
     {
-        var trigger = SuiteInputs.Trigger(s.Rule);
+        var trigger = s.Trigger;
         var before = Evaluator.Evaluate(Context(trigger, s.Date, s.Facts, Drafts.Value, WeekendOnlyUspto.Value));
         var after = Evaluator.Evaluate(Context(trigger, s.Date.PlusYears(ShiftYears), Shift(s.Facts, ShiftYears), Drafts.Value, WeekendOnlyUspto.Value));
         Assert.NotEmpty(Tasks(before));
@@ -80,7 +88,7 @@ public sealed class MetamorphicRelationTests
     [Fact(DisplayName = "MR-1 control (must fire): a 27-year shift moves the weekdays, so the relation is broken for some sample")]
     public void ShiftingBy27Years_BreaksTheRelation() => Assert.Throws<PropertyFalsifiedException>(() => Property.ForAll(401, Samples, Sample, s =>
     {
-        var trigger = SuiteInputs.Trigger(s.Rule);
+        var trigger = s.Trigger;
         var before = Evaluator.Evaluate(Context(trigger, s.Date, s.Facts, Drafts.Value, WeekendOnlyUspto.Value));
         var after = Evaluator.Evaluate(Context(trigger, s.Date.PlusYears(27), Shift(s.Facts, 27), Drafts.Value, WeekendOnlyUspto.Value));
         AssertShifted(before, after, 27);
@@ -148,7 +156,7 @@ public sealed class MetamorphicRelationTests
     [Fact(DisplayName = "MR-2: adding unrelated rules (another trigger, another office, other drafts) does not change a byte of the plan")]
     public void AddingAnUnrelatedRule_ChangesNothing() => Property.ForAll(402, Samples, Sample, s =>
     {
-        var trigger = SuiteInputs.Trigger(s.Rule);
+        var trigger = s.Trigger;
         var otherTrigger = Variant(s.Rule, "XX-UNRELATED-TRIGGER", r =>
         {
             r["slot"] = "XX-UNRELATED-TRIGGER";
@@ -170,7 +178,7 @@ public sealed class MetamorphicRelationTests
     public void AddingARelatedRule_ChangesThePlan() => Property.ForAll(402, 30, Sample, s =>
     {
         var related = Variant(s.Rule, "XX-RELATED", r => r["slot"] = "XX-RELATED");
-        var trigger = SuiteInputs.Trigger(s.Rule);
+        var trigger = s.Trigger;
         Assert.NotEqual(
             Bytes(Evaluator.Evaluate(Context(trigger, s.Date, s.Facts, Drafts.Value))),
             Bytes(Evaluator.Evaluate(Context(trigger, s.Date, s.Facts, [.. Drafts.Value, Compile(related)]))));
@@ -181,7 +189,7 @@ public sealed class MetamorphicRelationTests
     [Fact(DisplayName = "MR-3: the order of the rules and of the facts given to the evaluator does not change a byte of the plan")]
     public void InputOrder_ChangesNothing() => Property.ForAll(403, Samples, g => (S: Sample(g), Seed: g.Int(0, int.MaxValue - 1)), s =>
     {
-        var trigger = SuiteInputs.Trigger(s.S.Rule);
+        var trigger = s.S.Trigger;
         var rules = Drafts.Value.Concat(OtherDrafts.Value).ToList();
         var shuffle = new Random(s.Seed);
         var shuffledRules = rules.OrderBy(_ => shuffle.Next()).ToList();
@@ -202,7 +210,7 @@ public sealed class MetamorphicRelationTests
     [Fact(DisplayName = "MR-4: adding facts that no rule reads does not change a byte of the plan")]
     public void AddingUnreadFacts_ChangesNothing() => Property.ForAll(404, Samples, g => (S: Sample(g), Extra: g.Int(1, 8), Day: g.Date(Min, Max)), s =>
     {
-        var trigger = SuiteInputs.Trigger(s.S.Rule);
+        var trigger = s.S.Trigger;
         var pairs = s.S.Facts.Names.Select(name =>
         {
             s.S.Facts.TryGet(name, out var value);
@@ -229,7 +237,7 @@ public sealed class MetamorphicRelationTests
     [InlineData("de-DE")]
     public void ThreadCulture_ChangesNothing(string culture) => Property.ForAll(405, 40, Sample, s =>
     {
-        var context = Context(SuiteInputs.Trigger(s.Rule), s.Date, s.Facts, Drafts.Value);
+        var context = Context(s.Trigger, s.Date, s.Facts, Drafts.Value);
         var invariant = CultureScope.Run("", () => Bytes(Evaluator.Evaluate(context)));
         Assert.Equal(invariant, CultureScope.Run(culture, () => Bytes(Evaluator.Evaluate(context))));
     });
@@ -248,7 +256,7 @@ public sealed class MetamorphicRelationTests
     internal static void CheckAddingAClosure(Func<LocalDate, Instant, CalendarSet> calendarsWith) => Property.ForAll(406, Samples, g =>
     {
         var s = Sample(g);
-        var baseline = Tasks(Evaluator.Evaluate(Context(SuiteInputs.Trigger(s.Rule), s.Date, s.Facts, Drafts.Value, WeekendOnlyUspto.Value)));
+        var baseline = Tasks(Evaluator.Evaluate(Context(s.Trigger, s.Date, s.Facts, Drafts.Value, WeekendOnlyUspto.Value)));
         var picked = g.Chance(60) && baseline.Count > 0;
         var closed = picked ? g.Pick(baseline).DueDate!.Value : g.Date(s.Date, s.Date.PlusMonths(8));
         return (S: s, Closed: closed, Picked: picked);
@@ -257,7 +265,7 @@ public sealed class MetamorphicRelationTests
     {
         var recordedAt = Instant.FromUtc(2016, 6, 1, 0, 0);
         var calendars = calendarsWith(s.Closed, recordedAt);
-        var trigger = SuiteInputs.Trigger(s.S.Rule);
+        var trigger = s.S.Trigger;
         var before = Tasks(Evaluator.Evaluate(Context(trigger, s.S.Date, s.S.Facts, Drafts.Value, calendars, recordedAt - Duration.FromSeconds(1))));
         var after = Tasks(Evaluator.Evaluate(Context(trigger, s.S.Date, s.S.Facts, Drafts.Value, calendars, recordedAt))).ToDictionary(t => t.Rule.RuleKey + "/" + t.MemberKey, StringComparer.Ordinal);
         if (s.Picked)
@@ -297,7 +305,7 @@ public sealed class MetamorphicRelationTests
                 return;
             }
 
-            var trigger = SuiteInputs.Trigger(s.Rule);
+            var trigger = s.Trigger;
             var full = Tasks(Evaluator.Evaluate(Context(trigger, s.Date, s.Facts, Drafts.Value))).Where(t => t.Rule.RuleKey == s.Rule["ruleKey"]!.GetValue<string>()).ToDictionary(t => t.MemberKey, StringComparer.Ordinal);
             for (var drop = 1; drop < members.Count; drop++)
             {

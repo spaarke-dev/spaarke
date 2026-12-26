@@ -394,40 +394,6 @@ public sealed class ArmSlotStickyAppSettingWriterTests
         SlotSwapInProgressPollInterval = SwapPollInterval,
     };
 
-    /// <summary>A clock that moves only when something waits on it: each delay advances it by its length and ends at once (as A42FicReconciliationTests).</summary>
-    private sealed class VirtualTimeProvider : TimeProvider
-    {
-        private long _ticks;
-
-        public TimeSpan Elapsed => TimeSpan.FromTicks(Interlocked.Read(ref _ticks));
-
-        public override long GetTimestamp() => Interlocked.Read(ref _ticks);
-
-        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
-
-        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
-        {
-            if (dueTime > TimeSpan.Zero)
-            {
-                Interlocked.Add(ref _ticks, dueTime.Ticks);
-            }
-
-            callback(state);
-            return new NoopTimer();
-        }
-
-        private sealed class NoopTimer : ITimer
-        {
-            public bool Change(TimeSpan dueTime, TimeSpan period) => false;
-
-            public void Dispose()
-            {
-            }
-
-            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
-        }
-    }
-
     private static List<string?> StringArray(JsonElement properties, string name)
         => properties.GetProperty(name).EnumerateArray().Select(e => e.GetString()).ToList();
 

@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Onboarding;
 using Spaarke.Scheduling;
 using Sprk.Bff.Api.Services.Dataverse;
 
@@ -65,6 +66,9 @@ internal sealed class MatterScanRecord
     public Guid Id { get; init; }
     public string Name { get; init; } = string.Empty;
     public decimal UtilizationPercent { get; init; }
+
+    /// <summary>Data onboarding task 016: the landing batch lookup, for <see cref="MigrationGuard"/>.</summary>
+    public Guid? ImportBatchId { get; init; }
 }
 
 /// <summary>
@@ -74,6 +78,9 @@ internal sealed class InvoiceScanRecord
 {
     public Guid Id { get; init; }
     public string Name { get; init; } = string.Empty;
+
+    /// <summary>Data onboarding task 016 (E-4): the batch lookup, for <see cref="MigrationGuard"/>; null where the column is absent.</summary>
+    public Guid? ImportBatchId { get; init; }
 }
 
 /// <summary>
@@ -86,6 +93,12 @@ internal sealed class TaskScanRecord
 
     /// <summary>Task 152: the source event's assigned contact — Rule 5's triggering person.</summary>
     public Guid? AssignedToContactId { get; init; }
+
+    /// <summary>Data onboarding task 016: the landing batch lookup, for <see cref="MigrationGuard"/>.</summary>
+    public Guid? ImportBatchId { get; init; }
+
+    /// <summary>Data onboarding task 016: <c>sprk_source</c> (4 = Migration), for <see cref="MigrationGuard"/>.</summary>
+    public int? Source { get; init; }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -225,6 +238,11 @@ public sealed class TodoGenerationService : IScheduledJob
     // Secure team when that record is secure. Never app-owned: with no record at all, the to-do is not created.
     private Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver? _ownership;
 
+    // Data onboarding task 016 (FR-19): every rule asks the guard about its row before anything else, so a migrated row of
+    // an unreleased batch, and a migrated history event at any time, never produces a to-do. Lazily resolved alongside
+    // _dataverse (it reads batch status through the same Dataverse service).
+    private MigrationGuard? _guard;
+
     // ──────────────────────────────────────────────────────────────────────────
     // Constructor
     // ──────────────────────────────────────────────────────────────────────────
@@ -306,7 +324,8 @@ public sealed class TodoGenerationService : IScheduledJob
 
     private bool TryEnsureDependencies()
     {
-        if (_dataverse is not null && _events is not null && _regardingBuilder is not null && _ownership is not null)
+        if (_dataverse is not null && _events is not null && _regardingBuilder is not null && _ownership is not null
+            && _guard is not null)
         {
             return true;
         }
@@ -328,6 +347,7 @@ public sealed class TodoGenerationService : IScheduledJob
             // Task 146: every generated to-do's owner comes from the one resolver (CreateTodoAsync).
             _ownership ??= _serviceProvider
                 .GetRequiredService<Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver>();
+            _guard ??= _serviceProvider.GetRequiredService<MigrationGuard>();
             return true;
         }
         catch (Exception ex)
@@ -350,6 +370,13 @@ public sealed class TodoGenerationService : IScheduledJob
         if (_dataverse is null)
         {
             _logger.LogWarning("TodoGenerationService: IDataverseService not available, skipping pass");
+            return (0, 0, 0);
+        }
+
+        if (_guard is null)
+        {
+            // Fail closed (FR-19): without the guard no rule can tell an imported row from a live one.
+            _logger.LogWarning("TodoGenerationService: MigrationGuard not available, skipping pass");
             return (0, 0, 0);
         }
 
@@ -396,6 +423,8 @@ public sealed class TodoGenerationService : IScheduledJob
         totalCreated += created5;
         totalSkipped += skipped5;
         totalFailed += failed5;
+
+        await LogFlaggedEventsWithoutBatchAsync(ct);
 
         _logger.LogInformation(
             "TodoGeneration completed: {Created} created, {Skipped} skipped, {Failed} failed",
@@ -449,6 +478,12 @@ public sealed class TodoGenerationService : IScheduledJob
             var todoTitle = $"Overdue: {evt.Name}";
             try
             {
+                if (await IsSuppressedAsync("Rule 1", new MigrationGuardRow("sprk_event", evt.ImportBatchId, evt.Source), evt.Id, ct))
+                {
+                    skipped++;
+                    continue;
+                }
+
                 if (evt.DueDate is not { } due
                     || !await HoldsForRecipientAsync("Rule 1", evt, recipients, today => due < today, utcFallbacks, ct))
                 {
@@ -545,6 +580,12 @@ public sealed class TodoGenerationService : IScheduledJob
             var todoTitle = $"Budget Alert: {matter.Name}";
             try
             {
+                if (await IsSuppressedAsync("Rule 2", new MigrationGuardRow("sprk_matter", matter.ImportBatchId), matter.Id, ct))
+                {
+                    skipped++;
+                    continue;
+                }
+
                 if (await TodoExistsAsync(todoTitle, ct))
                 {
                     _logger.LogDebug(
@@ -631,6 +672,12 @@ public sealed class TodoGenerationService : IScheduledJob
 
             try
             {
+                if (await IsSuppressedAsync("Rule 3", new MigrationGuardRow("sprk_event", evt.ImportBatchId, evt.Source), evt.Id, ct))
+                {
+                    skipped++;
+                    continue;
+                }
+
                 if (!await HoldsForRecipientAsync(
                         "Rule 3", evt, recipients, today => today <= due && due <= today.AddDays(window), utcFallbacks, ct))
                 {
@@ -835,6 +882,23 @@ public sealed class TodoGenerationService : IScheduledJob
             _logger.LogError(ex, "TodoGeneration Rule 4: failed to query invoices under review");
             return (0, 0, failed + 1);
         }
+
+        // Data onboarding task 016, owner decision E-4 (2026-12-14): sprk_invoice carries the batch lookup, so an invoice of an
+        // unreleased batch is skipped here, before the approver read and before any to-do. Where the lookup does not exist yet
+        // the query leaves it out and every invoice reads as native (not suppressed).
+        var guarded = new List<InvoiceScanRecord>(invoices.Count);
+        foreach (var invoice in invoices)
+        {
+            if (await IsSuppressedAsync("Rule 4", new MigrationGuardRow(MigrationGuard.InvoiceTable, invoice.ImportBatchId), invoice.Id, ct))
+            {
+                skipped++;
+                continue;
+            }
+
+            guarded.Add(invoice);
+        }
+
+        invoices = guarded;
 
         for (var start = 0; start < invoices.Count; start += ApproverReadBatchSize)
         {
@@ -1084,6 +1148,12 @@ public sealed class TodoGenerationService : IScheduledJob
             var todoTitle = $"Assigned: {task.Subject}";
             try
             {
+                if (await IsSuppressedAsync("Rule 5", new MigrationGuardRow("sprk_event", task.ImportBatchId, task.Source), task.Id, ct))
+                {
+                    skipped++;
+                    continue;
+                }
+
                 if (await TodoExistsAsync(todoTitle, ct))
                 {
                     _logger.LogDebug(
@@ -1336,6 +1406,9 @@ public sealed class TodoGenerationService : IScheduledJob
         // IGenericEntityService surface rather than an unwrapped ServiceClient — same query, and Rules 2/4/5 become
         // testable at the module boundary (their Assigned-To precedence is pinned by TodoGenerationServiceTests).
 
+        // Task 016: the guard's columns, only where this environment has them (one remembered metadata read).
+        var guardColumns = await _guard!.PresentColumnsForAsync("sprk_matter", ct);
+
         // Round 11: paged (ReadAllPagesAsync), not TopCount = 100. Most over budget first, so a capped run handles the
         // worst; the id ends the order so pages neither overlap nor skip.
         return await ReadAllPagesAsync("Rule 2", QueryPages(
@@ -1345,6 +1418,10 @@ public sealed class TodoGenerationService : IScheduledJob
                 {
                     ColumnSet = new ColumnSet("sprk_matterid", "sprk_name", "sprk_utilizationpercent"),
                 };
+                // Task 016: the guard's columns, so Rule 2 asks MigrationGuard from the row it reads (no extra read). The query
+                // leaves out the rows it suppresses, so an unreleased import does not use up the scan's cap (MaxScanPages).
+                query.ColumnSet.AddColumns(guardColumns);
+                MigrationGuard.LeaveOutSuppressed(query, guardColumns);
                 query.Criteria.AddCondition("statecode", ConditionOperator.Equal, 0);
                 query.Criteria.AddCondition(
                     "sprk_utilizationpercent", ConditionOperator.GreaterThan, _options.BudgetAlertThresholdPercent);
@@ -1356,7 +1433,8 @@ public sealed class TodoGenerationService : IScheduledJob
             {
                 Id = e.Id,
                 Name = e.GetAttributeValue<string>("sprk_name") ?? string.Empty,
-                UtilizationPercent = e.GetAttributeValue<decimal?>("sprk_utilizationpercent") ?? 0m
+                UtilizationPercent = e.GetAttributeValue<decimal?>("sprk_utilizationpercent") ?? 0m,
+                ImportBatchId = MigrationGuardRow.From(e).ImportBatchId,
             }), ct);
     }
 
@@ -1372,6 +1450,10 @@ public sealed class TodoGenerationService : IScheduledJob
         // IGenericEntityService surface rather than an unwrapped ServiceClient — same query, and Rules 2/4/5 become
         // testable at the module boundary (their Assigned-To precedence is pinned by TodoGenerationServiceTests).
 
+        // Task 016 (E-4): the batch lookup, only where this environment has it (one remembered metadata read), so the
+        // read still answers before task 012's invoice lookup is applied.
+        var guardColumns = await _guard!.PresentColumnsForAsync(MigrationGuard.InvoiceTable, ct);
+
         // Round 11: paged (ReadAllPagesAsync), not TopCount = 100. Oldest first, so a capped run handles the longest
         // pending; the id ends the order so pages neither overlap nor skip.
         return await ReadAllPagesAsync("Rule 4", QueryPages(
@@ -1381,6 +1463,7 @@ public sealed class TodoGenerationService : IScheduledJob
                 {
                     ColumnSet = new ColumnSet("sprk_invoiceid", "sprk_name"),
                 };
+                query.ColumnSet.AddColumns(guardColumns);
                 query.Criteria.AddCondition("statecode", ConditionOperator.Equal, Finance.InvoiceStatusCodes.StateActive);
                 query.Criteria.AddCondition("statuscode", ConditionOperator.Equal, Finance.InvoiceStatusCodes.InReview);
                 query.AddOrder("createdon", OrderType.Ascending);
@@ -1390,7 +1473,8 @@ public sealed class TodoGenerationService : IScheduledJob
             e => new InvoiceScanRecord
             {
                 Id = e.Id,
-                Name = e.GetAttributeValue<string>("sprk_name") ?? string.Empty
+                Name = e.GetAttributeValue<string>("sprk_name") ?? string.Empty,
+                ImportBatchId = MigrationGuardRow.From(e).ImportBatchId,
             }), ct);
     }
 
@@ -1414,6 +1498,9 @@ public sealed class TodoGenerationService : IScheduledJob
         // comes from (TaskScanRecord.AssignedToContactId) — must be set. Without it every open-work event qualified, and
         // since new events default to Draft (open work, owner decision A) that was every event (spaarkedev1 2026-10-06:
         // 69 candidates, 58 unassigned; the old Open-only query had 12 unassigned among 20).
+
+        // Task 016: the guard's columns, only where this environment has them (one remembered metadata read).
+        var guardColumns = await _guard!.PresentColumnsForAsync(MigrationGuard.EventTable, ct);
         return await ReadAllPagesAsync("Rule 5", QueryPages(
             () =>
             {
@@ -1421,6 +1508,10 @@ public sealed class TodoGenerationService : IScheduledJob
                 {
                     ColumnSet = new ColumnSet("sprk_eventid", "sprk_eventname", AssignedToDefaults.AssignedToAttribute),
                 };
+                // Task 016: the guard's columns (batch lookup and sprk_source), read with the row. The query leaves out the
+                // rows it suppresses: a migrated event stays suppressed after release, so it would use the scan's cap for good.
+                query.ColumnSet.AddColumns(guardColumns);
+                MigrationGuard.LeaveOutSuppressed(query, guardColumns);
 
                 // OWNER DECISION A (task 097 round 9): the ONE "open work" predicate, EventStatusCode.IsOpenWork, selects the
                 // events — expressed exactly as Rules 1 and 3 express it (statuscode ne each NOT-open status).
@@ -1443,6 +1534,8 @@ public sealed class TodoGenerationService : IScheduledJob
                     && assignee.Id != Guid.Empty
                     ? assignee.Id
                     : null,
+                ImportBatchId = MigrationGuardRow.From(e).ImportBatchId,
+                Source = MigrationGuardRow.From(e).EventSource,
             }), ct);
     }
 
@@ -1534,6 +1627,42 @@ public sealed class TodoGenerationService : IScheduledJob
     // ──────────────────────────────────────────────────────────────────────────
 
     /// <summary>
+    /// Data onboarding task 016: the event queries of Rules 1, 3 and 5 leave migrated events out, so no rule logs one. This logs how many
+    /// active ones have no import batch (one count query per run; a count that fails is logged by the guard and changes nothing).
+    /// </summary>
+    private async Task LogFlaggedEventsWithoutBatchAsync(CancellationToken ct)
+    {
+        var active = new QueryExpression(MigrationGuard.EventTable);
+        active.Criteria.AddCondition("statecode", ConditionOperator.Equal, 0);
+        var guardColumns = await _guard!.PresentColumnsForAsync(MigrationGuard.EventTable, ct);
+        if (await _guard.CountFlaggedWithoutBatchAsync(active, guardColumns, ct: ct) is { } count and > 0)
+        {
+            _logger.LogInformation(
+                "TodoGeneration: {Count} active events left out of Rules 1, 3 and 5 ({ReasonCode})",
+                count, MigrationGuard.ReasonFlagWithoutBatch);
+        }
+    }
+
+    /// <summary>
+    /// Data onboarding task 016 (FR-19): true when <see cref="MigrationGuard"/> suppresses the rule's row, logged with the
+    /// row's id and the reason code only (never a column value). Runs first for each row, before any read or write the rule
+    /// makes for it.
+    /// </summary>
+    private async Task<bool> IsSuppressedAsync(string rule, MigrationGuardRow row, Guid recordId, CancellationToken ct)
+    {
+        var suppression = await _guard!.GetSuppressionAsync(row, null, ct).ConfigureAwait(false);
+        if (!suppression.IsSuppressed)
+        {
+            return false;
+        }
+
+        _logger.LogInformation(
+            "TodoGeneration {Rule}: skipped {Table} {RecordId}, suppressed ({ReasonCode})",
+            rule, row.Table, recordId, suppression.ReasonCode);
+        return true;
+    }
+
+    /// <summary>
     /// Internal test seam (task 097 round 11): injects the two Dataverse services that <c>ExecuteAsync</c> otherwise
     /// resolves lazily (<c>TryEnsureDependencies</c>), so <see cref="RunGenerationPassAsync"/> can run against fakes
     /// without reflection into private fields (tests/CLAUDE.md B8). The production path never calls it.
@@ -1542,6 +1671,9 @@ public sealed class TodoGenerationService : IScheduledJob
     {
         _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
         _events = events ?? throw new ArgumentNullException(nameof(events));
+        // Task 016: the production guard over the same fake, so a test's batch rows answer it as Dataverse would.
+        _guard = new MigrationGuard(
+            dataverse, Microsoft.Extensions.Logging.Abstractions.NullLogger<MigrationGuard>.Instance, _clock);
     }
 
     /// <summary>

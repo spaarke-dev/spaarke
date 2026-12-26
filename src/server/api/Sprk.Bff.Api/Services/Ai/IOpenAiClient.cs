@@ -170,6 +170,22 @@ public interface IOpenAiClient
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// <see cref="GetStructuredCompletionRawAsync"/> that also asks the model for the log probability of every token it wrote
+    /// (spaarke-rules-engine-r1 task 509). The request is otherwise the same. A reasoning deployment does not support the option, so it is not
+    /// asked and <see cref="StructuredCompletion.Tokens"/> is empty; a deployment that rejects the option fails the call.
+    /// </summary>
+    /// <remarks>Default-implemented so a test double that never scores needs no change; the real client overrides it.</remarks>
+    Task<StructuredCompletion> GetStructuredCompletionWithProbabilitiesAsync(
+        string prompt,
+        BinaryData jsonSchema,
+        string schemaName,
+        string? model = null,
+        int? maxOutputTokens = null,
+        float? temperature = null,
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("This client does not return token probabilities.");
+
+    /// <summary>
     /// Stream a structured completion (json_schema strict mode + streaming). Yields raw content-token
     /// strings as Azure OpenAI emits them; the caller accumulates the tokens and
     /// parses them.
