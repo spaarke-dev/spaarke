@@ -15,7 +15,8 @@ namespace Sprk.Bff.Api.Services.Rules.Connectors.Odp;
 /// <para><b>Tolerant reader.</b> The response shape (<c>patentFileWrapperDataBag[].eventDataBag[]</c> with <c>eventCode</c> and
 /// <c>eventDate</c>) is taken from a third-party mirror of the office's specification: unknown fields are ignored, an item without a usable
 /// code or date is counted and left out, and a response without the expected bags is a failure (a shape change must be seen).</para>
-/// <para>A bag that names another application number is ignored: nothing is taken for a number that was not asked about.</para>
+/// <para>A bag is read only when it names the asked application number. A bag that names none, or one that is not text, is a failure, and so
+/// is a response with no bag for the number: an empty history is only a matching bag with no events.</para>
 /// </remarks>
 internal static class OdpEventMapper
 {
@@ -40,13 +41,15 @@ internal static class OdpEventMapper
 
             var events = new List<OfficeEvent>();
             var malformed = 0;
+            var matched = false;
             foreach (var wrapper in wrappers.EnumerateArray())
             {
-                if (wrapper.ValueKind != JsonValueKind.Object)
+                if (wrapper.ValueKind != JsonValueKind.Object || Text(wrapper, "applicationNumberText") is not { } number)
                     return ConnectorFetch.Of(ConnectorFetchState.Failed, ShapeCode);
 
-                if (Text(wrapper, "applicationNumberText") is { } number && IpNumberNormalizer.Normalise(number) != applicationNumber)
+                if (IpNumberNormalizer.Normalise(number) != applicationNumber)
                     continue;
+                matched = true;
 
                 if (!wrapper.TryGetProperty("eventDataBag", out var items) || items.ValueKind != JsonValueKind.Array)
                     return ConnectorFetch.Of(ConnectorFetchState.Failed, ShapeCode);
@@ -66,7 +69,9 @@ internal static class OdpEventMapper
                 }
             }
 
-            return new ConnectorFetch(ConnectorFetchState.Ok, events, malformed);
+            return matched
+                ? new ConnectorFetch(ConnectorFetchState.Ok, events, malformed)
+                : ConnectorFetch.Of(ConnectorFetchState.Failed, ShapeCode);
         }
         catch (JsonException)
         {

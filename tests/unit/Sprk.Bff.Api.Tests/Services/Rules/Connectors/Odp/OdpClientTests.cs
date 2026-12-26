@@ -56,12 +56,26 @@ public class OdpClientTests
     [InlineData("[]")]
     [InlineData("""{"count":0}""")]
     [InlineData("""{"patentFileWrapperDataBag":[{"applicationNumberText":"99000001"}]}""")]
+    [InlineData("""{"patentFileWrapperDataBag":[]}""")]
+    [InlineData("""{"patentFileWrapperDataBag":[{"eventDataBag":[]}]}""")]
+    [InlineData("""{"patentFileWrapperDataBag":[{"applicationNumberText":99000001,"eventDataBag":[]}]}""")]
+    [InlineData("""{"patentFileWrapperDataBag":[{"applicationNumberText":"99000777","eventDataBag":[]}]}""")]
+    [InlineData("""{"patentFileWrapperDataBag":[{"applicationNumberText":"99000001","eventDataBag":[]},{"eventDataBag":[]}]}""")]
     public void A_response_without_the_expected_bags_is_a_failure_not_an_empty_history(string body)
     {
         var fetch = OdpEventMapper.Parse(body, WatchedNumber);
 
         fetch.State.Should().Be(ConnectorFetchState.Failed);
         fetch.Code.Should().Be("odp.response_shape");
+    }
+
+    [Fact]
+    public void A_matching_bag_with_no_events_is_an_empty_history()
+    {
+        var fetch = OdpEventMapper.Parse(Transactions(WatchedNumber), WatchedNumber);
+
+        fetch.State.Should().Be(ConnectorFetchState.Ok);
+        fetch.Events.Should().BeEmpty();
     }
 
     [Fact]

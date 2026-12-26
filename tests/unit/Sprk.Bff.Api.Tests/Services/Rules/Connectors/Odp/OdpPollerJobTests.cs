@@ -3,6 +3,8 @@ using System.Text.Json;
 using Azure;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Rules.Evaluation;
@@ -148,14 +150,16 @@ public class OdpPollerJobTests
     }
 
     [Fact]
-    public async Task An_event_for_an_unwatched_number_is_ignored()
+    public async Task An_answer_for_another_number_takes_nothing_and_is_a_failure()
     {
         using var world = Answering(new OdpWorld(), Transactions("99000777", ("MCTNF", "2026-09-30")));
 
         var result = await world.RunAsync();
 
+        result.Success.Should().BeFalse();
         world.Store.All.Should().BeEmpty();
         Counts(result).GetProperty("events").GetInt32().Should().Be(0);
+        Counts(result).GetProperty("failed").GetInt32().Should().Be(1);
     }
 
     [Fact]
@@ -250,17 +254,51 @@ public class OdpPollerJobTests
         world.Office.Requests.Should().BeEmpty();
     }
 
-    [Fact]
-    public async Task With_no_secret_name_configured_no_key_is_fetched_and_nothing_is_sent()
+    // ── Settings are checked at startup (ADR-018) ────────────────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData("ApiKeySecretName", " ")]
+    [InlineData("MaxRequestsPerRun", "0")]
+    [InlineData("MinRequestIntervalMilliseconds", "1")]
+    [InlineData("MinRetryDelaySeconds", "1")]
+    [InlineData("MaxInlineRetryWaitSeconds", "601")]
+    [InlineData("InitialLookbackDays", "0")]
+    [InlineData("MaxConsecutiveFailures", "101")]
+    [InlineData("MaxRunMinutes", "120")]
+    public void An_enabled_connector_with_a_bad_setting_stops_the_startup(string setting, string value)
     {
-        using var world = new OdpWorld(settings: new Dictionary<string, string?> { ["Rules:Connectors:Odp:ApiKeySecretName"] = " " });
+        using var world = new OdpWorld(settings: new Dictionary<string, string?> { [$"Rules:Connectors:Odp:{setting}"] = value });
 
-        var result = await world.RunAsync();
+        var start = () => world.Services.GetRequiredService<IStartupValidator>().Validate();
 
-        result.Success.Should().BeFalse();
-        Code(result).Should().Be("odp.key_not_configured");
-        world.Secrets.Invocations.Should().BeEmpty();
-        world.Office.Requests.Should().BeEmpty();
+        start.Should().Throw<OptionsValidationException>().Which.Message.Should().Contain(setting);
+    }
+
+    [Theory]
+    [InlineData("MaxRequestsPerRun", "0")]
+    [InlineData("MaxRunMinutes", "not a number")]
+    public void A_connector_that_is_off_never_stops_the_startup(string setting, string value)
+    {
+        using var world = new OdpWorld(enabled: false, settings: new Dictionary<string, string?>
+        {
+            ["Rules:Connectors:Odp:ApiKeySecretName"] = null,
+            [$"Rules:Connectors:Odp:{setting}"] = value,
+        });
+
+        var start = () => world.Services.GetRequiredService<IStartupValidator>().Validate();
+
+        start.Should().NotThrow();
+    }
+
+    [Fact]
+    public void The_default_settings_pass_the_startup_check_and_the_least_wait_after_a_429_holds_in_code_too()
+    {
+        using var world = new OdpWorld();
+
+        world.Services.GetRequiredService<IStartupValidator>().Validate();
+
+        new OdpPollerOptions { MinRetryDelaySeconds = 1 }.Limits.MinRetryDelay.Should().Be(TimeSpan.FromSeconds(5));
+        new OdpPollerOptions().Limits.MaxRunTime.Should().BeLessThan(new ScheduledJobHostOptions().MaxRunDuration / 2);
     }
 
     [Fact]
@@ -291,6 +329,80 @@ public class OdpPollerJobTests
         world.Office.Requests.Should().BeEmpty();
     }
 
+    // ── What a run reports ───────────────────────────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task A_run_where_every_request_is_no_record_is_a_warning_and_does_not_succeed()
+    {
+        using var world = new OdpWorld();
+        for (var i = 2; i <= 5; i++)
+            world.Rights.Add(RightRow(Guid.Parse($"50200000-0000-4000-8000-{i:D12}"), $"9900000{i}"));
+
+        var result = await world.RunAsync();
+
+        result.Success.Should().BeFalse();
+        Code(result).Should().Be("connector.all_no_record");
+        world.Log.Entries.Should().Contain(e => e.Contains("[RULES-ODP] heartbeat", StringComparison.Ordinal)
+            && e.Contains("Warning", StringComparison.Ordinal) && e.Contains("noRecord=5", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_refused_key_stops_the_run_at_the_first_request()
+    {
+        using var world = new OdpWorld();
+        world.Rights.Add(RightRow(SecondRight, "99000002"));
+        world.Office.Answer = _ => FakeOffice.Status(HttpStatusCode.Forbidden);
+
+        var result = await world.RunAsync();
+
+        result.Success.Should().BeFalse();
+        Code(result).Should().Be("odp.key_refused");
+        world.Office.Requests.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData("-5")]
+    [InlineData("soon")]
+    [InlineData("Sat, 01 Jan 2000 00:00:00 GMT")]
+    public async Task A_Retry_After_that_is_negative_unreadable_or_past_waits_the_least_wait(string header)
+    {
+        using var world = new OdpWorld();
+        var calls = 0;
+        world.Office.Answer = _ =>
+        {
+            if (++calls > 1)
+                return FakeOffice.Json(Transactions(WatchedNumber, ("MCTNF", "2026-09-30")));
+            var limited = FakeOffice.Status(HttpStatusCode.TooManyRequests);
+            limited.Headers.TryAddWithoutValidation("Retry-After", header);
+            return limited;
+        };
+
+        var result = await world.RunAsync();
+
+        result.Success.Should().BeTrue();
+        world.Time.Delays.Should().Contain(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public async Task Rights_beyond_the_first_page_are_watched()
+    {
+        using var world = new OdpWorld();
+        var pages = new List<(int Page, string? Cookie)>();
+        world.Rows.Mock.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_ipright"), It.IsAny<CancellationToken>()))
+            .Returns((QueryExpression q, CancellationToken _) =>
+            {
+                pages.Add((q.PageInfo.PageNumber, q.PageInfo.PagingCookie));
+                return Task.FromResult(pages.Count == 1
+                    ? new EntityCollection([RightRow(Right, WatchedNumber)]) { MoreRecords = true, PagingCookie = "next" }
+                    : new EntityCollection([RightRow(SecondRight, "99000002")]));
+            });
+
+        await world.RunAsync();
+
+        pages.Should().Equal((1, null), (2, "next"));
+        world.Office.Numbers.Should().Equal(WatchedNumber, "99000002");
+    }
+
     // ── Cursor ───────────────────────────────────────────────────────────────────────────────────────────────────
 
     [Fact]
@@ -300,13 +412,15 @@ public class OdpPollerJobTests
         var time = new InstantTime();
         var body = Transactions(WatchedNumber, ("MCTNF", "2026-09-30"));
         using var closed = Answering(new OdpWorld(candidates: new UnavailableCandidateStore(), cache: cache, time: time), body);
-        closed.Rights.Add(RightRow(SecondRight, "99000002"));
+        for (var i = 2; i <= 5; i++)
+            closed.Rights.Add(RightRow(Guid.Parse($"50200000-0000-4000-8000-{i:D12}"), $"9900000{i}"));
+        closed.Office.Answer = request => FakeOffice.Json(Transactions(request.RequestUri!.Segments[^2].TrimEnd('/'), ("MCTNF", "2026-09-30")));
 
         var result = await closed.RunAsync();
 
         result.Success.Should().BeFalse();
         Code(result).Should().Be("connector.store_unavailable");
-        closed.Office.Requests.Should().ContainSingle("the run stops");
+        closed.Office.Requests.Should().HaveCount(3, "the run stops after three rights in a row could not be stored");
 
         using var open = Answering(new OdpWorld(cache: cache, time: time), body);
         await open.RunAsync();

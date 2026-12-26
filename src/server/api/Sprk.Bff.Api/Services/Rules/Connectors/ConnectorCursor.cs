@@ -12,9 +12,17 @@ namespace Sprk.Bff.Api.Services.Rules.Connectors;
 internal sealed record ConnectorCursor(DateOnly Since, IReadOnlyList<string> Seen);
 
 /// <summary>Where a connector's run stands between runs.</summary>
-/// <param name="ResumeAfter">The last right the previous run finished when it stopped early; the next run starts after it. Null: from the start.</param>
+/// <param name="ResumeAfter">The last right tried by a run that did not get round them all; the next run starts after it. Null: from the start.</param>
 /// <param name="NotBefore">The office asked for no request before this time (429). Null: no wait.</param>
 internal sealed record ConnectorRunState(Guid? ResumeAfter, DateTimeOffset? NotBefore);
+
+/// <summary>An office code the signal map does not place, as the connector has met it. No right and no number.</summary>
+/// <param name="Code">The office's code.</param>
+/// <param name="Count">Events with the code, each counted once.</param>
+/// <param name="FirstSeen">The day a run first met it.</param>
+/// <param name="LastSeen">The day a run last met it.</param>
+/// <param name="Scopes">The kinds of right (<c>IpType|FilingTypeCode</c>) it was not placed for.</param>
+internal sealed record UnmappedCode(string Code, int Count, DateOnly FirstSeen, DateOnly LastSeen, IReadOnlyList<string> Scopes);
 
 /// <summary>
 /// spaarke-rules-engine-r1 task 502: the cursors of the office connectors (ODP; task 503 TSDR reuses it), in the distributed cache with no
@@ -53,6 +61,24 @@ internal sealed class ConnectorCursorStore
 
     internal Task WriteRunStateAsync(string connectorId, ConnectorRunState state, CancellationToken ct) =>
         _cache.SetAsync(Tenant, Resource, RunKey(connectorId), Version, state, ct: ct);
+
+    /// <summary>The connector's unmapped codes: what content curation has to place.</summary>
+    internal async Task<IReadOnlyList<UnmappedCode>> ReadUnmappedAsync(string connectorId, CancellationToken ct) =>
+        await _cache.GetAsync<List<UnmappedCode>>(Tenant, Resource, UnmappedKey(connectorId), Version, ct: ct).ConfigureAwait(false) ?? [];
+
+    internal Task WriteUnmappedAsync(string connectorId, List<UnmappedCode> codes, CancellationToken ct) =>
+        _cache.SetAsync(Tenant, Resource, UnmappedKey(connectorId), Version, codes, ct: ct);
+
+    /// <summary>The keys of a right's unplaced events already counted in the unmapped list.</summary>
+    internal async Task<IReadOnlyList<string>> ReadCountedAsync(string connectorId, Guid rightId, CancellationToken ct) =>
+        await _cache.GetAsync<List<string>>(Tenant, Resource, CountedKey(connectorId, rightId), Version, ct: ct).ConfigureAwait(false) ?? [];
+
+    internal Task WriteCountedAsync(string connectorId, Guid rightId, List<string> keys, CancellationToken ct) =>
+        _cache.SetAsync(Tenant, Resource, CountedKey(connectorId, rightId), Version, keys, ct: ct);
+
+    private static string UnmappedKey(string connectorId) => $"{connectorId}:unmapped";
+
+    private static string CountedKey(string connectorId, Guid rightId) => $"{connectorId}:counted:{rightId:N}";
 
     private static string RightKey(string connectorId, Guid rightId) => $"{connectorId}:right:{rightId:N}";
 

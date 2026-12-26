@@ -8,11 +8,19 @@ namespace Sprk.Bff.Api.Services.Rules.Connectors;
 /// Task 503 (TSDR) reuses it with its own fetch and mapping.
 /// </summary>
 /// <remarks>
-/// <para><b>Cursor.</b> An event's key is recorded only when the intake took it (created, merged or unchanged). An unavailable store ends the
-/// run and leaves the right's cursor as it was. An unmapped or refused event is not recorded, so it is offered again; a later content release
-/// that maps the code picks it up.</para>
+/// <para><b>Cursor.</b> An event's key is recorded only when the intake took it (created, merged or unchanged). A right the store could not
+/// take keeps its cursor as it was. An unmapped or refused event is not recorded, so it is offered again; a later content release that maps
+/// the code picks it up.</para>
+/// <para><b>One right does not stop the rest.</b> A right that cannot be read, mapped or stored is counted and the run goes on;
+/// <see cref="ConnectorLimits.MaxConsecutiveFailures"/> of them in a row end it. A right with nothing to submit neither adds to nor clears
+/// the "not stored" count, and while the store has refused and never taken anything, no right's first window is fixed.</para>
+/// <para><b>Progress.</b> The resume point (the last right tried) is saved after every right, so a run that is cancelled or lost goes on
+/// where it got to. A run also ends at <see cref="ConnectorLimits.MaxRunTime"/>, ahead of the scheduler's own limit.</para>
+/// <para><b>Unmapped codes.</b> Each office code the signal map does not place is kept in one list per connector
+/// (<see cref="ConnectorCursorStore.ReadUnmappedAsync"/>), each event counted once, until the code maps.</para>
 /// <para><b>429.</b> One retry per run, after the wait the office names (never less than <see cref="ConnectorLimits.MinRetryDelay"/>); a second 429, or a
-/// wait longer than <see cref="ConnectorLimits.MaxInlineRetryWait"/>, ends the run and the next run waits it out.</para>
+/// wait longer than <see cref="ConnectorLimits.MaxInlineRetryWait"/>, ends the run and the next run waits it out, at most
+/// <see cref="MaxStoredWait"/>.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: the sweeps page Dataverse rows and write through the engine
 /// writer; <c>OfficeNoticeProcessor</c> handles one email. (2) Extension: neither polls an outside feed with a cursor and a back-off.
 /// (3) Cost of doing nothing: 502 and 503 each write this loop, and their cursor and 429 rules drift.</para>
@@ -25,6 +33,23 @@ internal sealed class ConnectorPoller
     internal const string StoreUnavailableCode = "connector.store_unavailable";
     internal const string CursorUnavailableCode = "connector.cursor_unavailable";
     internal const string TooManyFailuresCode = "connector.too_many_failures";
+    internal const string TimeLimitCode = "connector.time_limit";
+    internal const string AllNoRecordCode = "connector.all_no_record";
+    internal const string SecureCheckFailedCode = "connector.secure_check_failed";
+
+    /// <summary>A run of at least this many requests, every one answered "no record", did not succeed: the office's API may have changed.</summary>
+    internal const int AllNoRecordMinimum = 5;
+
+    /// <summary>The most codes a connector's unmapped list holds.</summary>
+    internal const int MaxUnmappedListed = 200;
+
+    /// <summary>The longest wait kept for the next run, whatever the office asks for.</summary>
+    internal static readonly TimeSpan MaxStoredWait = TimeSpan.FromHours(24);
+
+    /// <summary>A wait longer than this is logged as a warning.</summary>
+    private static readonly TimeSpan LongWait = TimeSpan.FromHours(1);
+
+    private static readonly TimeSpan CancelledSaveTimeout = TimeSpan.FromSeconds(5);
 
     private readonly ConnectorCursorStore _cursors;
     private readonly CandidateIntake _intake;
@@ -60,6 +85,7 @@ internal sealed class ConnectorPoller
         if (assets.Count == 0)
             return summary;
 
+        var started = _time.GetTimestamp();
         ConnectorRunState state;
         try
         {
@@ -90,18 +116,86 @@ internal sealed class ConnectorPoller
                 ordered = [.. ordered.Skip(start), .. ordered.Take(start)];
         }
 
-        var lastDone = state.ResumeAfter;
-        DateTimeOffset? waitUntil = null;
-        var retried = false;
-        var consecutiveFailures = 0;
+        var run = new Progress(connectorId, limits, started, summary) { ResumeAfter = state.ResumeAfter };
+        try
+        {
+            await PollAsync(run, ordered, fetch, map, ct).ConfigureAwait(false);
+            await WriteFirstWindowsAsync(run, ct).ConfigureAwait(false);
+            await SaveRunStateAsync(run, summary.StopCode is null ? null : run.ResumeAfter, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            await SaveAfterCancellationAsync(run).ConfigureAwait(false);
+            throw;
+        }
 
+        Judge(summary);
+        return summary;
+    }
+
+    /// <summary>What one run carries from right to right.</summary>
+    private sealed class Progress(string connectorId, ConnectorLimits limits, long started, ConnectorPollSummary summary)
+    {
+        public string ConnectorId { get; } = connectorId;
+
+        public ConnectorLimits Limits { get; } = limits;
+
+        public long Started { get; } = started;
+
+        public ConnectorPollSummary Summary { get; } = summary;
+
+        /// <summary>The last right tried.</summary>
+        public Guid? ResumeAfter { get; set; }
+
+        public DateTimeOffset? NotBefore { get; set; }
+
+        public bool Retried { get; set; }
+
+        /// <summary>Rights in a row that could not be read or mapped.</summary>
+        public int Failures { get; set; }
+
+        /// <summary>Rights that could not be stored since the store last took an event.</summary>
+        public int Unstored { get; set; }
+
+        public bool StoreTook { get; set; }
+
+        /// <summary>First windows of rights with nothing taken, held until it is known that the store is not simply absent.</summary>
+        public List<(Guid RightId, ConnectorCursor Cursor)> FirstWindows { get; } = [];
+
+        /// <summary>The codes met unplaced in this run, with the kind of right: they stay on the list.</summary>
+        public HashSet<(string Code, string Scope)> Unplaced { get; } = [];
+
+        public bool UnmappedListFull { get; set; }
+    }
+
+    private enum Taken
+    {
+        Done,
+        NotStored,
+        CursorFault,
+    }
+
+    private async Task PollAsync(
+        Progress run,
+        IReadOnlyList<WatchedAsset> ordered,
+        Func<WatchedAsset, CancellationToken, Task<ConnectorFetch>> fetch,
+        Func<WatchedAsset, OfficeEvent, CandidateSource, CandidateSignal?> map,
+        CancellationToken ct)
+    {
+        var (connectorId, limits, summary) = (run.ConnectorId, run.Limits, run.Summary);
         foreach (var asset in ordered)
         {
             ct.ThrowIfCancellationRequested();
             if (summary.Requests >= limits.MaxRequestsPerRun)
             {
                 summary.StopCode = RequestLimitCode;
-                break;
+                return;
+            }
+
+            if (_time.GetElapsedTime(run.Started) >= limits.MaxRunTime)
+            {
+                summary.StopCode = TimeLimitCode;
+                return;
             }
 
             ConnectorCursor? stored;
@@ -112,61 +206,72 @@ internal sealed class ConnectorPoller
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 CursorFault(summary, ex);
-                break;
+                return;
             }
 
-            var answer = await fetch(asset, ct).ConfigureAwait(false);
-            summary.Requests++;
-
-            if (answer.State == ConnectorFetchState.RateLimited)
+            ConnectorFetch answer;
+            try
             {
-                var wait = RetryWait(answer, limits);
-                if (!retried && summary.Requests < limits.MaxRequestsPerRun && wait <= limits.MaxInlineRetryWait)
-                {
-                    retried = true;
-                    _logger.LogInformation("[RULES-CONNECTOR] {Connector}: rate limited; one retry after {Seconds} s.", connectorId, (int)wait.TotalSeconds);
-                    await Task.Delay(wait, _time, ct).ConfigureAwait(false);
-                    answer = await fetch(asset, ct).ConfigureAwait(false);
-                    summary.Requests++;
-                }
+                summary.Requests++;
+                answer = await fetch(asset, ct).ConfigureAwait(false);
 
                 if (answer.State == ConnectorFetchState.RateLimited)
                 {
-                    summary.StopCode = RateLimitedCode;
-                    waitUntil = _time.GetUtcNow() + RetryWait(answer, limits);
-                    break;
+                    var wait = RetryWait(answer, limits);
+                    if (!run.Retried && summary.Requests < limits.MaxRequestsPerRun && wait <= limits.MaxInlineRetryWait
+                        && _time.GetElapsedTime(run.Started) + wait < limits.MaxRunTime)
+                    {
+                        run.Retried = true;
+                        run.NotBefore = _time.GetUtcNow() + wait; // kept if the run is cancelled during the wait
+                        _logger.LogInformation("[RULES-CONNECTOR] {Connector}: rate limited; one retry after {Seconds} s.", connectorId, (int)wait.TotalSeconds);
+                        await Task.Delay(wait, _time, ct).ConfigureAwait(false);
+                        run.NotBefore = null;
+                        summary.Requests++;
+                        answer = await fetch(asset, ct).ConfigureAwait(false);
+                    }
                 }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                // The type only: a message can quote the number.
+                _logger.LogWarning("[RULES-CONNECTOR] {Connector}: right {RightId} not read ({ExceptionType}).", connectorId, asset.RightId, ex.GetType().Name);
+                if (!await FailedAsync(run, asset.RightId, ct).ConfigureAwait(false))
+                    return;
+                continue;
+            }
+
+            if (answer.State == ConnectorFetchState.RateLimited)
+            {
+                if (answer.RetryAfter is { } asked && asked > LongWait)
+                    _logger.LogWarning("[RULES-CONNECTOR] {Connector}: the office asked for a wait of {Minutes} min.", connectorId, (long)asked.TotalMinutes);
+                summary.StopCode = RateLimitedCode;
+                run.NotBefore = _time.GetUtcNow() + RetryWait(answer, limits);
+                return;
             }
 
             if (answer.State == ConnectorFetchState.KeyRefused)
             {
                 summary.StopCode = answer.Code;
-                break;
+                return;
             }
 
             if (answer.State == ConnectorFetchState.NoRecord)
             {
                 summary.NoRecord++;
-                consecutiveFailures = 0;
-                lastDone = asset.RightId;
+                run.Failures = 0;
+                if (!await TriedAsync(run, asset.RightId, ct).ConfigureAwait(false))
+                    return;
                 continue;
             }
 
             if (answer.State != ConnectorFetchState.Ok)
             {
-                summary.Failed++;
                 _logger.LogWarning("[RULES-CONNECTOR] {Connector}: right {RightId} not read ({Code}).", connectorId, asset.RightId, answer.Code);
-                lastDone = asset.RightId;
-                if (++consecutiveFailures >= limits.MaxConsecutiveFailures)
-                {
-                    summary.StopCode = TooManyFailuresCode;
-                    break;
-                }
-
+                if (!await FailedAsync(run, asset.RightId, ct).ConfigureAwait(false))
+                    return;
                 continue;
             }
 
-            consecutiveFailures = 0;
             if (answer.Malformed > 0)
             {
                 summary.Malformed += answer.Malformed;
@@ -174,45 +279,145 @@ internal sealed class ConnectorPoller
                     connectorId, asset.RightId, answer.Malformed);
             }
 
-            if (!await TakeAsync(connectorId, asset, stored, answer.Events, map, limits, summary, ct).ConfigureAwait(false))
-                break;
+            Taken taken;
+            try
+            {
+                taken = await TakeAsync(run, asset, stored, answer.Events, map, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                _logger.LogWarning("[RULES-CONNECTOR] {Connector}: right {RightId} not mapped ({ExceptionType}).", connectorId, asset.RightId, ex.GetType().Name);
+                if (!await FailedAsync(run, asset.RightId, ct).ConfigureAwait(false))
+                    return;
+                continue;
+            }
 
-            summary.Polled++;
-            lastDone = asset.RightId;
+            if (taken == Taken.CursorFault)
+                return;
+
+            run.Failures = 0;
+            if (taken == Taken.NotStored)
+            {
+                summary.NotStored++;
+                if (++run.Unstored >= limits.MaxConsecutiveFailures)
+                {
+                    run.ResumeAfter = asset.RightId;
+                    summary.StopCode = StoreUnavailableCode;
+                    return;
+                }
+            }
+            else
+            {
+                summary.Polled++;
+            }
+
+            if (!await TriedAsync(run, asset.RightId, ct).ConfigureAwait(false))
+                return;
+        }
+    }
+
+    /// <summary>Counts a right that could not be read or mapped. False ends the run.</summary>
+    private async Task<bool> FailedAsync(Progress run, Guid rightId, CancellationToken ct)
+    {
+        run.Summary.Failed++;
+        if (++run.Failures >= run.Limits.MaxConsecutiveFailures)
+        {
+            run.ResumeAfter = rightId;
+            run.Summary.StopCode = TooManyFailuresCode;
+            return false;
         }
 
+        return await TriedAsync(run, rightId, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Saves the resume point past a right. False ends the run.</summary>
+    private Task<bool> TriedAsync(Progress run, Guid rightId, CancellationToken ct)
+    {
+        run.ResumeAfter = rightId;
+        return SaveRunStateAsync(run, rightId, ct);
+    }
+
+    private async Task<bool> SaveRunStateAsync(Progress run, Guid? resumeAfter, CancellationToken ct)
+    {
         try
         {
-            await _cursors.WriteRunStateAsync(
-                connectorId, new ConnectorRunState(summary.StopCode is null ? null : lastDone, waitUntil), ct).ConfigureAwait(false);
+            await _cursors.WriteRunStateAsync(run.ConnectorId, new ConnectorRunState(resumeAfter, run.NotBefore), ct).ConfigureAwait(false);
+            return true;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            CursorFault(summary, ex);
+            CursorFault(run.Summary, ex);
+            return false;
         }
-
-        return summary;
     }
 
-    /// <summary>The wait after a 429: what the office asked for, never less than the connector's least wait.</summary>
-    private static TimeSpan RetryWait(ConnectorFetch answer, ConnectorLimits limits) =>
-        answer.RetryAfter is { } asked && asked > limits.MinRetryDelay ? asked : limits.MinRetryDelay;
+    /// <summary>The run's own token is cancelled, so the progress is saved under a short one of its own.</summary>
+    private async Task SaveAfterCancellationAsync(Progress run)
+    {
+        using var bounded = new CancellationTokenSource(CancelledSaveTimeout);
+        try
+        {
+            await SaveRunStateAsync(run, run.ResumeAfter, bounded.Token).ConfigureAwait(false);
+            await WriteFirstWindowsAsync(run, bounded.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            _logger.LogWarning("[RULES-CONNECTOR] {Connector}: progress not saved in time after a cancellation.", run.ConnectorId);
+        }
+    }
 
-    /// <summary>Submits a right's new events and moves its cursor. False ends the run; the cursor is then as it was.</summary>
-    private async Task<bool> TakeAsync(
-        string connectorId,
+    private async Task WriteFirstWindowsAsync(Progress run, CancellationToken ct)
+    {
+        // A store that took nothing and refused something may not be there at all: no window is fixed against it.
+        if (run.Summary.NotStored > 0 && !run.StoreTook)
+            return;
+
+        try
+        {
+            foreach (var (rightId, cursor) in run.FirstWindows)
+                await _cursors.WriteAsync(run.ConnectorId, rightId, cursor, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            CursorFault(run.Summary, ex);
+        }
+    }
+
+    /// <summary>A run that went as far as it meant to can still not have succeeded.</summary>
+    private static void Judge(ConnectorPollSummary summary)
+    {
+        if (summary.StopCode is not (null or RequestLimitCode or TimeLimitCode))
+            return;
+        if (summary.NotStored > 0)
+            summary.StopCode = StoreUnavailableCode;
+        else if (summary.Requests >= AllNoRecordMinimum && summary.NoRecord == summary.Requests)
+            summary.StopCode = AllNoRecordCode;
+    }
+
+    /// <summary>The wait after a 429: what the office asked for, never less than the connector's least wait nor more than the longest kept.</summary>
+    private static TimeSpan RetryWait(ConnectorFetch answer, ConnectorLimits limits)
+    {
+        var wait = answer.RetryAfter is { } asked && asked > limits.MinRetryDelay ? asked : limits.MinRetryDelay;
+        return wait > MaxStoredWait ? MaxStoredWait : wait;
+    }
+
+    /// <summary>Submits a right's new events and moves its cursor. Unless it is done, the cursor is as it was.</summary>
+    private async Task<Taken> TakeAsync(
+        Progress run,
         WatchedAsset asset,
         ConnectorCursor? stored,
         IReadOnlyList<OfficeEvent> events,
         Func<WatchedAsset, OfficeEvent, CandidateSource, CandidateSignal?> map,
-        ConnectorLimits limits,
-        ConnectorPollSummary summary,
         CancellationToken ct)
     {
+        var (connectorId, summary) = (run.ConnectorId, run.Summary);
         var today = DateOnly.FromDateTime(_time.GetUtcNow().UtcDateTime);
-        var since = stored?.Since ?? today.AddDays(-limits.InitialLookbackDays);
+        var since = stored?.Since ?? today.AddDays(-run.Limits.InitialLookbackDays);
         var seen = new HashSet<string>(stored?.Seen ?? [], StringComparer.Ordinal);
-        var changed = stored is null;
+        var took = false;
+        var unavailable = false;
+        var unplaced = new List<(string Code, string Key)>();
+        var placed = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var officeEvent in events.OrderBy(e => e.Date).ThenBy(e => e.Code, StringComparer.Ordinal))
         {
@@ -231,8 +436,13 @@ internal sealed class ConnectorPoller
             if (map(asset, officeEvent, source) is not { } signal)
             {
                 summary.AddUnmapped(officeEvent.Code);
+                unplaced.Add((officeEvent.Code, key));
                 continue;
             }
+
+            placed.Add(officeEvent.Code);
+            if (unavailable)
+                continue; // the rest are still looked at for codes the map does not place
 
             var result = await _intake.SubmitAsync(signal, ct).ConfigureAwait(false);
             switch (result.State)
@@ -251,28 +461,118 @@ internal sealed class ConnectorPoller
                     _logger.LogWarning("[RULES-CONNECTOR] {Connector}: right {RightId}: an event was refused ({Code}).", connectorId, asset.RightId, result.Code);
                     continue;
                 default:
-                    summary.StopCode = StoreUnavailableCode;
-                    return false;
+                    unavailable = true;
+                    continue;
             }
 
             seen.Add(key);
-            changed = true;
+            took = true;
+            run.StoreTook = true;
+            run.Unstored = 0;
         }
-
-        if (!changed)
-            return true;
 
         try
         {
-            await _cursors.WriteAsync(connectorId, asset.RightId, new ConnectorCursor(since, [.. seen.Order(StringComparer.Ordinal)]), ct)
-                .ConfigureAwait(false);
-            return true;
+            await RecordUnmappedAsync(run, asset, unplaced, placed, today, ct).ConfigureAwait(false);
+            if (unavailable)
+                return Taken.NotStored;
+            if (stored is not null && !took)
+                return Taken.Done;
+
+            var cursor = new ConnectorCursor(since, [.. seen.Order(StringComparer.Ordinal)]);
+            if (!took && !run.StoreTook)
+                run.FirstWindows.Add((asset.RightId, cursor));
+            else
+                await _cursors.WriteAsync(connectorId, asset.RightId, cursor, ct).ConfigureAwait(false);
+            return Taken.Done;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             CursorFault(summary, ex);
-            return false;
+            return Taken.CursorFault;
         }
+    }
+
+    /// <summary>
+    /// Keeps the connector's unmapped list: a code is added with the events not yet counted for this right, and leaves the list once it maps
+    /// for every kind of right it was unplaced for. The list is written before the right's counted keys, so a loss between counts again.
+    /// </summary>
+    private async Task RecordUnmappedAsync(
+        Progress run,
+        WatchedAsset asset,
+        IReadOnlyList<(string Code, string Key)> unplaced,
+        IReadOnlySet<string> placed,
+        DateOnly today,
+        CancellationToken ct)
+    {
+        if (unplaced.Count == 0 && placed.Count == 0)
+            return;
+
+        // The kind of right, as the signal map scopes its entries: two codes and no id.
+        var scope = FormattableString.Invariant($"{asset.IpType}|{asset.FilingTypeCode}");
+        foreach (var (code, _) in unplaced)
+            run.Unplaced.Add((code, scope));
+
+        var list = (await _cursors.ReadUnmappedAsync(run.ConnectorId, ct).ConfigureAwait(false))
+            .ToDictionary(c => c.Code, StringComparer.Ordinal);
+        var changed = false;
+
+        foreach (var code in placed)
+        {
+            if (run.Unplaced.Contains((code, scope)) || !list.TryGetValue(code, out var entry) || !entry.Scopes.Contains(scope))
+                continue;
+
+            var left = entry.Scopes.Where(s => s != scope).ToList();
+            if (left.Count == 0)
+                list.Remove(code);
+            else
+                list[code] = entry with { Scopes = left };
+            changed = true;
+        }
+
+        var counted = new HashSet<string>(StringComparer.Ordinal);
+        var countedGrew = false;
+        if (unplaced.Count > 0)
+        {
+            counted.UnionWith(await _cursors.ReadCountedAsync(run.ConnectorId, asset.RightId, ct).ConfigureAwait(false));
+            foreach (var group in unplaced.GroupBy(u => u.Code, StringComparer.Ordinal))
+            {
+                var keys = group.Select(u => u.Key).Distinct(StringComparer.Ordinal).ToList();
+                if (list.TryGetValue(group.Key, out var entry))
+                {
+                    var next = entry with
+                    {
+                        Count = entry.Count + keys.Count(k => !counted.Contains(k)),
+                        LastSeen = today,
+                        Scopes = entry.Scopes.Contains(scope) ? entry.Scopes : [.. entry.Scopes, scope],
+                    };
+                    changed |= next != entry;
+                    list[group.Key] = next;
+                }
+                else if (list.Count < MaxUnmappedListed)
+                {
+                    list[group.Key] = new UnmappedCode(group.Key, keys.Count, today, today, [scope]);
+                    changed = true;
+                    _logger.LogWarning("[RULES-CONNECTOR] {Connector}: a code the signal map does not place is new to the unmapped list: {Code}.",
+                        run.ConnectorId, group.Key);
+                }
+                else
+                {
+                    if (!run.UnmappedListFull)
+                        _logger.LogWarning("[RULES-CONNECTOR] {Connector}: the unmapped list is full; further codes are not kept.", run.ConnectorId);
+                    run.UnmappedListFull = true;
+                    continue;
+                }
+
+                foreach (var key in keys)
+                    countedGrew |= counted.Add(key);
+            }
+        }
+
+        if (changed)
+            await _cursors.WriteUnmappedAsync(run.ConnectorId, [.. list.Values.OrderBy(c => c.Code, StringComparer.Ordinal)], ct).ConfigureAwait(false);
+        if (countedGrew)
+            await _cursors.WriteCountedAsync(run.ConnectorId, asset.RightId, [.. counted.Order(StringComparer.Ordinal)], ct).ConfigureAwait(false);
     }
 
     private ConnectorPollSummary CursorFault(ConnectorPollSummary summary, Exception ex)

@@ -17,6 +17,7 @@ using Spaarke.Dataverse;
 using Spaarke.Scheduling;
 using Sprk.Bff.Api.Infrastructure.Cache;
 using Sprk.Bff.Api.Infrastructure.DI;
+using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Rules.Connectors.Odp;
 using Sprk.Bff.Api.Services.Rules.Intake.Gate;
 using Sprk.Bff.Api.Services.Rules.Intake.OfficeNotice;
@@ -39,6 +40,10 @@ internal sealed class OdpWorld : IDisposable
 
     internal static readonly Guid Right = Guid.Parse("50200000-0000-4000-8000-000000000001");
     internal static readonly Guid SecondRight = Guid.Parse("50200000-0000-4000-8000-000000000002");
+
+    internal static readonly Guid SecureUnit = Guid.Parse("50200000-0000-4000-8000-0000000000b1");
+    internal static readonly Guid SecureTeam = Guid.Parse("50200000-0000-4000-8000-0000000000b2");
+    internal static readonly Guid OrdinaryTeam = Guid.Parse("50200000-0000-4000-8000-0000000000b3");
 
     private readonly ServiceProvider _provider;
 
@@ -65,9 +70,20 @@ internal sealed class OdpWorld : IDisposable
         rows.Mock.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_ipright"), It.IsAny<CancellationToken>()))
             .Returns((QueryExpression q, CancellationToken _) =>
             {
+                // The watched-rights query joins the office; without a join it is the secure walk reading a parent right.
+                if (q.LinkEntities.Count == 0)
+                    return Task.FromResult(ParentRows(q));
                 RightQueries.Enqueue(q);
                 return Task.FromResult(new EntityCollection(Rights.ToList()));
             });
+        rows.Mock.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_ipfamily"), It.IsAny<CancellationToken>()))
+            .Returns((QueryExpression q, CancellationToken _) => Task.FromResult(ParentRows(q)));
+        rows.Mock.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "businessunit"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new EntityCollection(SecureUnits.ToList()));
+        rows.Mock.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "team"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new EntityCollection(SecureTeams.ToList()));
+        SecureUnits.Add(new Entity("businessunit", SecureUnit));
+        SecureTeams.Add(new Entity("team", SecureTeam));
         Rights.Add(RightRow(Right, WatchedNumber));
 
         Secrets.Setup(s => s.GetSecretAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -90,6 +106,10 @@ internal sealed class OdpWorld : IDisposable
         services.AddSingleton(Secrets.Object);
         services.AddSingleton(Candidates);
         services.AddRulesModule();
+        // ExternalAccessModule's registration in the host; the secure check reads through it and writes no share.
+        services.AddScoped(sp => new SecureChildShareSynchronizer(
+            sp.GetRequiredService<IGenericEntityService>(), Mock.Of<IDataverseRecordShareService>(MockBehavior.Strict), null!,
+            sp.GetRequiredService<IConfiguration>(), NullLogger<SecureChildShareSynchronizer>.Instance));
         services.AddScoped<OfficeReleaseLoad>(_ => _ =>
         {
             ReleaseLoads++;
@@ -112,6 +132,19 @@ internal sealed class OdpWorld : IDisposable
     internal List<Entity> Rights { get; } = [];
 
     internal ConcurrentQueue<QueryExpression> RightQueries { get; } = new();
+
+    /// <summary>The families and parent rights the secure walk can read.</summary>
+    internal List<Entity> Parents { get; } = [];
+
+    internal List<Entity> SecureUnits { get; } = [];
+
+    internal List<Entity> SecureTeams { get; } = [];
+
+    private EntityCollection ParentRows(QueryExpression query)
+    {
+        var ids = query.Criteria.Conditions.SelectMany(c => c.Values).OfType<Guid>().ToHashSet();
+        return new EntityCollection(Parents.Where(p => p.LogicalName == query.EntityName && ids.Contains(p.Id)).ToList());
+    }
 
     internal Mock<SecretClient> Secrets { get; } = new(MockBehavior.Strict);
 
@@ -139,6 +172,8 @@ internal sealed class OdpWorld : IDisposable
     {
         ["sprk_applicationnumbernorm"] = number,
         ["sprk_iptype"] = new OptionSetValue(ipType),
+        ["sprk_issecure"] = false,
+        ["owningteam"] = new EntityReference("team", OrdinaryTeam),
     };
 
     internal static string Fixture(string name) =>
@@ -164,6 +199,9 @@ internal sealed class InstantTime : TimeProvider
 
     public override DateTimeOffset GetUtcNow() => _now;
 
+    /// <summary>A delay is recorded but never ends by itself: only its cancellation does.</summary>
+    internal bool Frozen { get; set; }
+
     public override long GetTimestamp() => _now.Ticks;
 
     public override long TimestampFrequency => TimeSpan.TicksPerSecond;
@@ -171,6 +209,8 @@ internal sealed class InstantTime : TimeProvider
     public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
     {
         Delays.Add(dueTime);
+        if (Frozen)
+            return System.CreateTimer(callback, state, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         _now += dueTime;
         return System.CreateTimer(callback, state, TimeSpan.Zero, Timeout.InfiniteTimeSpan);
     }

@@ -33,7 +33,6 @@ internal sealed class OdpPollerService
 {
     internal const string ConnectorId = "uspto-odp";
 
-    internal const string KeyNotConfiguredCode = "odp.key_not_configured";
     internal const string KeyUnavailableCode = "odp.key_unavailable";
     internal const string KeyUnusableCode = "odp.key_unusable";
     internal const string NoSignalMapCode = "odp.no_signal_map";
@@ -86,23 +85,21 @@ internal sealed class OdpPollerService
             if (OdpPollerSwitch.Of(await _settings.ReadCurrentAsync(ct).ConfigureAwait(false)) is { } off)
                 return OdpPollReport.Off(off);
 
-            if (_options.ApiKeySecretName is not { } secretName || string.IsNullOrWhiteSpace(secretName))
-                return OdpPollReport.Blocked(KeyNotConfiguredCode);
-
             // With no signal map nothing could be placed, so nothing is asked.
             if (_maps.Publish(await _load(ct).ConfigureAwait(false)) is not { } resolver)
                 return OdpPollReport.Blocked(NoSignalMapCode);
 
-            var assets = await _rights.ReadAsync(OdpEventMapper.Office, WatchedIpTypes, ct).ConfigureAwait(false);
+            var watched = await _rights.ReadAsync(OdpEventMapper.Office, WatchedIpTypes, ct).ConfigureAwait(false);
             var interval = _options.MinRequestInterval;
             var key = string.Empty;
 
             var summary = await _poller.RunAsync(
                 ConnectorId,
-                assets,
+                watched.Assets,
                 async token =>
                 {
-                    (key, var problem) = await ReadKeyAsync(secretName.Trim(), token).ConfigureAwait(false);
+                    // Present: an enabled connector with no secret name does not get past the startup check.
+                    (key, var problem) = await ReadKeyAsync(_options.ApiKeySecretName!.Trim(), token).ConfigureAwait(false);
                     return problem;
                 },
                 (asset, token) => _client.GetTransactionsAsync(asset.Number, key, interval, token),
@@ -110,6 +107,9 @@ internal sealed class OdpPollerService
                 _options.Limits,
                 ct).ConfigureAwait(false);
 
+            summary.LeftOut = watched.LeftOut;
+            if (watched.CheckFailed)
+                summary.RecordCheckFailed();
             return new OdpPollReport(null, summary, summary.Success);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)

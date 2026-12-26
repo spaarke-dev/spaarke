@@ -1,4 +1,6 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
+using OpenTelemetry.Instrumentation.Http;
 using Spaarke.Scheduling;
 using Sprk.Bff.Api.Services.Rules.Connectors;
 using Sprk.Bff.Api.Services.Rules.Connectors.Odp;
@@ -19,7 +21,18 @@ public static partial class RulesModule
     static partial void AddConnectors(IServiceCollection services)
     {
         services.AddOptions<OdpPollerOptions>()
-            .BindConfiguration(OdpPollerOptions.SectionName);
+            // The other settings are read only when the flag asks for the connector: a bad value in one that is off cannot stop the host.
+            .Configure<IConfiguration>((options, configuration) =>
+            {
+                var section = configuration.GetSection(OdpPollerOptions.SectionName);
+                if (section["Enabled"] is { } flag && !string.IsNullOrWhiteSpace(flag)
+                    && !string.Equals(flag.Trim(), bool.FalseString, StringComparison.OrdinalIgnoreCase))
+                {
+                    section.Bind(options);
+                }
+            })
+            .ValidateOnStart();
+        services.AddSingleton<IValidateOptions<OdpPollerOptions>, OdpPollerOptionsValidator>();
 
         services.TryAddSingleton(TimeProvider.System);
 
@@ -32,6 +45,16 @@ public static partial class RulesModule
             })
             .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false })
             .RemoveAllLoggers();
+
+        // The request path carries the application number and the HTTP instrumentation records the URL, so calls to the office's host are
+        // left out of traces. PostConfigure, keeping any filter already set: every other host is traced as before.
+        var officeHost = new Uri(OdpClient.BaseAddress).Host;
+        services.PostConfigure<HttpClientTraceInstrumentationOptions>(options =>
+        {
+            var earlier = options.FilterHttpRequestMessage;
+            options.FilterHttpRequestMessage = request =>
+                !string.Equals(request.RequestUri?.Host, officeHost, StringComparison.OrdinalIgnoreCase) && (earlier?.Invoke(request) ?? true);
+        });
 
         // A singleton: it is the serial queue of the environment's key.
         services.AddSingleton<OdpClient>();

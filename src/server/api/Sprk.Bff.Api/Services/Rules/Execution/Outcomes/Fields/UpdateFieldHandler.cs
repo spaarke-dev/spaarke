@@ -486,29 +486,8 @@ internal sealed class UpdateFieldHandler : IOutcomeHandler
         var row = (await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.FirstOrDefault();
         if (row is null)
             return HeldSecureAnswer.Because("unreadable");
-        if (InheritedAccessPermission.RanksAsRestricted(row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value))
-            return HeldSecureAnswer.Because("restricted");
-
-        // Edge 1: a Restricted parent whose cascade has not reached the event yet.
-        foreach (var (column, parentTable) in lineage.Lookups)
-        {
-            if (row.GetAttributeValue<EntityReference>(column) is not { } parent || parent.Id == Guid.Empty
-                || !InheritedAccessPermission.SourceCarriesColumn(parentTable))
-                continue;
-
-            var parentQuery = new QueryExpression(parentTable)
-            {
-                ColumnSet = new ColumnSet(InheritedAccessPermission.Column),
-                TopCount = 1,
-                NoLock = false,
-            };
-            parentQuery.Criteria.AddCondition(parentTable + "id", ConditionOperator.Equal, parent.Id);
-            var parentRow = (await _dataverse.RetrieveMultipleAsync(parentQuery, ct).ConfigureAwait(false)).Entities.FirstOrDefault();
-            if (parentRow is null)
-                return HeldSecureAnswer.Because("undetermined");
-            if (InheritedAccessPermission.RanksAsRestricted(parentRow.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value))
-                return HeldSecureAnswer.Because("restricted");
-        }
+        if (await RestrictedReasonAsync(_dataverse, lineage, row, ct).ConfigureAwait(false) is { } restricted)
+            return HeldSecureAnswer.Because(restricted);
 
         // Edge 2: a Secure Record business unit whose owner team is missing or ambiguous cannot tell a secure record: fail closed.
         var secureTeam = await _shares.SecureOwnerTeamAsync(ct).ConfigureAwait(false);
@@ -535,6 +514,49 @@ internal sealed class UpdateFieldHandler : IOutcomeHandler
                && await _shares.IsSecureOwnerTeamAsync(team, ct).ConfigureAwait(false)
             ? HeldSecureAnswer.Because("secure")
             : HeldSecureAnswer.NotSecure;
+    }
+
+    /// <summary>
+    /// The Restricted step of <see cref="HeldSecureAsync"/>, for a row already read with its lineage columns and its Access Permission; shared
+    /// with the connectors' watched-rights read (task 502). <c>"restricted"</c> when the row, or a lineage parent it names on a table that
+    /// carries the column, ranks as Restricted; <c>"undetermined"</c> when such a parent does not come back; otherwise <see langword="null"/>.
+    /// A read fault propagates. <paramref name="read"/>, when given, keeps each parent row so rows that share a parent read it once.
+    /// </summary>
+    internal static async Task<string?> RestrictedReasonAsync(
+        IGenericEntityService dataverse, SecureChildLineage.Table lineage, Entity row, CancellationToken ct,
+        IDictionary<(string Table, Guid Id), Entity?>? read = null)
+    {
+        if (InheritedAccessPermission.RanksAsRestricted(row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value))
+            return "restricted";
+
+        // Edge 1: a Restricted parent whose cascade has not reached the row yet.
+        foreach (var (column, parentTable) in lineage.Lookups)
+        {
+            if (row.GetAttributeValue<EntityReference>(column) is not { } parent || parent.Id == Guid.Empty
+                || !InheritedAccessPermission.SourceCarriesColumn(parentTable))
+                continue;
+
+            if (read is null || !read.TryGetValue((parentTable, parent.Id), out var parentRow))
+            {
+                var parentQuery = new QueryExpression(parentTable)
+                {
+                    ColumnSet = new ColumnSet(InheritedAccessPermission.Column),
+                    TopCount = 1,
+                    NoLock = false,
+                };
+                parentQuery.Criteria.AddCondition(parentTable + "id", ConditionOperator.Equal, parent.Id);
+                parentRow = (await dataverse.RetrieveMultipleAsync(parentQuery, ct).ConfigureAwait(false)).Entities.FirstOrDefault();
+                if (read is not null)
+                    read[(parentTable, parent.Id)] = parentRow;
+            }
+
+            if (parentRow is null)
+                return "undetermined";
+            if (InheritedAccessPermission.RanksAsRestricted(parentRow.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value))
+                return "restricted";
+        }
+
+        return null;
     }
 
     private static AllowedField? FieldList(string? field) => FieldAllowList.Find(field);

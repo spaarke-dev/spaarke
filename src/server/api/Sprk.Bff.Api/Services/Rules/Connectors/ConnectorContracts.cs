@@ -53,9 +53,11 @@ internal sealed record ConnectorFetch(
 /// <param name="MinRetryDelay">The wait after a 429 that names none.</param>
 /// <param name="MaxInlineRetryWait">The longest wait spent inside a run; a longer one ends the run and is honoured by the next.</param>
 /// <param name="InitialLookbackDays">How far back the first poll of a right reads.</param>
-/// <param name="MaxConsecutiveFailures">Failed requests in a row that end the run.</param>
+/// <param name="MaxConsecutiveFailures">Rights in a row that cannot be read, mapped or stored that end the run.</param>
+/// <param name="MaxRunTime">No further right is started after this; kept well under the scheduler's own run limit.</param>
 internal sealed record ConnectorLimits(
-    int MaxRequestsPerRun, TimeSpan MinRetryDelay, TimeSpan MaxInlineRetryWait, int InitialLookbackDays, int MaxConsecutiveFailures);
+    int MaxRequestsPerRun, TimeSpan MinRetryDelay, TimeSpan MaxInlineRetryWait, int InitialLookbackDays, int MaxConsecutiveFailures,
+    TimeSpan MaxRunTime);
 
 /// <summary>The counts of one run. Ids, counts and codes only (ADR-015).</summary>
 internal sealed class ConnectorPollSummary
@@ -65,6 +67,9 @@ internal sealed class ConnectorPollSummary
 
     public int Watched { get; set; }
 
+    /// <summary>Watched rights not asked about: secure, Restricted or not determined. Not in <see cref="Watched"/>.</summary>
+    public int LeftOut { get; set; }
+
     public int Requests { get; set; }
 
     public int Polled { get; set; }
@@ -72,6 +77,9 @@ internal sealed class ConnectorPollSummary
     public int NoRecord { get; set; }
 
     public int Failed { get; set; }
+
+    /// <summary>Rights whose events the candidate store could not take; their cursors did not move.</summary>
+    public int NotStored { get; set; }
 
     public int Events { get; set; }
 
@@ -89,15 +97,22 @@ internal sealed class ConnectorPollSummary
 
     public int Malformed { get; set; }
 
-    /// <summary>Why the run ended before every right was polled (<see cref="ConnectorPoller"/> codes), or null.</summary>
+    /// <summary>Why the run ended early or did not succeed (<see cref="ConnectorPoller"/> codes), or null.</summary>
     public string? StopCode { get; set; }
 
     /// <summary>The distinct office codes the signal map did not place (the office's public codes), for content curation.</summary>
     public IReadOnlyCollection<string> UnmappedCodes => _unmappedCodes;
 
-    /// <summary>A run that stopped at its request bound, or waits out a delay, is healthy; anything lost or left unread is not.</summary>
-    public bool Success => StopCode is null or ConnectorPoller.RequestLimitCode or ConnectorPoller.WaitingCode
-        && Failed == 0 && Malformed == 0 && Refused == 0;
+    /// <summary>A run that stopped at its request or time bound, or waits out a delay, is healthy; anything lost or left unread is not.</summary>
+    public bool Success => StopCode is null or ConnectorPoller.RequestLimitCode or ConnectorPoller.TimeLimitCode or ConnectorPoller.WaitingCode
+        && Failed == 0 && NotStored == 0 && Malformed == 0 && Refused == 0;
+
+    /// <summary>Records that the secure check could not be made for some rights. A healthy stop gives way to it; a fault's code stays.</summary>
+    internal void RecordCheckFailed()
+    {
+        if (StopCode is null or ConnectorPoller.RequestLimitCode or ConnectorPoller.TimeLimitCode or ConnectorPoller.WaitingCode)
+            StopCode = ConnectorPoller.SecureCheckFailedCode;
+    }
 
     internal void AddUnmapped(string code)
     {

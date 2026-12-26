@@ -21,18 +21,58 @@ Owner decision for this task: no Connect contract and no `Sprk.Connect.*` code. 
 
 ## Configuration (`Rules:Connectors:Odp`)
 
-`Enabled` (false), `ApiKeySecretName` (none: the Key Vault secret NAME of this environment's key), `MaxRequestsPerRun` (200),
-`MinRequestIntervalMilliseconds` (1000), `MinRetryDelaySeconds` (5, floor 5), `MaxInlineRetryWaitSeconds` (60),
-`InitialLookbackDays` (183), `MaxConsecutiveFailures` (3). None of these is an office quota.
+| Setting | Default | Range when `Enabled` |
+|---|---|---|
+| `Enabled` | `false` | |
+| `ApiKeySecretName` | none | required: the Key Vault secret NAME of this environment's key |
+| `MaxRequestsPerRun` | 200 | 1 to 5000 |
+| `MinRequestIntervalMilliseconds` | 1000 | 200 to 60000 |
+| `MinRetryDelaySeconds` | 5 | 5 to 3600 (5 also holds in code) |
+| `MaxInlineRetryWaitSeconds` | 60 | 0 to 600 |
+| `InitialLookbackDays` | 183 | 1 to 3650 |
+| `MaxConsecutiveFailures` | 3 | 1 to 100 |
+| `MaxRunMinutes` | 30 | 1 to 60 |
+
+An enabled connector with a setting out of range does not start the host (ADR-018). With `Enabled` false or absent the other settings
+are not read. None of these is an office quota.
+
+## How a run behaves
+
+- One right that cannot be read, mapped or stored is counted and the run goes on. `MaxConsecutiveFailures` in a row end it. A right with
+  nothing to submit neither adds to nor clears the "not stored" count.
+- The resume point (the last right tried) is saved after every right, and again, under its own short token, when a run is cancelled.
+- A run starts no further right after `MaxRunMinutes` (code `connector.time_limit`). The scheduler's own limit is two hours
+  (`ScheduledJobHostOptions.MaxRunDuration`).
+- A response is read only when a bag names the asked number. Five or more requests all answered "no record" end the run as not successful
+  (`connector.all_no_record`).
+- A 429 wait is kept for at most 24 hours; a wait asked for over one hour is logged as a warning.
+- Calls to the office's host are left out of HTTP traces, because the request path carries the application number. They therefore do not
+  appear as dependencies in Azure Monitor; the job's heartbeat carries the counts.
 
 ## Cursor: no schema
 
-Per right: the first window start and the set of events the intake has taken; per connector: where an early-stopped run resumes and
-the 429 wait. Held in `ITenantCache` with no expiry (the existing watermark precedent, `RecordSyncJob`). No Dataverse column or table.
+Held in `ITenantCache` with no expiry (the existing watermark precedent, `RecordSyncJob`). No Dataverse column or table.
+
+- Per right: the first window start and the set of events the intake has taken; and the keys of unmapped events already counted.
+- Per connector: the resume point, the 429 wait, and the unmapped-codes list.
+
 A flushed cache restarts each window; the intake's candidate key and source reference stop duplicates.
 
-While the candidate store is the fail-closed stand-in, a run stops at the first event it would submit and records nothing for that
-right, so its window is fixed only once the store accepts an event.
+While the candidate store is the fail-closed stand-in, a run stops after `MaxConsecutiveFailures` rights it could not store and fixes no
+right's first window.
+
+## Unmapped codes
+
+A candidate needs an Action code, so an event the signal map does not place cannot become one. Each such code is kept per connector
+(`ConnectorCursorStore.ReadUnmappedAsync`): the office code, the number of events (each counted once), the first and last day a run met it,
+and the kinds of right (IP type and filing type code) it was not placed for. No right id and no number. At most 200 codes. A warning is
+logged when a code is new to the list; a code leaves the list once it maps for every kind of right it was listed for.
+
+## What leaves the environment
+
+For each watched right (active, not closed, US patent or design, digits-only number): its application number, sent with the
+environment's key. Nothing else from the right. Rights that are secure or Restricted, or whose state cannot be determined, are left out
+and counted in the heartbeat (`leftOut`); a check that could not be made also makes the run not successful (`connector.secure_check_failed`).
 
 ## Placement Justification
 
@@ -68,16 +108,18 @@ No office host was contacted by this task. Shapes come from a third-party mirror
 
 ## Not covered
 
+- The unmapped codes are not yet shown on a screen. FR-29's "unmapped signals" list still needs one; task 501's signal-resolution
+  constraint names that list.
 - A right whose application number is not digits only (some international forms) is not watched.
 - Events older than `InitialLookbackDays` at a right's first poll are never submitted.
 
 ## Verification
 
-- `dotnet test tests/unit/Sprk.Bff.Api.Tests --filter FullyQualifiedName~Services.Rules`: 6394 passed, 0 failed. No test calls an office host.
-- Break-and-restore checks (each turned a test red): flag ignored; secret-read fault logged with its exception; HTTP client request
-  logging left on; request queue allowing parallel sends; five-second wait floor removed; unavailable store recording the event as taken.
+- `dotnet test tests/unit/Sprk.Bff.Api.Tests --filter FullyQualifiedName~Services.Rules`: 6471 passed, 0 failed. No test calls an office host.
+- Break-and-restore checks: each behaviour was taken out once and turned a test red.
 - Publish size (framework-dependent Release, `Compress-Archive` Optimal, PDBs included, fresh worktrees at short paths):
-  merge-base `85c236d745` 45.181 MB, this change 45.201 MB, delta +0.020 MB; 185 files on both sides.
+  merge-base `85c236d745` 45.181 MB, this change 45.201 MB, delta +0.020 MB; 185 files on both sides. Measured before the review fixes,
+  which add no package.
 - `dotnet list package --vulnerable --include-transitive`: no vulnerable packages.
 - ArchTests and the full suite: not run by this task (run by the coordinating session).
 - No ArchTest baseline or job census row was needed by any edit here; if the guards say otherwise, that is still open.

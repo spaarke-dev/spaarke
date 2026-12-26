@@ -70,11 +70,12 @@ internal sealed class OdpPollerJob : IScheduledJob
 
         _logger.Log(
             report.Success ? LogLevel.Information : LogLevel.Warning,
-            "[RULES-ODP] heartbeat code={Code} watched={Watched} requests={Requests} events={Events} created={Created} merged={Merged} " +
-            "unchanged={Unchanged} unmapped={Unmapped} malformed={Malformed} refused={Refused} failed={Failed} attempt={Attempt} " +
-            "durationMs={DurationMs} runId={RunId} correlationId={CorrelationId}",
-            code, summary?.Watched ?? 0, summary?.Requests ?? 0, summary?.Events ?? 0, summary?.Created ?? 0, summary?.Merged ?? 0,
-            summary?.Unchanged ?? 0, summary?.Unmapped ?? 0, summary?.Malformed ?? 0, summary?.Refused ?? 0, summary?.Failed ?? 0,
+            "[RULES-ODP] heartbeat code={Code} watched={Watched} leftOut={LeftOut} requests={Requests} noRecord={NoRecord} events={Events} created={Created} " +
+            "merged={Merged} unchanged={Unchanged} unmapped={Unmapped} malformed={Malformed} refused={Refused} failed={Failed} " +
+            "notStored={NotStored} attempt={Attempt} durationMs={DurationMs} runId={RunId} correlationId={CorrelationId}",
+            code, summary?.Watched ?? 0, summary?.LeftOut ?? 0, summary?.Requests ?? 0, summary?.NoRecord ?? 0, summary?.Events ?? 0, summary?.Created ?? 0,
+            summary?.Merged ?? 0, summary?.Unchanged ?? 0, summary?.Unmapped ?? 0, summary?.Malformed ?? 0, summary?.Refused ?? 0,
+            summary?.Failed ?? 0, summary?.NotStored ?? 0,
             context.Attempt, (long)duration.TotalMilliseconds, context.RunId, context.CorrelationId);
 
         return new JobRunResult(
@@ -82,7 +83,7 @@ internal sealed class OdpPollerJob : IScheduledJob
             ErrorMessage: report.Success
                 ? null
                 : $"{code ?? "odp.incomplete"}: not everything was read; the next run retries (failed {summary?.Failed ?? 0}, " +
-                  $"skipped {summary?.Malformed ?? 0}, refused {summary?.Refused ?? 0}).",
+                  $"skipped {summary?.Malformed ?? 0}, refused {summary?.Refused ?? 0}, not stored {summary?.NotStored ?? 0}).",
             ProcessedItems: summary?.Created ?? 0,
             Duration: duration,
             ResultJson: JsonSerializer.Serialize(new { code, counts = summary, attempt = context.Attempt }, ResultJsonOptions));
