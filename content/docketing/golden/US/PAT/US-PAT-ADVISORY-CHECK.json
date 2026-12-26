@@ -1,0 +1,78 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "US-PAT-ADVISORY-CHECK",
+  "description": "Draft - not counsel-verified. Synthetic facts; dates computed by hand on the USPTO calendar.",
+  "asOf": "2026-12-08",
+  "calendarKnownAt": "2026-12-08T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "US",
+    "asset.ipType": "PATENT",
+    "asset.filingType.code": "US-PAT-UTIL"
+  },
+  "cases": [
+    {
+      "key": "letter-mailed",
+      "title": "Final rejection 2027-03-02: its three-month date is 2027-06-02. The check comes before it; one month from the letter would be 2027-06-14, after it",
+      "source": "MPEP 706.07(f); MPEP 714.13; 35 U.S.C. 133; rule US-PAT-ADVISORY-CHECK",
+      "action": {
+        "typeCode": "US.PAT.OA.ADVISORY.MAILED",
+        "baseDate": "2027-05-14"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "check",
+            "taskType": "PAT.CHECK.REPLY_DATE.ADVISORY",
+            "class": "Recommended",
+            "computed": "2027-05-21",
+            "due": "2027-05-21"
+          }
+        ]
+      }
+    },
+    {
+      "key": "closed-day-moves-back",
+      "title": "Seven days land on Memorial Day 2027 and move back to Friday, never later",
+      "source": "MPEP 706.07(f); MPEP 714.13; 35 U.S.C. 133; rule US-PAT-ADVISORY-CHECK",
+      "action": {
+        "typeCode": "US.PAT.OA.ADVISORY.MAILED",
+        "baseDate": "2027-05-24"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "check",
+            "taskType": "PAT.CHECK.REPLY_DATE.ADVISORY",
+            "class": "Recommended",
+            "computed": "2027-05-31",
+            "due": "2027-05-28"
+          }
+        ]
+      }
+    },
+    {
+      "key": "design-application",
+      "title": "A national design application gets the same check",
+      "source": "MPEP 706.07(f); MPEP 714.13; 35 U.S.C. 133; rule US-PAT-ADVISORY-CHECK",
+      "action": {
+        "typeCode": "US.PAT.OA.ADVISORY.MAILED",
+        "baseDate": "2027-06-01"
+      },
+      "facts": {
+        "asset.ipType": "DESIGN",
+        "asset.filingType.code": "US-DES-APP"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "check",
+            "taskType": "PAT.CHECK.REPLY_DATE.ADVISORY",
+            "class": "Recommended",
+            "computed": "2027-06-08",
+            "due": "2027-06-08"
+          }
+        ]
+      }
+    }
+  ]
+}
