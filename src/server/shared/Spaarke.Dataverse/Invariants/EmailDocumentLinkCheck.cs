@@ -83,7 +83,7 @@ public sealed class EmailDocumentLinkCheck : IRowCheck
         var supplied = row.Row.Attributes.Where(a => RowSupply.IsSupplied(a.Value)).ToList();
         var filing = supplied.Any(a => a.Key == ParentDocumentColumn)
             ? CheckResult.Reject(ParentDocumentCode, ParentDocumentColumn,
-                "Documents under another document cannot be loaded yet; leave this document out of the file.")
+                "Documents under another document cannot be loaded yet; leave this document out of the file.", isLasting: true)
             : CheckResult.Accept;
         var marks = supplied.Where(a => IsMark(a.Key, a.Value)).Select(a => a.Key).Order(StringComparer.Ordinal).ToList();
         if (marks.Count == 0)
@@ -101,7 +101,8 @@ public sealed class EmailDocumentLinkCheck : IRowCheck
                 $"The stored '{CommunicationColumn}' of a document that comes from an email was not read, so it is not written."),
             _ => CheckResult.Reject(NoCommunicationCode, mark,
                 $"'{mark}' says this document comes from an email or a message. Such documents cannot be loaded yet, because who may "
-                + "see one depends on its communication; leave this document out of the file."),
+                + "see one depends on its communication; leave this document out of the file.",
+                isLasting: row.Operation.Kind == InvariantOperationKind.Create), // a stored document can come to name its communication
         };
     }
 

@@ -1,5 +1,8 @@
 using Spaarke.Dataverse.Invariants;
+using Spaarke.Dataverse.Bulk;
 using Spaarke.Dataverse.Ip;
+using Spaarke.Dataverse.Onboarding;
+using Sprk.Bff.Api.Services.Onboarding;
 using Sprk.Bff.Api.Services.RecordCreation;
 using Xunit;
 using BffIpStatusRules = Sprk.Bff.Api.Services.Ip.IpStatusRules;
@@ -63,13 +66,15 @@ public sealed class IpLandingColumnGuardTests
             Assert.Null(RecordTableRules.Find(table));
     }
 
-    [Fact(DisplayName = "Task 029d: only the create registry names a landing column in the BFF, and only the landing and status cores and the load's never-filled list in Spaarke.Dataverse")]
+    [Fact(DisplayName = "Task 029d: only the create registry names a landing column in the BFF, and only the landing and status cores and the load in Spaarke.Dataverse")]
     public void NothingOnTheUserPath_ReadsALandingColumn()
     {
-        Assert.Equal([typeof(RecordTableRules)], Namers(typeof(Program).Assembly.GetTypes()));
+        // The import batch has a source system of its own (sprk_importbatch.sprk_sourcesystem), which its create sets: no landed row is read.
+        Assert.Equal([typeof(OnboardingBatchCreateService), typeof(RecordTableRules)], Namers(typeof(Program).Assembly.GetTypes()));
         Assert.Equal(
-            // The load's field mapping names them to leave them out: the bulk writer sets them, so no mapping fills one.
-            new[] { typeof(FieldMappingFromFilingParentJudgment), typeof(IpLanding), typeof(IpStatusDerivation) }.OrderBy(t => t.FullName, StringComparer.Ordinal),
+            // The load itself (spaarke-data-onboarding-r1): its column names, the writer that sets them, and the guard that reads a row's batch.
+            // RecordInvariants reads the list of tables only, to close them to a load.
+            new[] { typeof(BulkRecordWriter), typeof(IpLanding), typeof(IpStatusDerivation), typeof(LandingColumns), typeof(MigrationGuard), typeof(RecordInvariants) }.OrderBy(t => t.FullName, StringComparer.Ordinal),
             Namers(typeof(IpLanding).Assembly.GetTypes()));
     }
 

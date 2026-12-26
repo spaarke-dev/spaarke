@@ -195,6 +195,7 @@ public sealed partial class EmailArchiveLinkFilingHandoverTests
         var services = new ServiceCollection();
         services.AddScoped<IGenericEntityService>(_ => _world.AppOnly.Object);
         services.AddScoped(_ => _world.NewMirror());
+        services.AddSingleton(TestMigrationGuard.Native());
         var provider = services.BuildServiceProvider();
         var job = new EmailArchiveCommunicationLinkSweepJob(
             provider.GetRequiredService<IServiceScopeFactory>(),

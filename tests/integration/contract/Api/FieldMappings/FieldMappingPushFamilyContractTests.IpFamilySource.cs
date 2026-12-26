@@ -111,7 +111,7 @@ public partial class FieldMappingPushFamilyContractTests
                 .AddSingleton<IAppOnlyCommunicationQuery>(world)
                 .AddSingleton(application.Object)
                 .AddSingleton<CallerRecordAccessProbe>(world.Probe)
-                .AddSingleton(new RecordFamilyReader(world, new EphemeralDataProtectionProvider(), NullLogger<RecordFamilyReader>.Instance))
+                .AddSingleton(new RecordFamilyReader(world, new EphemeralDataProtectionProvider(), Sprk.Bff.Api.Tests.TestInfrastructure.TestLandingColumns.AllPresent(), NullLogger<RecordFamilyReader>.Instance))
                 .AddCallerVerdict(caller, CallerSystemUserId));
             world._host.FieldMappings
                 .Setup(f => f.GetFieldMappingProfileWithRulesAsync(It.IsAny<string>(), "sprk_ipright", true, It.IsAny<CancellationToken>()))

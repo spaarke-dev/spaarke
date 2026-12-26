@@ -17,6 +17,7 @@ using Microsoft.Extensions.Options;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Onboarding;
 using Spaarke.Scheduling;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Services.Finance.Submission;
@@ -34,6 +35,9 @@ namespace Sprk.Bff.Api.Services.Finance;
 /// writes nothing. The eBilling flag is read by the job itself (ADR-018).</para>
 /// <para><b>Cost.</b> Per portion: one core-record read, one contact read and one N:N read, cached per core record within a run (several invoices
 /// on one matter resolve once); a write only when the set changed. Approve never depends on this job: it resolves live.</para>
+/// <para><b>MigrationGuard (data onboarding task 016, owner decision E-4).</b> An approval whose invoice belongs to an unreleased import
+/// batch is skipped before any resolve or write (counted <c>suppressed</c>; logged with the approval id and the reason code). The
+/// invoice's batch lookup is selected only where it exists, so the read works before task 012's invoice lookup is applied.</para>
 /// </remarks>
 public sealed class EligibleApproverRefreshJob : IScheduledJob
 {
@@ -93,14 +97,19 @@ public sealed class EligibleApproverRefreshJob : IScheduledJob
             using var scope = _scopeFactory.CreateScope();
             var entities = scope.ServiceProvider.GetRequiredService<IGenericEntityService>();
             var resolver = scope.ServiceProvider.GetRequiredService<EligibleApproverResolver>();
+            var guard = scope.ServiceProvider.GetRequiredService<MigrationGuard>();
+
+            // Data onboarding task 016, owner decision E-4: the invoice's batch lookup, where this environment has it (one
+            // remembered metadata read), so the read still answers before task 012's invoice lookup is applied.
+            var guardColumns = await guard.PresentColumnsForAsync(MigrationGuard.InvoiceTable, cancellationToken).ConfigureAwait(false);
 
             // A fault here means no progress is possible this attempt (A1-4: throw, the host retries).
-            var portions = await ReadPendingPortionsAsync(entities, counts, cancellationToken).ConfigureAwait(false);
+            var portions = await ReadPendingPortionsAsync(entities, guardColumns, counts, cancellationToken).ConfigureAwait(false);
             var cache = new Dictionary<(string, Guid), EligibleApproverSet>();
             foreach (var portion in portions)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                await RefreshOneAsync(resolver, portion, cache, counts, cancellationToken).ConfigureAwait(false);
+                await RefreshOneAsync(resolver, guard, portion, cache, counts, cancellationToken).ConfigureAwait(false);
             }
         }
         catch
@@ -120,9 +129,24 @@ public sealed class EligibleApproverRefreshJob : IScheduledJob
     }
 
     private async Task RefreshOneAsync(
-        EligibleApproverResolver resolver, Entity portion, Dictionary<(string, Guid), EligibleApproverSet> cache, RefreshCounts counts, CancellationToken ct)
+        EligibleApproverResolver resolver, MigrationGuard guard, Entity portion, Dictionary<(string, Guid), EligibleApproverSet> cache,
+        RefreshCounts counts, CancellationToken ct)
     {
         counts.Examined++;
+
+        // Data onboarding task 016, owner decision E-4 (2026-12-14): an approval whose invoice belongs to an unreleased import batch is
+        // skipped before any resolve or write. Its stored approvers are left as they are; the first run after release refreshes it.
+        var suppression = await guard.GetSuppressionAsync(
+            new MigrationGuardRow(MigrationGuard.InvoiceTable, ImportBatchOf(portion)), null, ct).ConfigureAwait(false);
+        if (suppression.IsSuppressed)
+        {
+            counts.Suppressed++;
+            _logger.LogInformation(
+                "Eligible approver refresh: approval {ApprovalId} skipped, its invoice is suppressed ({ReasonCode}).",
+                portion.Id, suppression.ReasonCode);
+            return;
+        }
+
         if (CoreOf(portion) is not { } core)
         {
             // 013 guarantees exactly one core lookup per invoice; an invoice without one cannot be resolved (and is never "anyone").
@@ -171,7 +195,15 @@ public sealed class EligibleApproverRefreshJob : IScheduledJob
     internal static (string Entity, Guid Id)? CoreOf(Entity portion) =>
         EligibleApproverResolver.SingleCoreOf(InvoiceReviewReadService.InvoiceEntity, portion, InvoiceAlias);
 
-    private async Task<List<Entity>> ReadPendingPortionsAsync(IGenericEntityService entities, RefreshCounts counts, CancellationToken ct)
+    /// <summary>The portion's invoice's <c>sprk_importbatch</c> (the linked invoice's aliased column); null when absent or not selected.</summary>
+    internal static Guid? ImportBatchOf(Entity portion) =>
+        portion.Attributes.TryGetValue(InvoiceAlias + "." + MigrationGuard.ImportBatchColumn, out var value)
+        && value is AliasedValue { Value: EntityReference batch }
+            ? batch.Id
+            : null;
+
+    private async Task<List<Entity>> ReadPendingPortionsAsync(
+        IGenericEntityService entities, IReadOnlyCollection<string> guardColumns, RefreshCounts counts, CancellationToken ct)
     {
         var query = new QueryExpression(EligibleApproverResolver.ApprovalEntity)
         {
@@ -183,6 +215,7 @@ public sealed class EligibleApproverRefreshJob : IScheduledJob
         var invoice = query.AddLink(InvoiceReviewReadService.InvoiceEntity, EligibleApproverResolver.ApprovalInvoice, InvoiceReviewReadService.InvoiceEntity + "id");
         invoice.EntityAlias = InvoiceAlias;
         invoice.Columns = new ColumnSet(EligibleApproverResolver.CoreLookupColumns(InvoiceReviewReadService.InvoiceEntity));
+        invoice.Columns.AddColumns([.. guardColumns]);
         invoice.LinkCriteria.AddCondition("statuscode", ConditionOperator.Equal, InvoiceStatusCodes.InReview);
         query.AddOrder(EligibleApproverResolver.ApprovalEntity + "id", OrderType.Ascending);
 
@@ -215,9 +248,9 @@ public sealed class EligibleApproverRefreshJob : IScheduledJob
         _logger.LogInformation(
             Heartbeat,
             "Eligible approver refresh attempt {Attempt}: failed={Failed} skipped={Skipped} examined={Examined} changed={Changed} stamped={Stamped} "
-            + "noEligible={NoEligible} noCore={NoCore} unitFaults={UnitFaults} truncated={Truncated} correlationId={CorrelationId}",
+            + "noEligible={NoEligible} noCore={NoCore} suppressed={Suppressed} unitFaults={UnitFaults} truncated={Truncated} correlationId={CorrelationId}",
             context.Attempt, counts.Failed, counts.SkippedReason ?? "no", counts.Examined, counts.Changed, counts.Stamped,
-            counts.NoEligibleApprover, counts.NoCoreRecord, counts.UnitFaults, counts.Truncated, context.CorrelationId);
+            counts.NoEligibleApprover, counts.NoCoreRecord, counts.Suppressed, counts.UnitFaults, counts.Truncated, context.CorrelationId);
 
     private static string Serialize(RefreshCounts counts) => JsonSerializer.Serialize(counts, ResultJsonOptions);
 
@@ -231,6 +264,9 @@ public sealed class EligibleApproverRefreshJob : IScheduledJob
         public int Stamped { get; set; }
         public int NoEligibleApprover { get; set; }
         public int NoCoreRecord { get; set; }
+
+        /// <summary>Data onboarding task 016 (E-4): approvals skipped because their invoice is in an unreleased import batch.</summary>
+        public int Suppressed { get; set; }
         public int UnitFaults { get; set; }
         public bool Truncated { get; set; }
     }

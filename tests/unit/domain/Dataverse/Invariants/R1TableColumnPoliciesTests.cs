@@ -77,10 +77,11 @@ public class R1TableColumnPoliciesTests
     }
 
     [Fact]
-    public void TheOrganization_HasNoRuleYet_SoItHasNoPolicy_AndTheRegistryLeavesItUnregistered()
+    public void TheOrganization_HasARuleButNoPolicyYet_SoTheRegistryLeavesItUnregistered()
     {
-        // field-mapping-r1 Q-F5 adds an organization rule; when it lands, add a policy pinned to it like the others (Q-F5).
-        RecordTableRules.Find("sprk_organization").Should().BeNull("no RecordTableRule for the organization yet");
+        // Q-F5: the organization has its RecordTableRule. Its policy, pinned to that rule like the others, comes with its entry in
+        // RecordInvariants (task 015); until then no load writes the table.
+        RecordTableRules.Find("sprk_organization").Should().NotBeNull("the organization has its RecordTableRule (Q-F5)");
         RecordColumnSets.R1TableColumnPolicies.ContainsKey("sprk_organization").Should().BeFalse();
         RecordInvariants.Entries.Should().NotContain(e => string.Equals(e.TableLogicalName, "sprk_organization", StringComparison.OrdinalIgnoreCase));
         new RecordInvariantRegistry(RecordInvariants.Entries, []).GetTableAdmission("sprk_organization")

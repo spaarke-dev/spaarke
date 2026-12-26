@@ -1272,31 +1272,26 @@ internal sealed partial class RecordCreationService
         }
 
         // ── Step 6½: the I-1 stamp the row is missing, derived BEFORE the owner (FR-41, #2483; see remarks) ──────────────
-        // Its trace step is step 10's (StampAndInheritance), begun here: a refusal is recorded under it, with the same codes and
-        // words as before; a derivation that succeeds is recorded once, at step 10, which binds it.
-        trace.Begin(RecordCreationStep.StampAndInheritance);
-        var planned = earlyStampPlan ?? await PlanStampBeforeOwnerAsync(table, item, noun, ct).ConfigureAwait(false);
-        if (planned.Refusal is { } stampPlanRefusal)
-            return Decision.Refuse(stampPlanRefusal);
+        // Its trace step is step 10's (StampAndInheritance), begun by the owner step: a refusal is recorded under it, with the same
+        // codes and words as before; a derivation that succeeds is recorded once, at step 10, which binds it.
+        // ── Step 7: the owner — record-first for every create, roots and children (FR-09, task 015); not asked for a root the
+        // plan isolated, which the named Secure team owns ──────────────────────────────────────────────────────────────
+        var ownerStep = await OwnerStepAsync(
+                table, rule, item, ownerContextObjectId, callerSystemUserId, requestedBy, noun, ct, request.OwnerConfigurationReads,
+                earlyStampPlan, askOwner: isolatedTeam is null, begin: trace.Begin)
+            .ConfigureAwait(false);
+        if (ownerStep.Refusal is { } ownerStepRefusal)
+            return Decision.Refuse(ownerStepRefusal);
 
         // 042b F1 (owner decision A'): step 7 asks over the row as it ENDS (the full plan replaces a held stamp that disagrees);
         // step 10's bind stays fill-only (only what the row is missing), and the step-12 restamp writes the rest.
-        var missingStamp = CoreAncestorRestamper.MissingOf(MergedRowOf(table, item), planned.Plan);
+        var missingStamp = CoreAncestorRestamper.MissingOf(MergedRowOf(table, item), ownerStep.StampPlan);
 
-        // ── Step 7: the owner — record-first for every create, roots and children (FR-09, task 015) ──────────────────
-        trace.Begin(RecordCreationStep.Owner);
-        RecordOwnerResolution? owner = null;
+        var owner = ownerStep.Owner;
         if (isolatedTeam is null)
         {
-            var decided = await DecideOwnerAsync(
-                    table, rule, item, planned.Plan, ownerContextObjectId, callerSystemUserId, requestedBy, noun, ct, request.OwnerConfigurationReads)
-                .ConfigureAwait(false);
-            if (decided.Refusal is { } ownerRefusal)
-                return Decision.Refuse(ownerRefusal);
-
-            owner = decided.Owner!;
             trace.Record(RecordCreationStep.Owner, RecordCreationStepState.Ran,
-                owner.IsSecureOwner ? "the named Secure team (secure-if-any)" : "the resolver's business-unit team");
+                owner!.IsSecureOwner ? "the named Secure team (secure-if-any)" : "the resolver's business-unit team");
         }
         else
         {
@@ -1340,7 +1335,7 @@ internal sealed partial class RecordCreationService
         {
             var restricted = await EnforceMappingSourceRestrictedAsync(
                     table, rule, user, restrictedGate, callerItem, item, mappedValues, defaultColumns, copiedDefaults,
-                    stepThreeMappedColumns, displacedDefaults!, planned.Plan, rootFloor,
+                    stepThreeMappedColumns, displacedDefaults!, ownerStep.StampPlan, rootFloor,
                     OwnAccessPermissionMapped(item, mappedValues, defaultColumns, copiedFromFilingParent), mappingWarnings, noun, ct)
                 .ConfigureAwait(false);
             if (restricted.Refusal is { } restrictedRefusal)
@@ -1378,7 +1373,7 @@ internal sealed partial class RecordCreationService
         // ── Step 10: the I-1 stamp step 6½ derived, bound into the payload, and I-16 (owner decision 2a; FR-41; see remarks) ──
         trace.Begin(RecordCreationStep.StampAndInheritance);
         var stamped = await StampBeforeCreateAsync(
-                table, user, item, fields, missingStamp, planned.Plan, decidedAccess, rootFloor,
+                table, user, item, fields, missingStamp, ownerStep.StampPlan, decidedAccess, rootFloor,
                 OwnAccessPermissionMapped(item, mappedValues, defaultColumns, copiedFromFilingParent), noun, ct)
             .ConfigureAwait(false);
         if (stamped.Refusal is { } stampRefusal)
@@ -1456,13 +1451,13 @@ internal sealed partial class RecordCreationService
         {
             _logger.LogWarning(ex, "[RECORD-CREATE] the I-1 stamp of a new {Table} cannot be derived ({Kind}); nothing was created",
                 table, ex.RefusalKind);
-            return (StampUnderivable(noun), null);
+            return (StampUnderivable(noun) with { Cause = ex }, null);
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "[RECORD-CREATE] the I-1 stamp of a new {Table} could not be derived (fault); nothing was created",
                 table);
-            return (StampUnavailable(noun), null);
+            return (StampUnavailable(noun) with { Cause = ex }, null);
         }
     }
 
@@ -1933,10 +1928,47 @@ internal sealed partial class RecordCreationService
             _logger.LogError(ex, "[RECORD-CREATE] the owner of a new {Table} could not be decided (fault); nothing was created", table);
             return (null, new RecordCreationRefusal(RecordCreationRefusalKind.Unavailable,
                 RecordCreationRefusal.OwnerUnavailableCode,
-                $"The owner of the new {noun} could not be decided right now, so it was not created."));
+                $"The owner of the new {noun} could not be decided right now, so it was not created.")
+            { Cause = ex });
         }
 
         return OwnerDecided(table, owner);
+    }
+
+    /// <summary>What the owner step decided (<see cref="OwnerStepAsync"/>).</summary>
+    /// <param name="Refusal">Why the row has no owner; null when it has one, or when the owner was not asked.</param>
+    /// <param name="Owner">The owner; null on a refusal, and when the owner was not asked.</param>
+    /// <param name="StampPlan">Step 6½'s plan (<see cref="PlanStampBeforeOwnerAsync"/>), null when there is none.</param>
+    internal sealed record OwnerStep(
+        RecordCreationRefusal? Refusal, RecordOwnerResolution? Owner, Dictionary<string, object>? StampPlan);
+
+    /// <summary>
+    /// Steps 6½ and 7 together: the I-1 stamp plan of the row, then its owner over the row as it ends. The one entry to the owner
+    /// step: a create runs it (<see cref="DecideAsync"/>), and <c>OwnerAnswersService</c> asks it for a row a load is about to
+    /// write, so the two cannot decide differently. Reads only; it writes nothing.
+    /// </summary>
+    /// <param name="earlyPlan">A stamp plan the create already made for this row, reused.</param>
+    /// <param name="askOwner">False for a root created into isolation, whose owner is the plan's named Secure team.</param>
+    /// <param name="begin">Told each step as it begins (the create's trace).</param>
+    internal async Task<OwnerStep> OwnerStepAsync(
+        string table, RecordTableRule rule, DataverseWriteItemMapper.MappedItem item, Guid? callerObjectId, Guid? callerSystemUserId,
+        RecordRequester? requestedBy, string noun, CancellationToken ct, RecordOwnerLookupCache? ownerLookups = null,
+        (RecordCreationRefusal? Refusal, Dictionary<string, object>? Plan)? earlyPlan = null, bool askOwner = true,
+        Action<RecordCreationStep>? begin = null)
+    {
+        begin?.Invoke(RecordCreationStep.StampAndInheritance);
+        var planned = earlyPlan ?? await PlanStampBeforeOwnerAsync(table, item, noun, ct).ConfigureAwait(false);
+        if (planned.Refusal is { } stampRefusal)
+            return new OwnerStep(stampRefusal, null, null);
+
+        begin?.Invoke(RecordCreationStep.Owner);
+        if (!askOwner)
+            return new OwnerStep(null, null, planned.Plan);
+
+        var decided = await DecideOwnerAsync(
+                table, rule, item, planned.Plan, callerObjectId, callerSystemUserId, requestedBy, noun, ct, ownerLookups)
+            .ConfigureAwait(false);
+        return new OwnerStep(decided.Refusal, decided.Owner, planned.Plan);
     }
 
     /// <summary>
@@ -2026,6 +2058,7 @@ internal sealed partial class RecordCreationService
                 refused.RefusalCode ?? RecordOwnerRefusal.NoOwnerSource, refused.Reason ?? "no owner could be resolved")
             {
                 OwnerDecision = refused,
+                OwnerWouldKeepCreator = !owner.IsRefused,
             });
         }
 

@@ -9,6 +9,8 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
+using Spaarke.Dataverse.Bulk;
+using Spaarke.Dataverse.Onboarding;
 
 namespace Spaarke.Dataverse;
 
@@ -339,7 +341,7 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
         var url = BuildEventQueryUrl(
             regardingRecordType, regardingRecordId, regardingRecordTypeRefId: null,
             eventTypeId, statusCode, priority, dueDateFrom, dueDateTo, skip, top,
-            new EventOwnershipScope(ownerUserId, null, null), excludeStatusCodes);
+            new EventOwnershipScope(ownerUserId, null, null), excludeStatusCodes, leaveOutMigrated: true);
 
         return QueryEventsCoreAsync(url, skip, top, impersonateSystemUserId: null, ct);
     }
@@ -387,7 +389,10 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
     /// queryable property — live 400 on 2026-10-03); the regarding type is <c>_sprk_regardingrecordtype_value</c>, and
     /// the eight typed lookups the API's 0-7 types use are selected so the mapper can derive the type by value.
     /// </summary>
-    internal const string EventListSelect =
+    internal const string EventListSelect = EventListSelectBase + "," + EventImportBatchColumn;
+
+    /// <summary><see cref="EventListSelect"/> without the landing batch column: what an environment without task 012's schema can answer.</summary>
+    internal const string EventListSelectBase =
         "sprk_eventid,sprk_eventname,sprk_description,_sprk_eventtype_ref_value,"
         + "sprk_regardingrecordid,sprk_regardingrecordname,_sprk_regardingrecordtype_value,"
         + "_sprk_regardingproject_value,_sprk_regardingmatter_value,_sprk_regardinginvoice_value,"
@@ -399,12 +404,59 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
         + "createdon,modifiedon";
 
     /// <summary>
+    /// Data onboarding task 016 (FR-19): the landing batch lookup, so a reactive consumer (TodoGenerationService Rules 1 and 3)
+    /// can ask MigrationGuard from the row it already holds. Task 012's column: <see cref="EventUrlForEnvironmentAsync"/> leaves it out
+    /// where it does not exist, so the event reads work before task 012 is applied.
+    /// </summary>
+    internal const string EventImportBatchColumn = "_sprk_importbatch_value";
+
+    /// <summary>
     /// The <c>$select</c> of a single event: the list's columns plus the reminder/related-event columns. There is no
     /// <c>sprk_relatedevent</c> lookup on <c>sprk_event</c> (live 2026-10-03), so <c>_sprk_relatedevent_value</c> is
     /// not selected — selecting it 400'd every GET /{id}.
     /// </summary>
-    internal const string EventGetSelect =
-        EventListSelect + ",sprk_remindat,sprk_relatedeventtype,sprk_relatedeventoffsettype";
+    internal const string EventGetSelect = EventListSelect + EventGetExtraColumns;
+
+    private const string EventGetExtraColumns = ",sprk_remindat,sprk_relatedeventtype,sprk_relatedeventoffsettype";
+
+    private LandingColumnProbe? _landingProbe;
+
+    /// <summary>
+    /// Whether task 012's landing columns exist in this environment, asked of metadata once (data onboarding task 016). The
+    /// event reads leave <see cref="EventImportBatchColumn"/> out where it is absent (the guard then sees "no batch").
+    /// </summary>
+    internal LandingColumnProbe LandingProbe =>
+        LazyInitializer.EnsureInitialized(ref _landingProbe, () => new LandingColumnProbe(LandingColumnExistsAsync, _logger))!;
+
+    /// <summary>The metadata read behind <see cref="LandingProbe"/>: <c>EntityDefinitions(...)/Attributes(LogicalName='...')</c>;
+    /// 404 means the column does not exist; any other failure throws (the probe treats it as "present": fail closed).
+    /// The seam a test answers from memory and counts.</summary>
+    protected virtual async Task<bool> LandingColumnExistsAsync(string table, string column, CancellationToken ct)
+    {
+        DataverseIdentifier.RequireTableName(table, nameof(table));
+        DataverseIdentifier.RequireColumnName(column, nameof(column));
+        var url = $"EntityDefinitions(LogicalName='{table}')/Attributes(LogicalName='{column}')?$select=LogicalName";
+        using var response = await SendGetAsync(url, ct).ConfigureAwait(false);
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+            return false;
+
+        response.EnsureSuccessStatusCode();
+        return true;
+    }
+
+    /// <summary>
+    /// <paramref name="eventUrl"/> (built by <see cref="BuildEventQueryUrl"/> or for a single event) with
+    /// <see cref="EventImportBatchColumn"/> removed from its <c>$select</c> when sprk_event has no <c>sprk_importbatch</c>
+    /// (task 012 not applied): the read answers, and the mapper reads the row as having no batch.
+    /// </summary>
+    private async Task<string> EventUrlForEnvironmentAsync(string eventUrl, CancellationToken ct) =>
+        await LandingProbe.ExistsAsync("sprk_event", MigrationGuard.ImportBatchColumn, ct).ConfigureAwait(false)
+            ? eventUrl
+            : WithoutImportBatchColumn(eventUrl);
+
+    /// <summary><paramref name="eventUrl"/> with <see cref="EventImportBatchColumn"/> taken out of its <c>$select</c>.</summary>
+    internal static string WithoutImportBatchColumn(string eventUrl) =>
+        eventUrl.Replace("," + EventImportBatchColumn, string.Empty, StringComparison.Ordinal);
 
     /// <summary>
     /// The event-type <c>$expand</c>, by NAVIGATION property (<c>sprk_EventType_Ref</c>). The logical name
@@ -440,7 +492,8 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
         int skip,
         int top,
         EventOwnershipScope? mine,
-        IReadOnlyCollection<int>? excludeStatusCodes = null)
+        IReadOnlyCollection<int>? excludeStatusCodes = null,
+        bool leaveOutMigrated = false)
     {
         if (skip < 0)
             throw new ArgumentOutOfRangeException(nameof(skip), skip, "skip must not be negative.");
@@ -506,6 +559,12 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
         foreach (var excluded in excludeStatusCodes ?? Array.Empty<int>())
             filters.Add(string.Create(inv, $"statuscode ne {excluded}"));
 
+        // Data onboarding task 016 (FR-19): MigrationGuard never lets a migrated history event through, so the reactive read leaves
+        // it out in the query; read by due date it would otherwise fill the 5000-row window for good. The empty case is its own
+        // clause. sprk_source predates the landing schema, so this needs no column probe.
+        if (leaveOutMigrated)
+            filters.Add(string.Create(inv, $"({LandingColumns.Source} eq null or {LandingColumns.Source} ne {LandingColumns.SourceMigrationValue})"));
+
         var filterQuery = filters.Count > 0 ? $"$filter={string.Join(" and ", filters)}&" : "";
         // Task 097 review F4: sprk_eventid is the final tiebreaker, so the skip+top window is deterministic across pages.
         return string.Create(inv,
@@ -521,6 +580,7 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
 
         try
         {
+            url = await EventUrlForEnvironmentAsync(url, ct);
             using var request = await CreateAuthenticatedRequestAsync(HttpMethod.Get, url, ct, impersonateSystemUserId);
             request.Headers.Add("Prefer", "odata.include-annotations=\"OData.Community.Display.V1.FormattedValue\"");
 
@@ -550,6 +610,7 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
 
         try
         {
+            url = await EventUrlForEnvironmentAsync(url, ct);
             using var request = await CreateAuthenticatedRequestAsync(HttpMethod.Get, url, ct);
             request.Headers.Add("Prefer", "odata.include-annotations=\"OData.Community.Display.V1.FormattedValue\"");
 
@@ -2430,6 +2491,8 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
                 ? pri.GetInt32() : null,
             Source = data.TryGetValue("sprk_source", out var src) && src.ValueKind != JsonValueKind.Null
                 ? src.GetInt32() : null,
+            ImportBatchId = data.TryGetValue("_sprk_importbatch_value", out var batch) && batch.ValueKind != JsonValueKind.Null
+                ? Guid.Parse(batch.GetString()!) : null,
             RemindAt = data.TryGetValue("sprk_remindat", out var ra) && ra.ValueKind != JsonValueKind.Null
                 ? DateTime.Parse(ra.GetString()!) : null,
             RelatedEventId = data.TryGetValue("_sprk_relatedevent_value", out var reId) && reId.ValueKind != JsonValueKind.Null

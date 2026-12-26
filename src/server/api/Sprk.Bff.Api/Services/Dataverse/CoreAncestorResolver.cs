@@ -353,7 +353,7 @@ public sealed class CoreAncestorResolver
             // Ontology task 142: a target that does not exist is a data condition, not a fault (still Error, still no write).
             return IsRecordNotFound(ex)
                 ? CoreAncestorResult.Refused(failure, CoreAncestorRefusalKind.NotFound)
-                : CoreAncestorResult.Failed(failure);
+                : CoreAncestorResult.Failed(failure) with { Fault = ex };
         }
 
         if (row is null)
@@ -1521,6 +1521,10 @@ public sealed record CoreAncestorResult(
     /// caller (<see cref="CoreAncestorRefusalKind.Transient"/> exactly when <see cref="IsPermanent"/> is false).
     /// </summary>
     public CoreAncestorRefusalKind? RefusalKind { get; init; }
+
+    /// <summary>The exception of a read of the target row that failed, so a caller can tell a denied read from another fault;
+    /// <see langword="null"/> otherwise. Never rendered (data-onboarding slice 4e-2).</summary>
+    internal Exception? Fault { get; init; }
 
     internal static CoreAncestorResult Failed(string error) =>
         new(CoreAncestorStatus.Error, [], error) { RefusalKind = CoreAncestorRefusalKind.Transient };

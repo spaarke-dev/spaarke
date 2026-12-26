@@ -1,0 +1,80 @@
+{
+  "table": "sprk_communication",
+  "entitySet": "sprk_communications",
+  "primaryKey": "sprk_communicationid",
+  "alternateKeyName": "sprk_communication_sourcekey",
+  "columns": [
+    "sprk_name",
+    "sprk_subject",
+    "sprk_body",
+    "sprk_bodyformat",
+    "sprk_from",
+    "sprk_to",
+    "sprk_cc",
+    "sprk_bcc",
+    "sprk_sentat",
+    "sprk_receiveddate",
+    "sprk_direction",
+    "sprk_communicationtype",
+    "sprk_internetmessageid",
+    "sprk_inreplyto",
+    "sprk_hasattachments",
+    "sprk_attachmentcount",
+    "sprk_ishighpriority",
+    "sprk_privilegeclassification",
+    "statuscode"
+  ],
+  "parentLookups": [
+    {
+      "column": "sprk_regardingmatter",
+      "navigationProperty": "sprk_RegardingMatter",
+      "targetTable": "sprk_matter",
+      "targetEntitySet": "sprk_matters"
+    },
+    {
+      "column": "sprk_regardingproject",
+      "navigationProperty": "sprk_RegardingProject",
+      "targetTable": "sprk_project",
+      "targetEntitySet": "sprk_projects"
+    },
+    {
+      "column": "sprk_regardingevent",
+      "navigationProperty": "sprk_RegardingEvent",
+      "targetTable": "sprk_event",
+      "targetEntitySet": "sprk_events"
+    },
+    {
+      "column": "sprk_regardingorganization",
+      "navigationProperty": "sprk_RegardingOrganization",
+      "targetTable": "sprk_organization",
+      "targetEntitySet": "sprk_organizations"
+    },
+    {
+      "column": "sprk_regardingperson",
+      "navigationProperty": "sprk_RegardingPerson",
+      "targetTable": "contact",
+      "targetEntitySet": "contacts"
+    },
+    {
+      "column": "sprk_assignedtoexternal",
+      "navigationProperty": "sprk_AssignedToExternal",
+      "targetTable": "contact",
+      "targetEntitySet": "contacts"
+    },
+    {
+      "column": "sprk_assignedtointernal",
+      "navigationProperty": "sprk_AssignedToInternal",
+      "targetTable": "contact",
+      "targetEntitySet": "contacts"
+    }
+  ],
+  "hasSourceChoice": false,
+  "triggerPolicy": {
+    "statusColumn": "statuscode",
+    "codeColumns": ["sprk_communicationtype", "sprk_direction", "sprk_privilegeclassification"],
+    "dateColumns": ["sprk_sentat", "sprk_receiveddate"],
+    "activeStatusCodes": [1, 659490001, 659490002, 659490003, 659490004, 659490005],
+    "inactiveStatusCodes": [2, 659490006],
+    "recordDateColumn": "sprk_sentat"
+  }
+}

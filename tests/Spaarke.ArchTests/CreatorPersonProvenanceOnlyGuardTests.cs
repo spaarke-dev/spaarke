@@ -81,6 +81,8 @@ public class CreatorPersonProvenanceOnlyGuardTests
         ["api/Sprk.Bff.Api/Services/Intake/IntakeRunStore.cs"] = (1, "DocumentCreatedByPerson: the intake document's creator person stamp; document table only"),
         ["api/Sprk.Bff.Api/Services/Ip/IpWizardRunWriter.cs"] = (1, "RequestedByColumn: the wizard RUN row's requesting person (the completer checks it); the run table, not the link table"),
         // Merge of origin/master (2026-12-17): the rules engine's and onboarding's references, each on its own table (never sprk_iprightlink).
+        ["api/Sprk.Bff.Api/Services/Onboarding/OnboardingApprovalService.cs"] = (2, "the four-eyes check: the creator person of every stage run of a batch (sprk_processingjob, own query), which only bars that person as approver; an unknown person refuses"),
+        ["api/Sprk.Bff.Api/Services/Onboarding/OnboardingStageRunCreator.cs"] = (2, "a stage run's create (sprk_processingjob): an existing run is reused only by the person it records; one that records nobody is refused"),
         ["api/Sprk.Bff.Api/Services/Rules/Admin/DocketingSettingsService.cs"] = (2, "docketing settings proposals: the sprk_rulesimulation row's requesting person (select, and the caller-is-requester check); that table only"),
         ["api/Sprk.Bff.Api/Services/Rules/Execution/EngineTaskRow.cs"] = (2, "an engine row has no creator person: the check, and the one column set it is read with (EngineTaskRow.CreatorColumns, which only EngineRowSeal.ReadColumns takes; EngineRowSealGuardTests lists every method that takes that); sprk_event only"),
         ["api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Events/CompletionActionEnqueuer.cs"] = (3, "engine-row queries filter creator person IS NULL (a person's row is never matched); sprk_event only; the third is master's H-4 completion-regarding read (#4404)"),
@@ -96,6 +98,7 @@ public class CreatorPersonProvenanceOnlyGuardTests
         ["shared/Spaarke.Dataverse/Invariants/RecordColumnSets.cs"] = (1, "onboarding #4380: the creator columns a server-owned column set names (write refusal); it reads nothing"),
         ["shared/Spaarke.Dataverse/Invariants/ServerOwnedColumnRule.cs"] = (3, "onboarding #4380: the shared server-owned column rule (the value form and the name and bind matches) refuses a payload that names it; moved here from ParentLineage.CreatorColumns"),
         ["shared/Spaarke.Dataverse/Models.cs"] = (1, "EventOwnershipScope.ToFilter: an event the caller created (sprk_event)"),
+        ["shared/Spaarke.Dataverse/Onboarding/ImportBatchStore.cs"] = (1, "CreatedByPersonColumn: the import batch's own creator person; bars them as approver and limits a Draft's policy request to them; batch table only"),
         ["shared/Spaarke.Dataverse/RecordCreatorPersonColumn.cs"] = (2, "the definition: LogicalName and NavigationProperty"),
     };
 

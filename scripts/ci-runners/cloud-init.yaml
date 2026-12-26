@@ -41,6 +41,6 @@ write_files:
   - path: /opt/spaarke-ci/pins/.github/workflows/pins.yml
     permissions: '0644'
     encoding: gz+b64
-    content: H4sIAAAAAAAC/7XNwUrDQBCA4XueYqiHnHbdpAapR4NCD4ViqfckOzVLNjtxdtc2b98UEbR6ULAwp3+Gb67g4RC4agJq2DH1IF9MaGN9vSfudpb2HuoR7qOxWpSWol46E+QwymTpfKisFSvS0SKs0QdkECvjTB/7Z2RvyEEhCxCbhgaEMjKjC1t/OnskbnDadGZYx9oa3yKXLTbd712pplodvtbFYppLfvwP+Qlfo2HUH/SNzJTMLmMX8vbPtCON4u0duINZrmZnKc1V+i3l5ylXyTCGltynq7nMsvTHPE+TI5548rONAgAA
+    content: H4sIAAAAAAAC/7XNTUvDQBCA4Xt+xdAectoxHw1Sjw0KPRSKovckOzVLNrtxdtc2/96ICFo9WDAwp3eGZ5Zwe/JcNZ4kHNj2gM/Kt6G+OlruDtoeHdQjbILSUpTaBrk1yuMwYrQ1zldai52VQRPsyXliEDtlVB/6J2KnrIECCxAPjR0IysBMxj+697M7yw1Nm04N+1Br5VrisqWm+7uLyVSr0/e6Xk8z58f/kO/pJSgm+UnnuJqLXmGaYDqPXeD1xbSxksTrB3ADiyxZnKU4S+IfKTtPWRINo2+t+XKVY5rGv+Y8jt4ASwhek+gCAAA=
 runcmd:
   - [bash, /opt/spaarke-ci/bootstrap.sh]

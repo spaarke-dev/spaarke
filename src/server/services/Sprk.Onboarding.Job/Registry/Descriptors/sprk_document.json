@@ -1,0 +1,91 @@
+{
+  "table": "sprk_document",
+  "entitySet": "sprk_documents",
+  "primaryKey": "sprk_documentid",
+  "alternateKeyName": "sprk_document_sourcekey",
+  "columns": [
+    "sprk_documentname",
+    "sprk_document_number",
+    "sprk_documentdescription",
+    "sprk_documenttype",
+    "sprk_documentstatus",
+    "sprk_filename",
+    "sprk_filetype",
+    "sprk_filesize",
+    "sprk_mimetype",
+    "sprk_createddatetime",
+    "sprk_lastmodifieddatetime",
+    "sprk_highpriority",
+    "statuscode"
+  ],
+  "parentLookups": [
+    {
+      "column": "sprk_matter",
+      "navigationProperty": "sprk_Matter",
+      "targetTable": "sprk_matter",
+      "targetEntitySet": "sprk_matters"
+    },
+    {
+      "column": "sprk_project",
+      "navigationProperty": "sprk_Project",
+      "targetTable": "sprk_project",
+      "targetEntitySet": "sprk_projects"
+    },
+    {
+      "column": "sprk_relatedmatter",
+      "navigationProperty": "sprk_relatedmatter",
+      "targetTable": "sprk_matter",
+      "targetEntitySet": "sprk_matters"
+    },
+    {
+      "column": "sprk_relatedproject",
+      "navigationProperty": "sprk_relatedproject",
+      "targetTable": "sprk_project",
+      "targetEntitySet": "sprk_projects"
+    },
+    {
+      "column": "sprk_relatedevent",
+      "navigationProperty": "sprk_RelatedEvent",
+      "targetTable": "sprk_event",
+      "targetEntitySet": "sprk_events"
+    },
+    {
+      "column": "sprk_relatedcontact",
+      "navigationProperty": "sprk_RelatedContact",
+      "targetTable": "contact",
+      "targetEntitySet": "contacts"
+    },
+    {
+      "column": "sprk_relatedorganization",
+      "navigationProperty": "sprk_RelatedOrganization",
+      "targetTable": "sprk_organization",
+      "targetEntitySet": "sprk_organizations"
+    },
+    {
+      "column": "sprk_relatedvendororg",
+      "navigationProperty": "sprk_relatedvendororg",
+      "targetTable": "sprk_organization",
+      "targetEntitySet": "sprk_organizations"
+    },
+    {
+      "column": "sprk_assignedtoexternal",
+      "navigationProperty": "sprk_AssignedToExternal",
+      "targetTable": "contact",
+      "targetEntitySet": "contacts"
+    },
+    {
+      "column": "sprk_assignedtointernal",
+      "navigationProperty": "sprk_AssignedToInternal",
+      "targetTable": "contact",
+      "targetEntitySet": "contacts"
+    }
+  ],
+  "hasSourceChoice": false,
+  "triggerPolicy": {
+    "statusColumn": "statuscode",
+    "codeColumns": ["sprk_documenttype", "sprk_documentstatus"],
+    "dateColumns": ["sprk_createddatetime", "sprk_lastmodifieddatetime"],
+    "activeStatusCodes": [1, 421500002, 421500001],
+    "recordDateColumn": "sprk_createddatetime"
+  }
+}

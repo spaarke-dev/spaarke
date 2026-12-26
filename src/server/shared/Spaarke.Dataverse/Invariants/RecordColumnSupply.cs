@@ -190,6 +190,7 @@ public sealed class ColumnSupplyCheck : IRowCheck
                 && RecordColumnSupply.IpLinksNotLoaded.Contains(refused, StringComparer.OrdinalIgnoreCase)
                     ? $"A load does not take a link to an IP right or an IP family, so who may see "
                       + $"this document could not be told. Load it without '{refused}'."
-                    : $"Column '{refused}' of a {_table} is not taken from a source row; {RefusedColumnAdvice.For(_table, refused, row)}.");
+                    : $"Column '{refused}' of a {_table} is not taken from a source row; {RefusedColumnAdvice.For(_table, refused, row)}.",
+                isLasting: true);
     }
 }

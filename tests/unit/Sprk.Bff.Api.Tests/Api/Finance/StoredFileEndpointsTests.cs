@@ -156,6 +156,22 @@ public sealed class StoredFileEndpointsTests
         host.Rig.Gateway.StorageCalls.Should().Be(0);
     }
 
+    [Fact(DisplayName = "Must-fire (036c): an onboarding report is never served here, even to a caller with Read on its import batch → 404 identical to an unknown id's; no storage call")]
+    public async Task ImportReport_WithBatchRead_404()
+    {
+        await using var host = await Host.StartAsync();
+        var batch = new StoredFileParent(StoredFileParentKind.ImportBatch, Guid.NewGuid());
+        var file = Guid.NewGuid();
+        host.Rig.SeedFile(file, batch, Encoding.UTF8.GetBytes("{\"report\":true}"), purpose: StoredFilePurpose.ImportReport,
+            contentType: "application/json");
+        host.Rig.Probe.Grant(batch.EntitySet, batch.Id, AccessRights.Read);
+
+        var response = await host.SendAsync(Url(file));
+
+        (await Shape(response)).Should().Be(await host.UnknownShapeAsync());
+        host.Rig.Gateway.StorageCalls.Should().Be(0);
+    }
+
     [Fact(DisplayName = "Must-not-fire (e): a copy whose source the caller CAN Read is served")]
     public async Task Copy_WithSourceRead_200()
     {

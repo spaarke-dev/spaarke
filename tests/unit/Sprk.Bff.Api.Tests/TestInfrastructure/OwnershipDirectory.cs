@@ -196,7 +196,7 @@ internal sealed class OwnershipDirectory
             ["SecureRecord:BusinessUnitName"] = SecureBuName,
             ["SecureRecord:OwnerTeamName"] = SecureOwnerTeamName,
             ["ExternalAccess:CustomerBusinessUnitId"] = CustomerBusinessUnitSetting,
-        }).Build();
+        }.Concat(ExtraSettings)).Build();
 
         return new RecordOwnershipResolver(
             seam?.Invoke(entities.Object) ?? entities.Object, // ISS-010: a counting seam, when given
@@ -524,6 +524,9 @@ internal sealed class OwnershipDirectory
     /// <summary>uac-r2 191c: <c>ExternalAccess:CustomerBusinessUnitId</c> as the resolver reads it (null: unset).</summary>
     public string? CustomerBusinessUnitSetting { get; set; }
 
+    /// <summary>spaarke-data-onboarding-r1 task 036a: further settings the resolver reads (the import batch approver team keys).</summary>
+    public Dictionary<string, string?> ExtraSettings { get; } = new(StringComparer.Ordinal);
+
     /// <summary>413a-2b: the systemuserid WhoAmI answers on the app-only connection (the BFF application user); null: WhoAmI throws.</summary>
     public Guid? ApplicationUserId { get; set; }
 
@@ -710,6 +713,9 @@ internal sealed class OwnershipDirectory
                 {
                     ["businessunitid"] = new EntityReference("businessunit", u.BusinessUnit),
                 };
+                // Only when asked for, as Dataverse answers it (data-onboarding slice 4e-2: a caller that decides on the column itself).
+                if (columns.AllColumns || columns.Columns.Contains("isdisabled", StringComparer.OrdinalIgnoreCase))
+                    row["isdisabled"] = u.Disabled;
                 // Only when asked for, as Dataverse answers: a resolver that forgot the column reads it blank (not flagged).
                 if ((columns.AllColumns || columns.Columns.Contains("sprk_isexternal", StringComparer.OrdinalIgnoreCase))
                     && _externalFlags.TryGetValue(u.SystemUserId, out var flagged))

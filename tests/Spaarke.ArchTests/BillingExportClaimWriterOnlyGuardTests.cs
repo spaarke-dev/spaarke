@@ -157,7 +157,8 @@ public sealed class BillingExportClaimWriterOnlyGuardTests
     [Fact(DisplayName = "165d U4: only the reviewed types name the AP export claim's column (a new writer must be reviewed first)")]
     public void OnlyTheReviewedTypesNameTheColumn()
     {
-        var naming = TypesNamingTheColumn(typeof(Program).Assembly.GetTypes().Concat(typeof(IGenericEntityService).Assembly.GetTypes()));
+        var naming = TypesNamingTheColumn(typeof(Program).Assembly.GetTypes().Concat(typeof(IGenericEntityService).Assembly.GetTypes())
+            .Concat(OnboardingJobHostAssembly.Value.GetTypes()));
 
         var unreviewed = naming.Except(Reviewed).Select(t => t.FullName).Order(StringComparer.Ordinal).ToList();
         var stale = Reviewed.Except(naming).Select(t => t.FullName).Order(StringComparer.Ordinal).ToList();
@@ -184,7 +185,6 @@ public sealed class BillingExportClaimWriterOnlyGuardTests
         typeof(ApExportDeliveryService), // the batch table (Sent to AP date, owner); READS the invoices where the lookup equals the batch (a condition, no write)
         typeof(Sprk.Bff.Api.Services.Communication.CommunicationService), // the COMMUNICATION's own lookup to the batch (sprk_communication.sprk_billingexport) and the batch table, not the invoice's
         typeof(Sprk.Bff.Api.Services.Finance.Files.StoredFileSchema), // the Stored File parent kind: the batch table name
-        typeof(Sprk.Bff.Api.Services.Finance.Files.StoredFileReconcileJob), // the batch table name in the parent-table list of the reconcile sweep
     ];
 
     private static IEnumerable<Type> Reviewed => Writers.Concat(Others);

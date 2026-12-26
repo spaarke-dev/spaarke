@@ -22,8 +22,10 @@ namespace Spaarke.ArchTests;
 /// falling back to the relationship's referenced name for a table the solution does not carry. Privilege names are compared
 /// case-insensitively: Dataverse resolves them that way, and the repo already holds both <c>prvAppendTosprk_analysisaction</c>
 /// (Spaarke AI Analysis Admin) and the live <c>prvAppendTosprk_AnalysisAction</c> spelling.</para>
-/// <para><b>Two further sources.</b> Every key of <see cref="TodoRegardingBuilder.SignalAndDecisionRecordRegardingLookupByEntity"/>
-/// (the parents the BFF actually writes a regarding lookup to), and <see cref="SubjectTablesWithoutLookup"/>.</para>
+/// <para><b>Two further sources.</b> Every key of both ledger tables' regarding maps
+/// (<see cref="TodoRegardingBuilder.RegardingLookupsByHostTable"/> for <c>sprk_signal</c> and <c>sprk_decisionrecord</c>: the parents the BFF
+/// actually writes a regarding lookup to, including a Decision-Record-only subject such as <c>sprk_importbatch</c>, spaarke-data-onboarding-r1
+/// task 036a), and <see cref="SubjectTablesWithoutLookup"/>.</para>
 /// </remarks>
 public class OntologyWriterAppendToGuardTests
 {
@@ -100,9 +102,13 @@ public class OntologyWriterAppendToGuardTests
             Assert.Contains(expected, required, StringComparer.OrdinalIgnoreCase);
         }
 
-        // Every parent the BFF writes a regarding lookup to.
+        // Every parent the BFF writes a regarding lookup to, on either ledger table.
         foreach (var parent in LedgerRegardingParents())
             Assert.Contains("prvAppendTo" + SchemaSuffix(parent, EntitySchemaNames()), required, StringComparer.OrdinalIgnoreCase);
+
+        // spaarke-data-onboarding-r1 task 036a: the Decision-Record-only subject, required through the Decision Record's own map. Task
+        // 011's script creates the column; the solution's relationship files declare it (Other/Relationships/sprk_importbatch.xml, from the DEV export).
+        Assert.Contains("prvAppendTosprk_importbatch", required, StringComparer.OrdinalIgnoreCase);
 
         // The ebilling 026 subject.
         Assert.Contains("prvAppendTosprk_BillingEvent", required, StringComparer.OrdinalIgnoreCase);

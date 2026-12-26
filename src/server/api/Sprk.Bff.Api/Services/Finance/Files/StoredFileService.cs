@@ -6,6 +6,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Onboarding;
 using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
@@ -43,6 +44,7 @@ public sealed class StoredFileService
     private readonly CallerRecordAccessProbe _probe;
     private readonly IRecordOwnershipResolver _owners;
     private readonly IServiceProvider _services;
+    private readonly LandingColumnProbe _columns;
     private readonly ILogger<StoredFileService> _logger;
 
     public StoredFileService(
@@ -51,6 +53,7 @@ public sealed class StoredFileService
         CallerRecordAccessProbe probe,
         IRecordOwnershipResolver owners,
         IServiceProvider services,
+        LandingColumnProbe columns,
         ILogger<StoredFileService> logger)
     {
         _entities = entities ?? throw new ArgumentNullException(nameof(entities));
@@ -58,6 +61,7 @@ public sealed class StoredFileService
         _probe = probe ?? throw new ArgumentNullException(nameof(probe));
         _owners = owners ?? throw new ArgumentNullException(nameof(owners));
         _services = services ?? throw new ArgumentNullException(nameof(services));
+        _columns = columns ?? throw new ArgumentNullException(nameof(columns));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -1136,7 +1140,7 @@ public sealed class StoredFileService
     internal async Task<IReadOnlyList<StoredFileRow>> ReadRowsForInvoiceAsync(
         Guid invoiceId, int max, CancellationToken ct, StoredFilePurpose? purpose = null)
     {
-        var query = new QueryExpression(StoredFileSchema.Entity) { ColumnSet = new ColumnSet(StoredFileSchema.ReadColumns), TopCount = max };
+        var query = new QueryExpression(StoredFileSchema.Entity) { ColumnSet = await ReadColumnsAsync(ct).ConfigureAwait(false), TopCount = max };
         query.Criteria.AddCondition(StoredFileSchema.InvoiceTable, ConditionOperator.Equal, invoiceId);
         if (purpose is { } only)
         {
@@ -1160,7 +1164,7 @@ public sealed class StoredFileService
     /// would answer the firm's own PDF with a lasting 503.</remarks>
     internal async Task<IReadOnlyList<StoredFileRow>> ReadFirmVisibleRowsForInvoiceAsync(Guid invoiceId, int max, CancellationToken ct)
     {
-        var query = new QueryExpression(StoredFileSchema.Entity) { ColumnSet = new ColumnSet(StoredFileSchema.ReadColumns), TopCount = max };
+        var query = new QueryExpression(StoredFileSchema.Entity) { ColumnSet = await ReadColumnsAsync(ct).ConfigureAwait(false), TopCount = max };
         query.Criteria.AddCondition(StoredFileSchema.InvoiceTable, ConditionOperator.Equal, invoiceId);
         query.Criteria.AddCondition(StoredFileSchema.Purpose, ConditionOperator.Equal, (int)StoredFilePurpose.InvoicePdf);
         query.Criteria.AddCondition(StoredFileSchema.FirmVisible, ConditionOperator.Equal, true);
@@ -1188,7 +1192,7 @@ public sealed class StoredFileService
     /// withdraw them conditionally; the other two return none.</remarks>
     internal async Task<IReadOnlyList<StoredFileRow>> ReadRowsForProcedureVersionAsync(Guid procedureVersionId, StoredFilePurpose purpose, CancellationToken ct)
     {
-        var query = new QueryExpression(StoredFileSchema.Entity) { ColumnSet = new ColumnSet(StoredFileSchema.ReadColumns), TopCount = MaxRowsPerProcedureVersion };
+        var query = new QueryExpression(StoredFileSchema.Entity) { ColumnSet = await ReadColumnsAsync(ct).ConfigureAwait(false), TopCount = MaxRowsPerProcedureVersion };
         query.Criteria.AddCondition(StoredFileSchema.ProcedureVersionTable, ConditionOperator.Equal, procedureVersionId);
         query.Criteria.AddCondition(StoredFileSchema.Purpose, ConditionOperator.Equal, (int)purpose);
         query.Criteria.AddCondition(StoredFileSchema.Status, ConditionOperator.Equal, (int)StoredFileStatus.Servable);
@@ -1387,6 +1391,19 @@ public sealed class StoredFileService
         }
     }
 
+    /// <summary>
+    /// <paramref name="columns"/> of <c>sprk_storedfile</c> as this environment can answer them: the import batch lookup comes with the data
+    /// onboarding schema, which may be applied after the BFF is deployed, and is left out where it is absent (no file has a batch parent there).
+    /// Every other column is always asked. A probe that faults answers "present", so the read fails rather than report "no parent".
+    /// </summary>
+    internal static async Task<string[]> PresentColumnsAsync(LandingColumnProbe probe, string[] columns, CancellationToken ct) =>
+        await probe.ExistsAsync(StoredFileSchema.Entity, StoredFileSchema.ImportBatchTable, ct).ConfigureAwait(false)
+            ? columns
+            : columns.Where(c => c != StoredFileSchema.ImportBatchTable).ToArray();
+
+    private async Task<ColumnSet> ReadColumnsAsync(CancellationToken ct) =>
+        new(await PresentColumnsAsync(_columns, StoredFileSchema.ReadColumns, ct).ConfigureAwait(false));
+
     /// <summary>The row, or <c>null</c> when Dataverse answered not-found. Any other fault throws.</summary>
     internal async Task<StoredFileRow?> ReadRowAsync(Guid fileId, CancellationToken ct)
     {
@@ -1395,10 +1412,11 @@ public sealed class StoredFileService
             return null;
         }
 
+        var columns = await PresentColumnsAsync(_columns, StoredFileSchema.ReadColumns, ct).ConfigureAwait(false);
         Entity entity;
         try
         {
-            entity = await _entities.RetrieveAsync(StoredFileSchema.Entity, fileId, StoredFileSchema.ReadColumns, ct).ConfigureAwait(false);
+            entity = await _entities.RetrieveAsync(StoredFileSchema.Entity, fileId, columns, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (StoredFileNotFound.Is(ex))
         {

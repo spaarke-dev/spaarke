@@ -280,6 +280,106 @@ public sealed class StoredFileServiceTests
         StoredFileSchema.DocumentEntitySet.Should().Be("sprk_documents");
     }
 
+    [Fact(DisplayName = "Import batch (data-onboarding task 011): its entity set is the one the create script verifies live; confirm after the DEV apply")]
+    public void ImportBatch_EntitySet_IsThePinnedOne()
+    {
+        new StoredFileParent(StoredFileParentKind.ImportBatch, Guid.NewGuid()).EntitySet.Should().Be("sprk_importbatches");
+    }
+
+    [Fact(DisplayName = "Every parent kind is a registered parent lookup of the row: the reconcile reads exactly these, so an unregistered kind would make its files orphans")]
+    public void EveryParentKind_IsARegisteredLookup_AndRoundTrips()
+    {
+        foreach (var kind in Enum.GetValues<StoredFileParentKind>())
+        {
+            var table = StoredFileSchema.TableOf(kind);
+            StoredFileSchema.ParentLookups.Should().Contain(table, $"{kind} must be in ParentLookups or the reconcile treats its files as parentless");
+            StoredFileSchema.ReadColumns.Should().Contain(table);
+            StoredFileSchema.TryKindOfTable(table, out var back).Should().BeTrue();
+            back.Should().Be(kind);
+            StoredFileSchema.EntitySetOf(kind).Should().NotBeNullOrEmpty();
+        }
+
+        StoredFileSchema.ParentLookups.Should().HaveCount(Enum.GetValues<StoredFileParentKind>().Length);
+        foreach (var purpose in Enum.GetValues<StoredFilePurpose>())
+        {
+            StoredFileSchema.Containers.Should().Contain(StoredFileSchema.ContainerOf(purpose));
+            Enum.IsDefined(StoredFileSchema.ParentKindOf(purpose)).Should().BeTrue();
+        }
+
+        StoredFileSchema.ContainerOf(StoredFilePurpose.ImportReport).Should().Be("onboarding-reports");
+        ((int)StoredFilePurpose.ImportReport).Should().Be(100000004);
+    }
+
+    // =============================================================================================================================
+    // The import batch lookup, which an environment may not have yet
+    // =============================================================================================================================
+
+    /// <summary>Every read of the store that returns whole rows, over one invoice file and one Procedure source.</summary>
+    private static async Task<List<StoredFileRow>> EveryRowReadAsync(StoredFileRig rig, StoredFileParent version, Guid pdf, Guid source)
+    {
+        rig.Dataverse.ApplyQueryFilters = true;
+        return
+        [
+            (await rig.Service.ReadRowAsync(pdf, CancellationToken.None))!,
+            (await rig.Service.ReadRowAsync(source, CancellationToken.None))!,
+            .. await rig.Service.ReadRowsForInvoiceAsync(InvoiceId, 10, CancellationToken.None),
+            .. await rig.Service.ReadFirmVisibleRowsForInvoiceAsync(InvoiceId, 10, CancellationToken.None),
+            .. await rig.Service.ReadRowsForProcedureVersionAsync(version.Id, StoredFilePurpose.ProcedureSource, CancellationToken.None),
+        ];
+    }
+
+    private static (StoredFileRig Rig, StoredFileParent Version, Guid Pdf, Guid Source) TwoFiles()
+    {
+        var rig = new StoredFileRig();
+        var version = new StoredFileParent(StoredFileParentKind.ProcedureVersion, Guid.NewGuid());
+        var (pdf, source) = (Guid.NewGuid(), Guid.NewGuid());
+        rig.SeedFile(pdf, Invoice, Pdf)[StoredFileSchema.FirmVisible] = true;
+        rig.SeedFile(source, version, Pdf, purpose: StoredFilePurpose.ProcedureSource);
+        return (rig, version, pdf, source);
+    }
+
+    [Fact(DisplayName = "Batch lookup absent in the environment: every row read works, asks every other column, and finds every other parent")]
+    public async Task BatchLookupAbsent_EveryReadWorks_AndFindsTheOtherParents()
+    {
+        var (rig, version, pdf, source) = TwoFiles();
+        rig.Dataverse.AbsentColumns.Add(StoredFileSchema.ImportBatchTable);
+
+        var rows = await EveryRowReadAsync(rig, version, pdf, source);
+
+        rows.Select(r => (r.FileId, r.Parent)).Should().Equal((pdf, Invoice), (source, version), (pdf, Invoice), (pdf, Invoice), (source, version));
+        rig.Dataverse.StoredFileColumnsRead.Should().HaveCount(5).And.AllSatisfy(
+            columns => columns.Should().Equal(StoredFileSchema.ReadColumns.Where(c => c != StoredFileSchema.ImportBatchTable)));
+    }
+
+    [Fact(DisplayName = "Batch lookup present: it is asked on every row read, and an onboarding report's parent is its batch")]
+    public async Task BatchLookupPresent_IsAsked_AndTheBatchIsTheParent()
+    {
+        var (rig, version, pdf, source) = TwoFiles();
+        var batch = new StoredFileParent(StoredFileParentKind.ImportBatch, Guid.NewGuid());
+        var report = Guid.NewGuid();
+        rig.SeedFile(report, batch, Pdf, purpose: StoredFilePurpose.ImportReport);
+
+        await EveryRowReadAsync(rig, version, pdf, source);
+        var row = await rig.Service.ReadRowAsync(report, CancellationToken.None);
+
+        row!.Parent.Should().Be(batch);
+        rig.Dataverse.StoredFileColumnsRead.Should().HaveCount(6).And.AllSatisfy(columns => columns.Should().Equal(StoredFileSchema.ReadColumns));
+    }
+
+    [Fact(DisplayName = "The metadata read faults: the batch lookup is asked, so where it is absent the read fails and never reports a file without a parent")]
+    public async Task BatchLookup_ProbeFault_FailsTheRead()
+    {
+        var (rig, _, pdf, _) = TwoFiles();
+        rig.Dataverse.AbsentColumns.Add(StoredFileSchema.ImportBatchTable);
+        rig.Dataverse.MetadataFault = new TimeoutException("metadata read timed out");
+
+        var one = () => rig.Service.ReadRowAsync(pdf, CancellationToken.None);
+        var many = () => rig.Service.ReadRowsForInvoiceAsync(InvoiceId, 10, CancellationToken.None);
+
+        await one.Should().ThrowAsync<System.ServiceModel.FaultException<OrganizationServiceFault>>().WithMessage("*sprk_importbatch*");
+        await many.Should().ThrowAsync<System.ServiceModel.FaultException<OrganizationServiceFault>>().WithMessage("*sprk_importbatch*");
+    }
+
     // =============================================================================================================================
     // Stage
     // =============================================================================================================================
@@ -289,6 +389,7 @@ public sealed class StoredFileServiceTests
     [InlineData(StoredFilePurpose.InvoicePdf, StoredFileParentKind.Invoice, "invoice-files", "sprk_invoice")]
     [InlineData(StoredFilePurpose.InvoiceSupportingFile, StoredFileParentKind.Invoice, "invoice-files", "sprk_invoice")]
     [InlineData(StoredFilePurpose.ExportFile, StoredFileParentKind.BillingExport, "billing-exports", "sprk_billingexport")]
+    [InlineData(StoredFilePurpose.ImportReport, StoredFileParentKind.ImportBatch, "onboarding-reports", "sprk_importbatch")]
     public async Task Stage_WritesTheStatedName(StoredFilePurpose purpose, StoredFileParentKind kind, string container, string table)
     {
         var rig = new StoredFileRig();

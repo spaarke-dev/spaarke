@@ -550,6 +550,14 @@ internal static partial class RecordTableRules
         new RecordTableRule { Table = "contact", Kind = RecordTableKind.Child, MappingExclusion = ChatPlatformTableIsNotMapped },
         new RecordTableRule { Table = "account", Kind = RecordTableKind.Child, MappingExclusion = ChatPlatformTableIsNotMapped },
 
+        // ── The organization (spaarke-data-onboarding-r1 task 015, contract Q-F5; field-mapping-r1 agreed 2026-12-07) ─────
+        // Registered so the onboarding import's invariant registry admits it (an unregistered table is refused there and here,
+        // record_creation.table_unsupported). It declares only what applies today: a CHILD with the common server-owned columns
+        // refused in the caller's row, no "for" person, no server default, not search-indexed, no ownership exception (the
+        // I-6 standard owner: an unfiled row gets the acting business unit's team), and no field mapping. Its standing-grant
+        // access column stays server-only through InheritedAccessPermission.AccessColumns (contract row 2).
+        new RecordTableRule { Table = "sprk_organization", Kind = RecordTableKind.Child, MappingExclusion = OrganizationIsNotMapped },
+
         // ── Ontology writers' tables: never mapped (spaarke-ontology-platform-r1 §0.3) ──────────────────────────────
         // Field-mapping-server-write-path-r1 task 042c fix round 4 (owner decision 2026-11-04, ontology D-204): created only by
         // their writers (SignalWriter, DecisionRecordWriter, the decision action executors), never by this service. A create of
@@ -579,6 +587,22 @@ internal static partial class RecordTableRules
             Table = "sprk_budgetrevision",
             Kind = RecordTableKind.Child,
             MappingExclusion = OntologyContentIsNotMapped,
+            CreatedOnlyByItsWriter = true,
+        },
+
+        // ── Onboarding (spaarke-data-onboarding-r1 task 036b, uac-r2 gate review) ───────────────────────────────────────
+        // An import batch's status, approval and counts are written only by its writers: ImportBatchStore (the one writer of the
+        // status, Spaarke.Dataverse) and the onboarding job that drives it. The generic create, update and delete paths refuse the
+        // table (CreatedOnlyByItsWriter), so a playbook Update Record or output mapping cannot move a batch past the store's gates.
+        // The columns that decide whether a batch may load are field-secured as well (ImportBatchSecuredColumns; the profiles are set by
+        // scripts/dataverse/Setup-OnboardingBatchSecurity.ps1). Field security says which identity writes a column. The BFF's own app
+        // identity is both the store's writer and the identity a System-run playbook writes as, so only this in-code rule tells the two
+        // apart: it covers every column of the table and stays the one refusal for the generic paths.
+
+        new RecordTableRule
+        {
+            Table = "sprk_importbatch",
+            Kind = RecordTableKind.Child,
             CreatedOnlyByItsWriter = true,
         },
 
@@ -901,6 +925,11 @@ internal static partial class RecordTableRules
         "Task 017 (owner decision 2026-10-30, option b): the chat create of a task, contact or account is registered to keep " +
         "the behaviour it had, and the owned create it had (OwnedChildWrite.CreateAsync, deleted in 017) applied no field mapping to it. Mapping these " +
         "platform tables would be new behaviour and needs its own decision.");
+
+    private static NamedRule OrganizationIsNotMapped => new(
+        "OrganizationIsNotMapped",
+        "spaarke-data-onboarding-r1 task 015 (contract Q-F5): the organization is registered so the import's registry admits it. " +
+        "No field mapping targets it today, and mapping it would be new behaviour that needs its own decision.");
 
     private static IReadOnlySet<string> Columns(params string[] columns) =>
         new HashSet<string>(columns, StringComparer.OrdinalIgnoreCase);

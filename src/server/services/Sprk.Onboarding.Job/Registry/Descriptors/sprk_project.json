@@ -1,0 +1,110 @@
+{
+  "table": "sprk_project",
+  "entitySet": "sprk_projects",
+  "primaryKey": "sprk_projectid",
+  "alternateKeyName": "sprk_project_sourcekey",
+  "columns": [
+    "sprk_projectname",
+    "sprk_projectnumber",
+    "sprk_projectdescription",
+    "sprk_openeddate",
+    "sprk_closeddate",
+    "sprk_lastreviewdate",
+    "sprk_nextreviewdate",
+    "sprk_highpriority",
+    "sprk_billingstatus",
+    "statuscode"
+  ],
+  "parentLookups": [
+    {
+      "column": "sprk_projecttype_ref",
+      "navigationProperty": "sprk_ProjectType_Ref",
+      "targetTable": "sprk_projecttype_ref",
+      "targetEntitySet": "sprk_projecttype_refs",
+      "reference": true
+    },
+    {
+      "column": "sprk_mattertype",
+      "navigationProperty": "sprk_MatterType",
+      "targetTable": "sprk_mattertype_ref",
+      "targetEntitySet": "sprk_mattertype_refs",
+      "reference": true
+    },
+    {
+      "column": "sprk_practicearea",
+      "navigationProperty": "sprk_PracticeArea",
+      "targetTable": "sprk_practicearea_ref",
+      "targetEntitySet": "sprk_practicearea_refs",
+      "reference": true
+    },
+    {
+      "column": "sprk_assignedattorney1",
+      "navigationProperty": "sprk_AssignedAttorney1",
+      "targetTable": "contact",
+      "targetEntitySet": "contacts"
+    },
+    {
+      "column": "sprk_assignedattorney2",
+      "navigationProperty": "sprk_AssignedAttorney2",
+      "targetTable": "contact",
+      "targetEntitySet": "contacts"
+    },
+    {
+      "column": "sprk_assignedparalegal1",
+      "navigationProperty": "sprk_AssignedParalegal1",
+      "targetTable": "contact",
+      "targetEntitySet": "contacts"
+    },
+    {
+      "column": "sprk_assignedparalegal2",
+      "navigationProperty": "sprk_AssignedParalegal2",
+      "targetTable": "contact",
+      "targetEntitySet": "contacts"
+    },
+    {
+      "column": "sprk_assignedlawfirm1",
+      "navigationProperty": "sprk_AssignedLawFirm1",
+      "targetTable": "sprk_organization",
+      "targetEntitySet": "sprk_organizations"
+    },
+    {
+      "column": "sprk_assignedlawfirm2",
+      "navigationProperty": "sprk_AssignedLawFirm2",
+      "targetTable": "sprk_organization",
+      "targetEntitySet": "sprk_organizations"
+    },
+    {
+      "column": "sprk_assignedtoexternal",
+      "navigationProperty": "sprk_AssignedToExternal",
+      "targetTable": "contact",
+      "targetEntitySet": "contacts"
+    },
+    {
+      "column": "sprk_assignedtointernal",
+      "navigationProperty": "sprk_AssignedToInternal",
+      "targetTable": "contact",
+      "targetEntitySet": "contacts"
+    },
+    {
+      "column": "sprk_billingfirm",
+      "navigationProperty": "sprk_BillingFirm",
+      "targetTable": "sprk_organization",
+      "targetEntitySet": "sprk_organizations"
+    },
+    {
+      "column": "sprk_billingresponsible",
+      "navigationProperty": "sprk_BillingResponsible",
+      "targetTable": "sprk_organization",
+      "targetEntitySet": "sprk_organizations"
+    }
+  ],
+  "hasSourceChoice": false,
+  "triggerPolicy": {
+    "statusColumn": "statuscode",
+    "codeColumns": ["sprk_projecttype_ref", "sprk_mattertype", "sprk_practicearea"],
+    "dateColumns": ["sprk_openeddate", "sprk_closeddate", "sprk_lastreviewdate", "sprk_nextreviewdate"],
+    "activeStatusCodes": [1],
+    "inactiveStatusCodes": [2],
+    "recordDateColumn": "sprk_openeddate"
+  }
+}

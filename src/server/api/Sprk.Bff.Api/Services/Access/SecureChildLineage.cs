@@ -23,7 +23,8 @@ namespace Sprk.Bff.Api.Services.Access;
 /// canonical copy, an analysis's output file) are kept too — they can never widen what a child receives.</para>
 /// <para><b>Deliberately absent.</b> <c>sprk_servicerequest</c> lookups: a service request is a root of its own that the
 /// ownership resolver does not look through (<c>RecordOwnershipResolver.IsReparentableChild</c>), so a row filed only under
-/// a service request is never Secure-team-owned. Lookups to identity tables (contact, account, systemuser) are
+/// a service request is never Secure-team-owned. Likewise <c>sprk_importbatch</c> lookups (spaarke-data-onboarding-r1 task 036a,
+/// uac-r2 ruling 2026-12-08): both are <c>RecordOwnershipResolver.NonSecureCoreRoots</c>. Lookups to identity tables (contact, account, systemuser) are
 /// relationships, not parents.</para>
 /// <para>Pinned by <c>SecureChildLineageTests</c>: every codified child table has an entry, and every lookup targets a root
 /// or a codified child.</para>
@@ -258,6 +259,10 @@ internal static class SecureChildLineage
         // keep them; the stamp follows the subject, the typed core does not, so stamp == core is no reason to retire one.
         // ebilling-r1 task 026 (FR-15, D-94): + the invoice-line subject, sprk_regardinginvoiceline -> sprk_billingevent (live
         // spaarkedev1 2026-10-16). An explicit tuple: Regarding("sprk_billingevent") would build sprk_regardingbillingevent.
+        // spaarke-data-onboarding-r1 task 036a (uac-r2 ruling 2026-12-08): sprk_regardingimportbatch -> sprk_importbatch (the batch
+        // approval's subject, TodoRegardingBuilder.DecisionRecordRegardingLookupByEntity) is left out, like sprk_regardingservicerequest:
+        // an import batch is a non-secure core of its own family (RecordOwnershipResolver.NonSecureCoreRoots). The column is an
+        // ownership edge (RecordOwnershipResolver.OwnershipParentEntities, RecordFamilyEdges), not Secure lineage.
         T("sprk_decisionrecord", "sprk_decisionrecords", ExternalMarker.None,
             new[]
                 {
@@ -414,6 +419,8 @@ internal static class SecureChildLineage
         // purpose: sprk_procedureversion and sprk_billingexport (a Procedure-source or export file is not a secure child, model 5.2 / F4-c,
         // so a row with no sprk_invoice is never reached), and sprk_sourcedocument / sprk_sourcecommunication (no root's walk reaches a
         // Stored File through its source; they stay in the row's own question as secure-if-any parents after the invoice, uac-r2 194b re-check K).
+        // Likewise sprk_importbatch (data-onboarding-r1 task 011, the parent of an onboarding report file) is deliberately NOT a secure-child
+        // parent of sprk_storedfile, the same as sprk_billingexport: a report file is reached by its batch's own access, not by a lineage walk.
         T("sprk_storedfile", "sprk_storedfiles", ExternalMarker.HardDeny,
             ("sprk_invoice", "sprk_invoice")),
         T("sprk_todo", "sprk_todos", ExternalMarker.None,
