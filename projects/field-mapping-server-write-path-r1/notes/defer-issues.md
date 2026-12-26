@@ -233,7 +233,7 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2626 |
 | **Class** | K, known limit: pre-existing |
 | **Failure** | `RateCardImportService.cs` (~:250) and `RuleSetService.cs` (~:481) create the document, then write its pointer in an update. A failed update leaves a document with no file. The fix is to use 030b's `CreateDocumentRequest.FilePointer` |
-| **Status** | Open |
+| **Status** | Done, already fixed by ebilling-r1 task 116 (ee35443df5, 2026-11-10): neither import creates a document or updates a pointer any more. #2626 closed 2026-12-25. |
 
 ## DI-022 — Inbound-created communications and documents are not field-mapped
 
