@@ -76,12 +76,12 @@ Keep one row per surface; add the order it needs (usually BFF first; when a serv
 
 | Open on dev | Whose | Owner's go |
 |---|---|---|
-| `sprk_ipright.sprk_keychangebyid` with audit, writable by both writer identities (column absent 03:45Z) | IP gives the dry run, uac-r2 checks, asks the owner, runs it, then tells me | yes |
+| `sprk_ipright.sprk_keychangebyid` with audit, writable by both writer identities (column absent 03:45Z) | dry run done (IP); uac-r2 checks it, asks the owner, runs it, then tells me | yes |
 | 405h: seal column and writer profile done 2026-12-23 (rules-engine's records, by uac-r2). Open: a fresh `Deploy-RulesEventSchema.ps1 -Verify` on dev (part 1 must pass; part 2 fails on purpose) | uac-r2 (asked by rules-engine) | no, read only |
 | Engine jobs off during the deploy, and during any rollback, until the old process has stopped | me; asked rules-engine ~04:15Z which settings, and their present values | if it needs a setting change: yes |
 | Ontology writer's identity resolves (does not stop the build, IP must know the result); its membership | uac-r2 (asked by rules-engine) | yes, membership |
 | Counts 0; no active mapping profile from a right | IP repeats them: tell IP before I plan the build | no |
-| `Rules:IpRenewals:Enabled` off; #4487, #4490, #4660 live; `Set-IpFieldOwnershipSchema.ps1 -Verify`; full tests green on the exact commit | me, at the gate | no |
+| `Rules:Interpreter`, `MissSweep`, `ReminderSweep`, `IpRenewals` off or absent; #4487, #4490, #4660 live; `Set-IpFieldOwnershipSchema.ps1 -Verify`; full tests green on the exact commit | me, at the gate | no |
 
 Reported met: builds 101 and later, `sprk_familyvalues`, `sprk_purposekey`, the two Secure Record Owners entries (uac-r2, 50 of 50). After the build, jobs still off: `Deploy-RulesEventSchema.ps1 -RecordSealStart` twice, `-Verify` both parts, one engine row checked, then the jobs on (`task-405h-engine-seal.md`, steps 6a to 8; asked rules-engine whether it applies, who runs it and whether the owner gave a go: the recorded start is never replaced by the scripts). Also: prove that the application can read `sprk_engineseal`; field-security memberships read back, then the columns are secured (uac-r2, owner's go). Something urgent before that: a build from `6dfc10772c`, the last commit before the merge (has #4703, #4705; needs its own full test run), agreed with uac-r2 first. **The Console workflow and the add-ins also carry IP from master now:** publish them from a pinned commit or with the IP round.
 
