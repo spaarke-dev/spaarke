@@ -96,8 +96,9 @@ describe('the ONE shared list (owner round 38): config/regarding-filing-columns.
     expect(FILING_LOOKUP_TYPES).toEqual(filingColumns.lookupTypes);
   });
 
-  it('names the four roots, the five pair columns, the sprk_regarding prefix and the Lookup type', () => {
+  it('names the five roots, the five pair columns, the sprk_regarding prefix and the Lookup type', () => {
     expect([...LOCKED_ROOT_COLUMNS].sort()).toEqual([
+      'sprk_regardingipfamily',
       'sprk_regardingmatter',
       'sprk_regardingproject',
       'sprk_regardingservicerequest',
