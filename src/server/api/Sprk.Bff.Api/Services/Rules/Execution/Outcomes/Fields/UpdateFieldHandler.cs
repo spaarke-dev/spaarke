@@ -226,7 +226,9 @@ internal sealed class UpdateFieldHandler : IOutcomeHandler
     /// </summary>
     internal static readonly string[] HeldSecureColumns =
     [
-        .. SecureChildLineage.Children[EngineEventColumns.Table].LineageColumns, OwningTeamColumn, OwningUserColumn, InheritedAccessPermission.Column,
+        .. RestrictedColumns(SecureChildLineage.Children[EngineEventColumns.Table])
+            .Union(SecureChildLineage.Children[EngineEventColumns.Table].LineageColumns),
+        OwningTeamColumn, OwningUserColumn,
     ];
 
     private readonly EngineEventWriter _writer;
@@ -517,10 +519,22 @@ internal sealed class UpdateFieldHandler : IOutcomeHandler
     }
 
     /// <summary>
-    /// The Restricted step of <see cref="HeldSecureAsync"/>, for a row already read with its lineage columns and its Access Permission; shared
-    /// with the connectors' watched-rights read (task 502). <c>"restricted"</c> when the row, or a lineage parent it names on a table that
-    /// carries the column, ranks as Restricted; <c>"undetermined"</c> when such a parent does not come back; otherwise <see langword="null"/>.
-    /// A read fault propagates. <paramref name="read"/>, when given, keeps each parent row so rows that share a parent read it once.
+    /// The columns <see cref="RestrictedReasonAsync"/> reads from a row of <paramref name="lineage"/>'s table: its Access Permission and every
+    /// lineage lookup.
+    /// </summary>
+    internal static IReadOnlyList<string> RestrictedColumns(SecureChildLineage.Table lineage) =>
+        [InheritedAccessPermission.Column, .. lineage.Lookups.Keys];
+
+    /// <summary>
+    /// The Restricted step of <see cref="HeldSecureAsync"/>, shared with the connectors' watched-rights read (task 502).
+    /// <c>"restricted"</c> when the row, or a lineage parent it names on a table that carries the column, ranks as Restricted;
+    /// <c>"undetermined"</c> when such a parent does not come back; otherwise <see langword="null"/>. A read fault propagates.
+    /// <para>The row must have been read with <see cref="RestrictedColumns"/> of <paramref name="lineage"/> (Dataverse leaves an empty column
+    /// out of a row, so the method cannot notice).</para>
+    /// <para>Answers the Restricted question only; Secure Records are not covered. <see cref="HeldSecureAsync"/> remains the full check before
+    /// a write.</para>
+    /// <para><paramref name="read"/>, when given, keeps each parent row so rows that share a parent read it once. A parent that is not found is
+    /// kept as undetermined; a faulted read is not kept. It lives for one pass: the caller creates it for one read and does not hold it.</para>
     /// </summary>
     internal static async Task<string?> RestrictedReasonAsync(
         IGenericEntityService dataverse, SecureChildLineage.Table lineage, Entity row, CancellationToken ct,

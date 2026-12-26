@@ -4,7 +4,9 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Scheduling;
+using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
 using Xunit;
 using static Sprk.Bff.Api.Tests.Services.Rules.Connectors.Odp.OdpWorld;
 
@@ -17,7 +19,9 @@ namespace Sprk.Bff.Api.Tests.Services.Rules.Connectors.Odp;
 public sealed class OdpSecureRightTests
 {
     private const string OtherNumber = "99000002";
+    private const string ThirdNumber = "99000003";
 
+    private static readonly Guid ThirdRight = Guid.Parse("50200000-0000-4000-8000-000000000003");
     private static readonly Guid Family = Guid.Parse("50200000-0000-4000-8000-0000000000f1");
 
     [Fact]
@@ -235,6 +239,70 @@ public sealed class OdpSecureRightTests
         Count(result, "failed").Should().Be(0);
         LeftOut(result).Should().Be(1);
     }
+
+    [Fact]
+    public async Task The_watched_rights_query_reads_every_column_the_restricted_check_reads()
+    {
+        using var world = new OdpWorld();
+
+        await world.RunAsync();
+
+        var lineage = SecureChildLineage.Children["sprk_ipright"];
+        var helper = UpdateFieldHandler.RestrictedColumns(lineage);
+        helper.Should().BeEquivalentTo([InheritedAccessPermission.Column, .. lineage.Lookups.Keys]);
+        world.RightQueries.Should().ContainSingle().Which.ColumnSet.Columns.Should().Contain(helper).And.OnlyHaveUniqueItems();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)] // no walk then: the Restricted step's "undetermined" alone leaves them out
+    public async Task Rights_below_a_parent_not_found_are_counted_as_left_out_and_no_id_is_logged(bool secureUnit)
+    {
+        using var world = TwoRightsBelowOneFamily();
+        if (!secureUnit)
+            world.SecureUnits.Clear();
+
+        var result = await world.RunAsync();
+
+        world.Office.Numbers.Should().Equal(WatchedNumber);
+        LeftOut(result).Should().Be(2);
+        result.Success.Should().BeTrue();
+        world.Log.Entries.Should().NotContain(e => e.Contains(OtherNumber) || e.Contains(ThirdNumber)
+            || e.Contains(SecondRight.ToString()) || e.Contains(ThirdRight.ToString()) || e.Contains(Family.ToString()));
+    }
+
+    [Fact]
+    public async Task Each_pass_reads_a_shared_parent_again()
+    {
+        using var world = TwoRightsBelowOneFamily();
+        var family = FamilyRow(OrdinaryTeam, secure: false);
+        world.Parents.Add(family);
+
+        var first = await world.RunAsync();
+
+        LeftOut(first).Should().Be(0);
+        RestrictedReadsOfTheFamily(world).Should().Be(1, "the two rights of one pass share the read");
+
+        family[InheritedAccessPermission.Column] = new OptionSetValue(InheritedAccessPermission.Restricted);
+        var second = await world.RunAsync();
+
+        LeftOut(second).Should().Be(2);
+        RestrictedReadsOfTheFamily(world).Should().Be(2);
+    }
+
+    private static OdpWorld TwoRightsBelowOneFamily()
+    {
+        var world = TwoRights(second => second["sprk_familyid"] = new EntityReference("sprk_ipfamily", Family));
+        var third = RightRow(ThirdRight, ThirdNumber);
+        third["sprk_familyid"] = new EntityReference("sprk_ipfamily", Family);
+        world.Rights.Add(third);
+        return world;
+    }
+
+    /// <summary>The reads of the family the Restricted step makes: its Access Permission alone.</summary>
+    private static int RestrictedReadsOfTheFamily(OdpWorld world) =>
+        world.Rows.Mock.Invocations.Select(i => i.Arguments[0]).OfType<QueryExpression>().Count(q =>
+            q.EntityName == "sprk_ipfamily" && q.ColumnSet.Columns.SequenceEqual([InheritedAccessPermission.Column]));
 
     private static OdpWorld TwoRights(Action<Entity> second)
     {

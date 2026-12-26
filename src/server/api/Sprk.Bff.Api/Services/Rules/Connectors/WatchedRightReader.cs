@@ -177,13 +177,14 @@ internal sealed class WatchedRightReader
 
     private static QueryExpression BuildQuery(string officeSt3Code, IEnumerable<int> ipTypeValues)
     {
+        var lineage = SecureChildLineage.Children[RightTable];
         var query = new QueryExpression(RightTable)
         {
-            // With the columns the secure check reads: the flag, the Access Permission, the owner and what the right is filed under.
+            // With the columns the secure check reads: the flag, the owner, what the Restricted step reads and what the right is filed under.
             ColumnSet = new ColumnSet(
             [
-                NumberColumn, "sprk_iptype", SecureColumn, InheritedAccessPermission.Column, OwningTeamColumn, OwningUserColumn,
-                .. SecureChildLineage.Children[RightTable].LineageColumns,
+                NumberColumn, "sprk_iptype", SecureColumn, OwningTeamColumn, OwningUserColumn,
+                .. UpdateFieldHandler.RestrictedColumns(lineage).Union(lineage.LineageColumns),
             ]),
             PageInfo = new PagingInfo { Count = PageSize, PageNumber = 1 },
         };
