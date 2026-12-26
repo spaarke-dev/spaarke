@@ -3502,3 +3502,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-26 rules 500b slice 1: a second field-secured "candidate finished" column on `sprk_event`, written only by the store with the payload: AGREED with conditions, sent by message. One DEV dry run and one owner question for both columns. The exact head comes after slice 2.
 - 2026-12-26 IP bd4d7fd97f76aff309a62461f053052d8d5f4c44 (order of settled statements, point H, master f2af4b17e0 merged without conflict): AGREE on a clean complete run of that head.
 - 2026-12-26 on master, each equal to its agreed head with clean checks: PR 4721 (859f725d4d), PR 4720 (cb4f72af90), PR 4718 (f2af4b17e0).
+- 2026-12-26 PR 4723 (SpaarkeMaster 1.6.0.0): AGREE at 92f746365caa4ad218882bb2cbc193cba5bac442 once every check is clean. Source only; publishing and each import need the owner's go.
