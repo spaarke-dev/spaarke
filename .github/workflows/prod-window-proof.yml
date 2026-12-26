@@ -17,8 +17,14 @@ jobs:
           client-id: 7397b281-9ebe-45fc-84c9-c071d6bdca36
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           allow-no-subscriptions: true
+      # Sent directly: az rest stops by itself when the identity sees no subscription, and then Azure is never asked.
       - name: First write
-        run: >
-          az rest --method put
-          --url "https://management.azure.com/subscriptions/484bc857-3802-427f-9ea5-ca47b43db0f0/resourceGroups/rg-spaarke-window-proof/providers/Microsoft.Resources/deployments/window-proof?api-version=2021-04-01"
-          --body '{"properties":{"mode":"Incremental","template":{"$schema":"https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#","contentVersion":"1.0.0.0","resources":[]}}}'
+        run: |
+          token=$(az account get-access-token --resource https://management.azure.com/ --query accessToken -o tsv)
+          echo "::add-mask::$token"
+          code=$(curl -sS --max-time 60 -o answer.json -w '%{http_code}' -X PUT \
+            -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+            'https://management.azure.com/subscriptions/484bc857-3802-427f-9ea5-ca47b43db0f0/resourceGroups/rg-spaarke-window-proof/providers/Microsoft.Resources/deployments/window-proof?api-version=2021-04-01' \
+            --data '{"properties":{"mode":"Incremental","template":{"$schema":"https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#","contentVersion":"1.0.0.0","resources":[]}}}')
+          echo "Azure answered $code: $(jq -r '.error.code // .properties.provisioningState' answer.json)"
+          [ "$code" = 200 ] || [ "$code" = 201 ]
