@@ -1145,6 +1145,7 @@ function Write-MaskedRecovery([string]$Column, [string]$Cause) {
 $unsecuredColumns = [System.Collections.Generic.List[string]]::new()   # IP targets, -Verify
 $rowlessColumns = [System.Collections.Generic.List[string]]::new()     # the same: secured, and a profile has no row
 $unheldRoles = [System.Collections.Generic.List[string]]::new()        # the same: an IP role without a holder to ask
+$unheldTeamRoles = [System.Collections.Generic.List[string]]::new()    # the same: of those, the roles that a team has
 foreach ($pairToLock in $Pairs) {
     # Get-Permission, Grant-Permission, Set-ColumnSecured and Write-MaskedRecovery read $Table from this scope.
     $Table = $pairToLock.Table
@@ -1226,15 +1227,15 @@ if ($IsIpTarget -and $Verify) {
     # The platform's own answer per person (rights through teams included), as counts. An unsecured column was reported above.
     Write-Host "`nReaders (RetrievePrincipalAttributePrivileges)"
     # A role that is not there, or a read that fails, is a FAIL, never "no holder". Its error text is not printed: it can hold an id.
-    $admins = $null; $holdersOf = @{}
+    $admins = $null; $holdersOf = @{}; $teamsOf = @{}
     foreach ($roleName in 'System Administrator', 'Spaarke IP User', 'Spaarke IP Administrator') {
-        $holders = @{}
+        $holders = @{}; $teamsOf[$roleName] = 0
         try {
             $roles = @(Get-DvAll "roles?`$select=roleid&`$filter=name eq '$roleName'" -ListRequired)
             if ($roles.Count -eq 0) { Report 'FAIL' "${roleName}: the role is not in this environment, so Read is not proved"; continue }
             foreach ($role in $roles) {
                 $users = @(Get-DvAll "roles($($role.roleid))/systemuserroles_association?`$select=systemuserid,isdisabled" -ListRequired)
-                foreach ($tm in @(Get-DvAll "roles($($role.roleid))/teamroles_association?`$select=teamid" -ListRequired)) { $users += @(Get-DvAll "teams($($tm.teamid))/teammembership_association?`$select=systemuserid,isdisabled" -ListRequired) }
+                foreach ($tm in @(Get-DvAll "roles($($role.roleid))/teamroles_association?`$select=teamid" -ListRequired)) { $teamsOf[$roleName]++; $users += @(Get-DvAll "teams($($tm.teamid))/teammembership_association?`$select=systemuserid,isdisabled" -ListRequired) }
                 foreach ($u in @($users | Where-Object { $_ -and -not $_.isdisabled })) { $holders["$($u.systemuserid)"] = $true }
             }
         } catch { Report 'FAIL' "${roleName}: its holders could not be counted (a read failed), so Read is not proved"; continue }
@@ -1254,7 +1255,11 @@ if ($IsIpTarget -and $Verify) {
         })
     foreach ($g in $groups) {
         if (@($g.Ids).Count -eq 0) {
-            if ($g.Role) { $unheldRoles.Add($g.Role); Write-Host "  NOT CHECKED: no holder of $($g.Role) is enabled in this environment but System Administrators, so Read was not asked for this role" -ForegroundColor Yellow }
+            if ($g.Role) {
+                # A member of a team can be missing from the answer, so a role that a team has is not proved to be held by nobody.
+                $unheldRoles.Add($g.Role); $teamCount = $teamsOf[$g.Role]; if ($teamCount -gt 0) { $unheldTeamRoles.Add($g.Role) }
+                Write-Host "  NOT CHECKED: no holder of $($g.Role) is enabled in this environment but System Administrators, so Read was not asked for this role$(if ($teamCount -gt 0) { "; $teamCount team(s) have the role, so that nobody holds it is not proved" })" -ForegroundColor Yellow
+            }
             else { Report 'FAIL' "$($g.Name): none enabled in this environment, so Read is not proved" }
             continue
         }
@@ -1304,6 +1309,7 @@ if ($Verify -or $Apply) {
     if ($gaps.Count -eq 0 -and $unheldRoles.Count -gt 0) {
         # IP targets, -Verify: no gap, and at least one IP role had nobody to ask.
         Write-Host "`nNOT COMPLETE (exit code 3): part 1 passed. Not checked, because the role has no holder to ask: $($unheldRoles -join ', ')." -ForegroundColor Yellow
+        if ($unheldTeamRoles.Count -gt 0) { Write-Host "  Given to a team: $($unheldTeamRoles -join ', '). After an IP role has been given, a release run does not accept this result." -ForegroundColor Yellow }
         Write-Host '  Part 1 is everything but the look as a holder of the two IP roles. Required next, for this target:' -ForegroundColor Yellow
         Write-Host '    1. -Verify again, with no FAIL, before the first IP role is given in this environment;' -ForegroundColor Yellow
         Write-Host '    2. the full -Verify with exit code 0, right after the first holder of each role and before that person works with it. If it fails, the role is taken back.' -ForegroundColor Yellow

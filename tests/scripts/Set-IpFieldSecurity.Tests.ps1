@@ -192,7 +192,8 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
                     '^roles\(Spaarke IP Administrator\)/systemuserroles_association' { return @{ value = @() } }
                     '^roles\(Spaarke IP Administrator\)/teamroles_association' { return @{ value = @($w.IpAdminTeams | ForEach-Object { & $row @{ teamid = $_; name = 'Ops Team' } }) } }   # held through a team
                     '^roles\(.*/teamroles_association' { return @{ value = @() } }
-                    '^teams\(ops\)/teammembership_association' { return @{ value = @(& $row @{ systemuserid = $w.IpAdmin; fullname = 'Ada Administrator'; isdisabled = $false }) } }
+                    '^teams\(empty\)/teammembership_association' { return @{ value = @() } }
+                '^teams\(ops\)/teammembership_association' { return @{ value = @(& $row @{ systemuserid = $w.IpAdmin; fullname = 'Ada Administrator'; isdisabled = $false }) } }
                     '^systemusers\(([0-9a-f-]+)\)/Microsoft\.Dynamics\.CRM\.RetrievePrincipalAttributePrivileges\(\)' {
                         $who = $Matches[1]
                         $w.Asked.Add($who)
@@ -547,6 +548,15 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             $r.Output | Should -Match "(?m)^NOT COMPLETE \(exit code 3\): part 1 passed\. Not checked, because the role has no holder to ask: $($Unheld -join ', ')\."
             $r.Output | Should -Match 'before the first IP role is given in this environment'
             $r.Output | Should -Match 'the full -Verify with exit code 0, right after the first holder of each role and before that person works with it\. If it fails, the role is taken back'
+        }
+        It 'a role that only teams without a visible holder have says how many teams, and still ends with 3' {
+            $w = Reset-World 'IpRightStatus' 'Locked'; $w.IpUsers = @(); $w.IpUserTeams = @('empty', 'empty'); $w.IpAdminTeams = @()
+            $r = Invoke-Script 'IpRightStatus' @{ Verify = $true }
+            $r.ExitCode | Should -Be 3
+            $r.Output | Should -Match 'NOT CHECKED: no holder of Spaarke IP User [^\r\n]*2 team\(s\) have the role, so that nobody holds it is not proved'
+            $r.Output | Should -Match 'NOT CHECKED: no holder of Spaarke IP Administrator [^\r\n]*'
+            $r.Output | Should -Not -Match 'IP Administrator [^\r\n]*team\(s\)'
+            $r.Output | Should -Match 'Given to a team: Spaarke IP User\. After an IP role has been given, a release run does not accept this result\.'
         }
         It '-Verify asks a holder who has the role only through a team, and ends with 0' {
             $w = Reset-World 'IpRightStatus' 'Locked'; $w.IpUsers = @(); $w.IpUserTeams = @('ops')
