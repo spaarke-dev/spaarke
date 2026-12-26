@@ -187,7 +187,7 @@ internal static class OwnedChildWrite
     /// </summary>
     internal static WritePath PathFor(string table, DataverseWriteItemMapper.MappedItem item, string? ownershipType)
     {
-        if (ownershipType is not ("UserOwned" or "TeamOwned"))
+        if (!HasRowOwner(ownershipType))
             return WritePath.RunAsUser;
         if (PerUserTables.Contains(table))
             return WritePath.RunAsUser;
@@ -195,6 +195,10 @@ internal static class OwnedChildWrite
             return WritePath.RunAsUser;
         return WritePath.Owned;
     }
+
+    /// <summary>The table's rows have an owner (a user or a team), from its <c>OwnershipType</c> metadata. An organisation-owned
+    /// table, or a type that was not read, has none.</summary>
+    internal static bool HasRowOwner(string? ownershipType) => ownershipType is "UserOwned" or "TeamOwned";
 
     /// <summary>Communications and threads filed under nothing keep their creator (E1 / E2) — the resolver's
     /// <see cref="UnfiledOwnership.KeepCreator"/> answer, honoured here rather than overridden.</summary>
