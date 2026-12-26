@@ -83,9 +83,10 @@ internal sealed record ConnectorFetch(
 /// <param name="InitialLookbackDays">How far back the first poll of a right reads.</param>
 /// <param name="MaxConsecutiveFailures">Rights in a row that cannot be read, mapped or stored that end the run.</param>
 /// <param name="MaxRunTime">No further right is started after this; kept well under the scheduler's own run limit.</param>
+/// <param name="MinRequestInterval">The least time between the start of two requests, which the connector's client waits before it sends.</param>
 internal sealed record ConnectorLimits(
     int MaxRequestsPerRun, TimeSpan MinRetryDelay, TimeSpan MaxInlineRetryWait, int InitialLookbackDays, int MaxConsecutiveFailures,
-    TimeSpan MaxRunTime);
+    TimeSpan MaxRunTime, TimeSpan MinRequestInterval);
 
 /// <summary>The counts of one run. Ids, counts and codes only (ADR-015).</summary>
 internal sealed class ConnectorPollSummary
@@ -95,7 +96,8 @@ internal sealed class ConnectorPollSummary
 
     public int Watched { get; set; }
 
-    /// <summary>Watched rights not asked about: secure, Restricted or not determined. Not in <see cref="Watched"/>.</summary>
+    /// <summary>Watched rights not asked about: secure, Restricted or not determined, or no longer as first read when their turn came. Not in
+    /// <see cref="Watched"/>.</summary>
     public int LeftOut { get; set; }
 
     public int Requests { get; set; }
