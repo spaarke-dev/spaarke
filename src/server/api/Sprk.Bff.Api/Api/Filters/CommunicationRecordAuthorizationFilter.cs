@@ -936,7 +936,7 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
                         continue;
 
                     var entityLogicalName = RegardingFieldMap.All.FirstOrDefault(x => x.RegardingField == field).EntityLogicalName;
-                    var set = entityLogicalName is null ? null : RegardingNameFields.EntitySetName(entityLogicalName);
+                    var set = RegardingNameFields.EntitySetName(entityLogicalName); // no set for a field that is not in the map (its name is null)
                     if (set is null)
                         return Forbidden(reasonCode); // a copied regarding we cannot address is never guessed
                     targets.Add((set, copiedId));
@@ -1028,16 +1028,16 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
                     return Forbidden(reasonCode);
 
                 AccessRights? rights = null;
-                await Safely($"rights on {entitySet}", async () =>
+                var answered = await Safely($"rights on {entitySet}", async () =>
                 {
                     rights = await Required<CallerRecordAccessProbe>()
                         .GetCallerRightsForAuthorizationGateOrUnknownAsync(_token, entitySet, recordId, Ct);
                     return rights is not null;
                 });
 
-                if (rights is null)
+                if (!answered)
                     unanswered = true;
-                else if ((rights.Value & needed) != needed)
+                else if ((rights!.Value & needed) != needed)
                     return Forbidden(reasonCode);
             }
 

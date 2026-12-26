@@ -137,22 +137,15 @@ public class IncomingCommunicationJobHandler : IJobHandler
         catch (Exception ex)
         {
             stopwatch.Stop();
-            _logger.LogError(
-                ex,
-                "Incoming communication job {JobId} failed on attempt {Attempt}: {Error}",
-                job.JobId, job.Attempt, ex.Message);
-
-            // Determine if retryable
-            if (IsRetryableException(ex) && !job.IsAtMaxAttempts)
-            {
-                return JobOutcome.Failure(
-                    job.JobId, JobType, ex.Message,
-                    job.Attempt, stopwatch.Elapsed);
-            }
-
-            return JobOutcome.Poisoned(
-                job.JobId, JobType, ex.Message,
-                job.Attempt, stopwatch.Elapsed);
+            // #4717: what reaches here failed before a row of the email was known, and is retried whatever its cause. The types and the
+            // stack only: a message can carry a name.
+            _logger.LogWarning(
+                "Incoming communication job {JobId} failed before a record of the email existed: {Failure}\n{StackTrace}",
+                job.JobId, IncomingCommunicationProcessor.DescribeFailure(ex), ex.StackTrace);
+            return await UnfinishedAsync(
+                job,
+                new InboundEmailUnfinishedException(InboundEmailUnfinishedReason.NotCreated, communicationId: null, innerException: ex),
+                stopwatch.Elapsed, ct);
         }
     }
 
@@ -160,13 +153,14 @@ public class IncomingCommunicationJobHandler : IJobHandler
     /// #2625: the email's run stopped before its end. Retried until the last delivery, whatever the cause: each run goes on where the
     /// one before it stopped. At the last delivery the email stays as it is filed, its job is dead-lettered and the administrators are
     /// told once, so a file that can never be stored ends as a visible gap and never as success. Another run holding the lock is no
-    /// failure of the email, so nobody is told.
+    /// failure of the email, so nobody is told. A message that is gone from the mailbox is not retried (#4717);
+    /// the administrators are told only when an earlier delivery failed, so the email may be lost through a fault of this side.
     /// </summary>
     private async Task<JobOutcome> UnfinishedAsync(
         JobContract job, InboundEmailUnfinishedException unfinished, TimeSpan elapsed, CancellationToken ct)
     {
         // The exception itself is not logged: what it wraps can carry a name.
-        if (!job.IsFinalDelivery)
+        if (!job.IsFinalDelivery && unfinished.Reason != InboundEmailUnfinishedReason.MessageGone)
         {
             _logger.LogWarning(
                 "Incoming communication job {JobId} unfinished ({Reason}, {Cause}) on attempt {Attempt}/{MaxAttempts} (delivery "
@@ -176,13 +170,16 @@ public class IncomingCommunicationJobHandler : IJobHandler
             return JobOutcome.Failure(job.JobId, JobType, unfinished.Message, job.Attempt, elapsed);
         }
 
-        _logger.LogError(
+        var goneAtFirstSight = unfinished.Reason == InboundEmailUnfinishedReason.MessageGone && job.DeliveryCount <= 1;
+        _logger.Log(
+            goneAtFirstSight ? LogLevel.Warning : LogLevel.Error,
             "Incoming communication job {JobId} dead-lettered unfinished ({Reason}, {Cause}): communication {CommunicationId}, "
             + "up to {MissingFiles} file(s) missing. {Error}",
             job.JobId, unfinished.Reason, unfinished.InnerException?.GetType().Name, unfinished.CommunicationId,
             unfinished.MissingFiles, unfinished.Message);
 
-        if (unfinished.Reason != InboundEmailUnfinishedReason.LockNotAcquired
+        if (!goneAtFirstSight
+            && unfinished.Reason != InboundEmailUnfinishedReason.LockNotAcquired
             && ParsePayload(job.Payload)?.MessageId is { Length: > 0 } graphMessageId)
         {
             try
@@ -193,6 +190,8 @@ public class IncomingCommunicationJobHandler : IJobHandler
                         InboundEmailUnfinishedReason.StorageIncomplete => IncomingCommunicationProcessor.InboundAlert.FilesMissing,
                         InboundEmailUnfinishedReason.LookupFailed => IncomingCommunicationProcessor.InboundAlert.MayBeAbsent,
                         InboundEmailUnfinishedReason.NotStarted => IncomingCommunicationProcessor.InboundAlert.NotStarted,
+                        InboundEmailUnfinishedReason.NotCreated => IncomingCommunicationProcessor.InboundAlert.NotCreated,
+                        InboundEmailUnfinishedReason.MessageGone => IncomingCommunicationProcessor.InboundAlert.MessageGoneUnprocessed,
                         InboundEmailUnfinishedReason.StateUnknown => IncomingCommunicationProcessor.InboundAlert.StateUnknown,
                         _ => IncomingCommunicationProcessor.InboundAlert.NotFinished,
                     },
@@ -325,27 +324,6 @@ public class IncomingCommunicationJobHandler : IJobHandler
             _logger.LogError(ex, "Failed to parse incoming communication job payload");
             return null;
         }
-    }
-
-    /// <summary>
-    /// Determines if an exception represents a transient failure that should be retried.
-    /// </summary>
-    private static bool IsRetryableException(Exception ex)
-    {
-        // Graph API throttling, network issues, Dataverse transient errors
-        if (ex is HttpRequestException or TaskCanceledException or TimeoutException)
-            return true;
-
-        // Microsoft.Graph.Models.ODataErrors.ODataError with specific status codes
-        if (ex.GetType().Name.Contains("ODataError", StringComparison.OrdinalIgnoreCase))
-        {
-            var message = ex.Message;
-            return message.Contains("429", StringComparison.OrdinalIgnoreCase) ||
-                   message.Contains("503", StringComparison.OrdinalIgnoreCase) ||
-                   message.Contains("504", StringComparison.OrdinalIgnoreCase);
-        }
-
-        return false;
     }
 }
 

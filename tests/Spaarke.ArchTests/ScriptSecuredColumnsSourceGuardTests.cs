@@ -13,7 +13,7 @@ namespace Spaarke.ArchTests;
 /// <item>the DocumentNarrowingLinks target of <c>scripts/Set-DocumentPointerFieldSecurity.ps1</c> (read from the script, so a
 /// column added there and not to the source fails here);</item>
 /// <item>the stage column of <c>scripts/Add-ServiceRequestIntakeColumns.ps1</c> (<c>$Table</c>, <c>$StageColumn</c>);</item>
-/// <item><c>sprk_processingjob.sprk_createdbyperson</c>, <c>sprk_ipwizardrun.sprk_createdbyperson</c> and <c>sprk_iprightlink.sprk_createdbyperson</c> (<c>scripts/Set-ChildRecordCreatorPersonSchema.ps1</c>);</item>
+/// <item><c>sprk_processingjob.sprk_createdbyperson</c>, <c>sprk_ipwizardrun.sprk_createdbyperson</c>, <c>sprk_iprightlink.sprk_createdbyperson</c> and <c>sprk_iprenewal.sprk_createdbyperson</c> (<c>scripts/Set-ChildRecordCreatorPersonSchema.ps1</c>);</item>
 /// <item>the secure flag on every table of <c>scripts/Set-SecureFlagFieldSecurity.ps1</c> (<c>$Column</c> on each of <c>$Tables</c>,
 /// read from the script: #4398 added the IP family and right, whose flag a user could set natively);</item>
 /// <item>the five person lookups on <c>sprk_importbatch</c> (<see cref="ImportBatchPersonColumns"/>; spaarke-data-onboarding-r1
@@ -75,6 +75,7 @@ public class ScriptSecuredColumnsSourceGuardTests
         // The same script (Set-ChildRecordCreatorPersonSchema.ps1, $Tables) also secures the IP tables' creator column.
         pairs.Add("sprk_ipwizardrun.sprk_createdbyperson");
         pairs.Add("sprk_iprightlink.sprk_createdbyperson");
+        pairs.Add("sprk_iprenewal.sprk_createdbyperson");
         foreach (var column in ImportBatchPersonColumns)
             pairs.Add($"sprk_importbatch.{column}");
         return pairs;
@@ -149,7 +150,7 @@ public class ScriptSecuredColumnsSourceGuardTests
         var (pairs, source) = Real();
         Assert.True(pairs.SetEquals(["sprk_document.sprk_parentdocument", "sprk_document.sprk_relatedcommunication",
                 "sprk_servicerequest.sprk_intakestage", "sprk_processingjob.sprk_createdbyperson", "sprk_rulesimulation.sprk_createdbyperson",
-                "sprk_ipwizardrun.sprk_createdbyperson", "sprk_iprightlink.sprk_createdbyperson",
+                "sprk_ipwizardrun.sprk_createdbyperson", "sprk_iprightlink.sprk_createdbyperson", "sprk_iprenewal.sprk_createdbyperson",
                 "sprk_project.sprk_issecure", "sprk_matter.sprk_issecure", "sprk_workassignment.sprk_issecure", "sprk_invoice.sprk_issecure",
                 "sprk_ipfamily.sprk_issecure", "sprk_ipright.sprk_issecure",
                 .. ImportBatchPersonColumns.Select(c => $"sprk_importbatch.{c}")]),

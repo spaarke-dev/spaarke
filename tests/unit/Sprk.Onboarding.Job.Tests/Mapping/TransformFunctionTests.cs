@@ -1,3 +1,6 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using FluentAssertions;
 using Sprk.Onboarding.Job.Registry;
 using Xunit;
@@ -12,6 +15,40 @@ public sealed class TransformFunctionTests : IDisposable
     public void Dispose() => _fixture.Dispose();
 
     private TransformResult Apply(string function, params object?[] arguments) => _fixture.Functions.Find(function)!.Apply(arguments);
+
+    /// <summary>A mapped value must not differ between two machines: casing does not follow the version of their ICU.</summary>
+    [Fact]
+    public void UpperAndLower_OfEveryCharacter_AreThoseOfTheRuntimesOwnTables()
+    {
+        var upper = _fixture.Functions.Find("upper")!;
+        var lower = _fixture.Functions.Find("lower")!;
+        var changes = new StringBuilder();
+        for (var code = 0; code <= 0x10FFFF; code++)
+        {
+            if (!Rune.IsValid(code))
+            {
+                continue;
+            }
+
+            var text = char.ConvertFromUtf32(code);
+            foreach (var (mark, function) in new[] { ('U', upper), ('L', lower) })
+            {
+                var changed = (string)function.Apply([text]).Value!;
+                if (!string.Equals(changed, text, StringComparison.Ordinal))
+                {
+                    changes.Append(CultureInfo.InvariantCulture, $"{mark} {code:X} {char.ConvertToUtf32(changed, 0):X}\n");
+                }
+            }
+        }
+
+        // The hash of the same lines from .NET 10 with DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1, which changes case by its own tables.
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(changes.ToString())))
+            .Should().Be("fbc8035900a27d0795daaca1d0caf3b3a765b31db5ec046a8d299658b0d1a37e");
+    }
+
+    [Fact]
+    public void Upper_HalfASurrogatePair_StaysAsItIs() =>
+        Apply("upper", "\u00E9\uD800b\U00010428").Value.Should().Be("\u00C9\uD800B\U00010400");
 
     private IReadOnlyList<string> Check(string function, params object?[] arguments) => _fixture.Functions.Find(function)!.CheckArguments(
         [.. arguments.Select(argument => argument is Column column ? new TransformArgument(column.Name, null) : new TransformArgument(null, argument))]);
@@ -36,6 +73,8 @@ public sealed class TransformFunctionTests : IDisposable
     [InlineData("trim", "  ", null)]
     [InlineData("upper", "ab\u00E9i", "AB\u00C9I")]
     [InlineData("lower", "ABI", "abi")]
+    [InlineData("upper", "a\u017Fb", "A\u017FB")] // the long s: ICU alone makes S of it
+    [InlineData("normalise_identifier", "de \u017F1", "DE\u017F1")]
     [InlineData("lower", null, null)]
     [InlineData("normalise_identifier", "abc 123", "ABC123")]
     [InlineData("normalise_identifier", "ABC123", "ABC123")]
@@ -60,7 +99,6 @@ public sealed class TransformFunctionTests : IDisposable
         Apply("split", value, ",", part).Should().Be(TransformResult.Of(expected));
 
     [Theory]
-    [Trait(JobSettingTests.Needs, JobSettingTests.Zones)]
     [InlineData("31/01/2020", "dd/MM/yyyy", "America/New_York", "2020-01-31T00:00:00-05:00")]
     [InlineData("31/07/2020", "dd/MM/yyyy", "America/New_York", "2020-07-31T00:00:00-04:00")]
     [InlineData("2020-01-31 17:45", "yyyy-MM-dd HH:mm", "Europe/Berlin", "2020-01-31T17:45:00+01:00")]
@@ -89,7 +127,6 @@ public sealed class TransformFunctionTests : IDisposable
         Apply("parse_date", value, "dd/MM/yyyy", "UTC").Should().Be(TransformResult.Failed("date-invalid", "The value is not a date in the format dd/MM/yyyy."));
 
     [Fact]
-    [Trait(JobSettingTests.Needs, JobSettingTests.Zones)]
     public void ParseDate_HourTheClockSkips_FailsTheRowWithoutItsValue() =>
         Apply("parse_date", "2020-03-29 02:30", "yyyy-MM-dd HH:mm", "Europe/Berlin").Should().Be(
             TransformResult.Failed("date-not-in-zone", "The clock in Europe/Berlin skips the hour the value states."));
@@ -268,7 +305,6 @@ public sealed class TransformFunctionTests : IDisposable
     }
 
     [Theory]
-    [Trait(JobSettingTests.Needs, JobSettingTests.Zones)]
     [InlineData("MM/dd/yyyy hh:mm tt", "America/Indiana/Knox")]
     [InlineData("yyyy-MM-ddTHH:mm:ssK", "Europe/Berlin")]
     [InlineData("yyyy-MM-ddTHH:mm:ssZ", "Europe/Berlin")] // a plain Z reads an offset, as K does
@@ -278,7 +314,6 @@ public sealed class TransformFunctionTests : IDisposable
         Check("parse_date", AColumn, format, zone).Should().BeEmpty();
 
     [Theory]
-    [Trait(JobSettingTests.Needs, JobSettingTests.Zones)]
     [InlineData("yyyy-MM-ddTHH:mm:ss'Z'")]
     [InlineData("yyyy-MM-ddTHH:mm:ss\"Z\"")]
     [InlineData("yyyy-MM-ddTHH:mm:ss\\Z")]

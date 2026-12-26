@@ -47,6 +47,10 @@ public sealed record ImportBatchTransitionResult(ImportBatchTransitionOutcome Ou
         ImportBatchTransitionOutcome.Changed => ImportBatchStore.ChangedCode,
         _ => null,
     };
+
+    /// <summary>The <c>sprk_statuschangedon</c> this move wrote, UTC, in the whole seconds the row keeps: set by an applied
+    /// <see cref="ImportBatchStore.StageForRunAsync"/> only. A later read of the batch that gives another value saw another move.</summary>
+    public DateTime? StatusChangedOn { get; init; }
 }
 
 /// <summary>A batch and the identity that loads it, from one read (<see cref="ImportBatchStore.ReadWithLoaderAsync"/>).</summary>
@@ -135,6 +139,13 @@ public sealed record ImportBatchSnapshot
     public bool ApprovedFieldsMatch =>
         ImportBatchStateMachine.ApprovedFieldsMatch(
             MappingVersion, ApprovedMappingVersion, ReportHash, ApprovedReportHash, TriggerPolicy, TriggerPolicyHash, ApprovalId);
+
+    /// <summary>
+    /// True when one of the four approval columns (<see cref="ImportBatchStore.ApprovalColumns"/>) came back with a value. False says "no
+    /// approval" only to a caller that has proven its read of those columns: a hidden column comes back empty.
+    /// </summary>
+    public bool HoldsAnApprovalValue =>
+        ApprovalId is not null || ApprovedMappingVersion is not null || ApprovedReportHash is not null || TriggerPolicyHash is not null;
 }
 
 /// <summary>
@@ -180,6 +191,8 @@ public sealed record ImportBatchSnapshot
 /// and every such move that writes also writes the person (a re-map's Approved to Staged replaces the earlier stager). A repeat of a
 /// completed Released or Rolled back move is a no-op only for the person already recorded; another person's repeat is a wrong state and
 /// writes nothing, so the recorded person is never replaced by a retry. <c>sprk_createdbyperson</c> is not written by any status move.</para>
+/// <para><b>The job's move into Staged.</b> <see cref="StageForRunAsync"/> is the one move into Staged that takes no acting person and writes
+/// none: the person already stands on the row, and must be the one the adopted run records.</para>
 /// </remarks>
 public class ImportBatchStore
 {
@@ -342,7 +355,7 @@ public class ImportBatchStore
     /// <summary>The columns a re-map clears (Approved to Staged) and an approval writes: the approved fields, the approval link and the
     /// approved policy hash. Named here, not taken from <see cref="ImportBatchSecuredColumns.Approval"/>: that list says who may write a
     /// column and also holds the policy request, which outlives an approval and is never supplied to a status move.</summary>
-    private static readonly string[] ApprovalColumns =
+    public static readonly IReadOnlyList<string> ApprovalColumns =
         [ApprovalColumn, ApprovedMappingVersionColumn, ApprovedReportHashColumn, TriggerPolicyHashColumn];
 
     /// <summary>The columns the job writes at validate: accepted only on a move into Validated (from Staged or Validated).</summary>
@@ -621,6 +634,95 @@ public class ImportBatchStore
 
         _logger.LogInformation("Import batch {BatchId}: {From} to {Target}", snapshot.Id, from, target);
         return new ImportBatchTransitionResult(ImportBatchTransitionOutcome.Applied, from, target);
+    }
+
+    /// <summary>
+    /// Whether an extract that adopted <paramref name="run"/> may move the batch to Staged (<see cref="StageForRunAsync"/>): the run is
+    /// this batch's; the run's person and the batch's stager (<see cref="StagedByColumn"/>) are there and are the same; every column of
+    /// <see cref="ApprovalColumns"/> is in <paramref name="provenColumns"/> and is empty; the status is Draft, Staged or Validated; and
+    /// the read gave a row version. Anything missing is false (fail closed).
+    /// </summary>
+    public static bool MayStageForRun(ImportBatchSnapshot snapshot, ImportBatchAdoptedRun run, IReadOnlySet<string> provenColumns)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(run);
+        ArgumentNullException.ThrowIfNull(provenColumns);
+
+        return run.BatchId == snapshot.Id
+            && run.PersonId is { } person
+            && person != Guid.Empty
+            && person == snapshot.StagedById
+            && ApprovalColumns.All(provenColumns.Contains)
+            && !snapshot.HoldsAnApprovalValue
+            && snapshot.Status is ImportBatchStatus.Draft or ImportBatchStatus.Staged or ImportBatchStatus.Validated
+            && !string.IsNullOrWhiteSpace(snapshot.RowVersion);
+    }
+
+    /// <summary>
+    /// The extract's move into Staged (task 031, agreed with uac-r2 2026-12-26), only while the row version is still
+    /// <paramref name="snapshot"/>'s. It always writes, Staged to Staged included, and writes the status and its time only: no person, no
+    /// approval column. What <see cref="MayStageForRun"/> refuses is <see cref="ImportBatchTransitionOutcome.WrongState"/>, a lost race
+    /// <see cref="ImportBatchTransitionOutcome.Changed"/>; nothing is written then.
+    /// </summary>
+    /// <param name="snapshot">The batch the caller's decision was made on.</param>
+    /// <param name="run">The run this execution adopted, as <see cref="ImportBatchStageRuns.ReadAdoptedAsync"/> read it.</param>
+    /// <param name="provenColumns">The batch columns this identity is proven able to read (<see cref="ColumnReadProof"/>).</param>
+    /// <param name="ct">Cancellation.</param>
+    /// <returns>When applied, <see cref="ImportBatchTransitionResult.StatusChangedOn"/> tells this move from every other one of its kind:
+    /// it is in whole seconds, as Dataverse keeps them, and later than the time the batch had.</returns>
+    /// <remarks>
+    /// <para>Only the extract stage calls it. Enforced by: <c>StageForRunCallerGuardTests</c>.</para>
+    /// <para>Component justification (CLAUDE.md §11): Existing: the <c>actingPersonId</c> overloads. Extension: they take the person from
+    /// the caller and write it; the job has none to give and may not write one. Cost of doing nothing: the extract cannot void a
+    /// validation before it replaces the rows that were validated.</para>
+    /// </remarks>
+    public virtual async Task<ImportBatchTransitionResult> StageForRunAsync(
+        ImportBatchSnapshot snapshot, ImportBatchAdoptedRun run, IReadOnlySet<string> provenColumns, CancellationToken ct)
+    {
+        if (!MayStageForRun(snapshot, run, provenColumns))
+        {
+            _logger.LogWarning(
+                "Import batch {BatchId}: move {From} to Staged refused for run {RunId} (its status, its approval columns, its person or the run do not allow it)",
+                snapshot.Id, snapshot.Status, run.RunId);
+            return new ImportBatchTransitionResult(ImportBatchTransitionOutcome.WrongState, snapshot.Status, ImportBatchStatus.Staged);
+        }
+
+        var now = WholeSeconds(_time.GetUtcNow().UtcDateTime)!.Value;
+        if (WholeSeconds(snapshot.StatusChangedOn) is { } before && now <= before)
+        {
+            now = before.AddSeconds(1);
+        }
+
+        var write = new Dictionary<string, object>(StringComparer.Ordinal)
+        {
+            [StatusColumn] = new OptionSetValue((int)ImportBatchStatus.Staged),
+            [StatusChangedOnColumn] = now,
+        };
+        try
+        {
+            await _entities.UpdateIfRowVersionMatchesAsync(EntityName, snapshot.Id, snapshot.RowVersion!, write, ct).ConfigureAwait(false);
+        }
+        catch (System.Data.DBConcurrencyException)
+        {
+            _logger.LogInformation("Import batch {BatchId}: changed since it was read; not staged for run {RunId}", snapshot.Id, run.RunId);
+            return new ImportBatchTransitionResult(ImportBatchTransitionOutcome.Changed, snapshot.Status, ImportBatchStatus.Staged);
+        }
+
+        _logger.LogInformation("Import batch {BatchId}: {From} to Staged for run {RunId}", snapshot.Id, snapshot.Status, run.RunId);
+        return new ImportBatchTransitionResult(ImportBatchTransitionOutcome.Applied, snapshot.Status, ImportBatchStatus.Staged) { StatusChangedOn = now };
+    }
+
+    /// <summary><paramref name="value"/> as UTC in whole seconds, which is what Dataverse keeps of a date and time. A value without a kind
+    /// is UTC. Compare a stored time with <see cref="ImportBatchTransitionResult.StatusChangedOn"/> through it.</summary>
+    public static DateTime? WholeSeconds(DateTime? value)
+    {
+        if (value is not { } time)
+        {
+            return null;
+        }
+
+        var utc = time.Kind == DateTimeKind.Local ? time.ToUniversalTime() : DateTime.SpecifyKind(time, DateTimeKind.Utc);
+        return utc.AddTicks(-(utc.Ticks % TimeSpan.TicksPerSecond));
     }
 
     private Dictionary<string, object> BuildWrite(

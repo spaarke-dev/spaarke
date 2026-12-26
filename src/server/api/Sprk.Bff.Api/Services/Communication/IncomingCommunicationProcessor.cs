@@ -303,9 +303,14 @@ public sealed class IncomingCommunicationProcessor
                 }, ct) ?? throw new InvalidOperationException(
                     $"Graph returned null for message {graphMessageId} in mailbox {mailboxEmail}");
         }
-        catch (ODataError ex) when (run.CommunicationId is not null && ex.ResponseStatusCode == 404
+        catch (ODataError ex) when (ex.ResponseStatusCode == 404
             && string.Equals(ex.Error?.Code, "ErrorItemNotFound", StringComparison.OrdinalIgnoreCase))
         {
+            if (run.CommunicationId is null)
+            {
+                throw new InboundEmailUnfinishedException(InboundEmailUnfinishedReason.MessageGone, communicationId: null, innerException: ex);
+            }
+
             // #2625: the message left the mailbox before its run finished. No retry brings it back. Any other 404 is about the
             // mailbox, says nothing about the message, and is retried.
             _logger.LogError(
@@ -958,7 +963,7 @@ public sealed class IncomingCommunicationProcessor
         ex is OperationCanceledException && ct.IsCancellationRequested;
 
     /// <summary>A failure for a log line: the exception types and the storage status. Never the message, which can carry a file name.</summary>
-    private static string DescribeFailure(Exception ex) => ex switch
+    internal static string DescribeFailure(Exception ex) => ex switch
     {
         ODataError graph => $"{nameof(ODataError)} {graph.ResponseStatusCode}",
         SpaarkeStorageException storage => $"{nameof(SpaarkeStorageException)} {storage.StatusCode}",
@@ -2796,6 +2801,12 @@ public sealed class IncomingCommunicationProcessor
         /// <summary>The email has no row, and nothing was written to the last try: its start could not be recorded.</summary>
         NotStarted,
 
+        /// <summary>The email has no row: a step before the create, or the create itself, failed to the last try (#4717).</summary>
+        NotCreated,
+
+        /// <summary>The email has no row, and its message left the mailbox before it was processed (#4717).</summary>
+        MessageGoneUnprocessed,
+
         /// <summary>The email is filed; whether its processing finished could not be read, to the last try.</summary>
         StateUnknown,
 
@@ -2827,7 +2838,8 @@ public sealed class IncomingCommunicationProcessor
         using var scope = _scopeFactory.CreateScope();
         var run = new InboundRun(scope.ServiceProvider.GetService<IIdempotencyService>(), graphMessageId, jobId: Guid.Empty, _logger);
         // "It may not be in Spaarke" and "it is filed, but" are two different facts about one email: each is told once.
-        var marker = alert is InboundAlert.MayBeAbsent or InboundAlert.NotStarted
+        var marker = alert is InboundAlert.MayBeAbsent or InboundAlert.NotStarted or InboundAlert.NotCreated
+                or InboundAlert.MessageGoneUnprocessed
             ? InboundRun.AlertedAbsent
             : InboundRun.AlertedMarker(communicationId);
         if (await run.HasAsync(marker, ct))
@@ -2849,6 +2861,14 @@ public sealed class IncomingCommunicationProcessor
                 "Inbound email not processed",
                 "An inbound email is not in Spaarke: the start of its processing could not be recorded, so nothing was written. Resubmit "
                 + "its message from the ingestion queue's dead-letter."),
+            InboundAlert.NotCreated => (
+                "Inbound email not processed",
+                "An inbound email may not be in Spaarke: its processing failed before its record was known to exist. Resubmit its message from the "
+                + "ingestion queue's dead-letter."),
+            InboundAlert.MessageGoneUnprocessed => (
+                "Inbound email not processed",
+                "An inbound email may not be in Spaarke: its message was moved or deleted in the mailbox before it was processed. "
+                + "Resubmitting it does not help."),
             InboundAlert.StateUnknown => (
                 "Inbound email may be incomplete",
                 "An inbound email is in Spaarke, but whether it is complete could not be read. Resubmit its message from the ingestion "

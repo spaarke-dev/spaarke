@@ -98,6 +98,7 @@ public class CreatorPersonProvenanceOnlyGuardTests
         ["shared/Spaarke.Dataverse/Invariants/RecordColumnSets.cs"] = (1, "onboarding #4380: the creator columns a server-owned column set names (write refusal); it reads nothing"),
         ["shared/Spaarke.Dataverse/Invariants/ServerOwnedColumnRule.cs"] = (3, "onboarding #4380: the shared server-owned column rule (the value form and the name and bind matches) refuses a payload that names it; moved here from ParentLineage.CreatorColumns"),
         ["shared/Spaarke.Dataverse/Models.cs"] = (1, "EventOwnershipScope.ToFilter: an event the caller created (sprk_event)"),
+        ["shared/Spaarke.Dataverse/Onboarding/ImportBatchStageRuns.cs"] = (2, "ReadAdoptedAsync: the read of an onboarding stage run's own creator person, which must equal the batch's stager before an extract; run table only, no write"),
         ["shared/Spaarke.Dataverse/Onboarding/ImportBatchStore.cs"] = (1, "CreatedByPersonColumn: the import batch's own creator person; bars them as approver and limits a Draft's policy request to them; batch table only"),
         ["shared/Spaarke.Dataverse/RecordCreatorPersonColumn.cs"] = (2, "the definition: LogicalName and NavigationProperty"),
     };

@@ -1465,6 +1465,121 @@ public class DirectMessageParticipantSharesTests
         _shares.WriteLog.Should().BeEmpty();
     }
 
+    // ── The content-row read (#1821): what it asks for, and what an incomplete answer does ──
+
+    /// <summary>The reconciler over the world, with <paramref name="answer"/> deciding the listing of one content table.</summary>
+    private DirectMessageParticipantShares WithContentListing(
+        string table, Func<CancellationToken, Task<EntityCollection>> answer, RecordingLogger<DirectMessageParticipantShares> log)
+    {
+        var entities = SecureChildShareWorld.EntitiesOver(() => _world);
+        entities
+            .Setup(e => e.RetrieveMultipleAsync(
+                It.Is<Microsoft.Xrm.Sdk.Query.QueryExpression>(q => q.EntityName == table && IsContentListing(q)), It.IsAny<CancellationToken>()))
+            .Returns((Microsoft.Xrm.Sdk.Query.QueryExpression _, CancellationToken ct) => answer(ct));
+        return new DirectMessageParticipantShares(entities.Object, _shares, Lookup(), _configuration,
+            SecureChildShareWorld.ColumnProbe(), _users, log);
+    }
+
+    private static bool IsContentListing(Microsoft.Xrm.Sdk.Query.QueryExpression query) =>
+        query.TopCount == DirectMessageParticipantShares.MaxRowsPerTable
+        && query.Criteria.Conditions.Any(c => c.AttributeName == "owningteam")
+        && query.Criteria.Conditions.Any(c => c.AttributeName is "sprk_communication" or "sprk_relatedcommunication");
+
+    [Fact(DisplayName = "#1821 must-fire: each content table is listed without locks, and only the document's source type is read")]
+    public async Task ContentRows_AreListedWithoutLocks_AndOnlyTheDocumentsSourceTypeIsRead()
+    {
+        var (message, _) = DirectMessage();
+
+        await Reconciler198().AfterRefileAsync(message, CancellationToken.None);
+
+        var listings = _world.Queries.Where(IsContentListing).ToList();
+        listings.Select(q => q.EntityName).Should().BeEquivalentTo(ContentTables);
+        listings.Should().OnlyContain(q => q.NoLock && !q.ColumnSet.AllColumns);
+        listings.Single(q => q.EntityName == "sprk_document").ColumnSet.Columns.Should().Equal("sprk_sourcetype");
+        listings.Where(q => q.EntityName != "sprk_document").Should().OnlyContain(q => q.ColumnSet.Columns.Count == 0);
+    }
+
+    [Fact(DisplayName = "#1821 must-not-fire: a listing with no answer object is an empty one, not a fault")]
+    public async Task ContentRows_ANullListing_IsEmpty_AndComplete()
+    {
+        var (message, _) = DirectMessage();
+        var log = new RecordingLogger<DirectMessageParticipantShares>();
+
+        var outcome = await WithContentListing("sprk_communicationattachment", _ => Task.FromResult<EntityCollection>(null!), log)
+            .AfterRefileAsync(message, CancellationToken.None);
+
+        outcome.Complete.Should().BeTrue();
+        log.Entries.Should().NotContain(e => e.Level == Microsoft.Extensions.Logging.LogLevel.Warning);
+    }
+
+    [Theory(DisplayName = "#1821: a listing that reaches the cap is incomplete, retried and logged; one row below it is complete")]
+    [InlineData(0, false)]
+    [InlineData(1, true)]
+    public async Task ContentRows_AListingAtTheCap_IsIncomplete_AndLogged(int below, bool complete)
+    {
+        const string Attachments = "sprk_communicationattachment";
+        var (message, rows) = DirectMessage();
+        // DirectMessage already added one attachment row.
+        var ids = Enumerable.Range(0, DirectMessageParticipantShares.MaxRowsPerTable - below - 1).Select(_ => Guid.NewGuid()).ToList();
+        foreach (var id in ids)
+            _world.Add(Attachments, id, OwnedBy(DirectTeam), ("sprk_communication", new EntityReference("sprk_communication", message)));
+        // Every row already holds its shares, so only the cap can leave the message incomplete.
+        foreach (var (table, id) in rows.Concat(ids.Select(id => (Table: Attachments, Id: id))))
+        {
+            foreach (var user in new[] { Caller, Other })
+                _shares.Seed(table, id, DataversePrincipalRef.User(user), Read);
+        }
+
+        var log = new RecordingLogger<DirectMessageParticipantShares>();
+        var outcome = await new DirectMessageParticipantShares(
+            SecureChildShareWorld.EntitiesOver(() => _world).Object, _shares, Lookup(), _configuration,
+            SecureChildShareWorld.ColumnProbe(), _users, log).AfterRefileAsync(message, CancellationToken.None);
+
+        outcome.Complete.Should().Be(complete);
+        log.Entries.Count(e => e.Message.Contains(
+                $"the {Attachments} read reached its cap of {DirectMessageParticipantShares.MaxRowsPerTable}; rows beyond it are not granted now, and it is retried."))
+            .Should().Be(complete ? 0 : 1);
+    }
+
+    /// <summary>A time-out surfaces as a cancellation nobody asked for: it is a failed read of one table, not a cancelled pass.</summary>
+    [Theory(DisplayName = "#1821 must-fire: a listing that faults or times out leaves the rest granted, and the message is retried and logged")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ContentRows_AListingThatFaults_IsRetried_AndTheOtherRowsAreGranted(bool timesOut)
+    {
+        var (message, rows) = DirectMessage();
+        var log = new RecordingLogger<DirectMessageParticipantShares>();
+        Exception fault = timesOut ? new TaskCanceledException("Test: timed out.") : new InvalidOperationException("Test: faulted.");
+
+        var outcome = await WithContentListing(
+                "sprk_communicationattachment", _ => Task.FromException<EntityCollection>(fault), log)
+            .AfterRefileAsync(message, CancellationToken.None);
+
+        outcome.Complete.Should().BeFalse("the rows that were not listed are retried");
+        foreach (var (table, id) in rows)
+            Holds(table, id, Other).Should().Be(table != "sprk_communicationattachment", table);
+        log.Entries.Should().ContainSingle(e => e.Message.Contains("its sprk_communicationattachment rows could not be read; they are retried."));
+    }
+
+    [Fact(DisplayName = "#1821 must-fire: a cancelled pass stops at the listing, it is not read as a fault")]
+    public async Task ContentRows_ACancelledPass_Throws()
+    {
+        var (message, _) = DirectMessage();
+        using var cancelled = new CancellationTokenSource();
+        var log = new RecordingLogger<DirectMessageParticipantShares>();
+        var reconciler = WithContentListing("sprk_communicationattachment", ct =>
+        {
+            cancelled.Cancel();
+            return Task.FromException<EntityCollection>(new OperationCanceledException(ct));
+        }, log);
+
+        var pass = () => reconciler.AfterRefileAsync(message, cancelled.Token);
+
+        await pass.Should().ThrowAsync<OperationCanceledException>();
+        Grants().Should().Be(0, "nothing is granted after the cancellation");
+        log.Entries.Should().NotContain(e => e.Message.Contains("rows could not be read"));
+    }
+
     // ── Must-not-fire ──
 
     [Fact(DisplayName = "198 R2 must-not-fire: a valid pair already holding exactly its shares writes nothing")]

@@ -63,6 +63,9 @@ public sealed class BlobStagingStore : IStagingStore
         _container = new Lazy<BlobContainerClient>(container);
     }
 
+    /// <summary>The staging container, where the source files lie too (<c>Sources.BlobSourceFiles</c> reads them through it).</summary>
+    internal BlobContainerClient Container => _container.Value;
+
     // ---- rows ----
 
     public async Task<long> WriteRowsAsync(
@@ -228,12 +231,33 @@ public sealed class BlobStagingStore : IStagingStore
         return tables.ToList();
     }
 
+    public async Task RemoveRawTableAsync(Guid batchId, string table, CancellationToken ct = default)
+    {
+        var prefix = StagingPaths.RemovableTablePrefix(batchId, table);
+        long parts = 0;
+        await foreach (var item in _container.Value.GetBlobsAsync(BlobTraits.None, BlobStates.None, prefix, ct).ConfigureAwait(false))
+        {
+            await _container.Value.GetBlobClient(item.Name).DeleteIfExistsAsync(cancellationToken: ct).ConfigureAwait(false);
+            parts++;
+        }
+
+        _logger.LogInformation("Staging raw table removed. BatchId={BatchId} Table={Table} Parts={Parts}", batchId, table, parts);
+    }
+
     // ---- reports ----
 
-    public async Task PutReportAsync(Guid batchId, StagingReportName name, BinaryData content, CancellationToken ct = default)
+    public async Task PutReportAsync(Guid batchId, StagingReportName name, BinaryData content, bool overwrite = false, CancellationToken ct = default)
     {
         var blobName = StagingPaths.Report(batchId, name);
         ArgumentNullException.ThrowIfNull(content);
+        if (overwrite)
+        {
+            StagingPaths.ValidateReplaceable(name);
+            await _container.Value.GetBlockBlobClient(blobName).UploadAsync(
+                content.ToStream(), new BlobUploadOptions { HttpHeaders = new BlobHttpHeaders { ContentType = JsonContentType } }, ct).ConfigureAwait(false);
+            _logger.LogInformation("Staging report replaced. BatchId={BatchId} Report={Report} Bytes={Bytes}", batchId, name, content.ToMemory().Length);
+            return;
+        }
 
         var created = await CreateOnlyAsync(blobName, content, StagingErrorCodes.ReportExists,
             $"a report with different content is already stored. BatchId={batchId:D} Report={name}", ct).ConfigureAwait(false);
