@@ -973,7 +973,7 @@ internal static class IpFactCodes
     /// <summary>An open period: no outcome yet, or on hold. Not payable and cancelled periods are dead, not open.</summary>
     internal static bool IsOpenOutcome(long? v) => v is null or OutcomeOnHold;
 
-    /// <summary>No outcome yet, or one of the six option values above. A row that holds any other value makes its right's renewal history
+    /// <summary>No outcome yet, or one of the six option values above that the schema holds (not Not paid). A row that holds any other value makes its right's renewal history
     /// unreadable (<see cref="Renewals.IpRenewalHistory"/>).</summary>
     internal static bool IsKnownOutcome(long? v) => IsOpenOutcome(v) || IsRecordedOutcome(v) || v is OutcomeNotPayable or OutcomeCancelled;
 
