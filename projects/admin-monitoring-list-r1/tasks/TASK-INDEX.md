@@ -9,12 +9,12 @@
 |----|-------|-------|--------|--------------|-------|-------|-------|--------------|------|
 | 001 | Schema script and data-model page for sprk_systemalert | 1 | ✅ [done] | none | A | sonnet | FULL | FR-01, NFR-05 | startable |
 | 002 | Role for the alerts table, pinned in the guard | 1 | 🔲 [open] | 001 | B | opus | FULL | FR-18 | after 001 |
-| 003 | Script for views, form and the ADMIN menu entry | 1 | 🔲 [open] | 001 | B | sonnet | FULL | FR-16, FR-17 | after 001 |
+| 003 | Script for views, form and the ADMIN menu entry | 1 | 🔄 [wip] | 001 | B | sonnet | FULL | FR-16, FR-17 | after 001 |
 | 004 | Create table, screen and role on dev | 1 | 🔲 [open] | 001, 002, 003 | — | sonnet | STANDARD | FR-01, FR-16, FR-17, FR-18 | owner yes for dev; uac-r2 review of 002 done |
 | 005 | Bring the created parts into the SpaarkeMaster source | 1 | 🔲 [open] | 004 | — | sonnet | STANDARD | FR-01, FR-16, FR-18 | after 004 |
 | 010 | Mark cancelled runs on JobRunResult | 2 | ✅ [done] | none | A | sonnet | FULL | FR-08 | startable |
 | 011 | Alert codes, reason codes, subjects, key and state rules | 2 | ✅ [done] | none | A | opus | FULL | FR-02, FR-03, FR-04, FR-06, FR-11, NFR-01 | startable |
-| 012 | SystemAlertService: raise and resolve | 2 | 🔲 [open] | 011 | B | opus | FULL | FR-02 to FR-07, FR-20, NFR-02, NFR-03 | after 011 |
+| 012 | SystemAlertService: raise and resolve | 2 | 🔄 [wip] | 011 | B | opus | FULL | FR-02 to FR-07, FR-20, NFR-02, NFR-03 | after 011 |
 | 013 | Recipients and bell | 2 | 🔲 [open] | 012 | C | opus | FULL | FR-11 to FR-15, NFR-02 | after 012 |
 | 014 | Wrapper around IBackgroundJobStore | 2 | 🔲 [open] | 010, 012, 013 | D | opus | FULL | FR-08, FR-09, FR-10 | after 010, 012, 013 |
 | 015 | Guard: nothing decides from this table | 2 | 🔲 [open] | 012 | C | sonnet | STANDARD | FR-19 | after 012 |

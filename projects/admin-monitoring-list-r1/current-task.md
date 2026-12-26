@@ -6,9 +6,9 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | None active. 001, 010 and 011 are done (3 of 27) |
-| **Status** | Waiting for the owner's go for wave 2 |
-| **Next Action** | On the owner's go: wave 2, tasks 002, 003 and 012 (parallel, no shared files) |
+| **Task** | Wave 2: 003 and 012 running in the project worktree, then 002. Done: 001, 010, 011 |
+| **Status** | Started 2026-12-26 under root CLAUDE.md section 6 (starting the next task needs no approval). Builds and tests one after another: the PC is short of memory |
+| **Next Action** | Review 003 and 012, run 002, test, mark done, push |
 
 - Branch `work/admin-monitoring-list-r1`, draft PR 4688. Not merged; merging needs the owner's go.
 - Nothing changed on any environment. `scripts/Set-SystemAlertSchema.ps1` was run as a dry run and with `-Verify` only. Creating the table on dev is task 004 (owner's yes, after the uac-r2 review of task 002).

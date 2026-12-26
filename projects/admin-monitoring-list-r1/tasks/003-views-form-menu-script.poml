@@ -4,7 +4,7 @@
     <title>Script for views, form and the ADMIN menu entry</title>
     <phase>1 Table, screen and role</phase>
     <gate>after 001</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>FULL</rigor>
     <rigor-reason>6+ steps; changes a shared menu</rigor-reason>
     <model-tier>sonnet</model-tier>
