@@ -1312,7 +1312,7 @@ if ($Verify -or $Apply) {
         if ($unheldTeamRoles.Count -gt 0) { Write-Host "  Given to a team: $($unheldTeamRoles -join ', '). After an IP role has been given, a release run does not accept this result." -ForegroundColor Yellow }
         Write-Host '  Part 1 is everything but the look as a holder of the two IP roles. Required next, for this target:' -ForegroundColor Yellow
         Write-Host '    1. -Verify again, with no FAIL, before the first IP role is given in this environment;' -ForegroundColor Yellow
-        Write-Host '    2. the full -Verify with exit code 0, right after the first holder of each role and before that person works with it. If it fails, the role is taken back.' -ForegroundColor Yellow
+        Write-Host '    2. assign the first holders of both IP roles together, then the full -Verify with exit code 0, before either of them works with the role. If it fails, both roles are taken back.' -ForegroundColor Yellow
         exit 3
     }
     if ($gaps.Count -eq 0) { Write-Host "`nPASS: $($Targets[$Target].What) are locked, every business unit's default team but the reserved units' reads them, and $who." -ForegroundColor Green; exit 0 }

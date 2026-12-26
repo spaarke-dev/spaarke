@@ -49,8 +49,8 @@
       0  both parts passed, for both roles.
       1  at least one FAIL or MISSING, a read that failed included; also when a role was not checked.
       3  no FAIL, but at least one role was not checked. Required next: -Verify again, with no FAIL, before the first IP role is given in
-         the environment; then the full -Verify with exit code 0 right after the first holder of each role and before that person works
-         with it. If it fails, the role is taken back.
+         the environment; then assign the first holders of both IP roles together, and run the full -Verify with exit code 0 before
+         either of them works with the role. If it fails, both roles are taken back.
 
     ORDER, per target: deploy the build the target needs -> dry run, every precondition OK -> the owner's go -> -Apply with the
     confirmation switch -> -Verify. IpRenewalRow comes after the key removal. While a column is being secured, only a System Administrator

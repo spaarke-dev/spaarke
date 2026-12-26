@@ -547,7 +547,7 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             $w.Asked.Contains($w.Admin) | Should -BeFalse
             $r.Output | Should -Match "(?m)^NOT COMPLETE \(exit code 3\): part 1 passed\. Not checked, because the role has no holder to ask: $($Unheld -join ', ')\."
             $r.Output | Should -Match 'before the first IP role is given in this environment'
-            $r.Output | Should -Match 'the full -Verify with exit code 0, right after the first holder of each role and before that person works with it\. If it fails, the role is taken back'
+            $r.Output | Should -Match 'assign the first holders of both IP roles together, then the full -Verify with exit code 0, before either of them works with the role\. If it fails, both roles are taken back'
         }
         It 'a role that only teams without a visible holder have says how many teams, and still ends with 3' {
             $w = Reset-World 'IpRightStatus' 'Locked'; $w.IpUsers = @(); $w.IpUserTeams = @('empty', 'empty'); $w.IpAdminTeams = @()
