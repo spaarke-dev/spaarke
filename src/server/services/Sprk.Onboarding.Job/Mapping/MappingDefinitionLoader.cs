@@ -1,6 +1,7 @@
 using Spaarke.Dataverse.Bulk;
 using Sprk.Onboarding.Job.Mapping.CodeLists;
 using Sprk.Onboarding.Job.Mapping.Transforms;
+using Sprk.Onboarding.Job.Mapping.Users;
 using Sprk.Onboarding.Job.Registry;
 
 namespace Sprk.Onboarding.Job.Mapping;
@@ -47,8 +48,9 @@ public sealed class MappingDefinitionLoader(TableDescriptorRegistry tables, Tran
         public MappingDefinition Definition(MarkedNode node)
         {
             var codeLists = node.Get("codeLists").MembersOrNone.ToDictionary(list => list.Key, list => List(list.Key, list.Value), StringComparer.Ordinal);
+            var hasUsers = !node.Get("users").IsMissing;
             var entities = node.Get("entities").MembersOrNone
-                .ToDictionary(member => member.Key, member => Entity(member.Key, member.Value, codeLists), StringComparer.Ordinal);
+                .ToDictionary(member => member.Key, member => Entity(member.Key, member.Value, codeLists, hasUsers), StringComparer.Ordinal);
             CheckOrder(node.Get("entities"), entities);
 
             return new MappingDefinition
@@ -61,7 +63,7 @@ public sealed class MappingDefinitionLoader(TableDescriptorRegistry tables, Tran
                     .SelectMany(child => Relationships(child.Key, child.Value, entities))
                     .OrderBy(relationship => relationship.Entity, StringComparer.Ordinal).ThenBy(relationship => relationship.Lookup, StringComparer.Ordinal)],
                 CodeLists = codeLists,
-                Users = node.Get("users") is { IsMissing: false } users ? Users(users) : null,
+                Users = node.Get("users") is { IsMissing: false } users ? Users(users, entities) : null,
                 QualityRules = node.Get("qualityRules").MembersOrNone
                     .ToDictionary(member => member.Key, member => Quality(member.Key, member.Value, entities), StringComparer.Ordinal),
             };
@@ -79,7 +81,7 @@ public sealed class MappingDefinitionLoader(TableDescriptorRegistry tables, Tran
                 .ToDictionary(option => option.Key, option => Text(option.Value), StringComparer.Ordinal));
         }
 
-        private MappingEntity Entity(string name, MarkedNode node, Dictionary<string, CodeList> codeLists)
+        private MappingEntity Entity(string name, MarkedNode node, Dictionary<string, CodeList> codeLists, bool hasUsers)
         {
             var table = node.Get("table");
             var descriptor = Table(table, table.IsMissing ? name : table.Text);
@@ -148,6 +150,26 @@ public sealed class MappingDefinitionLoader(TableDescriptorRegistry tables, Tran
                 {
                     CheckCodeList(at, rule, descriptor, column, codeLists);
                 }
+
+                if (rule is not null && functions.Find(rule.Function) is UserRefFunction)
+                {
+                    CheckUserRef(at, descriptor, column, hasUsers);
+                }
+            }
+        }
+
+        /// <summary>A person's value is a contact: <c>user_ref</c> fills a lookup to the table of people, and needs the map.</summary>
+        private void CheckUserRef(MarkedNode at, TableDescriptor? table, string column, bool hasUsers)
+        {
+            if (!hasUsers)
+            {
+                Error(at, "The function 'user_ref' needs the 'users' section, which the definition does not have.");
+            }
+
+            if (table is not null && table.Holds(column)
+                && !table.ParentLookups.Any(lookup => lookup.Column == column && tables.Find(lookup.TargetTable) is { HoldsPeople: true }))
+            {
+                Error(at, $"The function 'user_ref' fills a lookup to a person, and the column '{column}' of the table '{table.Table}' is none.");
             }
         }
 
@@ -237,6 +259,12 @@ public sealed class MappingDefinitionLoader(TableDescriptorRegistry tables, Tran
             if (functions.Find(rule.Function) is CodeListFunction)
             {
                 Error(at, "The function 'code_list' gives a code, not the name of a parent; it stands under 'fields'.");
+                return;
+            }
+
+            if (functions.Find(rule.Function) is UserRefFunction)
+            {
+                Error(at, "The function 'user_ref' gives a person, not the name of a parent; it stands under 'fields'.");
                 return;
             }
 
@@ -358,26 +386,73 @@ public sealed class MappingDefinitionLoader(TableDescriptorRegistry tables, Tran
             }
         }
 
-        private UsersMap Users(MarkedNode node)
+        private UsersMap Users(MarkedNode node, Dictionary<string, MappingEntity> entities)
         {
-            var persons = node.Get("defaultPersonField").MembersOrNone;
-            foreach (var (table, column) in persons)
+            var departed = node.Get("departedPolicy");
+            var placeholder = departed.Get("upn").Text;
+            var map = new Dictionary<string, MappedUser>(StringComparer.OrdinalIgnoreCase);
+            var lines = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (name, user) in node.Get("map").MembersOrNone)
             {
-                if (Table(column, table) is { } descriptor && column.Text is { } lookup && descriptor.ParentLookups.All(l => l.Column != lookup))
+                if (name.Length == 0)
                 {
-                    Error(column, $"The table '{table}' has no lookup '{lookup}' that a mapping may fill.");
+                    Error(user, "A user name is not empty: a row without a user has no person.");
+                }
+                else if (name.Length != name.Trim().Length)
+                {
+                    Error(user, "This user name has white space around it, and a row's value is compared without, so it would never match.");
+                }
+
+                if (!lines.TryAdd(name, user.Line))
+                {
+                    Error(user, $"This user name is the one on line {lines[name]} in another case, and user names are compared without regard to case.");
+                }
+                else
+                {
+                    map.Add(name, User(user, departedToContact: departed.Get("kind").Text is not null && placeholder is null));
                 }
             }
 
-            return new(
-                node.Get("map").MembersOrNone.ToDictionary(
-                    user => user.Key,
-                    user => user.Value.Get("sourceKey") is { IsMissing: false } key // the schema ties the member to the kind
-                        ? new MappedUser(MappedUserKind.Contact, Text(key))
-                        : new MappedUser(MappedUserKind.SystemUser, Text(user.Value.Get("upn"))),
-                    StringComparer.Ordinal),
-                new DepartedPolicy(node.Get("departedPolicy").Get("upn").Text),
-                persons.ToDictionary(person => person.Key, person => Text(person.Value), StringComparer.Ordinal));
+            var creators = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var (entity, column) in node.Get("creators").MembersOrNone)
+            {
+                Named(column, entity, entities);
+                creators[entity] = Text(column);
+            }
+
+            return new(map, new DepartedPolicy(placeholder), creators);
+        }
+
+        /// <summary>One entry of the map. The schema ties the members to the kind.</summary>
+        private MappedUser User(MarkedNode node, bool departedToContact)
+        {
+            // The enum's names are the kinds as the file writes them, without regard to case.
+            var kind = Enum.TryParse<MappedUserKind>(node.Get("kind").Text, ignoreCase: true, out var stated) ? stated : MappedUserKind.SystemUser;
+            if (kind == MappedUserKind.SystemUser)
+            {
+                return new(kind, Text(node.Get("upn")));
+            }
+
+            var sourceKey = node.Get("sourceKey");
+            if (sourceKey.IsMissing)
+            {
+                if (kind == MappedUserKind.Departed && departedToContact)
+                {
+                    Error(node, "The departed policy gives a contact, so this departed user needs a 'sourceKey'.");
+                }
+
+                return new(kind, null);
+            }
+
+            // The same computation as the contact's own 'source_key' rule, so nobody writes a hash.
+            IReadOnlyList<object?> values = sourceKey.Items is { } items ? [.. items.Select(item => item.Value)] : [sourceKey.Value];
+            var key = values.Count == 0 ? null : SourceKeyFunction.KeyOf(values);
+            if (key is null && values.Count > 0) // the schema refuses a list of no values
+            {
+                Error(sourceKey, "A value of the contact's source key is missing or blank, so no contact has that key.");
+            }
+
+            return new(kind, key);
         }
 
         private EntityQuality Quality(string entityName, MarkedNode node, Dictionary<string, MappingEntity> entities)

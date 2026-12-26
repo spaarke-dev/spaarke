@@ -1,9 +1,11 @@
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Spaarke.Dataverse;
 using Sprk.Onboarding.Job.Mapping;
 using Sprk.Onboarding.Job.Mapping.CodeLists;
 using Sprk.Onboarding.Job.Mapping.SourceTemplates;
+using Sprk.Onboarding.Job.Mapping.Users;
 using Sprk.Onboarding.Job.Mapping.Versioning;
 using Sprk.Onboarding.Job.Registry;
 using Sprk.Onboarding.Job.Staging;
@@ -26,6 +28,7 @@ internal sealed class MappingFixture : IDisposable
             .AddOnboardingRegistries()
             .AddOnboardingMapping()
             .AddOnboardingCodeListsAndLoadOrder()
+            .AddOnboardingUsers(new ConfigurationBuilder().Build())
             .AddSingleton<IGenericEntityService>(Dataverse)
             .AddSingleton<IQualityRule, SampleRequiredRule>()
             .AddSingleton<IStagingStore>(Staging)

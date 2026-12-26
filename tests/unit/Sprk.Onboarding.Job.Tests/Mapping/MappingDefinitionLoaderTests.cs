@@ -40,7 +40,8 @@ public sealed class MappingDefinitionLoaderTests : IDisposable
         patents.Filters.Should().BeEquivalentTo(
             [new SourceFilter("CASE_TYPE", ["PAT", "UM"], null), new SourceFilter("STATUS", null, ["DELETED", "9"])]);
         patents.Fields.Select(field => (field.Column, field.Rule.Function)).Should().Equal(
-            ("sprk_highpriority", "parse_bool"), ("sprk_mattername", "concat"), ("sprk_openeddate", "parse_date"), ("sprk_sourceid", "source_key"));
+            ("sprk_assignedparalegal1", "user_ref"), ("sprk_highpriority", "parse_bool"), ("sprk_mattername", "concat"),
+            ("sprk_openeddate", "parse_date"), ("sprk_sourceid", "source_key"));
         patents.Fields.Single(field => field.Column == "sprk_mattername").Rule.Arguments.Should().Equal(
             new TransformArgument(null, " - "), new TransformArgument("CASE_NO", null), new TransformArgument("TITLE", null));
         var people = mapping.Entities.Single(entity => entity.Name == "people");
@@ -65,9 +66,11 @@ public sealed class MappingDefinitionLoaderTests : IDisposable
         {
             ["JSMITH"] = new(MappedUserKind.SystemUser, "j.smith@example.test"),
             ["AOLD"] = new(MappedUserKind.Contact, "P-100"),
+            ["BGONE"] = new(MappedUserKind.Departed, (string)_fixture.Functions.Find("source_key")!.Apply(["ep", "P-200"]).Value!),
         });
+        mapping.Users.Map.Should().ContainKey("jsmith", "user names are compared without regard to case");
         mapping.Users.Departed.PlaceholderUpn.Should().Be("departed@example.test");
-        mapping.Users.DefaultPersonFields.Should().Equal(new Dictionary<string, string> { ["sprk_matter"] = "sprk_assignedattorney1" });
+        mapping.Users.Creators.Should().Equal(new Dictionary<string, string> { ["patents"] = "OPENED_BY" });
 
         mapping.QualityRules["patents"].Should().BeEquivalentTo(new EntityQuality(
             true,
@@ -109,6 +112,11 @@ public sealed class MappingDefinitionLoaderTests : IDisposable
     [InlineData("withinSource: keepFirst", "withinSource: keepBest", "keepBest", "The value must be one of: flag, keepFirst, keepLast.")]
     [InlineData("    status:\n", "    Status List:\n", "Status List", "The name does not have the form ^[a-z][a-z0-9_]{0,63}$.")]
     [InlineData("kind: contact, sourceKey: P-100", "kind: contact, upn: a@example.test", "a@example.test", "This member is not known here.")]
+    [InlineData("kind: contact, sourceKey: P-100", "kind: contact", "AOLD", "Required properties [\"sourceKey\"] are not present.")]
+    [InlineData("kind: departed, sourceKey: [ep, P-200]", "kind: departed, upn: b@example.test", "b@example.test", "This member is not known here.")]
+    [InlineData("kind: systemuser, upn: j.smith@example.test", "kind: robot, upn: j.smith@example.test", "robot", "The value must be one of: systemuser, contact, departed.")]
+    [InlineData("kind: systemuser, upn: j.smith@example.test", "kind: systemuser", "JSMITH", "Required properties [\"upn\"] are not present.")]
+    [InlineData("    creators:\n", "    defaultPersonField: { sprk_matter: sprk_assignedattorney1 }\n    creators:\n", "defaultPersonField", "This member is not known here.")]
     // Tables and columns.
     [InlineData("table: sprk_organization", "table: account", "table: account", "The job loads no table 'account'.")]
     [InlineData("E-Mail: emailaddress1", "E-Mail: emailaddress9", "emailaddress9", "The table 'contact' has no column 'emailaddress9'")]
@@ -132,7 +140,22 @@ public sealed class MappingDefinitionLoaderTests : IDisposable
     // Code lists, people and quality rules.
     [InlineData("table: sprk_matter, column: statuscode", "table: sprk_matter, column: status9", "status9", "The table 'sprk_matter' has no column 'status9'")]
     [InlineData("table: sprk_mattertype_ref", "table: sprk_other_ref", "sprk_other_ref", "points at a reference table 'sprk_other_ref'.")]
-    [InlineData("sprk_matter: sprk_assignedattorney1", "sprk_matter: sprk_mattername", "sprk_matter: sprk_mattername", "The table 'sprk_matter' has no lookup 'sprk_mattername'")]
+    // The users map (task 035).
+    [InlineData("AOLD: {", "\" AOLD \": {", " AOLD ", "This user name has white space around it")]
+    [InlineData("AOLD: {", "\"\": {", "\"\": {", "A user name is not empty")]
+    [InlineData("AOLD: {", "jsmith: {", "jsmith", "in another case, and user names are compared without regard to case.")]
+    [InlineData("sourceKey: [ep, P-200]", "sourceKey: [ep, \"  \"]", "[ep,", "missing or blank")]
+    [InlineData("sourceKey: [ep, P-200]", "sourceKey: []", "[]", "Value should have at least 1 items.")]
+    [InlineData("      patents: OPENED_BY", "      designs: OPENED_BY", "designs", "The definition has no entity 'designs'.")]
+    [InlineData("sprk_assignedparalegal1: { fn: user_ref,", "sprk_mattername2: { fn: user_ref,", "sprk_mattername2", "has no column 'sprk_mattername2'")]
+    [InlineData("sprk_assignedparalegal1: { fn: user_ref,", "sprk_assignedlawfirm2: { fn: user_ref,", "sprk_assignedlawfirm2", "The function 'user_ref' fills a lookup to a person, and the column 'sprk_assignedlawfirm2' of the table 'sprk_matter' is none.")]
+    [InlineData("sprk_assignedparalegal1: { fn: user_ref,", "sprk_mattertype: { fn: user_ref,", "sprk_mattertype: {", "fills a lookup to a person")]
+    [InlineData("sprk_assignedparalegal1: { fn: user_ref,", "sprk_matternumber: { fn: user_ref,", "sprk_matternumber", "fills a lookup to a person")]
+    [InlineData("args: [PARALEGAL]", "args: [{ const: JSMITH }]", "const: JSMITH", "argument 1 must be a source column")]
+    [InlineData("fn: parent_key, args: [CLIENT_ID]", "fn: user_ref, args: [CLIENT_ID]", "sprk_assignedlawfirm1", "The function 'user_ref' gives a person, not the name of a parent")]
+    // Columns the server owns are in no descriptor, so no rule fills them.
+    [InlineData("sprk_highpriority: {", "ownerid: {", "ownerid: {", "The table 'sprk_matter' has no column 'ownerid' that a mapping may fill.")]
+    [InlineData("sprk_highpriority: {", "overriddencreatedon: {", "overriddencreatedon: {", "The table 'sprk_matter' has no column 'overriddencreatedon' that a mapping may fill.")]
     [InlineData("rule: sample_required", "rule: guess", "guess", "There is no quality rule 'guess'. The rules are: sample_required.")]
     [InlineData("args: [sprk_mattername]", "args: [sprk_nosuchcolumn]", "sprk_nosuchcolumn", "The quality rule 'sample_required': it takes one column of the table.")]
     [InlineData("key: [sprk_mattername,", "key: [sprk_nosuchcolumn,", "sprk_nosuchcolumn", "The table 'sprk_matter' has no column 'sprk_nosuchcolumn'")]
@@ -162,6 +185,38 @@ public sealed class MappingDefinitionLoaderTests : IDisposable
         var yaml = MappingFixture.With(text, replacement);
 
         ErrorsOf(yaml).Should().Contain(error => error.Line == MappingFixture.LineOf(yaml, marker) && error.Reason.Contains(reason, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Load_UserRefWithoutAUsersSection_FailsOnItsLine()
+    {
+        var all = MappingFixture.Definition;
+        var yaml = all[..all.IndexOf("  users:\n", StringComparison.Ordinal)] + all[all.IndexOf("  qualityRules:\n", StringComparison.Ordinal)..];
+
+        ErrorsOf(yaml).Should().Equal(new MappingLoadError(
+            MappingFixture.LineOf(yaml, "[PARALEGAL]"), "The function 'user_ref' needs the 'users' section, which the definition does not have."));
+    }
+
+    [Fact]
+    public void Load_DepartedUserWithoutASourceKey_NeedsThePlaceholderPolicy()
+    {
+        var placeholder = MappingFixture.With("kind: departed, sourceKey: [ep, P-200]", "kind: departed");
+        var contact = placeholder.Replace("{ kind: placeholder, upn: departed@example.test }", "{ kind: contact }", StringComparison.Ordinal);
+
+        var loaded = _fixture.Loader.Load(placeholder);
+        loaded.Errors.Should().BeEmpty();
+        loaded.Definition!.Users!.Map["BGONE"].Should().Be(new MappedUser(MappedUserKind.Departed, null));
+        ErrorsOf(contact).Should().Equal(new MappingLoadError(
+            MappingFixture.LineOf(contact, "BGONE"), "The departed policy gives a contact, so this departed user needs a 'sourceKey'."));
+    }
+
+    [Fact]
+    public void Load_ShippedDescriptors_HoldNoColumnTheServerOwns()
+    {
+        var owned = Spaarke.Dataverse.Invariants.RecordColumnSets.CommonServerOwnedColumns;
+
+        owned.Should().Contain(["ownerid", "overriddencreatedon"]);
+        _fixture.Get<TableDescriptorRegistry>().All.Should().OnlyContain(table => !owned.Any(table.Holds));
     }
 
     [Fact]

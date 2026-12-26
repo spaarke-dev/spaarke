@@ -2,9 +2,11 @@ using FluentAssertions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Spaarke.Dataverse.Invariants;
 using Sprk.Onboarding.Job.Mapping.CodeLists;
 using Sprk.Onboarding.Job.Mapping.LoadOrder;
+using Sprk.Onboarding.Job.Mapping.Users;
 using Sprk.Onboarding.Job.Registry;
 using Sprk.Onboarding.Job.Sources;
 using Sprk.Onboarding.Job.Sources.Canonical;
@@ -41,6 +43,23 @@ public class SourceAdapterModuleTests
 
         services.Select(service => service.ImplementationType)
             .Should().Contain([typeof(CodeListFunction), typeof(UnmappedCodeValuesCheck), typeof(LoadOrderPlanner)]);
+    }
+
+    [Fact]
+    public void AddOnboardingJob_RegistersTheUsersMapAndTheOwnerAnswersClient()
+    {
+        var services = new ServiceCollection().AddOnboardingJob(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Onboarding:Bff:BaseUrl"] = "https://bff.example.test",
+            ["Onboarding:Bff:Scope"] = "api://sample/.default",
+        }).Build());
+
+        services.Select(service => service.ImplementationType).Should().Contain(
+            [typeof(UserRefFunction), typeof(UnresolvedUsersCheck), typeof(UsersMapResolver), typeof(UserMapCounts), typeof(OwnerAnswersClient)]);
+        services.Single(service => service.ServiceType == typeof(ICustomerUnitRule)).ImplementationType!.Name.Should().Be("MissingCustomerUnitRule");
+        using var provider = services.BuildServiceProvider();
+        var settings = provider.GetRequiredService<IOptions<OnboardingBffOptions>>().Value;
+        (settings.BaseUrl, settings.Scope).Should().Be(("https://bff.example.test", "api://sample/.default"));
     }
 
     [Theory]

@@ -73,7 +73,7 @@ public sealed class MappingVersionStoreTests : IDisposable
     [Fact]
     public async Task SaveAsync_KnownDefinition_HasTheSameHashInEveryRelease() =>
         // Another hash for the same file would make a version, and a full re-map, out of nothing.
-        (await SaveNew(Files(MappingFixture.Definition, ("docket-crosswalk.yaml", "codes: { B: 1.0, A: x }")))).Hash.Should().Be("9976e90284100bb243f861aaac1e6e8179998c7399fc6dd0cdfdb440c21ea25c");
+        (await SaveNew(Files(MappingFixture.Definition, ("docket-crosswalk.yaml", "codes: { B: 1.0, A: x }")))).Hash.Should().Be("e0cf21603aa2fb076d2e5134a4e6506bfbd4c3d32506aa2ee016434e622c82a6");
 
     [Fact]
     public async Task GetAsync_VersionStoredWithTheFirstMembers_IsReadable()
@@ -246,7 +246,9 @@ public sealed class MappingVersionStoreTests : IDisposable
     [InlineData("PEND: 1,", "PEND: \"1\",", "codeLists.status.values.PEND")]
     [InlineData("sourceKey: P-100", "sourceKey: P-101", "users.map.AOLD")]
     [InlineData("{ kind: placeholder, upn: departed@example.test }", "{ kind: contact }", "users.departedPolicy")]
-    [InlineData("sprk_matter: sprk_assignedattorney1", "sprk_matter: sprk_assignedattorney2", "users.defaultPersonField.sprk_matter")]
+    [InlineData("sourceKey: [ep, P-200]", "sourceKey: [us, P-200]", "users.map.BGONE")]
+    [InlineData("kind: departed, sourceKey: [ep, P-200]", "kind: departed", "users.map.BGONE")]
+    [InlineData("patents: OPENED_BY", "patents: CREATED_BY", "users.creators.patents")]
     [InlineData("allOrNothing: true", "allOrNothing: false", "qualityRules.patents.allOrNothing")]
     [InlineData("args: [sprk_mattername]", "args: [sprk_matternumber]", "qualityRules.patents.rules.name_required")]
     [InlineData("againstDataverse: skip", "againstDataverse: update", "qualityRules.patents.dedupe.by_name")]

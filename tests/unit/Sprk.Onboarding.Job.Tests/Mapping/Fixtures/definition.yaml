@@ -47,6 +47,7 @@ mapping:
         sprk_mattername: { fn: concat, args: [{ const: ' - ' }, CASE_NO, TITLE] }
         sprk_openeddate: { fn: parse_date, args: [OPENED, { const: dd/MM/yyyy }, { const: UTC }] }
         sprk_highpriority: { fn: parse_bool, args: [URGENT, { const: [Y, 1] }, { const: [N, 0] }] }
+        sprk_assignedparalegal1: { fn: user_ref, args: [PARALEGAL] }
 
     sprk_event:
       source: ACTIONS
@@ -76,9 +77,10 @@ mapping:
     map:
       JSMITH: { kind: systemuser, upn: j.smith@example.test }
       AOLD: { kind: contact, sourceKey: P-100 }
+      BGONE: { kind: departed, sourceKey: [ep, P-200] }
     departedPolicy: { kind: placeholder, upn: departed@example.test }
-    defaultPersonField:
-      sprk_matter: sprk_assignedattorney1
+    creators:
+      patents: OPENED_BY
 
   qualityRules:
     patents:

@@ -1,0 +1,59 @@
+using Sprk.Onboarding.Job.Staging;
+
+namespace Sprk.Onboarding.Job.Mapping.Users;
+
+/// <summary>
+/// The source users a run could not take while the rows were mapped: how often each failed a row, by code. A name is compared without
+/// regard to case, and the first spelling met is kept. The map stage writes the counts to staging and
+/// <see cref="UnresolvedUsersCheck"/> reads them there, as the code lists' counts go.
+/// </summary>
+/// <remarks>They are customer values: staging only, never a log line (NFR-07).</remarks>
+public sealed class UserMapCounts
+{
+    /// <summary>The name in the mapped area under which the counts stand. It is no table of Dataverse.</summary>
+    internal const string StagedTable = "user_ref_values";
+
+    internal const string UserColumn = "user";
+    internal const string CodeColumn = "code";
+    internal const string CountColumn = "count";
+
+    /// <summary>The column of the last row, which states how many rows stand before it.</summary>
+    internal const string RowsColumn = "rows";
+
+    private readonly Lock _gate = new();
+    private readonly Dictionary<string, Dictionary<string, long>> _counts = new(StringComparer.Ordinal);
+
+    internal void Add(string user, string code)
+    {
+        lock (_gate)
+        {
+            if (!_counts.TryGetValue(code, out var users))
+            {
+                _counts[code] = users = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+            }
+
+            users[user] = users.GetValueOrDefault(user) + 1;
+        }
+    }
+
+    /// <summary>Writes the counts of the batch, replacing those of an earlier run of the stage.</summary>
+    public async Task WriteAsync(IStagingStore staging, Guid batchId, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(staging);
+
+        List<Dictionary<string, object?>> rows;
+        lock (_gate)
+        {
+            rows = [.. _counts.SelectMany(code => code.Value.Select(user => new Dictionary<string, object?>
+            {
+                [UserColumn] = user.Key,
+                [CodeColumn] = code.Key,
+                [CountColumn] = user.Value,
+            }))];
+        }
+
+        rows.Add(new Dictionary<string, object?> { [RowsColumn] = (long)rows.Count });
+        await staging.WriteRowsAsync(batchId, StagingArea.Mapped, StagedTable, 0, rows.ToAsyncEnumerable(), overwrite: true, ct)
+            .ConfigureAwait(false);
+    }
+}

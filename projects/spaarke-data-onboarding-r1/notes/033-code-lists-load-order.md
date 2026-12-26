@@ -53,7 +53,7 @@ Decided before the build, on top of `032-mapping-definition.md` section 4 and th
   `OrdersTheLoad` to a table of the definition. A lookup to another table is no edge: its rows must be there already (034 checks).
 - First pass: one step per entity, tables in topological order. Of the tables that are ready, the one whose first entity comes first in
   `definition.Entities` goes next. Within a table the order of `Entities`.
-- Second pass: after all first steps, one step for each entity that fills (by a field, a relationship or `users.defaultPersonField`) a lookup marked `Deferred`, with those
+- Second pass: after all first steps, one step for each entity that fills (by a field or a relationship) a lookup marked `Deferred`, with those
   columns as `DeferredColumns`. The first step of the entity names the same columns, so the load leaves them out. No filled deferred lookup, no step.
 - The descriptors decide which edge of a cycle waits, and `TableDescriptorRegistry` refuses a cycle that is left. The planner throws if it
   meets one all the same. The POML's "fewest edges" choice is not built.

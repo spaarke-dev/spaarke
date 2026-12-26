@@ -63,9 +63,10 @@ mapping:
   users:
     map:
       JSMITH: { kind: systemuser, upn: j.smith@example.test }
-      AOLD: { kind: contact, sourceKey: P-100 }                 # the contact's sprk_sourceid
+      AOLD: { kind: contact, sourceKey: P-100 }                 # the value source_key was given for the contact
+      BGONE: { kind: departed, sourceKey: [ep, P-200] }         # several values; optional under the placeholder policy
     departedPolicy: { kind: placeholder, upn: departed@example.test }   # or { kind: contact }
-    defaultPersonField: { sprk_matter: sprk_assignedattorney1 }
+    creators: { patents: OPENED_BY }                            # by entity: the source column with the record's creator
 
   qualityRules:                         # by entity
     patents:
@@ -179,13 +180,14 @@ replaces, which is what a version needs, and it makes two saves at once safe: th
 - `Apply` takes the arguments in order, a constant as `TransformArgument.Constant` holds it. `source_key` never returns null:
   a missing value is a row error.
 
-**035 (users)**
-- A contact's `sourceKey` is the stored `sprk_sourceid`. For a contact whose key is a hash (more than one value, a reserved character,
-  a character beyond ASCII) that is the hash, which no author writes by hand: 035 decides how the source user names such a contact.
-- User names in `map` are not checked for white space around them or for names that differ in case only.
-- `Users` is optional, and `defaultPersonField` is checked to be a lookup of its table. `user_ref` is another function to register.
-- Add the server-owned-columns rule next to the `WriterOwned` check in the loader's `Field(...)`. An owner column is refused
-  already, as a column its table's descriptor does not hold.
+**035 (users)**, built as `notes/035-users-owners.md` says
+- `sourceKey` is one text or the list of values that the contact's `source_key` rule was given; the loader computes the key, so the
+  model's `MappedUser.Key` is the stored `sprk_sourceid`, hashed or not.
+- User names are compared without regard to case. An empty name, white space around a name and two names that differ in case only are
+  refused.
+- `user_ref(column)` stands under `fields`, on a lookup to the table that holds people (`contact`), and needs a `users` section.
+- `users.creators` names entities of the definition. `users.defaultPersonField` is gone.
+- Server-owned columns need no rule of their own: no descriptor holds one, and a test pins it.
 
 **038 (diff)**: `MappingDiff.Between(older, newer)` gives added, removed and changed entries in ordinal path order;
 `MappingVersion.Changes` is the diff to the version before. Paths and values may hold customer values: show them, never log them.
