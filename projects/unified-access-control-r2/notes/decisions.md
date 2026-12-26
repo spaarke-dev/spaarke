@@ -3532,3 +3532,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-26 IP, filing type change when a creating Action already exists: the three texts agreed with changes (by message). The refusal waits for the delete-an-Action route, whose access part is uac-r2's.
 - 2026-12-26 PR 4740 (USPTO pollers ask again shortly before each request): AGREE e17a3ef238c5627ab50434ec03a0931f7ef1dd5d. Checks were still running; the merge is still to be checked. Both pollers stay off.
 - 2026-12-26 rules 405ad slices 1 to 5b: AGREE a81d0f446091b065f8934017da47f90464b4f894 for landing on the IP branch, once the complete run on it is clean. The second Opus pass on the whole stays due before any switch-on. Two answers for slice 5c given (by message).
+- 2026-12-26 onboarding 035, matching of people: existing identity rules of the BFF are reused, nothing new; what cannot be read with proof is undecided. Review of the exact head follows two passes.
