@@ -802,4 +802,4 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4717 |
 | **Failure** | A Graph read or a create that fails before the communication row exists is retried only for a few exception types; anything else dead-letters the job on its first delivery and no administrator is told. |
 | **Fix** | Retry until the last delivery except for known permanent failures; tell the administrators once when the job is given up. |
-| **Status** | In Progress: PR #4721. |
+| **Status** | Done (2026-12-26), PR #4721, 859f725d4d. |
