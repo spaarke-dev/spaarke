@@ -1571,6 +1571,9 @@ public class ExternalDocumentNarrowingGuardTests
             "row (D7 narrows, never widens), and no existing document is re-pointed or un-linked.",
         ["Sprk.Bff.Api.Services.Communication.IncomingAssociationResolver::AddDeferredClassificationAsync"] =
             "Writes sprk_communication only: one literal key, sprk_associationprovenance (spaarkeai-word-add-in-r1 task 167); no document column.",
+        ["Sprk.Bff.Api.Services.Communication.IncomingAssociationResolver::WriteWithEmailDocumentMirrorAsync"] =
+            "Writes sprk_communication only (a literal table): #2625, a resumed capture's decision, conditional on the row version; " +
+            "the email's documents are written by the mirror it calls, never by this member.",
         ["Sprk.Bff.Api.Services.Communication.EmailArchiveCommunicationLinkSweepJob::LinkAsync"] =
             "the BFF's own typed link writer: sets a NULL sprk_relatedcommunication to the exactly-one communication whose " +
             "internet message id ordinal-equals the document's recorded key; never clears or re-points; conditional on row " +
