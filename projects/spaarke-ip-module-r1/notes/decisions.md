@@ -89,3 +89,11 @@
 
 - **Decided ("Yes protected can be copied"):** the owner's rule of 2026-11-26/27 for field mapping holds for IP rights and families as it does for matters: a record filed under one gets the values the mapping rules name, protected fields included.
 - **Never copied from a right, as told to the owner with the question:** `sprk_accesspermission` and `sprk_issecure`. `sprk_familyvalues` stays refused as a source. The list is on the IP branch before that branch goes to master.
+
+## 2026-12-26: the day a right ended, when a person closes it (owner)
+
+- **Decided ("Yes follow recommendation"):** the form that closes a right asks on which day the right ended. The field is optional. The day is stored with the closing; left empty, the closing says "not known" and the earlier reinstatement deadline is used.
+
+## 2026-12-26: the history on a right that names the person (owner)
+
+- **Decided ("Before customers, follow recommendation"):** the history on the IP Right form (DEF-61, #4728) is built before customers use the IP module. The renewal work goes first, and the first DEV build does not wait for it.
