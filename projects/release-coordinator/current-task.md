@@ -68,7 +68,7 @@ Keep one row per surface; add the order it needs (usually BFF first; when a serv
 
 | Surface | On dev | Waiting on master |
 |---|---|---|
-| BFF | `e25dd1a715` | #4703 `eb83671777`, #4705 `6dfc10772c`, IP module #4702 `85c236d745`, #4707 `4f59bc1a78`, #4713 `f4a184ebcd` (office-notice timeout outcome, rules-engine 505; behind `Rules:OfficeNotice:Enabled`, absent on dev; no setting, schema or package): next build (master at `ce5d42f603` has a green full test run 51902754117), on hold for the IP conditions |
+| BFF | `e25dd1a715` | #4703 `eb83671777`, #4705 `6dfc10772c`, IP module #4702 `85c236d745`, #4707 `4f59bc1a78`, #4713 `f4a184ebcd` (office-notice timeout outcome, rules-engine 505; behind `Rules:OfficeNotice:Enabled`, absent on dev; no setting, schema or package), #4695 `9aad3e9ac4` (data onboarding: admin routes; new start-up checks pass with nothing configured; no new package in the BFF; the new onboarding routes need schema from SpaarkeMaster 1.6.0.0): next build (master at `ce5d42f603` has a green full test run 51902754117), on hold for the IP conditions |
 | Other pages that bundle `EntityCreationService` or the email composer (the create wizards, for one) | Before #4632 | #4632 changed both files; mcp-r3 asked only for the Console. Goes out with their next deploy |
 | `sprk_agentprofile`, `sprk_rulereviewpage` | Before #4598 | #4598 `e9ee1c1f5c`: a refactor with no behaviour change. Goes out with the next deploy of either page |
 
@@ -99,6 +99,8 @@ Procedure: `docs/procedures/dev-bff-deploy-coordination.md`. Plus: read "Failed:
 **Owed peers' checks (each needs the owner):** intake: non-internal reader view and the Front Door NDA test; uac-r2: a refused share write (#4530) has not occurred yet.
 
 ## Conditions for later builds (peers' information)
+
+- **#4695 data onboarding (`local_88c89de6-2882-460f-aa55-f624cc20a6fd`, `9aad3e9ac4`):** `deployOnboardingJob` stays false (on = owner's go per environment); its scripts (049 and others) are not part of a deploy, each run needs the owner's go; nothing may rely on the new columns before SpaarkeMaster 1.6.0.0 is imported there. `ebilling-file-store.bicep` adds the `onboarding-reports` container and a role assignment to every eBilling environment even with the job off: name it when asking for the go on any infrastructure run. `cloud-init.yaml` changed: takes effect when CI runners are rebuilt. After the build, check the reads that skip a missing column.
 
 - **#4506 ebilling, outside dev:** the BFF writer profile first needs create, update and read on `sprk_ratecard.sprk_procedureversion`.
 - **Dev engine job image swap (contracts-r2): approved by the owner 2026-12-24, after the NDA test.** Job `spaarke-intake-job-dev`, resource group `SharePointEmbedded`, container `intake-engine`, registry `sprkcontrolplanedevacr`, repository `sprk-intake-engine`.
@@ -135,7 +137,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 16. ci-self-hosting `local_2bd1e4d1-f78e-4e18-93de-aeb33d98fc82`: add five deployment settings (names and ids, no secrets) to the GitHub environments `production` and `external-spa-prod`, needed before the repo goes private; reversible, deploys nothing (recommend yes; the owner answers there). Coming later from the docketing session, not asked yet: a permanent "docketing" request type, and what the requester sees at the end.
 Answered: IP's merge to master, "after build 102" (owner, reported by IP 2026-12-26). Answered since the last survey: rules-engine's ten lapse questions, code-reuse's two decisions, word-add-in's count, data-onboarding's import columns. Later, not now: docketing in intake needs a new request type (schema).
 
-No nudges at 07:50Z. rre-408b is working (501, 502; #4712 waits for #4695); rre-414 is done and waits for the owner and for IP/rules-engine merges; data-onboarding pushes the conflict fix for #4695 after its tests, then uac-r2 reviews it; provisioning tests the SpaarkeMaster 1.6.0.0 release PR; field-mapping is working.
+No nudges at 07:50Z. rre-408b is working (501, 502; #4712 waited for #4695); rre-414 is done and waits for the owner and for IP/rules-engine merges; #4695 merged 09:33Z (`9aad3e9ac4`), which frees #4712; provisioning tests the SpaarkeMaster 1.6.0.0 release PR; field-mapping is working.
 
 provisioning's #4670 (one step in `ci-router.yml`): no objection; it goes before ci-self-hosting's router changes.
 
