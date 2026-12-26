@@ -62,4 +62,8 @@ internal static class FieldMappingColumns
         "sprk_fieldmappingruleid,sprk_name,_sprk_fieldmappingprofile_value,sprk_sourcefield,sprk_sourcefieldtype,"
         + "sprk_targetfield,sprk_targetfieldtype,sprk_mapping_type,sprk_compatibilitymode,sprk_isrequired,"
         + "sprk_defaultvalue,sprk_expression,sprk_iscascadingsource,sprk_executionorder,sprk_isactive,sprk_syncmode";
+
+    /// <summary><see cref="RuleSelect"/> by logical name, as the SDK reads them: the Web API calls a lookup <c>_name_value</c>.</summary>
+    internal static readonly string[] RuleColumns =
+        [.. RuleSelect.Split(',').Select(c => c.StartsWith('_') ? c[1..^"_value".Length] : c)];
 }

@@ -46,6 +46,8 @@ name: CI Standalone Checks
 #                                                                 ThemeSwitch ribbon and solution-publish scripts.
 #   rules-script-tests      (new)                                  Pester controls for the rules engine scripts in
 #                                                                 scripts/rules/ (#4508).
+#   onboarding-script-tests (new)                                  Pester controls for the data onboarding schema,
+#                                                                 field-security and role scripts (Pester 3.4).
 #   agent-guard-tests       (new)                                  Must-fire/must-not-fire controls for the agent
 #                                                                 hooks (scripts/quality/*.py) and
 #                                                                 Remove-WorktreeSafe.ps1. Windows: junctions.
@@ -816,6 +818,80 @@ jobs:
           if ($r.FailedCount -gt 0 -or $r.FailedContainersCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
 
   # --------------------------------------------------------------------------
+  # onboarding-script-tests: the Pester controls for the data onboarding scripts (spaarke-data-onboarding-r1): the batch
+  # schema, the batch field security, the landing schema, and the migration and approver roles. Each suite runs its script
+  # against a fake Dataverse (tests/scripts/fixtures) with az and Invoke-RestMethod replaced: no login, no secret, and no
+  # network but the module install.
+  # Pester 3.4.0, not the 5.7.1 of the other jobs: the suites use the 3.4 syntax (`Should Be`). Windows, because Pester 3.4
+  # takes its temp folder from $env:TEMP, which Linux does not set. A suite that does not load counts as a failed test.
+  # The suites take about 14 minutes, so a pull request runs them only when a file they depend on changed, or when the
+  # change cannot be determined. A push to master always runs them: a skipped run would read as a pass and close the
+  # quality alert of a real failure. A new file they read or import goes into that list and, when its folder is not there yet, into the checkout.
+  # A change to projects/spaarke-data-onboarding-r1/notes/migration-role-privileges.md alone starts no run: this workflow ignores .md.
+  # --------------------------------------------------------------------------
+  onboarding-script-tests:
+    needs: start-delay
+    if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
+    name: Onboarding script tests (Pester)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        # Beside scripts and tests/scripts: what OnboardingMigrationRole.Tests.ps1 compares the role module with (the
+        # reserved unit names in config and in the provisioning handlers, the privilege table, the Basic User role).
+        with:
+          sparse-checkout: |
+            scripts
+            config
+            tests/scripts
+            projects/spaarke-data-onboarding-r1/notes
+            src/dataverse/solutions/SpaarkeMaster/Roles
+            src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers
+
+      # A pull request is compared with its base. A base that cannot be fetched or compared, a push or a manual run: the
+      # suites run.
+      - name: Did a file the suites depend on change?
+        id: onboarding_scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=''
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            base='HEAD^1'
+            git fetch -q --depth=2 origin "$GITHUB_SHA" || base=''
+          fi
+          paths=(
+            'scripts/dataverse/*Onboarding*' scripts/onboarding
+            scripts/ebilling/EbillingSchema.psm1 scripts/common/DataverseSolutionMembership.ps1
+            'tests/scripts/*Onboarding*'
+            projects/spaarke-data-onboarding-r1/notes/migration-role-privileges.md
+            src/dataverse/solutions/SpaarkeMaster/Roles
+            src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/CustomerOwnerTeams/CustomerOwnerTeamsProcedure.cs
+            src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/SecureRecordSetup/SecureRecordSetupProcedure.cs
+            src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/DataverseAppUserGraphParity/DataverseWebApiAppUserCreator.cs
+            config/secure-record-owner-role.json config/external-collaborator-role.json
+            .github/workflows/ci-standalone-checks.yml
+          )
+          if [ -n "$base" ] && git diff --quiet "$base" HEAD -- "${paths[@]}"; then
+            echo "No file the onboarding script suites depend on changed: the suites were not run." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "A file the onboarding script suites depend on changed, the change could not be determined, or this is not a pull request: the suites run."
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Pester
+        if: steps.onboarding_scripts.outputs.changed == 'true'
+        shell: pwsh
+        run: |
+          Install-Module Pester -RequiredVersion 3.4.0 -Scope CurrentUser -Force -SkipPublisherCheck
+          Import-Module Pester -RequiredVersion 3.4.0
+          $r = Invoke-Pester -Script tests/scripts/Setup-OnboardingBatchSchema.Tests.ps1, tests/scripts/Setup-OnboardingBatchSecurity.Tests.ps1, tests/scripts/Setup-OnboardingLandingSchema.Tests.ps1, tests/scripts/OnboardingMigrationRole.Tests.ps1, tests/scripts/OnboardingApproverRole.Tests.ps1 -PassThru
+          if ($r.FailedCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
+          # The step otherwise ends with the exit code of the suites' last child process, and some tests expect a child to exit 2.
+          exit 0
+
+  # --------------------------------------------------------------------------
   # agent-guard-tests: the controls for the Claude Code hooks in scripts/quality/ (unittest) and
   # scripts/worktree/Remove-WorktreeSafe.ps1 (Pester). Windows, because the worktree guards are
   # about NTFS junctions. Added after the 2026-10-13 incident (FAILURE-MODES G-20).
@@ -1038,7 +1114,7 @@ jobs:
   # --------------------------------------------------------------------------
   summary:
     name: Summary
-    needs: [dependency-audit, release-build, compose-client-gate, client-typecheck, pcf-eslint, verdict-script-tests, ontology-script-tests, owner-teams-script-tests, rules-script-tests, agent-guard-tests, accelerator-tests, trivy-fs]
+    needs: [dependency-audit, release-build, compose-client-gate, client-typecheck, pcf-eslint, verdict-script-tests, ontology-script-tests, owner-teams-script-tests, rules-script-tests, onboarding-script-tests, agent-guard-tests, accelerator-tests, trivy-fs]
     if: (always()) && github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -1054,7 +1130,7 @@ jobs:
             echo
             echo "| Check | Result |"
             echo "|---|---|"
-            for j in dependency-audit release-build compose-client-gate client-typecheck pcf-eslint verdict-script-tests ontology-script-tests owner-teams-script-tests rules-script-tests agent-guard-tests accelerator-tests trivy-fs; do
+            for j in dependency-audit release-build compose-client-gate client-typecheck pcf-eslint verdict-script-tests ontology-script-tests owner-teams-script-tests rules-script-tests onboarding-script-tests agent-guard-tests accelerator-tests trivy-fs; do
               r="$(jq -r --arg j "$j" '.[$j].result' <<<"$NEEDS_JSON")"
               case "$r" in success) icon="✅" ;; *) icon="❌" ;; esac
               echo "| \`${j}\` | ${icon} ${r} |"
@@ -1072,7 +1148,7 @@ jobs:
   # --------------------------------------------------------------------------
   alerts:
     name: Alert ${{ matrix.check }}
-    needs: [dependency-audit, release-build, compose-client-gate, client-typecheck, pcf-eslint, verdict-script-tests, ontology-script-tests, owner-teams-script-tests, rules-script-tests, agent-guard-tests, accelerator-tests, trivy-fs]
+    needs: [dependency-audit, release-build, compose-client-gate, client-typecheck, pcf-eslint, verdict-script-tests, ontology-script-tests, owner-teams-script-tests, rules-script-tests, onboarding-script-tests, agent-guard-tests, accelerator-tests, trivy-fs]
     if: always() && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -1107,6 +1183,8 @@ jobs:
             job: owner-teams-script-tests
           - check: ci-standalone/rules-script-tests
             job: rules-script-tests
+          - check: ci-standalone/onboarding-script-tests
+            job: onboarding-script-tests
           - check: ci-standalone/agent-guard-tests
             job: agent-guard-tests
           - check: ci-standalone/accelerator-tests

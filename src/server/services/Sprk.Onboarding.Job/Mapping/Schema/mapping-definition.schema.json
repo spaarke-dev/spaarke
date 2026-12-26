@@ -1,0 +1,261 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Spaarke onboarding mapping definition",
+  "description": "How one customer's data from one source system becomes Spaarke rows (spec FR-06). Read by MappingDefinitionLoader, which also checks what a schema cannot: tables, columns, functions and names that point at each other.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["mapping"],
+  "properties": {
+    "mapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "source", "entities"],
+      "properties": {
+        "name": { "$ref": "#/$defs/text" },
+        "description": { "type": "string" },
+        "source": { "$ref": "#/$defs/source" },
+        "entities": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "$ref": "#/$defs/name" },
+          "additionalProperties": { "$ref": "#/$defs/entity" }
+        },
+        "relationships": {
+          "description": "Child entity, then its lookup column: the parent.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": { "$ref": "#/$defs/relationship" }
+          }
+        },
+        "codeLists": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/name" },
+          "additionalProperties": { "$ref": "#/$defs/codeList" }
+        },
+        "users": { "$ref": "#/$defs/users" },
+        "qualityRules": {
+          "description": "By entity.",
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/quality" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "text": { "type": "string", "minLength": 1 },
+    "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$" },
+    "scalar": { "type": ["string", "number", "boolean"] },
+    "scalars": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/scalar" } },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["system", "format"],
+      "properties": {
+        "system": { "$ref": "#/$defs/text" },
+        "format": { "description": "The name of a source adapter.", "$ref": "#/$defs/text" },
+        "options": {
+          "description": "The adapter's settings by name.",
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/scalar" }
+        }
+      }
+    },
+    "entity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source"],
+      "properties": {
+        "table": { "description": "The target table; the entity's name when left out.", "$ref": "#/$defs/text" },
+        "source": { "description": "The source set.", "$ref": "#/$defs/text" },
+        "order": {
+          "description": "The place among entities of the same table.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9999
+        },
+        "filter": {
+          "description": "Conditions by source column; a row meets all of them.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "minProperties": 1,
+            "properties": {
+              "in": { "$ref": "#/$defs/scalars" },
+              "notIn": { "$ref": "#/$defs/scalars" }
+            }
+          }
+        },
+        "columns": {
+          "description": "Source column to target column, copied as it is.",
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/text" }
+        },
+        "fields": {
+          "description": "Target column to rule.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["fn", "args"],
+            "properties": {
+              "fn": { "$ref": "#/$defs/text" },
+              "args": { "$ref": "#/$defs/arguments" }
+            }
+          }
+        }
+      }
+    },
+    "arguments": {
+      "description": "A text is a source column; a constant is { const: value }.",
+      "type": "array",
+      "items": {
+        "type": ["string", "object"],
+        "minLength": 1,
+        "additionalProperties": false,
+        "required": ["const"],
+        "properties": {
+          "const": {
+            "type": ["string", "number", "boolean", "null", "array"],
+            "items": { "$ref": "#/$defs/scalar" }
+          }
+        }
+      }
+    },
+    "relationship": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["parent", "fn", "args"],
+      "properties": {
+        "parent": { "description": "The parent entity.", "$ref": "#/$defs/text" },
+        "matchOn": {
+          "description": "The parent's column to compare with; its source id when left out.",
+          "$ref": "#/$defs/text"
+        },
+        "fn": { "$ref": "#/$defs/text" },
+        "args": { "$ref": "#/$defs/arguments" }
+      }
+    },
+    "codeList": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["target", "values"],
+      "properties": {
+        "target": {
+          "type": "object",
+          "required": ["kind"],
+          "properties": { "kind": { "enum": ["choice", "reference"] } },
+          "if": { "properties": { "kind": { "const": "reference" } } },
+          "then": {
+            "additionalProperties": false,
+            "required": ["table", "matchColumn"],
+            "properties": {
+              "kind": true,
+              "table": { "$ref": "#/$defs/text" },
+              "matchColumn": { "$ref": "#/$defs/text" }
+            }
+          },
+          "else": {
+            "additionalProperties": false,
+            "required": ["table", "column"],
+            "properties": { "kind": true, "table": { "$ref": "#/$defs/text" }, "column": { "$ref": "#/$defs/text" } }
+          }
+        },
+        "values": {
+          "description": "Source value to target value.",
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/scalar" }
+        },
+        "default": { "$ref": "#/$defs/scalar" },
+        "unmapped": { "enum": ["reject"] },
+        "ignoreCase": { "type": "boolean" }
+      },
+      "oneOf": [{ "required": ["default"] }, { "required": ["unmapped"] }]
+    },
+    "users": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["map", "departedPolicy"],
+      "properties": {
+        "map": {
+          "description": "Source user to user or contact.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": ["kind"],
+            "properties": { "kind": { "enum": ["systemuser", "contact"] } },
+            "if": { "properties": { "kind": { "const": "contact" } } },
+            "then": {
+              "additionalProperties": false,
+              "required": ["sourceKey"],
+              "properties": { "kind": true, "sourceKey": { "$ref": "#/$defs/text" } }
+            },
+            "else": {
+              "additionalProperties": false,
+              "required": ["upn"],
+              "properties": { "kind": true, "upn": { "$ref": "#/$defs/text" } }
+            }
+          }
+        },
+        "departedPolicy": {
+          "type": "object",
+          "required": ["kind"],
+          "properties": { "kind": { "enum": ["contact", "placeholder"] } },
+          "if": { "properties": { "kind": { "const": "placeholder" } } },
+          "then": {
+            "additionalProperties": false,
+            "required": ["upn"],
+            "properties": { "kind": true, "upn": { "$ref": "#/$defs/text" } }
+          },
+          "else": {
+            "additionalProperties": false,
+            "properties": { "kind": true }
+          }
+        },
+        "defaultPersonField": {
+          "description": "Table to person lookup.",
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/text" }
+        }
+      }
+    },
+    "quality": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "allOrNothing": { "type": "boolean" },
+        "rules": {
+          "description": "By a name of the author's choice.",
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/name" },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["rule", "args"],
+            "properties": {
+              "rule": { "$ref": "#/$defs/text" },
+              "args": { "type": "array", "items": { "$ref": "#/$defs/scalar" } }
+            }
+          }
+        },
+        "dedupe": {
+          "description": "By a name of the author's choice.",
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/name" },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["key", "withinSource", "againstDataverse"],
+            "properties": {
+              "key": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/text" } },
+              "withinSource": { "enum": ["flag", "keepFirst", "keepLast"] },
+              "againstDataverse": { "enum": ["flag", "update", "skip"] }
+            }
+          }
+        }
+      }
+    }
+  }
+}

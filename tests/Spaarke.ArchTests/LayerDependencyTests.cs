@@ -39,6 +39,8 @@ public class LayerDependencyTests
 
     private const string CoreCsproj = "src/server/shared/Spaarke.Core/Spaarke.Core.csproj";
     private const string DataverseCsproj = "src/server/shared/Spaarke.Dataverse/Spaarke.Dataverse.csproj";
+    private const string OnboardingJobDir = "src/server/services/Sprk.Onboarding.Job";
+    private const string OnboardingJobCsproj = OnboardingJobDir + "/Sprk.Onboarding.Job.csproj";
 
     [Fact(DisplayName = "FR-14: Spaarke.Dataverse (base layer) references no other Spaarke project")]
     public void DataverseReferencesNoOtherSpaarkeProject()
@@ -76,6 +78,54 @@ public class LayerDependencyTests
             "Offending references:\n" + string.Join("\n", violations));
     }
 
+    [Fact(DisplayName = "FR-29: Sprk.Onboarding.Job never references the BFF application (project or source)")]
+    public void OnboardingJobDoesNotReferenceTheBffApplication()
+    {
+        var projectViolations = FindBffProjectReferences(File.ReadAllText(ResolveExisting(OnboardingJobCsproj)));
+
+        var jobDir = Path.Combine(SourceRoot, OnboardingJobDir.Replace('/', Path.DirectorySeparatorChar));
+        var sourceViolations = Directory
+            .EnumerateFiles(jobDir, "*.cs", SearchOption.AllDirectories)
+            .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal) &&
+                        !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+            .Where(f => UsesBffNamespace(File.ReadAllText(f)))
+            .Select(f => Path.GetRelativePath(SourceRoot, f))
+            .ToList();
+
+        Assert.True(
+            projectViolations.Count == 0 && sourceViolations.Count == 0,
+            "FR-29 / ADR-052 violation: the onboarding job is a peer host and must never depend on the BFF " +
+            "(Sprk.Bff.Api). Move a needed type to src/server/shared/* instead (a separate, justified change). " +
+            "ProjectReferences: " + string.Join(", ", projectViolations) +
+            "; sources with a Sprk.Bff.Api using: " + string.Join(", ", sourceViolations));
+    }
+
+    [Fact(DisplayName = "FR-29: onboarding-job detector flags a seeded BFF ProjectReference and using (negative control)")]
+    public void OnboardingJobDetector_NegativeControl()
+    {
+        const string seededCsproj = """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <ItemGroup>
+                <ProjectReference Include="..\..\shared\Spaarke.Dataverse\Spaarke.Dataverse.csproj" />
+                <ProjectReference Include="..\..\api\Sprk.Bff.Api\Sprk.Bff.Api.csproj" />
+              </ItemGroup>
+            </Project>
+            """;
+        const string cleanCsproj = """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <ItemGroup>
+                <ProjectReference Include="..\..\shared\Spaarke.Dataverse\Spaarke.Dataverse.csproj" />
+              </ItemGroup>
+            </Project>
+            """;
+
+        Assert.Single(FindBffProjectReferences(seededCsproj));
+        Assert.Empty(FindBffProjectReferences(cleanCsproj));
+        Assert.True(UsesBffNamespace("using Sprk.Bff.Api.Services;\nclass A {}"));
+        Assert.True(UsesBffNamespace("using static Sprk.Bff.Api.Infrastructure.Foo;"));
+        Assert.False(UsesBffNamespace("using Spaarke.Dataverse;\n// Sprk.Bff.Api is mentioned only in a comment"));
+    }
+
     // --- Negative control: prove the csproj reference detector catches a seeded violation ---
 
     [Fact(DisplayName = "FR-14: layer detector flags a seeded forbidden ProjectReference")]
@@ -95,6 +145,21 @@ public class LayerDependencyTests
         Assert.Contains(refs, r => r.Contains("Sprk.Bff.Api", StringComparison.Ordinal));
         Assert.Contains(refs, r => r.Contains("Spaarke.Core", StringComparison.Ordinal));
         Assert.DoesNotContain(refs, r => r.Contains("Spaarke.Dataverse", StringComparison.Ordinal));
+    }
+
+    private static IReadOnlyList<string> FindBffProjectReferences(string csprojText)
+        => ExtractProjectReferences(csprojText)
+            .Where(r => r.Contains("Sprk.Bff.Api", StringComparison.Ordinal))
+            .ToList();
+
+    private static bool UsesBffNamespace(string sourceText)
+        => Regex.IsMatch(sourceText, @"^\s*(global\s+)?using\s+(static\s+)?(\w+\s*=\s*)?Sprk\.Bff\.Api\b", RegexOptions.Multiline);
+
+    private static string ResolveExisting(string relativePath)
+    {
+        var full = Path.Combine(SourceRoot, relativePath.Replace('/', Path.DirectorySeparatorChar));
+        Assert.True(File.Exists(full), $"file not found: {full}");
+        return full;
     }
 
     private static IReadOnlyList<string> ReadProjectReferences(string relativeCsprojPath)

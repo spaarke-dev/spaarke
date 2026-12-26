@@ -44,6 +44,7 @@ public class WorkflowRunnerPolicyGuardTests
         ["deploy-*"] = "Changes an environment: no credential or output of a deploy touches a CI runner (ADR-027, ADR-028).",
         ["publish-*"] = "Publishes what a deploy installs (ADR-027, ADR-028).",
         ["build-intake-engine-image.yml"] = "Builds and publishes an image: Docker and an Azure sign-in (ADR-028).",
+        ["build-onboarding-job-image.yml"] = "Builds and publishes an image: Docker and an Azure sign-in (ADR-028).",
         ["build-provisioning-sidecar.yml"] = "Builds and publishes an image: Docker and an Azure sign-in (ADR-028).",
         ["build-rules-job-image.yml"] = "Builds and runs an image, which needs Docker; it will publish it later (ADR-028).",
         ["runner-health.yml"] = "Watches our runners, so it must work when they do not (spec FR-17, ADR-052).",

@@ -373,7 +373,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         // ISS-010 part E (Q3): one .eml archive of a communication at a time (the CommunicationPostSend job and this on-demand route).
         // A held lock is a 409 archive_in_progress (the job retries it); the lock fails open (#984), and the re-check before the
         // create below is the backstop. Once held, ask again: another archive may have finished between the check above and the lock.
-        await using var archiveLock = await AcquireArchiveLockAsync(communicationId, archiveLockOwner, ct);
+        await using var archiveLock = await AcquireArchiveLockAsync(_scopeFactory, _logger, communicationId, archiveLockOwner, ct);
         if (archiveLock.Held && await FindExistingArchiveDocumentAsync(communicationId, ct) is { } archivedMeanwhile)
         {
             if (archiveSentAttachments == true)
@@ -746,7 +746,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 {
                     // Fix round 1 (K3): never a second document on a file another document already names.
                     Guid? repairDocumentId;
-                    (refusal, repairDocumentId) = await ItemAlreadyBoundAsync(communicationId, itemId, linkedDocuments, ct);
+                    (refusal, repairDocumentId) = await ItemAlreadyBoundAsync(
+                        _genericEntityService, _logger, communicationId, itemId, linkedDocuments, ct);
                     refusalCode = AttachmentItemAlreadyBoundCode;
 
                     if (repairDocumentId is Guid repairId)
@@ -848,10 +849,12 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// returned for the row to be linked to. The source-type condition keeps a row pointed at the <c>.eml</c> from being
     /// linked to the <c>.eml</c> document. Any other match refuses.
     /// </para>
-    /// Fail closed: a lookup fault refuses; the caller's cancellation propagates.
+    /// Fail closed: a lookup fault refuses; the caller's cancellation propagates. Static, so the mailbox capture asks the same
+    /// question before it creates the row of an item an earlier run uploaded (#2625).
     /// </summary>
-    private async Task<(string? Refusal, Guid? RepairDocumentId)> ItemAlreadyBoundAsync(
-        Guid communicationId, string itemId, IReadOnlySet<Guid> linkedDocuments, CancellationToken ct)
+    internal static async Task<(string? Refusal, Guid? RepairDocumentId)> ItemAlreadyBoundAsync(
+        IGenericEntityService entities, ILogger logger, Guid communicationId, string itemId, IReadOnlySet<Guid> linkedDocuments,
+        CancellationToken ct)
     {
         var query = new QueryExpression("sprk_document")
         {
@@ -880,7 +883,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
         try
         {
-            var bound = await _genericEntityService.RetrieveMultipleAsync(query, ct);
+            var bound = await entities.RetrieveMultipleAsync(query, ct);
             if (bound.Entities.Count == 0)
             {
                 return (null, null);
@@ -911,7 +914,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            _logger.LogInformation(ex, "Whether a document already names attachment item {ItemId} could not be read.", itemId);
+            logger.LogInformation(ex, "Whether a document already names attachment item {ItemId} could not be read.", itemId);
             return ($"whether a document already names the item could not be read ({ex.GetType().Name})", null);
         }
     }
@@ -5622,14 +5625,16 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
     /// <summary>
     /// ISS-010 part E (Q3): takes the communication's archive lock (<see cref="IIdempotencyService"/>, reached through a scope). A held lock throws a 409 <see cref="ArchiveInProgressCode"/>. Without the cache,
-    /// or on a cache fault, there is no lock (fails open, #984): the re-check before the create is the backstop.
+    /// or on a cache fault, there is no lock (fails open, #984): the re-check before the create is the backstop. Static, so the mailbox
+    /// capture's .eml archive takes the same lock (#2625).
     /// </summary>
-    private async Task<ArchiveLock> AcquireArchiveLockAsync(Guid communicationId, string? owner, CancellationToken ct)
+    internal static async Task<ArchiveLock> AcquireArchiveLockAsync(
+        IServiceScopeFactory? scopes, ILogger logger, Guid communicationId, string? owner, CancellationToken ct)
     {
-        if (_scopeFactory is null)
+        if (scopes is null)
             return ArchiveLock.None;
 
-        var scope = _scopeFactory.CreateAsyncScope();
+        var scope = scopes.CreateAsyncScope();
         var key = ArchiveLockKeyFor(communicationId);
         owner ??= Guid.NewGuid().ToString("N");
         bool acquired;
@@ -5641,7 +5646,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            _logger.LogInformation(
+            logger.LogInformation(
                 "Archive lock not checked ({ExceptionType}); archiving without it | CommunicationId: {CommunicationId}",
                 ex.GetType().Name, communicationId);
             await scope.DisposeAsync();
@@ -5657,7 +5662,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         if (!acquired)
         {
             await scope.DisposeAsync();
-            _logger.LogInformation("Archive refused: another archive of communication {CommunicationId} is in progress", communicationId);
+            logger.LogInformation("Archive refused: another archive of communication {CommunicationId} is in progress", communicationId);
             throw new SdapProblemException(
                 code: ArchiveInProgressCode,
                 title: "Archive in progress",
@@ -5670,7 +5675,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     }
 
     /// <summary>A held archive lock (released on dispose), or <see cref="None"/>.</summary>
-    private sealed class ArchiveLock : IAsyncDisposable
+    internal sealed class ArchiveLock : IAsyncDisposable
     {
         public static readonly ArchiveLock None = new(null, null, string.Empty, string.Empty);
 

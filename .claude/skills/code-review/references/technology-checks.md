@@ -57,6 +57,12 @@ Applies to record create/update paths (wizard services, BFF writers) and to any 
   - Security invariants fail closed (NULL/absent ≠ "not secure")                       [WP-6]
   - Bulk import goes through a BFF batch path, or a raw load + server-side
     reconciliation pass; never per-row logic in Dataverse                              [WP-7]
+    (Proposed T1, pending agreement: or, for a sanctioned batch (approved
+    onboarding batch or rules-engine run), the registry-checked bulk entry in
+    Spaarke.Dataverse — every row runs the code invariant registry's checks and
+    derivations, the BFF's own code (pure, or the BFF owner asked unchanged via a
+    batch route), before sending; no bypass parameter; secure
+    rows refused; check-only reconcile in verify. Flag any copy of owner logic.)
   - Customer-built forms/flows are pointed at Spaarke BFF endpoints; nothing
     re-implements a Spaarke invariant in a customer plugin                             [WP-8]
 ```

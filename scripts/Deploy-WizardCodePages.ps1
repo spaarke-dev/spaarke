@@ -49,7 +49,8 @@ $webResources = @(
     @{ Name = 'sprk_createinvoicewizard';            DisplayName = 'Create Invoice';                 Type = 1; Path = 'src\solutions\CreateInvoiceWizard\dist\index.html' }
     @{ Name = 'sprk_createreportcardwizard';         DisplayName = 'Create Report Card';             Type = 1; Path = 'src\solutions\CreateReportCardWizard\dist\index.html' }
     @{ Name = 'sprk_createiprightwizard';            DisplayName = 'Create IP Right';                Type = 1; Path = 'src\solutions\CreateIpRightWizard\dist\index.html' }
-    @{ Name = 'sprk_iprightactions';                 DisplayName = 'IP Right Actions';               Type = 1; Path = 'src\solutions\IpRightActions\dist\index.html' }
+    # Id = the id of this page in the SpaarkeMaster package, so an environment where this script creates it first matches a later import.
+    @{ Name = 'sprk_iprightactions';                 DisplayName = 'IP Right Actions';               Type = 1; Path = 'src\solutions\IpRightActions\dist\index.html'; Id = '342399bd-399c-4184-a992-922dae86ab48'; SkipWhenNotBuilt = $true }
     @{ Name = 'sprk_createtodowizard';               DisplayName = 'Create New To Do';               Type = 1; Path = 'src\solutions\CreateTodoWizard\dist\index.html' }
     @{ Name = 'sprk_createworkassignmentwizard';     DisplayName = 'Create Work Assignment';         Type = 1; Path = 'src\solutions\CreateWorkAssignmentWizard\dist\index.html' }
     @{ Name = 'sprk_summarizefileswizard';           DisplayName = 'Summarize Files';                Type = 1; Path = 'src\solutions\SummarizeFilesWizard\dist\index.html' }
@@ -98,7 +99,8 @@ foreach ($wr in $webResources) {
         # Entries pinned to a SpaarkeMaster id are committed files the environment's sign-in depends on (#3691): a
         # missing one is an error, never a skip.
         # A page named with -Name was asked for explicitly: a missing build is an error too.
-        if ($wr.Id -or $Name) { throw "Required web resource file not found: $($wr.Path)" }
+        # A built page with a fixed id (SkipWhenNotBuilt) is skipped in a full run while it is not built, like the other built pages.
+        if (($wr.Id -and -not $wr.SkipWhenNotBuilt) -or $Name) { throw "Required web resource file not found: $($wr.Path)" }
         Write-Host "[$step/$total] SKIP $($wr.Name) - file not found: $($wr.Path)" -ForegroundColor Yellow
         continue
     }

@@ -83,9 +83,11 @@ internal sealed partial class RecordCreationService
     /// Task 052b (owner 2026-11-08): the chat create's <c>task</c> and <c>account</c> are registered for the create only. Repair
     /// neither reads nor writes either (a user-created task or account is never re-owned to a team); the repair pass leaves
     /// them out of its table list too (<see cref="RecordRepairPassJob.ExcludedTables"/>).
+    /// spaarke-data-onboarding-r1: the same for <c>sprk_organization</c>, registered for its create (the import job's owner answer). An
+    /// organization a person created keeps its owner; repairing organizations would be a separate owner decision.
     /// </summary>
     internal static readonly IReadOnlySet<string> NotRepairedTables =
-        new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "task", "account" };
+        new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "task", "account", "sprk_organization" };
 
     /// <summary>Repair's warning for a mapping source it could not read — neutral: no caller is addressed (K4).</summary>
     internal const string RepairSourceUnreadableWarning =
@@ -1527,20 +1529,8 @@ internal sealed partial class RecordCreationService
         foreach (var column in new[] { SecureRootInheritance.PairIdColumn, SecureRootInheritance.PairTypeColumn })
             columns.TryAdd(column, RecordRepairReason.MappedValueWouldRefilePair);
 
-        var conferring = new List<AccessConferringColumn>();
-        if (MembershipOptionsDefaults.CanonicalAccessConferringRegistry.TryGetValue(table, out var canonical))
-            conferring.AddRange(canonical);
-        using (var scope = _scopes.CreateScope())
-        {
-            if (scope.ServiceProvider.GetService<IOptions<MembershipOptions>>()?.Value.AccessConferringRoles.Entities
-                    .TryGetValue(table, out var bound) == true && bound is not null)
-            {
-                conferring.AddRange(bound);
-            }
-        }
-
-        foreach (var field in conferring.Select(c => c?.Field?.Trim()).Where(f => !string.IsNullOrEmpty(f)))
-            columns.TryAdd(field!, RecordRepairReason.MappedValueAssignsAccess);
+        foreach (var field in AccessConferringColumnsOf(table))
+            columns.TryAdd(field, RecordRepairReason.MappedValueAssignsAccess);
 
         // Task 032b-1: a display copy (an invoice's attorney columns) is set at create only; Repair never re-fills it.
         if (MembershipOptionsDefaults.DisplayCopyColumns.TryGetValue(table, out var displayCopies))
@@ -1566,6 +1556,28 @@ internal sealed partial class RecordCreationService
             columns.TryAdd(column, RecordRepairReason.MappedValueEmptiedOnTheRight);
 
         return columns;
+    }
+
+    /// <summary>
+    /// The names of <paramref name="table"/>'s Assigned / access-conferring columns, from both the canonical registry and the bound one
+    /// (<see cref="ColumnsRepairNeverMaps"/>). Empty when neither lists the table. A fault reading the bound registry propagates. The
+    /// owner answers give a load the same list (data-onboarding task 015 slice 4d-4).
+    /// </summary>
+    internal IReadOnlyList<string> AccessConferringColumnsOf(string table)
+    {
+        var conferring = new List<AccessConferringColumn>();
+        if (MembershipOptionsDefaults.CanonicalAccessConferringRegistry.TryGetValue(table, out var canonical))
+            conferring.AddRange(canonical);
+        using (var scope = _scopes.CreateScope())
+        {
+            if (scope.ServiceProvider.GetService<IOptions<MembershipOptions>>()?.Value.AccessConferringRoles.Entities
+                    .TryGetValue(table, out var bound) == true && bound is not null)
+            {
+                conferring.AddRange(bound);
+            }
+        }
+
+        return [.. conferring.Select(c => c?.Field?.Trim() ?? string.Empty).Where(f => f.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase)];
     }
 
     /// <summary>
@@ -1691,7 +1703,7 @@ internal sealed partial class RecordCreationService
 
     /// <summary>Whether writing <paramref name="value"/> to <paramref name="column"/> would file the row under a record: the shared
     /// <see cref="FilingParentMapping.WouldFileTheRow"/>, with the BFF's own filing lookups added.</summary>
-    private static bool WouldFileTheRow(string table, string column, object value) =>
+    internal static bool WouldFileTheRow(string table, string column, object value) =>
         FilingParentMapping.WouldFileTheRow(table, column, value, IsFilingLookup(table, column));
 
     /// <summary>The table a <c>sprk_recordtype_ref</c> names, read app-only (the pair's type, FR-03).</summary>

@@ -17,6 +17,7 @@
     <RolePrivilege name="prvAppendTosprk_DecisionRecord" level="Global" />
     <RolePrivilege name="prvAppendTosprk_Document" level="Global" />
     <RolePrivilege name="prvAppendTosprk_Event" level="Global" />
+    <RolePrivilege name="prvAppendTosprk_importbatch" level="Global" />
     <RolePrivilege name="prvAppendTosprk_Invoice" level="Global" />
     <RolePrivilege name="prvAppendTosprk_ipclosedreason_ref" level="Global" />
     <RolePrivilege name="prvAppendTosprk_ipfamily" level="Global" />

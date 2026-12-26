@@ -184,6 +184,27 @@ public class OwnerRulesTests
         }
     }
 
+    [Theory]
+    [InlineData("onboarding.owner_answers.unavailable", OwnerCheck.UndecidedCode, "load the row again when it can be told", "Correct")]
+    [InlineData("record_owner_no_source", OwnerCheck.RefusedCode, "Correct what that code names", "when it can be told")]
+    public async Task ARefusedAnswer_AsksForACorrection_AndOneThatCouldNotBeReadDoesNot(string answered, string code, string says, string never)
+    {
+        OwnerAnswer Answer(OwnerQuestion _)
+        {
+            var id = Guid.NewGuid();
+            return OwnerAnswersContract.Read(
+                new OwnerAnswersResponse("loading", [new OwnerAnswerItem(id, "refused", null, answered, [])]), [id], OwnerAnswerUse.Write)[id];
+        }
+
+        foreach (var row in ProjectsWithAPair())
+        {
+            var decision = await new World { Answer = Answer }.Decide(ProjectTable, row);
+
+            decision.Code.Should().Be(code);
+            decision.Reason.Should().Contain(says).And.NotContain(never);
+        }
+    }
+
     [Fact]
     public async Task AProjectNamingARecord_WhoseOwnerIsUndecidedOrRefused_KeepsThatAnswer()
     {

@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Onboarding;
 using Spaarke.Scheduling;
 using Sprk.Bff.Api.Services.Office;
 
@@ -223,8 +224,9 @@ public sealed class EmailArchiveCommunicationLinkSweepJob : IScheduledJob
             var entityService = scope.ServiceProvider.GetRequiredService<IGenericEntityService>();
             // Task 155d: the mirror a linked archive is handed to (Scoped, the registration CommunicationModule makes).
             var filingMirror = apply ? scope.ServiceProvider.GetService<EmailDocumentFilingMirror>() : null;
+            var guard = scope.ServiceProvider.GetRequiredService<MigrationGuard>();
 
-            await SweepAsync(entityService, filingMirror, apply, maxDocuments, report, problems, context, cancellationToken)
+            await SweepAsync(entityService, filingMirror, guard, apply, maxDocuments, report, problems, context, cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -288,12 +290,14 @@ public sealed class EmailArchiveCommunicationLinkSweepJob : IScheduledJob
     }
 
     private async Task SweepAsync(
-        IGenericEntityService entityService, EmailDocumentFilingMirror? filingMirror, bool apply, int maxDocuments, LinkReport report, List<string> problems,
+        IGenericEntityService entityService, EmailDocumentFilingMirror? filingMirror, MigrationGuard guard, bool apply, int maxDocuments, LinkReport report, List<string> problems,
         JobRunContext context, CancellationToken ct)
     {
         report.StartAfter = _cursor;
         var last = _cursor;
         var passComplete = false;
+        // Data onboarding task 016: the guard's columns this environment has (one remembered metadata read).
+        var guardColumns = await guard.PresentColumnsForAsync(DocumentTable, ct).ConfigureAwait(false);
 
         while (report.Examined < maxDocuments)
         {
@@ -303,7 +307,7 @@ public sealed class EmailArchiveCommunicationLinkSweepJob : IScheduledJob
             IReadOnlyList<Entity> documents;
             try
             {
-                documents = (await entityService.RetrieveMultipleAsync(BuildCandidateQuery(last, take), ct).ConfigureAwait(false)).Entities;
+                documents = (await entityService.RetrieveMultipleAsync(BuildCandidateQuery(last, take, guardColumns), ct).ConfigureAwait(false)).Entities;
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
@@ -322,6 +326,17 @@ public sealed class EmailArchiveCommunicationLinkSweepJob : IScheduledJob
                 ct.ThrowIfCancellationRequested();
                 last = document.Id;
                 report.Examined++;
+
+                // Data onboarding task 016 (FR-19): an email archive of an unreleased import batch is not linked. The cursor moves
+                // on; the next full pass after the batch's release examines it again. Batch status reads are cached.
+                var suppression = await guard
+                    .GetSuppressionAsync(MigrationGuardRow.From(document) with { Table = DocumentTable }, ct: ct)
+                    .ConfigureAwait(false);
+                if (suppression.IsSuppressed)
+                {
+                    report.Suppressed++;
+                    continue;
+                }
 
                 var (reason, communicationId) = await ClassifyAsync(entityService, document, context, ct).ConfigureAwait(false);
                 if (reason == LinkReason.Failed)
@@ -390,15 +405,18 @@ public sealed class EmailArchiveCommunicationLinkSweepJob : IScheduledJob
 
     /// <summary>
     /// The next <paramref name="take"/> email archives (any state) with no communication link after <paramref name="after"/>,
-    /// in id order, with the key and the row version.
+    /// in id order, with the key and the row version. <paramref name="guardColumns"/> are the guard's columns this environment has
+    /// (<see cref="MigrationGuard.PresentColumnsForAsync"/>); the batch lookup is selected when it is one of them.
     /// </summary>
-    internal static QueryExpression BuildCandidateQuery(Guid? after, int take)
+    internal static QueryExpression BuildCandidateQuery(Guid? after, int take, string[] guardColumns)
     {
         var query = new QueryExpression(DocumentTable)
         {
             ColumnSet = new ColumnSet(CrossPathLink.EmailMessageIdAttribute, ParentDocumentField, VersionNumberField),
             TopCount = take,
         };
+        if (guardColumns.Contains(MigrationGuard.ImportBatchColumn))
+            query.ColumnSet.AddColumn(MigrationGuard.ImportBatchColumn); // data onboarding task 016: the guard's fact
         query.Criteria.AddCondition(CrossPathLink.IsEmailArchiveAttribute, ConditionOperator.Equal, true);
         query.Criteria.AddCondition(CrossPathLink.LinkedCommunicationAttribute, ConditionOperator.Null);
         if (after is { } cursor)
@@ -684,6 +702,9 @@ public sealed class EmailArchiveCommunicationLinkSweepJob : IScheduledJob
         public bool AlreadyArchivedCheckFailed { get; set; }
         public CountedIds CommunicationAlreadyArchived { get; } = new();
         public int Examined { get; set; }
+
+        /// <summary>Data onboarding task 016: archives MigrationGuard suppressed (an unreleased import batch).</summary>
+        public int Suppressed { get; set; }
         public int Matched { get; set; }
         public int Linked { get; set; }
         public int ChangedSinceRead { get; set; }
@@ -727,6 +748,7 @@ public sealed class EmailArchiveCommunicationLinkSweepJob : IScheduledJob
             passComplete = PassComplete,
             enumerationFailed = EnumerationFailed,
             examined = Examined,
+            suppressed = Suppressed,
             linked = apply ? Linked : 0,
             wouldLink = apply ? 0 : Matched,
             hasParent = HasParent.Count,

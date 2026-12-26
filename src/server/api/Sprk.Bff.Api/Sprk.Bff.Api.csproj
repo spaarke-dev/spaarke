@@ -63,6 +63,8 @@
     <Compile Include="..\..\shared\Contracts\SpeContainerBusinessUnitBinding.cs" Link="Shared\SpeContainerBusinessUnitBinding.cs" />
     <Compile Include="..\..\shared\Contracts\SpeContainerCustomerMarker.cs" Link="Shared\SpeContainerCustomerMarker.cs" />
     <Compile Include="..\..\shared\Contracts\KeylessProofContract.cs" Link="Shared\KeylessProofContract.cs" />
+    <!-- spaarke-data-onboarding-r1 task 063: the batch signal envelope, compiled into the BFF (Released sender) and the onboarding job (Loaded and RolledBack). -->
+    <Compile Include="..\..\shared\Contracts\ImportBatchSignalContract.cs" Link="Shared\ImportBatchSignalContract.cs" />
   </ItemGroup>
 
   <ItemGroup>

@@ -960,7 +960,8 @@ public partial class FieldMappingPushFamilyContractTests
             var dataverse = new ScriptedDataverse { Table = target, Set = targetSet, FilingColumn = filingColumn };
             dataverse.Children.AddRange([ChildA, ChildB, ChildC]);
             var probe = new FamilyProbe(writable) { SourceRights = sourceRights };
-            var reader = new RecordFamilyReader(dataverse, new EphemeralDataProtectionProvider(), NullLogger<RecordFamilyReader>.Instance);
+            var reader = new RecordFamilyReader(
+                dataverse, new EphemeralDataProtectionProvider(), Sprk.Bff.Api.Tests.TestInfrastructure.TestLandingColumns.AllPresent(), NullLogger<RecordFamilyReader>.Instance);
             var host = await PushHost.StartAsync(configure: services =>
             {
                 services.AddSingleton<IImpersonatedCommunicationQuery>(dataverse);

@@ -599,7 +599,7 @@ public sealed class BillingAdministratorProcedureFlowTests
             builder.Services.AddSingleton(ruleSets);
             builder.Services.AddSingleton(host._jobs.Object);
             var files = new StoredFileService(
-                entities, rig.Blobs, host.Role, rig.Owners.Object, rig.Provider, NullLogger<StoredFileService>.Instance);
+                entities, rig.Blobs, host.Role, rig.Owners.Object, rig.Provider, rig.Dataverse.Columns, NullLogger<StoredFileService>.Instance);
             builder.Services.AddSingleton(files);
             builder.Services.AddSingleton(new RateCardImportService(
                 entities, files, host.Store.Ownership.Object, NullLogger<RateCardImportService>.Instance));

@@ -648,9 +648,72 @@ public sealed partial class UpdateFieldHandlerTests
     public void TheK3Check_ReadsEveryLineageColumnOfTheEvent_ItsOwner_AndItsAccessPermission()
     {
         UpdateFieldHandler.HeldSecureColumns.Should().Contain(SecureChildLineage.Children[EngineEventColumns.Table].LineageColumns)
-            .And.Contain(["owningteam", "owninguser", InheritedAccessPermission.Column]);
+            .And.Contain(["owningteam", "owninguser", InheritedAccessPermission.Column])
+            .And.Contain(UpdateFieldHandler.RestrictedColumns(SecureChildLineage.Children[EngineEventColumns.Table]))
+            .And.OnlyHaveUniqueItems();
         UpdateFieldHandler.Codes.Should().Contain(UpdateFieldHandler.HeldSecureWaitingCode);
         UpdateFieldHandler.HeldSecureWaitingCode.Length.Should().BeLessThanOrEqualTo(50);
+    }
+
+    [Fact]
+    public async Task TheK3Check_ReadsTheRow_ThenItsParentsInLineageOrder_ThenTheSecureTeam()
+    {
+        var (family, right) = (Guid.Parse("40400000-0000-4000-8000-0000000f0f01"), TaskRight);
+        var row = Row();
+        row["owningteam"] = new EntityReference("team", OrdinaryTeam);
+        row["sprk_regardingipright"] = new EntityReference("sprk_ipright", right);
+        row["sprk_regardingipfamily"] = new EntityReference("sprk_ipfamily", family);
+        row["sprk_regardingmatter"] = new EntityReference("sprk_matter", OrdinaryMatter);
+        var world = new World(row);
+        world.Roots[right] = new Entity("sprk_ipright", right) { ["owningteam"] = new EntityReference("team", OrdinaryTeam), ["sprk_issecure"] = false };
+        world.Roots[family] = new Entity("sprk_ipfamily", family) { ["owningteam"] = new EntityReference("team", OrdinaryTeam), ["sprk_issecure"] = false };
+
+        await world.Handler().HeldSecureAsync(TaskId, CancellationToken.None);
+
+        world.TablesRead.Take(6).Should().Equal(EngineEventColumns.Table, "sprk_matter", "sprk_ipfamily", "sprk_ipright", "businessunit", "team");
+    }
+
+    [Fact]
+    public async Task TheRestrictedStep_RowsSharingAParentNotFound_AreBothUndetermined_AndItIsReadOnce()
+    {
+        var reads = 0;
+        var dataverse = new Mock<IGenericEntityService>(MockBehavior.Strict);
+        dataverse.Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() =>
+            {
+                reads++;
+                return new EntityCollection();
+            });
+        var parent = Guid.Parse("40400000-0000-4000-8000-0000000f0d99");
+        var read = new Dictionary<(string Table, Guid Id), Entity?>();
+
+        var first = await RestrictedStep(dataverse.Object, parent, read);
+        var second = await RestrictedStep(dataverse.Object, parent, read);
+
+        (first, second).Should().Be(("undetermined", "undetermined"));
+        reads.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task TheRestrictedStep_AFaultedParentRead_IsNotKept()
+    {
+        var dataverse = new Mock<IGenericEntityService>(MockBehavior.Strict);
+        dataverse.Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("the read timed out"));
+        var read = new Dictionary<(string Table, Guid Id), Entity?>();
+
+        var act = () => RestrictedStep(dataverse.Object, OrdinaryMatter, read);
+
+        await act.Should().ThrowAsync<TimeoutException>();
+        read.Should().BeEmpty();
+    }
+
+    private static Task<string?> RestrictedStep(IGenericEntityService dataverse, Guid matter, IDictionary<(string Table, Guid Id), Entity?> read)
+    {
+        var row = Row();
+        row["sprk_regardingmatter"] = new EntityReference("sprk_matter", matter);
+        return UpdateFieldHandler.RestrictedReasonAsync(
+            dataverse, SecureChildLineage.Children[EngineEventColumns.Table], row, CancellationToken.None, read);
     }
 
     // ── Structure ──
@@ -818,6 +881,7 @@ public sealed partial class UpdateFieldHandlerTests
                 .Returns<QueryExpression, CancellationToken>((query, _) =>
                 {
                     Reads++;
+                    TablesRead.Add(query.EntityName);
                     switch (query.EntityName)
                     {
                         // The Secure Record business unit and its owner team (SecureChildShareSynchronizer's resolution).
@@ -857,6 +921,9 @@ public sealed partial class UpdateFieldHandlerTests
         public HeldStore Creator { get; }
 
         public int Reads { get; private set; }
+
+        /// <summary>The table of each query, in the order asked.</summary>
+        public List<string> TablesRead { get; } = [];
 
         /// <summary>What <c>GetCurrentIdentityIdAsync</c> answers: the application's own systemuser (empty: it could not be read).</summary>
         public Guid AppIdentity { get; set; } = App;
