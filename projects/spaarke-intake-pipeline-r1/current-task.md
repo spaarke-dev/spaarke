@@ -10,13 +10,13 @@
 | **Step** | Reading done; design partly settled; no code written, no build or test run |
 | **Status** | in progress. Owner's go 2026-12-26: continue without the two Tony Howe checks ("will do it later") |
 | **Worktree** | `C:\code_files\wt-intake-040`, branch `work/intake-040-mailbox` (from master a3c96ea498), clean |
-| **Next Action** | Read `notes/040-intake-mailbox.md`; settle its "Open" list (request owner first, then replies); then build the columns, script, `IntakeMailboxStep`, options and DI |
+| **Next Action** | Read `notes/040-intake-mailbox.md`; settle its "Open" list (first: a test that shows whether a reply filed to a request can store its files; then the second-run rule); then build the columns, script, `IntakeMailboxStep`, options and DI |
 
 ### Critical context
 The door ships switched off. The schema script needs the owner's OK before it runs on dev. Adding the new columns to `ReceiveEnabledSelect` can stop all inbound mail where the columns are missing (see the notes).
 
 ## Next actions for 040
-1. Settle the open list; ask uac-r2 (local_94feedd9-4df1-43b0-b64b-8f530ca3626a) about owner and container handling.
+1. Settle the open list (owner and link are settled, items 8 to 10 of the notes); ask uac-r2 (local_94feedd9-4df1-43b0-b64b-8f530ca3626a) about owner and container handling.
 2. Build, then tests (`IntakeMailboxStepTests`, `IntakeSenderCapTests`, the guards).
 3. One `adversarial-reviewer` pass with the POML path, adr-check, publish size against a fresh master build.
 4. PR with Placement Justification; consolidation-r1 (local_f1dc2d00-b5fb-4521-a8b0-dc3eca6ef66f) reviews the `NoThirdDurableHostGuardTests` diff and is told `Services/Intake/**` changes.
