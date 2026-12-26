@@ -3472,3 +3472,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-26 405ah: the last three points and the answer route AGREED with additions (shared notes, `405ah-uac-r2-answer-3-2026-12-26.md`); slices C1 and C2 may start.
 - 2026-12-26 405ah: the closing job deletes at most 7 days after the closing record was made (Dataverse's time); after that a person is told.
 - 2026-12-26 Rules PR 4712 (task 417 part 1, tests only): AGREE 91a69d9d7264817bbf74abc3a658166f63847d10 on a clean run, preferably after PR 4695. Bulk writes of the engine: origin and stamps come from the principal, terms sent by message.
+- 2026-12-26 Rules PR 4713 (task 505, #4710, time-out in the office email detector): AGREE 855be8696974653bde4b060ac3b530065d7e73cd on clean checks. Later: a time-out of a signal map pattern rule gets the same outcome when the office path first uses such rules.
