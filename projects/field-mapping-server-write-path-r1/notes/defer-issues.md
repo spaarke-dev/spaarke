@@ -791,3 +791,15 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **Failure** | The seeder finds an existing profile by name only; after a rename, a second run adds another active profile whose rules do nothing. |
 | **Fix** | Look up by source and target record type with a blank Purpose Key; agree with provisioning-r1, who own the seeder. |
 | **Status** | Done (2026-12-25), PR #4694, 8729c3c13c. |
+
+## DI-077 — An inbound email that fails before its record exists can be given up on the first try, and nobody is told
+
+| Field | Value |
+|---|---|
+| **Urgency** | next-round |
+| **Filed** | 2026-12-26 |
+| **Source** | Review of PR #4715 (#2625), by reading the code; older than that PR |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4717 |
+| **Failure** | A Graph read or a create that fails before the communication row exists is retried only for a few exception types; anything else dead-letters the job on its first delivery and no administrator is told. |
+| **Fix** | Retry until the last delivery except for known permanent failures; tell the administrators once when the job is given up. |
+| **Status** | Open; after PR #4715. |
