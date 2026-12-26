@@ -7,10 +7,10 @@
 | Field | Value |
 |---|---|
 | **Task** | 040 Intake mailbox (`tasks/040-intake-mailbox.poml`), FULL, opus / high, directional |
-| **Step** | Step 6, tests. Parts 1-3 written in `wt-intake-040` (local commits, not pushed). BFF and tests build; of the 74 new/related tests 63 pass, 11 fail for ONE cause (next row) |
+| **Step** | Step 7, review fixes. Code committed at cfde7b5726 in `wt-intake-040` (not pushed); 7,664 Intake/Communication tests pass; ArchTests 4,918 pass, 5 fail (known causes). The one full review found 13 items, all needing the door ON |
 | **Status** | in progress. Owner's go 2026-12-26: continue without the two Tony Howe checks ("will do it later") |
 | **Worktree** | `C:\code_files\wt-intake-040`, branch `work/intake-040-mailbox` (from master a3c96ea498), local commits not pushed |
-| **Next Action** | Fix the email container question ("Email container question" in `notes/040-intake-mailbox.md`), rerun `IntakeMailboxStepTests`, `IntakeSenderCapTests`, `IntakeStatusNotifierTests`, then the Intake and Communication suites, then ArchTests (one run at a time on this PC), review, PR (draft body: scratchpad `pr040.md`) |
+| **Next Action** | Build the fixes in `notes/040-review-findings.md` ("Fix design") and the 5 guard fixes, add tests, rerun the suites and ArchTests, scoped re-check of the fix diff, publish size + CVE, uac-r2 review, PR |
 
 ### Critical context
 The door ships switched off. The schema script needs the owner's OK before it runs on dev. Never add the new columns to `ReceiveEnabledSelect`: it can stop all inbound mail (see the notes).
