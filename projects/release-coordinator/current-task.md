@@ -75,11 +75,11 @@ Keep one row per surface; add the order it needs (usually BFF first; when a serv
 | Other pages that bundle `EntityCreationService` or the email composer (the create wizards, for one) | Before #4632 | #4632 changed both files; mcp-r3 asked only for the Console. Goes out with their next deploy |
 | `sprk_agentprofile`, `sprk_rulereviewpage` | Before #4598 | #4598 `e9ee1c1f5c`: a refactor with no behaviour change. Goes out with the next deploy of either page |
 
-**When the IP branch merges (owner asked in IP's session, 2026-12-26; proposed head `6944111455`):** nothing deploys on the merge (deploy workflows checked: a push only builds or validates). From then on every master commit holds the IP module, so:
+**When the IP branch merges (#4702, owner asked in IP's session, 2026-12-26; head moves past `6944111455` for an email-number fix, which uac-r2 reads again):** nothing deploys on the merge (deploy workflows checked: a push only builds or validates). From then on every master commit holds the IP module, so:
 
 - Round 102 (server, add-ins, conversation page, script, five PCFs) is built from the last master commit BEFORE the IP merge, with a green `master-full-unit-tests` status on exactly that commit; note its SHA when IP announces the merge.
 - The Console workflow builds master's head and takes no SHA: either publish it from a detached worktree at the pinned commit (`scripts/Deploy-SpaarkeAi.ps1`; read its procedure first), or wait for the IP round.
-- Any later dev server build, an urgent fix included, needs all IP conditions first. Full list: `projects/spaarke-ip-module-r1/notes/release-order.md` (read at `6944111455`; re-read at the gate). It has live steps on dev that need the owner's go in other sessions: the engine seal column and writer profile (405h), `sprk_keychangebyid` with its audit, field-security profiles read back, the count checks at 0, the Ontology writer's identity.
+- Any later dev server build, an urgent fix included, needs all IP conditions first. Full list: `projects/spaarke-ip-module-r1/notes/release-order.md` (read at `6944111455`; re-read at the gate). It has live steps on dev that need the owner's go in other sessions: the engine seal column and writer profile (405h), `sprk_keychangebyid` with its audit, field-security profiles read back, the count checks at 0, the Ontology writer's identity, and two missing entries of the Secure Record Owners role (`sprk_iprenewal`, `sprk_ipwizardrun`; uac-r2 asks the owner, IP probes first).
 
 **First build with the IP module (not on master; merges only on the owner's go):** the column `sprk_ipright.sprk_familyvalues` must exist in the environment BEFORE the build runs there, dev included; otherwise field-mapping pushes into IP rights are refused and Repair fails. Gate: `scripts/Set-IpFieldOwnershipSchema.ps1 -Verify` passes (script on `work/spaarke-ip-module-r1`, `3ad2d8f440`). On dev the column exists since 2026-12-25 03:27Z (read by me; `-Verify` still to be run at the gate). At every gate, check whether the diff brings in `sprk_familyvalues`.
 
@@ -108,7 +108,7 @@ Procedure: `docs/procedures/dev-bff-deploy-coordination.md`. Plus: read "Failed:
 - **Rules job (#4555, rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`):** stays undeployed (`deployRulesJob = false`); the first deployment needs the owner's go.
 - **mcp-r3** (`local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`): tell it when the build with #4566 is live. Dev Redis (`spaarke-bff-redis-dev`, Balanced_B0, AllKeysLRU, about 1% used) is small for its 42 MB, 4-hour drafts: small files first. Its MCP route now takes 48 MiB requests (owner decision 2026-12-12; sign-in and rate limit run before the body is read); one such call can use about 250 to 420 MiB of BFF memory (#4242), so it tells me before a large test and I watch memory.
 
-## Open for the owner (survey of the sessions, 2026-12-25 ~23:50Z)
+## Open for the owner (survey of the sessions, 2026-12-26 ~01:50Z)
 
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6. Security details stay in the session that asked: this file is public.
 
@@ -125,9 +125,11 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 11. mcp-r2: go for its browser checks (019, 029, 039) and wrap-up 090.
 12. Here: the add-ins' Email tab (`.md` file; remove a file during upload); Regenerate ribbon metadata ("later", do not ask). Optional: the two redirect URIs on the BFF's app registration.
 
-13. IP module `local_81160a7a-39e8-4363-82bb-3c1491cfb17d`: may its branch go to master (merge only, deploys nothing)? Recommend yes once its tests and uac-r2's review are done; for deploys it is simplest after round 102, but not a blocker (see "When the IP branch merges"). Answered since the last survey: rules-engine's ten lapse questions, code-reuse's two decisions, word-add-in's count, data-onboarding's import columns. Later, not now: docketing in intake needs a new request type (schema).
+13. field-mapping `local_ea19e2cc-fbe1-4041-ac63-449ed8cccf6b`: #4343, leave copied fields empty when a new record does not get its access from the Restricted record they come from, with a message (recommend yes).
+14. uac-r2 `local_94feedd9-4df1-43b0-b64b-8f530ca3626a`: go to add two entries (read on the user's own rows) to the memberless Secure Record Owners role on dev, after IP's probe (recommend yes; needed before the first IP build).
+15. IP module `local_81160a7a-39e8-4363-82bb-3c1491cfb17d`: may its branch go to master (merge only, deploys nothing)? Recommend yes once its tests and uac-r2's review are done; for deploys it is simplest after round 102, but not a blocker (see "When the IP branch merges"). Answered since the last survey: rules-engine's ten lapse questions, code-reuse's two decisions, word-add-in's count, data-onboarding's import columns. Later, not now: docketing in intake needs a new request type (schema).
 
-No nudge open.
+Nudged ~01:55Z: rre-414 (#4696 clean; read the logs and merge). CI session: #4701 waits for its checks, then it merges itself.
 
 provisioning's #4670 (one step in `ci-router.yml`): no objection; it goes before ci-self-hosting's router changes.
 
