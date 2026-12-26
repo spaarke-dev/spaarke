@@ -1,6 +1,6 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-26 ~07:55Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-26 ~09:55Z. State, not history: rewrite at every checkpoint.
 > Deployed work: `notes/deploy-log.md`. How-to, and uac-r2's handover: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -100,7 +100,7 @@ Procedure: `docs/procedures/dev-bff-deploy-coordination.md`. Plus: read "Failed:
 
 ## Conditions for later builds (peers' information)
 
-- **#4695 data onboarding (`local_88c89de6-2882-460f-aa55-f624cc20a6fd`, `9aad3e9ac4`):** `deployOnboardingJob` stays false (on = owner's go per environment); its scripts (049 and others) are not part of a deploy, each run needs the owner's go; nothing may rely on the new columns before SpaarkeMaster 1.6.0.0 is imported there. `ebilling-file-store.bicep` adds the `onboarding-reports` container and a role assignment to every eBilling environment even with the job off: name it when asking for the go on any infrastructure run. `cloud-init.yaml` changed: takes effect when CI runners are rebuilt. After the build, check the reads that skip a missing column.
+- **#4695 data onboarding (`local_88c89de6-2882-460f-aa55-f624cc20a6fd`, `9aad3e9ac4`):** `deployOnboardingJob` stays false (on = owner's go per environment); its scripts (049 and others) are not part of a deploy, each run needs the owner's go; nothing may rely on the new columns before SpaarkeMaster 1.6.0.0 is imported there. Customer environments: import 1.6.0.0 BEFORE any BFF build that contains #4695 (provisioning). `ebilling-file-store.bicep` adds the `onboarding-reports` container and a role assignment to every eBilling environment even with the job off: name it when asking for the go on any infrastructure run. `cloud-init.yaml` changed: takes effect when CI runners are rebuilt. After the build, check the reads that skip a missing column.
 
 - **#4506 ebilling, outside dev:** the BFF writer profile first needs create, update and read on `sprk_ratecard.sprk_procedureversion`.
 - **Dev engine job image swap (contracts-r2): approved by the owner 2026-12-24, after the NDA test.** Job `spaarke-intake-job-dev`, resource group `SharePointEmbedded`, container `intake-engine`, registry `sprkcontrolplanedevacr`, repository `sprk-intake-engine`.
@@ -114,7 +114,7 @@ Procedure: `docs/procedures/dev-bff-deploy-coordination.md`. Plus: read "Failed:
 - **Rules job (#4555, rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`):** stays undeployed (`deployRulesJob = false`); the first deployment needs the owner's go.
 - **mcp-r3** (`local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`): tell it when the build with #4566 is live. Dev Redis (`spaarke-bff-redis-dev`, Balanced_B0, AllKeysLRU, about 1% used) is small for its 42 MB, 4-hour drafts: small files first. Its MCP route now takes 48 MiB requests (owner decision 2026-12-12; sign-in and rate limit run before the body is read); one such call can use about 250 to 420 MiB of BFF memory (#4242), so it tells me before a large test and I watch memory.
 
-## Open for the owner (survey of the sessions, 2026-12-26 ~07:50Z)
+## Open for the owner (survey of the sessions, 2026-12-26 ~09:50Z)
 
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6. Security details stay in the session that asked: this file is public.
 
@@ -132,12 +132,12 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 12. Here: open the add-in pane in Outlook or Word on dev and see that it signs in (new add-ins since 2026-12-26 02:51Z); the add-ins' Email tab (`.md` file; remove a file during upload); Regenerate ribbon metadata ("later", do not ask). Optional: the two redirect URIs on the BFF's app registration.
 
 13. field-mapping `local_ea19e2cc-fbe1-4041-ac63-449ed8cccf6b`: #4343, leave copied fields empty when a new record does not get its access from the Restricted record they come from, with a message (recommend yes).
-14. uac-r2 `local_94feedd9-4df1-43b0-b64b-8f530ca3626a`: asked, no answer yet (07:50Z), holds up every dev server build from master: (a) the read-only check on dev (engine seal column, writer profile, Ontology writer's identity); (b) the IP table changes, if its trial run matches the list: a "who last changed it" column on IP rights, change history on it and eight others, a block on deleting an import batch that is still in use (recommend yes to both). Comes later: the go to record the start of sealing, when I send the exact SHA.
+14. uac-r2 `local_94feedd9-4df1-43b0-b64b-8f530ca3626a`: asked, no answer yet (09:50Z), holds up every dev server build from master: (a) the read-only check on dev (engine seal column, writer profile, Ontology writer's identity); (b) the IP table changes, if its trial run matches the list: a "who last changed it" column on IP rights, change history on it and eight others, a block on deleting an import batch that is still in use (recommend yes to both). Comes later: the go to record the start of sealing, when I send the exact SHA.
 15. rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`: (a) one live run of the interpreter check, 184 calls, about $0.13 (recommend yes); (b) where a larger set of test notices comes from (its proposal: B for the documents, A for the emails around them, D from first use; C, customer mail, only on the owner's decision; options in `projects/spaarke-rules-engine-r1/notes/task-509-interpreter-calibration.md` in #4707).
 16. ci-self-hosting `local_2bd1e4d1-f78e-4e18-93de-aeb33d98fc82`: add five deployment settings (names and ids, no secrets) to the GitHub environments `production` and `external-spa-prod`, needed before the repo goes private; reversible, deploys nothing (recommend yes; the owner answers there). Coming later from the docketing session, not asked yet: a permanent "docketing" request type, and what the requester sees at the end.
 Answered: IP's merge to master, "after build 102" (owner, reported by IP 2026-12-26). Answered since the last survey: rules-engine's ten lapse questions, code-reuse's two decisions, word-add-in's count, data-onboarding's import columns. Later, not now: docketing in intake needs a new request type (schema).
 
-No nudges at 07:50Z. rre-408b is working (501, 502; #4712 waited for #4695); rre-414 is done and waits for the owner and for IP/rules-engine merges; #4695 merged 09:33Z (`9aad3e9ac4`), which frees #4712; provisioning tests the SpaarkeMaster 1.6.0.0 release PR; field-mapping is working.
+No nudges at 09:50Z. Working: IP (hand close), rules-engine, uac-r2, field-mapping (#4715 inbound email, one fix asked by uac-r2), rre-408b (#4716 review queue, #4712), data-onboarding. provisioning repeats the SpaarkeMaster 1.6.0.0 checks with #4695 included, then opens the PR.
 
 provisioning's #4670 (one step in `ci-router.yml`): no objection; it goes before ci-self-hosting's router changes.
 
