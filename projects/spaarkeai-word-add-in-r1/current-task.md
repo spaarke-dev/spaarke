@@ -1,17 +1,17 @@
 # Current Task State — `spaarkeai-word-add-in-r1`
 
-> **Last Updated**: 2026-12-25 (by context-handoff). CURRENT state only, rewritten each checkpoint. Standing directives: project `CLAUDE.md`. History: git log.
+> **Last Updated**: 2026-12-26 (by context-handoff). CURRENT state only, rewritten each checkpoint. Standing directives: project `CLAUDE.md`. History: git log.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
 | **Task** | None active. 170 done (PR #4680, merge 86ba777edd). 169 waits for an Acme update |
-| **Step** | 170 closed out; not yet on dev |
+| **Step** | 170 closed out; live on dev since 2026-12-26 (build 102); not tried in Outlook |
 | **Status** | waiting (Acme update; owner answers) |
 | **Next Action** | 169: when the Release coordinator reports an Acme update containing #4462, #4488, #4515, #4569, time one save and one Change there (approved; made-up email through the API), then ask about option A. |
 
-PR #4605 (shared UI library in the add-in build paths) is merged, 36e1782103. The dev add-ins are LIVE at master 95ed14b0dc since 2026-12-24 13:45Z (run 51597106896; Release coordinator: all 65 files match the build; rollback 6cca022eba). Not checked in Outlook or Word; the owner can check the Email tab after reopening the pane (.md attachment; remove a file during upload, then Send).
+PR #4605 (shared UI library in the add-in build paths) is merged, 36e1782103. The dev add-ins are LIVE at master e25dd1a715 (contains #4680) since 2026-12-26 02:51Z (run 51886207716; Release coordinator: all 66 public files match the build). Owed: a person opens the pane in Outlook and in Word and sees that it signs in (shared sign-in code changed, #4118; the coordinator asks the owner too). Not checked in Outlook or Word; the owner can check the Email tab after reopening the pane (.md attachment; remove a file during upload, then Send).
 
 ### Critical Context
 169: uac-r2's stated line: filing, owners, Access Permission and every removal stay before the answer; the rest in a durable ADR-004 job. Existing safety nets: share job and email-alignment job every 2 min, stamp job every 5 min; the thread filing sweep is registered DISABLED and dry-run, so the thread step has no automatic repair today.
@@ -46,7 +46,7 @@ Local tests on this PC: check that no other session runs `Spaarke.ArchTests` bef
 #4448 (ISS-052), #4451 (ISS-053, customer staging slot takes queue jobs; check before a stamp takes 165), #4453 (ISS-054, Outlook re-save gaps).
 
 ## Dev state
-- Dev BFF build 100 (437893234b) is live since 2026-12-24 05:28Z; saves not tested by us on 99 or 100. Dev has no deployment slots.
+- Dev BFF build 102 (e25dd1a715) is live since 2026-12-26 02:55Z (Release coordinator read-back; 30-minute watch to 03:25Z, writes again only on failure). Saves not tested by us since build 98. Rollback: build 101 (421a7378f5). Dev has no deployment slots.
 - Add-in site manifest 1.0.22; "Save again" removal live 2026-12-22 19:52 UTC.
 
 ## Other state
