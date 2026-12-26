@@ -15,7 +15,7 @@ internal sealed class OdpWorld(
     InstantTime? time = null,
     IDictionary<string, string?>? settings = null)
     : FeedWorld(
-        new FeedUnderTest("Rules:Connectors:Odp", "usptoOdpPoller", OdpClient.HttpClientName, typeof(OdpPollerJob), 659490000),
+        new FeedUnderTest("Rules:Connectors:Odp", "usptoOdpPoller", typeof(OdpPollerJob), 659490000),
         enabled, engineOn, pollerOn, candidates, cache, time, settings)
 {
     internal static string Fixture(string name) =>

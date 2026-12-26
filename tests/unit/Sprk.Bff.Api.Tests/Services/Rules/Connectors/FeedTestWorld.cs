@@ -19,6 +19,8 @@ using Sprk.Bff.Api.Infrastructure.Cache;
 using Sprk.Bff.Api.Infrastructure.DI;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Rules.Connectors;
+using Sprk.Bff.Api.Services.Rules.Connectors.Odp;
+using Sprk.Bff.Api.Services.Rules.Connectors.Tsdr;
 using Sprk.Bff.Api.Services.Rules.Intake.Gate;
 using Sprk.Bff.Api.Services.Rules.Intake.OfficeNotice;
 using Sprk.Bff.Api.Tests.Services.Rules.Admin;
@@ -78,7 +80,7 @@ internal abstract class FeedWorld : IDisposable
                 if (q.LinkEntities.Count == 0)
                     return Task.FromResult(ParentRows(q));
                 RightQueries.Enqueue(q);
-                return Task.FromResult(new EntityCollection(Rights.ToList()));
+                return Task.FromResult(new EntityCollection(Rights.Select(r => Asked(r, q)).ToList()));
             });
         rows.Mock.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_ipfamily"), It.IsAny<CancellationToken>()))
             .Returns((QueryExpression q, CancellationToken _) => Task.FromResult(ParentRows(q)));
@@ -119,7 +121,9 @@ internal abstract class FeedWorld : IDisposable
             ReleaseLoads++;
             return Task.FromResult(Release);
         });
-        services.AddHttpClient(feed.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => Office);
+        // Both offices, so that no feed's client can reach the network from here.
+        foreach (var client in new[] { OdpClient.HttpClientName, TsdrClient.HttpClientName })
+            services.AddHttpClient(client).ConfigurePrimaryHttpMessageHandler(() => Office);
         _provider = services.BuildServiceProvider();
     }
 
@@ -147,7 +151,23 @@ internal abstract class FeedWorld : IDisposable
     private EntityCollection ParentRows(QueryExpression query)
     {
         var ids = query.Criteria.Conditions.SelectMany(c => c.Values).OfType<Guid>().ToHashSet();
-        return new EntityCollection(Parents.Where(p => p.LogicalName == query.EntityName && ids.Contains(p.Id)).ToList());
+        return new EntityCollection(Parents.Where(p => p.LogicalName == query.EntityName && ids.Contains(p.Id))
+            .Select(p => Asked(p, query)).ToList());
+    }
+
+    /// <summary>The row as Dataverse answers the query: only the columns asked for, beside the id and the joined ones.</summary>
+    private static Entity Asked(Entity row, QueryExpression query)
+    {
+        if (query.ColumnSet.AllColumns)
+            return row;
+        var answer = new Entity(row.LogicalName, row.Id);
+        foreach (var (column, value) in row.Attributes)
+        {
+            if (value is AliasedValue || column == row.LogicalName + "id" || query.ColumnSet.Columns.Contains(column))
+                answer[column] = value;
+        }
+
+        return answer;
     }
 
     internal Mock<SecretClient> Secrets { get; } = new(MockBehavior.Strict);
@@ -184,7 +204,7 @@ internal abstract class FeedWorld : IDisposable
 }
 
 /// <summary>What sets one feed's world apart.</summary>
-internal sealed record FeedUnderTest(string Section, string KillSwitch, string HttpClientName, Type Job, int IpType);
+internal sealed record FeedUnderTest(string Section, string KillSwitch, Type Job, int IpType);
 
 /// <summary>A clock whose delays end at once and are recorded: a wait is asserted, never slept.</summary>
 internal sealed class InstantTime : TimeProvider
@@ -225,6 +245,9 @@ internal sealed class FakeOffice : HttpMessageHandler
 
     internal TimeSpan Latency { get; set; }
 
+    /// <summary>What a request waits for before it is answered.</summary>
+    internal Func<HttpRequestMessage, Task> Hold { get; set; } = _ => Task.CompletedTask;
+
     internal int MostAtOnce { get; private set; }
 
     internal IEnumerable<string> Numbers => Requests.Select(NumberIn);
@@ -253,6 +276,7 @@ internal sealed class FakeOffice : HttpMessageHandler
         {
             if (Latency > TimeSpan.Zero)
                 await Task.Delay(Latency, cancellationToken);
+            await Hold(request).WaitAsync(cancellationToken);
             return Answer(request);
         }
         finally

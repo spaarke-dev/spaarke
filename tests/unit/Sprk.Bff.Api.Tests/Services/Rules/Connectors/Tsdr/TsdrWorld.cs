@@ -15,7 +15,7 @@ internal sealed class TsdrWorld(
     InstantTime? time = null,
     IDictionary<string, string?>? settings = null)
     : FeedWorld(
-        new FeedUnderTest("Rules:Connectors:Tsdr", "usptoTsdrPoller", TsdrClient.HttpClientName, typeof(TsdrPollerJob), Trademark),
+        new FeedUnderTest("Rules:Connectors:Tsdr", "usptoTsdrPoller", typeof(TsdrPollerJob), Trademark),
         enabled, engineOn, pollerOn, candidates, cache, time, settings)
 {
     internal const int Trademark = 659490003;

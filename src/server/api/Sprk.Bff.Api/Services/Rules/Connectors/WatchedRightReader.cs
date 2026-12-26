@@ -24,11 +24,13 @@ internal sealed record WatchedRights(IReadOnlyList<WatchedAsset> Assets, int Lef
 /// <b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <c>IpRightNumberMatcher</c> finds the rights of ONE printed number;
 /// <c>IpFactSource</c> reads one right's facts. (2) Extension: neither lists rights. (3) Cost of doing nothing: no connector knows what to ask
 /// the office about.
-/// <para><b>Secure and Restricted rights are left out.</b> A right's number leaves the environment, so a right is returned only when its own
-/// <c>sprk_issecure</c> reads "No", no secure root is above it, the Secure Record owner team does not own it, and neither it, nor any parent
-/// right above it, nor what one of them is filed under ranks as Restricted: the decision <c>UpdateFieldHandler.HeldSecureAsync</c> makes, over
-/// the same <c>RestrictedReasonAsync</c> and <see cref="SecureChildShareSynchronizer"/>, with the parent rights followed to the top. An answer
-/// that cannot be told, a fault included, leaves the right out. Asked again on every read; nothing is kept and no setting turns it off.</para>
+/// <para><b>Secure and Restricted rights are left out.</b> A right's number leaves the environment, so a right is returned only when its whole
+/// chain of parents is ordinary. The chain is the right, every parent right up to the top and every family one of them is filed under. Each of
+/// them has an <c>sprk_issecure</c> of "No" (an empty one is not "No"), is not owned by the Secure Record owner team and does not rank as
+/// Restricted (<c>UpdateFieldHandler.RestrictedReasonAsync</c>), and <see cref="SecureChildShareSynchronizer"/> finds no secure root above the
+/// right. The flag and the Restricted rule hold in an environment with no Secure Record business unit too. An answer that cannot be told leaves
+/// the right out: a parent that does not come back, a loop, more than <see cref="MaxParentRights"/> parent rights, a fault. Asked again on
+/// every read; nothing is kept and no setting turns it off.</para>
 /// </remarks>
 internal sealed class WatchedRightReader
 {
@@ -120,8 +122,8 @@ internal sealed class WatchedRightReader
     /// </summary>
     private async Task<(HashSet<Guid> Cleared, bool Failed)> ClearedAsync(IReadOnlyList<Entity> rows, CancellationToken ct)
     {
-        // An empty flag is not "No" (the ownership walk reads a root's the same way); a row with no owner column cannot be told.
-        var open = rows.Where(r => r.GetAttributeValue<bool?>(SecureColumn) == false
+        // A row with no owner column cannot be told.
+        var open = rows.Where(r => FlaggedOrdinary(r)
                 && (r.Contains(OwningTeamColumn) || r.Contains(OwningUserColumn)))
             .ToList();
         if (open.Count == 0)
@@ -131,14 +133,17 @@ internal sealed class WatchedRightReader
         {
             var lineage = SecureChildLineage.Children[RightTable];
             var parents = await ReadParentsAsync(lineage, open, ct).ConfigureAwait(false);
-            var unrestricted = new List<Entity>();
+            var ordinary = new List<Entity>();
+            var parentTeams = new Dictionary<Guid, IReadOnlySet<Guid>>();
             foreach (var row in open)
             {
-                if (await UnrestrictedAsync(lineage, row, parents, ct).ConfigureAwait(false))
-                    unrestricted.Add(row);
+                if (await OrdinaryParentsAsync(lineage, row, parents, ct).ConfigureAwait(false) is not { } teams)
+                    continue;
+                ordinary.Add(row);
+                parentTeams[row.Id] = teams;
             }
 
-            open = unrestricted;
+            open = ordinary;
             if (open.Count == 0)
                 return ([], false);
 
@@ -149,7 +154,7 @@ internal sealed class WatchedRightReader
                 return ([], true);
             }
 
-            // No Secure Record business unit in this environment: nothing is secure by what it is filed under or who owns it.
+            // No Secure Record business unit in this environment: no owner makes a record secure, and the flags were read above.
             if (secureTeam.TeamId is not { } teamId)
                 return (open.Select(r => r.Id).ToHashSet(), false);
 
@@ -167,7 +172,8 @@ internal sealed class WatchedRightReader
 
             var cleared = open.Where((row, i) =>
                     above[i] is { Status: SecureChildShareSyncStatus.Completed, Roots.Count: 0, Undetermined.Count: 0, UndeterminedRowRefs.Count: 0 }
-                    && !(TeamOf(row) is { } team && secureOwners.Contains(team)))
+                    && !(TeamOf(row) is { } team && secureOwners.Contains(team))
+                    && !parentTeams[row.Id].Contains(teamId))
                 .Select(r => r.Id)
                 .ToHashSet();
             return (cleared, false);
@@ -181,7 +187,8 @@ internal sealed class WatchedRightReader
 
     /// <summary>
     /// What the rows are filed under and, level by level, what their parent rights are filed under; null for a parent that does not come back.
-    /// Every parent named by a row at most <see cref="MaxParentRights"/> parent rights up is in the answer.
+    /// Every parent named by a row at most <see cref="MaxParentRights"/> parent rights up is in the answer, with its flag, its owner team and
+    /// what the Restricted step reads.
     /// </summary>
     private async Task<Dictionary<(string Table, Guid Id), Entity?>> ReadParentsAsync(
         SecureChildLineage.Table lineage, IReadOnlyList<Entity> rows, CancellationToken ct)
@@ -204,8 +211,8 @@ internal sealed class WatchedRightReader
                     var query = new QueryExpression(table.Key)
                     {
                         ColumnSet = table.Key == RightTable
-                            ? new ColumnSet([.. UpdateFieldHandler.RestrictedColumns(lineage)])
-                            : new ColumnSet(InheritedAccessPermission.Column),
+                            ? new ColumnSet([SecureColumn, OwningTeamColumn, .. UpdateFieldHandler.RestrictedColumns(lineage)])
+                            : new ColumnSet(SecureColumn, OwningTeamColumn, InheritedAccessPermission.Column),
                         NoLock = false,
                     };
                     query.Criteria.AddCondition(table.Key + "id", ConditionOperator.In, ids.Cast<object>().ToArray());
@@ -224,25 +231,40 @@ internal sealed class WatchedRightReader
     }
 
     /// <summary>
-    /// Whether neither the right nor any parent right above it is Restricted or filed under something Restricted. A parent that does not come
-    /// back, a loop and more than <see cref="MaxParentRights"/> parent rights cannot be told, which is no.
+    /// The teams that own the parents above the right, when no parent is flagged secure and neither the right nor a parent is Restricted;
+    /// otherwise null. A parent that does not come back, one with an empty flag, a loop and more than <see cref="MaxParentRights"/> parent
+    /// rights cannot be told, which is null too.
     /// </summary>
-    private async Task<bool> UnrestrictedAsync(
+    private async Task<IReadOnlySet<Guid>?> OrdinaryParentsAsync(
         SecureChildLineage.Table lineage, Entity row, Dictionary<(string Table, Guid Id), Entity?> parents, CancellationToken ct)
     {
         var parentRight = lineage.Lookups.Single(l => l.Value == RightTable).Key;
         var passed = new HashSet<Guid> { row.Id };
+        var teams = new HashSet<Guid>();
         for (var current = row; ;)
         {
             if (await UpdateFieldHandler.RestrictedReasonAsync(_entities, lineage, current, ct, parents).ConfigureAwait(false) is not null)
-                return false;
+                return null;
+            foreach (var (column, table) in lineage.Lookups)
+            {
+                if (current.GetAttributeValue<EntityReference>(column) is not { } named || named.Id == Guid.Empty)
+                    continue;
+                if (parents.GetValueOrDefault((table, named.Id)) is not { } parentRow || !FlaggedOrdinary(parentRow))
+                    return null;
+                if (TeamOf(parentRow) is { } team)
+                    teams.Add(team);
+            }
+
             if (current.GetAttributeValue<EntityReference>(parentRight) is not { } above || above.Id == Guid.Empty)
-                return true;
+                return teams;
             if (!passed.Add(above.Id) || passed.Count > MaxParentRights + 1 || parents.GetValueOrDefault((RightTable, above.Id)) is not { } parent)
-                return false;
+                return null;
             current = parent;
         }
     }
+
+    /// <summary>Whether the row's secure flag reads "No". An empty one does not: every row holds a value, so it could not be read.</summary>
+    private static bool FlaggedOrdinary(Entity row) => row.GetAttributeValue<bool?>(SecureColumn) == false;
 
     private static Guid? TeamOf(Entity row) => row.GetAttributeValue<EntityReference>(OwningTeamColumn)?.Id;
 
