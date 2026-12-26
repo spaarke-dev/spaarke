@@ -30,6 +30,10 @@ import * as React from 'react';
 import { authenticatedFetch } from '@spaarke/auth';
 import { CommunicationTimeline, type CommunicationTimelineProps, cleanGuid, getXrm } from '@spaarke/ui-components';
 import { createXrmEmailComposeHandlers } from '@spaarke/ui-components/dist/components/EmailComposer';
+import {
+  usePublicFeatureFlag,
+  MESSAGE_ATTACHMENTS_FEATURE_FLAG,
+} from '@spaarke/ui-components/dist/services/publicFeatureFlags';
 import { IInputs } from './generated/ManifestTypes';
 import {
   usePcfAuthBootstrap,
@@ -93,11 +97,13 @@ export const CommunicationTimelineApp: React.FC<ICommunicationTimelineAppProps> 
     getClientUrl,
   });
 
-  // Attach: the same upload and document-picker handlers the email composers get in PCFs (this box sends email).
+  // Attach: the same upload and document-picker handlers the email composers get in PCFs.
   const composeHandlers = React.useMemo(
     () => createXrmEmailComposeHandlers({ authenticatedFetch, bffBaseUrl }),
     [bffBaseUrl]
   );
+  // Gates attaching to a Message reply only (#4687); an email reply always could.
+  const messageAttachmentsEnabled = usePublicFeatureFlag(bffBaseUrl, MESSAGE_ATTACHMENTS_FEATURE_FLAG);
 
   // Load the sprk_communication record's thread lookup when placed on that entity.
   React.useEffect(() => {
@@ -167,6 +173,7 @@ export const CommunicationTimelineApp: React.FC<ICommunicationTimelineAppProps> 
           pollIntervalMs={POLL_INTERVAL_MS}
           onUploadLocalAttachment={composeHandlers.onUploadLocalAttachment}
           onLookupRecord={composeHandlers.onLookupRecord}
+          messageAttachmentsEnabled={messageAttachmentsEnabled}
           // onQuoteIntoEmail / onSearchRecipients / associations intentionally
           // NOT wired — deferred to a host-owned dialog (out of R1 scope; see
           // file header + task 061 spec §5, HARD RULE 5).
