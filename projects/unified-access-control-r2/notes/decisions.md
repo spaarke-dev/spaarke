@@ -3456,3 +3456,6 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-25 PR 4709 (tests, #4699): AGREE af7f0c7c2c after one small change in `AnsweringLastAsync` (a short wait before the check); a head with only that keeps it.
 - 2026-12-25 IP: DEF-51's other three field-security targets come together after 1.6.0.0; nobody gets an IP role in a customer environment on 1.6.0.0 alone. `-Verify` without a role holder says "not checked" with its own exit code, never passed; the full check follows the first holder of each role.
 - 2026-12-25 Start of sealing on DEV: right after the deploy of the first build with the IP module, with its own go from the owner; until then no release import, no close of an engine Task, no IP raise there.
+- 2026-12-26 rules 408b-2: version 2 of the shape agreed; the list of rule kinds that take the save button away gets five more entries, new count to come and to go to the owner.
+- 2026-12-26 rules 500b (store of suggested Actions): design AGREED with required points, sent by message. The payload column is field-secured before the first real candidate (live step on DEV: merged SHA, dry run, owner's go here). Two Opus passes and my read on the code.
+- 2026-12-26 PR 4709: AGREE moves to 29274d29f668cab458f951b2f7dac20ee44650b8 (only the asked change).
