@@ -17,7 +17,8 @@ namespace Spaarke.ArchTests;
 /// name no answer that ends in <c>_not_taken</c>. <c>TakesReinstatement</c> needs the same of <c>RaiseReinstatementAsync</c>; the change that sets it is the one that
 /// completes rules-engine task 405d. <c>EndsLaterPeriod</c> is about a true outcome, so it needs <c>TakesClosedByMistake</c>.</item>
 /// <item><b>The gateway without an engine</b> takes nothing.</item>
-/// <item><b>Every gateway of the product is one of these two</b>, so no setting, environment value or hook brings another answer.</item>
+/// <item><b>Nothing else says so.</b> The server has these two gateways and no third, and no other code makes or changes an answer, so no setting, environment
+/// value or hook in the product can turn one on. A test's own gateway lives in the test assembly.</item>
 /// </list>
 /// Enforced by: this guard (ArchTests, Stop hook and CI), with must-fire and must-not-fire controls. Not covered: whether the engine does the right thing with a
 /// raise, which is the engine's tests' to show.
@@ -75,11 +76,44 @@ public sealed class IpEngineCapabilityGuardTests
     [Fact(DisplayName = "IP engine capabilities: each gateway's answer is decided when it is compiled")]
     public void TheAnswer_IsDecidedWhenCompiled()
     {
-        var gateways = new[] { typeof(NoEngineGateway), typeof(RulesEngineIpGateway) };
-        Assert.Equal(gateways, typeof(IIpRulesEngineGateway).Assembly.GetTypes()
+        Assert.Equal(Gateways.OrderBy(t => t.Name, StringComparer.Ordinal), typeof(IIpRulesEngineGateway).Assembly.GetTypes()
             .Where(t => t is { IsInterface: false } && t.IsAssignableTo(typeof(IIpRulesEngineGateway))).OrderBy(t => t.Name, StringComparer.Ordinal));
-        foreach (var gateway in gateways)
+        foreach (var gateway in Gateways)
             Assert.Empty(NotConstant(gateway));
+    }
+
+    private static readonly Type[] Gateways = [typeof(RulesEngineIpGateway), typeof(NoEngineGateway)];
+
+    /// <summary>What else of <paramref name="types"/> could answer: a type that is a gateway too, and code that makes or changes an answer outside
+    /// <paramref name="gateways"/>' own getters.</summary>
+    private static List<string> OtherAnswers(IEnumerable<Type> types, Type[] gateways)
+    {
+        var all = types.ToArray();
+        var problems = all.Where(t => t.IsClass && typeof(IIpRulesEngineGateway).IsAssignableFrom(t) && !gateways.Contains(t)).Select(t => $"{t.FullName} is a gateway too").ToList();
+        problems.AddRange(IlCallScan.MethodReferences(all)
+            .Where(r => r.Target.DeclaringType == typeof(IpRulesEngineCapabilities) && (r.Target.IsConstructor || r.Target.Name.StartsWith("set_", StringComparison.Ordinal)))
+            .Where(r => r.Caller != typeof(IpRulesEngineCapabilities)
+                        && !(gateways.Contains(r.Caller) && r.CallerMethod.Name == "get_" + nameof(IIpRulesEngineGateway.Capabilities)))
+            .Select(r => $"{r.Caller.FullName}.{r.CallerMethod.Name} makes or changes an answer"));
+        return problems;
+    }
+
+    [Fact(DisplayName = "IP engine capabilities: the server has the two gateways, and nothing else makes or changes an answer")]
+    public void NothingElseAnswers()
+    {
+        var problems = OtherAnswers(typeof(Program).Assembly.GetTypes(), Gateways);
+        Assert.True(problems.Count == 0, "What the engine takes is said by the gateways, when they are compiled:\n  " + string.Join("\n  ", problems));
+        Assert.All(Gateways, g => Assert.True(g.IsSealed));
+    }
+
+    [Fact(DisplayName = "IP engine capabilities control: a third gateway, an answer from a setting and a changed one fire; the gateways' own getters do not")]
+    public void NothingElseAnswers_Fires()
+    {
+        var problems = OtherAnswers(IlCallScan.WithNested(typeof(IpCapabilityControlTaking)).Concat(IlCallScan.WithNested(typeof(IpCapabilityControlHooks))), []);
+        Assert.Contains(problems, p => p.EndsWith($"{nameof(IpCapabilityControlTaking)} is a gateway too", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.Contains($"{nameof(IpCapabilityControlHooks)}.{nameof(IpCapabilityControlHooks.FromASetting)} ", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.Contains($"{nameof(IpCapabilityControlHooks)}.{nameof(IpCapabilityControlHooks.Changed)} ", StringComparison.Ordinal));
+        Assert.Empty(OtherAnswers(IlCallScan.WithNested(typeof(IpCapabilityControlTaking)), [typeof(IpCapabilityControlTaking)]));
     }
 
     [Fact(DisplayName = "IP engine capabilities: one is true only when the gateway hands that raise to the engine; the gateway without an engine takes nothing")]
@@ -140,6 +174,14 @@ internal sealed class IpCapabilityControlNotTaking(bool configured, IpRenewalCom
         await intake.RaiseAsync(null!, "c", ct);
         return new IpRaiseOutcome(IpRaiseOutcomeKind.NoEngine, "control" + "_not_taken");
     }
+}
+
+/// <summary>MUST FIRE: an answer that a setting decides, and an answer that is changed after the gateway gave it. Never called.</summary>
+internal static class IpCapabilityControlHooks
+{
+    internal static IpRulesEngineCapabilities FromASetting(string? setting) => new(setting == "true", false, false);
+
+    internal static IpRulesEngineCapabilities Changed(IIpRulesEngineGateway gateway) => gateway.Capabilities with { TakesNotPayable = true };
 }
 
 /// <summary>MUST NOT FIRE: every raise reaches the engine.</summary>

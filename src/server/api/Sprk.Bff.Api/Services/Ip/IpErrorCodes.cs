@@ -206,6 +206,66 @@ public static class IpErrorCodes
     /// again (the same row version and answers): it is never recorded twice. 500.</summary>
     public const string ReinstatementNotConfirmed = IpRefusalCodes.ReinstatementNotConfirmed;
 
+    // Closing a renewal period by hand.
+
+    /// <summary>The request to close a renewal period is not one the route takes. Nothing was written. 400.</summary>
+    public const string RenewalCloseInvalid = IpRefusalCodes.RenewalCloseInvalid;
+
+    /// <summary>The reason is empty or too long, for a close, a stated mistake or a true outcome. Nothing was written. 400.</summary>
+    public const string RenewalCloseReasonRequired = IpRefusalCodes.RenewalCloseReasonRequired;
+
+    /// <summary>Closing a period by hand, or this answer, is not available in this environment. Nothing was written. 503.</summary>
+    public const string RenewalCloseNotAvailable = IpRefusalCodes.RenewalCloseNotAvailable;
+
+    /// <summary>Whether the caller may use the right could not be checked. Nothing was written. A retry may succeed. 503.</summary>
+    public const string RenewalAccessNotChecked = IpRefusalCodes.RenewalAccessNotChecked;
+
+    /// <summary>The renewal is of a design item, which is not closed by hand. Nothing was written. 409.</summary>
+    public const string RenewalCloseDesignItem = IpRefusalCodes.RenewalCloseDesignItem;
+
+    /// <summary>The renewal has no due date. Nothing was written. 409.</summary>
+    public const string RenewalCloseNoDueDate = IpRefusalCodes.RenewalCloseNoDueDate;
+
+    /// <summary>Somebody is closing a Task of the period, and that close is not finished. Nothing was written. 409.</summary>
+    public const string RenewalTaskCloseInProgress = IpRefusalCodes.RenewalTaskCloseInProgress;
+
+    /// <summary>Whether a Task of the period is being closed could not be read. Nothing was written. A retry may succeed. 503.</summary>
+    public const string RenewalTasksUnreadable = IpRefusalCodes.RenewalTasksUnreadable;
+
+    /// <summary>The period is already closed: by another person, with another reason, or with another answer. Nothing was written. 409.</summary>
+    public const string RenewalAlreadyClosed = IpRefusalCodes.RenewalAlreadyClosed;
+
+    /// <summary>The change was sent and its outcome is not known: the period MAY already be changed. Send the identical request again: it is never recorded
+    /// twice. 500.</summary>
+    public const string RenewalCloseNotConfirmed = IpRefusalCodes.RenewalCloseNotConfirmed;
+
+    /// <summary>The statement of a mistake, or the true outcome, is not one the route takes. Nothing was written. 400.</summary>
+    public const string RenewalCorrectionInvalid = IpRefusalCodes.RenewalCorrectionInvalid;
+
+    /// <summary>The period is not one that a person closed, so no mistake can be stated about it. Nothing was written. 409.</summary>
+    public const string RenewalMistakeNotApplicable = IpRefusalCodes.RenewalMistakeNotApplicable;
+
+    /// <summary>The mistake is already stated: by another person, or with another reason. Nothing was written. 409.</summary>
+    public const string RenewalMistakeAlreadyStated = IpRefusalCodes.RenewalMistakeAlreadyStated;
+
+    /// <summary>No statement <c>closed by mistake</c> is in force for the period, so there is no true outcome to record. Nothing was written. 409.</summary>
+    public const string RenewalMistakeNotStated = IpRefusalCodes.RenewalMistakeNotStated;
+
+    /// <summary>The Decision Record of the statement cannot be used. The period counts as not settled until an administrator records its true outcome. 500.</summary>
+    public const string RenewalMistakeNotTrusted = IpRefusalCodes.RenewalMistakeNotTrusted;
+
+    /// <summary>The administrator's way was asked for a statement whose record is in order. Nothing was written. 409.</summary>
+    public const string RenewalMistakeTrusted = IpRefusalCodes.RenewalMistakeTrusted;
+
+    /// <summary>Whether the period is stated as closed by mistake could not be read. A retry may succeed. 503.</summary>
+    public const string RenewalMistakeUnreadable = IpRefusalCodes.RenewalMistakeUnreadable;
+
+    /// <summary>The period cannot become Abandoned while the right has a later period. Nothing was written. 409.</summary>
+    public const string RenewalAbandonLaterPeriod = IpRefusalCodes.RenewalAbandonLaterPeriod;
+
+    /// <summary>The true outcome of the period is already recorded. Nothing was written. 409.</summary>
+    public const string RenewalTrueOutcomeRecorded = IpRefusalCodes.RenewalTrueOutcomeRecorded;
+
     /// <summary>Whether <paramref name="code"/> is an IP code (carries <see cref="Prefix"/>).</summary>
     public static bool IsIpCode(string? code) => IpRefusalCodes.IsIpCode(code);
 }

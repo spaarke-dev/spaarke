@@ -10,15 +10,19 @@ namespace Spaarke.ArchTests;
 
 /// <summary>
 /// spaarke-ip-module-r1, close a renewal period by hand: who may call what records and reads a person's close of a renewal period, from the compiled IL of
-/// <c>Sprk.Bff.Api</c>. The lists of the records are EMPTY until a caller that checks the person's access adds itself here:
+/// <c>Sprk.Bff.Api</c>. A list is EMPTY until a caller that checks the person's access adds itself here:
 /// <list type="bullet">
-/// <item><b>The close's record</b> (<c>DecisionRecordWriter.WriteIpPeriodCloseAsync</c>).</item>
-/// <item><b>The correction's records</b> (<c>DecisionRecordWriter.WriteIpPeriodCorrectionAsync</c>): the statement of a mistake, and the true outcome.</item>
+/// <item><b>The close's record</b> (<c>DecisionRecordWriter.WriteIpPeriodCloseAsync</c>): <c>IpRenewalByHand.CloseAsync</c>, which has checked the caller's Read
+/// and Write on the right, the availability and the row.</item>
+/// <item><b>The correction's records</b> (<c>DecisionRecordWriter.WriteIpPeriodCorrectionAsync</c>): <c>IpRenewalByHand.StateMistakeAsync</c> for the statement of a mistake,
+/// <c>IpRenewalByHand.TrueOutcomeAsync</c> for the true outcome; the same checks came first.</item>
 /// <item><b>The statements in force</b> (<c>IpClosedByMistakeReader.ReadInForceAsync</c>, <c>ReadAsync</c>): read as the application, so a caller has decided
-/// who may ask. W5 reads them under the right's lease, for the true outcome.</item>
+/// who may ask. W5 reads them under the right's lease, for the true outcome; <c>IpRenewalByHand.StatementsAsync</c> after the caller's access was checked, and
+/// <c>IpStageChange.LapsedPeriodAsync</c>, for a reinstatement and its preview, after the caller's Write on the right was.</item>
 /// <item><b>The raises to the rules engine</b> (<c>IIpRulesEngineGateway</c>'s <c>RaisePeriodCompletedAsync</c>, <c>RaisePeriodNotPayableAsync</c> and
-/// <c>RaiseClosedByMistakeAsync</c>): one caller each, <c>IpPeriodCloseRaise</c>, through the interface only. Its three steps have NO caller yet: the route that
-/// closes a period, the one that states a mistake and the one that records the true outcome add themselves here, each after its write.</item>
+/// <c>RaiseClosedByMistakeAsync</c>): one caller each, <c>IpPeriodCloseRaise</c>, through the interface only. Its step after a close is called by
+/// the method that has just written the row (<c>IpRenewalByHand.CloseRecordedAsync</c>), as is the step after a true outcome
+/// (<c>IpRenewalByHand.TrueOutcomeRecordedAsync</c>); the step after a statement by the method that has just recorded it (<c>StateMistakeAsync</c>).</item>
 /// </list>
 /// Enforced by: this guard, with must-fire controls (a call, a method group, a lambda) and must-not-fire controls (an allowed caller, a name only, the real
 /// assembly). Not covered: reflection and <c>dynamic</c> (code review).
@@ -41,8 +45,26 @@ public class IpPeriodCloseCallerGuardTests
     ];
 
     /// <summary>The pins no method may call yet. The change that adds the caller takes its pin off this list.</summary>
-    private static readonly string[] EmptyPins =
-        ["close record", "correction record", "statements in force", "raise after a close", "raise after a statement", "raise after a true outcome"];
+    private static readonly string[] EmptyPins = [];
+
+    private const string ByHand = "Sprk.Bff.Api.Services.Ip.IpRenewalByHand";
+
+    /// <summary>The close of a period for a person: it records the close.</summary>
+    internal static readonly MemberSig CloseRoute = Sig(ByHand, "CloseAsync", "System.Guid", "System.Text.Json.JsonElement", "System.String", "System.String", Ct);
+
+    /// <summary>The step of it that has the row written, and then raises the close.</summary>
+    internal static readonly MemberSig CloseRecorded = Sig(ByHand, "CloseRecordedAsync", Renewals + "IpPeriodCloseFacts", ByHand + "/CloseRequest", "System.Boolean");
+
+    /// <summary>The statement that a period was closed by mistake: it records it, and then raises it.</summary>
+    internal static readonly MemberSig MistakeRoute = Sig(ByHand, "StateMistakeAsync", "System.Guid", "System.Text.Json.JsonElement", "System.String", "System.String", Ct);
+
+    /// <summary>The true outcome of such a period, for a person and for an administrator: it records it.</summary>
+    internal static readonly MemberSig TrueOutcomeStep =
+        Sig(ByHand, "TrueOutcomeAsync", ByHand + "/Caller", ByHand + "/TrueOutcomeRequest", "System.Boolean", Ct);
+
+    /// <summary>The step of it that has the row written, and then raises the true outcome.</summary>
+    internal static readonly MemberSig TrueOutcomeRecorded = Sig(ByHand, "TrueOutcomeRecordedAsync", ByHand + "/Caller", ByHand + "/TrueOutcomeRequest",
+        Renewals + "IpTrueOutcomeFacts", Renewals + "IpRenewalLook", "System.Boolean");
 
     private const string Raise = "Sprk.Bff.Api.Services.Ip.Engine.IpPeriodCloseRaise";
     private const string ResolveGateway = "System.Func`1<" + IpCreatingActionWriterGuardTests.Gateway + ">";
@@ -70,21 +92,26 @@ public class IpPeriodCloseCallerGuardTests
 
     private static (MemberSig Target, IReadOnlySet<MemberSig> Allowed) PinOf(string pin) => pin switch
     {
-        "close record" => (Sig(RecordWriter, "WriteIpPeriodCloseAsync", Renewals + "IpPeriodCloseFacts", "System.String", Identities, Ct), new HashSet<MemberSig>()),
-        "correction record" => (Sig(RecordWriter, "WriteIpPeriodCorrectionAsync", Renewals + "IpPeriodCorrection", Identities, Ct), new HashSet<MemberSig>()),
-        "statements in force" => (Sig(Reader, "ReadInForceAsync", RightIds, Ct), new HashSet<MemberSig>()),
-        // The reader's own short form, and W5's judgement of a true outcome.
+        "close record" => (Sig(RecordWriter, "WriteIpPeriodCloseAsync", Renewals + "IpPeriodCloseFacts", "System.String", Identities, Ct), new HashSet<MemberSig> { CloseRoute }),
+        "correction record" => (Sig(RecordWriter, "WriteIpPeriodCorrectionAsync", Renewals + "IpPeriodCorrection", Identities, Ct), new HashSet<MemberSig> { MistakeRoute, TrueOutcomeStep }),
+        "statements in force" => (Sig(Reader, "ReadInForceAsync", RightIds, Ct), new HashSet<MemberSig>
+        {
+            Sig("Sprk.Bff.Api.Services.Ip.IpStageChange", "LapsedPeriodAsync", "System.Guid", "System.DateOnly", "Spaarke.Dataverse.IGenericEntityService", Reader,
+                Logger, "System.String", Ct),
+        }),
+        // The reader's own short form, W5's judgement of a true outcome, and the routes' one read of a right's statements.
         "statements and clashes" => (Sig(Reader, "ReadAsync", RightIds, Ct), new HashSet<MemberSig>
         {
             Sig(Reader, "ReadInForceAsync", RightIds, Ct),
             Sig(IpRenewalDecisionWriterCallerGuardTests.Writer, "JudgeByHandAsync", IpRenewalDecisionWriterCallerGuardTests.Input, Renewals + "IpRenewalDecisionRow",
                 "System.Int32", Renewals + "IpRenewalRightStatus", "System.Guid", "System.Guid", Ct),
+            Sig(ByHand, "StatementsAsync", ByHand + "/Caller", Ct),
         }),
         "completed raise" or "not payable raise" => (GatewayRaise(IpCreatingActionWriterGuardTests.Gateway, pin), new HashSet<MemberSig> { AfterClose }),
         "mistake raise" => (GatewayRaise(IpCreatingActionWriterGuardTests.Gateway, pin), new HashSet<MemberSig> { RaiseMistake }),
-        "raise after a close" => (AfterClose, new HashSet<MemberSig>()),
-        "raise after a statement" => (AfterStatement, new HashSet<MemberSig>()),
-        "raise after a true outcome" => (AfterTrueOutcome, new HashSet<MemberSig>()),
+        "raise after a close" => (AfterClose, new HashSet<MemberSig> { CloseRecorded }),
+        "raise after a statement" => (AfterStatement, new HashSet<MemberSig> { MistakeRoute }),
+        "raise after a true outcome" => (AfterTrueOutcome, new HashSet<MemberSig> { TrueOutcomeRecorded }),
         _ => throw new ArgumentOutOfRangeException(nameof(pin)),
     };
 

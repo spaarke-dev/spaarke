@@ -20,13 +20,17 @@ namespace Sprk.Bff.Api.Api.Ip;
 /// <see cref="IpKeyFieldChange"/>). <c>PATCH /api/ip/rights/{id}/stage</c>: the typed stage change (task 023, FR-14;
 /// <see cref="IpStageChange"/>). <c>PATCH /api/ip/rights/{id}/base-date</c>: the typed base-date change (B4;
 /// <see cref="IpBaseDateChange"/>). <c>GET /api/ip/rights/{id}/reinstatement</c> and <c>POST /api/ip/rights/{id}/reinstate</c>: the reinstatement of a
-/// lapsed right and its preview (task 064; <see cref="IpStageChange"/>). Later IP tasks add their routes to this group.</para>
+/// lapsed right and its preview (task 064; <see cref="IpStageChange"/>). <c>GET</c> and <c>POST /api/ip/renewals/{id}/close-period</c>: a person closes a renewal
+/// period, and what the form shows before that (<see cref="IpRenewalByHand"/>). <c>GET</c> and <c>POST /api/ip/renewals/{id}/closed-by-mistake</c> and
+/// <c>POST /api/ip/renewals/{id}/true-outcome</c>: a person states that such a period was closed by mistake, and records its true outcome. Later IP tasks add their routes to this group.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: <c>ChildRecordEndpoints</c> (the create and re-file of child
 /// records). Extension: its update core is the generic path the owner locked the key fields out of, so the typed change cannot
 /// live there without becoming the second update pipeline the owner rejected (E1, option A3). Cost of doing nothing: no route
 /// changes a right's office, number or family after create. The reinstatement pair (task 064): existing, the stage route; extension, its body and its
 /// write have no place for the office's date, the fee and the Decision Record they need; cost of doing nothing, a lapsed right goes back to an active
-/// stage with no record of the fee.</para>
+/// stage with no record of the fee. The close of a renewal period: existing, the engine's close of a Task and the generic update; extension, the first knows no
+/// period that is closed without its Task, and the second refuses the outcome columns; cost of doing nothing, a fee that another channel paid stays an open
+/// period for good.</para>
 /// </remarks>
 public static class IpEndpoints
 {
@@ -181,6 +185,94 @@ public static class IpEndpoints
             .ProducesProblem(StatusCodes.Status409Conflict)
             .ProducesProblem(StatusCodes.Status500InternalServerError);
 
+        // Close a renewal period by hand, slice S5. The route names the renewal; the caller's rights are asked on the renewal's right.
+        group.MapGet("/renewals/{id:guid}/close-period", PreviewClosePeriodAsync)
+            .WithName("PreviewIpRenewalClosePeriod")
+            .WithSummary("What closing a renewal period by hand would do")
+            .WithDescription("Internal users only, with Read on the renewal's right (404 ip_record_not_found when the renewal is not there or the caller may not " +
+                "read its right; 503 ip_renewal_access_not_checked when that could not be checked). 503 ip_renewal_close_not_available when no period is closed by hand here " +
+                "now. Answers the period, its due date, the last day the fee can be paid, the current outcome, the row version, each answer with whether it can be " +
+                "given now, and what stands in the way (a code and a text; null when the period can be closed). The period's open Tasks are closed with it. " +
+                "Writes nothing. 503 ip_renewal_tasks_unreadable when it cannot be told whether a Task of the period is being closed.")
+            .Produces<IpRenewalByHand.PeriodClosePreview>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status500InternalServerError)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+
+        group.MapPost("/renewals/{id:guid}/close-period", ClosePeriodAsync)
+            .WithName("CloseIpRenewalPeriod")
+            .WithSummary("Close a renewal period by hand")
+            .WithDescription("Internal users only, with Read and Write on the renewal's right (404 ip_record_not_found otherwise, one answer for a renewal that is not there " +
+                "and one the caller may not change). Body: outcome (PAID_OTHER_CHANNEL or NOT_PAYABLE), reason (1 to 2000 characters) and rowVersion (the version the " +
+                "preview answered). 400 ip_renewal_close_invalid or ip_renewal_close_reason_required. 503 ip_renewal_close_not_available when this answer cannot be given " +
+                "here now. 409 ip_renewal_close_design_item, ip_renewal_close_no_due_date, ip_renewal_period_not_open, ip_renewal_already_closed or " +
+                "ip_change_conflict. 409 ip_renewal_task_close_in_progress when somebody is closing a Task of the period. The decision is recorded first, then the period " +
+                "is closed. The same request sent again by the same person answers 200 and records nothing. 500 ip_renewal_close_not_confirmed: the period may already be " +
+                "closed; send the same request again.")
+            .Produces<IpRenewalByHand.PeriodClosed>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status500InternalServerError)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+
+        // Slice S6: a period closed by mistake, and its true outcome.
+        group.MapGet("/renewals/{id:guid}/closed-by-mistake", PreviewMistakeAsync)
+            .WithName("PreviewIpRenewalClosedByMistake")
+            .WithSummary("How a renewal period is closed, and what can be corrected")
+            .WithDescription("Internal users only, with Read on the renewal's right (404 ip_record_not_found when the renewal is not there or the caller may not " +
+                "read its right). 503 ip_renewal_close_not_available when nothing can be corrected here now. Answers the period, its dates, the outcome and the date it " +
+                "was paid, the row version, the mistake that is stated (its id, when, and whether its record can be used; null for none), why a mistake cannot be stated " +
+                "now (null when it can), and each true outcome with why it cannot be recorded now (null when it can). 503 ip_renewal_mistake_unreadable when the " +
+                "statements cannot be read. Writes nothing.")
+            .Produces<IpRenewalByHand.MistakePreview>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status500InternalServerError)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+
+        group.MapPost("/renewals/{id:guid}/closed-by-mistake", StateMistakeAsync)
+            .WithName("StateIpRenewalClosedByMistake")
+            .WithSummary("State that a renewal period was closed by mistake")
+            .WithDescription("Internal users only, with Read and Write on the renewal's right (404 ip_record_not_found otherwise). Body: reason (1 to 2000 characters) and " +
+                "rowVersion. Only a period closed by hand takes a statement (409 ip_renewal_mistake_not_applicable). From then on the period counts as not settled, until its " +
+                "true outcome is recorded. 409 ip_renewal_mistake_already_stated, ip_renewal_period_not_open (the right is closed) or ip_change_conflict. The same request " +
+                "sent again by the same person answers 200 and records nothing. 500 ip_renewal_mistake_not_trusted: an IP administrator has to look at the record of " +
+                "the mistake. 503 ip_renewal_mistake_unreadable and 500 ip_renewal_close_not_confirmed: send the same request again.")
+            .Produces<IpRenewalByHand.MistakeStated>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status500InternalServerError)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+
+        group.MapPost("/renewals/{id:guid}/true-outcome", RecordTrueOutcomeAsync)
+            .WithName("RecordIpRenewalTrueOutcome")
+            .WithSummary("Record the true outcome of a period closed by mistake")
+            .WithDescription("Internal users only, with Read and Write on the renewal's right (404 ip_record_not_found otherwise). Body: statementId (the mistake that was " +
+                "shown), outcome (PAID, PAID_OTHER_CHANNEL, NOT_PAYABLE or ABANDONED), paidOn (yyyy-MM-dd, 1900-01-01 or later and not in the future) and reference (1 to 100 characters), both " +
+                "required for PAID and refused otherwise, reason and rowVersion. 400 ip_renewal_correction_invalid or ip_renewal_close_reason_required. 409 " +
+                "ip_renewal_mistake_not_stated, ip_renewal_true_outcome_recorded, ip_renewal_abandon_later_period (the right has a later period, so the Task stays open), " +
+                "ip_renewal_period_not_open (the right is closed) or ip_change_conflict. 500 ip_renewal_mistake_not_trusted: an IP administrator has to look at the " +
+                "record of the mistake. The same request sent again by the same person answers 200 and records nothing.")
+            .Produces<IpRenewalByHand.TrueOutcomeRecorded>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status500InternalServerError)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+
         // Task 027 (FR-04, FR-15, FR-27): the IP administrator routes, /api/ip/admin, behind the IP Administrator role. They declare their
         // own group (Api/Ip/IpAdminEndpoints.cs), so the route guard reads them in that file and no group is passed across files.
         app.MapIpAdminEndpoints();
@@ -237,12 +329,13 @@ public static class IpEndpoints
         [FromServices] IDataverseUserClient user,
         [FromServices] IGenericEntityService entities,
         [FromServices] Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe callerAccess,
+        [FromServices] IpClosedByMistakeReader mistakes,
         HttpContext httpContext,
         ILogger<Program> logger,
         CancellationToken ct) =>
         IpStageChange.PreviewReinstatementAsync(id, reinstatedOn, user, entities,
             new IpBaseDateChange.WriteAccess(callerAccess, Sprk.Bff.Api.Infrastructure.Auth.TokenHelper.ExtractBearerTokenOrNull(httpContext)),
-            logger, httpContext.TraceIdentifier, ct,
+            mistakes, logger, httpContext.TraceIdentifier, ct,
             resolveGateway: () => httpContext.RequestServices.GetService<Sprk.Bff.Api.Services.Ip.Engine.IIpRulesEngineGateway>());
 
     internal static Task<IResult> ReinstateAsync(
@@ -252,19 +345,58 @@ public static class IpEndpoints
         [FromServices] IGenericEntityService entities,
         [FromServices] Sprk.Bff.Api.Services.Signals.DecisionRecordWriter records,
         [FromServices] Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe callerAccess,
+        [FromServices] IpClosedByMistakeReader mistakes,
         [FromServices] IConfiguration configuration,
         HttpContext httpContext,
         ILogger<Program> logger,
         CancellationToken ct) =>
         IpStageChange.ReinstateAsync(id, body, user, entities,
             new IpBaseDateChange.WriteAccess(callerAccess, Sprk.Bff.Api.Infrastructure.Auth.TokenHelper.ExtractBearerTokenOrNull(httpContext)),
-            logger, httpContext.TraceIdentifier, ct, clock: null, records: records,
+            mistakes, logger, httpContext.TraceIdentifier, ct, clock: null, records: records,
             confirmed: new IpStageChange.ConfirmedRaise(
                 // Both resolved lazily, inside their hooks' try, as for the stage change: a fault building one must not change the answer.
                 () => httpContext.RequestServices.GetService<Sprk.Bff.Api.Services.Ip.Engine.IpCreatingActionRaiser>(),
                 Sprk.Bff.Api.Infrastructure.Auth.TokenHelper.ExtractBearerTokenOrNull(httpContext)),
             resolveGateway: () => httpContext.RequestServices.GetService<Sprk.Bff.Api.Services.Ip.Engine.IIpRulesEngineGateway>(),
             bffApplicationIds: Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.BffApplicationIdsFrom(configuration));
+
+    internal static Task<IResult> PreviewClosePeriodAsync(
+        Guid id,
+        [FromServices] IpRenewalByHand renewals,
+        HttpContext httpContext,
+        CancellationToken ct) =>
+        renewals.PreviewCloseAsync(id, Sprk.Bff.Api.Infrastructure.Auth.TokenHelper.ExtractBearerTokenOrNull(httpContext), httpContext.TraceIdentifier, ct);
+
+    internal static Task<IResult> ClosePeriodAsync(
+        Guid id,
+        [FromBody] JsonElement body,
+        [FromServices] IpRenewalByHand renewals,
+        HttpContext httpContext,
+        CancellationToken ct) =>
+        renewals.CloseAsync(id, body, Sprk.Bff.Api.Infrastructure.Auth.TokenHelper.ExtractBearerTokenOrNull(httpContext), httpContext.TraceIdentifier, ct);
+
+    internal static Task<IResult> PreviewMistakeAsync(
+        Guid id,
+        [FromServices] IpRenewalByHand renewals,
+        HttpContext httpContext,
+        CancellationToken ct) =>
+        renewals.PreviewMistakeAsync(id, Sprk.Bff.Api.Infrastructure.Auth.TokenHelper.ExtractBearerTokenOrNull(httpContext), httpContext.TraceIdentifier, ct);
+
+    internal static Task<IResult> StateMistakeAsync(
+        Guid id,
+        [FromBody] JsonElement body,
+        [FromServices] IpRenewalByHand renewals,
+        HttpContext httpContext,
+        CancellationToken ct) =>
+        renewals.StateMistakeAsync(id, body, Sprk.Bff.Api.Infrastructure.Auth.TokenHelper.ExtractBearerTokenOrNull(httpContext), httpContext.TraceIdentifier, ct);
+
+    internal static Task<IResult> RecordTrueOutcomeAsync(
+        Guid id,
+        [FromBody] JsonElement body,
+        [FromServices] IpRenewalByHand renewals,
+        HttpContext httpContext,
+        CancellationToken ct) =>
+        renewals.RecordTrueOutcomeAsync(id, body, Sprk.Bff.Api.Infrastructure.Auth.TokenHelper.ExtractBearerTokenOrNull(httpContext), httpContext.TraceIdentifier, ct);
 
     internal static Task<IResult> ChangeBaseDateAsync(
         Guid id,

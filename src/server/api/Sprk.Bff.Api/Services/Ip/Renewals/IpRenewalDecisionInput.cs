@@ -18,6 +18,9 @@ internal enum IpRenewalDecisionEntry
 
     /// <summary>The true outcome of a period stated as closed by mistake, after its Decision Record exists.</summary>
     Correction,
+
+    /// <summary>The same, recorded by an IP administrator, when the statement's own Decision Record is not trusted.</summary>
+    UntrustedCorrection,
 }
 
 /// <summary>
@@ -26,10 +29,10 @@ internal enum IpRenewalDecisionEntry
 /// </summary>
 /// <remarks>
 /// <para><b>One factory per entry point.</b> The constructor is private; <see cref="ForClosure"/>, <see cref="ForOutcome"/>,
-/// <see cref="ForStanding"/>, <see cref="ForPersonClose"/> and <see cref="ForCorrection"/> are the only construction sites (IL-pinned,
+/// <see cref="ForStanding"/>, <see cref="ForPersonClose"/>, <see cref="ForCorrection"/> and <see cref="ForUntrustedStatement"/> are the only construction sites (IL-pinned,
 /// <c>IpRenewalDecisionWriterCallerGuardTests</c>), and each factory's
 /// callers are pinned to its entry's one caller: closure and outcome land EMPTY until rules task 410 and the engine's close path add themselves
-/// under uac-r2 review; standing is W3's post-commit hand-off; the two for a period closed by hand are empty until their routes add themselves. A sealed
+/// under uac-r2 review; standing is W3's post-commit hand-off; a person's close is the route that closes a period, the two that record a true outcome. A sealed
 /// class, not a record, so no copy constructor or <c>with</c> clone exists.</para>
 /// <para><b>No person.</b> The payload names no actor (uac-r2 U2, rules-engine R1): W5 reads the decider from the Decision Record's
 /// <c>sprk_confirmedby</c>. The caller's own check (Write on the renewal as the caller, and the record's confirmed-by equal to that caller) is
@@ -140,14 +143,14 @@ internal sealed class IpRenewalDecisionInput
     }
 
     /// <summary>
-    /// THE factory of a person's close (pinned, empty until its route adds itself): <paramref name="renewalId"/>, seen at <paramref name="seenVersion"/>, is
+    /// THE factory of a person's close (the route that closes a period, and nothing else; pinned): <paramref name="renewalId"/>, seen at <paramref name="seenVersion"/>, is
     /// closed with <paramref name="outcome"/>, as <paramref name="decisionRecordId"/> records it.
     /// </summary>
     internal static IpRenewalDecisionInput ForPersonClose(Guid renewalId, string outcome, Guid decisionRecordId, string seenVersion) =>
         ByHand(IpRenewalDecisionEntry.PersonClose, renewalId, outcome, IpRenewalDecisionKey.PersonCloseOutcomes, decisionRecordId, seenVersion, null, null);
 
     /// <summary>
-    /// THE factory of a true outcome (pinned, empty until its route adds itself): the answer to the statement <paramref name="statementId"/> about
+    /// THE factory of a true outcome (the route that records one, and nothing else; pinned): the answer to the statement <paramref name="statementId"/> about
     /// <paramref name="renewalId"/>, seen at <paramref name="seenVersion"/>, as <paramref name="decisionRecordId"/> records it. The date a fee was paid is read
     /// from that record.
     /// </summary>
@@ -158,6 +161,19 @@ internal sealed class IpRenewalDecisionInput
             throw new ArgumentException("The statement is required.", nameof(statementId));
         return ByHand(
             IpRenewalDecisionEntry.Correction, renewalId, outcome, IpRenewalDecisionKey.TrueOutcomes, decisionRecordId, seenVersion, statementId, reason);
+    }
+
+    /// <summary>
+    /// THE factory of a true outcome whose statement is not trusted (the administrator's route only; pinned). As <see cref="ForCorrection"/>, for an entry of its
+    /// own: the ordinary entry never takes such a statement, and this one takes no other.
+    /// </summary>
+    internal static IpRenewalDecisionInput ForUntrustedStatement(
+        Guid renewalId, string outcome, Guid statementId, Guid decisionRecordId, string? reason, string seenVersion)
+    {
+        if (statementId == Guid.Empty)
+            throw new ArgumentException("The statement is required.", nameof(statementId));
+        return ByHand(
+            IpRenewalDecisionEntry.UntrustedCorrection, renewalId, outcome, IpRenewalDecisionKey.TrueOutcomes, decisionRecordId, seenVersion, statementId, reason);
     }
 
     private static IpRenewalDecisionInput ByHand(

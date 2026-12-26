@@ -1,7 +1,8 @@
 /**
  * index.ts
  * Public barrel for the IP "Right actions" dialog (spaarke-ip-module-r1, right-actions slice): change a right's stage, base dates
- * and key fields, or reinstate a right that is closed as lapsed, through their typed BFF routes.
+ * and key fields, or reinstate a right that is closed as lapsed, through their typed BFF routes. And the three commands of the IP
+ * Renewal form: close a period, report it as closed by mistake, record its true outcome.
  */
 export { IpRightActionsDialog, default } from './IpRightActionsDialog';
 export type { IIpRightActionsDialogProps, IpRightActionsTab } from './IpRightActionsDialog';
@@ -35,3 +36,8 @@ export type {
   IpBaseDateColumn,
   IpRightKeyField,
 } from './ipRightActionsService';
+
+export { IpRenewalActions } from './IpRenewalActions';
+export type { IIpRenewalActionsProps } from './IpRenewalActions';
+export { IP_RENEWAL_ACTIONS, readIpRenewalActionsLaunch } from './ipRenewalActionsService';
+export type { IIpRenewalLaunch, IpRenewalAction } from './ipRenewalActionsService';

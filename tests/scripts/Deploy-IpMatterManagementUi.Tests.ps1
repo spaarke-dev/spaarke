@@ -20,7 +20,7 @@ BeforeAll {
     # Top-level assignments of the spec (no Dataverse call) and the pure functions.
     $wantVars = 'Right', 'Family', 'Class', 'DesignItem', 'Renewal', 'RenewalSections', 'RenewalHeader', 'ClassId', 'AttrTypeToClass', 'IpType', 'RightCols', 'PerTypeCols', 'FamilyCols', 'Views', 'ViewPk', 'ViewJump',
         'ViewTables', 'RightSections', 'PatentOnlySections', 'MarkDesignOnlySections', 'RightHeader', 'FamilySections', 'FamilyHeader', 'Areas', 'AppTables',
-        'WebResourceName', 'SiteMapClient'
+        'WebResourceName', 'RenewalLibraries', 'SiteMapClient'
     $wantFns = 'New-StableGuid', 'Esc', 'Get-ViewId', 'New-CellXml', 'New-GridCellXml', 'New-FormXml', 'New-ViewXml', 'New-SubAreaXml', 'New-AreaXml',
         'Test-SubAreaMatches', 'Test-IpAreas', 'Get-MergedSiteMap', 'Get-VocabularyProblems'
     $script:ScriptFile = Join-Path $PSScriptRoot '../../src/client/webresources/js/sprk_ipright_form.js'
@@ -260,7 +260,7 @@ Describe 'Renewals: subgrid, views, form and sub areas (task 060)' {
         $js = Get-Content -Raw -LiteralPath $script:ScriptFile
         $m = [regex]::Match($js, 'ns\.RENEWAL_READ_ONLY\s*=\s*\[(?<body>[^\]]*)\]')
         $script:RenewalReadOnly = @([regex]::Matches($m.Groups['body'].Value, '"([a-z0-9_]+)"') | ForEach-Object { $_.Groups[1].Value })
-        $script:RenewalBuilt = New-FormXml -FormKey 'form/renewal' -Sections $script:RenewalSections -Header $script:RenewalHeader -Cols $script:RenewalCols -ReadOnly $script:RenewalReadOnly -OnLoadFunction 'Spaarke.IpRight.onLoadRenewal'
+        $script:RenewalBuilt = New-FormXml -FormKey 'form/renewal' -Sections $script:RenewalSections -Header $script:RenewalHeader -Cols $script:RenewalCols -ReadOnly $script:RenewalReadOnly -OnLoadFunction 'Spaarke.IpRight.onLoadRenewal' -LibrariesFirst $script:RenewalLibraries
         $script:RenewalForm = [xml]$script:RenewalBuilt.Xml
         $script:ScriptText = Get-Content -Raw -LiteralPath $script:Deploy
     }
@@ -308,6 +308,15 @@ Describe 'Renewals: subgrid, views, form and sub areas (task 060)' {
         foreach ($n in $names) { $n | Should -Not -Match '^sec_' }
         $script:RenewalForm.SelectSingleNode("//Handler[@functionName='Spaarke.IpRight.onLoadRenewal' and @libraryName='sprk_ipright_form.js']") | Should -Not -BeNullOrEmpty
         $script:RenewalBuilt.Left | Should -BeNullOrEmpty
+    }
+
+    It 'loads the two BFF libraries before the form library on the IP Renewal form, and only there' {
+        @($script:RenewalForm.SelectNodes('//formLibraries/Library') | ForEach-Object { $_.GetAttribute('name') }) |
+            Should -Be @('sprk_/scripts/bff_auth.js', 'sprk_/scripts/assignedaccess_postsave.js', 'sprk_ipright_form.js')
+        @($script:RenewalForm.SelectNodes('//formLibraries/Library') | ForEach-Object { $_.GetAttribute('libraryUniqueId') } | Select-Object -Unique).Count | Should -Be 3
+        @($script:Form.SelectNodes('//formLibraries/Library') | ForEach-Object { $_.GetAttribute('name') }) | Should -Be @('sprk_ipright_form.js')
+        # The spec of the form names them, so the run writes and verifies them.
+        $script:ScriptText | Should -Match 'ReadOnly = \$RenewalReadOnly; LibrariesFirst = \$RenewalLibraries;'
     }
 
     It 'disables exactly the RENEWAL_READ_ONLY columns of the form library and leaves payer, money and agent confirmation editable' {

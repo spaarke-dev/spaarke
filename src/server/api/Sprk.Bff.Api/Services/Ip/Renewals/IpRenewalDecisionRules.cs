@@ -22,11 +22,11 @@ internal sealed record IpRenewalDecisionRow : IIpRenewalHistoryRow
     public DateOnly? GraceEnd { get; init; }
     public string? RowVersion { get; init; }
 
-    /// <summary><c>createdon</c>, which Dataverse sets. Read for a person's close, a statement "closed by mistake" and its true outcome only
-    /// (<see cref="IpRenewalDecisionWriter.PersonCloseRowColumns"/>); null in every other read.</summary>
+    /// <summary><c>createdon</c>, which Dataverse sets. Read for a person's close, a statement "closed by mistake" and its true outcome
+    /// (<see cref="IpRenewalDecisionWriter.PersonCloseRowColumns"/>), and for a reinstatement's lapsed period; null in every other read.</summary>
     public DateTime? CreatedOn { get; init; }
 
-    /// <summary>The stored decision reason. Read with <see cref="CreatedOn"/> only, to tell two true outcomes Abandoned of one second apart; never logged.</summary>
+    /// <summary>The stored decision reason. Read with <see cref="IpRenewalDecisionWriter.PersonCloseRowColumns"/> only, to tell two true outcomes Abandoned of one second apart; never logged.</summary>
     public string? DecisionReason { get; init; }
 
     /// <summary>The stored <c>sprk_pipeline</c> option value (task 064g: Lapsed closes the period's decision).</summary>
@@ -242,7 +242,7 @@ internal static class IpRenewalDecisionRules
 
     /// <summary>The standing path's attempts under one trigger (task 064g, uac-r2: standing retries are capped): a version mismatch is re-read
     /// and judged again at most this many times in all; then Unavailable <see cref="ChangedCode"/>, and W3's hand-off answers
-    /// <see cref="IpRenewalPeriodRules.StandingPendingCode"/>.</summary>
+    /// <see cref="IpRenewalPeriodRules.StandingPendingCode"/>. A person's entries for a period closed by hand have the same limit.</summary>
     internal const int StandingMaxAttempts = 2;
 
     /// <summary>
@@ -276,6 +276,12 @@ internal static class IpRenewalDecisionRules
 
     /// <summary>Final (correction): the statement's Decision Record is not trusted, so nothing is written on the strength of it.</summary>
     internal const string StatementNotTrustedCode = "ip_renewal.statement_not_trusted";
+
+    /// <summary>Final (an administrator's true outcome): the statement's Decision Record is trusted, so its true outcome goes the ordinary way.</summary>
+    internal const string StatementTrustedCode = "ip_renewal.statement_trusted";
+
+    /// <summary>Final (correction): the date the fee was paid is in the future (<see cref="IpOfficeLocalDate.LatestToday"/>).</summary>
+    internal const string PaidDateInFutureCode = "ip_renewal.paid_date_in_future";
 
     /// <summary>Final (correction): two trusted answers to the statement state the time the row holds and do not agree
     /// (<see cref="IpMistakeAnswerClash"/>). Neither is "already written": a person has to settle which one is right.</summary>
@@ -333,6 +339,10 @@ internal static class IpRenewalDecisionRules
     /// with a closed reason read as LAPSED). A standing instruction's Abandon is never Settled merely because it is abandoned. Every column it
     /// reads is in <see cref="SettledColumns"/>.
     /// </summary>
+    /// <remarks>It answers for the row alone. While a statement says that the period was closed by mistake (<see cref="IpClosedByMistakeReader"/>), the row
+    /// still holds the mistake and this still says settled: the period is not open again, and only the true outcome is written to it. A new use has to judge
+    /// what that means for it, and whether it asks the statements. Enforced by: <c>IpRenewalDecisionWriterCallerGuardTests</c>, the list of judged uses.
+    /// </remarks>
     internal static bool IsSettled(IpRenewalDecisionRow row, IpRenewalRightStatus right)
     {
         ArgumentNullException.ThrowIfNull(row);
@@ -703,14 +713,16 @@ internal static class IpRenewalDecisionRules
     }
 
     /// <summary>Whether <paramref name="facts"/>, of a trusted record, are those of <paramref name="input"/>: a person's close or a true outcome of this
-    /// renewal, with this outcome and, for a true outcome, this statement and this reason.</summary>
+    /// renewal, with this outcome and, for a true outcome, this statement and this reason. A record that says the statement was not trusted is for the
+    /// administrator's entry alone, and that entry takes no other.</summary>
     internal static bool IsThisCallsRecord(IpRenewalDecisionInput input, IpPeriodRecordFacts facts)
     {
         ArgumentNullException.ThrowIfNull(input);
         return facts.RenewalId == input.RenewalId && facts switch
         {
             IpPeriodCloseFacts close => input.Entry == IpRenewalDecisionEntry.PersonClose && close.Outcome == input.Outcome,
-            IpTrueOutcomeFacts answer => input.Entry == IpRenewalDecisionEntry.Correction && answer.TrueOutcome == input.Outcome
+            IpTrueOutcomeFacts answer => input.Entry == (answer.StatementNotTrustedCode is null ? IpRenewalDecisionEntry.Correction : IpRenewalDecisionEntry.UntrustedCorrection)
+                                         && answer.TrueOutcome == input.Outcome
                                          && answer.StatementId == input.StatementId
                                          && input.Reason is { } reason && answer.ReasonHash == IpPeriodCloseRecords.HashOf(reason),
             _ => false,
@@ -768,6 +780,36 @@ internal static class IpRenewalDecisionRules
         };
     }
 
+    /// <summary>
+    /// Why an administrator's true outcome cannot answer a statement that is not trusted; null when it can. Nothing that statement's record says is used: its id
+    /// must be the one computed from <paramref name="row"/> as it was read here, which a person can have closed. It is still not trusted, for the same reason as
+    /// when the answer was recorded.
+    /// </summary>
+    internal static string? UntrustedStatementProblem(IpMistakeStatements statements, IpTrueOutcomeFacts answer, IpRenewalDecisionRow row, int period)
+    {
+        ArgumentNullException.ThrowIfNull(statements);
+        ArgumentNullException.ThrowIfNull(answer);
+        ArgumentNullException.ThrowIfNull(row);
+        if (statements.InForce.FirstOrDefault(s => s.StatementId == answer.StatementId) is not { } stated)
+            return StatementNotInForceCode;
+        if (stated.Trusted)
+            return StatementTrustedCode;
+        if (StatementIdOf(row, answer.RightId, period) != answer.StatementId)
+            return StatementNotTrustedCode;
+        return stated.NotTrustedCode == answer.StatementNotTrustedCode ? null : ChangedCode;
+    }
+
+    /// <summary>The Decision Record id of a statement "closed by mistake" about <paramref name="row"/> as it is now, computed from the row alone; null when the row
+    /// holds no outcome that a person can close with, or was read without its <c>createdon</c>.</summary>
+    internal static Guid? StatementIdOf(IpRenewalDecisionRow row, Guid rightId, int period)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        var outcome = IpRenewalDecisionKey.OutcomeText(row.Outcome);
+        return row.CreatedOn is { } created && IpRenewalDecisionKey.PersonCloseOutcomes.Contains(outcome)
+            ? new IpMistakeStatementFacts(row.Id, rightId, row.DesignItemId, period, IpRenewalDecisionKey.ToStoredSecond(created), outcome, row.DecidedOn).RecordId
+            : null;
+    }
+
     /// <summary>Whether a series has a period after <paramref name="period"/>: another row that covers a higher one, a block through its last period. Its
     /// outcome does not matter.</summary>
     internal static bool HasLaterPeriod(IReadOnlyList<(int Period, IpRenewalDecisionRow Row)> series, Guid renewalId, int period) =>
@@ -787,7 +829,7 @@ internal static class IpRenewalDecisionRules
     /// verified record's confirmed-by (never a payload value), as for a person's close and a true outcome; the outcome entry takes none.
     /// <paramref name="nowUtc"/> is W5's clock (the
     /// lapse-date close, task 064g, judged office-local). <paramref name="skippedThroughPeriod"/> is the skip limit of the right's reinstatements, for the
-    /// outcome entry (<see cref="AsksSkipLimit"/>) and a person's close. <paramref name="record"/> is the trusted record's facts, for a person's close and a
+    /// outcome entry (<see cref="AsksSkipLimit"/>), a person's close and a true outcome Abandoned. <paramref name="record"/> is the trusted record's facts, for a person's close and a
     /// true outcome.
     /// </summary>
     internal static IpRenewalDecisionVerdict Decide(
@@ -803,7 +845,8 @@ internal static class IpRenewalDecisionRules
             IpRenewalDecisionEntry.Outcome => DecideOutcome(input, row, skippedThroughPeriod),
             IpRenewalDecisionEntry.PersonClose when record is IpPeriodCloseFacts close && decider is { } by =>
                 DecidePersonClose(close, row, by, skippedThroughPeriod),
-            IpRenewalDecisionEntry.Correction when record is IpTrueOutcomeFacts answer && decider is { } by => DecideCorrection(input, answer, row, by),
+            IpRenewalDecisionEntry.Correction or IpRenewalDecisionEntry.UntrustedCorrection when record is IpTrueOutcomeFacts answer && decider is { } by =>
+                DecideCorrection(input, answer, row, by, nowUtc, skippedThroughPeriod),
             _ => IpRenewalDecisionVerdict.Refuse(PayloadInvalidCode),
         };
     }
@@ -911,14 +954,21 @@ internal static class IpRenewalDecisionRules
         });
     }
 
+    /// <summary>Whether a person can close the period: no outcome or on hold, no Abandon as its current decision, no lapse, and not left behind by a
+    /// reinstatement (<see cref="IpRenewalHistory.IsSkipped"/>).</summary>
+    internal static bool TakesPersonClose(IpRenewalDecisionRow row, int? skippedThroughPeriod)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        return !IsAbandoned(row) && !IsDecisionClosed(row) && !IpRenewalHistory.IsSkipped(row, skippedThroughPeriod);
+    }
+
     /// <summary>
-    /// A person's close. Only an open period takes one: no outcome or on hold, no Abandon as its current decision, no lapse, and not left behind by a
-    /// reinstatement (<see cref="IpRenewalHistory.IsSkipped"/>). The record must be of the row as it stands, else the row moved after the record was made:
+    /// A person's close. Only a period that <see cref="TakesPersonClose"/> takes one. The record must be of the row as it stands, else the row moved after the record was made:
     /// <see cref="ChangedCode"/>.
     /// </summary>
     private static IpRenewalDecisionVerdict DecidePersonClose(IpPeriodCloseFacts close, IpRenewalDecisionRow row, Guid by, int? skippedThroughPeriod)
     {
-        if (IsAbandoned(row) || IsDecisionClosed(row) || IpRenewalHistory.IsSkipped(row, skippedThroughPeriod))
+        if (!TakesPersonClose(row, skippedThroughPeriod))
             return IpRenewalDecisionVerdict.Refuse(DecisionClosedCode);
         if (close.PriorOutcome != IpRenewalDecisionKey.OutcomeText(row.Outcome) || close.PriorDecision != IpRenewalDecisionKey.PriorText(row.Decision)
             || StoredOn(close.PriorDecidedOn) != StoredOn(row.DecidedOn) || close.DueDate != row.DueDate
@@ -931,13 +981,18 @@ internal static class IpRenewalDecisionRules
     }
 
     /// <summary>
-    /// The true outcome of a period stated as closed by mistake, the statement's own checks done (<see cref="StatementProblem"/>). It is written whatever the
-    /// row's outcome is, the same one included: the later decided-on is what ends the statement (<see cref="IpClosedByMistakeRules"/>).
+    /// The true outcome of a period stated as closed by mistake, the statement's own checks done (<see cref="StatementProblem"/>,
+    /// <see cref="UntrustedStatementProblem"/>). It is written whatever the
+    /// row's outcome is, the same one included: the later decided-on is what ends the statement (<see cref="IpClosedByMistakeRules"/>). Abandoned moves the right
+    /// to "Will lapse", but not for a period that a reinstatement left behind (<see cref="IpRenewalHistory.IsSkipped"/>): the right was reinstated after it.
     /// </summary>
-    private static IpRenewalDecisionVerdict DecideCorrection(IpRenewalDecisionInput input, IpTrueOutcomeFacts answer, IpRenewalDecisionRow row, Guid by)
+    private static IpRenewalDecisionVerdict DecideCorrection(
+        IpRenewalDecisionInput input, IpTrueOutcomeFacts answer, IpRenewalDecisionRow row, Guid by, DateTime nowUtc, int? skippedThroughPeriod)
     {
         if (input.Reason is { Length: > IpRenewalDecisionInput.ReasonMaxLength })
             return IpRenewalDecisionVerdict.Refuse(PayloadInvalidCode);
+        if (answer.PaidOn > IpOfficeLocalDate.LatestToday(new DateTimeOffset(nowUtc, TimeSpan.Zero)))
+            return IpRenewalDecisionVerdict.Refuse(PaidDateInFutureCode);
         if (!IsAfterRow(answer.DecidedOnToWrite, row))
             return IpRenewalDecisionVerdict.Refuse(ChangedCode);
 
@@ -954,7 +1009,8 @@ internal static class IpRenewalDecisionRules
             columns[PipelineColumn] = new OptionSetValue((int)PipelineAbandoned);
         }
 
-        return new IpRenewalDecisionVerdict(IpRenewalDecisionVerdictKind.Write, WrittenCode, columns, WillLapse: abandoned);
+        return new IpRenewalDecisionVerdict(
+            IpRenewalDecisionVerdictKind.Write, WrittenCode, columns, WillLapse: abandoned && !IpRenewalHistory.IsSkipped(row, skippedThroughPeriod));
     }
 
     /// <summary>What a person's close and a true outcome both write.</summary>

@@ -75,7 +75,7 @@ public sealed partial class IpRenewalDecisionWriterTests
         Option(Row, "sprk_outcome").Should().Be(stored);
         Row.GetAttributeValue<EntityReference>("sprk_decidedbyid").Id.Should().Be(Ben);
         Row.GetAttributeValue<DateTime>("sprk_decidedon").Should().BeAfter(before.GetAttributeValue<DateTime>("sprk_decidedon"));
-        Row.GetAttributeValue<DateTime?>("sprk_paidon").Should().Be(truth == Paid ? new DateTime(2026, 5, 20) : null, "only Paid has a paid date");
+        Row.GetAttributeValue<DateTime?>("sprk_paidon").Should().Be(truth == Paid ? new DateTime(2026, 5, 1) : null, "only Paid has a paid date");
         Option(Row, "sprk_pipeline").Should().Be(truth == Paid ? IpRenewalDecisionRules.PipelinePaidAwaitingReceipt : null);
         foreach (var column in new[] { "sprk_decision", "sprk_decisionactor", "sprk_decisionreason" })
             Row.GetAttributeValue<object>(column).Should().BeEquivalentTo(before.GetAttributeValue<object>(column), column);
@@ -120,6 +120,32 @@ public sealed partial class IpRenewalDecisionWriterTests
 
             verdict.Kind.Should().Be(IpRenewalDecisionVerdictKind.Write);
             verdict.WillLapse.Should().Be(outcome == Abandoned, outcome);
+        }
+    }
+
+    /// <summary>The right was reinstated after that period, so its true outcome Abandoned is recorded and says nothing about the right now.</summary>
+    [Theory]
+    [InlineData(null, null, true)]
+    [InlineData(3, null, true)]
+    [InlineData(4, null, false)]
+    [InlineData(5, null, false)]
+    [InlineData(4, 2, true)] // the row covers periods 4 and 5
+    [InlineData(5, 2, false)]
+    public void Abandoned_ForAPeriodAReinstatementLeftBehind_IsWritten_AndNeverMovesTheRightToWillLapse(int? skippedThrough, int? covers, bool willLapse)
+    {
+        var facts = Answer(IpPeriodCloseSamples.Mistake(Right), Abandoned);
+        var row = new IpRenewalDecisionRow { Id = Renewal, PeriodNumber = 4, PeriodsCovered = covers, Outcome = IpFactCodes.OutcomePaidOtherChannel };
+
+        foreach (var input in new[]
+                 {
+                     IpRenewalDecisionInput.ForCorrection(Renewal, Abandoned, facts.StatementId, facts.RecordId, Why, "1"),
+                     IpRenewalDecisionInput.ForUntrustedStatement(Renewal, Abandoned, facts.StatementId, facts.RecordId, Why, "1"),
+                 })
+        {
+            var verdict = IpRenewalDecisionRules.Decide(input, row, Ben, At.UtcDateTime, skippedThrough, facts);
+
+            (verdict.Kind, verdict.WillLapse).Should().Be((IpRenewalDecisionVerdictKind.Write, willLapse));
+            verdict.Columns["sprk_outcome"].Should().Be(new OptionSetValue((int)IpFactCodes.OutcomeAbandoned));
         }
     }
 
@@ -520,11 +546,13 @@ public sealed partial class IpRenewalDecisionWriterTests
     [InlineData(NotPayable)]
     public async Task WhileAStatementIsInForce_NoOtherEntryWritesTheRow(string closed)
     {
-        await ClosedByMistake(closed);
+        var statement = await ClosedByMistake(closed);
         _confirmation.Known.Add((Task4, Right, 4));
         _time.Advance(TimeSpan.FromDays(1));
         var closeAgain = CloseFacts(NotPayable, Ben) with { PriorOutcome = "NONE" };
         Recorded(closeAgain);
+        var administrators = Answer(statement, Paid) with { StatementNotTrustedCode = IpPeriodCloseRecords.ChangedCode };
+        Recorded(administrators);
         var sent = _transactions.Count;
         var before = Copy(Row);
 
@@ -544,6 +572,12 @@ public sealed partial class IpRenewalDecisionWriterTests
                 ],
                 IpRenewalDecisionEntry.PersonClose => [() => SendClose(closeAgain)],
                 IpRenewalDecisionEntry.Correction => [],
+                // The administrator's entry answers only a statement that is not trusted; this one is.
+                IpRenewalDecisionEntry.UntrustedCorrection =>
+                [
+                    () => Writer().RecordOutcomeOfUntrustedStatementAsync(
+                        IpRenewalDecisionInput.ForUntrustedStatement(Renewal, Paid, statement.RecordId, administrators.RecordId, Why, Row.RowVersion), CancellationToken.None),
+                ],
                 _ => throw new InvalidOperationException($"{entry} is not covered: it must not write decided-on while a statement is in force."),
             };
             foreach (var call in calls)

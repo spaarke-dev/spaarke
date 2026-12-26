@@ -119,7 +119,15 @@ public class EventSealTests
     {
         Assert.Equal(EventSeal.Compute(Bare), EventSeal.Compute(Bare with
         {
-            IntentKey = "", RuleKey = "", RuleVersion = "", ReleaseId = "", ContentHash = "", MemberKey = "", BlockId = "", ClosureGroup = "", TypeCode = "",
+            IntentKey = "",
+            RuleKey = "",
+            RuleVersion = "",
+            ReleaseId = "",
+            ContentHash = "",
+            MemberKey = "",
+            BlockId = "",
+            ClosureGroup = "",
+            TypeCode = "",
             OfficeTimeZone = "",
         }));
         Assert.Equal(EventSeal.Compute(Bare), EventSeal.Compute(Bare with { EngineRight = Guid.Empty }));

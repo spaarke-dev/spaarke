@@ -52,12 +52,12 @@ public sealed partial class IpReinstatementTests
         var access = new IpBaseDateChange.WriteAccess(_probe.Object, "caller-token");
 
         NotAvailable(await IpStageChange.PreviewReinstatementAsync(
-            RightId, "2026-12-01", _caller, _appOnly.Object, access, _log, "trace-064", CancellationToken.None, new FakeTimeProvider(Now), resolve));
+            RightId, "2026-12-01", _caller, _appOnly.Object, access, Mistakes, _log, "trace-064", CancellationToken.None, new FakeTimeProvider(Now), resolve));
         OnlyTheRightWasRead();
 
         _caller.Reads.Clear();
         NotAvailable(await IpStageChange.ReinstateAsync(
-            RightId, JsonSerializer.SerializeToElement(Body()), _caller, _appOnly.Object, access, _log, "trace-064", CancellationToken.None,
+            RightId, JsonSerializer.SerializeToElement(Body()), _caller, _appOnly.Object, access, Mistakes, _log, "trace-064", CancellationToken.None,
             new FakeTimeProvider(Now), _writer, Confirmed, resolve, _bffUsers.Keys.ToHashSet()));
         OnlyTheRightWasRead();
         NothingWrittenOrRaised();

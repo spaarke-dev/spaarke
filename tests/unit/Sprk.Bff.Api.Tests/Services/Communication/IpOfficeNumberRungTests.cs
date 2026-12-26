@@ -203,6 +203,24 @@ public class IpOfficeNumberRungTests
         fromElsewhere.Should().BeEmpty();
     }
 
+    /// <summary>A number whose own office the text names is that office's only: the sender's office is for a number that names none.</summary>
+    [Theory]
+    [InlineData("US Patent No. 1,234,567 is cited.")]
+    [InlineData("U.S. Pat. No. 1,234,567 B2 is cited.")]
+    public async Task ANumberThatNamesItsOffice_IsNeverReadAsTheSendersOffice(string body)
+    {
+        var ep = AddRight(EpOffice, reg: "1234567");
+
+        (await Evaluate(Mail(body, from: "examiner@epo.org"))).Should().BeEmpty("no US right has the number");
+
+        var us = AddRight(UsOffice, reg: "1234567");
+        (await Evaluate(Mail(body, from: "examiner@epo.org"))).Should().ContainSingle().Which.Target!.Id.Should().Be(us.Id);
+
+        // Must not fire: a number that names no office, in the same mail, still takes the sender's.
+        (await Evaluate(Mail(body + " See Patent No. 1,234,567.", from: "examiner@epo.org")))
+            .Select(m => m.Target!.Id).Should().BeEquivalentTo([us.Id, ep.Id]);
+    }
+
     // ── Negatives ────────────────────────────────────────────────────────────────
 
     [Fact]

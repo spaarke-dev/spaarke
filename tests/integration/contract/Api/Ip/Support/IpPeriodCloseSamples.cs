@@ -50,7 +50,7 @@ internal static class IpPeriodCloseSamples
     {
         var of = statement ?? Mistake();
         var paid = outcome == IpRenewalDecisionKey.OutcomePaid;
-        return new(of.RenewalId, of.RightId, of.DesignItemId, of.PeriodNumber, of.RecordId, outcome, paid ? paidOn ?? new DateOnly(2026, 5, 20) : null,
+        return new(of.RenewalId, of.RightId, of.DesignItemId, of.PeriodNumber, of.RecordId, outcome, paid ? paidOn ?? new DateOnly(2026, 5, 1) : null,
             paid ? IpPeriodCloseRecords.HashOf(reference) : null, person ?? Person, IpPeriodCloseRecords.HashOf(reason))
         { DecidedOnToWrite = toWrite };
     }

@@ -60,27 +60,27 @@ public sealed class IpIdentityDerivation : IRowDerivation
         switch (IpIdentityRules.Plan(RowOf(row), refs))
         {
             case IpRuleStep.Derived derived:
-            {
-                var proposed = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
-                foreach (var (column, value) in derived.Values.ToColumns())
                 {
-                    var supplied = row.GetMergedValue(column);
-                    if (RowSupply.IsSupplied(supplied))
+                    var proposed = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var (column, value) in derived.Values.ToColumns())
                     {
-                        if (!string.Equals(supplied as string, value as string, StringComparison.Ordinal))
+                        var supplied = row.GetMergedValue(column);
+                        if (RowSupply.IsSupplied(supplied))
                         {
-                            return DerivationResult.Reject(IpRefusalCodes.IdentityInvalid, column,
-                                "The row's identity column differs from the one its numbers, office and filing type derive.");
+                            if (!string.Equals(supplied as string, value as string, StringComparison.Ordinal))
+                            {
+                                return DerivationResult.Reject(IpRefusalCodes.IdentityInvalid, column,
+                                    "The row's identity column differs from the one its numbers, office and filing type derive.");
+                            }
+                        }
+                        else if (value is not null)
+                        {
+                            proposed[column] = value;
                         }
                     }
-                    else if (value is not null)
-                    {
-                        proposed[column] = value;
-                    }
-                }
 
-                return proposed.Count == 0 ? DerivationResult.None : DerivationResult.Propose(proposed);
-            }
+                    return proposed.Count == 0 ? DerivationResult.None : DerivationResult.Propose(proposed);
+                }
 
             case IpRuleStep.Decided { Finding: { } finding }:
                 return DerivationResult.Reject(finding.Code, null, finding.Detail);
