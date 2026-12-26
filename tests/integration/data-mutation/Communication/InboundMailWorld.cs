@@ -328,6 +328,15 @@ internal sealed class InboundMailWorld
         _versions[row.Id] = ++_version;
     }
 
+    /// <summary>The record the index job files a document's chunks under when it runs now: the real rule, over this world's rows.</summary>
+    public async Task<string?> IndexParentAsync(PostUploadIndexingRequest job)
+    {
+        if (job.ParentEntity is not null)
+            return $"sent with the job: {job.ParentEntity.EntityId}";
+        var decision = await TestDocumentIndexParentResolver.Over(_dataverse).DecideAsync(job.DocumentId, CancellationToken.None);
+        return decision.RowUnreadable ? "row unreadable" : decision.Parent?.EntityId;
+    }
+
     /// <summary>A person files the email to <paramref name="matter"/>, whose records <paramref name="team"/> owns.</summary>
     public void Refile(Guid matter, Guid team) => Change(Communication,
         ("sprk_regardingmatter", new EntityReference("sprk_matter", matter)), ("sprk_regardingrecordid", matter.ToString("D")),

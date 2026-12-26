@@ -275,6 +275,7 @@ Options class: `CommunicationOptions` (`Configuration/CommunicationOptions.cs`)
 |---------|---------|----------|----------|-------------|
 | `Communication:DefaultMailbox` | -- | Env Var | No | Default sender mailbox |
 | `Communication:ArchiveContainerId` | -- | Env Var | Yes, for inbound mail | SPE container for the files and .eml archive of emails without a container of their own. Without it such an inbound email is filed but its job ends dead-lettered as unfinished |
+| `Communication:OwnershipHoldAlertUserIds` | `[]` | Env Var | Recommended for inbound mail | Dataverse user ids of the administrators who are told when an inbound email is held, has missing files, or is not in Spaarke. When empty, the Error in the log and the dead-lettered message are the only signs |
 | `Communication:WebhookNotificationUrl` | -- | Env Var | Yes | Public HTTPS callback URL for Graph webhooks |
 | `Communication:WebhookClientState` | -- | Key Vault | Yes | Graph-native subscription validation secret (returned during Graph subscription challenge — separate from HMAC signing) |
 | `Communication:WebhookSigningKey` | -- | Key Vault | **Yes (Auth v2 Phase C)** | HMAC-SHA256 key for Graph webhook signature validation. Generate via `openssl rand -base64 48`. See [`auth-deployment-setup.md`](auth-deployment-setup.md) §3-§4. |

@@ -369,7 +369,7 @@ public class ServerSendMarkerTests
 
         dv.Verify(d => d.CreateCommunicationRaceProofAsync(It.IsAny<Entity>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Once,
             "the communication row is captured either way");
-        var attachmentStepRan = scoped.Requested.Contains(typeof(Sprk.Bff.Api.Services.Dataverse.DocumentIndexParentResolver));
+        var attachmentStepRan = scoped.Requested.Contains(typeof(Sprk.Bff.Api.Services.Email.IEmailAttachmentProcessor));
         var archiveStepRan = scoped.Requested.Contains(typeof(Sprk.Bff.Api.Infrastructure.Graph.SpeFileStore));
         attachmentStepRan.Should().Be(!skipped, "attachment documents are filed unless this server sent exactly these files");
         archiveStepRan.Should().Be(!skipped, "the .eml is archived unless this server sent exactly these files");

@@ -101,6 +101,9 @@ internal sealed class InboundRun
         return new Guid(bytes, bigEndian: true);
     }
 
+    /// <summary>An earlier delivery of the job did not succeed.</summary>
+    public bool IsRetry { get; init; }
+
     private string MarkerKey(string marker) => $"{KeyFor(GraphMessageId)}:{marker}";
 
     public Task<bool> HasAsync(string marker, CancellationToken ct) =>

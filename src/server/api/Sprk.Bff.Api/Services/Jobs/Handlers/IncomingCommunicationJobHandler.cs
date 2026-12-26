@@ -106,7 +106,7 @@ public class IncomingCommunicationJobHandler : IJobHandler
 
             // Delegate to processor — GUID-to-email resolution is handled inside the processor
             // via subscription-based matching (shared mailboxes can't be resolved via Graph Users API)
-            await _processor.ProcessAsync(mailboxIdentifier, messageId, payload.SubscriptionId, ct, job.JobId);
+            await _processor.ProcessAsync(mailboxIdentifier, messageId, payload.SubscriptionId, ct, job.JobId, isRetry: job.DeliveryCount > 1);
 
             stopwatch.Stop();
             _logger.LogInformation(

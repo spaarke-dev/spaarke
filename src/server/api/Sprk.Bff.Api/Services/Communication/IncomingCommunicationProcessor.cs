@@ -135,17 +135,22 @@ public sealed class IncomingCommunicationProcessor
     /// <param name="subscriptionId">Graph subscription ID from the notification (used to resolve the correct account).</param>
     /// <param name="ct">Cancellation token.</param>
     /// <param name="jobId">The job of this delivery (part of the lock's owner).</param>
+    /// <param name="isRetry">An earlier delivery of the job did not succeed.</param>
     /// <remarks>
     /// #2625: a run finishes what an earlier run started. The whole run holds a lock and leaves markers (<see cref="InboundRun"/>); a
     /// row whose run did not finish is resumed (<see cref="ResumeAsync"/>). A failure after the row exists, and a file that could not
     /// be stored, end the run with an <see cref="InboundEmailUnfinishedException"/>, so the job is retried and never reports success.
     /// </remarks>
     public async Task ProcessAsync(
-        string mailboxEmail, string graphMessageId, string? subscriptionId = null, CancellationToken ct = default, Guid jobId = default)
+        string mailboxEmail, string graphMessageId, string? subscriptionId = null, CancellationToken ct = default, Guid jobId = default,
+        bool isRetry = false)
     {
         // IIdempotencyService is Scoped; the run keeps its scope. None (a bare test host): no lock and no markers.
         using var runScope = _scopeFactory.CreateScope();
-        var run = new InboundRun(runScope.ServiceProvider.GetService<IIdempotencyService>(), graphMessageId, jobId, _logger);
+        var run = new InboundRun(runScope.ServiceProvider.GetService<IIdempotencyService>(), graphMessageId, jobId, _logger)
+        {
+            IsRetry = isRetry,
+        };
         await run.AcquireAsync(ct);
         try
         {
@@ -304,8 +309,8 @@ public sealed class IncomingCommunicationProcessor
             // #2625: the message left the mailbox before its run finished. No retry brings it back. Any other 404 is about the
             // mailbox, says nothing about the message, and is retried.
             _logger.LogError(
-                "Inbound email {CommunicationId} cannot be finished: its message is no longer in the mailbox. Files that are not "
-                + "stored yet stay missing. GraphMessageId: {GraphMessageId}",
+                "Inbound email {CommunicationId} cannot be finished: its message is no longer in the mailbox. What is not done yet "
+                + "(files, filing, thread) stays undone. GraphMessageId: {GraphMessageId}",
                 run.CommunicationId, graphMessageId);
             await AlertAdministratorsAsync(InboundAlert.MessageGone, graphMessageId, run.CommunicationId, missingFiles: 0, ct);
             await run.MarkAsync(InboundRun.Finished);
@@ -464,7 +469,7 @@ public sealed class IncomingCommunicationProcessor
             communicationId, graphMessageId);
 
         await CompleteAsync(
-            new InboundMail(run, account, message, mailboxEmail, envelope, communicationId, verifiedServerSend, owner, Resumed: false),
+            new InboundMail(run, account, mailboxEmail, envelope, communicationId, verifiedServerSend, owner, Resumed: false) { Message = message },
             // ── Steps 4.5 and 4.6 (with 4.6b) ──
             async mail =>
             {
@@ -478,8 +483,12 @@ public sealed class IncomingCommunicationProcessor
     /// <param name="VerifiedServerSend"><see langword="null"/>: a resumed run that no longer knows its first run's answer.</param>
     /// <param name="Owner">The owner the row was given (a resumed run: the row's present owner).</param>
     private sealed record InboundMail(
-        InboundRun Run, CommunicationAccount? Account, Message Message, string Mailbox, NormalizedMessage Envelope,
-        Guid CommunicationId, bool? VerifiedServerSend, RecordOwnerResolution Owner, bool Resumed);
+        InboundRun Run, CommunicationAccount? Account, string Mailbox, NormalizedMessage Envelope,
+        Guid CommunicationId, bool? VerifiedServerSend, RecordOwnerResolution Owner, bool Resumed)
+    {
+        /// <summary>Not public: a Graph type (ADR-007).</summary>
+        internal required Message Message { get; init; }
+    }
 
     /// <summary>
     /// The steps after the row, for a first run and a resumed one alike (#2625). What must not run twice carries a marker of its own;
@@ -490,7 +499,8 @@ public sealed class IncomingCommunicationProcessor
     /// holds nothing else of the email back.</exception>
     private async Task CompleteAsync(InboundMail mail, Func<InboundMail, Task<InboundMail>> fileAndThread, CancellationToken ct)
     {
-        var (run, _, message, mailboxEmail, envelope, communicationId, _, _, _) = mail;
+        var (run, _, mailboxEmail, envelope, communicationId, _, _, _) = mail;
+        var message = mail.Message;
         var graphMessageId = run.GraphMessageId;
         ct.ThrowIfCancellationRequested();
         await run.RenewAsync(ct);
@@ -667,8 +677,9 @@ public sealed class IncomingCommunicationProcessor
 
         await CompleteAsync(
             new InboundMail(
-                run, account, message, mailboxEmail, _messageNormalizer.Normalize(message, CommunicationDirection.Incoming),
-                communicationId, verifiedServerSend, owner, Resumed: true),
+                run, account, mailboxEmail, _messageNormalizer.Normalize(message, CommunicationDirection.Incoming),
+                communicationId, verifiedServerSend, owner, Resumed: true)
+            { Message = message },
             mail => FileAndThreadOnResumeAsync(mail, ct),
             ct);
     }
@@ -681,7 +692,8 @@ public sealed class IncomingCommunicationProcessor
     /// </summary>
     private async Task<InboundMail> FileAndThreadOnResumeAsync(InboundMail mail, CancellationToken ct)
     {
-        var (run, account, message, mailboxEmail, envelope, communicationId, verifiedServerSend, _, _) = mail;
+        var (run, account, mailboxEmail, envelope, communicationId, verifiedServerSend, _, _) = mail;
+        var message = mail.Message;
         var graphMessageId = run.GraphMessageId;
         var row = await ReadCommunicationAsync(communicationId, ResumeColumns, ct);
 
@@ -885,7 +897,9 @@ public sealed class IncomingCommunicationProcessor
                 return false;
         }
 
-        _logger.LogInformation(
+        // On a retry an earlier delivery failed, so the row may be unfinished with its markers lost.
+        _logger.Log(
+            run.IsRetry ? LogLevel.Warning : LogLevel.Information,
             "Duplicate detected for GraphMessageId {GraphMessageId}; no run of it is known to be unfinished. Skipping.",
             run.GraphMessageId);
         return false;
@@ -935,14 +949,9 @@ public sealed class IncomingCommunicationProcessor
     /// as created). <paramref name="decided"/> only when the row answers without an owner. A fault propagates: nothing is created under
     /// an email whose owner is not known.
     /// </summary>
-    private async Task<RecordOwnerResolution> PresentOwnerAsync(
+    private Task<RecordOwnerResolution> PresentOwnerAsync(
         Guid communicationId, RecordOwnerResolution decided, CancellationToken ct) =>
-        (await ReadCommunicationAsync(communicationId, ["ownerid"], ct)).GetAttributeValue<EntityReference>("ownerid") switch
-        {
-            null => decided,
-            { LogicalName: "team" } team => RecordOwnerResolution.Owned(team.Id),
-            _ => RecordOwnerResolution.Unchanged("the email is not owned by a team"),
-        };
+        RecordOwnerResolution.OfStoredRowAsync(_genericEntityService, "sprk_communication", communicationId, decided, ct);
 
     /// <summary>The host is stopping: not a failure of the email. The delivery is redelivered and resumes.</summary>
     private static bool IsStopping(Exception ex, CancellationToken ct) =>
@@ -1613,7 +1622,8 @@ public sealed class IncomingCommunicationProcessor
     /// </summary>
     private async Task<StoredFiles> StoreFilesAsync(InboundMail mail, CancellationToken ct)
     {
-        var (run, account, message, mailboxEmail, _, communicationId, verifiedServerSend, owner, _) = mail;
+        var (run, account, mailboxEmail, _, communicationId, verifiedServerSend, owner, _) = mail;
+        var message = mail.Message;
         var graphMessageId = run.GraphMessageId;
 
         if (verifiedServerSend is null)
@@ -1743,8 +1753,9 @@ public sealed class IncomingCommunicationProcessor
     /// <summary>The name an attachment came with; without one, its place in the email's list.</summary>
     private static string OwnNameOf(FileAttachment attachment, int index) => attachment.Name ?? $"attachment_{index + 1}";
 
-    /// <summary>One attachment of the plan. <paramref name="StoredName"/> is <see langword="null"/> when the file is filtered out.</summary>
-    private sealed record PlannedAttachment(FileAttachment Attachment, string FileName, string? StoredName, string DocumentName);
+    /// <summary>The names of the attachment at the same place in the list. <paramref name="StoredName"/> is <see langword="null"/> when the
+    /// file is filtered out.</summary>
+    private sealed record PlannedAttachment(string FileName, string? StoredName, string DocumentName);
 
     /// <summary>
     /// #2625: the names the email's attachments are stored under, decided over the whole list, so every run gives a file the same name
@@ -1770,7 +1781,7 @@ public sealed class IncomingCommunicationProcessor
             var fileName = OwnNameOf(attachments[index], index);
             if (isFiltered(index))
             {
-                plan.Add(new PlannedAttachment(attachments[index], fileName, StoredName: null, fileName));
+                plan.Add(new PlannedAttachment(fileName, StoredName: null, fileName));
                 continue;
             }
 
@@ -1782,7 +1793,7 @@ public sealed class IncomingCommunicationProcessor
             // Review F1-b: a suffixed name past the 200-character column is not written (truncating would cut the suffix).
             var documentName = SpeUploadPath.AttachmentDocumentName(
                 fileName, storedName, ownNameCounts.TryGetValue(fileName, out var occurrences) && occurrences > 1, maxLength: 200);
-            plan.Add(new PlannedAttachment(attachments[index], fileName, storedName, documentName));
+            plan.Add(new PlannedAttachment(fileName, storedName, documentName));
         }
 
         return plan;
@@ -1874,17 +1885,6 @@ public sealed class IncomingCommunicationProcessor
             "Processing {Count} file attachments for incoming communication {CommunicationId}",
             fileAttachments.Count, communicationId);
 
-        // FR-D1 / FR-06: resolve the RAG grounding key ONCE for this communication — every attachment
-        // shares the same regarding, so resolving inside the per-attachment enqueue would refetch it N times.
-        // Task 177: the shared index-parent rule (the record that governs the communication) is Scoped.
-        ParentEntityContext? parentEntity;
-        using (var parentScope = _scopeFactory.CreateScope())
-        {
-            parentEntity = await RegardingParentEntityMapper.ResolveAsync(
-                _genericEntityService, parentScope.ServiceProvider.GetService<DocumentIndexParentResolver>(),
-                communicationId, _logger, ct);
-        }
-
         // Which files are filtered out, then the plan. A file whose filter answer is not known is planned both ways, and only the
         // files whose names are the same either way are stored in this run.
         var filtered = new bool?[fileAttachments.Count];
@@ -1918,7 +1918,8 @@ public sealed class IncomingCommunicationProcessor
 
         for (var index = 0; index < plan.Count; index++)
         {
-            var (attachment, fileName, storedName, documentName) = plan[index];
+            var attachment = fileAttachments[index];
+            var (fileName, storedName, documentName) = plan[index];
             if (storedName is null)
             {
                 continue; // filtered out
@@ -2026,6 +2027,7 @@ public sealed class IncomingCommunicationProcessor
                     if (stored is null && attachmentDocumentId is null)
                     {
                         owner = await PresentOwnerAsync(communicationId, owner, ct);
+                        await EnsureContainerUnchangedAsync(communicationId, driveId, "attachment processing", ct);
 
                         // Create sprk_document record for the attachment (mirrors outbound pattern)
                         var attachmentDoc = new DataverseEntity("sprk_document")
@@ -2058,8 +2060,7 @@ public sealed class IncomingCommunicationProcessor
                 await EnqueueDocumentAnalysisAsync(stored.DocumentId, communicationId, ct);
                 if (stored.ItemId is not null && stored.DriveId is not null)
                 {
-                    // Grounding resolved once above.
-                    await EnqueueRagIndexingAsync(stored.DriveId, stored.ItemId, stored.DocumentId, fileName, communicationId, parentEntity, ct);
+                    await EnqueueRagIndexingAsync(stored.DriveId, stored.ItemId, stored.DocumentId, fileName, communicationId, ct);
                 }
 
                 ct.ThrowIfCancellationRequested(); // the enqueues swallow a stop; the next run then repeats them
@@ -2354,6 +2355,21 @@ public sealed class IncomingCommunicationProcessor
     }
 
     /// <summary>
+    /// #2625: just before a document is created over an item in <paramref name="driveId"/>: the email's container is still that one. When
+    /// the email was refiled since the container was chosen, no document is created: the file counts as missing and the next run stores
+    /// it in the container of the present filing. A scope of its own, because the resolver remembers its reads.
+    /// </summary>
+    private async Task EnsureContainerUnchangedAsync(Guid communicationId, string driveId, string operation, CancellationToken ct)
+    {
+        using var scope = _scopeFactory.CreateScope();
+        if (!string.Equals(
+                await ResolveContainerForContentAsync(scope, communicationId, operation, ct), driveId, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("The email was refiled to another container while its file was being stored.");
+        }
+    }
+
+    /// <summary>
     /// What the operator can do about a permanent refusal (<see cref="IsPermanentContainerRefusal"/>), for its log line.
     /// spaarke-ip-module-r1 task 032c (uac-r2 review item 4): a SECURE IP family has no container to resolve until per-family
     /// containers (option 2b) exist, so its line says that rather than "resolve the secure record's container".
@@ -2504,6 +2520,7 @@ public sealed class IncomingCommunicationProcessor
             if (stored is null)
             {
                 owner = await PresentOwnerAsync(communicationId, owner, ct);
+                await EnsureContainerUnchangedAsync(communicationId, driveId, ".eml archival", ct);
 
                 // Create sprk_document record linking to the archived file
                 var document = ArchivedEmlDocument(message, emlResult.FileName, communicationId, itemId, driveId, owner);
@@ -2526,16 +2543,7 @@ public sealed class IncomingCommunicationProcessor
         // Enqueue RAG indexing for semantic search (best-effort)
         if (stored.ItemId is not null && stored.DriveId is not null)
         {
-            // FR-D1 / FR-06: resolve the grounding key for the archived .eml (single doc, one resolve).
-            // Task 177: the shared index-parent rule (the record that governs the communication) is Scoped.
-            ParentEntityContext? parentEntity;
-            using (var parentScope = _scopeFactory.CreateScope())
-            {
-                parentEntity = await RegardingParentEntityMapper.ResolveAsync(
-                    _genericEntityService, parentScope.ServiceProvider.GetService<DocumentIndexParentResolver>(),
-                    communicationId, _logger, ct);
-            }
-            await EnqueueRagIndexingAsync(stored.DriveId, stored.ItemId, stored.DocumentId, emlResult.FileName, communicationId, parentEntity, ct);
+            await EnqueueRagIndexingAsync(stored.DriveId, stored.ItemId, stored.DocumentId, emlResult.FileName, communicationId, ct);
         }
 
         ct.ThrowIfCancellationRequested(); // the enqueues swallow a stop; the next run then repeats them
@@ -2683,7 +2691,7 @@ public sealed class IncomingCommunicationProcessor
     /// </summary>
     private async Task EnqueueRagIndexingAsync(
         string driveId, string itemId, Guid documentId, string fileName,
-        Guid communicationId, ParentEntityContext? parentEntity, CancellationToken ct)
+        Guid communicationId, CancellationToken ct)
     {
         var tenantId = _configuration["TENANT_ID"] ?? _configuration["AzureAd:TenantId"] ?? "";
 
@@ -2695,10 +2703,9 @@ public sealed class IncomingCommunicationProcessor
             FileSizeBytes: null,
             ContentType: null,
             DocumentId: documentId.ToString(),
-            // FR-D1 / FR-06: the communication's resolved regarding, resolved ONCE per communication by
-            // the caller (avoids a per-attachment refetch) so matter-scoped RAG returns this correspondence
-            // (was null). Best-effort/non-fatal (NFR-04): null when no representable regarding is set.
-            ParentEntity: parentEntity,
+            // The index parent is decided from the document's own row when the job runs (DocumentIndexParentResolver; a document
+            // that names no record gets its email's, FR-D1 / FR-06).
+            ParentEntity: null,
             Source: "InboundEmail",
             CorrelationId: communicationId.ToString("N"));
 
@@ -2792,7 +2799,7 @@ public sealed class IncomingCommunicationProcessor
         /// <summary>The email is filed; whether its processing finished could not be read, to the last try.</summary>
         StateUnknown,
 
-        /// <summary>The email is filed; its message left the mailbox before its processing finished.</summary>
+        /// <summary>The email has a row; its message left the mailbox before its processing finished.</summary>
         MessageGone,
 
         /// <summary>The email is filed; nothing of it was stored, because it is no longer known whether this server sent it.</summary>
@@ -2847,8 +2854,9 @@ public sealed class IncomingCommunicationProcessor
                 "An inbound email is in Spaarke, but whether it is complete could not be read. Resubmit its message from the ingestion "
                 + "queue's dead-letter to finish it."),
             InboundAlert.MessageGone => (
-                "Inbound email may have missing files",
-                "An inbound email is filed, but its message left the mailbox before its processing finished, so files of it may be missing."),
+                "Inbound email not finished",
+                "An inbound email is in Spaarke, but its processing did not finish: its message left the mailbox before that. Its files, "
+                + "filing or thread may be missing."),
             InboundAlert.ServerSendUnknown => (
                 "Inbound email filed without its files",
                 "An inbound email is filed, but none of its files were stored: it is no longer known whether Spaarke sent it itself. "

@@ -490,6 +490,21 @@ public sealed class InboundMailResumeTests
     }
 
     [Fact]
+    public async Task InternalOnly_IsNotLowered_WhenTheResumeCreatesTheThread()
+    {
+        var world = new InboundMailWorld();
+        world.EndAfter("create sprk_communication", RunEnd.ProcessDies);
+        await world.DeliverAsync();
+        world.Change(world.Communication, ("sprk_isinternalonly", true)); // a person
+
+        world.Restart();
+        (await world.DeliverAsync(2)).Status.Should().Be(JobStatus.Completed);
+
+        world.ThreadRequests.Should().ContainSingle("the resume gave the email its thread");
+        world.Communication.GetAttributeValue<bool>("sprk_isinternalonly").Should().BeTrue();
+    }
+
+    [Fact]
     public async Task AThreadCreatedOnAResume_IsPrivate_WhenTheEmailIsUnderAServiceRequest()
     {
         var world = new InboundMailWorld { Match = null };
@@ -587,6 +602,64 @@ public sealed class InboundMailResumeTests
         world.Has(InboundRun.Finished).Should().BeTrue();
     }
 
+    // ── The record a file is found under in the index: decided from the document's own row when the job runs ────────
+
+    [Fact]
+    public async Task AnEmailRefiledWhileItsFilesAreStored_HasEachFileIndexedUnderItsOwnDocumentsRecord()
+    {
+        var world = new InboundMailWorld();
+        world.During = operation =>
+        {
+            if (operation == "enqueue index" && world.IndexJobs.Count == 0) world.Refile(OtherMatter, UnitTeam);
+            return Task.CompletedTask;
+        };
+
+        (await world.DeliverAsync()).Status.Should().Be(JobStatus.Completed);
+
+        world.IndexJobs.Should().HaveCount(4);
+        foreach (var job in world.IndexJobs.Skip(1))
+            (await world.IndexParentAsync(job)).Should().Be(OtherMatter.ToString());
+    }
+
+    [Fact]
+    public async Task ADocumentAPersonRefiledOnItsOwn_KeepsItsRecordInTheIndex_WhenTheResumeQueuesItAgain()
+    {
+        var world = WithoutBrief(new InboundMailWorld());
+        await world.DeliverAsync();
+        var document = world.Document("report.pdf");
+        foreach (var link in document.Attributes.Where(a => a.Value is EntityReference { LogicalName: "sprk_matter" }).Select(a => a.Key).ToList())
+            world.Change(document, (link, null));
+        world.Change(document, ("sprk_matter", new EntityReference("sprk_matter", OtherMatter)));
+        world.Cache.Lose("file:");
+        world.IndexJobs.Clear();
+
+        world.Fault = null;
+        (await world.DeliverAsync(2)).Status.Should().Be(JobStatus.Completed);
+
+        var again = world.IndexJobs.Single(j => j.DocumentId == document.Id.ToString());
+        (await world.IndexParentAsync(again)).Should().Be(OtherMatter.ToString());
+    }
+
+    [Fact]
+    public async Task ADocumentOfAnEmailThatIsNotResolved_IsIndexedUnderTheEmailsRecord()
+    {
+        var world = new InboundMailWorld { Match = null };
+        world.EndAfter("create sprk_communication", RunEnd.ProcessDies);
+        await world.DeliverAsync();
+        world.Change(world.Communication,
+            ("sprk_regardingmatter", new EntityReference("sprk_matter", Matter)),
+            ("sprk_associationstatus", new OptionSetValue(Sprk.Bff.Api.Services.Communication.Engine.AssociationStatusCodes.PendingReview)));
+
+        world.Restart();
+        (await world.DeliverAsync(2)).Status.Should().Be(JobStatus.Completed);
+
+        world.Documents.Should().HaveCount(4).And.OnlyContain(
+            d => !d.Attributes.Values.OfType<EntityReference>().Any(r => r.LogicalName == "sprk_matter"), "such an email files no document");
+        world.IndexJobs.Should().HaveCount(4);
+        foreach (var job in world.IndexJobs)
+            (await world.IndexParentAsync(job)).Should().Be(Matter.ToString());
+    }
+
     // ── Containers ─────────────────────────────────────────────────────────────────────────────────────────────────
 
     [Fact]
@@ -601,6 +674,45 @@ public sealed class InboundMailResumeTests
         world.Pointers.RetrieveFault = null;
         (await world.DeliverAsync(2)).Status.Should().Be(JobStatus.Completed);
         StoredFiles(world).Should().HaveCount(4);
+    }
+
+    [Theory]
+    [InlineData("brief.docx")]
+    [InlineData(".eml")]
+    public async Task AnEmailRefiledDuringAnUpload_GetsNoDocumentOverTheEarlierContainer_AndTheNextRunStoresTheFile(string file)
+    {
+        var world = new InboundMailWorld();
+        world.During = operation =>
+        {
+            if (operation.StartsWith("upload", StringComparison.Ordinal) && operation.EndsWith(file, StringComparison.Ordinal)
+                && world.Communication.GetAttributeValue<EntityReference>("sprk_regardingmatter")?.Id != SecureMatter)
+                world.Refile(SecureMatter, SecureTeam);
+            return Task.CompletedTask;
+        };
+
+        (await world.DeliverAsync()).Status.Should().Be(JobStatus.Failed);
+        var left = world.Files.Items.Single(i => i.Drive == ArchiveDrive && i.Name.EndsWith(file, StringComparison.Ordinal));
+        world.Documents.Should().NotContain(d => d.GetAttributeValue<string>("sprk_graphitemid") == left.Id);
+
+        (await world.DeliverAsync(2)).Status.Should().Be(JobStatus.Completed);
+        world.Documents.Should().HaveCount(4);
+        var stored = world.Files.Items.Single(i => i.Drive == SecureDrive && i.Name.EndsWith(file, StringComparison.Ordinal));
+        world.Documents.Should().ContainSingle(d => d.GetAttributeValue<string>("sprk_graphitemid") == stored.Id);
+        world.Log.Should().Contain(l => l.Level == LogLevel.Warning && l.Text.Contains("was begun in another container"));
+    }
+
+    [Theory]
+    [InlineData(1, LogLevel.Information)]
+    [InlineData(2, LogLevel.Warning)]
+    public async Task ARowWithoutMarkers_IsLeftAlone_AndARetryThatFindsOneWarns(int delivery, LogLevel level)
+    {
+        var world = new InboundMailWorld();
+        world.Seed(new Entity("sprk_communication", Guid.NewGuid()) { ["sprk_graphmessageid"] = GraphId });
+
+        (await world.DeliverAsync(delivery)).Status.Should().Be(JobStatus.Completed);
+
+        world.Files.Items.Should().BeEmpty();
+        world.Log.Should().Contain(l => l.Level == level && l.Text.Contains("no run of it is known to be unfinished"));
     }
 
     [Fact]
