@@ -227,6 +227,12 @@ public partial class RouteAuthorizationGuardTests
             + "(owner ruling 2026-12-23: it moves the caller's own reminder only), \"write\" for suppress and override (no Read, an absent row or a probe fault: the uniform 404; "
             + "Read without Write: 403). The person a snooze belongs to is the systemuserid the first filter resolved, never the request's (spaarke-rules-engine-r1 #4473). "
             + "401/403/404 proven by tests/integration/auth/Rules/ReminderRequestAuthTests.cs."),
+        new GovernedFile("Api/Rules/RulesReviewQueueEndpoints.cs", Scope.GroupGated,
+            "/api/rules/review-queue: the docket candidate review queue (spaarke-rules-engine-r1 task 501, FR-28, FR-29). The list, the card and the four dispositions "
+            + "are internal users only (RequireInternalCallerAsync). The card adds RequireReadableCandidate (the caller reads the candidate's right, else the uniform 404) "
+            + "reassign and dismiss RequireWritableCandidate (also the caller's Write on that right: Read without Write is 403), confirm and correct RequireConfirmableCandidate (also the event create check and every fact value readable); the list checks each candidate in its "
+            + "handler path (HandlerDecisions); the labelled-example export is administrators only (AdminOnlyRoutes). 401/403/404 proven by "
+            + "tests/integration/auth/Rules/ReviewQueueAuthTests.cs."),
         new GovernedFile("Api/Rules/RulesClosuresEndpoints.cs", Scope.GroupGated,
             "/api/rules/tasks/{taskId}/close, /api/rules/tasks/{taskId}/confirm and /api/rules/tasks/close-bulk — internal users only (CallerExternality.ClassifyCallerAsync; a contact, a flagged or "
             + "unresolvable caller or a lookup fault is 403), then the caller's own Write on each Task: the close and the confirm carry RecordRouteAccessAuthorizationFilter(\"write\", "
@@ -1575,7 +1581,9 @@ public partial class RouteAuthorizationGuardTests
     // (above) and master's two (AgentProfileEndpoints.cs, RulesReminderSweepEndpoints.cs). Union: 168 + 5 + 2 = 175. Both sides' rows are kept.
     // 172 / 175 -> 177 (2026-12-26, merge of master 85c236d745 into spaarke-data-onboarding-r1). Both sides stood on 170: this branch's two
     // onboarding files (above) and the IP module's five. 170 + 2 + 5 = 177. Both sides' rows are kept.
-    private const int ExpectedEndpointFileCount = 177;
+    // 177 -> 178 (2026-12-26, spaarke-rules-engine-r1 task 501, FR-29). Net +1: Api/Rules/RulesReviewQueueEndpoints.cs ADDED --
+    // /api/rules/review-queue under the /api/rules group (the candidate review queue). Classified by GovernedFiles.
+    private const int ExpectedEndpointFileCount = 178;
 
     // =============================================================================================
     // THE CREDITED ALLOW-LIST — the only attachment forms Rule A credits as a per-resource decision
@@ -1700,6 +1708,17 @@ public partial class RouteAuthorizationGuardTests
             + "(DataverseAuthorizationFilter.cs:128-148) — the correct decision for SCHEMA routes, which serve no record."),
 
         // ---- added at the task-167 integration (2026-10-05), from the fix tasks' ledger inputs; each filter read ----
+        new CreditedForm("RequireReadableCandidate", "Services/Rules/Intake/ReviewQueue/CandidateAuthorization.cs",
+            "Reads the route's candidate and asks ICandidateAccess.CanCallerReadAsync on its right, as the caller (CandidateAuthorization.cs:93-106); no candidate, "
+            + "an unreadable right and a check that faults (the check throws, this filter denies) are the uniform 404 (spaarke-rules-engine-r1 task 501)."),
+        new CreditedForm("RequireWritableCandidate", "Services/Rules/Intake/ReviewQueue/CandidateAuthorization.cs",
+            "The read decision of RequireReadableCandidate, then the caller's Write on the candidate's right (sprk_iprights) with "
+            + "RecordRouteAccessAuthorizationFilter.DecideRouteRecordAsync over CallerRecordAccessProbe (CandidateAuthorization.cs:108-124): Read without Write is "
+            + "403, anything else not allowed the uniform 404 (spaarke-rules-engine-r1 task 501)."),
+        new CreditedForm("RequireConfirmableCandidate", "Services/Rules/Intake/ReviewQueue/CandidateAuthorization.cs",
+            "The decision of RequireWritableCandidate, then the ordinary event create's own (RecordRouteAccessAuthorizationFilter.DecideDeclaredTargetAsync: "
+            + "prvCreatesprk_Event and Read + AppendTo on the right, 403), then every stored fact value, and each fact a correction names with a span, readable "
+            + "by the caller (CandidateFactVisibility; 403 rules.review.source_withheld): CandidateAuthorization.cs:133-164 (spaarke-rules-engine-r1 task 501)."),
         new CreditedForm("AddAnalysisRecordAuthorizationFilter", "Api/Filters/AnalysisAuthorizationFilter.cs",
             "Task 162 (was NonDeciding): AnalysisAccess mode resolves the analysis-read rule (ResolveAnalysisReadTargetsAsync) "
             + "and hands it to FinanceAuthorizationFilter (AnalysisAuthorizationFilter.cs:382-401, :860-879) — Read on EVERY "
@@ -2278,6 +2297,14 @@ public partial class RouteAuthorizationGuardTests
             {
                 "GET /api/rules/reports/by-version",
             }),
+        new AdminOnlyGroup("Api/Rules/RulesReviewQueueEndpoints.cs", SystemAdminPolicy,
+            "The labelled-example export of corrected docket candidates (spaarke-rules-engine-r1 task 501): codes, channels, method, band, confidence, fact names and "
+            + "which fields changed, with no identifier or value; SystemAdmin, narrowed by the docketing administrator marker (RequireDocketingAdministrator). "
+            + "401/403 proven by tests/integration/auth/Rules/ReviewQueueAuthTests.cs.",
+            new[]
+            {
+                "GET /api/rules/review-queue/labelled-examples",
+            }),
         new AdminOnlyGroup("Api/Platform/KeylessProofEndpoints.cs", KeylessProofRole,
             "PROVISIONING AUTOMATION behind the Provisioning.KeylessProof application role (no user acts): L2's acceptance gate "
             + "(H13) asks the stamp's BFF to prove one managed-identity call per Azure service. Status and timing only — no "
@@ -2610,6 +2637,12 @@ public partial class RouteAuthorizationGuardTests
             "spaarke-rules-engine-r1 task 420: the route names a family; its members are listed as the caller (IFamilyMemberSource) and each member right is read as the caller, so a member the caller cannot read is omitted. The right is first read as the caller (TimelineService.cs:179, FactCaller.ForUser: an unreadable right is the uniform 404, "
             + "before any event is read), then its recorded events through IDataverseUserClient as the caller (ActualEventReader.cs:153, row security decides: an event the "
             + "caller cannot read is in no entry; their refusal is 403). Nothing is written. 401/403/404 are proven by TimelineAuthTests."),
+        new HandlerDecision("GET /api/rules/review-queue", "ListReviewQueue", "ICandidateAccess", new[] { "ReviewQueueService.ListAsync" },
+            "spaarke-rules-engine-r1 task 501: the list names no record. ReviewQueueService.ListAsync asks ICandidateAccess.CanCallerReadAsync, as the caller, for a "
+            + "candidate's right before the candidate is shown (ReviewQueueService.cs:101). A candidate of an unreadable right is left out with no count or flag; a "
+            + "continuation is returned only when a further readable candidate was found or the row budget ended the reading. The check throws on a fault and the "
+            + "list denies that right: its candidates are left out and the page says it is incomplete; 503 when no check answered. "
+            + "Proven by tests/integration/auth/Rules/ReviewQueueAuthTests.cs."),
         new HandlerDecision("POST /api/ai/rag/send-to-index", "SendToIndex", "AuthorizationService", Array.Empty<string>(),
             "Every body DocumentId is authorized as the caller "
             + "(AuthorizationService.GetCallerRecordAccessAsync, RagEndpoints.cs:765) before any read, and the "
@@ -3394,6 +3427,8 @@ public partial class RouteAuthorizationGuardTests
         "IDataversePrivilegeChecker",    // DataverseAuthorizationFilter: entity-level Read privilege (schema routes)
         "WorkspaceLayoutService",        // owner-scoped layout lookups, deny on mismatch
         "CallerRecordAccessProbe",       // OBO RetrievePrincipalAccess, fails closed
+        "ICandidateAccess",              // spaarke-rules-engine-r1 task 501: whether the caller can read a docket candidate's right. Only its
+                                         // caller check (CanCallerReadAsync) counts, not the named-user one; it throws on a fault and callers deny
         "IntakeApprovalService",         // spaarke-intake-pipeline-r1 task 017: AuthorizeAsync asks CallerRecordAccessProbe (Read AND Write
                                          // on the request), then owning-team membership and the caller's own contact; every fault denies
         "OnboardingCapabilityAuthority", // spaarke-data-onboarding-r1 task 036c: WhoAmI through CallerRecordAccessProbe over the caller's

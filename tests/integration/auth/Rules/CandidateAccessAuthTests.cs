@@ -66,8 +66,8 @@ public sealed class CandidateAccessAuthTests
 
         var results = new[]
         {
-            await dispositions.ConfirmAsync(hidden.Id, caller, Cand.Person, "c", CancellationToken.None),
-            await dispositions.CorrectAsync(hidden.Id, new CandidateCorrectionRequest("US.PAT.OA.FINAL.MAILED", null, null), caller, Cand.Person, "c", CancellationToken.None),
+            await dispositions.ConfirmAsync(hidden.Id, hidden.Version, caller, Cand.Person, "c", CancellationToken.None),
+            await dispositions.CorrectAsync(hidden.Id, hidden.Version, new CandidateCorrectionRequest("US.PAT.OA.FINAL.MAILED", null, null), caller, Cand.Person, "c", CancellationToken.None),
             await dispositions.DismissAsync(hidden.Id, caller, Cand.Person, CancellationToken.None),
             await dispositions.ReassignAsync(hidden.Id, Cand.Reviewer, caller, CancellationToken.None),
         };
