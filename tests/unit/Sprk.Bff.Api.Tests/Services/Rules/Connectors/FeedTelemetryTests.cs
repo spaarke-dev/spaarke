@@ -11,20 +11,22 @@ using OpenTelemetry.Trace;
 using Sprk.Bff.Api.Infrastructure.DI;
 using Sprk.Bff.Api.Services.Rules.Connectors;
 using Sprk.Bff.Api.Services.Rules.Connectors.Odp;
+using Sprk.Bff.Api.Services.Rules.Connectors.Tsdr;
 using Xunit;
 using static Sprk.Bff.Api.Tests.Services.Rules.Connectors.FeedWorld;
-using static Sprk.Bff.Api.Tests.Services.Rules.Connectors.Odp.OdpWorld;
 
-namespace Sprk.Bff.Api.Tests.Services.Rules.Connectors.Odp;
+namespace Sprk.Bff.Api.Tests.Services.Rules.Connectors;
 
 /// <summary>
-/// spaarke-rules-engine-r1 task 502: what outgoing-request tracing records of the office calls. Real HttpClient calls over a loopback
+/// spaarke-rules-engine-r1 tasks 502 and 503: what outgoing-request tracing records of the office calls. Real HttpClient calls over a loopback
 /// listener, with the OpenTelemetry HTTP instrumentation. The number is invented.
 /// </summary>
-public class OdpTelemetryTests
+public class FeedTelemetryTests
 {
-    [Fact]
-    public async Task No_exported_activity_carries_the_application_number_and_other_hosts_are_traced_as_before()
+    [Theory]
+    [InlineData(OdpClient.HttpClientName, "http://api.uspto.gov/")]
+    [InlineData(TsdrClient.HttpClientName, "http://tsdrapi.uspto.gov/")]
+    public async Task No_exported_activity_carries_the_office_number_and_other_hosts_are_traced_as_before(string feed, string address)
     {
         using var listener = new LoopbackNotFound();
         var exported = new ConcurrentQueue<Activity>();
@@ -38,14 +40,16 @@ public class OdpTelemetryTests
             .AddHttpClientInstrumentation(o => o.FilterHttpRequestMessage = r => r.RequestUri!.Host != "filtered.example.test")
             .AddProcessor(new Collect(exported)));
         services.AddRulesModule();
-        services.AddHttpClient(OdpClient.HttpClientName, client => client.BaseAddress = new Uri("http://api.uspto.gov/"))
+        services.AddHttpClient(feed, client => client.BaseAddress = new Uri(address))
             .ConfigurePrimaryHttpMessageHandler(listener.Handler);
         services.AddHttpClient("another").ConfigurePrimaryHttpMessageHandler(listener.Handler);
         using var provider = services.BuildServiceProvider();
         provider.GetRequiredService<TracerProvider>();
 
-        var fetch = await provider.GetRequiredService<OdpClient>()
-            .GetTransactionsAsync(WatchedNumber, SentinelKey, TimeSpan.Zero, CancellationToken.None);
+        ConnectorRequest request = feed == TsdrClient.HttpClientName
+            ? provider.GetRequiredService<TsdrClient>().GetStatusAsync
+            : provider.GetRequiredService<OdpClient>().GetTransactionsAsync;
+        var fetch = await request(WatchedNumber, SentinelKey, TimeSpan.Zero, CancellationToken.None);
         using var other = provider.GetRequiredService<IHttpClientFactory>().CreateClient("another");
         using var first = await other.GetAsync("http://other.example.test/records/502-other");
         using var second = await other.GetAsync("http://filtered.example.test/records/502-filtered");

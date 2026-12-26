@@ -4,6 +4,7 @@ using OpenTelemetry.Instrumentation.Http;
 using Spaarke.Scheduling;
 using Sprk.Bff.Api.Services.Rules.Connectors;
 using Sprk.Bff.Api.Services.Rules.Connectors.Odp;
+using Sprk.Bff.Api.Services.Rules.Connectors.Tsdr;
 
 namespace Sprk.Bff.Api.Infrastructure.DI;
 
@@ -11,8 +12,9 @@ namespace Sprk.Bff.Api.Infrastructure.DI;
 // ADR-036 IScheduledJobs (never a hand-rolled timer, ADR-052). Registered here only (ADR-010). Each office has its options, client and job; the
 // rest is shared. No Sprk.Connect code (owner decision for 502).
 //
-// FLAG (ADR-018). Rules:Connectors:Odp:Enabled, default false: a run reads nothing, fetches no key and sends nothing. The schedule is also
-// registered DISABLED. The tenant kill switches (killSwitches.engine and killSwitches.usptoOdpPoller) must allow it too.
+// FLAGS (ADR-018). Rules:Connectors:Odp:Enabled and Rules:Connectors:Tsdr:Enabled, default false: a run reads nothing, fetches no key and sends
+// nothing. The schedules are also registered DISABLED. The tenant kill switches (killSwitches.engine and killSwitches.usptoOdpPoller or
+// killSwitches.usptoTsdrPoller) must allow it too.
 //
 // Placement (CLAUDE.md section 10, design 16.3): the BFF; the candidate intake, the rules store, the Dataverse identity and the scheduler lease
 // live here.
@@ -25,17 +27,25 @@ public static partial class RulesModule
             .ValidateOnStart();
         services.AddSingleton<IValidateOptions<OdpPollerOptions>, OdpPollerOptionsValidator>();
 
+        services.AddOptions<TsdrPollerOptions>()
+            .Configure<IConfiguration>((options, configuration) => BindWhenEnabled(configuration.GetSection(TsdrPollerOptions.SectionName), options))
+            .ValidateOnStart();
+        services.AddSingleton<IValidateOptions<TsdrPollerOptions>, TsdrPollerOptionsValidator>();
+
         services.TryAddSingleton(TimeProvider.System);
 
         AddOfficeTransport(services, OdpClient.HttpClientName, OdpClient.BaseAddress);
+        AddOfficeTransport(services, TsdrClient.HttpClientName, TsdrClient.BaseAddress);
 
         // Singletons: each is the serial queue of the environment's key for its office.
         services.AddSingleton<OdpClient>();
+        services.AddSingleton<TsdrClient>();
         services.AddScoped<ConnectorCursorStore>();
         services.AddScoped<ConnectorPoller>();
         services.AddScoped<WatchedRightReader>();
         services.AddScoped<ConnectorPollService>();
         services.AddScheduledJob<OdpPollerJob>(OdpPollerJob.DefaultCronSchedule, enabled: false);
+        services.AddScheduledJob<TsdrPollerJob>(TsdrPollerJob.DefaultCronSchedule, enabled: false);
     }
 
     /// <summary>The other settings are read only when the flag asks for the connector: a bad value in one that is off cannot stop the host.</summary>
