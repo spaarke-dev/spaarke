@@ -185,6 +185,11 @@ Describe 'the number of retried tests (information only)' {
         Get-Verdict $c | Should -Be 'fail'
         Get-Retried $c | Should -BeNullOrEmpty
     }
+    It 'cannot turn a pass into a fail when it cannot be written' {
+        $c = New-Case; New-Trx $c.P1 @((T Save Failed)); New-Trx $c.P2 @((T Save Passed))
+        New-Item -ItemType Directory -Force -Path (Join-Path $c.Root 'verdict' 'retried-v.txt') | Out-Null
+        Get-Verdict $c | Should -Be 'pass'
+    }
     It 'is summed over the shards, and never changes the result' {
         Get-AggregateOutput @{} | Should -Be 'result=pass;retried=0'
         Get-AggregateOutput @{ 'retried-verdict-Debug-a.txt' = '1'; 'retried-verdict-Debug-c.txt' = '2' } | Should -Be 'result=pass;retried=3'
