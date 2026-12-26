@@ -884,7 +884,8 @@ public sealed class ScheduledJobHost : BackgroundService
                     "{JobKind} '{JobId}' completed runId={RunId} success={Success} processedItems={ProcessedItems} duration={DurationMs}ms attempt={Attempt}",
                     jobKind, jobId, context.RunId, result.Success, result.ProcessedItems, (long)result.Duration.TotalMilliseconds, attempt);
 
-                return result;
+                // A job may catch the cancellation and return its own result: it keeps that result, marked as cancelled.
+                return !result.Success && runToken.IsCancellationRequested ? result with { Cancelled = true } : result;
             }
             catch (OperationCanceledException) when (runToken.IsCancellationRequested)
             {
@@ -919,7 +920,9 @@ public sealed class ScheduledJobHost : BackgroundService
             Success: false,
             ErrorMessage: lastException?.Message ?? "Job exhausted retries with no captured exception",
             ProcessedItems: null,
-            Duration: overallSw.Elapsed);
+            Duration: overallSw.Elapsed,
+            // The last attempt can end in another exception because the run was stopped.
+            Cancelled: runToken.IsCancellationRequested);
     }
 
     private static JobRunResult Cancelled(Stopwatch sw, string message)

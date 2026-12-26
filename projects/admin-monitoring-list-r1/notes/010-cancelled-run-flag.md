@@ -1,28 +1,14 @@
 # Task 010: cancelled run flag
 
-## What is in place
+`ScheduledJobHost` sets `JobRunResult.Cancelled` in two places:
 
-`JobRunResult.Cancelled` is set by `ScheduledJobHost` in its private `Cancelled(...)` helper, as the task's constraint says. The helper is reached when a run is stopped before an attempt, during a retry delay, or when the job lets the cancellation exception reach the host.
+1. In its private `Cancelled(...)` helper: the run is stopped before an attempt, during a retry delay, or the job lets the cancellation exception reach the host.
+2. In `ExecuteWithRetryAsync`, on an unsuccessful result of a run whose token is cancelled.
 
-## Departure from the task goal
+## Departure from the task as written
 
-The goal says every cancelled run is marked. A job that catches the cancellation itself and returns its own result never reaches the helper, so that run has `Success = false` and `Cancelled = false`. Found by reading the code; no test drives one of these jobs.
+The task named the helper as the only place. Reading the jobs showed 14 that catch the cancellation and return their own unsuccessful result, so the helper is never reached. A restart or a lost lease during one of them would have counted as a failed run (FR-08). The second place covers them, and also a last attempt that ends in another exception because the run was stopped. The job's status and message stay as they were, and no job class changes (FR-10).
 
-Jobs that do this today (all return `Success = false`):
+A job that succeeds although the run was being stopped is not marked: it is a success.
 
-`MembershipReconciliationJob`, `PlaybookSchedulerJob`, `CommunicationThreadFilingSweepJob`, `EmailArchiveCommunicationLinkSweepJob`, `EmailDocumentFilingAlignmentJob`, `CoreAncestorStampReconciliationJob`, `AssignedAccessReconciliationJob`, `ExternalAccessReconciliationJob`, `GrantExpiryReminderJob`, `IdentityLinkReconciliationJob`, `NoAccessShareReconciliationJob`, `RecordRuleSetRetireJob`, `RecordRepairPassJob`, `TodoAssigneeOwnerReconciliationJob`.
-
-Effect on FR-08 (task 014): a restart or a lost lease during one of these runs would count as a failed run.
-
-## Proposed change (not made)
-
-In `ScheduledJobHost.ExecuteWithRetryAsync`, after `handler.ExecuteAsync` returns:
-
-```csharp
-if (runToken.IsCancellationRequested && !result.Success)
-{
-    result = result with { Cancelled = true };
-}
-```
-
-It keeps the job's status and message and changes no job class (FR-10). It adds a second place that sets the flag, so the task's constraint would need to allow it.
+Accepted limit: a real failure that ends in the same moment as a stop is marked as cancelled. The next run of the job reports it.

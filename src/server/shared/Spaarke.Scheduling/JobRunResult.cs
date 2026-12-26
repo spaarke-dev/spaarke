@@ -31,7 +31,8 @@ namespace Spaarke.Scheduling;
 /// instance already dispatched this occurrence (ADR-036 A1 rule 1). Surfaced as status <c>"Skipped"</c>, not a failure.
 /// </param>
 /// <param name="Cancelled">
-/// Set by the host, never by a job: the run was stopped by host shutdown, a lost lease or a manual-run cancel. The
+/// Set by the host, never by a job: the run did not succeed and was stopped by host shutdown, a lost lease or a
+/// manual-run cancel, also when the job caught the cancellation and returned its own result. The
 /// recorded status and message stay those of a failed run; a reader that must tell the two apart reads this flag.
 /// </param>
 public record JobRunResult(
