@@ -115,11 +115,8 @@ No office host was contacted by this task. Shapes come from a third-party mirror
 
 ## Verification
 
-- `dotnet test tests/unit/Sprk.Bff.Api.Tests --filter FullyQualifiedName~Services.Rules`: 6471 passed, 0 failed. No test calls an office host.
+- `dotnet test tests/unit/Sprk.Bff.Api.Tests --filter FullyQualifiedName~Services.Rules`: 6492 passed, 0 failed. No test calls an office host.
 - Break-and-restore checks: each behaviour was taken out once and turned a test red.
-- Publish size (framework-dependent Release, `Compress-Archive` Optimal, PDBs included, fresh worktrees at short paths):
-  merge-base `85c236d745` 45.181 MB, this change 45.201 MB, delta +0.020 MB; 185 files on both sides. Measured before the review fixes,
-  which add no package.
+- Publish size (BFF hygiene §10, NFR-01): merge base `9aad3e9ac4` 45.44 MB, branch `07893ec7f7` 45.48 MB, **+0.04 MB** (185 files both). `dotnet publish -c Release`, framework-dependent linux-x64, `Compress-Archive -CompressionLevel Optimal`, PDBs included, each side from a fresh worktree.
 - `dotnet list package --vulnerable --include-transitive`: no vulnerable packages.
-- ArchTests and the full suite: not run by this task (run by the coordinating session).
-- No ArchTest baseline or job census row was needed by any edit here; if the guards say otherwise, that is still open.
+- Complete unit tests and ArchTests: the pull request's checks.
