@@ -63,7 +63,7 @@ public sealed class ReleaseRulesAuthTests : IClassFixture<RulesHostFixture>
         page.GetProperty("top").GetInt32().Should().Be(2);
         page.GetProperty("items").GetArrayLength().Should().Be(2);
         Names(page.GetProperty("items")[0]).Should().Equal(
-            "ruleKey", "version", "title", "ruleType", "jurisdictions", "ipTypes", "trigger", "stage", "assurance", "assuranceLabel", "effectiveFrom", "effectiveTo", "sourceCount");
+            "ruleKey", "version", "title", "ruleType", "jurisdictions", "ipTypes", "trigger", "triggers", "stage", "assurance", "assuranceLabel", "effectiveFrom", "effectiveTo", "sourceCount");
         Names(page.GetProperty("facets")).Should().Equal("jurisdictions", "ipTypes", "ruleTypes", "triggers", "stages");
         Names(page.GetProperty("facets").GetProperty("jurisdictions")[0]).Should().Equal("value", "count");
         body.Should().NotContain("\"members\"").And.NotContain("\"outcomes\"", "the list is slim: no rule body");
@@ -190,7 +190,7 @@ public sealed class ReleaseRulesAuthTests : IClassFixture<RulesHostFixture>
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         Names(rule).Should().Equal(
-            "releaseId", "versionLabel", "ruleKey", "version", "title", "ruleType", "jurisdictions", "ipTypes", "trigger", "stage", "assurance", "assuranceLabel",
+            "releaseId", "versionLabel", "ruleKey", "version", "title", "ruleType", "jurisdictions", "ipTypes", "trigger", "triggers", "stage", "assurance", "assuranceLabel",
             "effectiveFrom", "effectiveTo", "contentHash", "explanation", "sources");
         rule.GetProperty("releaseId").GetString().Should().Be(RulesReleaseFiles.ReleaseId);
         rule.GetProperty("ruleKey").GetString().Should().Be("US-PAT-OA-NONFINAL");
@@ -242,6 +242,40 @@ public sealed class ReleaseRulesAuthTests : IClassFixture<RulesHostFixture>
         (await ErrorCodeOf(list)).Should().Be("rules.release.store_unavailable");
         rule.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
         (await ErrorCodeOf(rule)).Should().Be("rules.release.store_unavailable");
+    }
+
+    [Fact(DisplayName = "405ad: a rule with a list of triggers answers triggers and no trigger on both reads, and is found by its second code")]
+    public async Task ListOfTriggers_Contract()
+    {
+        var (bundle, manifest) = RulesReleaseFiles.WithTriggerList();
+        (await _fixture.Rig.ImportAsync(bundle, manifest)).Outcome.Should().Be(ReleaseImportOutcome.Applied);
+        using var client = _fixture.CreateCaller(["SystemAdmin"]);
+
+        var page = await PageAsync(client, RulesUrl + "?trigger=" + RulesReleaseFiles.ListTriggers[1]);
+        var rule = await PageAsync(client, RuleUrl(RulesReleaseFiles.ReleaseId, RulesReleaseFiles.ListRuleKey));
+
+        page.GetProperty("total").GetInt32().Should().Be(1);
+        foreach (var answer in new[] { page.GetProperty("items")[0], rule })
+        {
+            Names(answer).Should().NotContain("trigger");
+            answer.GetProperty("triggers").EnumerateArray().Select(t => t.GetString()).Should().Equal(RulesReleaseFiles.ListTriggers);
+        }
+    }
+
+    [Fact(DisplayName = "405ad (503): an applied release with a rule that holds a marker answers unknown_marker on both reads, and the detail names the rule and the kind")]
+    public async Task ReleaseWithAMarker_Is503WithItsCode()
+    {
+        await ImportAsync();
+        var (release, ruleKey) = RulesReleaseFiles.WithMarker("UnknownDomain");
+        _fixture.Rig.ReplaceStored(release);
+        using var client = _fixture.CreateCaller(["SystemAdmin"]);
+
+        foreach (var response in new[] { await client.GetAsync(RulesUrl), await client.GetAsync(RuleUrl(RulesReleaseFiles.ReleaseId, "US-PAT-OA-NONFINAL")) })
+        {
+            response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+            (await ErrorCodeOf(response)).Should().Be("rules.release.unknown_marker");
+            JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.GetProperty("detail").GetString().Should().Contain(ruleKey).And.Contain("UnknownDomain");
+        }
     }
 
     [Fact(DisplayName = "503: a file store that throws answers store_unavailable (a problem with a code, not the global 500) on both reads")]

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="038b" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>IP owner team provisioning: declared role file, control-plane embedded resource, H7c v3, owner-role table guard</title>
+    <phase>1 Patents end to end</phase>
+    <gate>A published SpaarkeMaster release carrying all 10 IP tables (owner hold, decisions.md 2026-12-12)</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Provisioning of an owner team and role on customer stamps; auth-relevant.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <effort>high</effort>
+    <parallel-group>W9</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <deps>038, SpaarkeMaster release</deps>
+    <tags>auth, provisioning, l2-controlplane, testing</tags>
+  </metadata>
+
+  <prompt>The provisioning half of task 038, split off on 2026-12-12 (uac-r2 + provisioning-r1). The scope, constraints and acceptance are in tasks/038-ip-owner-team.poml (constraints "038a/038b split" and "DEV-only run of the 038b script"); this file exists so the index row has a task file.</prompt>
+  <goal>$DeclaredRoleFiles, the control-plane EmbeddedResource, CustomerOwnerRoleSet, H7c ProcedureVersion 3 and the control-plane test updates, plus a guard (with a must-fire) that every table in a declared or embedded owner-role file has a SpaarkeMaster Entity.xml. Work is on local branch ip-r1/task-038b.</goal>
+
+  <constraints>
+    <constraint source="owner 2026-12-12">Merges to master only after a published SpaarkeMaster release carries all 10 IP tables; the L2 deploy waits until that release is on every H7c stamp. A DEV-only run of Set-CustomerOwnerTeams needs the owner's go at each step. No hand-made IP owner team anywhere.</constraint>
+  </constraints>
+
+  <acceptance-criteria>
+    <criterion>As in tasks/038-ip-owner-team.poml for 038b, accepted by uac-r2 and provisioning-r1.</criterion>
+  </acceptance-criteria>
+</task>

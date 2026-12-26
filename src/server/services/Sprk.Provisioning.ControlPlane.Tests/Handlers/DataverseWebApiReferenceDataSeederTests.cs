@@ -312,12 +312,13 @@ public sealed class DataverseWebApiReferenceDataSeederTests
         task.GetProperty("sprk_eventtypecode").GetString().Should().Be("TASK");
     }
 
-    // ---- ISS-045: the 17 grid configurations product code hard-codes by dev row id -------------------------------------
+    // ---- ISS-045: the 18 grid configurations product code hard-codes by row id -------------------------------------
 
     /// <summary>The ids External Access widgets, the BFF external-grant allow-list, the workspace widgets and the pages hard-code.</summary>
     private static readonly string[] HardCodedGridConfigurationIds =
     [
-        "113ad380-9e63-f111-ab0c-70a8a53ec687", "1cdd19d2-3964-f111-ab0c-7ced8ddc4cc6", "3019a06e-9b5e-f111-ab0c-7c1e521545d7",
+        "00000000-0000-4000-8000-000000005020", "113ad380-9e63-f111-ab0c-70a8a53ec687", "1cdd19d2-3964-f111-ab0c-7ced8ddc4cc6",
+        "3019a06e-9b5e-f111-ab0c-7c1e521545d7",
         "3af4102c-1092-f111-b8dc-7ced8ddc4a05", "3ff4102c-1092-f111-b8dc-7ced8ddc4a05", "403e5d37-cb94-f111-b8db-00224835447a",
         "42f4102c-1092-f111-b8dc-7ced8ddc4a05", "5294c28a-f078-f111-ab0e-7ced8ddc4a05", "583a2a33-1092-f111-b8dc-7ced8ddc4a05",
         "61711823-1092-f111-b8dc-7ced8ddc4a05", "97ee98e7-7a63-f111-ab0c-70a8a53ec687", "9c5b0ee7-7a63-f111-ab0c-000d3a4d8152",
@@ -379,7 +380,7 @@ public sealed class DataverseWebApiReferenceDataSeederTests
         var result = await BuildSeeder(fake, [grid]).SeedAsync(Input(), CancellationToken.None);
 
         result.Status.Should().Be(AppConfigSeederStatus.Ok, result.Diagnostic);
-        result.Diagnostic.Should().Contain("0 created").And.Contain("17 unchanged");
+        result.Diagnostic.Should().Contain("0 created").And.Contain("18 unchanged");
         fake.Posts.Should().BeEmpty();
     }
 

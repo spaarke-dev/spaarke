@@ -8,8 +8,10 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.ExternalAccess;
 using Sprk.Bff.Api.Services.Identity;
+using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Notifications;
 using Sprk.Bff.Api.Services.RecordCreation;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Tests.AccessControl;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Notify;
@@ -19,8 +21,9 @@ namespace Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Notify;
 /// the <see cref="Sprk.Bff.Api.Services.Rules.Execution.Core.OutcomeHandlerRegistry"/> (which builds every registered handler). In the host
 /// these are unconditional registrations of other modules (AnalysisServicesModule: OutboxService; NotificationsModule: the identity
 /// resolver and SignalRDeliveryService or its Null Object; ExternalAccessModule: ContactUserRepresentation; task 407b: OfficeModule's
-/// RecordCreationService, which the EmailDraft handler takes). Strict: a test that only
-/// resolves the registry calls none of them.
+/// RecordCreationService, which the EmailDraft handler takes; task 405a: IpModule's W3 IpRenewalPeriodWriter, which the RaiseRenewal handler
+/// takes; task 405b part 2: the CompletionActionEnqueuer it also takes, whose job queue and release store are the host's). Strict: a test that
+/// only resolves the registry calls none of them.
 /// </summary>
 internal static class NotifyHandlerStandIns
 {
@@ -34,6 +37,9 @@ internal static class NotifyHandlerStandIns
         services.AddScoped(_ => AssignedAccessTestDoubles.Representation(
             new AssignedAccessTestDoubles.FakeAssignedAccessStore(), Mock.Of<IContactIdentityStore>(MockBehavior.Strict)));
         services.TryAddScoped(_ => (RecordCreationService)RuntimeHelpers.GetUninitializedObject(typeof(RecordCreationService))); // never called
+        // Task 405a: never called; uninitialized, so no second W3 construction site exists even in a test (IpRenewalWriterConstructionGuardTests).
+        services.TryAddScoped(_ => (IpRenewalPeriodWriter)RuntimeHelpers.GetUninitializedObject(typeof(IpRenewalPeriodWriter)));
+        services.AddScoped(_ => (CompletionActionEnqueuer)RuntimeHelpers.GetUninitializedObject(typeof(CompletionActionEnqueuer))); // never called
         return services;
     }
 }

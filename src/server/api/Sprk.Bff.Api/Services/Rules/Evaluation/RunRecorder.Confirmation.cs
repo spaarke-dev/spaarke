@@ -73,6 +73,12 @@ public partial class RunRecorder
             throw new RulesRunRefusedException(runId, TamperedCode, "identity", markFailed: false);
         }
 
+        // Task 405n: a row an earlier attempt opened takes this attempt's note, which is stored when the confirmation is completed.
+        if (start.State.Status != RulesRunStatus.Completed)
+        {
+            start.State.Confirmation = confirmation;
+        }
+
         return start.State;
     }
 
@@ -179,7 +185,7 @@ public partial class RunRecorder
             try
             {
                 task = await _entities.RetrieveAsync(ActionEntity, confirmation.TaskId,
-                    [EngineEventColumns.IntentKey, EngineEventColumns.RuleVersion, EngineEventColumns.RuleKey, EngineEventColumns.ConfirmationState, EngineEventColumns.RunId, EngineEventColumns.SourceAction], ct).ConfigureAwait(false);
+                    EngineRowSeal.With(EngineEventColumns.ConfirmationState, EngineEventColumns.RunId), ct).ConfigureAwait(false);
             }
             catch (Exception ex) when (RecordContainerResolver.IsRecordNotFoundInChain(ex))
             {
@@ -189,11 +195,13 @@ public partial class RunRecorder
             snapshot.Tasks[confirmation.TaskId] = task;
         }
 
+        // Task 405h: only a verified row says which intent, rule and Action it is of.
         if (task is null
-            || !string.Equals(task.GetAttributeValue<string>(EngineEventColumns.IntentKey), confirmation.IntentId, StringComparison.Ordinal)
-            || !string.Equals(Text(task, EngineEventColumns.RuleVersion), confirmation.RuleVersion, StringComparison.Ordinal)
-            || !string.Equals(task.GetAttributeValue<string>(EngineEventColumns.RuleKey), confirmation.RuleKey, StringComparison.Ordinal)
-            || task.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id != actionEventId
+            || EngineRowSeal.VerifyAndLog(task, await _entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false), _logger, "confirmation record").Verified is not { } own
+            || !string.Equals(own.IntentKey, confirmation.IntentId, StringComparison.Ordinal)
+            || !string.Equals(own.RuleVersion, confirmation.RuleVersion, StringComparison.Ordinal)
+            || !string.Equals(own.RuleKey, confirmation.RuleKey, StringComparison.Ordinal)
+            || own.SourceActionId != actionEventId
             || task.GetAttributeValue<OptionSetValue>(EngineEventColumns.ConfirmationState)?.Value != (int)EngineConfirmationState.Confirmed)
         {
             return false;

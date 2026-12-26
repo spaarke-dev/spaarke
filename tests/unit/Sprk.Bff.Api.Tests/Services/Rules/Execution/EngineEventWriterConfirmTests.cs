@@ -5,6 +5,7 @@ using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Tests.Services.Rules.Closures;
 using Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Events;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Execution;
@@ -26,7 +27,7 @@ public sealed class EngineEventWriterConfirmTests
         new(EventOutcomeTestData.RenewalTaskType, EventOutcomeTestData.RenewalTaskType, IsTask: true, BaseDate: null, DueDate: due ?? new DateOnly(2027, 3, 1), FinalDueDate: bar);
 
     private static EngineEventConfirm Confirm(TaskEffect? effect = null, Guid? person = null) =>
-        new(ClosureTestRig.HeldItem, Stamp, ClosureTestRig.SourceAction, effect ?? TaskOf(bar: new DateOnly(2027, 5, 1)), person ?? ClosureTestRig.Person);
+        new(ClosureTestRig.HeldItem, Stamp, ClosureTestRig.SourceAction, effect ?? TaskOf(bar: new DateOnly(2027, 5, 1)), person ?? ClosureTestRig.Person) { ExpectedRightId = ClosureTestRig.Right };
 
     [Fact(DisplayName = "409b D2: one conditional write carries the Task's columns, the first due date without a reschedule stamp, the assignee, Confirmed, and the confirmer in the provenance; no stamp or run id is rewritten")]
     public async Task Confirm_WritesTheTask_InOneWrite()
@@ -37,8 +38,8 @@ public sealed class EngineEventWriterConfirmTests
         var fields = _rig.Writes.Should().ContainSingle().Subject.Should().ContainSingle().Subject.Fields;
         fields.Keys.Should().BeEquivalentTo(
             [CreateTaskHandler.NameColumn, CreateTaskHandler.TypeCodeColumn, EventStateColumns.DueDate, EngineEventColumns.FinalDueDate,
-             "sprk_assignedto", EngineEventColumns.ConfirmationState, EngineEventColumns.FieldProvenance],
-            "the identity stamps, the run id and the status are not rewritten by a confirmation");
+             "sprk_assignedto", EngineEventColumns.ConfirmationState, EngineEventColumns.FieldProvenance, EngineEventColumns.EngineSeal],
+            "the identity stamps, the run id and the status are not rewritten by a confirmation; the seal is (task 405h: the type is sealed)");
         fields[EventStateColumns.DueDate].Should().Be(new DateTime(2027, 3, 1, 0, 0, 0, DateTimeKind.Unspecified));
         fields[EngineEventColumns.ConfirmationState].Should().Be(new OptionSetValue((int)EngineConfirmationState.Confirmed));
         ((string)fields[EngineEventColumns.FieldProvenance]).Should()
@@ -151,6 +152,7 @@ public sealed class EngineEventWriterConfirmTests
                 break;
             case "has-type":
                 row[CreateTaskHandler.TypeCodeColumn] = "SOMETHING.ELSE";
+                row.Sealed();
                 break;
             case "has-due":
                 row[EventStateColumns.DueDate] = new DateTime(2027, 6, 1);
@@ -160,6 +162,7 @@ public sealed class EngineEventWriterConfirmTests
                 break;
             default:
                 row[EngineEventColumns.BaseDate] = new DateTime(2027, 6, 1);
+                row.Sealed();
                 break;
         }
 

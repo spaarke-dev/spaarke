@@ -483,6 +483,19 @@ public class ADR010_DITests
         // IMPLEMENTING TYPES, not registrations: UpdateFieldHandler implements IOutcomeHandler but is not registered in the registry until
         // task 405 / 413 gives it a writable target (task 404 D-404-1; it is registered concretely for the acceptance). Measured with the
         // ceiling at 0, 2026-12-10 after the task 404 review fixes: 176, neither interface listed.
+        // ───────── Ceiling 176 → 177, 2026-12-11 (spaarke-ip-module-r1 merge of master 75b7978ab2) ─────────
+        // Master is at 176 with no headroom. The IP branch's task 036 added IIpEngineTasksPreview -> NoEngineTasksPreview inside its
+        // own headroom, without an entry. Listed by diffing master 75b7978ab2's list (176, ceiling set to 0) against the merged
+        // tree's (177): it is the only addition, nothing dropped. It is the IP family wizard's in-process seam to the rules
+        // engine (Services/Ip/IpEngineTasksPreview.cs remarks): R1 runs on the no-engine default, and the contract tests double
+        // it (IpFamilyWizardEndpointsContractTests StubEngine). Accepted. Falsifiable: when IP task 062's IIpRulesEngineGateway
+        // absorbs it, or an engine-backed implementation is registered beside the default, the ceiling drops by 1.
+        // ───────── Ceiling 177 → 178, 2026-12-11 (spaarke-ip-module-r1 task 037b slice b2a) ─────────
+        // IEngineRunConfirmation -> UnavailableEngineRunConfirmation (Services/Rules/Evaluation). The contract the IP family wizard's run
+        // binding asks whether an engine run id names a recorded run with an open Confirm-gated intent in the family (uac-r2 2026-12-11,
+        // run-binding item 1). The rules engine implements it (task 406); until then the fail-closed default (TryAdd) answers NotKnown,
+        // and the auth tests double it (IpWizardRunBindingTests FakeEngine). Accepted: a genuine cross-project seam. Falsifiable: when
+        // the engine's implementation is registered beside the default the mapping is no longer 1:1 and the ceiling drops by 1.
         // ───────── Ceiling 176 → 179, 2026-12-11 (spaarke-rules-engine-r1 task 500; +3 interfaces) ─────────
         // ICandidateStore -> UnavailableCandidateStore, ICandidateActionRecorder -> UnavailableCandidateActionRecorder, ICandidateAccess ->
         // FactResolverCandidateAccess (Services/Rules/Intake/Gate). The first two are seams the engine's write guard FORCES: their Dataverse adapters
@@ -499,6 +512,9 @@ public class ADR010_DITests
         // (task 505 notes, "Wiring"). The second is the AI Null Object (ADR-018, ADR-032) for the last, suggestion-only asset step; task 508
         // registers the real one. Accepted. Falsifiable: each drops out of the list the moment its second implementation lands, and the ceiling
         // drops by 1 each time.
+        // ───────── Ceiling 178 / 181 → 183, 2026-12-17 (spaarke-ip-module-r1 merge of origin/master) ─────────
+        // Both sides' entries are kept: the IP branch's +2 over 176 (IIpEngineTasksPreview, IEngineRunConfirmation) and master's +5 over 176
+        // (rules-engine tasks 500 and 505). 176 + 2 + 5 = 183.
         // ───────── Ceiling 181 → 182, 2026-12-06 (specialist-legal-agents-contracts-r2 task 011; applied after rules-engine 404, 500 and 505 at the 2026-12-11 and 2026-12-13 master merges) ─────────
         // IAgentProfileToolAccess -> AgentProfileResolver. A Services/Ai/PublicContracts facade (ADR-013, CLAUDE.md §10 bullet 3): the MCP host
         // narrows tools/list per caller and may name only PublicContracts types, so it cannot name the AI-internal resolver. Same category as
@@ -511,7 +527,10 @@ public class ADR010_DITests
         // IAgentProfileToolAccess above: the MCP agreement tools may name only PublicContracts types, so they cannot name the AI-internal service.
         // Doubled in tests (the agreement tool tests' scripted facade). Accepted. Falsifiable: when consolidation 063l moves the contract review onto
         // the runner core and the tools reach it through a runner-owned contract instead, the ceiling drops by 1.
-        const int knownOneToOneCeiling = 183;
+        // ───────── Ceiling 183 / 183 → 185 (spaarke-ip-module-r1 merge of origin/master 104fee2e03) ─────────
+        // Both sides stood at 183 = 181 + 2, with different pairs. Union: 181 + the IP branch's 2 (IIpEngineTasksPreview,
+        // IEngineRunConfirmation) + master's 2 (IAgentProfileToolAccess, IContractReviewAi) = 185.
+        const int knownOneToOneCeiling = 185;
 
         Assert.True(
             oneToOneInterfaces.Count <= knownOneToOneCeiling,

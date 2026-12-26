@@ -2,6 +2,7 @@ using System.Text.Json;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.RecordCreation;
 using Sprk.Bff.Api.Services.Signals;
 using Sprk.Bff.Api.Services.Signals.Actions;
@@ -60,6 +61,10 @@ internal sealed class RecordUpdateService
     private readonly Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep? _directOwner;
     private readonly IHttpContextAccessor? _requests;
 
+    /// <summary>The renewals switch, for the re-file core's renewal Task check (rules-engine task 405b,
+    /// <see cref="Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard"/>). Registered by the host; absent, the check runs as if it were on.</summary>
+    private readonly Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>? _renewals;
+
     /// <summary>The DI constructor (scoped, as the caller's <see cref="IDataverseUserClient"/> it holds).</summary>
     public RecordUpdateService(
         IDataverseUserClient dataverse,
@@ -70,8 +75,9 @@ internal sealed class RecordUpdateService
         IServiceScopeFactory? scopes = null,
         Spaarke.Dataverse.IGenericEntityService? appOnlyEntities = null,
         Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep? directOwner = null,
-        IHttpContextAccessor? requests = null)
-        : this(dataverse, restamp, (ILogger)logger, ownership, rootFiling, scopes, appOnlyEntities, directOwner, requests)
+        IHttpContextAccessor? requests = null,
+        Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>? renewals = null)
+        : this(dataverse, restamp, (ILogger)logger, ownership, rootFiling, scopes, appOnlyEntities, directOwner, requests, renewals)
     {
     }
 
@@ -88,7 +94,8 @@ internal sealed class RecordUpdateService
         IServiceScopeFactory? scopes,
         Spaarke.Dataverse.IGenericEntityService? appOnlyEntities,
         Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep? directOwner,
-        IHttpContextAccessor? requests)
+        IHttpContextAccessor? requests,
+        Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>? renewals)
     {
         // ADR-028: the caller's own client, never an app-only fallback.
         _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
@@ -100,6 +107,7 @@ internal sealed class RecordUpdateService
         _appOnlyEntities = appOnlyEntities;
         _directOwner = directOwner;
         _requests = requests;
+        _renewals = renewals;
     }
 
     // ── checks asked before the confirm dialog ───────────────────────────────
@@ -292,6 +300,13 @@ internal sealed class RecordUpdateService
         }
         mapped = mapped with { Item = prepared.Item };
 
+        // spaarke-ip-module-r1 DEF-58 (#4661): an edit of an inventor link or ownership row marks it LOCAL in the same write, as the
+        // browser's update does (ChildRecordEndpoints.UpdateAsync), so a later family push asks a Confirm. The mark is the server's
+        // column, which a caller may not set: it stays APART from the caller's item, whose columns every check here judges, and is
+        // added only to what is written (OwnedChildWrite.WithServerMarks). Other tables: nothing is added.
+        var serverMarks = IpFieldOwnership.LocalMarksFor(
+            tablename, mapped.Item!.Columns.Concat(mapped.Item.Lookups.Select(l => l.Column)));
+
         // Task 041 (FR-12/FR-13): a versioned update is written only by the caller's one conditional PATCH below. An update any
         // other path would write (each with its own unconditional write) is refused here, before anything is written.
         if (concurrency.Mode == RecordUpdateConcurrencyMode.CopilotVersioned
@@ -373,7 +388,7 @@ internal sealed class RecordUpdateService
 
         // Task 146 r2 (verifier item 2): a change to the records the row is FILED under is a re-file.
         var refile = await RefileIfFiledAsync(
-            tablename, recordId, entitySetName, primaryIdAttribute, mapped.Item!, request.CallerUserId, cancellationToken, lockedFields)
+            tablename, recordId, entitySetName, primaryIdAttribute, mapped.Item!, serverMarks, request.CallerUserId, cancellationToken, lockedFields)
             .ConfigureAwait(false);
         if (refile.Result is { } refileResult)
         {
@@ -385,6 +400,7 @@ internal sealed class RecordUpdateService
         var grantorOid = concurrency.Mode == RecordUpdateConcurrencyMode.CopilotVersioned ? request.CallerUserId : null;
         if (!refile.Written)
         {
+            var written = OwnedChildWrite.WithServerMarks(tablename, mapped.Item!, serverMarks);
             if (concurrency.Mode == RecordUpdateConcurrencyMode.CopilotVersioned)
             {
                 // FR-12/FR-13: If-Match on the version the caller read (W/"v"); a 412 is a concurrent change: nothing written, and
@@ -394,7 +410,7 @@ internal sealed class RecordUpdateService
                 try
                 {
                     versioned = await _dataverse.PatchAsync(
-                            $"{entitySetName}({recordId:D})", mapped.Item!.JsonBody, concurrency.ExpectedVersion!.Value, cancellationToken)
+                            $"{entitySetName}({recordId:D})", written.JsonBody, concurrency.ExpectedVersion!.Value, cancellationToken)
                         .ConfigureAwait(false);
                 }
                 catch (Exception)
@@ -434,7 +450,7 @@ internal sealed class RecordUpdateService
                 {
                     response = await InvoiceFamilyLockedWrite.PatchAsCallerAsync(
                         _dataverse, lockedFields, tablename, entitySetName, recordId,
-                        mapped.Item!.JsonBody,
+                        written.JsonBody,
                         _logger, traceId: null,
                         cancellationToken).ConfigureAwait(false);
                 }
@@ -457,6 +473,10 @@ internal sealed class RecordUpdateService
 
                 if (response.Kind != InvoiceFamilyLockedWrite.CallerPatchKind.Written)
                     return LockedWriteError(response.Kind);
+
+                // Rules-engine task 405ag: written, so the engine rows of an Action this update changed are read once more. A versioned update is
+                // refused for an event (VersionedUpdateUnsupported), so only this write can change one.
+                Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.SignalAfterWrite(refile.ActionChange, _logger);
             }
         }
 
@@ -817,10 +837,10 @@ internal sealed class RecordUpdateService
     // ── re-file (task 146 r2, verifier item 2) ─────────────────────────────────
 
     /// <summary>What the re-file step decided: a finished refusal (<c>Result</c>), or <c>Written</c> when the caller's PATCH already
-    /// ran inside the re-file. Neither = an ordinary update.</summary>
+    /// ran inside the re-file. Neither = an ordinary update, with the change of an event the engine-event lock let through (<c>ActionChange</c>).</summary>
     private readonly record struct RefileStep(
         RecordUpdateOutcome? Result, bool Written, Sprk.Bff.Api.Services.Access.SecureRemovalCaller? SecureExitCaller = null,
-        RecordOwnerResolution? Resolution = null);
+        RecordOwnerResolution? Resolution = null, Sprk.Bff.Api.Services.Rules.Execution.EngineEventAcceptedChange? ActionChange = null);
 
     /// <summary>
     /// Task 146 r2 (verifier item 2). The re-file itself is <see cref="OwnedChildWrite.RefileAsync"/> — since task 147 r1
@@ -829,13 +849,13 @@ internal sealed class RecordUpdateService
     /// </summary>
     private async Task<RefileStep> RefileIfFiledAsync(
         string tablename, Guid recordId, string entitySetName, string? primaryIdAttribute,
-        DataverseWriteItemMapper.MappedItem item, string? callerUserId, CancellationToken ct,
+        DataverseWriteItemMapper.MappedItem item, IReadOnlyDictionary<string, object?> serverMarks, string? callerUserId, CancellationToken ct,
         Spaarke.Dataverse.IFieldMappingDataverseService? lockedFields)
     {
         var callerOid = Guid.TryParse(callerUserId, out var oid) && oid != Guid.Empty ? oid : (Guid?)null;
         var outcome = await OwnedChildWrite.RefileAsync(
             _dataverse, _ownership, tablename, recordId, entitySetName, primaryIdAttribute, item, callerOid, ct, _appOnlyEntities,
-            _directOwner, lockedFields, _logger)
+            _directOwner, lockedFields, _logger, serverMarks: serverMarks, renewals: _renewals)
             .ConfigureAwait(false);
 
         // rules-engine 408b, uac-r2 pass 1 (F1-a): a row the engine-event lock's read did not find gets the tool error a normal update of
@@ -852,7 +872,7 @@ internal sealed class RecordUpdateService
 
         return outcome switch
         {
-            { NotARefile: true } => default,
+            { NotARefile: true } => new RefileStep(null, false, ActionChange: outcome.ActionChange),
             { Written: true } => new RefileStep(null, true, outcome.SecureExitCaller, outcome.Resolution),
             _ => new RefileStep(RefileRefusal(tablename, outcome), false),
         };
@@ -959,11 +979,13 @@ internal sealed class RecordUpdateService
 
     /// <summary>
     /// rules-engine 408b, uac-r2 pass 1 (F1-b): whether a re-file core refusal is a row rule's, not an owner decision's: the engine-event
-    /// lock (every code extending <see cref="Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.LockedReasonCode"/>) or the
+    /// lock (every code extending <see cref="Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.LockedReasonCode"/>), the
+    /// renewal-task check (task 405b, <see cref="Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard"/>) or the
     /// private-message guard (<see cref="RecordOwnerRefusal.PrivateMessageNotFileable"/>, its unavailable code).
     /// </summary>
     private static bool IsRowRuleRefusal(string code) =>
         code.StartsWith(Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.LockedReasonCode, StringComparison.Ordinal)
+        || code.StartsWith(Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.UseClosureRouteCode, StringComparison.Ordinal)
         || code == RecordOwnerRefusal.PrivateMessageNotFileable
         || code == Sprk.Bff.Api.Services.Communication.Access.PrivateMessageWriteGuard.CheckUnavailable;
 

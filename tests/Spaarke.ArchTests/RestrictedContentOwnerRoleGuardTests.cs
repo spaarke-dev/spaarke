@@ -285,6 +285,50 @@ public class RestrictedContentOwnerRoleGuardTests
     }
 
     /// <summary>
+    /// spaarke-ip-module-r1 task 038 (uac-r2 pass 1, F4): every <c>config/*-owner-role.json</c> is valid UTF-8 with no byte-order
+    /// mark, as the others are. A file saved in a legacy code page (a Latin-1 "§" is the single byte 0xA7) still parses in .NET,
+    /// which replaces the byte, but PowerShell 5.1 and the control plane's embedded copy read it differently. Every file is
+    /// checked, declared or not.
+    /// </summary>
+    internal static IReadOnlyList<string> EncodingFindings(string fileName, byte[] bytes)
+    {
+        var findings = new List<string>();
+        if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
+            findings.Add($"{fileName}: starts with a UTF-8 byte-order mark (the other owner-role files have none)");
+        try
+        {
+            _ = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true).GetString(bytes);
+        }
+        catch (System.Text.DecoderFallbackException ex)
+        {
+            findings.Add($"{fileName}: not valid UTF-8 (byte 0x{ex.BytesUnknown?.FirstOrDefault():X2} at offset {ex.Index}); re-save it as UTF-8");
+        }
+        return findings;
+    }
+
+    [Fact]
+    public void EveryOwnerRoleFile_IsValidUtf8_WithNoByteOrderMark()
+    {
+        var files = Directory.GetFiles(Path.Combine(SourceScan.RepoRoot, "config"), "*-owner-role.json");
+        Assert.Contains(files, f => Path.GetFileName(f) == "ip-owner-role.json"); // non-vacuity: the file the finding was about
+        Assert.True(files.Length >= 6, "non-vacuity: the owner-role files are found (" + files.Length + ")");
+        Assert.Empty(files.SelectMany(f => EncodingFindings(Path.GetFileName(f), File.ReadAllBytes(f))));
+    }
+
+    [Fact]
+    public void EncodingFindings_MustFireAndMustNotFire()
+    {
+        var utf8 = System.Text.Encoding.UTF8.GetBytes("{ \"reason\": \"design §3\" }");
+        Assert.Empty(EncodingFindings("good.json", utf8)); // must not fire: "§" as UTF-8 (C2 A7)
+
+        var latin1 = System.Text.Encoding.Latin1.GetBytes("{ \"reason\": \"design §3\" }");
+        Assert.Contains(EncodingFindings("latin1.json", latin1), f => f.Contains("not valid UTF-8", StringComparison.Ordinal)); // must fire: 0xA7
+
+        var bom = new byte[] { 0xEF, 0xBB, 0xBF }.Concat(utf8).ToArray();
+        Assert.Contains(EncodingFindings("bom.json", bom), f => f.Contains("byte-order mark", StringComparison.Ordinal)); // must fire
+    }
+
+    /// <summary>
     /// The declared roles name different teams and roles; the OWNER roles share no table (whose would the row be?). A directly
     /// assigned role only reads, so its table may also be an owner team's (089d: sprk_policy is the restricted-content team's
     /// too); the script applies the same rule.

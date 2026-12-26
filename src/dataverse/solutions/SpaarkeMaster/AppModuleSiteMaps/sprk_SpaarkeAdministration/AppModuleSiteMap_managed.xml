@@ -69,6 +69,21 @@
         </SubArea>
       </Group>
     </Area>
+    <Area Id="area_ip_administration" ResourceId="SitemapDesigner.NewArea" ShowGroups="true" IntroducedVersion="7.0.0.0">
+      <Titles>
+        <Title LCID="1033" Title="IP" />
+      </Titles>
+      <Group Id="group_area_ip_administration" ResourceId="SitemapDesigner.NewGroup" DescriptionResourceId="SitemapDesigner.NewGroup" IntroducedVersion="7.0.0.0" IsProfile="false" ToolTipResourseId="SitemapDesigner.Unknown">
+        <Titles>
+          <Title LCID="1033" Title="Administration" />
+        </Titles>
+        <SubArea Id="subarea_ip_administration" Icon="/_imgs/imagestrips/transparent_spacer.gif" Url="$webresource:sprk_ipadministration" Client="All,Outlook,OutlookLaptopClient,OutlookWorkstationClient,Web" AvailableOffline="false" PassParams="false" Sku="All,OnPremise,Live,SPLA">
+          <Titles>
+            <Title LCID="1033" Title="IP Administration" />
+          </Titles>
+        </SubArea>
+      </Group>
+    </Area>
   </SiteMap>
   <LocalizedNames>
     <LocalizedName description="Spaarke Administration" languagecode="1033" />

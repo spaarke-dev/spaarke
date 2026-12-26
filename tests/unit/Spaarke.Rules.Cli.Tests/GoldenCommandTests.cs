@@ -23,7 +23,7 @@ public sealed class GoldenCommandTests
         run.Exit.Should().Be(ExitCodes.Ok, run.Out + run.Err);
         run.Out.Should().Contain("Date golden:").And.Contain("0 failed");
         run.Out.Should().Contain("skipped, not passing - reserved").And.Contain("skipped, not passing - unconfirmed");
-        run.Out.Should().Contain("Fact golden: 11 fixtures");
+        run.Out.Should().Contain("Fact golden: 12 fixtures");
     }
 
     [Fact(DisplayName = "golden: the date suite runs every active scenario with its roll, and finds the corpus size the task 002 contract fixes (41 cases or more)")]
@@ -174,7 +174,7 @@ public sealed class GoldenCommandTests
         var run = Cli.Run("golden", content.Root);
 
         run.Exit.Should().Be(ExitCodes.Ok, run.Out);
-        run.Out.Should().Contain("11 evaluations, 0 failed");
+        run.Out.Should().Contain("12 evaluations, 0 failed");
     }
 
     [Fact(DisplayName = "R4a-4 (negative): a fixture in another contract MAJOR version does not read (exit 1), as the BFF refuses it")]
@@ -209,7 +209,7 @@ public sealed class GoldenCommandTests
         var run = Cli.Run("golden", content.Root);
 
         run.Exit.Should().Be(ExitCodes.Ok, run.Out);
-        run.Out.Should().Contain("Fact golden: 11 fixtures, 1 rules with 1 trigger(s); 11 evaluations, 0 failed.");
+        run.Out.Should().Contain("Fact golden: 12 fixtures, 1 rules with 1 trigger(s); 12 evaluations, 0 failed.");
     }
 
     [Fact(DisplayName = "R4a-5 (negative): a release with no rules evaluates nothing and exits 1, so an empty pass is not read as a result")]
@@ -247,6 +247,17 @@ public sealed class GoldenCommandTests
         Golden.FactGoldenSuite.Run(tree).RulesEvaluated.Should().Equal("US-PAT-OA-NONFINAL");
         Golden.RuleGoldenSuite.Run(tree).RulesEvaluated.Should().Equal("US-PAT-OA-NONFINAL");
         Golden.DateGoldenSuite.Run(tree.Root).RulesEvaluated.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "405ad: the fact suite evaluates each trigger of a rule with a list")]
+    public void FactSuite_EvaluatesEachTriggerOfAList()
+    {
+        using var one = TempContent.WithValidRule();
+        using var two = TempContent.WithValidRule();
+        two.Edit("rules/US/PAT/US-PAT-OA-NONFINAL.json", r => r["match"]!["trigger"] = new System.Text.Json.Nodes.JsonArray("US.PAT.OA.NONFINAL.MAILED", "US.PAT.ABANDONMENT.MAILED"));
+
+        Golden.FactGoldenSuite.Run(ContentTree.Load(one.Root)).Summary[0].Should().Contain("1 rules with 1 trigger(s)");
+        Golden.FactGoldenSuite.Run(ContentTree.Load(two.Root)).Summary[0].Should().Contain("1 rules with 2 trigger(s)");
     }
 
     [Fact(DisplayName = "R4a-5: --allow-no-rules lets a release with no rules pass, and the run still says nothing was evaluated")]

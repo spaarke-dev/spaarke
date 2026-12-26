@@ -76,27 +76,27 @@ public class AcceptHeldChangeCallerGuardTests
 internal static class AcceptHeldChangeControlDirectCall
 {
     internal static Task<FieldWriteResult> Run(AcceptHeldChangeService service) =>
-        service.AcceptAsync(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), CancellationToken.None);
+        service.AcceptAsync(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), null, CancellationToken.None);
 }
 
 /// <summary>MUST FIRE: a call inside a lambda.</summary>
 internal static class AcceptHeldChangeControlLambdaCall
 {
     internal static Func<Task<FieldWriteResult>> Run(AcceptHeldChangeService service, Guid heldChange, Guid target, Guid person) =>
-        () => service.AcceptAsync(heldChange, target, person, CancellationToken.None);
+        () => service.AcceptAsync(heldChange, target, person, null, CancellationToken.None);
 }
 
 /// <summary>MUST FIRE: the method as a method group (a delegate handed elsewhere).</summary>
 internal static class AcceptHeldChangeControlMethodGroup
 {
-    internal static Func<Guid, Guid, Guid, CancellationToken, Task<FieldWriteResult>> Run(AcceptHeldChangeService service) => service.AcceptAsync;
+    internal static Func<Guid, Guid, Guid, string?, CancellationToken, Task<FieldWriteResult>> Run(AcceptHeldChangeService service) => service.AcceptAsync;
 }
 
 /// <summary>MUST FIRE: a method with the endpoint's name on another type (the pin is the handler's metadata identity, not its name).</summary>
 internal static class AcceptHeldChangeControlSameName
 {
     internal static Task<FieldWriteResult> AcceptHeldChange(AcceptHeldChangeService service, Guid heldChange, Guid target, Guid person) =>
-        service.AcceptAsync(heldChange, target, person, CancellationToken.None);
+        service.AcceptAsync(heldChange, target, person, null, CancellationToken.None);
 }
 
 /// <summary>MUST NOT FIRE: only names the method and its codes.</summary>

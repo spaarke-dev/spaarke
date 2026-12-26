@@ -598,6 +598,8 @@ internal static partial class RecordTableRules
             CreatedOnlyByItsWriter = true,
         },
 
+        // ── spaarke-ip-module-r1 task 021: the IP tables (RecordTableRules.Ip.cs; built by a method, see its remarks) ──────
+        .. IpTableRules(),
         // ── The rules engine's simulation and recalculation runs: written only by its typed writers (spaarke-rules-engine-r1 task 413a-2, D4) ──
         // A sprk_rulesimulation row is an impact report (task 414) or a recalculation change set (Services/Rules/Recalculation/ChangeSetStore):
         // its counts, status and report-file lookup are what an approver approves and what rollback reads, and no person ever writes the table
@@ -740,6 +742,13 @@ internal static partial class RecordTableRules
     {
         ArgumentNullException.ThrowIfNull(keys);
         var keyList = keys as IReadOnlyCollection<string> ?? keys.ToList();
+
+        // spaarke-ip-module-r1 task 063b (owner decision 2026-12-17, question A): a renewal's generic update names only its payer, money,
+        // agent confirmation and basis facts (a closed allow-list); every other column, its fixed right included, is refused with the IP
+        // code. Asked first, so every refused renewal column answers that one code on every generic update path.
+        if (Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalRules.RefuseNotUserEditable(table, keyList) is { } renewal)
+            return renewal;
+
         if (Find(table) is not { } rule || (rule.FixedAfterCreateColumns.Count == 0 && rule.AutonumberColumn is null))
             return InheritedAccessPermission.RefuseBffOwnedCommunicationColumn(table, keyList);
 
@@ -1270,9 +1279,12 @@ internal sealed record NamedRule
 /// caller may not read is checked to exist app-only and comes back with no values. Null: such a rule fails closed.</param>
 /// <param name="RecordTypes">Task 045d: the APP-ONLY reader of a table's <c>sprk_recordtype_ref</c> row. Null: such a rule
 /// fails closed.</param>
+/// <param name="ActingUser">spaarke-ip-module-r1: the caller's <c>systemuserid</c>, as the create resolved it before step 5, for a rule that
+/// names the caller on the row. Null: such a rule fails closed.</param>
 internal sealed record PreWriteRow(
     IDataverseUserClient Caller, string Table, DataverseWriteItemMapper.MappedItem Item,
-    InvoiceFamilyCoreRecordGuard.RecordLookup? Records = null, InvoiceFamilyCoreRecordGuard.RecordTypeLookup? RecordTypes = null);
+    InvoiceFamilyCoreRecordGuard.RecordLookup? Records = null, InvoiceFamilyCoreRecordGuard.RecordTypeLookup? RecordTypes = null,
+    Guid? ActingUser = null);
 
 /// <summary>
 /// Task 045d (owner ruling Q8 (a)): a pre-write rule's answer — a <see cref="PreWriteRefusal"/> (nothing is created), or the
@@ -1349,6 +1361,13 @@ internal sealed record PreWriteRefusal
     /// <summary>A record the row names that the caller cannot see (the uniform not-found).</summary>
     public bool ParentUnavailable { get; }
 
+    /// <summary>
+    /// spaarke-ip-module-r1 (dateless active create): a stable reason code for the SERVER LOG only, never in the answer, for a rule that cannot
+    /// log itself (a caller-free core). Logged at Warning by the create's pre-write step with the table and <see cref="Code"/>; ids and
+    /// codes only. <c>null</c> = nothing more to log.
+    /// </summary>
+    public string? LogCode { get; init; }
+
     /// <summary>Refused by the rule with a stable code.</summary>
     public static PreWriteRefusal Refused(string code, string detail)
     {
@@ -1392,6 +1411,31 @@ internal delegate Task<PreWriteResult> PreWriteCheck(PreWriteRow row, Cancellati
 /// <see cref="NamedRule.Rationale"/> is never empty.
 /// </summary>
 internal sealed record PreWriteRule(NamedRule Rule, PreWriteCheck Check);
+
+/// <summary>
+/// The row a <see cref="PostCreateRule"/> checks: the one just created (its id and the mapped body it was created from) and the
+/// app-only reader, never the caller's. spaarke-ip-module-r1 task 051.
+/// </summary>
+internal sealed record PostCreateRow(string Table, Guid Id, DataverseWriteItemMapper.MappedItem Item, Spaarke.Dataverse.IGenericEntityService Entities);
+
+/// <summary>A post-create check: a refusal (the row is removed again and the create refuses), or the row stays.</summary>
+internal delegate Task<PreWriteResult> PostCreateCheck(PostCreateRow row, CancellationToken ct);
+
+/// <summary>
+/// A table-keyed rule that runs AFTER the one app-only create, on the row as it was written, read back as the app (never as the
+/// caller). It closes a race the pre-write rules cannot: two creates that each passed a "no other row yet" rule at the same moment
+/// (task 051, FR-12: a second class row or design item at a one-per-application office). A refusal removes the row just created
+/// (app-only) and the create answers with the refusal; a fault in the check is a refusal too (fail closed, NFR-01). The
+/// <see cref="NamedRule.Rationale"/> is never empty.
+/// </summary>
+internal sealed record PostCreateRule(NamedRule Rule, PostCreateCheck Check);
+
+/// <summary>
+/// What a create answers when the one app-only create is rejected by an alternate key of the table other than the autonumber
+/// (<see cref="RecordTableRule.AlternateKeyDuplicate"/>): a 409 with this stable code, and nothing written (Dataverse rejects such a
+/// create whole). spaarke-ip-module-r1 task 051.
+/// </summary>
+internal sealed record AlternateKeyConflict(string Code, string Detail);
 
 /// <summary>One table's create rules (see <see cref="RecordTableRules"/>).</summary>
 internal sealed record RecordTableRule
@@ -1494,6 +1538,15 @@ internal sealed record RecordTableRule
     /// <summary>Table-keyed rules on the row as it will be written (see <see cref="PreWriteRule"/>). Empty when none.</summary>
     public IReadOnlyList<PreWriteRule> PreWriteRules { get; init; } = [];
 
+    /// <summary>Table-keyed rules on the row after its create (see <see cref="PostCreateRule"/>). Empty when none.</summary>
+    public IReadOnlyList<PostCreateRule> PostCreateRules { get; init; } = [];
+
+    /// <summary>
+    /// The refusal for a create rejected by one of the table's alternate keys (a duplicate), or <c>null</c> when the table declares none
+    /// (the fault then propagates as before). The right table has its own confirmation of the identity key and does not use this.
+    /// </summary>
+    public AlternateKeyConflict? AlternateKeyDuplicate { get; init; }
+
     /// <summary>
     /// Whether the table's rows are created only by the table's own writer, never by <see cref="RecordCreationService"/>
     /// (field-mapping-server-write-path-r1 task 042c fix round 4; owner decision 2026-11-04, ontology D-204). The service refuses
@@ -1518,21 +1571,25 @@ internal sealed record RecordTableRule
     public bool GenericCreateOnlyRefused { get; init; }
 
     /// <summary>
+    /// Whether ONLY the generic delete of the table is refused (spaarke-ip-module-r1 task 025; coordinator 2026-12-09): the rows are
+    /// created and updated through the generic paths as before, but removing one is a typed operation that runs a rule first (an IP link:
+    /// <c>DELETE /api/ip/iprightlinks/{id}</c> keeps the links a filing type requires). <see cref="RecordTableRules.RefuseWriterOnlyTableDelete"/>
+    /// reads it, so the chat delete tool and every other generic delete refuse the table with the one writer-only delete code. The
+    /// delete-side sibling of <see cref="GenericCreateOnlyRefused"/>; the create and update refusals never read it.
+    /// <para>spaarke-rules-engine-r1 task 418 (uac-r2 ruling on pass 1 item 2) added the same flag independently, for a table registered
+    /// for its writer-only columns, whose person roles write it natively, but whose rows no generic path may remove: <c>sprk_policy</c> and
+    /// <c>sprk_policyversion</c> (removing a version or its policy changes which rule is in force as surely as rewriting its columns).
+    /// Read only through <see cref="GenericDeleteRefused"/>.</para>
+    /// </summary>
+    public bool GenericDeleteOnlyRefused { get; init; }
+
+    /// <summary>
     /// Whether a GENERIC create of the table is refused: <see cref="CreatedOnlyByItsWriter"/> or
     /// <see cref="GenericCreateOnlyRefused"/>. Every generic create site reads this (<see cref="RecordCreationService"/>, the chat
     /// create tool's validate and execute); the update and delete refusals read <see cref="CreatedOnlyByItsWriter"/> alone, so a
     /// create-only table is still updated and deleted as before.
     /// </summary>
     public bool GenericCreateRefused => CreatedOnlyByItsWriter || GenericCreateOnlyRefused;
-
-    /// <summary>
-    /// Whether a GENERIC delete of the table is refused although the table is not <see cref="CreatedOnlyByItsWriter"/>
-    /// (spaarke-rules-engine-r1 task 418, uac-r2 ruling on pass 1 item 2): a table registered for its writer-only columns, whose person
-    /// roles write it natively, but whose rows no generic path may remove. Today <c>sprk_policy</c> and <c>sprk_policyversion</c>: removing
-    /// a version or its policy changes which rule is in force as surely as rewriting its columns. Read only through
-    /// <see cref="GenericDeleteRefused"/>.
-    /// </summary>
-    public bool GenericDeleteOnlyRefused { get; init; }
 
     /// <summary>
     /// Whether a GENERIC delete of the table is refused: <see cref="CreatedOnlyByItsWriter"/> or <see cref="GenericDeleteOnlyRefused"/>.

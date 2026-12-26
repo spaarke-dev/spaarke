@@ -83,6 +83,13 @@ describe('access', () => {
     expect(await screen.findByTestId('rulesbrowser-none-applied')).toHaveTextContent('No rules release has been applied yet');
   });
 
+  it('a release this version cannot evaluate says so, and lists no rule', async () => {
+    open({ listProblem: problem(503, 'rules.release.unknown_marker') });
+    const failed = await screen.findByTestId('rulesbrowser-list-failed');
+    expect(failed).toHaveTextContent('The rules release has a rule this version of the server cannot evaluate, so none of its rules are in use.');
+    expect(rows()).toHaveLength(0);
+  });
+
   it('another failure is a message with a retry, and the server detail is never shown', async () => {
     open({ listProblem: problem(503, 'rules.release.store_unavailable') });
     const failed = await screen.findByTestId('rulesbrowser-list-failed');
@@ -122,6 +129,14 @@ describe('the list and its filters', () => {
 
     fireEvent.change(select('rulesbrowser-filter-ruletype'), { target: { value: 'Watch' } });
     await waitFor(() => expect(lastList(server)?.query.get('ruleType')).toBe('Watch'));
+  });
+
+  it('shows every trigger of a rule, in the list and in the rule', async () => {
+    open({ firstTriggers: ['US.FEE.PAID', 'US.FEE.LAPSE_INSTRUCTED'] });
+    await waitFor(() => expect(rows()).toHaveLength(50));
+    expect(rows()[0]).toHaveTextContent('US.FEE.PAID, US.FEE.LAPSE_INSTRUCTED');
+    fireEvent.click(rows()[0]);
+    expect(await screen.findByTestId('rulesbrowser-facts')).toHaveTextContent('US.FEE.PAID, US.FEE.LAPSE_INSTRUCTED');
   });
 
   it('the filter lists keep their values and counts for the whole release while a filter is on', async () => {

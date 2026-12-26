@@ -560,7 +560,9 @@ public class SecureBuRoleDepthAssertionTests
                 "every privilegeName in the file, and every depth-list privilege, is guarded");
 
         var outcome = SecureBuRoleDepthAssertion.Evaluate(census);
-        var children = set.Tables.Where(t => t.Kind != "root").Select(t => t.LogicalName)
+        // spaarke-ip-module-r1 task 030: the IP family is a kind "root" table that is NOT in GuardedPrivileges (see
+        // EmbeddedSet_IsForThisRoleAndBu_AndCoversEveryGuardedRootTable), so clause 1 grades it with the codified tables.
+        var children = SecureBuRoleDepthAssertion.GuardedChildTables(set).Select(t => t.LogicalName)
             .Concat(restrictedOnly.Select(e => e.LogicalName)).Order(StringComparer.Ordinal);
         outcome.Findings.Should().HaveCount(SecureBuRoleDepthAssertion.GuardedPrivileges.Count + 1,
                 "one finding per root privilege, and ONE aggregated child-table finding for the role")
@@ -1364,8 +1366,16 @@ public class SecureBuRoleDepthAssertionTests
 
         set.RoleName.Should().Be(SecureBuRoleDepthAssertion.SecureOwnerRoleName);
         set.BusinessUnitName.Should().Be(SecureRecordOwnerTeam.DefaultBusinessUnitName);
-        set.Tables.Where(t => t.Kind == "root").Select(t => t.PrivilegeName)
-            .Should().BeEquivalentTo(SecureBuRoleDepthAssertion.GuardedPrivileges);
+        // spaarke-ip-module-r1 task 030: every guarded root is in the set, and the ONE root beyond them is the IP family.
+        // It is not a guarded name because a guarded name that does not resolve STOPS the census, and an environment
+        // without the IP schema must keep clauses 1-4; clause 1 grades its Read with the codified tables (same severity),
+        // and a missing privilege is one clause-5 finding. A new root here is a decision, not a list edit.
+        var roots = set.Tables.Where(t => t.Kind == "root").Select(t => t.PrivilegeName).ToArray();
+        roots.Should().Contain(SecureBuRoleDepthAssertion.GuardedPrivileges);
+        roots.Except(SecureBuRoleDepthAssertion.GuardedPrivileges, StringComparer.OrdinalIgnoreCase)
+            .Should().BeEquivalentTo(new[] { "prvReadsprk_ipfamily" });
+        SecureBuRoleDepthAssertion.GuardedChildTables(set).Select(t => t.PrivilegeName).Should().Contain("prvReadsprk_ipfamily",
+            "a root outside the guarded names is still graded by clause 1");
         set.Tables.Should().OnlyContain(t => t.Kind == "root" || t.Kind == "child" || t.Kind == "grant");
     }
 

@@ -1,6 +1,7 @@
 using System.Collections.Frozen;
 using System.Reflection;
 using Spaarke.Dataverse.Invariants;
+using Spaarke.Dataverse.Ip.Registration;
 using Xunit;
 
 namespace Spaarke.ArchTests;
@@ -14,10 +15,13 @@ namespace Spaarke.ArchTests;
 /// <remarks>
 /// <para><b>What is read.</b> The production types are those of the assemblies <see cref="EventWriterOnlyColumnsRefusalOnlyGuardTests.ProductionAssemblies"/>
 /// lists (the BFF and its <c>Spaarke.</c> / <c>Sprk.</c> referenced-assembly closure, pinned by name there; no onboarding job
-/// assembly exists in this tree yet). The triples come from the production registrations, <see cref="RecordInvariants.Entries"/>: a derivation is
-/// registered per table, and the registration is what scopes its declaration (the registry reads only the declarations of the
-/// table it evaluates). Two production derivations exist: the core ancestor stamp (data-onboarding task 015 slice 4d-2), which
-/// declares no column, and the inherited Access Permission (slice 4d-3).</para>
+/// assembly exists in this tree yet). The triples come from the production registrations, <see cref="RecordInvariants.Entries"/> and
+/// <see cref="IpInvariantRegistration.Entries"/> (the IP module's): a derivation is registered per table, and the registration is
+/// what scopes its declaration (the registry reads only the declarations of the table it evaluates). The shared derivations are the
+/// core ancestor stamp (data-onboarding task 015 slice 4d-2), which declares no column, the inherited Access Permission (slice 4d-3)
+/// and the mapping from the filing parent (slice 4d-4), which declares none. The IP module has four: <c>IpIdentityDerivation</c> and
+/// <c>IpLinkDerivation</c> declare nothing, the reference-number and status derivations declare the writer-only columns they
+/// propose (uac-r2, 2026-12-17).</para>
 /// <para><b>Snapshot.</b> Each list must equal its literal expected list exactly, so a new derivation, a new registration or a
 /// new declared column fails until uac-r2 reviews it and the literal is updated. Enforced by: this ArchTest (CLAUDE.md §16
 /// ladder), with must-fire controls over a compiled fixture.</para>
@@ -26,17 +30,23 @@ public sealed class DerivationServerOwnedColumnsSnapshotTests
 {
     private const string ReviewMessage = "a change to this snapshot needs uac-r2 review";
 
-    /// <summary>The production types that implement <see cref="IRowDerivation"/>, by full name.</summary>
+    /// <summary>The production types that implement <see cref="IRowDerivation"/>, by full name: the shared ones and the IP module's four.</summary>
     private static readonly string[] ExpectedDerivationTypes =
     [
         "Spaarke.Dataverse.Invariants.CoreAncestorStampDerivation",
         "Spaarke.Dataverse.Invariants.FieldMappingFromFilingParentDerivation",
         "Spaarke.Dataverse.Invariants.InheritedAccessPermissionDerivation",
+        "Spaarke.Dataverse.Ip.IpIdentityDerivation",
+        "Spaarke.Dataverse.Ip.IpLinkDerivation",
+        "Spaarke.Dataverse.Ip.IpReferenceNumberDerivation",
+        "Spaarke.Dataverse.Ip.IpStatusDerivation",
     ];
 
     /// <summary>The (derivation type, table, declared server-owned column) triples of the production registrations: slice
-    /// 4d-3's row 7, the Access Permission of the three filed tables and the access record of the two that keep one. Slice 4d-4's
-    /// mapping from the filing parent declares none.</summary>
+    /// 4d-3's row 7, the Access Permission of the three filed tables and the access record of the two that keep one; slice 4d-4's
+    /// mapping from the filing parent declares none. The IP identity and link derivations declare nothing; the reference-number
+    /// derivation declares the number and its key copy on the family and the right, the status derivation the lifecycle and the two
+    /// ST.27 columns on the right (all writer-only, <c>RecordTableRules.Ip</c>).</summary>
     private static readonly string[] ExpectedDeclarations =
     [
         "Spaarke.Dataverse.Invariants.InheritedAccessPermissionDerivation | sprk_communication | sprk_accessinheritance",
@@ -44,6 +54,13 @@ public sealed class DerivationServerOwnedColumnsSnapshotTests
         "Spaarke.Dataverse.Invariants.InheritedAccessPermissionDerivation | sprk_document | sprk_accessinheritance",
         "Spaarke.Dataverse.Invariants.InheritedAccessPermissionDerivation | sprk_document | sprk_accesspermission",
         "Spaarke.Dataverse.Invariants.InheritedAccessPermissionDerivation | sprk_event | sprk_accesspermission",
+        "Spaarke.Dataverse.Ip.IpReferenceNumberDerivation | sprk_ipfamily | sprk_referencenumber",
+        "Spaarke.Dataverse.Ip.IpReferenceNumberDerivation | sprk_ipfamily | sprk_referencenumbernorm",
+        "Spaarke.Dataverse.Ip.IpReferenceNumberDerivation | sprk_ipright | sprk_referencenumber",
+        "Spaarke.Dataverse.Ip.IpReferenceNumberDerivation | sprk_ipright | sprk_referencenumbernorm",
+        "Spaarke.Dataverse.Ip.IpStatusDerivation | sprk_ipright | sprk_lifecycle",
+        "Spaarke.Dataverse.Ip.IpStatusDerivation | sprk_ipright | sprk_st27stage",
+        "Spaarke.Dataverse.Ip.IpStatusDerivation | sprk_ipright | sprk_st27state",
     ];
 
     [Fact(DisplayName = "uac-r2 pass 2 condition b: the production derivations and their declared server-owned columns equal the reviewed snapshot")]
@@ -54,7 +71,7 @@ public sealed class DerivationServerOwnedColumnsSnapshotTests
             $"{ReviewMessage}. The production IRowDerivation implementations changed. Expected [{string.Join(", ", ExpectedDerivationTypes)}], " +
             $"found [{string.Join(", ", types)}].");
 
-        var declarations = Declarations(RecordInvariants.Entries);
+        var declarations = Declarations([.. RecordInvariants.Entries, .. IpInvariantRegistration.Entries]);
         Assert.True(declarations.SequenceEqual(ExpectedDeclarations),
             $"{ReviewMessage}. The (derivation type, table, declared server-owned column) triples changed. Expected " +
             $"[{string.Join("; ", ExpectedDeclarations)}], found [{string.Join("; ", declarations)}].");

@@ -2652,6 +2652,15 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     public const int MaxThreadPostBodyLength = 10_000;
 
     /// <summary>
+    /// spaarke-ip-module-r1 task 032 fix (uac-r2 review F4): <c>true</c> for a regarding type <see cref="PostToRecordThreadAsync"/>
+    /// never files a post under: a secure root no external grant can name (<c>SecureChildLineage.IsNonGrantRoot</c>, the IP family)
+    /// or a table an external caller never reads (<c>SecureChildLineage.NeverExternalTables</c>, the IP right and its children).
+    /// </summary>
+    internal static bool IsNeverAnExternalThreadPostTarget(string regardingEntityType) =>
+        Sprk.Bff.Api.Services.Access.SecureChildLineage.IsNonGrantRoot(regardingEntityType)
+        || Sprk.Bff.Api.Services.Access.SecureChildLineage.NeverExternalTables.Contains(regardingEntityType);
+
+    /// <summary>
     /// Posts a message to a record's thread AS the resolved external-plane caller (FR-11): ONE <c>sprk_communication</c>
     /// (type Message) regarding the record, and nothing sent anywhere — no channel dispatch, no Graph, no OBO.
     /// The caller (the external route) has already decided the record is in the author's accessible set with Create.
@@ -2689,8 +2698,13 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
         var correlationId = Guid.NewGuid().ToString("D");
 
+        // spaarke-ip-module-r1 task 032 fix (uac-r2 review F4): this is the app-only EXTERNAL-plane post, so a record no external
+        // grant can name is refused HERE, not only by the route's fixed root list: the IP family (SecureChildLineage.NonGrantRoots)
+        // and every table an external caller never reads (NeverExternalTables: the IP right and its children among them). Since
+        // task 032 RegardingLookupMap lists the IP family and right for the internal writers; it is no external allow-list.
         if (string.IsNullOrWhiteSpace(regardingEntityType)
             || !RegardingLookupMap.ContainsKey(regardingEntityType)
+            || IsNeverAnExternalThreadPostTarget(regardingEntityType)
             || regardingId == Guid.Empty)
         {
             throw new SdapProblemException(
@@ -4122,6 +4136,12 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         ["sprk_servicerequest"] = ("sprk_regardingservicerequest", "sprk_servicerequests"),
         ["sprk_event"] = ("sprk_regardingevent", "sprk_events"),
         ["account"] = ("sprk_regardingaccount", "accounts"),
+        // spaarke-ip-module-r1 task 032 (FR-17, ADR-024): the IP family and the IP right (typed lookups live on
+        // sprk_communication since task 015). sprk_regardingipfamily is also the family stamp, so an association to a right
+        // sets sprk_regardingipright here and the stamp below copies the right's family. MIRRORED by
+        // EmailDraftToolHandler.RegardingLookupColumns (IpRegardingTargetTests pins the two for these keys).
+        ["sprk_ipfamily"] = ("sprk_regardingipfamily", "sprk_ipfamilies"),
+        ["sprk_ipright"] = ("sprk_regardingipright", "sprk_iprights"),
     };
 
     /// <summary>
@@ -4156,8 +4176,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
             // FR-26 core-ancestor stamp (task 052) - applied AFTER the typed lookup so it survives, and
             // after CopyRegardingFromSourceAsync so an explicit association's ancestor wins over an
-            // inherited one. Four of the twelve mapped targets are child-class (analysis, invoice, event
-            // and - via the reply path - communication), so an email filed against an invoice would
+            // inherited one. Five of the fourteen mapped targets are child-class (analysis, invoice, event,
+            // IP right and - via the reply path - communication), so an email filed against an invoice would
             // otherwise carry no matter stamp and stay invisible to everyone whose access comes from
             // that matter.
             await StampCoreAncestorOrThrowAsync(communication, primary.EntityType, primary.EntityId, correlationId, ct);
@@ -6695,15 +6715,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         if (!request.ThreadId.HasValue && primary is null)
             return FiledReadNeed.None;
 
-        var filedUnder = new List<(string EntityType, Guid RecordId)>();
-        foreach (var (entityType, field) in Engine.RegardingFieldMap.All)
-        {
-            if (preparedRecord.GetAttributeValue<EntityReference>(field) is { } regarding && regarding.Id != Guid.Empty
-                && (request.ThreadId.HasValue || !IsSameRecord((entityType, regarding.Id), (primary!.EntityType.Trim(), primary.EntityId))))
-            {
-                filedUnder.Add((entityType, regarding.Id));
-            }
-        }
+        var filedUnder = RecordsFiledUnder(preparedRecord)
+            .Where(record => request.ThreadId.HasValue || !IsSameRecord(record, (primary!.EntityType.Trim(), primary.EntityId)))
+            .ToList();
 
         // The Message joins the thread of a record that comes before the one it names: the route has checked every record.
         if (!request.ThreadId.HasValue
@@ -6754,6 +6768,16 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         static bool IsSameRecord((string EntityType, Guid RecordId) one, (string EntityType, Guid RecordId) other) =>
             one.RecordId == other.RecordId && string.Equals(one.EntityType, other.EntityType, StringComparison.OrdinalIgnoreCase);
     }
+
+    /// <summary>
+    /// Every record a communication row is filed under, over the lookups this service files it by (<see cref="RegardingLookupMap"/>): the
+    /// IP family and the IP right included, which <see cref="Engine.RegardingFieldMap.All"/> does not list until #4023.
+    /// </summary>
+    internal static IReadOnlyList<(string EntityType, Guid RecordId)> RecordsFiledUnder(DataverseEntity communication) =>
+        RegardingLookupMap
+            .Where(entry => communication.GetAttributeValue<EntityReference>(entry.Value.LookupField) is { } regarding && regarding.Id != Guid.Empty)
+            .Select(entry => (entry.Key, communication.GetAttributeValue<EntityReference>(entry.Value.LookupField)!.Id))
+            .ToList();
 
     /// <summary>#4211: what <see cref="CheckSenderCanReadAsync"/> learned about the sender of a just-filed Message.</summary>
     private enum SenderReadCheck

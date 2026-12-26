@@ -89,6 +89,8 @@ public class AppOnlyColumnRuleTests
         {
             Ask("sprk_event", ["sprk_name", "sprk_RuleKey"], appOnly, writerOnlyColumns: RecordColumnSets.EventWriterOnlyColumns)
                 .Should().Be(new AppOnlyColumnHit(AppOnlyColumnArm.WriterOnly, "sprk_rulekey"));
+            Ask("sprk_event", ["sprk_name", "sprk_EngineSeal"], appOnly, writerOnlyColumns: RecordColumnSets.EventWriterOnlyColumns)
+                .Should().Be(new AppOnlyColumnHit(AppOnlyColumnArm.WriterOnly, "sprk_engineseal"), "rules-engine task 405h: the onboarding import refuses the seal too");
         }
     }
 

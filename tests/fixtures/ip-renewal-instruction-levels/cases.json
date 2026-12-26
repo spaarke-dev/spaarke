@@ -1,0 +1,861 @@
+{
+  "cases": [
+    {
+      "id": "no-instruction-anywhere",
+      "name": "No level holds an instruction",
+      "why": "The default is ASK from no level; a person decides every period.",
+      "right": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "parent": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "family": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "ASK", "source": "DEFAULT", "fromPeriod": null, "serviceStartDate": null, "belowFromPeriod": null },
+      "periods": [
+        { "period": 1, "dueDate": "2023-06-01", "expected": { "code": "ASK", "source": "DEFAULT", "serviceStartDate": null, "standing": "UNDECIDED", "reason": "NO_INSTRUCTION" } },
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "ASK", "source": "DEFAULT", "serviceStartDate": null, "standing": "UNDECIDED", "reason": "NO_INSTRUCTION" } },
+        { "period": 9, "dueDate": "2031-06-01", "expected": { "code": "ASK", "source": "DEFAULT", "serviceStartDate": null, "standing": "UNDECIDED", "reason": "NO_INSTRUCTION" } }
+      ]
+    },
+    {
+      "id": "service-start-on-a-level-with-no-instruction",
+      "name": "The right holds a service start date and no instruction; the family pays",
+      "why": "A date belongs to the instruction it was stored with; the right supplies nothing, so its date does not apply.",
+      "right": { "code": null, "fromPeriod": null, "serviceStartDate": "2099-01-01" },
+      "parent": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "family": { "code": "PAY_AUTO", "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "PAY_AUTO", "source": "FAMILY", "fromPeriod": null, "serviceStartDate": null, "belowFromPeriod": null },
+      "periods": [
+        { "period": 3, "dueDate": "2025-06-01", "expected": { "code": "PAY_AUTO", "source": "FAMILY", "serviceStartDate": null, "standing": "PAY_AUTO" } },
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "PAY_AUTO", "source": "FAMILY", "serviceStartDate": null, "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "from-periods-none",
+      "name": "Right pays, parent does not renew, family pays: no from-period",
+      "why": "The right covers every period, so nothing is below it.",
+      "right": { "code": "PAY_AUTO", "fromPeriod": null, "serviceStartDate": null },
+      "parent": { "code": "DO_NOT_RENEW", "fromPeriod": null, "serviceStartDate": null },
+      "family": { "code": "PAY_AUTO", "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "PAY_AUTO", "source": "RIGHT", "fromPeriod": null, "serviceStartDate": null, "belowFromPeriod": null },
+      "periods": [
+        { "period": 1, "dueDate": "2023-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": null, "standing": "PAY_AUTO" } },
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": null, "standing": "PAY_AUTO" } },
+        { "period": 7, "dueDate": "2029-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": null, "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "from-periods-right",
+      "name": "Right pays, parent does not renew, family pays: right from 7",
+      "why": "Below 7 the parent covers every period; the family is never reached.",
+      "right": { "code": "PAY_AUTO", "fromPeriod": 7, "serviceStartDate": null },
+      "parent": { "code": "DO_NOT_RENEW", "fromPeriod": null, "serviceStartDate": null },
+      "family": { "code": "PAY_AUTO", "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "PAY_AUTO", "source": "RIGHT", "fromPeriod": 7, "serviceStartDate": null, "belowFromPeriod": { "code": "DO_NOT_RENEW", "source": "PARENT", "fromPeriod": null, "serviceStartDate": null, "belowFromPeriod": null } },
+      "periods": [
+        { "period": 1, "dueDate": "2023-06-01", "expected": { "code": "DO_NOT_RENEW", "source": "PARENT", "serviceStartDate": null, "standing": "DO_NOT_RENEW" } },
+        { "period": 6, "dueDate": "2028-06-01", "expected": { "code": "DO_NOT_RENEW", "source": "PARENT", "serviceStartDate": null, "standing": "DO_NOT_RENEW" } },
+        { "period": 7, "dueDate": "2029-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": null, "standing": "PAY_AUTO" } },
+        { "period": 8, "dueDate": "2030-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": null, "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "from-periods-parent",
+      "name": "Right pays, parent does not renew, family pays: parent from 4",
+      "why": "The right covers every period, whatever the parent says.",
+      "right": { "code": "PAY_AUTO", "fromPeriod": null, "serviceStartDate": null },
+      "parent": { "code": "DO_NOT_RENEW", "fromPeriod": 4, "serviceStartDate": null },
+      "family": { "code": "PAY_AUTO", "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "PAY_AUTO", "source": "RIGHT", "fromPeriod": null, "serviceStartDate": null, "belowFromPeriod": null },
+      "periods": [
+        { "period": 1, "dueDate": "2023-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": null, "standing": "PAY_AUTO" } },
+        { "period": 3, "dueDate": "2025-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": null, "standing": "PAY_AUTO" } },
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": null, "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "from-periods-family",
+      "name": "Right pays, parent does not renew, family pays: family from 2",
+      "why": "The right covers every period, whatever the family says.",
+      "right": { "code": "PAY_AUTO", "fromPeriod": null, "serviceStartDate": null },
+      "parent": { "code": "DO_NOT_RENEW", "fromPeriod": null, "serviceStartDate": null },
+      "family": { "code": "PAY_AUTO", "fromPeriod": 2, "serviceStartDate": null },
+      "expectedDocument": { "code": "PAY_AUTO", "source": "RIGHT", "fromPeriod": null, "serviceStartDate": null, "belowFromPeriod": null },
+      "periods": [
+        { "period": 1, "dueDate": "2023-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": null, "standing": "PAY_AUTO" } },
+        { "period": 2, "dueDate": "2024-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": null, "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "from-periods-right-parent",
+      "name": "Right pays, parent does not renew, family pays: right from 7, parent from 4",
+      "why": "Three levels deep: the family covers what neither the right nor the parent does.",
+      "right": { "code": "PAY_AUTO", "fromPeriod": 7, "serviceStartDate": null },
+      "parent": { "code": "DO_NOT_RENEW", "fromPeriod": 4, "serviceStartDate": null },
+      "family": { "code": "PAY_AUTO", "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "PAY_AUTO", "source": "RIGHT", "fromPeriod": 7, "serviceStartDate": null, "belowFromPeriod": { "code": "DO_NOT_RENEW", "source": "PARENT", "fromPeriod": 4, "serviceStartDate": null, "belowFromPeriod": { "code": "PAY_AUTO", "source": "FAMILY", "fromPeriod": null, "serviceStartDate": null, "belowFromPeriod": null } } },
+      "periods": [
+        { "period": 1, "dueDate": "2023-06-01", "expected": { "code": "PAY_AUTO", "source": "FAMILY", "serviceStartDate": null, "standing": "PAY_AUTO" } },
+        { "period": 3, "dueDate": "2025-06-01", "expected": { "code": "PAY_AUTO", "source": "FAMILY", "serviceStartDate": null, "standing": "PAY_AUTO" } },
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "DO_NOT_RENEW", "source": "PARENT", "serviceStartDate": null, "standing": "DO_NOT_RENEW" } },
+        { "period": 6, "dueDate": "2028-06-01", "expected": { "code": "DO_NOT_RENEW", "source": "PARENT", "serviceStartDate": null, "standing": "DO_NOT_RENEW" } },
+        { "period": 7, "dueDate": "2029-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": null, "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "from-periods-right-family",
+      "name": "Right pays, parent does not renew, family pays: right from 7, family from 2",
+      "why": "Below 7 the parent covers every period; the family is never reached.",
+      "right": { "code": "PAY_AUTO", "fromPeriod": 7, "serviceStartDate": null },
+      "parent": { "code": "DO_NOT_RENEW", "fromPeriod": null, "serviceStartDate": null },
+      "family": { "code": "PAY_AUTO", "fromPeriod": 2, "serviceStartDate": null },
+      "expectedDocument": { "code": "PAY_AUTO", "source": "RIGHT", "fromPeriod": 7, "serviceStartDate": null, "belowFromPeriod": { "code": "DO_NOT_RENEW", "source": "PARENT", "fromPeriod": null, "serviceStartDate": null, "belowFromPeriod": null } },
+      "periods": [
+        { "period": 1, "dueDate": "2023-06-01", "expected": { "code": "DO_NOT_RENEW", "source": "PARENT", "serviceStartDate": null, "standing": "DO_NOT_RENEW" } },
+        { "period": 2, "dueDate": "2024-06-01", "expected": { "code": "DO_NOT_RENEW", "source": "PARENT", "serviceStartDate": null, "standing": "DO_NOT_RENEW" } },
+        { "period": 6, "dueDate": "2028-06-01", "expected": { "code": "DO_NOT_RENEW", "source": "PARENT", "serviceStartDate": null, "standing": "DO_NOT_RENEW" } },
+        { "period": 7, "dueDate": "2029-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": null, "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "from-periods-parent-family",
+      "name": "Right pays, parent does not renew, family pays: parent from 4, family from 2",
+      "why": "The right covers every period, whatever the levels above it say.",
+      "right": { "code": "PAY_AUTO", "fromPeriod": null, "serviceStartDate": null },
+      "parent": { "code": "DO_NOT_RENEW", "fromPeriod": 4, "serviceStartDate": null },
+      "family": { "code": "PAY_AUTO", "fromPeriod": 2, "serviceStartDate": null },
+      "expectedDocument": { "code": "PAY_AUTO", "source": "RIGHT", "fromPeriod": null, "serviceStartDate": null, "belowFromPeriod": null },
+      "periods": [
+        { "period": 1, "dueDate": "2023-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": null, "standing": "PAY_AUTO" } },
+        { "period": 3, "dueDate": "2025-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": null, "standing": "PAY_AUTO" } },
+        { "period": 5, "dueDate": "2027-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": null, "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "from-periods-all",
+      "name": "Right pays, parent does not renew, family pays: right from 7, parent from 4, family from 2",
+      "why": "Each level takes over at its own from-period; before the last one nothing is decided.",
+      "right": { "code": "PAY_AUTO", "fromPeriod": 7, "serviceStartDate": null },
+      "parent": { "code": "DO_NOT_RENEW", "fromPeriod": 4, "serviceStartDate": null },
+      "family": { "code": "PAY_AUTO", "fromPeriod": 2, "serviceStartDate": null },
+      "expectedDocument": { "code": "PAY_AUTO", "source": "RIGHT", "fromPeriod": 7, "serviceStartDate": null, "belowFromPeriod": { "code": "DO_NOT_RENEW", "source": "PARENT", "fromPeriod": 4, "serviceStartDate": null, "belowFromPeriod": { "code": "PAY_AUTO", "source": "FAMILY", "fromPeriod": 2, "serviceStartDate": null, "belowFromPeriod": null } } },
+      "periods": [
+        { "period": 1, "dueDate": "2023-06-01", "expected": { "code": "ASK", "source": "DEFAULT", "serviceStartDate": null, "standing": "UNDECIDED", "reason": "NO_INSTRUCTION" } },
+        { "period": 2, "dueDate": "2024-06-01", "expected": { "code": "PAY_AUTO", "source": "FAMILY", "serviceStartDate": null, "standing": "PAY_AUTO" } },
+        { "period": 3, "dueDate": "2025-06-01", "expected": { "code": "PAY_AUTO", "source": "FAMILY", "serviceStartDate": null, "standing": "PAY_AUTO" } },
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "DO_NOT_RENEW", "source": "PARENT", "serviceStartDate": null, "standing": "DO_NOT_RENEW" } },
+        { "period": 6, "dueDate": "2028-06-01", "expected": { "code": "DO_NOT_RENEW", "source": "PARENT", "serviceStartDate": null, "standing": "DO_NOT_RENEW" } },
+        { "period": 7, "dueDate": "2029-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": null, "standing": "PAY_AUTO" } },
+        { "period": 8, "dueDate": "2030-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": null, "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "right-only-from-period",
+      "name": "Only the right holds an instruction, from period 3",
+      "why": "Before the from-period no level covers the period.",
+      "right": { "code": "PAY_AUTO", "fromPeriod": 3, "serviceStartDate": null },
+      "parent": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "family": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "PAY_AUTO", "source": "RIGHT", "fromPeriod": 3, "serviceStartDate": null, "belowFromPeriod": null },
+      "periods": [
+        { "period": 2, "dueDate": "2024-06-01", "expected": { "code": "ASK", "source": "DEFAULT", "serviceStartDate": null, "standing": "UNDECIDED", "reason": "NO_INSTRUCTION" } },
+        { "period": 3, "dueDate": "2025-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": null, "standing": "PAY_AUTO" } },
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": null, "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "parent-only-from-period",
+      "name": "Only the parent holds an instruction, from period 3",
+      "why": "Before the from-period no level covers the period.",
+      "right": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "parent": { "code": "DO_NOT_RENEW", "fromPeriod": 3, "serviceStartDate": null },
+      "family": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "DO_NOT_RENEW", "source": "PARENT", "fromPeriod": 3, "serviceStartDate": null, "belowFromPeriod": null },
+      "periods": [
+        { "period": 2, "dueDate": "2024-06-01", "expected": { "code": "ASK", "source": "DEFAULT", "serviceStartDate": null, "standing": "UNDECIDED", "reason": "NO_INSTRUCTION" } },
+        { "period": 3, "dueDate": "2025-06-01", "expected": { "code": "DO_NOT_RENEW", "source": "PARENT", "serviceStartDate": null, "standing": "DO_NOT_RENEW" } },
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "DO_NOT_RENEW", "source": "PARENT", "serviceStartDate": null, "standing": "DO_NOT_RENEW" } }
+      ]
+    },
+    {
+      "id": "family-only-from-period",
+      "name": "Only the family holds an instruction, from period 3",
+      "why": "Before the from-period no level covers the period.",
+      "right": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "parent": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "family": { "code": "PAY_AUTO", "fromPeriod": 3, "serviceStartDate": null },
+      "expectedDocument": { "code": "PAY_AUTO", "source": "FAMILY", "fromPeriod": 3, "serviceStartDate": null, "belowFromPeriod": null },
+      "periods": [
+        { "period": 2, "dueDate": "2024-06-01", "expected": { "code": "ASK", "source": "DEFAULT", "serviceStartDate": null, "standing": "UNDECIDED", "reason": "NO_INSTRUCTION" } },
+        { "period": 3, "dueDate": "2025-06-01", "expected": { "code": "PAY_AUTO", "source": "FAMILY", "serviceStartDate": null, "standing": "PAY_AUTO" } },
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "PAY_AUTO", "source": "FAMILY", "serviceStartDate": null, "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "right-from-5-over-family-do-not-renew",
+      "name": "Right pays from 5; family does not renew",
+      "why": "The family decides the periods before the right starts.",
+      "right": { "code": "PAY_AUTO", "fromPeriod": 5, "serviceStartDate": null },
+      "parent": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "family": { "code": "DO_NOT_RENEW", "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "PAY_AUTO", "source": "RIGHT", "fromPeriod": 5, "serviceStartDate": null, "belowFromPeriod": { "code": "DO_NOT_RENEW", "source": "FAMILY", "fromPeriod": null, "serviceStartDate": null, "belowFromPeriod": null } },
+      "periods": [
+        { "period": 3, "dueDate": "2025-06-01", "expected": { "code": "DO_NOT_RENEW", "source": "FAMILY", "serviceStartDate": null, "standing": "DO_NOT_RENEW" } },
+        { "period": 5, "dueDate": "2027-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": null, "standing": "PAY_AUTO" } },
+        { "period": 7, "dueDate": "2029-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": null, "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "right-from-5-over-parent-do-not-renew",
+      "name": "Right pays from 5; parent does not renew",
+      "why": "The parent decides the periods before the right starts.",
+      "right": { "code": "PAY_AUTO", "fromPeriod": 5, "serviceStartDate": null },
+      "parent": { "code": "DO_NOT_RENEW", "fromPeriod": null, "serviceStartDate": null },
+      "family": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "PAY_AUTO", "source": "RIGHT", "fromPeriod": 5, "serviceStartDate": null, "belowFromPeriod": { "code": "DO_NOT_RENEW", "source": "PARENT", "fromPeriod": null, "serviceStartDate": null, "belowFromPeriod": null } },
+      "periods": [
+        { "period": 3, "dueDate": "2025-06-01", "expected": { "code": "DO_NOT_RENEW", "source": "PARENT", "serviceStartDate": null, "standing": "DO_NOT_RENEW" } },
+        { "period": 5, "dueDate": "2027-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": null, "standing": "PAY_AUTO" } },
+        { "period": 7, "dueDate": "2029-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": null, "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "right-from-5-over-family-from-3",
+      "name": "Right pays from 5; family does not renew from 3",
+      "why": "Two from-periods stack; before both nothing is decided.",
+      "right": { "code": "PAY_AUTO", "fromPeriod": 5, "serviceStartDate": null },
+      "parent": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "family": { "code": "DO_NOT_RENEW", "fromPeriod": 3, "serviceStartDate": null },
+      "expectedDocument": { "code": "PAY_AUTO", "source": "RIGHT", "fromPeriod": 5, "serviceStartDate": null, "belowFromPeriod": { "code": "DO_NOT_RENEW", "source": "FAMILY", "fromPeriod": 3, "serviceStartDate": null, "belowFromPeriod": null } },
+      "periods": [
+        { "period": 2, "dueDate": "2024-06-01", "expected": { "code": "ASK", "source": "DEFAULT", "serviceStartDate": null, "standing": "UNDECIDED", "reason": "NO_INSTRUCTION" } },
+        { "period": 3, "dueDate": "2025-06-01", "expected": { "code": "DO_NOT_RENEW", "source": "FAMILY", "serviceStartDate": null, "standing": "DO_NOT_RENEW" } },
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "DO_NOT_RENEW", "source": "FAMILY", "serviceStartDate": null, "standing": "DO_NOT_RENEW" } },
+        { "period": 5, "dueDate": "2027-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": null, "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "right-from-5-over-parent-from-3",
+      "name": "Right pays from 5; parent does not renew from 3",
+      "why": "Two from-periods stack; before both nothing is decided.",
+      "right": { "code": "PAY_AUTO", "fromPeriod": 5, "serviceStartDate": null },
+      "parent": { "code": "DO_NOT_RENEW", "fromPeriod": 3, "serviceStartDate": null },
+      "family": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "PAY_AUTO", "source": "RIGHT", "fromPeriod": 5, "serviceStartDate": null, "belowFromPeriod": { "code": "DO_NOT_RENEW", "source": "PARENT", "fromPeriod": 3, "serviceStartDate": null, "belowFromPeriod": null } },
+      "periods": [
+        { "period": 2, "dueDate": "2024-06-01", "expected": { "code": "ASK", "source": "DEFAULT", "serviceStartDate": null, "standing": "UNDECIDED", "reason": "NO_INSTRUCTION" } },
+        { "period": 3, "dueDate": "2025-06-01", "expected": { "code": "DO_NOT_RENEW", "source": "PARENT", "serviceStartDate": null, "standing": "DO_NOT_RENEW" } },
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "DO_NOT_RENEW", "source": "PARENT", "serviceStartDate": null, "standing": "DO_NOT_RENEW" } },
+        { "period": 5, "dueDate": "2027-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": null, "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "parent-from-4-over-family",
+      "name": "Parent does not renew from 4; family pays",
+      "why": "With no instruction on the right, the parent is the first level and the family covers the periods before it.",
+      "right": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "parent": { "code": "DO_NOT_RENEW", "fromPeriod": 4, "serviceStartDate": null },
+      "family": { "code": "PAY_AUTO", "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "DO_NOT_RENEW", "source": "PARENT", "fromPeriod": 4, "serviceStartDate": null, "belowFromPeriod": { "code": "PAY_AUTO", "source": "FAMILY", "fromPeriod": null, "serviceStartDate": null, "belowFromPeriod": null } },
+      "periods": [
+        { "period": 3, "dueDate": "2025-06-01", "expected": { "code": "PAY_AUTO", "source": "FAMILY", "serviceStartDate": null, "standing": "PAY_AUTO" } },
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "DO_NOT_RENEW", "source": "PARENT", "serviceStartDate": null, "standing": "DO_NOT_RENEW" } },
+        { "period": 5, "dueDate": "2027-06-01", "expected": { "code": "DO_NOT_RENEW", "source": "PARENT", "serviceStartDate": null, "standing": "DO_NOT_RENEW" } }
+      ]
+    },
+    {
+      "id": "parent-from-4-over-family-from-2",
+      "name": "Parent does not renew from 4; family pays from 2",
+      "why": "With no instruction on the right, two from-periods still stack.",
+      "right": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "parent": { "code": "DO_NOT_RENEW", "fromPeriod": 4, "serviceStartDate": null },
+      "family": { "code": "PAY_AUTO", "fromPeriod": 2, "serviceStartDate": null },
+      "expectedDocument": { "code": "DO_NOT_RENEW", "source": "PARENT", "fromPeriod": 4, "serviceStartDate": null, "belowFromPeriod": { "code": "PAY_AUTO", "source": "FAMILY", "fromPeriod": 2, "serviceStartDate": null, "belowFromPeriod": null } },
+      "periods": [
+        { "period": 1, "dueDate": "2023-06-01", "expected": { "code": "ASK", "source": "DEFAULT", "serviceStartDate": null, "standing": "UNDECIDED", "reason": "NO_INSTRUCTION" } },
+        { "period": 2, "dueDate": "2024-06-01", "expected": { "code": "PAY_AUTO", "source": "FAMILY", "serviceStartDate": null, "standing": "PAY_AUTO" } },
+        { "period": 3, "dueDate": "2025-06-01", "expected": { "code": "PAY_AUTO", "source": "FAMILY", "serviceStartDate": null, "standing": "PAY_AUTO" } },
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "DO_NOT_RENEW", "source": "PARENT", "serviceStartDate": null, "standing": "DO_NOT_RENEW" } }
+      ]
+    },
+    {
+      "id": "upper-level-starts-later",
+      "name": "Right pays from 3; parent does not renew from 5; family pays",
+      "why": "A level above that starts later than the level below it covers nothing: the right has taken over by then.",
+      "right": { "code": "PAY_AUTO", "fromPeriod": 3, "serviceStartDate": null },
+      "parent": { "code": "DO_NOT_RENEW", "fromPeriod": 5, "serviceStartDate": null },
+      "family": { "code": "PAY_AUTO", "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "PAY_AUTO", "source": "RIGHT", "fromPeriod": 3, "serviceStartDate": null, "belowFromPeriod": { "code": "DO_NOT_RENEW", "source": "PARENT", "fromPeriod": 5, "serviceStartDate": null, "belowFromPeriod": { "code": "PAY_AUTO", "source": "FAMILY", "fromPeriod": null, "serviceStartDate": null, "belowFromPeriod": null } } },
+      "periods": [
+        { "period": 2, "dueDate": "2024-06-01", "expected": { "code": "PAY_AUTO", "source": "FAMILY", "serviceStartDate": null, "standing": "PAY_AUTO" } },
+        { "period": 3, "dueDate": "2025-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": null, "standing": "PAY_AUTO" } },
+        { "period": 5, "dueDate": "2027-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": null, "standing": "PAY_AUTO" } },
+        { "period": 6, "dueDate": "2028-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": null, "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "from-period-1",
+      "name": "Right pays from 1; family does not renew",
+      "why": "From-period 1 covers every period, as no from-period does.",
+      "right": { "code": "PAY_AUTO", "fromPeriod": 1, "serviceStartDate": null },
+      "parent": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "family": { "code": "DO_NOT_RENEW", "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "PAY_AUTO", "source": "RIGHT", "fromPeriod": 1, "serviceStartDate": null, "belowFromPeriod": null },
+      "periods": [
+        { "period": 1, "dueDate": "2023-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": null, "standing": "PAY_AUTO" } },
+        { "period": 2, "dueDate": "2024-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": null, "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "right-ask-over-family",
+      "name": "Right asks; family pays",
+      "why": "ASK is an instruction: it holds the period for a person and the family is not consulted.",
+      "right": { "code": "ASK", "fromPeriod": null, "serviceStartDate": null },
+      "parent": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "family": { "code": "PAY_AUTO", "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "ASK", "source": "RIGHT", "fromPeriod": null, "serviceStartDate": null, "belowFromPeriod": null },
+      "periods": [
+        { "period": 1, "dueDate": "2023-06-01", "expected": { "code": "ASK", "source": "RIGHT", "serviceStartDate": null, "standing": "UNDECIDED", "reason": "ASK" } },
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "ASK", "source": "RIGHT", "serviceStartDate": null, "standing": "UNDECIDED", "reason": "ASK" } }
+      ]
+    },
+    {
+      "id": "right-ask-from-5-over-family",
+      "name": "Right asks from 5; family pays",
+      "why": "ASK applies from its own from-period only; earlier periods are the family's.",
+      "right": { "code": "ASK", "fromPeriod": 5, "serviceStartDate": null },
+      "parent": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "family": { "code": "PAY_AUTO", "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "ASK", "source": "RIGHT", "fromPeriod": 5, "serviceStartDate": null, "belowFromPeriod": { "code": "PAY_AUTO", "source": "FAMILY", "fromPeriod": null, "serviceStartDate": null, "belowFromPeriod": null } },
+      "periods": [
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "PAY_AUTO", "source": "FAMILY", "serviceStartDate": null, "standing": "PAY_AUTO" } },
+        { "period": 5, "dueDate": "2027-06-01", "expected": { "code": "ASK", "source": "RIGHT", "serviceStartDate": null, "standing": "UNDECIDED", "reason": "ASK" } },
+        { "period": 6, "dueDate": "2028-06-01", "expected": { "code": "ASK", "source": "RIGHT", "serviceStartDate": null, "standing": "UNDECIDED", "reason": "ASK" } }
+      ]
+    },
+    {
+      "id": "right-from-5-over-parent-ask",
+      "name": "Right pays from 5; parent asks; family does not renew",
+      "why": "The parent's ASK covers the periods before the right starts; the family is not consulted.",
+      "right": { "code": "PAY_AUTO", "fromPeriod": 5, "serviceStartDate": null },
+      "parent": { "code": "ASK", "fromPeriod": null, "serviceStartDate": null },
+      "family": { "code": "DO_NOT_RENEW", "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "PAY_AUTO", "source": "RIGHT", "fromPeriod": 5, "serviceStartDate": null, "belowFromPeriod": { "code": "ASK", "source": "PARENT", "fromPeriod": null, "serviceStartDate": null, "belowFromPeriod": null } },
+      "periods": [
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "ASK", "source": "PARENT", "serviceStartDate": null, "standing": "UNDECIDED", "reason": "ASK" } },
+        { "period": 5, "dueDate": "2027-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": null, "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "right-paid-other-channel",
+      "name": "Right is paid by another channel; family pays",
+      "why": "Another channel pays, so no decision is recorded, and the family is not consulted.",
+      "right": { "code": "PAID_OTHER_CHANNEL", "fromPeriod": null, "serviceStartDate": null },
+      "parent": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "family": { "code": "PAY_AUTO", "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "PAID_OTHER_CHANNEL", "source": "RIGHT", "fromPeriod": null, "serviceStartDate": null, "belowFromPeriod": null },
+      "periods": [
+        { "period": 3, "dueDate": "2025-06-01", "expected": { "code": "PAID_OTHER_CHANNEL", "source": "RIGHT", "serviceStartDate": null, "standing": "UNDECIDED", "reason": "PAID_OTHER_CHANNEL" } },
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "PAID_OTHER_CHANNEL", "source": "RIGHT", "serviceStartDate": null, "standing": "UNDECIDED", "reason": "PAID_OTHER_CHANNEL" } }
+      ]
+    },
+    {
+      "id": "right-unknown-code",
+      "name": "Right holds a value neither side knows; family pays",
+      "why": "An unknown value holds the level and is given as UNKNOWN: it decides nothing, and the family is not consulted.",
+      "right": { "code": "UNKNOWN", "fromPeriod": null, "serviceStartDate": null },
+      "parent": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "family": { "code": "PAY_AUTO", "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "UNKNOWN", "source": "RIGHT", "fromPeriod": null, "serviceStartDate": null, "belowFromPeriod": null },
+      "periods": [
+        { "period": 3, "dueDate": "2025-06-01", "expected": { "code": "UNKNOWN", "source": "RIGHT", "serviceStartDate": null, "standing": "UNDECIDED", "reason": "UNKNOWN_CODE" } },
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "UNKNOWN", "source": "RIGHT", "serviceStartDate": null, "standing": "UNDECIDED", "reason": "UNKNOWN_CODE" } }
+      ]
+    },
+    {
+      "id": "right-unknown-code-from-5-over-family",
+      "name": "Right holds an unknown value from 5; family pays",
+      "why": "An unknown value applies from its own from-period only, as ASK does.",
+      "right": { "code": "UNKNOWN", "fromPeriod": 5, "serviceStartDate": null },
+      "parent": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "family": { "code": "PAY_AUTO", "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "UNKNOWN", "source": "RIGHT", "fromPeriod": 5, "serviceStartDate": null, "belowFromPeriod": { "code": "PAY_AUTO", "source": "FAMILY", "fromPeriod": null, "serviceStartDate": null, "belowFromPeriod": null } },
+      "periods": [
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "PAY_AUTO", "source": "FAMILY", "serviceStartDate": null, "standing": "PAY_AUTO" } },
+        { "period": 5, "dueDate": "2027-06-01", "expected": { "code": "UNKNOWN", "source": "RIGHT", "serviceStartDate": null, "standing": "UNDECIDED", "reason": "UNKNOWN_CODE" } }
+      ]
+    },
+    {
+      "id": "parent-unknown-code",
+      "name": "Parent holds a value neither side knows; family pays",
+      "why": "The parent's unknown value covers the right's periods, and the family is not consulted.",
+      "right": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "parent": { "code": "UNKNOWN", "fromPeriod": null, "serviceStartDate": null },
+      "family": { "code": "PAY_AUTO", "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "UNKNOWN", "source": "PARENT", "fromPeriod": null, "serviceStartDate": null, "belowFromPeriod": null },
+      "periods": [
+        { "period": 3, "dueDate": "2025-06-01", "expected": { "code": "UNKNOWN", "source": "PARENT", "serviceStartDate": null, "standing": "UNDECIDED", "reason": "UNKNOWN_CODE" } },
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "UNKNOWN", "source": "PARENT", "serviceStartDate": null, "standing": "UNDECIDED", "reason": "UNKNOWN_CODE" } }
+      ]
+    },
+    {
+      "id": "family-unknown-code",
+      "name": "Family holds a value neither side knows",
+      "why": "An unknown value on the last level is that level's, not the default ASK.",
+      "right": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "parent": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "family": { "code": "UNKNOWN", "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "UNKNOWN", "source": "FAMILY", "fromPeriod": null, "serviceStartDate": null, "belowFromPeriod": null },
+      "periods": [
+        { "period": 3, "dueDate": "2025-06-01", "expected": { "code": "UNKNOWN", "source": "FAMILY", "serviceStartDate": null, "standing": "UNDECIDED", "reason": "UNKNOWN_CODE" } },
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "UNKNOWN", "source": "FAMILY", "serviceStartDate": null, "standing": "UNDECIDED", "reason": "UNKNOWN_CODE" } }
+      ]
+    },
+    {
+      "id": "right-from-5-over-parent-unknown-code",
+      "name": "Right pays from 5; parent holds an unknown value; family pays",
+      "why": "Periods before the right's from-period are the parent's, whose unknown value decides nothing.",
+      "right": { "code": "PAY_AUTO", "fromPeriod": 5, "serviceStartDate": null },
+      "parent": { "code": "UNKNOWN", "fromPeriod": null, "serviceStartDate": null },
+      "family": { "code": "PAY_AUTO", "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "PAY_AUTO", "source": "RIGHT", "fromPeriod": 5, "serviceStartDate": null, "belowFromPeriod": { "code": "UNKNOWN", "source": "PARENT", "fromPeriod": null, "serviceStartDate": null, "belowFromPeriod": null } },
+      "periods": [
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "UNKNOWN", "source": "PARENT", "serviceStartDate": null, "standing": "UNDECIDED", "reason": "UNKNOWN_CODE" } },
+        { "period": 5, "dueDate": "2027-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": null, "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "right-from-5-over-family-unknown-code",
+      "name": "Right pays from 5; family holds an unknown value",
+      "why": "Periods before the right's from-period are the family's, whose unknown value decides nothing.",
+      "right": { "code": "PAY_AUTO", "fromPeriod": 5, "serviceStartDate": null },
+      "parent": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "family": { "code": "UNKNOWN", "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "PAY_AUTO", "source": "RIGHT", "fromPeriod": 5, "serviceStartDate": null, "belowFromPeriod": { "code": "UNKNOWN", "source": "FAMILY", "fromPeriod": null, "serviceStartDate": null, "belowFromPeriod": null } },
+      "periods": [
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "UNKNOWN", "source": "FAMILY", "serviceStartDate": null, "standing": "UNDECIDED", "reason": "UNKNOWN_CODE" } },
+        { "period": 5, "dueDate": "2027-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": null, "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "nested-unknown-code-with-its-own-dates",
+      "name": "Right pays from 5; parent unknown from 3 with a service start; family does not renew",
+      "why": "An unknown value keeps its level's from-period and service start date, and earlier periods pass to the next level up.",
+      "right": { "code": "PAY_AUTO", "fromPeriod": 5, "serviceStartDate": null },
+      "parent": { "code": "UNKNOWN", "fromPeriod": 3, "serviceStartDate": "2026-06-02" },
+      "family": { "code": "DO_NOT_RENEW", "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "PAY_AUTO", "source": "RIGHT", "fromPeriod": 5, "serviceStartDate": null, "belowFromPeriod": { "code": "UNKNOWN", "source": "PARENT", "fromPeriod": 3, "serviceStartDate": "2026-06-02", "belowFromPeriod": { "code": "DO_NOT_RENEW", "source": "FAMILY", "fromPeriod": null, "serviceStartDate": null, "belowFromPeriod": null } } },
+      "periods": [
+        { "period": 2, "dueDate": "2024-06-01", "expected": { "code": "DO_NOT_RENEW", "source": "FAMILY", "serviceStartDate": null, "standing": "DO_NOT_RENEW" } },
+        { "period": 3, "dueDate": "2025-06-01", "expected": { "code": "UNKNOWN", "source": "PARENT", "serviceStartDate": "2026-06-02", "standing": "UNDECIDED", "reason": "UNKNOWN_CODE" } },
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "UNKNOWN", "source": "PARENT", "serviceStartDate": "2026-06-02", "standing": "UNDECIDED", "reason": "UNKNOWN_CODE" } },
+        { "period": 5, "dueDate": "2027-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": null, "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "unknown-code-on-two-levels",
+      "name": "Right holds an unknown value from 5; so does the family for every period",
+      "why": "Each level's unknown value is given with its own source.",
+      "right": { "code": "UNKNOWN", "fromPeriod": 5, "serviceStartDate": null },
+      "parent": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "family": { "code": "UNKNOWN", "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "UNKNOWN", "source": "RIGHT", "fromPeriod": 5, "serviceStartDate": null, "belowFromPeriod": { "code": "UNKNOWN", "source": "FAMILY", "fromPeriod": null, "serviceStartDate": null, "belowFromPeriod": null } },
+      "periods": [
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "UNKNOWN", "source": "FAMILY", "serviceStartDate": null, "standing": "UNDECIDED", "reason": "UNKNOWN_CODE" } },
+        { "period": 5, "dueDate": "2027-06-01", "expected": { "code": "UNKNOWN", "source": "RIGHT", "serviceStartDate": null, "standing": "UNDECIDED", "reason": "UNKNOWN_CODE" } }
+      ]
+    },
+    {
+      "id": "due-day-before-start-right",
+      "name": "Period 4 is due the day before the service start on the right",
+      "why": "Payment is instructed only from the service start date; a period due before it is left for a person.",
+      "right": { "code": "PAY_AUTO", "fromPeriod": null, "serviceStartDate": "2026-06-02" },
+      "parent": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "family": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "PAY_AUTO", "source": "RIGHT", "fromPeriod": null, "serviceStartDate": "2026-06-02", "belowFromPeriod": null },
+      "periods": [
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": "2026-06-02", "standing": "UNDECIDED", "reason": "BEFORE_SERVICE_START" } },
+        { "period": 5, "dueDate": "2027-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": "2026-06-02", "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "due-on-start-right",
+      "name": "Period 4 is due on the service start on the right",
+      "why": "The service start date is inclusive.",
+      "right": { "code": "PAY_AUTO", "fromPeriod": null, "serviceStartDate": "2026-06-01" },
+      "parent": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "family": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "PAY_AUTO", "source": "RIGHT", "fromPeriod": null, "serviceStartDate": "2026-06-01", "belowFromPeriod": null },
+      "periods": [
+        { "period": 3, "dueDate": "2025-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": "2026-06-01", "standing": "UNDECIDED", "reason": "BEFORE_SERVICE_START" } },
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": "2026-06-01", "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "due-day-after-start-right",
+      "name": "Period 4 is due the day after the service start on the right",
+      "why": "A period due after the service start is instructed as without one.",
+      "right": { "code": "PAY_AUTO", "fromPeriod": null, "serviceStartDate": "2026-05-31" },
+      "parent": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "family": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "PAY_AUTO", "source": "RIGHT", "fromPeriod": null, "serviceStartDate": "2026-05-31", "belowFromPeriod": null },
+      "periods": [
+        { "period": 3, "dueDate": "2025-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": "2026-05-31", "standing": "UNDECIDED", "reason": "BEFORE_SERVICE_START" } },
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": "2026-05-31", "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "service-start-between-unrolled-and-rolled-due",
+      "name": "The service start falls between the unrolled and the rolled due date",
+      "why": "dueDate is the rolled date on the row (Monday; the unrolled date is Saturday 2026-06-06), and it is the date compared: not before the service start, so the pay stands.",
+      "right": { "code": "PAY_AUTO", "fromPeriod": null, "serviceStartDate": "2026-06-07" },
+      "parent": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "family": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "PAY_AUTO", "source": "RIGHT", "fromPeriod": null, "serviceStartDate": "2026-06-07", "belowFromPeriod": null },
+      "periods": [
+        { "period": 3, "dueDate": "2025-06-02", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": "2026-06-07", "standing": "UNDECIDED", "reason": "BEFORE_SERVICE_START" } },
+        { "period": 4, "dueDate": "2026-06-08", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": "2026-06-07", "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "due-day-before-start-parent",
+      "name": "Period 4 is due the day before the service start on the parent, as the first level",
+      "why": "Payment is instructed only from the service start date; a period due before it is left for a person.",
+      "right": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "parent": { "code": "PAY_AUTO", "fromPeriod": null, "serviceStartDate": "2026-06-02" },
+      "family": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "PAY_AUTO", "source": "PARENT", "fromPeriod": null, "serviceStartDate": "2026-06-02", "belowFromPeriod": null },
+      "periods": [
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "PAY_AUTO", "source": "PARENT", "serviceStartDate": "2026-06-02", "standing": "UNDECIDED", "reason": "BEFORE_SERVICE_START" } },
+        { "period": 5, "dueDate": "2027-06-01", "expected": { "code": "PAY_AUTO", "source": "PARENT", "serviceStartDate": "2026-06-02", "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "due-on-start-parent",
+      "name": "Period 4 is due on the service start on the parent, as the first level",
+      "why": "The service start date is inclusive.",
+      "right": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "parent": { "code": "PAY_AUTO", "fromPeriod": null, "serviceStartDate": "2026-06-01" },
+      "family": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "PAY_AUTO", "source": "PARENT", "fromPeriod": null, "serviceStartDate": "2026-06-01", "belowFromPeriod": null },
+      "periods": [
+        { "period": 3, "dueDate": "2025-06-01", "expected": { "code": "PAY_AUTO", "source": "PARENT", "serviceStartDate": "2026-06-01", "standing": "UNDECIDED", "reason": "BEFORE_SERVICE_START" } },
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "PAY_AUTO", "source": "PARENT", "serviceStartDate": "2026-06-01", "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "due-day-after-start-parent",
+      "name": "Period 4 is due the day after the service start on the parent, as the first level",
+      "why": "A period due after the service start is instructed as without one.",
+      "right": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "parent": { "code": "PAY_AUTO", "fromPeriod": null, "serviceStartDate": "2026-05-31" },
+      "family": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "PAY_AUTO", "source": "PARENT", "fromPeriod": null, "serviceStartDate": "2026-05-31", "belowFromPeriod": null },
+      "periods": [
+        { "period": 3, "dueDate": "2025-06-01", "expected": { "code": "PAY_AUTO", "source": "PARENT", "serviceStartDate": "2026-05-31", "standing": "UNDECIDED", "reason": "BEFORE_SERVICE_START" } },
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "PAY_AUTO", "source": "PARENT", "serviceStartDate": "2026-05-31", "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "due-day-before-start-family",
+      "name": "Period 4 is due the day before the service start on the family, as the first level",
+      "why": "Payment is instructed only from the service start date; a period due before it is left for a person.",
+      "right": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "parent": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "family": { "code": "PAY_AUTO", "fromPeriod": null, "serviceStartDate": "2026-06-02" },
+      "expectedDocument": { "code": "PAY_AUTO", "source": "FAMILY", "fromPeriod": null, "serviceStartDate": "2026-06-02", "belowFromPeriod": null },
+      "periods": [
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "PAY_AUTO", "source": "FAMILY", "serviceStartDate": "2026-06-02", "standing": "UNDECIDED", "reason": "BEFORE_SERVICE_START" } },
+        { "period": 5, "dueDate": "2027-06-01", "expected": { "code": "PAY_AUTO", "source": "FAMILY", "serviceStartDate": "2026-06-02", "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "due-on-start-family",
+      "name": "Period 4 is due on the service start on the family, as the first level",
+      "why": "The service start date is inclusive.",
+      "right": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "parent": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "family": { "code": "PAY_AUTO", "fromPeriod": null, "serviceStartDate": "2026-06-01" },
+      "expectedDocument": { "code": "PAY_AUTO", "source": "FAMILY", "fromPeriod": null, "serviceStartDate": "2026-06-01", "belowFromPeriod": null },
+      "periods": [
+        { "period": 3, "dueDate": "2025-06-01", "expected": { "code": "PAY_AUTO", "source": "FAMILY", "serviceStartDate": "2026-06-01", "standing": "UNDECIDED", "reason": "BEFORE_SERVICE_START" } },
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "PAY_AUTO", "source": "FAMILY", "serviceStartDate": "2026-06-01", "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "due-day-after-start-family",
+      "name": "Period 4 is due the day after the service start on the family, as the first level",
+      "why": "A period due after the service start is instructed as without one.",
+      "right": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "parent": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "family": { "code": "PAY_AUTO", "fromPeriod": null, "serviceStartDate": "2026-05-31" },
+      "expectedDocument": { "code": "PAY_AUTO", "source": "FAMILY", "fromPeriod": null, "serviceStartDate": "2026-05-31", "belowFromPeriod": null },
+      "periods": [
+        { "period": 3, "dueDate": "2025-06-01", "expected": { "code": "PAY_AUTO", "source": "FAMILY", "serviceStartDate": "2026-05-31", "standing": "UNDECIDED", "reason": "BEFORE_SERVICE_START" } },
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "PAY_AUTO", "source": "FAMILY", "serviceStartDate": "2026-05-31", "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "due-day-before-start-nested-parent",
+      "name": "Period 4 is due the day before the service start on the parent, below the right",
+      "why": "Payment is instructed only from the service start date; a period due before it is left for a person.",
+      "right": { "code": "DO_NOT_RENEW", "fromPeriod": 9, "serviceStartDate": null },
+      "parent": { "code": "PAY_AUTO", "fromPeriod": null, "serviceStartDate": "2026-06-02" },
+      "family": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "DO_NOT_RENEW", "source": "RIGHT", "fromPeriod": 9, "serviceStartDate": null, "belowFromPeriod": { "code": "PAY_AUTO", "source": "PARENT", "fromPeriod": null, "serviceStartDate": "2026-06-02", "belowFromPeriod": null } },
+      "periods": [
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "PAY_AUTO", "source": "PARENT", "serviceStartDate": "2026-06-02", "standing": "UNDECIDED", "reason": "BEFORE_SERVICE_START" } },
+        { "period": 5, "dueDate": "2027-06-01", "expected": { "code": "PAY_AUTO", "source": "PARENT", "serviceStartDate": "2026-06-02", "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "due-on-start-nested-parent",
+      "name": "Period 4 is due on the service start on the parent, below the right",
+      "why": "The service start date is inclusive.",
+      "right": { "code": "DO_NOT_RENEW", "fromPeriod": 9, "serviceStartDate": null },
+      "parent": { "code": "PAY_AUTO", "fromPeriod": null, "serviceStartDate": "2026-06-01" },
+      "family": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "DO_NOT_RENEW", "source": "RIGHT", "fromPeriod": 9, "serviceStartDate": null, "belowFromPeriod": { "code": "PAY_AUTO", "source": "PARENT", "fromPeriod": null, "serviceStartDate": "2026-06-01", "belowFromPeriod": null } },
+      "periods": [
+        { "period": 3, "dueDate": "2025-06-01", "expected": { "code": "PAY_AUTO", "source": "PARENT", "serviceStartDate": "2026-06-01", "standing": "UNDECIDED", "reason": "BEFORE_SERVICE_START" } },
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "PAY_AUTO", "source": "PARENT", "serviceStartDate": "2026-06-01", "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "due-day-after-start-nested-parent",
+      "name": "Period 4 is due the day after the service start on the parent, below the right",
+      "why": "A period due after the service start is instructed as without one.",
+      "right": { "code": "DO_NOT_RENEW", "fromPeriod": 9, "serviceStartDate": null },
+      "parent": { "code": "PAY_AUTO", "fromPeriod": null, "serviceStartDate": "2026-05-31" },
+      "family": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "DO_NOT_RENEW", "source": "RIGHT", "fromPeriod": 9, "serviceStartDate": null, "belowFromPeriod": { "code": "PAY_AUTO", "source": "PARENT", "fromPeriod": null, "serviceStartDate": "2026-05-31", "belowFromPeriod": null } },
+      "periods": [
+        { "period": 3, "dueDate": "2025-06-01", "expected": { "code": "PAY_AUTO", "source": "PARENT", "serviceStartDate": "2026-05-31", "standing": "UNDECIDED", "reason": "BEFORE_SERVICE_START" } },
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "PAY_AUTO", "source": "PARENT", "serviceStartDate": "2026-05-31", "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "due-day-before-start-nested-family",
+      "name": "Period 4 is due the day before the service start on the family, below the right",
+      "why": "Payment is instructed only from the service start date; a period due before it is left for a person.",
+      "right": { "code": "DO_NOT_RENEW", "fromPeriod": 9, "serviceStartDate": null },
+      "parent": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "family": { "code": "PAY_AUTO", "fromPeriod": null, "serviceStartDate": "2026-06-02" },
+      "expectedDocument": { "code": "DO_NOT_RENEW", "source": "RIGHT", "fromPeriod": 9, "serviceStartDate": null, "belowFromPeriod": { "code": "PAY_AUTO", "source": "FAMILY", "fromPeriod": null, "serviceStartDate": "2026-06-02", "belowFromPeriod": null } },
+      "periods": [
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "PAY_AUTO", "source": "FAMILY", "serviceStartDate": "2026-06-02", "standing": "UNDECIDED", "reason": "BEFORE_SERVICE_START" } },
+        { "period": 5, "dueDate": "2027-06-01", "expected": { "code": "PAY_AUTO", "source": "FAMILY", "serviceStartDate": "2026-06-02", "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "due-on-start-nested-family",
+      "name": "Period 4 is due on the service start on the family, below the right",
+      "why": "The service start date is inclusive.",
+      "right": { "code": "DO_NOT_RENEW", "fromPeriod": 9, "serviceStartDate": null },
+      "parent": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "family": { "code": "PAY_AUTO", "fromPeriod": null, "serviceStartDate": "2026-06-01" },
+      "expectedDocument": { "code": "DO_NOT_RENEW", "source": "RIGHT", "fromPeriod": 9, "serviceStartDate": null, "belowFromPeriod": { "code": "PAY_AUTO", "source": "FAMILY", "fromPeriod": null, "serviceStartDate": "2026-06-01", "belowFromPeriod": null } },
+      "periods": [
+        { "period": 3, "dueDate": "2025-06-01", "expected": { "code": "PAY_AUTO", "source": "FAMILY", "serviceStartDate": "2026-06-01", "standing": "UNDECIDED", "reason": "BEFORE_SERVICE_START" } },
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "PAY_AUTO", "source": "FAMILY", "serviceStartDate": "2026-06-01", "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "due-day-after-start-nested-family",
+      "name": "Period 4 is due the day after the service start on the family, below the right",
+      "why": "A period due after the service start is instructed as without one.",
+      "right": { "code": "DO_NOT_RENEW", "fromPeriod": 9, "serviceStartDate": null },
+      "parent": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "family": { "code": "PAY_AUTO", "fromPeriod": null, "serviceStartDate": "2026-05-31" },
+      "expectedDocument": { "code": "DO_NOT_RENEW", "source": "RIGHT", "fromPeriod": 9, "serviceStartDate": null, "belowFromPeriod": { "code": "PAY_AUTO", "source": "FAMILY", "fromPeriod": null, "serviceStartDate": "2026-05-31", "belowFromPeriod": null } },
+      "periods": [
+        { "period": 3, "dueDate": "2025-06-01", "expected": { "code": "PAY_AUTO", "source": "FAMILY", "serviceStartDate": "2026-05-31", "standing": "UNDECIDED", "reason": "BEFORE_SERVICE_START" } },
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "PAY_AUTO", "source": "FAMILY", "serviceStartDate": "2026-05-31", "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "due-day-before-start-nested-family-below-parent",
+      "name": "Period 4 is due the day before the service start on the family, below the right and the parent",
+      "why": "Payment is instructed only from the service start date; a period due before it is left for a person.",
+      "right": { "code": "DO_NOT_RENEW", "fromPeriod": 9, "serviceStartDate": null },
+      "parent": { "code": "DO_NOT_RENEW", "fromPeriod": 8, "serviceStartDate": null },
+      "family": { "code": "PAY_AUTO", "fromPeriod": null, "serviceStartDate": "2026-06-02" },
+      "expectedDocument": { "code": "DO_NOT_RENEW", "source": "RIGHT", "fromPeriod": 9, "serviceStartDate": null, "belowFromPeriod": { "code": "DO_NOT_RENEW", "source": "PARENT", "fromPeriod": 8, "serviceStartDate": null, "belowFromPeriod": { "code": "PAY_AUTO", "source": "FAMILY", "fromPeriod": null, "serviceStartDate": "2026-06-02", "belowFromPeriod": null } } },
+      "periods": [
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "PAY_AUTO", "source": "FAMILY", "serviceStartDate": "2026-06-02", "standing": "UNDECIDED", "reason": "BEFORE_SERVICE_START" } },
+        { "period": 5, "dueDate": "2027-06-01", "expected": { "code": "PAY_AUTO", "source": "FAMILY", "serviceStartDate": "2026-06-02", "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "due-on-start-nested-family-below-parent",
+      "name": "Period 4 is due on the service start on the family, below the right and the parent",
+      "why": "The service start date is inclusive.",
+      "right": { "code": "DO_NOT_RENEW", "fromPeriod": 9, "serviceStartDate": null },
+      "parent": { "code": "DO_NOT_RENEW", "fromPeriod": 8, "serviceStartDate": null },
+      "family": { "code": "PAY_AUTO", "fromPeriod": null, "serviceStartDate": "2026-06-01" },
+      "expectedDocument": { "code": "DO_NOT_RENEW", "source": "RIGHT", "fromPeriod": 9, "serviceStartDate": null, "belowFromPeriod": { "code": "DO_NOT_RENEW", "source": "PARENT", "fromPeriod": 8, "serviceStartDate": null, "belowFromPeriod": { "code": "PAY_AUTO", "source": "FAMILY", "fromPeriod": null, "serviceStartDate": "2026-06-01", "belowFromPeriod": null } } },
+      "periods": [
+        { "period": 3, "dueDate": "2025-06-01", "expected": { "code": "PAY_AUTO", "source": "FAMILY", "serviceStartDate": "2026-06-01", "standing": "UNDECIDED", "reason": "BEFORE_SERVICE_START" } },
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "PAY_AUTO", "source": "FAMILY", "serviceStartDate": "2026-06-01", "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "due-day-after-start-nested-family-below-parent",
+      "name": "Period 4 is due the day after the service start on the family, below the right and the parent",
+      "why": "A period due after the service start is instructed as without one.",
+      "right": { "code": "DO_NOT_RENEW", "fromPeriod": 9, "serviceStartDate": null },
+      "parent": { "code": "DO_NOT_RENEW", "fromPeriod": 8, "serviceStartDate": null },
+      "family": { "code": "PAY_AUTO", "fromPeriod": null, "serviceStartDate": "2026-05-31" },
+      "expectedDocument": { "code": "DO_NOT_RENEW", "source": "RIGHT", "fromPeriod": 9, "serviceStartDate": null, "belowFromPeriod": { "code": "DO_NOT_RENEW", "source": "PARENT", "fromPeriod": 8, "serviceStartDate": null, "belowFromPeriod": { "code": "PAY_AUTO", "source": "FAMILY", "fromPeriod": null, "serviceStartDate": "2026-05-31", "belowFromPeriod": null } } },
+      "periods": [
+        { "period": 3, "dueDate": "2025-06-01", "expected": { "code": "PAY_AUTO", "source": "FAMILY", "serviceStartDate": "2026-05-31", "standing": "UNDECIDED", "reason": "BEFORE_SERVICE_START" } },
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "PAY_AUTO", "source": "FAMILY", "serviceStartDate": "2026-05-31", "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "nested-service-not-started",
+      "name": "Right pays from 5; family pays, with a service start in 2099",
+      "why": "The date belongs to the level that covers the period: period 4 is the family's, whose service has not started.",
+      "right": { "code": "PAY_AUTO", "fromPeriod": 5, "serviceStartDate": null },
+      "parent": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "family": { "code": "PAY_AUTO", "fromPeriod": null, "serviceStartDate": "2099-01-01" },
+      "expectedDocument": { "code": "PAY_AUTO", "source": "RIGHT", "fromPeriod": 5, "serviceStartDate": null, "belowFromPeriod": { "code": "PAY_AUTO", "source": "FAMILY", "fromPeriod": null, "serviceStartDate": "2099-01-01", "belowFromPeriod": null } },
+      "periods": [
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "PAY_AUTO", "source": "FAMILY", "serviceStartDate": "2099-01-01", "standing": "UNDECIDED", "reason": "BEFORE_SERVICE_START" } },
+        { "period": 5, "dueDate": "2027-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": null, "standing": "PAY_AUTO" } },
+        { "period": 6, "dueDate": "2028-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": null, "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "top-service-not-started-nested-started",
+      "name": "Right pays from 5 with a service start in 2099; family pays, with a service start in 2020",
+      "why": "The right's date does not reach the periods the family covers.",
+      "right": { "code": "PAY_AUTO", "fromPeriod": 5, "serviceStartDate": "2099-01-01" },
+      "parent": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "family": { "code": "PAY_AUTO", "fromPeriod": null, "serviceStartDate": "2020-01-01" },
+      "expectedDocument": { "code": "PAY_AUTO", "source": "RIGHT", "fromPeriod": 5, "serviceStartDate": "2099-01-01", "belowFromPeriod": { "code": "PAY_AUTO", "source": "FAMILY", "fromPeriod": null, "serviceStartDate": "2020-01-01", "belowFromPeriod": null } },
+      "periods": [
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "PAY_AUTO", "source": "FAMILY", "serviceStartDate": "2020-01-01", "standing": "PAY_AUTO" } },
+        { "period": 5, "dueDate": "2027-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": "2099-01-01", "standing": "UNDECIDED", "reason": "BEFORE_SERVICE_START" } }
+      ]
+    },
+    {
+      "id": "top-service-not-started-nested-without-date",
+      "name": "Right pays from 5 with a service start in 2099; family pays, with no service start",
+      "why": "A covering level with no service start date has no date to wait for.",
+      "right": { "code": "PAY_AUTO", "fromPeriod": 5, "serviceStartDate": "2099-01-01" },
+      "parent": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "family": { "code": "PAY_AUTO", "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "PAY_AUTO", "source": "RIGHT", "fromPeriod": 5, "serviceStartDate": "2099-01-01", "belowFromPeriod": { "code": "PAY_AUTO", "source": "FAMILY", "fromPeriod": null, "serviceStartDate": null, "belowFromPeriod": null } },
+      "periods": [
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "PAY_AUTO", "source": "FAMILY", "serviceStartDate": null, "standing": "PAY_AUTO" } },
+        { "period": 5, "dueDate": "2027-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": "2099-01-01", "standing": "UNDECIDED", "reason": "BEFORE_SERVICE_START" } }
+      ]
+    },
+    {
+      "id": "three-levels-three-dates",
+      "name": "Right pays from 7, parent from 4 and family from 2, each with its own service start",
+      "why": "Each level brings its own date: the parent's has not come by period 5, the family's and the right's have.",
+      "right": { "code": "PAY_AUTO", "fromPeriod": 7, "serviceStartDate": "2029-01-01" },
+      "parent": { "code": "PAY_AUTO", "fromPeriod": 4, "serviceStartDate": "2028-01-01" },
+      "family": { "code": "PAY_AUTO", "fromPeriod": 2, "serviceStartDate": "2024-01-01" },
+      "expectedDocument": { "code": "PAY_AUTO", "source": "RIGHT", "fromPeriod": 7, "serviceStartDate": "2029-01-01", "belowFromPeriod": { "code": "PAY_AUTO", "source": "PARENT", "fromPeriod": 4, "serviceStartDate": "2028-01-01", "belowFromPeriod": { "code": "PAY_AUTO", "source": "FAMILY", "fromPeriod": 2, "serviceStartDate": "2024-01-01", "belowFromPeriod": null } } },
+      "periods": [
+        { "period": 1, "dueDate": "2023-06-01", "expected": { "code": "ASK", "source": "DEFAULT", "serviceStartDate": null, "standing": "UNDECIDED", "reason": "NO_INSTRUCTION" } },
+        { "period": 2, "dueDate": "2024-06-01", "expected": { "code": "PAY_AUTO", "source": "FAMILY", "serviceStartDate": "2024-01-01", "standing": "PAY_AUTO" } },
+        { "period": 3, "dueDate": "2025-06-01", "expected": { "code": "PAY_AUTO", "source": "FAMILY", "serviceStartDate": "2024-01-01", "standing": "PAY_AUTO" } },
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "PAY_AUTO", "source": "PARENT", "serviceStartDate": "2028-01-01", "standing": "UNDECIDED", "reason": "BEFORE_SERVICE_START" } },
+        { "period": 5, "dueDate": "2027-06-01", "expected": { "code": "PAY_AUTO", "source": "PARENT", "serviceStartDate": "2028-01-01", "standing": "UNDECIDED", "reason": "BEFORE_SERVICE_START" } },
+        { "period": 6, "dueDate": "2028-06-01", "expected": { "code": "PAY_AUTO", "source": "PARENT", "serviceStartDate": "2028-01-01", "standing": "PAY_AUTO" } },
+        { "period": 7, "dueDate": "2029-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": "2029-01-01", "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "no-due-date-top",
+      "name": "The right pays, with a service start; the period has no due date",
+      "why": "Without a due date the service start cannot be shown to have come, so a person decides.",
+      "right": { "code": "PAY_AUTO", "fromPeriod": null, "serviceStartDate": "2020-01-01" },
+      "parent": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "family": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "PAY_AUTO", "source": "RIGHT", "fromPeriod": null, "serviceStartDate": "2020-01-01", "belowFromPeriod": null },
+      "periods": [
+        { "period": 4, "dueDate": null, "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": "2020-01-01", "standing": "UNDECIDED", "reason": "NO_DUE_DATE" } },
+        { "period": 5, "dueDate": "2027-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": "2020-01-01", "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "no-due-date-nested",
+      "name": "Right pays from 5; family pays, with a service start; period 4 has no due date",
+      "why": "The same for a level below: no due date, no instruction to pay.",
+      "right": { "code": "PAY_AUTO", "fromPeriod": 5, "serviceStartDate": null },
+      "parent": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "family": { "code": "PAY_AUTO", "fromPeriod": null, "serviceStartDate": "2020-01-01" },
+      "expectedDocument": { "code": "PAY_AUTO", "source": "RIGHT", "fromPeriod": 5, "serviceStartDate": null, "belowFromPeriod": { "code": "PAY_AUTO", "source": "FAMILY", "fromPeriod": null, "serviceStartDate": "2020-01-01", "belowFromPeriod": null } },
+      "periods": [
+        { "period": 4, "dueDate": null, "expected": { "code": "PAY_AUTO", "source": "FAMILY", "serviceStartDate": "2020-01-01", "standing": "UNDECIDED", "reason": "NO_DUE_DATE" } },
+        { "period": 5, "dueDate": "2027-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": null, "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "do-not-renew-before-service-start",
+      "name": "The right does not renew, with a service start in 2099",
+      "why": "The service start limits paying only; a do-not-renew instruction is unaffected.",
+      "right": { "code": "DO_NOT_RENEW", "fromPeriod": null, "serviceStartDate": "2099-01-01" },
+      "parent": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "family": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "DO_NOT_RENEW", "source": "RIGHT", "fromPeriod": null, "serviceStartDate": "2099-01-01", "belowFromPeriod": null },
+      "periods": [
+        { "period": 3, "dueDate": "2025-06-01", "expected": { "code": "DO_NOT_RENEW", "source": "RIGHT", "serviceStartDate": "2099-01-01", "standing": "DO_NOT_RENEW" } },
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "DO_NOT_RENEW", "source": "RIGHT", "serviceStartDate": "2099-01-01", "standing": "DO_NOT_RENEW" } }
+      ]
+    },
+    {
+      "id": "nested-do-not-renew-before-service-start",
+      "name": "Right pays from 5; parent does not renew, with a service start in 2099",
+      "why": "The same for a level below.",
+      "right": { "code": "PAY_AUTO", "fromPeriod": 5, "serviceStartDate": null },
+      "parent": { "code": "DO_NOT_RENEW", "fromPeriod": null, "serviceStartDate": "2099-01-01" },
+      "family": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "PAY_AUTO", "source": "RIGHT", "fromPeriod": 5, "serviceStartDate": null, "belowFromPeriod": { "code": "DO_NOT_RENEW", "source": "PARENT", "fromPeriod": null, "serviceStartDate": "2099-01-01", "belowFromPeriod": null } },
+      "periods": [
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "DO_NOT_RENEW", "source": "PARENT", "serviceStartDate": "2099-01-01", "standing": "DO_NOT_RENEW" } },
+        { "period": 5, "dueDate": "2027-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": null, "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "ask-with-service-start",
+      "name": "The right asks, with a service start in 2099",
+      "why": "ASK decides nothing with or without a service start; the reason stays ASK.",
+      "right": { "code": "ASK", "fromPeriod": null, "serviceStartDate": "2099-01-01" },
+      "parent": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "family": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "ASK", "source": "RIGHT", "fromPeriod": null, "serviceStartDate": "2099-01-01", "belowFromPeriod": null },
+      "periods": [
+        { "period": 3, "dueDate": "2025-06-01", "expected": { "code": "ASK", "source": "RIGHT", "serviceStartDate": "2099-01-01", "standing": "UNDECIDED", "reason": "ASK" } },
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "ASK", "source": "RIGHT", "serviceStartDate": "2099-01-01", "standing": "UNDECIDED", "reason": "ASK" } }
+      ]
+    },
+    {
+      "id": "nested-ask-with-service-start",
+      "name": "Right pays from 5; family asks, with a service start in 2020",
+      "why": "A service start that has come does not turn ASK into a payment.",
+      "right": { "code": "PAY_AUTO", "fromPeriod": 5, "serviceStartDate": null },
+      "parent": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "family": { "code": "ASK", "fromPeriod": null, "serviceStartDate": "2020-01-01" },
+      "expectedDocument": { "code": "PAY_AUTO", "source": "RIGHT", "fromPeriod": 5, "serviceStartDate": null, "belowFromPeriod": { "code": "ASK", "source": "FAMILY", "fromPeriod": null, "serviceStartDate": "2020-01-01", "belowFromPeriod": null } },
+      "periods": [
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "ASK", "source": "FAMILY", "serviceStartDate": "2020-01-01", "standing": "UNDECIDED", "reason": "ASK" } },
+        { "period": 5, "dueDate": "2027-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": null, "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "paid-other-channel-with-service-start",
+      "name": "The right is paid by another channel, with a service start in 2020",
+      "why": "A service start that has come does not turn another channel's payment into an instruction.",
+      "right": { "code": "PAID_OTHER_CHANNEL", "fromPeriod": null, "serviceStartDate": "2020-01-01" },
+      "parent": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "family": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "PAID_OTHER_CHANNEL", "source": "RIGHT", "fromPeriod": null, "serviceStartDate": "2020-01-01", "belowFromPeriod": null },
+      "periods": [
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "PAID_OTHER_CHANNEL", "source": "RIGHT", "serviceStartDate": "2020-01-01", "standing": "UNDECIDED", "reason": "PAID_OTHER_CHANNEL" } }
+      ]
+    }
+  ]
+}

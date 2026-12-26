@@ -5,7 +5,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { ApiError, AuthError } from '@spaarke/auth';
-import { PAGE_SIZE, countsUrl, createRulesBrowserApi, detailUrl, listUrl, readPage } from '../services/rulesBrowserApi';
+import { PAGE_SIZE, countsUrl, createRulesBrowserApi, detailUrl, listUrl, readDetail, readPage } from '../services/rulesBrowserApi';
 import { BASE, RELEASE_ID, makeServer, problem } from './testKit';
 
 describe('listUrl', () => {
@@ -41,9 +41,21 @@ describe('detailUrl and countsUrl', () => {
 
 describe('readPage', () => {
   it('has no stage facet against a server that does not send one, and has it when the server does', () => {
-    expect(readPage({ items: [], facets: { jurisdictions: [], ipTypes: [], ruleTypes: [], triggers: [] } }).facets.stage).toBeUndefined();
-    const page = readPage({ items: [], facets: { stage: [{ value: 'PROSECUTION', count: 3 }] } });
-    expect(page.facets.stage).toEqual([{ value: 'PROSECUTION', count: 3 }]);
+    expect(readPage({ items: [], facets: { jurisdictions: [], ipTypes: [], ruleTypes: [], triggers: [] } }).facets.stages).toBeUndefined();
+    const page = readPage({ items: [], facets: { stages: [{ value: 'PROSECUTION', count: 3 }] } });
+    expect(page.facets.stages).toEqual([{ value: 'PROSECUTION', count: 3 }]);
+  });
+
+  it('reads every facet by the name the server gives it', () => {
+    // The names of ReleaseRuleFacets, which ReleaseRulesAuthTests.List_Contract holds on the server's side.
+    const answer = {
+      jurisdictions: [{ value: 'US', count: 5 }],
+      ipTypes: [{ value: 'PATENT', count: 4 }],
+      ruleTypes: [{ value: 'Watch', count: 3 }],
+      triggers: [{ value: 'US.PAT.GRANTED', count: 2 }],
+      stages: [{ value: 'unset', count: 1 }],
+    };
+    expect(readPage({ items: [], facets: answer }).facets).toEqual(answer);
   });
 
   it('reads an empty or malformed body as an empty page', () => {
@@ -51,6 +63,23 @@ describe('readPage', () => {
     expect(page.items).toEqual([]);
     expect(page.total).toBe(0);
     expect(page.facets.jurisdictions).toEqual([]);
+  });
+});
+
+describe('the triggers of a rule', () => {
+  const both = (raw: Record<string, unknown>) => [readPage({ items: [raw] }).items[0].triggers, readDetail(raw).triggers];
+
+  it('reads the whole list', () => {
+    expect(both({ triggers: ['A.PAID', 'A.LAPSED'] })).toEqual([['A.PAID', 'A.LAPSED'], ['A.PAID', 'A.LAPSED']]);
+    expect(both({ trigger: 'A.PAID', triggers: ['A.PAID'] })).toEqual([['A.PAID'], ['A.PAID']]);
+  });
+
+  it('reads an answer that has only trigger', () => {
+    expect(both({ trigger: 'A.PAID' })).toEqual([['A.PAID'], ['A.PAID']]);
+  });
+
+  it('is empty when the answer has neither', () => {
+    expect(both({ trigger: null })).toEqual([[], []]);
   });
 });
 

@@ -17,7 +17,7 @@
 import * as React from 'react';
 import { Button, Input, MessageBar, MessageBarBody, Spinner, makeStyles, mergeClasses, tokens } from '@fluentui/react-components';
 import { DocketOutcomePicker, NO_OUTCOMES_MESSAGE } from './DocketOutcomePicker';
-import { closeNotes, outcomeLabel } from './docketClosingService';
+import { browserToday, closeNotes, needsCompletionDate, outcomeLabel } from './docketClosingService';
 import type { DocketCloseResult, DocketClosingService } from './docketClosingService';
 
 const useStyles = makeStyles({
@@ -49,7 +49,10 @@ export interface QuickCloseButtonProps {
   taskLabel?: string;
   /** The outcomes valid for the Task's type, from the server. Absent or empty: nothing can be chosen and the bar says why. */
   outcomes: readonly string[] | null | undefined;
-  /** Offer a completion date (never after today; the server also refuses it). Absent: the server uses today in the caller's time zone. */
+  /**
+   * Offer a completion date (never after today; the server also refuses it). Absent: the server uses today in the caller's time zone, and the
+   * field is shown when the server answers that this Task needs a date (a renewal Task closed as Completed).
+   */
   allowCompletedDate?: boolean;
   /** Today as `yyyy-MM-dd`, the date input's upper bound. Defaults to the browser's today. */
   today?: string;
@@ -58,11 +61,6 @@ export interface QuickCloseButtonProps {
   className?: string;
 }
 
-const pad = (n: number): string => (n < 10 ? `0${n}` : String(n));
-const browserToday = (): string => {
-  const now = new Date();
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-};
 
 type CloseState =
   | { kind: 'idle' }
@@ -86,14 +84,17 @@ export const QuickCloseButton: React.FC<QuickCloseButtonProps> = ({
   const list = outcomes ?? [];
   const [outcome, setOutcome] = React.useState<string | null>(null);
   const [date, setDate] = React.useState('');
+  const [dateAsked, setDateAsked] = React.useState(false);
   const [state, setState] = React.useState<CloseState>({ kind: 'idle' });
   const chosen = outcome !== null && list.indexOf(outcome) >= 0 ? outcome : null;
   // One instance shown for another Task starts clean: a closed or failed state belongs to the Task it answered.
   React.useEffect(() => {
     setOutcome(null);
     setDate('');
+    setDateAsked(false);
     setState({ kind: 'idle' });
   }, [taskId]);
+  const showDate = allowCompletedDate || dateAsked;
   const busy = state.kind === 'busy';
   const closed = state.kind === 'closed';
   const name = taskLabel ? ` ${taskLabel}` : '';
@@ -101,14 +102,15 @@ export const QuickCloseButton: React.FC<QuickCloseButtonProps> = ({
   const submit = React.useCallback(async () => {
     if (chosen === null) return;
     setState({ kind: 'busy' });
-    const answer = await service.close({ taskId, outcome: chosen, rightId, completedDate: allowCompletedDate && date ? date : undefined });
+    const answer = await service.close({ taskId, outcome: chosen, rightId, completedDate: showDate && date ? date : undefined });
     if (!answer.ok) {
+      if (needsCompletionDate(answer.errorCode)) setDateAsked(true);
       setState({ kind: 'failed', message: answer.message });
       return;
     }
     setState({ kind: 'closed', result: answer.value });
     if (onClosed) onClosed(answer.value);
-  }, [service, taskId, rightId, chosen, allowCompletedDate, date, onClosed]);
+  }, [service, taskId, rightId, chosen, showDate, date, onClosed]);
 
   return (
     <div className={mergeClasses(styles.root, className)}>
@@ -123,7 +125,7 @@ export const QuickCloseButton: React.FC<QuickCloseButtonProps> = ({
           disabled={disabled || busy || closed}
           aria-label={`Outcome for${name || ' this task'}`}
         />
-        {allowCompletedDate ? (
+        {showDate ? (
           <Input
             className={styles.date}
             type="date"

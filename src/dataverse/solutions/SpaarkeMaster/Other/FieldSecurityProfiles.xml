@@ -747,6 +747,22 @@
         <CanReadUnmasked>0</CanReadUnmasked>
       </FieldPermission>
       <FieldPermission>
+        <EntityName>sprk_ipfamily</EntityName>
+        <AttributeName>sprk_issecure</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>0</CanUpdate>
+        <CanCreate>0</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+      <FieldPermission>
+        <EntityName>sprk_ipright</EntityName>
+        <AttributeName>sprk_issecure</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>0</CanUpdate>
+        <CanCreate>0</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+      <FieldPermission>
         <EntityName>sprk_report</EntityName>
         <AttributeName>sprk_datasetid</AttributeName>
         <CanRead>4</CanRead>
@@ -1187,6 +1203,22 @@
         <CanReadUnmasked>0</CanReadUnmasked>
       </FieldPermission>
       <FieldPermission>
+        <EntityName>sprk_iprightlink</EntityName>
+        <AttributeName>sprk_createdbyperson</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>0</CanUpdate>
+        <CanCreate>0</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+      <FieldPermission>
+        <EntityName>sprk_ipwizardrun</EntityName>
+        <AttributeName>sprk_createdbyperson</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>0</CanUpdate>
+        <CanCreate>0</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+      <FieldPermission>
         <EntityName>sprk_importbatch</EntityName>
         <AttributeName>sprk_createdbyperson</AttributeName>
         <CanRead>4</CanRead>
@@ -1325,6 +1357,30 @@
       <FieldPermission>
         <EntityName>sprk_communicationthread</EntityName>
         <AttributeName>sprk_privacystate</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>0</CanUpdate>
+        <CanCreate>0</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+      <FieldPermission>
+        <EntityName>sprk_ipright</EntityName>
+        <AttributeName>sprk_closedreasonid</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>0</CanUpdate>
+        <CanCreate>0</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+      <FieldPermission>
+        <EntityName>sprk_ipright</EntityName>
+        <AttributeName>sprk_lifecycle</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>0</CanUpdate>
+        <CanCreate>0</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+      <FieldPermission>
+        <EntityName>sprk_ipright</EntityName>
+        <AttributeName>sprk_stageid</AttributeName>
         <CanRead>4</CanRead>
         <CanUpdate>0</CanUpdate>
         <CanCreate>0</CanCreate>
@@ -1640,6 +1696,22 @@
       </FieldPermission>
       <FieldPermission>
         <EntityName>sprk_invoice</EntityName>
+        <AttributeName>sprk_issecure</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>4</CanUpdate>
+        <CanCreate>4</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+      <FieldPermission>
+        <EntityName>sprk_ipfamily</EntityName>
+        <AttributeName>sprk_issecure</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>4</CanUpdate>
+        <CanCreate>4</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+      <FieldPermission>
+        <EntityName>sprk_ipright</EntityName>
         <AttributeName>sprk_issecure</AttributeName>
         <CanRead>4</CanRead>
         <CanUpdate>4</CanUpdate>
@@ -2583,6 +2655,22 @@
         <CanReadUnmasked>0</CanReadUnmasked>
       </FieldPermission>
       <FieldPermission>
+        <EntityName>sprk_iprightlink</EntityName>
+        <AttributeName>sprk_createdbyperson</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>4</CanUpdate>
+        <CanCreate>4</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+      <FieldPermission>
+        <EntityName>sprk_ipwizardrun</EntityName>
+        <AttributeName>sprk_createdbyperson</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>4</CanUpdate>
+        <CanCreate>4</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+      <FieldPermission>
         <EntityName>sprk_importbatch</EntityName>
         <AttributeName>sprk_createdbyperson</AttributeName>
         <CanRead>4</CanRead>
@@ -2633,6 +2721,30 @@
       <FieldPermission>
         <EntityName>sprk_communication</EntityName>
         <AttributeName>sprk_accessinheritance</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>4</CanUpdate>
+        <CanCreate>4</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+      <FieldPermission>
+        <EntityName>sprk_ipright</EntityName>
+        <AttributeName>sprk_closedreasonid</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>4</CanUpdate>
+        <CanCreate>4</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+      <FieldPermission>
+        <EntityName>sprk_ipright</EntityName>
+        <AttributeName>sprk_lifecycle</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>4</CanUpdate>
+        <CanCreate>4</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+      <FieldPermission>
+        <EntityName>sprk_ipright</EntityName>
+        <AttributeName>sprk_stageid</AttributeName>
         <CanRead>4</CanRead>
         <CanUpdate>4</CanUpdate>
         <CanCreate>4</CanCreate>
@@ -3016,8 +3128,33 @@
       </FieldPermission>
     </FieldPermissions>
   </FieldSecurityProfile>
-  <FieldSecurityProfile name="Spaarke Ontology Writer IP Right Writers" description="Read/Update, no Create, on sprk_ipright: sprk_stageid, sprk_lifecycle, sprk_closedreasonid, sprk_keychangebyid ONLY. Ships without rows: the field-security script adds them when it secures the columns. Member: the Ontology Service writer application user ONLY." fieldsecurityprofileid="{7d0c1c52-6c0b-4b6e-9a53-4f16d93f6c7f}">
-    <FieldPermissions />
+  <FieldSecurityProfile name="Spaarke Ontology Writer IP Right Writers" description="Read/Update, no Create, on sprk_ipright: sprk_stageid, sprk_lifecycle, sprk_closedreasonid, sprk_keychangebyid ONLY, and a row only for a column that is field-secured. SpaarkeMaster ships the rows of the columns that it secures. Member: the Ontology Service writer application user ONLY." fieldsecurityprofileid="{7d0c1c52-6c0b-4b6e-9a53-4f16d93f6c7f}">
+    <FieldPermissions>
+      <FieldPermission>
+        <EntityName>sprk_ipright</EntityName>
+        <AttributeName>sprk_closedreasonid</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>4</CanUpdate>
+        <CanCreate>0</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+      <FieldPermission>
+        <EntityName>sprk_ipright</EntityName>
+        <AttributeName>sprk_lifecycle</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>4</CanUpdate>
+        <CanCreate>0</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+      <FieldPermission>
+        <EntityName>sprk_ipright</EntityName>
+        <AttributeName>sprk_stageid</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>4</CanUpdate>
+        <CanCreate>0</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+    </FieldPermissions>
   </FieldSecurityProfile>
   <FieldSecurityProfile name="Standing Grant Administrators" description="Grants Create/Read/Update on contact.sprk_standinggrant (the FR-12 subject-level standing-access policy flag) and contact.sprk_accesspermissiongrant (its access level). Membership in this profile is the sole authorization mechanism for setting standing grants -- add only grant-privileged systemusers/teams. Created by teams-app-r1 task 050." fieldsecurityprofileid="{f4be217b-b38f-f111-b8db-7ced8ddc4a05}">
     <FieldPermissions>

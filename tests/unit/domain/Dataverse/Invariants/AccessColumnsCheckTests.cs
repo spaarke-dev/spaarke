@@ -213,6 +213,23 @@ public class AccessColumnsCheckTests
         decisions[1].Column.Should().Be(column);
     }
 
+    [Fact(DisplayName = "rules-engine task 405h: an import's create or update of an event naming the engine seal is refused with the writer-only code; the same row without it is not")]
+    public async Task AnEventRow_NamingTheEngineSeal_IsRefused()
+    {
+        var decisions = await Registry.EvaluateAsync("sprk_event",
+            [WithOwnerBind(Create("sprk_event", "sprk_name", "sprk_engineseal")), Update("sprk_event", "sprk_name", "sprk_engineseal")], Context);
+
+        decisions.Should().HaveCount(2).And.AllSatisfy(d =>
+        {
+            d.Code.Should().Be(ServerOwnedColumnRule.WriterOnlyColumnCode);
+            d.Column.Should().Be("sprk_engineseal");
+        });
+
+        var rowTwoAlone = Check("sprk_event").Check(Create("sprk_event", "sprk_name", "sprk_engineseal"), Context, ReferenceSnapshot.Empty);
+        (rowTwoAlone.IsAccepted, rowTwoAlone.Column).Should().Be((false, "sprk_engineseal"));
+        Check("sprk_event").Check(Create("sprk_event", "sprk_name"), Context, ReferenceSnapshot.Empty).IsAccepted.Should().BeTrue();
+    }
+
     /// <summary>table, a column both rows refuse with different codes, row 1's code. (A writer-only column, such as an event's
     /// <c>sprk_rulekey</c>, has the one shared writer-only code on both rows, so it cannot show which row decided.)</summary>
     public static TheoryData<string, string, string> BothRows() => new()

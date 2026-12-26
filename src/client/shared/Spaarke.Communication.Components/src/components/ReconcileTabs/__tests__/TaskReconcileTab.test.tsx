@@ -281,4 +281,59 @@ describe('TaskReconcileTab', () => {
     expect(await screen.findByTestId('task-reconcile-card')).toBeInTheDocument();
     expect(errSpy).not.toHaveBeenCalled();
   });
+
+  // Task 405h: the BFF refuses the base date of an engine Task. The task exists by then, and the person is told why
+  // the rest was not saved.
+  const REFUSED_WORDS =
+    'The task was created, but the other changes were not saved: the base date of this task is set by the rules engine and cannot be changed here.';
+
+  /** What `authenticatedFetch` throws for the BFF's 422 problem details. */
+  function patchFailure(cause: string) {
+    const detail = `The task was created and audited, but its status/deadline fields could not be applied: ${cause}`;
+    return Object.assign(new Error(detail), {
+      name: 'ApiError',
+      status: 422,
+      problemDetails: { title: 'Field Update Failed', status: 422, detail },
+    });
+  }
+  const ENGINE_REFUSAL =
+    'record_update.regarding_locked.base_date: The sprk_event was not updated: the base date of this event is set by the rules engine and cannot be changed here (record_update.regarding_locked.base_date).';
+
+  function wireCreateFailure(failure: Error) {
+    mockAuthenticatedFetch.mockImplementation((url: string, init?: RequestInit) => {
+      if (!init || (init.method ?? 'GET') === 'GET') return Promise.resolve(feed([createTaskItem()]));
+      return Promise.reject(failure);
+    });
+  }
+
+  it('405h: a proposal the BFF refuses for an engine Task base date says so in plain words', async () => {
+    wireCreateFailure(patchFailure(ENGINE_REFUSAL));
+    renderTab();
+    const card = await screen.findByTestId('task-reconcile-card');
+    fireEvent.change(within(card).getByTestId('task-reconcile-basedate'), { target: { value: '2027-01-04' } });
+    fireEvent.click(within(card).getByTestId('task-reconcile-accept'));
+
+    expect(await within(card).findByRole('alert')).toHaveTextContent(REFUSED_WORDS);
+  });
+
+  it('405h: a new task the BFF refuses for an engine Task base date says so in plain words', async () => {
+    wireCreateFailure(patchFailure(ENGINE_REFUSAL));
+    renderTab();
+    await screen.findByTestId('task-reconcile-list');
+    fireEvent.click(screen.getByTestId('task-reconcile-new'));
+    const adhocCard = await screen.findByTestId('task-reconcile-adhoc-card');
+    fireEvent.change(within(adhocCard).getByTestId('task-reconcile-name'), { target: { value: 'Call the client' } });
+    fireEvent.click(screen.getByRole('button', { name: /^create task$/i }));
+
+    expect(await within(adhocCard).findByRole('alert')).toHaveTextContent(REFUSED_WORDS);
+  });
+
+  it('405h: any other create failure keeps the general message', async () => {
+    wireCreateFailure(patchFailure('The status value is not valid.'));
+    renderTab();
+    const card = await screen.findByTestId('task-reconcile-card');
+    fireEvent.click(within(card).getByTestId('task-reconcile-accept'));
+
+    expect(await within(card).findByRole('alert')).toHaveTextContent('Create failed — try again.');
+  });
 });

@@ -220,6 +220,20 @@
       "failingPath": "/actionTypes/3",
       "reason": "milestone needs recordsFact"
     },
+    {
+      "file": "catalog.valid.us-pat-not-payable.json",
+      "schema": "catalog",
+      "expect": "valid",
+      "reason": "task 405ad: a maintenance Task type with a notPayableAction beside its completion outcomes"
+    },
+    {
+      "file": "catalog.invalid.not-payable-on-a-response.json",
+      "schema": "catalog",
+      "expect": "invalid",
+      "failingKeyword": "not",
+      "failingPath": "/taskTypes/0",
+      "reason": "task 405ad: notPayableAction is for renewal, annuity and maintenance Task types"
+    },
 
     {
       "file": "signal-map.valid.us-pat.json",

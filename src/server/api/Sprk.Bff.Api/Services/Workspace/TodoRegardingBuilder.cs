@@ -29,12 +29,13 @@ namespace Sprk.Bff.Api.Services.Workspace;
 /// </para>
 ///
 /// <para>
-/// <c>sprk_todo</c> has 12 entity-specific regarding lookups
+/// <c>sprk_todo</c> has 14 entity-specific regarding lookups
 /// (<c>sprk_regardingmatter</c>, <c>sprk_regardingproject</c>, <c>sprk_regardingevent</c>,
 /// <c>sprk_regardingcommunication</c>, <c>sprk_regardingworkassignment</c>,
 /// <c>sprk_regardinginvoice</c>, <c>sprk_regardingbudget</c>, <c>sprk_regardinganalysis</c>,
 /// <c>sprk_regardingorganization</c>, <c>sprk_regardingcontact</c>,
-/// <c>sprk_regardingdocument</c>, <c>sprk_regardingreportcard</c>) and 4 denormalized resolver fields
+/// <c>sprk_regardingdocument</c>, <c>sprk_regardingreportcard</c>, and since spaarke-ip-module-r1 task 032 <c>sprk_regardingipfamily</c>,
+/// <c>sprk_regardingipright</c>) and 4 denormalized resolver fields
 /// (<c>sprk_regardingrecordtype</c>, <c>sprk_regardingrecordid</c>,
 /// <c>sprk_regardingrecordname</c>, <c>sprk_regardingrecordurl</c>).
 /// </para>
@@ -70,6 +71,7 @@ internal sealed class TodoRegardingBuilder
     /// Mirrors the 12-entity contract of the client builder (<c>TodoRegardingUpdateBuilder.ts</c>) and
     /// <c>src/solutions/SpaarkeCore/entities/sprk_todo/entity-schema.md</c>. A regarding target here is the to-do's
     /// SUBJECT (<c>RecordOwnershipContext.SubjectColumnOf</c>), which the owner question puts first.
+    /// Plus the two IP targets of spaarke-ip-module-r1 task 015 (14 in all).
     /// </remarks>
     internal static readonly IReadOnlyDictionary<string, string> RegardingLookupByEntity =
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -89,10 +91,16 @@ internal sealed class TodoRegardingBuilder
             // as its subject, as the client builder already writes it, so the to-do takes the report card's owner (design 15.6)
             // and the mutual-exclusion guard sees a set report-card lookup.
             ["sprk_reportcard"] = "sprk_regardingreportcard",
+            // spaarke-ip-module-r1 task 032 (FR-17, owner DEF-2 2026-12-08): the IP family and the IP right (typed lookups live on
+            // sprk_todo since task 015, relationships sprk_todo_RegardingIPFamily_sprk_ipfamily / _RegardingIPRight_sprk_ipright).
+            // sprk_regardingipfamily is also the family stamp: a To Do regarding a right gets sprk_regardingipright here, and step
+            // 3's stamp copies the right's family onto sprk_regardingipfamily (CoreAncestorResolver.StampSourceColumns, task 030).
+            ["sprk_ipfamily"] = "sprk_regardingipfamily",
+            ["sprk_ipright"] = "sprk_regardingipright",
         };
 
     /// <summary>
-    /// All 12 specific regarding lookup attribute names on <c>sprk_todo</c>.
+    /// All 14 specific regarding lookup attribute names on <c>sprk_todo</c>.
     /// Used for the multi-lookup guard.
     /// </summary>
     internal static readonly IReadOnlySet<string> AllRegardingLookups =
@@ -121,6 +129,27 @@ internal sealed class TodoRegardingBuilder
         };
 
     /// <summary>
+    /// The specific regarding lookups of <c>sprk_decisionrecord</c>: the ten it shares with <c>sprk_signal</c>
+    /// (<see cref="SignalAndDecisionRecordRegardingLookupByEntity"/>) plus the IP right and the IP family.
+    /// </summary>
+    /// <remarks>
+    /// spaarke-ip-module-r1 task 023 criterion 4 (owner option a, 2026-12-09): a non-routine close of an IP right is recorded as a
+    /// Decision Record FILED under the right (<c>sprk_regardingipright</c>) and stamped with its family (<c>sprk_regardingipfamily</c>,
+    /// <see cref="Dataverse.CoreAncestorResolver.CoreAncestorLookups"/>), so the record follows the family's access. Both lookups are
+    /// live on spaarkedev1 since 2026-12-09 (<c>Set-IpRegardingSchema.ps1 -Apply</c>, RemoveLink, SpaarkeMaster); the unpacked solution
+    /// source sync is task 046 (DEF-13). Server-written only: the writer files through this builder and the stamp through the resolver.
+    /// <para><b>Not on <c>sprk_signal</c> (uac-r2, 2026-12-09).</b> The same two columns exist on the Signal table in DEV, but no R1
+    /// producer files a Signal under an IP right, so the Signal's map stays <see cref="SignalAndDecisionRecordRegardingLookupByEntity"/>
+    /// and those columns go unused until one does.</para>
+    /// </remarks>
+    internal static readonly IReadOnlyDictionary<string, string> DecisionRecordRegardingLookupByEntity =
+        new Dictionary<string, string>(SignalAndDecisionRecordRegardingLookupByEntity, StringComparer.OrdinalIgnoreCase)
+        {
+            ["sprk_ipright"] = "sprk_regardingipright",
+            ["sprk_ipfamily"] = "sprk_regardingipfamily",
+        };
+
+    /// <summary>
     /// The host tables this builder writes the regarding association on, each with its own parent → specific lookup
     /// map (task 141, D-133). The ADR-024 mutual-exclusion guard on a host checks that host's own lookups.
     /// </summary>
@@ -129,7 +158,7 @@ internal sealed class TodoRegardingBuilder
         {
             ["sprk_todo"] = RegardingLookupByEntity,
             ["sprk_signal"] = SignalAndDecisionRecordRegardingLookupByEntity,
-            ["sprk_decisionrecord"] = SignalAndDecisionRecordRegardingLookupByEntity,
+            ["sprk_decisionrecord"] = DecisionRecordRegardingLookupByEntity,
         };
 
     /// <summary>
@@ -214,7 +243,7 @@ internal sealed class TodoRegardingBuilder
         //    ADR-024 mutual-exclusion guard above (which fires on an ALREADY-SET lookup) does not mistake
         //    an ancestor stamp for a competing user choice. A CORE target stamps only itself and is
         //    skipped here as already bound by step 1; a CHILD target (event / communication / invoice /
-        //    analysis / document / report card — 6 of the 12 supported parents) additionally carries its own core
+        //    analysis / document / report card / IP right — 7 of the 14 supported parents) additionally carries its own core
         //    ancestor onto this to-do. Without it, a to-do filed under a communication is invisible to
         //    every principal whose access comes from that communication's matter.
         var stamp = await _coreAncestors
@@ -232,9 +261,11 @@ internal sealed class TodoRegardingBuilder
                 stamp.Error);
         }
 
+        // Identifiers and the outcome only (ADR-015, IP module NFR-04): the display name is a record's title (an invention's,
+        // for an IP right), so it is not logged.
         _logger.LogDebug(
-            "Applied resolver fields to {HostEntity}: Entity={Entity}, Id={Id}, Name={Name}, AncestorStatus={Status}",
-            todoEntity.LogicalName, regardingEntityName, regardingId.ToString("D").ToLowerInvariant(), regardingDisplayName, stamp.Status);
+            "Applied resolver fields to {HostEntity}: Entity={Entity}, Id={Id}, AncestorStatus={Status}",
+            todoEntity.LogicalName, regardingEntityName, regardingId.ToString("D").ToLowerInvariant(), stamp.Status);
     }
 
     /// <summary>

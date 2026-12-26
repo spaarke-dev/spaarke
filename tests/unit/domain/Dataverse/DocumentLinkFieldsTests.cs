@@ -55,10 +55,14 @@ public class DocumentLinkFieldsTests
         yield return new object[] { "sprk_relatedvendororg", "sprk_relatedvendororg", "sprk_organization" };
         // 17th column, added 2026-09-29 — see the class remarks.
         yield return new object[] { "sprk_email", "sprk_Email", "email" };
+        // 18th and 19th, added 2026-12-09 (spaarke-ip-module-r1 task 030, uac-r2 C1): the IP links, as
+        // scripts/Set-IpRegardingSchema.ps1 created them on dev (task 015; its -Verify checks them).
+        yield return new object[] { "sprk_relatedipfamily", "sprk_RelatedIPFamily", "sprk_ipfamily" };
+        yield return new object[] { "sprk_relatedipright", "sprk_RelatedIPRight", "sprk_ipright" };
     }
 
     [Fact]
-    public void All_ContainsExactlySeventeenColumns_MatchingLiveMetadata()
+    public void All_ContainsExactlyNineteenColumns_MatchingLiveMetadata()
     {
         // 6 prior (incomplete) + 10 added by the 2026-09-05 hoist + sprk_email, which that hoist missed
         // (found 2026-09-29). A count drift in EITHER direction means either a column silently
@@ -68,7 +72,8 @@ public class DocumentLinkFieldsTests
         // Note what the 16 → 17 correction shows: pinning a count does NOT prove the set is complete —
         // it only pins it against CHANGE. Completeness comes from re-querying live metadata, which is
         // why both the hoist and this correction cite the query rather than each other.
-        DocumentLinkFields.All.Should().HaveCount(17);
+        // 17 → 19 on 2026-12-09: the two IP links (spaarke-ip-module-r1 task 030, uac-r2 C1).
+        DocumentLinkFields.All.Should().HaveCount(19);
     }
 
     [Theory]
@@ -101,6 +106,8 @@ public class DocumentLinkFieldsTests
     [InlineData("sprk_RelatedToDo")]
     [InlineData("sprk_RelatedWorkAssignment")]
     [InlineData("sprk_RelatedEvent")]
+    [InlineData("sprk_RelatedIPFamily")]
+    [InlineData("sprk_RelatedIPRight")]
     public void All_PascalCasedRelatedSchemaNames_AreExactlyThisNineColumnSet(string expectedPascalCaseSchemaName)
     {
         // The trap the brief warns about: a convention-derived "$sprk_Related{type}" builder would

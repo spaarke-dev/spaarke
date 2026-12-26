@@ -45,7 +45,7 @@ public sealed class ExternalCollaboratorRoleDefinition
 
     /// <summary>
     /// The tables on which the role holds no privilege of any kind (task 191d; ebilling 088, D-185, round 131, Q6 = a). The
-    /// file's never list must be exactly this set; Spaarke.ArchTests ExternalCollaboratorRoleGuardTests pins the same list.
+    /// file's never list must be exactly this set; Spaarke.ArchTests ExternalCollaboratorRoleGuardTests pins the same list, and ExternalCollaboratorNeverListParityTests fails when either copy or the file differs.
     /// </summary>
     public static readonly IReadOnlyList<string> NeverTables =
     [
@@ -54,6 +54,14 @@ public sealed class ExternalCollaboratorRoleDefinition
         "sprk_emailartifact", "sprk_attachmentartifact", "sprk_emailreviewlog", "sprk_affinity",
         "sprk_invoice", "sprk_invoicesubmission", "sprk_invoiceapproval", "sprk_invoicecorrection",
         "sprk_externalidentifier", "sprk_billingevent",
+        // spaarke-ip-module-r1 task 030: IP data is internal until task 031 (walls and external grants).
+        "sprk_ipfamily", "sprk_ipright", "sprk_iprightlink", "sprk_ipinventorlink", "sprk_ipownership",
+        // task 050: the right's class rows and design item rows.
+        "sprk_iptrademarkclass", "sprk_ipdesignitem",
+        // task 060: the right's renewal period rows.
+        "sprk_iprenewal",
+        // task 037b (b1): the family's wizard run rows.
+        "sprk_ipwizardrun",
         // specialist-legal-agents-contracts-r2 task 040 (uac-r2 2026-12-08): agent profiles are internal configuration; no external reach.
         "sprk_agentprofile", "sprk_agentprofileversion",
     ];

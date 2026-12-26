@@ -52,6 +52,21 @@ public class RuleSnapshotTests
         Assert.DoesNotContain("counted from the base date", due, StringComparison.Ordinal);
     }
 
+    [Fact(DisplayName = "405ad: the text of a rule with a list of triggers names each of them")]
+    public void RuleText_NamesEveryTrigger()
+    {
+        string Explain(string trigger)
+        {
+            var node = RuleTestContent.LoadNode("rule.valid.cycle-schedule.json");
+            node["match"]!["trigger"] = System.Text.Json.Nodes.JsonNode.Parse(trigger);
+            return RuleExplainer.ExplainRule(RuleJson.Parse(RuleTestContent.Text(node)), Release);
+        }
+
+        Assert.Contains("It applies when the Action US.PAT.A is recorded and all of these hold:", Explain("\"US.PAT.A\""), StringComparison.Ordinal);
+        Assert.Contains("It applies when the Action US.PAT.A or the Action US.PAT.B is recorded and all of these hold:", Explain("[\"US.PAT.A\",\"US.PAT.B\"]"), StringComparison.Ordinal);
+        Assert.Contains("It applies when the Action US.PAT.A, the Action US.PAT.B or the Action US.PAT.C is recorded and all of these hold:", Explain("[\"US.PAT.A\",\"US.PAT.B\",\"US.PAT.C\"]"), StringComparison.Ordinal);
+    }
+
     [Fact(DisplayName = "FR-09: every rule type has an example that is explained (so a new rule type needs a snapshot)")]
     public void ExplainRule_EveryRuleType_HasAnExample()
     {

@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="405d" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Renewals of a reinstated right</title>
+    <phase>1 Phase 1 execution (workstream D)</phase>
+    <gate>405h, 405n part 2 and IP fact contract 1.9.0 in the base branch. Required before Rules:IpRenewals:Enabled is switched on.</gate>
+    <status>in-progress</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>bff-api: which renewal periods get a Task, and which are finished. FR-04.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>The planner, its fingerprint and every reader of a period's row have to agree.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>gated</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <deps>405e, 405h, 405n</deps>
+    <tags>bff-api</tags>
+  </metadata>
+  <prompt>When a right is reinstated, IP records it and states a limit: the highest period that had lapsed. Periods at or below the limit are history. Plan the periods after it, make no Task for one the limit covers, and tell a person what the engine cannot decide. Build it in nine slices; slices 1 and 2 go into the same deployment.</prompt>
+  <goal>A reinstated right gets the Tasks of the first period above its limit that could still be paid on the day of the reinstatement, and of the ones after it. No reader takes a period at or below the limit for an open one.</goal>
+  <inputs>
+    <files>
+      <file role="reference">projects/spaarke-ip-module-r1/notes/ip-fact-contract-v1.md (reinstatement, 1.9.0)</file>
+      <file role="reference">projects/spaarke-rules-engine-r1/notes/task-405n-renewal-executor-guards.md</file>
+      <file role="modify">src/server/shared/Spaarke.Rules/Evaluation/Cycles/CyclePlanner.cs, ExpectedRenewal.cs, RenewalInputsFingerprint.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Ip/IpRenewalRowReader.cs; Execution/Core/RenewalRightGuard.cs, PlanExecutor.cs; Evaluation/RenewalInputsReader.cs; Recalculation/RenewalTaskWrites.cs; Sweeps/RenewalCheck/RenewalComparison.cs</file>
+    </files>
+  </inputs>
+  <constraints>
+    <constraint source="one rule">IpRenewalHistory.IsSkipped says whether a period is at or below the limit. It is called, never copied.</constraint>
+    <constraint source="IP fact contract 1.9.0">The reinstatement's facts are left out for a right without one. A reinstatement named in unavailableFacts plans nothing.</constraint>
+    <constraint source="a failed read">A reinstatement that cannot be read now is a failed read and is tried again. It is never "none".</constraint>
+    <constraint source="the calendar">A period whose last payable day the calendar does not cover is passed over only when no roll can bring that day to the day of the reinstatement. Otherwise the plan stops with its reason. Beside an open period such a day stops nothing.</constraint>
+    <constraint source="other rights">A right without a reinstatement keeps its plans and its fingerprint, byte for byte.</constraint>
+    <constraint source="reuse">Slices 1 and 2 add no column, endpoint, job, registration, package or service.</constraint>
+  </constraints>
+  <slices>
+    <slice order="1" status="built">The limit in every reader of a period's row.</slice>
+    <slice order="2" status="built">The planner, the inputs fingerprint, ExpectedRenewal, the timeline, planner number 3, and the recalculation's question about another planner.</slice>
+    <slice order="3" status="not-started">Catalog codes and the engine's own members: how they are closed and what the overdue sweep does with them.</slice>
+    <slice order="4" status="not-started">Lasting Tasks on a right.</slice>
+    <slice order="5" status="not-started">The job a reinstatement starts, with its fee Task, the fee Task of a lapsed period and the payment its close records.</slice>
+    <slice order="6" status="not-started">The start of planning, with a limited pass, and the Task that names the periods passed over.</slice>
+    <slice order="7" status="not-started">The read by reinstatement.</slice>
+    <slice order="8" status="not-started">The job a reopened right starts.</slice>
+    <slice order="9" status="not-started">The daily job that looks for what was not finished.</slice>
+  </slices>
+  <steps mode="directional">
+    <step order="1">Slices 1 and 2 with tests first, one seed per assertion and a build note.</step>
+    <step order="2">Slices 3 to 9, each with its own brief.</step>
+    <step order="3">Two review passes by uac-r2: one on slices 1 to 5, one on the whole.</step>
+  </steps>
+  <acceptance-criteria>
+    <criterion testable="true">Slice 1: an open row at or below the limit reads as finished in every reader; above the limit, and without one, the row decides as before. A row whose outcome is not known stays unknown.</criterion>
+    <criterion testable="true">Slice 1: a replay whose raise claim is another run's, and the re-send of a settled period, make no Task for a period at or below the limit, in both kinds of plan.</criterion>
+    <criterion testable="true">Slice 1: a check pass for a period at or below the limit is refused as a whole. A reinstatement that is not trusted makes no Task; one that cannot be read fails the pass, which is tried again.</criterion>
+    <criterion testable="true">Slice 1: the renewal comparison reports no period at or below the limit as missing, open or contradicted; its open Tasks are reported as those of a lapsed period.</criterion>
+    <criterion testable="true">Slice 2: a reinstatement that is not trusted, and one of a right with renewal rows of a design item, plan nothing and say so before the open period or a missing fact is looked at.</criterion>
+    <criterion testable="true">Slice 2: each of the two stops for an abandoned period applies above the limit only; one period above the limit still stops.</criterion>
+    <criterion testable="true">Slice 2: the next period is the first above the last recorded one, the parent's paid one and the limit whose last payable day is on or after the day of the reinstatement. The periods passed over come back with the plan. The as-of date changes nothing.</criterion>
+    <criterion testable="true">Slice 2: a last payable day the calendar does not cover has passed when that day and 31 days are before the day of the reinstatement, and the period is listed as not rolled; on that day or later the plan stops. A calendar that moves a date by more than 31 days plans nothing.</criterion>
+    <criterion testable="true">Slice 2: beside an open period, the periods before it that had passed are listed, one whose day is not known among them; the open period is planned all the same.</criterion>
+    <criterion testable="true">Slice 2: the fingerprint has the reinstatement's lines only when it is there, gives no value for one that is not trusted, and keeps its fixed value for a right without one. Planner number 3 has its own pair line; the old lines are unchanged.</criterion>
+    <criterion testable="true">Slice 2: a recalculation leaves the renewal dates of a reinstated right that were planned from other inputs or by another planner, in both positions of the renewal switch, and is tried again when the reinstatement cannot be read.</criterion>
+    <criterion testable="true">Slices 1 and 2: confirming a held Task and accepting a held date read the reinstatement at the last read before the write, in both positions of the switch: not readable is a retry, not trusted is out of date, at or below the limit is not needed, and only then the inputs decide.</criterion>
+    <criterion testable="true">Slices 1 and 2: an item closed while its period was at or below the limit is not made again when the period is above it later; it is shown until the closed Task is deleted, or the held date is entered.</criterion>
+  </acceptance-criteria>
+</task>

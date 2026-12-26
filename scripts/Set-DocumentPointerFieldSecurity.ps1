@@ -35,6 +35,11 @@
                                            both ways to the BFF's InvoiceFamilyLockedWrite.LockedColumns). Only the BFF
                                            application user writes them: its caller paths check AS THE PERSON and write
                                            them AS THE APP (#2799 chunks 1-3). The task-133 profiles, like the first three.
+      -Target IpRenewalRow, IpRenewalInstruction, IpRightStatus, IpRightLastChangedBy
+                                         - the IP module's application-written columns (spaarke-ip-module-r1 DEF-40): the lists in
+                                           scripts/common/IpRenewalExpectedSecuredColumns.psd1 (pinned both ways to
+                                           RecordTableRules by IpFieldSecurityTargetsGuardTests). Requirements, order and
+                                           rollback: the help of scripts/Set-IpFieldSecurity.ps1, their named entry point.
     Dry run by default; -Apply writes; -Verify checks. scripts/Set-ReportCatalogFieldSecurity.ps1,
     scripts/Set-DocumentNarrowingFieldSecurity.ps1, scripts/Set-AccessMarkerFieldSecurity.ps1 and
     scripts/Set-InvoiceFamilyFieldSecurity.ps1 are the named entry points for the second to fifth targets.
@@ -163,12 +168,13 @@
     hard-coded.
 
 .PARAMETER Target
-    DocumentPointers (default), ReportCatalog, DocumentNarrowingLinks, AccessMarkerColumns or InvoiceFamilyLinks.
+    DocumentPointers (default), ReportCatalog, DocumentNarrowingLinks, AccessMarkerColumns, InvoiceFamilyLinks, or an IP target:
+    IpRenewalRow, IpRenewalInstruction, IpRightStatus, IpRightLastChangedBy.
 
 .PARAMETER SolutionUniqueName
     The unmanaged solution carrying the profiles and the table. Default SpaarkeCore; SpaarkeMaster for
-    AccessMarkerColumns and InvoiceFamilyLinks (the one solution that carries every marker / family table with all
-    subcomponents).
+    AccessMarkerColumns, InvoiceFamilyLinks and the IP targets (the one solution that carries every marker / family / IP table
+    with all subcomponents).
 
 .PARAMETER ExternalBusinessUnitName
     AccessMarkerColumns only: the External Collaborators business unit's name. Default: businessUnit.name in
@@ -189,6 +195,29 @@
 .PARAMETER BffWritesInvoiceFamilyLinksAsApp
     InvoiceFamilyLinks only: the operator's confirmation for its (p4b) — the BFF build with #2799 chunks 1-3 is deployed.
     Required with -Apply.
+
+.PARAMETER BffWritesRenewalRowAsApp
+    IpRenewalRow only: the operator's confirmation of the deployed build. Required with -Apply.
+
+.PARAMETER BffRefusesGenericInstructionWrites
+    IpRenewalInstruction only: the operator's confirmation of the deployed build. Required with -Apply.
+
+.PARAMETER BffStageChangeWritesAsApp
+    IpRightStatus only: the operator's confirmation of the deployed build. Required with -Apply.
+
+.PARAMETER BffWritesKeyChangePersonAsApp
+    IpRightLastChangedBy only: the operator's confirmation of the deployed build. Required with -Apply.
+
+.PARAMETER OntologyWriterApplicationId
+    IpRightStatus and IpRightLastChangedBy only: the application (client) id of the Ontology writer's Dataverse application user,
+    the second identity that writes these columns, through its own profile. Required with -Apply and -Verify.
+
+.PARAMETER BffStoppedDuringApply
+    IP targets only: the operator's statement that the BFF is stopped while -Apply runs. -Apply needs it unless every BFF application
+    user holds System Administrator (p10).
+
+.PARAMETER Revert
+    IP targets only: makes the target's columns, and no others, NOT field-secured again. A dry run unless -Apply is also passed.
 
 .PARAMETER Apply
     Write mode. Without it the script never writes.
@@ -235,7 +264,8 @@
 param(
     [Parameter(Mandatory)][string]$EnvironmentUrl,
     [Parameter(Mandatory)][string[]]$BffApplicationIds,
-    [ValidateSet('DocumentPointers', 'ReportCatalog', 'DocumentNarrowingLinks', 'AccessMarkerColumns', 'InvoiceFamilyLinks')][string]$Target = 'DocumentPointers',
+    [ValidateSet('DocumentPointers', 'ReportCatalog', 'DocumentNarrowingLinks', 'AccessMarkerColumns', 'InvoiceFamilyLinks',
+        'IpRenewalRow', 'IpRenewalInstruction', 'IpRightStatus', 'IpRightLastChangedBy')][string]$Target = 'DocumentPointers',
     [string]$SolutionUniqueName = 'SpaarkeCore',
     [string]$ExternalBusinessUnitName,
     [string]$ExternalCollaboratorConfigPath,
@@ -243,6 +273,13 @@ param(
     [switch]$BffWritesCatalogPointers,
     [switch]$BffOmitsMarkersFromCallerCreates,
     [switch]$BffWritesInvoiceFamilyLinksAsApp,
+    [switch]$BffWritesRenewalRowAsApp,
+    [switch]$BffRefusesGenericInstructionWrites,
+    [switch]$BffStageChangeWritesAsApp,
+    [switch]$BffWritesKeyChangePersonAsApp,
+    [string]$OntologyWriterApplicationId,
+    [switch]$BffStoppedDuringApply,
+    [switch]$Revert,
     [switch]$Apply,
     [switch]$Verify,
     [switch]$ListSystemAdministrators
@@ -251,6 +288,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $EnvironmentUrl = $EnvironmentUrl.TrimEnd('/')
 if ($Apply -and $Verify) { throw '-Apply and -Verify are separate modes; run -Apply first, then -Verify.' }
+if ($Revert -and $Verify) { throw '-Revert and -Verify are separate modes.' }
 . (Join-Path $PSScriptRoot 'common/DataverseSolutionMembership.ps1')
 . (Join-Path $PSScriptRoot 'common/OntologyWriterUnit.ps1')
 if ($Target -eq 'ReportCatalog' -and $ClientNoLongerWritesPointers) { throw '-ClientNoLongerWritesPointers applies to -Target DocumentPointers only.' }
@@ -259,13 +297,24 @@ if ($Target -in 'DocumentNarrowingLinks', 'AccessMarkerColumns' -and $ClientNoLo
 if ($Target -ne 'AccessMarkerColumns' -and ($ExternalBusinessUnitName -or $ExternalCollaboratorConfigPath -or $BffOmitsMarkersFromCallerCreates)) { throw '-ExternalBusinessUnitName, -ExternalCollaboratorConfigPath and -BffOmitsMarkersFromCallerCreates apply to -Target AccessMarkerColumns only.' }
 if ($Target -ne 'InvoiceFamilyLinks' -and $BffWritesInvoiceFamilyLinksAsApp) { throw '-BffWritesInvoiceFamilyLinksAsApp applies to -Target InvoiceFamilyLinks only.' }
 if ($Target -eq 'InvoiceFamilyLinks' -and $ClientNoLongerWritesPointers) { throw '-ClientNoLongerWritesPointers applies to -Target DocumentPointers only.' }
+$IsIpTarget = $Target -in 'IpRenewalRow', 'IpRenewalInstruction', 'IpRightStatus', 'IpRightLastChangedBy'
+if (-not $IsIpTarget -and ($Revert -or $OntologyWriterApplicationId -or $BffStoppedDuringApply)) { throw '-Revert, -OntologyWriterApplicationId and -BffStoppedDuringApply apply to the IP targets only.' }
+if ($IsIpTarget -and $Target -notin 'IpRightStatus', 'IpRightLastChangedBy' -and $OntologyWriterApplicationId) { throw '-OntologyWriterApplicationId applies to -Target IpRightStatus and IpRightLastChangedBy only: the Ontology writer writes no column of the other targets.' }
+if ($IsIpTarget -and $ClientNoLongerWritesPointers) { throw '-ClientNoLongerWritesPointers applies to -Target DocumentPointers only.' }
+if ($IsIpTarget -and $ListSystemAdministrators) { throw '-ListSystemAdministrators does not apply to the IP targets: their output holds counts, never names.' }
+$OntologyWriterApplicationId = "$OntologyWriterApplicationId".Trim()
+if ($OntologyWriterApplicationId -and -not [Guid]::TryParse($OntologyWriterApplicationId, [ref][Guid]::Empty)) { throw '-OntologyWriterApplicationId is not a GUID.' }
 # #2799: the invoice-family list (scripts/common/InvoiceFamilyLockedColumns.psd1) and its TABLE-SCOPED client-write detector.
 . (Join-Path $PSScriptRoot 'common/Find-ClientInvoiceFamilyWrite.ps1')
 $BffApplicationIds = @($BffApplicationIds | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 foreach ($id in $BffApplicationIds) { if (-not [Guid]::TryParse($id, [ref][Guid]::Empty)) { throw "-BffApplicationIds: '$id' is not a GUID." } }
+if ($OntologyWriterApplicationId -and [Guid]$OntologyWriterApplicationId -in @($BffApplicationIds | ForEach-Object { [Guid]$_ })) { throw '-OntologyWriterApplicationId is also one of the -BffApplicationIds: the BFF and the Ontology writer are two identities, each with its own profile.' }
 $Api = "$EnvironmentUrl/api/data/v9.2"
 
 # ── Constants ───────────────────────────────────────────────────────────────────────────────────────────────
+# spaarke-ip-module-r1 DEF-40: the IP columns, from THE ONE LIST (pinned both ways to RecordTableRules by IpFieldSecurityTargetsGuardTests).
+$IpColumnList = Import-PowerShellDataFile -LiteralPath (Join-Path $PSScriptRoot 'common/IpRenewalExpectedSecuredColumns.psd1')
+function Get-IpPair([string]$Name) { $block = $IpColumnList[$Name]; @($block.Keys | Sort-Object | ForEach-Object { $t = $_; $block[$t] | ForEach-Object { "$t.$_" } }) }
 $Targets = @{
     DocumentPointers = @{ Table = 'sprk_document'; Columns = @('sprk_graphdriveid', 'sprk_graphitemid', 'sprk_graphitemidbound', 'sprk_relocationpending', 'sprk_relocatedversions'); What = 'the document pointers (incl. the item-id copy) and the relocation record (ledger and version record)' }
     ReportCatalog    = @{ Table = 'sprk_report'; Columns = @('sprk_pbi_reportid', 'sprk_workspaceid', 'sprk_datasetid', 'sprk_iscustom'); What = 'the report catalog pointers' }
@@ -294,6 +343,29 @@ $Targets = @{
         Pairs = @($InvoiceFamilyLockedColumns.Keys | Sort-Object | ForEach-Object { $t = $_; $InvoiceFamilyLockedColumns[$t].Columns | Sort-Object | ForEach-Object { "$t.$_" } })
         What  = 'the invoice family''s core-record lookups and invoice links'
     }
+    # The IP targets: the task-133 profiles. Confirm = the switch that states which build is deployed (required with -Apply).
+    # InPackage = the SpaarkeMaster source ships the target's column security and rows (pinned by IpFieldSecurityTargetsGuardTests).
+    IpRenewalRow = @{
+        Pairs = @(Get-IpPair 'IpRenewalRow'); What = 'the renewal period row''s application-written columns and the right''s next renewal date'
+        Confirm = @{ Switch = 'BffWritesRenewalRowAsApp'; Build = 'that writes the renewal row and the right''s next renewal date as the application and refuses these columns on every generic write (bb3a7fb971 or later)' }
+    }
+    IpRenewalInstruction = @{
+        Pairs = @(Get-IpPair 'IpRenewalInstruction'); What = 'the renewal instruction on the right and on the family'
+        Confirm = @{ Switch = 'BffRefusesGenericInstructionWrites'; Build = 'that refuses the renewal instruction columns on every generic write (bb3a7fb971 or later)' }
+        Notice = 'nobody can set a renewal instruction in this environment until the typed instruction path (task 064c) ships; the owner''s go for this target must say so'
+    }
+    IpRightStatus = @{
+        Pairs = @(Get-IpPair 'IpRightStatus'); What = 'the right''s stage, lifecycle and closed reason'; NeedsOntologyWriter = $true; InPackage = $true
+        Confirm = @{ Switch = 'BffStageChangeWritesAsApp'; Build = 'whose stage change checks as the person and writes the stage, lifecycle and closed reason as the application (7be44e7caf or later)' }
+    }
+    IpRightLastChangedBy = @{
+        Pairs = @(Get-IpPair 'IpRightLastChangedBy'); What = 'the person who last changed the right'; NeedsOntologyWriter = $true
+        Confirm = @{ Switch = 'BffWritesKeyChangePersonAsApp'; Build = 'that writes the person who changed the right as the application (ff27cade44 or later)' }
+    }
+}
+foreach ($name in @($Targets.Keys | Where-Object { $_ -ne $Target -and $Targets[$_].Confirm })) {
+    $switchName = $Targets[$name].Confirm.Switch
+    if ($PSBoundParameters[$switchName]) { throw "-$switchName applies to -Target $name only." }
 }
 # A column that must never be field-secured, in any target: a masked sprk_isexternal reads blank, and blank is internal
 # (task 114 decision 6; design §1.1). Checked before anything is read.
@@ -316,6 +388,12 @@ $TargetTables = @($Pairs | ForEach-Object { $_.Table } | Select-Object -Unique)
 $Columns = @($Pairs | ForEach-Object { $_.Column } | Select-Object -Unique)
 $ReaderProfileName = 'Spaarke BFF-Managed Field Readers'
 $WriterProfileName = 'Spaarke BFF-Managed Field Writers'
+# The Ontology writer's own profile (IpRightStatus and IpRightLastChangedBy): Read and Update, no Create, on the columns of the list's
+# OntologyWriterProfile block. It ships in SpaarkeMaster under this fixed id, with the rows of the InPackage targets; its one member is the Ontology writer.
+$OntologyProfileName = 'Spaarke Ontology Writer IP Right Writers'
+$OntologyProfileId = '7d0c1c52-6c0b-4b6e-9a53-4f16d93f6c7f'
+$OntologyProfilePairs = @(Get-IpPair 'OntologyWriterProfile')
+function Test-OntologyWriterPair([string]$TableName, [string]$ColumnName) { [bool]$TargetSpec.NeedsOntologyWriter -and "$TableName.$ColumnName" -in $OntologyProfilePairs }
 if ($IsMarkerTarget) {
     $WriterProfileName = $TargetSpec.WriterProfileName
     # SpaarkeCore does not carry every marker table with all subcomponents (spaarkedev1 2026-11-11: sprk_agreement is not
@@ -330,7 +408,7 @@ if ($IsMarkerTarget) {
     }
 }
 # #2799: SpaarkeMaster (the source in src/dataverse/solutions) carries the family tables; (p6) checks it on the target.
-if ($Target -eq 'InvoiceFamilyLinks' -and -not $PSBoundParameters.ContainsKey('SolutionUniqueName')) { $SolutionUniqueName = 'SpaarkeMaster' }
+if (($Target -eq 'InvoiceFamilyLinks' -or $IsIpTarget) -and -not $PSBoundParameters.ContainsKey('SolutionUniqueName')) { $SolutionUniqueName = 'SpaarkeMaster' }
 # Created (already secured) by scripts/Set-DocumentRelocationSchema.ps1 — this script grants their profiles. The item-id
 # copy sprk_graphitemidbound joined them in task 171 (owner round 72 item 1): sprk_graphitemid itself cannot be secured.
 $RelocationRecordColumns = @('sprk_relocationpending', 'sprk_relocatedversions', 'sprk_graphitemidbound')
@@ -339,6 +417,8 @@ $RelocationRecordColumns = @('sprk_relocationpending', 'sprk_relocatedversions',
 # tests/Spaarke.ArchTests/ClientDocumentPointerWriteGuardTests.cs runs through pwsh over every write and read case of the
 # CI guard (task 166 f1-v2, F-D), so this scan and the source-tree guard cannot drift apart unseen.
 . (Join-Path $PSScriptRoot 'common/Find-ClientPointerWrite.ps1')
+# What writes an IP column in an environment: web resources (the same two detectors), forms, views and processes.
+if ($IsIpTarget) { . (Join-Path $PSScriptRoot 'common/Find-IpColumnWriter.ps1') }
 
 $token = az account get-access-token --resource $EnvironmentUrl --query accessToken -o tsv 2>$null
 if (-not $token) { throw "No Dataverse token for $EnvironmentUrl. Run 'az login' and retry." }
@@ -358,10 +438,46 @@ function Invoke-DvGet([string]$Path, [hashtable]$Extra = @{}) {
     $uri = if ($Path -match '^https?://') { $Path } else { "$Api/$Path" }
     Invoke-RestMethod -Uri $uri -Headers $h -Method Get
 }
+# Every page of a collection.
+function Get-DvAll([string]$Path, [int]$PageSize = 250) {
+    for ($next = $Path; $next; $next = $page.'@odata.nextLink') { $page = Invoke-DvGet $next @{ Prefer = "odata.maxpagesize=$PageSize" }; @($page.value) }
+}
+# The column's IsSecured (and what else $Select names). IP targets: an answer without a true or false is unreadable, never "not secured".
+function Read-ColumnSecurity([string]$TableName, [string]$ColumnName, [string]$Select = 'IsSecured') {
+    $answer = Invoke-DvGet "EntityDefinitions(LogicalName='$TableName')/Attributes(LogicalName='$ColumnName')?`$select=$Select"
+    if ($IsIpTarget -and $answer.IsSecured -isnot [bool]) { throw "whether $TableName.$ColumnName is field-secured could not be read (empty answer)" }
+    $answer
+}
+function Test-DvSystemAdministrator([string]$UserId) {
+    $template = '627090ff-40a3-4053-8790-584edc5be201'
+    $direct = @((Invoke-DvGet "systemusers($UserId)/systemuserroles_association?`$select=name,_roletemplateid_value").value)
+    $viaTeams = @((Invoke-DvGet "systemusers($UserId)/teammembership_association?`$select=teamid&`$expand=teamroles_association(`$select=name,_roletemplateid_value)").value |
+        ForEach-Object { @($_.teamroles_association) })
+    @(@($direct) + @($viaTeams) | Where-Object { $_ -and ("$($_._roletemplateid_value)" -eq $template -or $_.name -eq 'System Administrator') }).Count -gt 0
+}
 function Invoke-DvWrite([string]$Method, [string]$Path, $Body, [hashtable]$Extra = @{}) {
     $h = $headers.Clone(); foreach ($k in $Extra.Keys) { $h[$k] = $Extra[$k] }
     $json = if ($null -eq $Body) { $null } else { $Body | ConvertTo-Json -Depth 20 -Compress }
     Invoke-RestMethod -Uri "$Api/$Path" -Headers $h -Method $Method -Body $json
+}
+# Reads $Table from the calling scope, like Get-Permission and Grant-Permission below.
+function Set-ColumnSecured([string]$Column, [bool]$Value) {
+    $attrPath = "EntityDefinitions(LogicalName='$Table')/Attributes(LogicalName='$Column')"
+    $typed = Invoke-DvGet $attrPath
+    $typed.IsSecured = $Value
+    try {
+        Invoke-DvWrite PUT $attrPath $typed @{ 'MSCRM.MergeLabels' = 'true' } | Out-Null
+    } catch {
+        # As scripts/Set-SecureFlagFieldSecurity.ps1 (task 150 r1): a Boolean column's definition carries its OptionSet as a
+        # navigation property the plain GET omits, and the PUT may need it (sprk_communication.sprk_isinternalonly). Retry
+        # ONCE with the Boolean cast and the OptionSet expanded; any other type, or a second refusal, throws. Either way the
+        # failed PUT left IsSecured unchanged, so nothing is masked.
+        if ($typed.'@odata.type' -ne '#Microsoft.Dynamics.CRM.BooleanAttributeMetadata') { throw }
+        Write-Host "    PUT of $Table.$Column refused without its OptionSet ($($_.ErrorDetails.Message)); retrying once with the Boolean cast and `$expand=OptionSet..."
+        $typed = Invoke-DvGet "$attrPath/Microsoft.Dynamics.CRM.BooleanAttributeMetadata?`$expand=OptionSet"
+        $typed.IsSecured = $Value
+        Invoke-DvWrite PUT $attrPath $typed @{ 'MSCRM.MergeLabels' = 'true' } | Out-Null
+    }
 }
 
 $IsDryRun = -not $Apply.IsPresent
@@ -375,10 +491,62 @@ function Report([string]$State, [string]$What) {
 $org = (Invoke-DvGet 'organizations?$select=name').value[0].name
 Write-Host "Environment : $EnvironmentUrl (org '$org')"
 Write-Host "Target      : $Target ($(($Pairs | ForEach-Object { "$($_.Table).$($_.Column)" }) -join ', '))"
-Write-Host ("Mode        : {0}" -f $(if ($Verify) { 'VERIFY (read-only)' } elseif ($IsDryRun) { 'DRY RUN (no writes)' } else { 'APPLY' }))
+Write-Host ("Mode        : {0}" -f $(if ($Verify) { 'VERIFY (read-only)' } elseif ($IsDryRun) { "$(if ($Revert) { 'REVERT, ' })DRY RUN (no writes)" } else { $(if ($Revert) { 'REVERT' } else { 'APPLY' }) }))
+
+# ── -Revert (IP targets): the target's own columns are NOT field-secured again; the profiles and their members stay as they are ──
+if ($Revert) {
+    Write-Host "`nRevert (run it BEFORE a BFF build older than the one the target needs is deployed)"
+    if ($TargetSpec.InPackage) { Report 'INFO' 'the SpaarkeMaster package holds this target: its next import can secure these columns again: run -Verify after the import, and -Apply if it fails. No such import runs while a BFF build older than the one the target needs is deployed' }
+    foreach ($p in $Pairs) {
+        $Table = $p.Table
+        try {
+            if (-not (Read-ColumnSecurity $Table $p.Column).IsSecured) { Report 'OK' "$Table.$($p.Column) is not field-secured" }
+            elseif ($IsDryRun) { Report 'WOULD' "make $Table.$($p.Column) not field-secured" }
+            else {
+                Set-ColumnSecured $p.Column $false
+                if ((Read-ColumnSecurity $Table $p.Column).IsSecured) { Report 'FAIL' "$Table.$($p.Column) still reads as field-secured"; continue }
+                Report 'DONE' "$Table.$($p.Column) is not field-secured"
+            }
+        } catch { Report 'FAIL' "$Table.$($p.Column) could not be reverted: $($_.Exception.Message)"; continue }
+
+        # The Ontology writer's own profile holds no row of a reverted column. Only once the column reads as not secured: a row taken from
+        # a secured column would stop its writer. A row that Dataverse removed with the security is no longer found.
+        if (-not (Test-OntologyWriterPair $Table $p.Column)) { continue }
+        try {
+            $rowsPath = "fieldpermissions?`$select=fieldpermissionid&`$filter=_fieldsecurityprofileid_value eq $OntologyProfileId and entityname eq '$Table' and attributelogicalname eq '$($p.Column)'"
+            $rows = @((Invoke-DvGet $rowsPath).value | Where-Object { $_ })
+            if ($rows.Count -eq 0) { continue }
+            if ($IsDryRun) { Report 'WOULD' "remove '$OntologyProfileName''s permission on $Table.$($p.Column), if it is still there then"; continue }
+            $cause = ''
+            foreach ($row in $rows) { try { Invoke-DvWrite DELETE "fieldpermissions($($row.fieldpermissionid))" $null | Out-Null } catch { $cause = $_.Exception.Message } }
+            if (@((Invoke-DvGet $rowsPath).value | Where-Object { $_ }).Count -gt 0) { throw "the permission is still there. $cause" }
+            Report 'DONE' "'$OntologyProfileName' holds no permission on $Table.$($p.Column)"
+        } catch { Report 'FAIL' "$Table.$($p.Column) is not field-secured, but '$OntologyProfileName''s permission on it could not be removed: $($_.Exception.Message)" }
+    }
+    if (-not $IsDryRun) {
+        # Every table of the target, also when this run changed nothing: it completes a run that stopped before the publish.
+        $entities = ($TargetTables | ForEach-Object { "<entity>$_</entity>" }) -join ''
+        try { Invoke-DvWrite POST 'PublishXml' @{ ParameterXml = "<importexportxml><entities>$entities</entities></importexportxml>" } | Out-Null }
+        catch { Report 'FAIL' "the publish of $($TargetTables -join ', ') failed: $($_.Exception.Message)" }
+    }
+    if ($gaps.Count -gt 0) {
+        Write-Host "`nREVERT INCOMPLETE ($($gaps.Count)): fix the cause, then re-run it; it does only what is left, and publishes. Do not deploy an older BFF before it ends without a FAIL." -ForegroundColor Red
+        $gaps | ForEach-Object { Write-Host "  - $_" -ForegroundColor Red }
+        exit 1
+    }
+    Write-Host $(if ($IsDryRun) { "`nDRY RUN complete — nothing was written. Re-run with -Revert -Apply." } else { "`nREVERTED: $($TargetSpec.What). Published $($TargetTables -join ', ')." }) -ForegroundColor Cyan
+    exit 0
+}
 
 # ── PRECONDITIONS ───────────────────────────────────────────────────────────────────────────────────────────
 Write-Host "`nPreconditions"
+function Get-OtherWriter([string]$TableName, [string]$ColumnName) {
+    # Every permission row, of a profile other than the writer and System Administrator, that grants create or update.
+    @((Invoke-DvGet "fieldpermissions?`$select=canupdate,cancreate&`$expand=fieldsecurityprofileid(`$select=name)&`$filter=entityname eq '$TableName' and attributelogicalname eq '$ColumnName' and (canupdate eq 4 or cancreate eq 4)").value |
+        Where-Object { $_.fieldsecurityprofileid.name -notin $WriterProfileName, 'System Administrator' } |
+        # The one other writer that is accepted; (p1) has checked its id and that no second profile has its name.
+        Where-Object { $_.fieldsecurityprofileid.name -ne $OntologyProfileName -or -not (Test-OntologyWriterPair $TableName $ColumnName) })
+}
 function Get-Profile([string]$Name) {
     @((Invoke-DvGet ("fieldsecurityprofiles?`$select=fieldsecurityprofileid,name&`$filter=name eq '$Name'" +
         '&$expand=teamprofiles_association($select=teamid,name,isdefault),systemuserprofiles_association($select=systemuserid,fullname,applicationid)')).value)
@@ -436,7 +604,15 @@ if ($allDefaultTeams.Count -eq 0) { Report 'FAIL' '(p2) no business-unit default
 $defaultTeamSplit = Split-DvDefaultTeamsByOntologyWriterUnit -Api $Api -Headers $headers -DefaultTeams $allDefaultTeams `
     -ExternalCollaboratorsBusinessUnitName $ExternalBusinessUnitName
 $defaultTeams = $defaultTeamSplit.ReaderTeams
-if ($reader) {
+if ($reader -and $IsIpTarget) {
+    # Counts only: the IP targets' output is pasted into notes and names no unit, team or user.
+    $onReader = @($reader.teamprofiles_association | Where-Object { $_ } | ForEach-Object { $_.teamid.ToString().ToLowerInvariant() })
+    $without = @($defaultTeams | Where-Object { $_.teamid.ToString().ToLowerInvariant() -notin $onReader }).Count
+    $reserved = @($defaultTeamSplit.WriterUnitTeams | Where-Object { $_.teamid.ToString().ToLowerInvariant() -in $onReader }).Count
+    Report $(if ($without) { 'FAIL' } else { 'OK' }) "(p2) the reader profile is on $($defaultTeams.Count - $without) of $($defaultTeams.Count) business units' default teams; every one is required (Set-RecordCreatorPersonSchema.ps1 -Apply)"
+    Report $(if ($reserved) { 'FAIL' } else { 'OK' }) "(p2) $reserved reserved unit(s) hold the reader profile; none may"
+}
+elseif ($reader) {
     $onReader = @($reader.teamprofiles_association | ForEach-Object { $_.teamid.ToString().ToLowerInvariant() })
     foreach ($t in $defaultTeamSplit.WriterUnitTeams) {
         $ru = Get-DvReservedUnitOfTeam -Split $defaultTeamSplit -Team $t
@@ -452,8 +628,16 @@ if ($reader) {
 $bffUsers = @()
 foreach ($appId in $BffApplicationIds) {
     $u = @((Invoke-DvGet "systemusers?`$select=systemuserid,fullname&`$filter=applicationid eq $appId").value) | Select-Object -First 1
-    if (-not $u) { Report 'FAIL' "(p3) no application user for appId $appId in this environment"; continue }
+    if (-not $u) { Report 'FAIL' "(p3) no application user for $(if ($IsIpTarget) { 'one of the -BffApplicationIds' } else { "appId $appId" }) in this environment"; continue }
     $bffUsers += $u
+}
+$ontologyWriterUser = $null
+if ($OntologyWriterApplicationId) {
+    $ontologyWriterUser = @((Invoke-DvGet "systemusers?`$select=systemuserid&`$filter=applicationid eq $OntologyWriterApplicationId").value) | Select-Object -First 1
+    if (-not $ontologyWriterUser) { Report 'FAIL' '(p3) no application user for -OntologyWriterApplicationId in this environment' }
+}
+elseif ($TargetSpec.NeedsOntologyWriter) {
+    Report $(if ($Apply -or $Verify) { 'FAIL' } else { 'INFO' }) '(p3) -OntologyWriterApplicationId is required for -Apply and -Verify: the Ontology writer writes these columns too'
 }
 # AccessMarkerColumns: who the writer profile must hold (internal default teams + BFF users), who it must never hold.
 $PendingWriterTeams = [System.Collections.Generic.List[object]]::new()
@@ -544,16 +728,23 @@ if ($IsMarkerTarget) {
     if ($carrying.Count -gt 0 -and @($carrying | Where-Object { $_ -notin $listed }).Count -eq 0) { Report 'OK' "(p9) every table that carries sprk_accesspermission is in the target ($($carrying.Count))" }
 
     # (p10) the BFF reads the markers unmasked during the seconds between securing a column and the grants.
-    $sysAdminTemplate = '627090ff-40a3-4053-8790-584edc5be201'
     foreach ($u in $bffUsers) {
-        $direct = @((Invoke-DvGet "systemusers($($u.systemuserid))/systemuserroles_association?`$select=name,_roletemplateid_value").value)
-        $viaTeams = @((Invoke-DvGet "systemusers($($u.systemuserid))/teammembership_association?`$select=teamid&`$expand=teamroles_association(`$select=name,_roletemplateid_value)").value |
-            ForEach-Object { @($_.teamroles_association) })
-        $isAdmin = @(@($direct) + @($viaTeams) | Where-Object { $_ -and ("$($_._roletemplateid_value)" -eq $sysAdminTemplate -or $_.name -eq 'System Administrator') }).Count -gt 0
+        $isAdmin = Test-DvSystemAdministrator $u.systemuserid
         if ($isAdmin) { Report 'OK' "(p10) BFF app user '$($u.fullname)' holds System Administrator — it reads the markers unmasked while -Apply secures them" }
         elseif ($Apply) { Report 'FAIL' "(p10) BFF app user '$($u.fullname)' does not hold System Administrator — between securing a column and the grants it would read the markers EMPTY (an empty Access Permission reads as not Restricted)" }
         else { Report 'INFO' "(p10) BFF app user '$($u.fullname)' does not hold System Administrator — -Apply refuses until it does (the writer profile gives it the read once -Apply is done)" }
     }
+}
+elseif ($writer -and $IsIpTarget) {
+    # Exactly the BFF's application users. This script never changes a membership.
+    $members = @($writer.systemuserprofiles_association | Where-Object { $_ } | ForEach-Object { $_.systemuserid.ToString().ToLowerInvariant() })
+    $named = @($bffUsers | ForEach-Object { $_.systemuserid.ToString().ToLowerInvariant() } | Select-Object -Unique)
+    $held = @($named | Where-Object { $_ -in $members }).Count
+    $others = @($members | Where-Object { $_ -notin $named }).Count
+    $teams = @($writer.teamprofiles_association | Where-Object { $_ }).Count
+    Report $(if ($held -lt $named.Count -or $named.Count -eq 0) { 'FAIL' } else { 'OK' }) "(p3) $held of $($named.Count) BFF application user(s) hold the writer profile; every one is required"
+    Report $(if ($others -or $teams) { 'FAIL' } else { 'OK' }) "(p3) $others other user(s) and $teams team(s) hold the writer profile; none may"
+    if ($ontologyWriterUser -and $ontologyWriterUser.systemuserid.ToString().ToLowerInvariant() -in $members) { Report 'FAIL' "(p3) the Ontology writer holds '$WriterProfileName'; it may hold '$OntologyProfileName' only" }
 }
 elseif ($writer) {
     $members = @($writer.systemuserprofiles_association)
@@ -570,6 +761,41 @@ elseif ($writer) {
     foreach ($tm in @($writer.teamprofiles_association)) { Report 'FAIL' "(p3) writer profile has TEAM '$($tm.name)' — every member could re-point rows" }
 }
 
+$ontologyProfile = $null
+if ($TargetSpec.NeedsOntologyWriter) {
+    # The Ontology writer's own profile: the fixed id, one member, and nothing but Read and Update on the listed columns. A row of a column
+    # that the other of the two targets secures is one of them, so either target can be applied first.
+    $found = @(Get-Profile $OntologyProfileName)
+    if ($found.Count -ne 1) { Report 'FAIL' "(p1) $($found.Count) profile(s) named '$OntologyProfileName'; exactly one is required. It comes with SpaarkeMaster; this script never creates it" }
+    elseif ($found[0].fieldsecurityprofileid.ToString() -ne $OntologyProfileId) { Report 'FAIL' "(p1) profile '$OntologyProfileName' does not have the fixed id $OntologyProfileId; only the one that comes with SpaarkeMaster is accepted" }
+    else {
+        $ontologyProfile = $found[0]
+        Report 'OK' "(p1) profile '$OntologyProfileName' exists under its fixed id"
+        $members = @($ontologyProfile.systemuserprofiles_association | Where-Object { $_ } | ForEach-Object { $_.systemuserid.ToString().ToLowerInvariant() })
+        $teams = @($ontologyProfile.teamprofiles_association | Where-Object { $_ }).Count
+        if ($ontologyWriterUser) {
+            $id = $ontologyWriterUser.systemuserid.ToString().ToLowerInvariant()
+            $others = @($members | Where-Object { $_ -ne $id }).Count
+            Report $(if ($id -in $members) { 'OK' } else { 'FAIL' }) "(p3) the Ontology writer $(if ($id -in $members) { 'holds' } else { 'does not hold' }) '$OntologyProfileName'; it is required"
+            Report $(if ($others -or $teams) { 'FAIL' } else { 'OK' }) "(p3) $others other user(s) and $teams team(s) hold '$OntologyProfileName'; none may"
+        }
+        else { Report 'INFO' "(p3) $($members.Count) user(s) and $teams team(s) hold '$OntologyProfileName'; -OntologyWriterApplicationId names the one that must" }
+        $rows = @(Get-DvAll "fieldpermissions?`$select=entityname,attributelogicalname,canread,cancreate,canupdate&`$filter=_fieldsecurityprofileid_value eq $OntologyProfileId")
+        $beyond = @($rows | Where-Object { "$($_.entityname).$($_.attributelogicalname)" -notin $OntologyProfilePairs -or $_.canread -ne 4 -or $_.cancreate -ne 0 -or $_.canupdate -ne 4 })
+        foreach ($b in $beyond) { Report 'FAIL' "(p3) '$OntologyProfileName' holds read=$($b.canread) create=$($b.cancreate) update=$($b.canupdate) on $($b.entityname).$($b.attributelogicalname); it may hold only read=4 create=0 update=4 on $($OntologyProfilePairs -join ', ')" }
+        if ($beyond.Count -eq 0) { Report 'OK' "(p3) '$OntologyProfileName' holds nothing beyond read and update on its $($OntologyProfilePairs.Count) columns" }
+    }
+}
+if ($IsIpTarget) {
+    # (p10) as AccessMarkerColumns: between securing a column and its grants only a System Administrator reads it.
+    $adminCount = @($bffUsers | Where-Object { Test-DvSystemAdministrator $_.systemuserid }).Count
+    $allAdmin = $bffUsers.Count -gt 0 -and $adminCount -eq $bffUsers.Count
+    $have = "(p10) $adminCount of $($bffUsers.Count) BFF application user(s) hold System Administrator"
+    if ($allAdmin) { Report 'OK' "$have, so the BFF reads the columns while -Apply secures them" }
+    elseif ($BffStoppedDuringApply) { Report 'OK' "$have; the operator states that the BFF is stopped while -Apply runs" }
+    else { Report $(if ($Apply) { 'FAIL' } else { 'INFO' }) "$have; without it the BFF reads a column empty until its grants are made. -Apply needs it on every one, or -BffStoppedDuringApply: the operator's statement that the BFF is stopped while -Apply runs" }
+}
+
 # (p5) no maker-authored configuration row writes a locked column.
 $configuredWriters = 0
 if ($Target -eq 'InvoiceFamilyLinks') {
@@ -578,7 +804,29 @@ if ($Target -eq 'InvoiceFamilyLinks') {
     # persister) is a BFF path that writes a locked column AS THE APP after the person's check (task note §2.1/§4).
     Report 'INFO' '(p5) configuration rows (field mapping, AI topic registry, email update field) drive BFF writers that write a locked invoice-family column as the app after the person''s check (#2799 chunk 3); not checked by name'
 }
-$configurationTables = if ($Target -eq 'InvoiceFamilyLinks') { @() } else { @(@{ T = 'sprk_fieldmappingrule'; C = 'sprk_targetfield' }, @{ T = 'sprk_aitopicregistry'; C = 'sprk_targetfield' }, @{ T = 'sprk_emailupdatefield'; C = 'sprk_targetfieldlogicalname' }) }
+if ($IsIpTarget) {
+    # The column names are ordinary names on other tables too, so a row counts only when it targets a table of this target.
+    # sprk_recordtype_ref is read by its lookup value: field mapping through its profile, an email update field directly.
+    $tableOfRecordType = @{}
+    foreach ($r in @((Invoke-DvGet 'sprk_recordtype_refs?$select=sprk_recordtype_refid,sprk_recordlogicalname').value)) { $tableOfRecordType["$($r.sprk_recordtype_refid)"] = "$($r.sprk_recordlogicalname)" }
+    $tableOfProfile = @{}
+    foreach ($r in @((Invoke-DvGet 'sprk_fieldmappingprofiles?$select=sprk_fieldmappingprofileid,_sprk_targetrecordtype_value').value)) { $tableOfProfile["$($r.sprk_fieldmappingprofileid)"] = $tableOfRecordType["$($r._sprk_targetrecordtype_value)"] }
+    foreach ($column in $Columns) {
+        $rows = @(
+            (Invoke-DvGet "sprk_fieldmappingrules?`$select=_sprk_fieldmappingprofile_value&`$filter=sprk_targetfield eq '$column'").value | Where-Object { $_ } | ForEach-Object { @{ T = 'field mapping rule'; On = $tableOfProfile["$($_._sprk_fieldmappingprofile_value)"] } }
+            (Invoke-DvGet "sprk_emailupdatefields?`$select=_sprk_targetentity_value&`$filter=sprk_targetfieldlogicalname eq '$column'").value | Where-Object { $_ } | ForEach-Object { @{ T = 'email update field'; On = $tableOfRecordType["$($_._sprk_targetentity_value)"] } }
+            (Invoke-DvGet "sprk_aitopicregistries?`$select=sprk_hostentity&`$filter=sprk_targetfield eq '$column'").value | Where-Object { $_ } | ForEach-Object { @{ T = 'AI topic registry row'; On = "$($_.sprk_hostentity)" } }
+        )
+        # A row whose table cannot be told counts: it is not proved to be another table's.
+        foreach ($g in @($rows | Where-Object { -not $_.On -or @($Pairs | Where-Object { $_.Column -eq $column }).Table -contains $_.On } | Group-Object { "$($_.T)|$($_.On)" })) {
+            $configuredWriters += $g.Count
+            $kind, $on = $g.Name -split '\|', 2
+            Report 'FAIL' "(p5) $($g.Count) $kind(s) target $(if ($on) { "$on." })$column$(if (-not $on) { ' on a table that could not be read' }); remove or retarget them"
+        }
+    }
+    if ($configuredWriters -eq 0) { Report 'OK' '(p5) no field mapping rule, email update field or AI topic registry row targets the columns' }
+}
+$configurationTables = if ($Target -eq 'InvoiceFamilyLinks' -or $IsIpTarget) { @() } else { @(@{ T = 'sprk_fieldmappingrule'; C = 'sprk_targetfield' }, @{ T = 'sprk_aitopicregistry'; C = 'sprk_targetfield' }, @{ T = 'sprk_emailupdatefield'; C = 'sprk_targetfieldlogicalname' }) }
 foreach ($ch in $configurationTables) {
     $set = (Invoke-DvGet "EntityDefinitions(LogicalName='$($ch.T)')?`$select=EntitySetName").EntitySetName
     foreach ($column in $Columns) {
@@ -598,7 +846,9 @@ foreach ($p in $Pairs) {
         $missingColumns++
         $hint = if ($p.Column -in $RelocationRecordColumns) { ' — run scripts/Set-DocumentRelocationSchema.ps1 -Apply first' } else { '' }
         Report 'FAIL' "(p7) $($p.Table).$($p.Column) does not exist in this environment$hint"
+        continue
     }
+    if ($IsIpTarget) { try { Read-ColumnSecurity $p.Table $p.Column | Out-Null } catch { Report 'FAIL' "(p7) $($_.Exception.Message)" } }
 }
 if ($missingColumns -eq 0) { Report 'OK' "(p7) every column to lock exists ($(($Pairs | ForEach-Object { "$($_.Table).$($_.Column)" }) -join ', '))" }
 
@@ -703,6 +953,114 @@ elseif ($Target -eq 'ReportCatalog') {
     else { Report 'INFO' '(p4) -BffWritesCatalogPointers is required for -Apply' }
 }
 
+elseif ($IsIpTarget) {
+    if ($TargetSpec.Notice) { Report 'INFO' "(p4) $($TargetSpec.Notice)" }
+
+    # (p4) EVIDENCE: every web resource, form, view and process that writes one of the columns.
+    $columnsOf = @{}; $entitySets = @{}; $navigationNames = @{}; $libraries = @()
+    foreach ($t in $TargetTables) {
+        $columnsOf[$t] = @($Pairs | Where-Object { $_.Table -eq $t } | ForEach-Object { $_.Column })
+        $entitySets[$t] = (Invoke-DvGet "EntityDefinitions(LogicalName='$t')?`$select=EntitySetName").EntitySetName
+        $navigationNames[$t] = @((Invoke-DvGet "EntityDefinitions(LogicalName='$t')/ManyToOneRelationships?`$select=ReferencingAttribute,ReferencingEntityNavigationPropertyName").value |
+                Where-Object { $_.ReferencingAttribute -in $columnsOf[$t] } | ForEach-Object { $_.ReferencingEntityNavigationPropertyName } | Where-Object { $_ })
+
+        # Forms: INFO, because a form shows a secured column read-only. Quick view (6) and card (11) forms write nothing.
+        $forms = @(Get-DvAll "systemforms?`$select=formid,type,formxml&`$filter=objecttypecode eq '$t'")
+        $writing = 0
+        foreach ($f in $forms) {
+            $libraries += @(Get-IpFormLibrary $f.formxml)
+            if ($f.type -in 6, 11) { continue }
+            $hit = @(Find-IpFormColumn $f.formxml $columnsOf[$t])
+            if ($hit.Count -gt 0) { $writing++; Report 'INFO' "(p4) form $($f.formid) on $t can edit $($hit -join ', '); it shows a secured column read-only" }
+        }
+        if ($forms.Count -eq 0) { Report 'FAIL' "(p4) no form of $t was read; an empty scan proves nothing" }
+        else { Report 'INFO' "(p4) forms on ${t}: $writing of $($forms.Count) can edit one of the columns" }
+
+        # Views: a view writes only where the table's grid is editable.
+        $editable = @(Get-DvAll "customcontroldefaultconfigs?`$select=controldescriptionxml&`$filter=primaryentitytypecode eq '$t'" | Where-Object { Test-IpEditableGrid $_.controldescriptionxml }).Count -gt 0
+        $views = @(Get-DvAll "savedqueries?`$select=savedqueryid,layoutxml&`$filter=returnedtypecode eq '$t'")
+        $showing = 0
+        foreach ($v in $views) {
+            $hit = @(Find-IpViewColumn $v.layoutxml $columnsOf[$t])
+            if ($hit.Count -eq 0) { continue }
+            $showing++
+            if ($editable) { Report 'INFO' "(p4) view $($v.savedqueryid) on $t can edit $($hit -join ', '); it shows a secured column read-only" }
+        }
+        Report 'INFO' "(p4) views on ${t}: $(if ($editable) { $showing } else { 0 }) of $($views.Count) can edit one of the columns ($showing show one; the table's grid is $(if ($editable) { 'editable' } else { 'read-only' }))"
+    }
+    $ipList = New-IpColumnList -Columns $columnsOf -EntitySets $entitySets
+
+    # Web resources: every deployed JavaScript (3) and HTML (1) one, and by column name the libraries the tables' forms load.
+    # A managed Microsoft file (solution msdynce_KnowledgeManagementFeatures) whose stored content is empty; it writes nothing. Exactly this name,
+    # managed and read as an empty text: any other one without content fails.
+    $emptyByMicrosoft = 'cc_MscrmControls.KbEditorControl.KbEditorControl/libs/Preview/browserPreivewFrame.html'
+    $scanned = 0; $hits = 0
+    foreach ($wr in @(Get-DvAll "webresourceset?`$select=name,content,webresourcetype,ismanaged&`$filter=webresourcetype eq 1 or webresourcetype eq 3" 25)) {
+        $scanned++
+        if ($wr.name -ceq $emptyByMicrosoft -and $wr.ismanaged -eq $true -and $wr.content -is [string] -and $wr.content.Length -eq 0) {
+            Report 'INFO' "(p4) web resource '$emptyByMicrosoft' is a managed Microsoft file with empty content; it writes nothing"; continue
+        }
+        if (-not $wr.content) { $hits++; Report 'FAIL' "(p4) web resource '$($wr.name)' was read without content, so it is not known what it writes"; continue }
+        $text = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($wr.content))
+        $writes = @(Find-IpClientWrite -Text $text -List $ipList -NavigationNames $navigationNames | ForEach-Object { "$($_.Table) ($($_.Shape): $($_.Detail))" })
+        if ($wr.name -in $libraries) { $writes += @(Find-IpFormScriptWrite -Text $text -List $ipList | Where-Object { $_ } | ForEach-Object { "a column of its form ('$_')" }) }
+        foreach ($w in $writes) { $hits++; Report 'FAIL' "(p4) web resource '$($wr.name)' WRITES $w; deploy its rebuilt version first" }
+    }
+    if ($scanned -eq 0) { Report 'FAIL' '(p4) no web resource was read; an empty scan proves nothing' }
+    elseif ($hits -eq 0) { Report 'OK' "(p4) web resources: 0 of $scanned write one of the columns" }
+
+    # Processes: a process that sets a column runs outside the BFF, so an active one is a gap. A business process flow only shows it.
+    $kinds = @{ 0 = 'workflow'; 2 = 'business rule'; 3 = 'action'; 4 = 'business process flow'; 5 = 'cloud flow' }
+    $processes = @(Get-DvAll "workflows?`$select=workflowid,category,primaryentity,statecode,xaml,clientdata&`$filter=type eq 1 and (category eq 0 or category eq 2 or category eq 3 or category eq 4 or category eq 5)" 25)
+    $writing = 0; $unreadable = 0
+    foreach ($w in $processes) {
+        # A cloud flow's definition is its client data; every other kind has XAML.
+        if ($w.statecode -eq 1 -and [string]::IsNullOrWhiteSpace($(if ($w.category -eq 5) { $w.clientdata } else { "$($w.xaml)$($w.clientdata)" }))) {
+            $unreadable++; Report 'FAIL' "(p4) active $($kinds[[int]$w.category]) $($w.workflowid) was read without a definition, so it is not known what it writes"; continue
+        }
+        $hit = @(Find-IpProcessWrite -Category $w.category -PrimaryEntity $w.primaryentity -Xaml $w.xaml -ClientData $w.clientdata -List $ipList)
+        if ($hit.Count -eq 0) { continue }
+        $writing++
+        $active = $w.statecode -eq 1
+        Report $(if ($active -and $w.category -ne 4) { 'FAIL' } else { 'INFO' }) "(p4) $(if ($active) { 'active' } else { 'inactive' }) $($kinds[[int]$w.category]) $($w.workflowid) $(if ($w.category -eq 4) { 'shows' } else { 'WRITES' }) $($hit -join ', ')"
+    }
+    Report $(if ($writing -or $unreadable) { 'INFO' } else { 'OK' }) "(p4) flows, workflows and business rules: $writing of $($processes.Count) name one of the columns to set it$(if ($unreadable) { "; $unreadable could not be read" })"
+
+    # (p4) the deployed build.
+    $confirm = $TargetSpec.Confirm
+    if ($PSBoundParameters[$confirm.Switch]) { Report 'OK' "(p4) operator confirms that the BFF build $($confirm.Build) is deployed" }
+    elseif ($Apply) { Report 'FAIL' "(p4) -$($confirm.Switch) not passed: -Apply needs the operator's confirmation that the BFF build $($confirm.Build) is deployed" }
+    else { Report 'INFO' "(p4) -$($confirm.Switch) is required for -Apply: it confirms that the BFF build $($confirm.Build) is deployed" }
+
+    if ($Target -eq 'IpRenewalRow') {
+        # (p8) The right, design item and period number were members of the retired key; Dataverse secures no key column.
+        $retiredKey = 'sprk_iprenewal_rightperiod'
+        $keys = @((Invoke-DvGet "EntityDefinitions(LogicalName='sprk_iprenewal')/Keys?`$select=SchemaName").value | ForEach-Object { $_.SchemaName })
+        if ($retiredKey -in $keys) { Report 'FAIL' "(p8) the retired alternate key $retiredKey exists; remove it first (Set-IpRenewalSchema.ps1 -RemovePeriodKey -Apply)" }
+        else { Report 'OK' "(p8) the retired alternate key $retiredKey is absent" }
+
+        # (p9) Set-IpRenewalSchema.ps1 owns the row id computation; its own process, so its module and exit stay out of this one.
+        $answer = pwsh -NoProfile -NonInteractive -File (Join-Path $PSScriptRoot 'Set-IpRenewalSchema.ps1') -EnvironmentUrl $EnvironmentUrl -CheckRowIds 2>&1 | Out-String
+        $checkExit = $LASTEXITCODE
+        $counted = [regex]::Match($answer, 'Renewal rows: (\d+)\. With another id than the computed one: (\d+)')
+        if (-not $counted.Success) { Report 'FAIL' '(p9) the renewal row ids could not be checked (Set-IpRenewalSchema.ps1 -CheckRowIds gave no counts)' }
+        else { Report $(if ($checkExit -eq 0 -and [int]$counted.Groups[2].Value -eq 0) { 'OK' } else { 'FAIL' }) "(p9) $($counted.Groups[2].Value) of $($counted.Groups[1].Value) renewal rows have another id than the computed one; 0 is required" }
+    }
+
+    # (p11) as AccessMarkerColumns: no other profile grants create or update, checked before anything is secured. (c) reports it in the other modes.
+    if ($Apply) {
+        foreach ($p in $Pairs) {
+            foreach ($g in @(Get-OtherWriter $p.Table $p.Column)) { Report 'FAIL' "(p11) profile '$($g.fieldsecurityprofileid.name)' already grants create or update on $($p.Table).$($p.Column); only '$WriterProfileName'$(if (Test-OntologyWriterPair $p.Table $p.Column) { " and '$OntologyProfileName'" }) may" }
+        }
+    }
+
+    # Columns a change compares with the caller's own read: a secured one reads empty to a caller, so -Verify names it.
+    foreach ($c in $IpColumnList.ComparedOnTheCallersRead) {
+        $state = try { if ((Read-ColumnSecurity 'sprk_ipright' $c).IsSecured) { 'is field-secured' } } catch { 'could not be read' }
+        if ($state) { Report $(if ($Verify) { 'FAIL' } else { 'INFO' }) "sprk_ipright.$c ${state}: it is compared on the caller's own read and must stay readable to the caller" }
+    }
+}
+
 if ($Apply -and $gaps.Count -gt 0) {
     Write-Host "`nREFUSED: -Apply needs every precondition to pass ($($gaps.Count) gap(s)). Nothing was written." -ForegroundColor Red
     $gaps | ForEach-Object { Write-Host "  - $_" -ForegroundColor Red }
@@ -746,12 +1104,12 @@ Write-Host "`n(a)+(b) Field-level security"
 function Get-Permission([string]$ProfileId, [string]$Column) {
     @((Invoke-DvGet "fieldpermissions?`$select=fieldpermissionid,canread,cancreate,canupdate&`$filter=_fieldsecurityprofileid_value eq $ProfileId and entityname eq '$Table' and attributelogicalname eq '$Column'").value) | Select-Object -First 1
 }
-function Grant-Permission([string]$ProfileId, [string]$Column, [int]$Create) {
+function Grant-Permission([string]$ProfileId, [string]$Column, [int]$Create, [int]$Update = $Create) {
     for ($attempt = 1; ; $attempt++) {
         try {
             Invoke-DvWrite POST 'fieldpermissions' @{
                 entityname = $Table; attributelogicalname = $Column
-                canread = 4; cancreate = $Create; canupdate = $Create
+                canread = 4; cancreate = $Create; canupdate = $Update
                 'fieldsecurityprofileid@odata.bind' = "/fieldsecurityprofiles($ProfileId)"
             } | Out-Null
             return
@@ -763,80 +1121,76 @@ function Grant-Permission([string]$ProfileId, [string]$Column, [int]$Create) {
         }
     }
 }
-function Set-ColumnSecured([string]$Column, [bool]$Value) {
-    $attrPath = "EntityDefinitions(LogicalName='$Table')/Attributes(LogicalName='$Column')"
-    $typed = Invoke-DvGet $attrPath
-    $typed.IsSecured = $Value
-    try {
-        Invoke-DvWrite PUT $attrPath $typed @{ 'MSCRM.MergeLabels' = 'true' } | Out-Null
-    } catch {
-        # As scripts/Set-SecureFlagFieldSecurity.ps1 (task 150 r1): a Boolean column's definition carries its OptionSet as a
-        # navigation property the plain GET omits, and the PUT may need it (sprk_communication.sprk_isinternalonly). Retry
-        # ONCE with the Boolean cast and the OptionSet expanded; any other type, or a second refusal, throws. Either way the
-        # failed PUT left IsSecured unchanged, so nothing is masked.
-        if ($typed.'@odata.type' -ne '#Microsoft.Dynamics.CRM.BooleanAttributeMetadata') { throw }
-        Write-Host "    PUT of $Table.$Column refused without its OptionSet ($($_.ErrorDetails.Message)); retrying once with the Boolean cast and `$expand=OptionSet..."
-        $typed = Invoke-DvGet "$attrPath/Microsoft.Dynamics.CRM.BooleanAttributeMetadata?`$expand=OptionSet"
-        $typed.IsSecured = $Value
-        Invoke-DvWrite PUT $attrPath $typed @{ 'MSCRM.MergeLabels' = 'true' } | Out-Null
-    }
-}
 function Write-MaskedRecovery([string]$Column, [string]$Cause) {
     Write-Host ''
     Write-Host "  !!! RECOVERY REQUIRED NOW — $Table.$Column may be field-secured WITHOUT its reader permission !!!" -ForegroundColor Red
     $consequence = switch ($Target) {
         'DocumentNarrowingLinks' { 'users and forms then see no link; the narrowing itself reads app-only' }
         'AccessMarkerColumns' { 'a Restricted or internal-only record then LOOKS ordinary on forms, ribbons and grids; the BFF reads it as System Administrator' }
+        { $IsIpTarget } { 'IP forms, views and checks that read as the user then see no value' }
         'InvoiceFamilyLinks' { 'invoice-family rows then show no matter, project, work assignment or invoice on forms, views and caller-identity reads' }
         default { 'files / reports stop opening' }
     }
     Write-Host "  Every non-administrator then reads $Column EMPTY ($consequence)." -ForegroundColor Red
     Write-Host "  Cause: $Cause" -ForegroundColor Red
     Write-Host '  Do ONE of these, now: (1) fix the cause and re-run -Apply (it grants only what is missing on an already' -ForegroundColor Red
-    Write-Host "  secured column), then -Verify; (2) or clear 'Enable column security' on $Table.$Column and publish $Table." -ForegroundColor Red
+    Write-Host "  secured column), then -Verify; (2) or $(if ($IsIpTarget) { "run -Target $Target -Revert -Apply, or " })clear 'Enable column security' on $Table.$Column and publish $Table." -ForegroundColor Red
 }
 
+$unsecuredColumns = [System.Collections.Generic.List[string]]::new()   # IP targets, -Verify
+$rowlessColumns = [System.Collections.Generic.List[string]]::new()     # the same: secured, and a profile has no row
 foreach ($pairToLock in $Pairs) {
     # Get-Permission, Grant-Permission, Set-ColumnSecured and Write-MaskedRecovery read $Table from this scope.
     $Table = $pairToLock.Table
     $column = $pairToLock.Column
     # Dataverse cannot field-secure a column in an alternate key (0x80060896); sprk_graphitemid_uk is load-bearing (dedup, Compose upsert). Owner decision 2026-10-06.
     if ($Table -eq 'sprk_document' -and $column -eq 'sprk_graphitemid') { Report 'INFO' 'sprk_graphitemid not field-secured: part of alternate key sprk_graphitemid_uk (Dataverse 0x80060896); re-pointing is bounded by the locked drive id + the unique key + the BFF strict pointer check'; continue }
-    $attr = try { Invoke-DvGet "EntityDefinitions(LogicalName='$Table')/Attributes(LogicalName='$column')?`$select=IsSecured" } catch { $null }
+    $attr = try { Read-ColumnSecurity $Table $column } catch { if ($IsIpTarget) { Report 'FAIL' "$Table.$column was left as it is: $($_.Exception.Message)" }; $null }
     if (-not $attr) { continue }   # (p7) reported it; -Apply was refused above
-    $specs = @(@{ P = $reader; Name = $ReaderProfileName; Create = 0 }, @{ P = $writer; Name = $WriterProfileName; Create = 4 })
+    $specs = @(@{ P = $reader; Name = $ReaderProfileName; Create = 0; Update = 0 }, @{ P = $writer; Name = $WriterProfileName; Create = 4; Update = 4 })
+    $hasOntologyWriter = Test-OntologyWriterPair $Table $column
+    if ($hasOntologyWriter) { $specs += @{ P = $ontologyProfile; Name = $OntologyProfileName; Create = 0; Update = 4 } }
 
     if ($attr.IsSecured) {
         Report 'OK' "$Table.$column is field-secured"
         if ($Apply) {
-            try { foreach ($s in $specs) { if (-not (Get-Permission $s.P.fieldsecurityprofileid $column)) { Grant-Permission $s.P.fieldsecurityprofileid $column $s.Create } } }
+            try { foreach ($s in $specs) { if (-not (Get-Permission $s.P.fieldsecurityprofileid $column)) { Grant-Permission $s.P.fieldsecurityprofileid $column $s.Create $s.Update } } }
             catch { Write-MaskedRecovery $column "granting a missing profile permission on the already-secured column failed: $($_.Exception.Message)"; throw }
         }
     }
-    elseif ($Verify) { Report 'MISSING' "$Table.$column is NOT field-secured — any user with Write can $(if ($IsMarkerTarget) { 'lower it' } else { 're-point a row' })" }
-    elseif ($IsDryRun) { Report 'WOULD' "secure $Table.$column, then at once grant the reader (read) and writer (read/create/update) profiles" }
+    elseif ($Verify) { if ($IsIpTarget) { $unsecuredColumns.Add("$Table.$column") }; Report 'MISSING' "$Table.$column is NOT field-secured$(if ($IsMarkerTarget) { ' — any user with Write can lower it' } elseif (-not $IsIpTarget) { ' — any user with Write can re-point a row' })" }
+    elseif ($IsDryRun) { Report 'WOULD' "secure $Table.$column, then at once grant the reader (read) and writer (read/create/update) profiles$(if ($hasOntologyWriter) { ' and the Ontology writer''s own (read/update)' })" }
     else {
         $clock = [System.Diagnostics.Stopwatch]::StartNew()
-        Set-ColumnSecured $column $true
         try {
-            foreach ($s in $specs) { if (-not (Get-Permission $s.P.fieldsecurityprofileid $column)) { Grant-Permission $s.P.fieldsecurityprofileid $column $s.Create } }
+            # Inside the try: a write that was applied but whose answer was lost is rolled back too.
+            Set-ColumnSecured $column $true
+            foreach ($s in $specs) { if (-not (Get-Permission $s.P.fieldsecurityprofileid $column)) { Grant-Permission $s.P.fieldsecurityprofileid $column $s.Create $s.Update } }
+            $clock.Stop()
+            if ($IsIpTarget) {
+                for ($attempt = 1; -not (Read-ColumnSecurity $Table $column).IsSecured; $attempt++) {
+                    if ($attempt -ge 12) { throw "$Table.$column was secured and granted, but still reads as not field-secured" }
+                    Start-Sleep -Seconds 5
+                }
+            }
         } catch {
             $grantError = $_
-            Write-Host "  FAIL     granting the profiles on $Table.$column failed after it was secured: $($grantError.Exception.Message)" -ForegroundColor Red
+            Write-Host "  FAIL     securing $Table.$column or granting its profiles failed: $($grantError.Exception.Message)" -ForegroundColor Red
             Write-Host "           reverting $Table.$column to NOT field-secured, so no reader is left masked..." -ForegroundColor Yellow
             try {
                 Set-ColumnSecured $column $false
                 Invoke-DvWrite POST 'PublishXml' @{ ParameterXml = "<importexportxml><entities><entity>$Table</entity></entities></importexportxml>" } | Out-Null
-                $back = (Invoke-DvGet "EntityDefinitions(LogicalName='$Table')/Attributes(LogicalName='$column')?`$select=IsSecured").IsSecured
+                $back = (Read-ColumnSecurity $Table $column).IsSecured
                 if ($back) { throw "the revert was accepted but $Table.$column still reads IsSecured=true" }
                 Write-Host "  REVERTED $Table.$column is NOT field-secured again. Fix the cause, then re-run -Apply." -ForegroundColor Yellow
             } catch {
-                Write-MaskedRecovery $column "the grant failed ($($grantError.Exception.Message)) AND the revert failed ($($_.Exception.Message))"
+                Write-MaskedRecovery $column "securing or granting failed ($($grantError.Exception.Message)) AND the revert failed ($($_.Exception.Message))"
             }
+            if ($IsIpTarget) { Write-Host "  STOPPED. The columns that this run reported as DONE stay secured with their grants, not published yet: re-run -Apply (it finishes the rest and publishes), or run -Revert -Apply." -ForegroundColor Yellow }
             throw $grantError
         }
         $clock.Stop()
-        Report 'DONE' ("secured $Table.$column and granted both profiles — masked window {0:N1}s (secure → reader grant)" -f $clock.Elapsed.TotalSeconds)
+        Report 'DONE' ("secured $Table.$column and granted $(if ($hasOntologyWriter) { 'the three' } else { 'both' }) profiles — masked window {0:N1}s (secure → reader grant)" -f $clock.Elapsed.TotalSeconds)
     }
 
     foreach ($s in $specs) {
@@ -847,17 +1201,55 @@ foreach ($pairToLock in $Pairs) {
         }
         $perm = Get-Permission $s.P.fieldsecurityprofileid $column
         if ($perm) {
-            if ($perm.canread -eq 4 -and $perm.cancreate -eq $s.Create -and $perm.canupdate -eq $s.Create) { Report 'OK' "$($s.Name) on $Table.$column (read=4 create=$($s.Create) update=$($s.Create))" }
-            else { Report 'FAIL' "$($s.Name) on $Table.$column is read=$($perm.canread) create=$($perm.cancreate) update=$($perm.canupdate); expected read=4 create=$($s.Create) update=$($s.Create)" }
-        } elseif ($Verify) { Report 'MISSING' "$($s.Name) on $Table.$column" }
+            if ($perm.canread -eq 4 -and $perm.cancreate -eq $s.Create -and $perm.canupdate -eq $s.Update) { Report 'OK' "$($s.Name) on $Table.$column (read=4 create=$($s.Create) update=$($s.Update))" }
+            else { Report 'FAIL' "$($s.Name) on $Table.$column is read=$($perm.canread) create=$($perm.cancreate) update=$($perm.canupdate); expected read=4 create=$($s.Create) update=$($s.Update)" }
+        } elseif ($Verify) {
+            Report 'MISSING' "$($s.Name) on $Table.$column"
+            if ($IsIpTarget -and $attr.IsSecured) { $rowlessColumns.Add("$Table.$column ($($s.Name))") }
+        }
         elseif ($IsDryRun) { Report 'WOULD' "grant $($s.Name) on $Table.$column" }
         else { Report 'FAIL' "$($s.Name) on $Table.$column is still missing after -Apply granted it" }
     }
 
     # (c) every OTHER writer
-    $otherWriters = @((Invoke-DvGet "fieldpermissions?`$select=canupdate,cancreate&`$expand=fieldsecurityprofileid(`$select=name)&`$filter=entityname eq '$Table' and attributelogicalname eq '$column' and (canupdate eq 4 or cancreate eq 4)").value |
-        Where-Object { $_.fieldsecurityprofileid.name -notin $WriterProfileName, 'System Administrator' })
-    foreach ($o in $otherWriters) { Report 'FAIL' "profile '$($o.fieldsecurityprofileid.name)' can also write $Table.$column — only '$WriterProfileName' may" }
+    $otherWriters = @(Get-OtherWriter $Table $column)
+    foreach ($o in $otherWriters) { Report 'FAIL' "profile '$($o.fieldsecurityprofileid.name)' can also write $Table.$column — only '$WriterProfileName'$(if ($hasOntologyWriter) { " and '$OntologyProfileName'" }) may" }
+}
+
+if ($IsIpTarget -and $Verify) {
+    # The platform's own answer per person (rights through teams included), as counts. An unsecured column was reported above.
+    Write-Host "`nReaders (RetrievePrincipalAttributePrivileges)"
+    $admins = @{}; $holdersOf = @{}
+    foreach ($roleName in 'System Administrator', 'Spaarke IP User', 'Spaarke IP Administrator') {
+        $holders = @{}
+        foreach ($role in @((Invoke-DvGet "roles?`$select=roleid&`$filter=name eq '$roleName'").value)) {
+            $users = @(Get-DvAll "roles($($role.roleid))/systemuserroles_association?`$select=systemuserid,isdisabled")
+            foreach ($tm in @(Get-DvAll "roles($($role.roleid))/teamroles_association?`$select=teamid")) { $users += @(Get-DvAll "teams($($tm.teamid))/teammembership_association?`$select=systemuserid,isdisabled") }
+            foreach ($u in @($users | Where-Object { $_ -and -not $_.isdisabled })) { $holders["$($u.systemuserid)"] = $true }
+        }
+        if ($roleName -eq 'System Administrator') { $admins = $holders } else { $holdersOf[$roleName] = @($holders.Keys | Where-Object { -not $admins.ContainsKey($_) }) }
+    }
+    $securedIds = @{}
+    foreach ($p in $Pairs) {
+        $a = try { Read-ColumnSecurity $p.Table $p.Column 'MetadataId,IsSecured' } catch { Report 'FAIL' "Read is not proved for one column: $($_.Exception.Message)"; $null }
+        if ($a.IsSecured) { $securedIds["$($p.Table).$($p.Column)"] = "$($a.MetadataId)" }
+    }
+    $groups = @(
+        @{ Name = 'writer application users'; Ids = @(@($bffUsers) + @($ontologyWriterUser) | Where-Object { $_ } | ForEach-Object { "$($_.systemuserid)" } | Select-Object -Unique) }
+        @{ Name = 'Spaarke IP User holders without System Administrator'; Ids = $holdersOf['Spaarke IP User'] }
+        @{ Name = 'Spaarke IP Administrator holders without System Administrator'; Ids = $holdersOf['Spaarke IP Administrator'] }
+    )
+    foreach ($g in $groups) {
+        if (@($g.Ids).Count -eq 0) { Report 'FAIL' "$($g.Name): none enabled in this environment, so Read is not proved"; continue }
+        $canRead = @{}; foreach ($k in $securedIds.Keys) { $canRead[$k] = 0 }
+        foreach ($id in $g.Ids) {
+            $readable = if ($admins.ContainsKey($id)) { $null } else {
+                @((Invoke-DvGet "systemusers($id)/Microsoft.Dynamics.CRM.RetrievePrincipalAttributePrivileges()").AttributePrivileges | Where-Object { $_.CanRead -eq 4 -or $_.CanRead -eq $true } | ForEach-Object { "$($_.AttributeId)" })
+            }
+            foreach ($k in $securedIds.Keys) { if ($admins.ContainsKey($id) -or $securedIds[$k] -in $readable) { $canRead[$k]++ } }
+        }
+        foreach ($k in @($securedIds.Keys | Sort-Object)) { Report $(if ($canRead[$k] -eq @($g.Ids).Count) { 'OK' } else { 'FAIL' }) "$k read by $($canRead[$k]) of $(@($g.Ids).Count) $($g.Name): $(if ($canRead[$k] -eq @($g.Ids).Count) { 'yes' } else { 'no' })" }
+    }
 }
 
 Write-Host "`nInformational: System Administrator role holders (full field access by platform rule)"
@@ -871,7 +1263,7 @@ foreach ($role in @((Invoke-DvGet "roles?`$select=roleid&`$filter=name eq 'Syste
 }
 $sysAdminApps = @($sysAdminUsers | Where-Object { $_.applicationid }).Count
 Report 'INFO' ("{0} enabled user(s) ({1} application user(s)) and {2} team(s) hold System Administrator{3}" -f `
-        $sysAdminUsers.Count, $sysAdminApps, $sysAdminTeams.Count, $(if ($ListSystemAdministrators) { '' } else { ' — names not printed; pass -ListSystemAdministrators to list them' }))
+        $sysAdminUsers.Count, $sysAdminApps, $sysAdminTeams.Count, $(if ($ListSystemAdministrators) { '' } else { $(if ($IsIpTarget) { '; names are never printed' } else { ' — names not printed; pass -ListSystemAdministrators to list them' }) }))
 if ($ListSystemAdministrators) {
     foreach ($u in $sysAdminUsers) { Report 'INFO' ("user '{0}'{1}" -f $u.fullname, $(if ($u.applicationid) { ' (application user)' } else { '' })) }
     foreach ($tm in $sysAdminTeams) { Report 'INFO' "TEAM '$($tm.name)' — every member" }
@@ -880,15 +1272,35 @@ if ($ListSystemAdministrators) {
 # ── (d) PUBLISH ─────────────────────────────────────────────────────────────────────────────────────────────
 if ($Apply) {
     $entities = ($TargetTables | ForEach-Object { "<entity>$_</entity>" }) -join ''
-    Invoke-DvWrite POST 'PublishXml' @{ ParameterXml = "<importexportxml><entities>$entities</entities></importexportxml>" } | Out-Null
+    try { Invoke-DvWrite POST 'PublishXml' @{ ParameterXml = "<importexportxml><entities>$entities</entities></importexportxml>" } | Out-Null }
+    catch {
+        if ($IsIpTarget) { Write-Host "`nNOT PUBLISHED: the steps above are written, but the publish of $($TargetTables -join ', ') failed. Fix the cause and re-run -Apply: it does only what is left, and publishes; then -Verify." -ForegroundColor Red }
+        throw
+    }
     Write-Host "`nPublished $($TargetTables -join ', ')." -ForegroundColor Green
 }
 
 if ($Verify -or $Apply) {
-    $who = if ($IsMarkerTarget) { "only the internal business units' default teams and the BFF (and System Administrator) can write them; the '$ExternalBusinessUnitName' unit's default team holds neither profile (OQ-1 (a))" } else { 'only the BFF (and System Administrator) can write them' }
+    $who = if ($IsMarkerTarget) { "only the internal business units' default teams and the BFF (and System Administrator) can write them; the '$ExternalBusinessUnitName' unit's default team holds neither profile (OQ-1 (a))" } elseif ($ontologyWriterUser) { 'only the BFF and the Ontology writer (and System Administrator) can write them' } else { 'only the BFF (and System Administrator) can write them' }
     if ($gaps.Count -eq 0) { Write-Host "`nPASS: $($Targets[$Target].What) are locked, every business unit's default team but the reserved units' reads them, and $who." -ForegroundColor Green; exit 0 }
     Write-Host "`nFAIL ($($gaps.Count)):" -ForegroundColor Red
     $gaps | ForEach-Object { Write-Host "  - $_" -ForegroundColor Red }
+    if ($Verify -and ($unsecuredColumns.Count -gt 0 -or $rowlessColumns.Count -gt 0)) {
+        # DEF-51. Placeholders, never the ids: this output is pasted into notes.
+        if ($unsecuredColumns.Count -gt 0) {
+            Write-Host "`nNOT SECURED: $($unsecuredColumns -join ', ')." -ForegroundColor Red
+            Write-Host "  A person with Write on the record can change these columns. If this target was applied here before, a SpaarkeMaster import can have removed the security." -ForegroundColor Red
+        }
+        if ($rowlessColumns.Count -gt 0) {
+            Write-Host "`nSECURED WITHOUT PERMISSIONS: $($rowlessColumns -join ', ')." -ForegroundColor Red
+            Write-Host "  These columns are still field-secured, but a profile has no row on them: without the reader's, users read them EMPTY; without a writer's, the application's writes can fail. A managed SpaarkeMaster import removes the rows that a script added. Repair it now." -ForegroundColor Red
+        }
+        $command = ".\scripts\Set-IpFieldSecurity.ps1 -EnvironmentUrl <org url> -Target $Target -BffApplicationIds <ids>$(if ($TargetSpec.NeedsOntologyWriter) { ' -OntologyWriterApplicationId <id>' })"
+        Write-Host "`n  An import is finished only when -Verify passes. To repair either case, on the owner's go, run:" -ForegroundColor Red
+        Write-Host "    $command -$($TargetSpec.Confirm.Switch) -Apply" -ForegroundColor Red
+        Write-Host "    $command -Verify" -ForegroundColor Red
+        Write-Host "  An environment that gets SpaarkeMaster by managed import receives the security and its rows from the package (DEF-51); the next import removes the rows of this repair unless the package holds them." -ForegroundColor Red
+    }
     exit 1
 }
 Write-Host "`nDRY RUN complete — nothing was written." -ForegroundColor Cyan

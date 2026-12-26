@@ -84,6 +84,12 @@ public static class DiagnosticCodes
     /// <summary>The effective window ends before it starts.</summary>
     public const string EffectiveWindowInverted = "RV028";
 
+    /// <summary>
+    /// A list of triggers that is not allowed: only a next-fee rule has one, that is a CycleSchedule rule, and every code of it is the paid or
+    /// filed Action or the notPayableAction of its due Task type (task 405ad, rule 18).
+    /// </summary>
+    public const string TriggerListNotAllowed = "RV029";
+
     // ── RV03x: date formulas ─────────────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>The formula has the wrong number of steps, does not start with its anchor, or has a second anchor.</summary>
@@ -188,6 +194,13 @@ public static class DiagnosticCodes
     /// </summary>
     public const string MemberKeyReserved = "RV068";
 
+    /// <summary>
+    /// A cycle sets <c>paidOtherChannelBeforeServiceStart</c> (parameter 14b), which is refused until the conditions in the 405i brief are met
+    /// (spaarke-rules-engine-r1, uac-r2 2026-12-22). One check, <see cref="RuleValidator.ServiceStartRefusal"/>, gives it when a rule is saved,
+    /// published, imported with a release, and planned.
+    /// </summary>
+    public const string CycleServiceStartRefused = "RV069";
+
     // ── RV07x: outcomes ──────────────────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>An outcome has the wrong gate: CreateRecord and CreateFamilyMembers are Confirm, Email is Draft (R1 sends no external mail without a human).</summary>
@@ -244,6 +257,7 @@ public static class DiagnosticCodes
         Info(SourcesMissing, nameof(SourcesMissing), ContentSeverity.Warning, "The rule has no authority citation (error at publish and for authored drafts)."),
         Info(ScopeInvalid, nameof(ScopeInvalid), ContentSeverity.Error, "ANY is listed with other offices."),
         Info(EffectiveWindowInverted, nameof(EffectiveWindowInverted), ContentSeverity.Error, "The effective window ends before it starts."),
+        Info(TriggerListNotAllowed, nameof(TriggerListNotAllowed), ContentSeverity.Error, "A list of triggers is for a next-fee rule, and names only the paid or filed Action and the notPayableAction of its due Task type."),
         Info(FormulaShape, nameof(FormulaShape), ContentSeverity.Error, "A formula has 2 to 12 steps and one anchor, first."),
         Info(FormulaRollCount, nameof(FormulaRollCount), ContentSeverity.Error, "A formula has exactly one roll step."),
         Info(StepRepeated, nameof(StepRepeated), ContentSeverity.Error, "A step that may occur once occurs again."),
@@ -273,6 +287,7 @@ public static class DiagnosticCodes
         Info(MemberDateCycle, nameof(MemberDateCycle), ContentSeverity.Error, "Trigger members read each other's dates in a cycle."),
         Info(CycleDueDaysWithMonthPeriod, nameof(CycleDueDaysWithMonthPeriod), ContentSeverity.Error, "A cycle's due offset carries days and its grace or window, in months, counts from the anchor."),
         Info(MemberKeyReserved, nameof(MemberKeyReserved), ContentSeverity.Error, "A DeadlineFamily member is keyed 'watch', the key the miss sweep reads as a watch item."),
+        Info(CycleServiceStartRefused, nameof(CycleServiceStartRefused), ContentSeverity.Error, "A cycle sets paidOtherChannelBeforeServiceStart, which is refused until its conditions are met."),
         Info(OutcomeGateInvalid, nameof(OutcomeGateInvalid), ContentSeverity.Error, "The outcome has the wrong gate."),
         Info(UpdateFieldValueInvalid, nameof(UpdateFieldValueInvalid), ContentSeverity.Error, "The UpdateField value does not fit its value kind."),
         Info(FieldWrittenTwice, nameof(FieldWrittenTwice), ContentSeverity.Error, "One rule writes one field twice."),
@@ -284,6 +299,18 @@ public static class DiagnosticCodes
         Info(CodeUsedAsActionAndTask, nameof(CodeUsedAsActionAndTask), ContentSeverity.Error, "One code is both an Action type and a Task type."),
         Info(SignalMapDuplicate, nameof(SignalMapDuplicate), ContentSeverity.Warning, "Two signal-map entries overlap and the resolver settles them (interchangeable, or deliberate precedence)."),
     ];
+
+    /// <summary>
+    /// The draft and citation findings: <see cref="SourcesMissing"/> on a <c>migrated-draft</c> or <c>helios-draft</c> rule, which carries no
+    /// citation until counsel adds one. The one statement of which findings these are (spaarke-rules-engine-r1 tasks 213 and 405t):
+    /// <c>build-bundle --allow-uncited-drafts</c> makes them warnings, and a release import reports them and does not refuse the release. An
+    /// <c>authored-draft</c> rule needs a citation at every stage, so the same code on one is not a draft finding.
+    /// </summary>
+    /// <param name="code">The finding's code.</param>
+    /// <param name="assurance">The tier of the rule the finding is about; null when the rule did not load or the finding is about no rule.</param>
+    public static bool IsDraftCitationFinding(string code, ContentAssurance? assurance) =>
+        string.Equals(code, SourcesMissing, StringComparison.Ordinal)
+        && assurance is ContentAssurance.MigratedDraft or ContentAssurance.HeliosDraft;
 
     /// <summary>The catalog entry of <paramref name="code"/>, or null.</summary>
     public static DiagnosticCodeInfo? Find(string code) => All.FirstOrDefault(c => string.Equals(c.Code, code, StringComparison.Ordinal));

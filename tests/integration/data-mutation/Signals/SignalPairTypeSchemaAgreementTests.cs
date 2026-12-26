@@ -92,7 +92,37 @@ public class SignalPairTypeSchemaAgreementTests
 
         foreach (var (subject, column) in lookups)
         {
+            if (PendingSourceSync.ContainsKey($"{host}.{column}"))
+            {
+                // A ratchet: once the unpacked source declares it, the entry is stale and must be deleted (task 046 can't forget it).
+                DeclaredTypeOrNull(entityFolder, column).Should().BeNull(
+                    $"{host}.{column} is now in the solution source: delete its PendingSourceSync entry ({PendingSourceSync[$"{host}.{column}"]})");
+                continue;
+            }
+
             DeclaredType(entityFolder, column).Should().Be(new ColumnType("lookup", subject), $"{host}.{column}");
+        }
+    }
+
+    /// <summary>
+    /// Subject lookups the builder writes that are live but not yet in the unpacked solution source, each with its reason. A ratchet: an entry
+    /// whose column the source then declares fails as stale (above).
+    /// </summary>
+    internal static readonly IReadOnlyDictionary<string, string> PendingSourceSync = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+    {
+        // Empty: task 046 synced sprk_decisionrecord.sprk_regardingipright and sprk_regardingipfamily into the source (2026-12-11).
+    };
+
+    /// <summary>The declared type of <paramref name="column"/>, or null when the solution source does not declare the column.</summary>
+    private static ColumnType? DeclaredTypeOrNull(string entityFolder, string column)
+    {
+        try
+        {
+            return DeclaredType(entityFolder, column);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException or Xunit.Sdk.XunitException)
+        {
+            return null;
         }
     }
 

@@ -225,6 +225,53 @@ public sealed class RegardingPairUpdatePlannerTests
         ShouldClearThePair(plan);
     }
 
+    // spaarke-ip-module-r1 task 030 fix (uac-r2 review F2): the app-only reader SELECTS the agreement columns, so they hold only
+    // the stamp columns a table carries. A Decision Record and a Signal carry no IP family stamp (their app-only pair update
+    // faulted with 500); the five activity tables carry all five stamps (must-not-fire).
+    // uac-r2 pin change (task 023 criterion 4, 2026-12-09). OLD rule: neither a Decision Record nor a Signal holds the IP family stamp.
+    // NEW rule: the Decision Record holds it (the column is live 2026-12-09 and a non-routine IP close's record is filed under the right);
+    // the Signal still holds none. Both keep their four core stamps.
+    [Theory]
+    [InlineData("sprk_decisionrecord", true)]
+    [InlineData("sprk_signal", false)]
+    public void TheAgreementColumns_OfADecisionRecord_HoldTheIpFamilyStamp_OfASignal_DoNot_AndBothHoldTheirFourCoreStamps(
+        string table, bool holdsIpFamilyStamp)
+    {
+        var agreement = PairAgreementColumns(table);
+
+        agreement.ContainsKey("sprk_regardingipfamily").Should().Be(holdsIpFamilyStamp);
+        agreement.Should().ContainKeys("sprk_regardingmatter", "sprk_regardingproject", "sprk_regardingworkassignment",
+            "sprk_regardingservicerequest");
+    }
+
+    [Theory]
+    [InlineData("sprk_todo")]
+    [InlineData("sprk_event")]
+    [InlineData("sprk_communication")]
+    [InlineData("sprk_memo")]
+    [InlineData("sprk_analysis")]
+    public void TheAgreementColumns_OfAnActivityTable_HoldEveryStamp(string table) =>
+        PairAgreementColumns(table).Should().ContainKeys(CoreAncestorResolver.CoreAncestorLookups.Select(l => l.LookupAttribute));
+
+    // uac-r2 pin change (task 023 criterion 4): OLD rule: neither read names the IP family column. NEW rule: the Decision Record's read
+    // names it (the column exists), the Signal's still does not (selecting a column a table lacks faults).
+    [Theory]
+    [InlineData("sprk_decisionrecord", true)]
+    [InlineData("sprk_signal", false)]
+    public async Task TheAppOnlyRowRead_NamesTheIpFamilyColumn_OnlyForADecisionRecord(string table, bool namesIpFamilyColumn)
+    {
+        string[]? asked = null;
+        var entities = new Mock<IGenericEntityService>();
+        entities.Setup(e => e.RetrieveAsync(table, It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .Callback<string, Guid, string[], CancellationToken>((_, _, columns, _) => asked = columns)
+            .ReturnsAsync(new Microsoft.Xrm.Sdk.Entity(table, Guid.NewGuid()));
+
+        await AppOnlyReaders(entities.Object, table, Guid.NewGuid()).Row(default);
+
+        asked.Should().NotBeNull().And.Contain("sprk_regardingmatter");
+        asked!.Contains("sprk_regardingipfamily").Should().Be(namesIpFamilyColumn);
+    }
+
     [Fact]
     public async Task ATypeOnlyUpdate_WithTwoDifferentAgreeingRecords_ClearsThePair()
     {
@@ -439,6 +486,20 @@ public sealed class RegardingPairUpdatePlannerTests
         var reads = new Reads { Row = RowOf(MatterA.ToString("D"), MatterType, ("sprk_regardingmatter", MatterA)) }.KnowsTheMatterType();
 
         ShouldClearThePair(await Plan("sprk_event", new() { ["sprk_RegardingMatter@odata.bind"] = null }, reads));
+    }
+
+    /// <summary>
+    /// spaarke-ip-module-r1 (uac-r2 2026-12-25, rule 6): a Message taken off its IP right or family leaves no pair naming that record.
+    /// </summary>
+    [Theory]
+    [InlineData("sprk_RegardingIPRight", "sprk_regardingipright", "sprk_ipright")]
+    [InlineData("sprk_RegardingIPFamily", "sprk_regardingipfamily", "sprk_ipfamily")]
+    public async Task ClearingTheIpLookupThePairRepeated_ClearsThePair_OnACommunication(string navigation, string column, string table)
+    {
+        var reads = new Reads { Row = RowOf(MatterA.ToString("D"), MatterType, (column, MatterA)) };
+        reads.Types[MatterType] = new RegardingPairType(table, null);
+
+        ShouldClearThePair(await Plan("sprk_communication", new() { [$"{navigation}@odata.bind"] = null }, reads));
     }
 
     [Fact]

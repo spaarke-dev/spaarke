@@ -9,7 +9,10 @@
     "asset.ipType": "TRADEMARK",
     "asset.filingType.code": "XX-TM-MD",
     "asset.filingType.routeCode": "MADRID_DESIGNATION",
-    "asset.status.stageCode": "REGISTERED"
+    "asset.status.stageCode": "REGISTERED",
+    "asset.renewalScope.code": "ENGINE_MANAGED",
+    "asset.renewalInstruction.code": "ASK",
+    "asset.renewalInstruction.fromPeriod": null
   },
   "cases": [
     {
@@ -137,6 +140,48 @@
         "asset.renewal.openPeriodNumber": null
       },
       "expect": { "tasks": [], "renewals": [] }
+    },
+    {
+      "key": "p2-after-p1-not-payable",
+      "title": "Certificate of extension of protection 2017-05-09; the first ten-year declaration (due Sunday 2027-05-09, rolled to 2027-05-10) closed as not payable on 2027-12-01, after its grace end 2027-11-09: the second is next, with the dates it has after a filed one (p2-after-p1-filed): due Saturday 2037-05-09, rolled to Monday 2037-05-11; window opens 2036-05-09; grace end 2037-11-09",
+      "source": "15 U.S.C. 1141k(a)(2), (c); 37 CFR 7.36(b)(2); 37 CFR 2.196; TMEP 1613.04",
+      "action": {
+        "typeCode": "US.TM.S71.TENTH_YEAR.NOT_PAYABLE",
+        "baseDate": "2027-05-10"
+      },
+      "asOf": "2027-12-01",
+      "facts": {
+        "asset.dates.registration": "2017-05-09",
+        "asset.renewal.lastRecordedPeriod": null,
+        "asset.renewal.lastPaidPeriod": null,
+        "asset.renewal.lastNotPayablePeriod": 1,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:2/due",
+            "taskType": "TM.S71.TENTH_YEAR",
+            "class": "Mandatory",
+            "computed": "2037-05-09",
+            "due": "2037-05-11",
+            "finalDue": "2037-11-09"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:2",
+            "period": 2,
+            "periodKind": "MAINTENANCE",
+            "basisDate": "2017-05-09",
+            "basisDateKind": "REGISTRATION",
+            "due": "2037-05-11",
+            "graceEnd": "2037-11-09",
+            "windowOpen": "2036-05-09",
+            "nextRenewal": "2037-05-11"
+          }
+        ]
+      }
     }
   ]
 }

@@ -1,7 +1,7 @@
 {
   "schemaVersion": "1.0",
   "catalogId": "US-TM",
-  "description": "Draft - not counsel-verified. US trademark Action and Task types used by the rules of rules/US/TM (task 207): Office actions (applications under Sections 1 and 44, and Madrid Section 66(a) extensions), publication and the opposition period, the notice of allowance and the Statement of Use with its extensions, abandonment and revival, the Section 8 and Section 71 declarations, the Section 15 affidavit, the Section 8 and 9 renewal, and transformation of a cancelled Madrid extension. Codes are proposals; labels are display text only. The milestone ASSET.REGISTRATION.RECORDED that the renewal and declaration rules trigger on is in catalog/GENERIC.json.",
+  "description": "Draft - not counsel-verified. US trademark Action and Task types used by the rules of rules/US/TM (task 207): Office actions (applications under Sections 1 and 44, and Madrid Section 66(a) extensions), publication and the opposition period, the notice of allowance and the Statement of Use with its extensions, abandonment and revival, the Section 8 and Section 71 declarations, the Section 15 affidavit, the Section 8 and 9 renewal, and transformation of a cancelled Madrid extension. US.TM.RENEWAL.NOT_PAYABLE and US.TM.S71.TENTH_YEAR.NOT_PAYABLE and their labels are proposals of task 405ad: a named person confirms them at the release. Codes are proposals; labels are display text only. The milestone ASSET.REGISTRATION.RECORDED that the renewal and declaration rules trigger on is in catalog/GENERIC.json.",
   "assurance": "migrated-draft",
   "gaps": ["MG-08"],
   "actionTypes": [
@@ -95,6 +95,12 @@
       "scope": { "offices": ["US"], "ipTypes": ["TRADEMARK"] }
     },
     {
+      "code": "US.TM.RENEWAL.NOT_PAYABLE",
+      "label": "Section 8 and 9 renewal not payable",
+      "kind": "completion",
+      "scope": { "offices": ["US"], "ipTypes": ["TRADEMARK"] }
+    },
+    {
       "code": "US.TM.RENEWAL.LAPSE.INSTRUCTED",
       "label": "Instructed to let the registration lapse at renewal",
       "kind": "completion",
@@ -109,6 +115,12 @@
     {
       "code": "US.TM.S71.TENTH_YEAR.FILED",
       "label": "Section 71 declaration of use (ten-year period) filed",
+      "kind": "completion",
+      "scope": { "offices": ["US"], "ipTypes": ["TRADEMARK"] }
+    },
+    {
+      "code": "US.TM.S71.TENTH_YEAR.NOT_PAYABLE",
+      "label": "Section 71 declaration of use (ten-year period) not payable",
       "kind": "completion",
       "scope": { "offices": ["US"], "ipTypes": ["TRADEMARK"] }
     },
@@ -227,7 +239,8 @@
         { "outcome": "Completed", "completionAction": "US.TM.RENEWAL.FILED" },
         { "outcome": "Abandoned", "completionAction": "US.TM.RENEWAL.LAPSE.INSTRUCTED" },
         { "outcome": "NotApplicable" }
-      ]
+      ],
+      "notPayableAction": "US.TM.RENEWAL.NOT_PAYABLE"
     },
     {
       "code": "TM.S71.SIXTH_YEAR",
@@ -249,6 +262,7 @@
         { "outcome": "Abandoned", "completionAction": "US.TM.S71.LAPSE.INSTRUCTED" },
         { "outcome": "NotApplicable" }
       ],
+      "notPayableAction": "US.TM.S71.TENTH_YEAR.NOT_PAYABLE",
       "migratedFrom": [1234, 1869]
     },
     {

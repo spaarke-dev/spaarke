@@ -6,6 +6,7 @@ using Spaarke.Dataverse;
 using Spaarke.Rules.Bundles;
 using Spaarke.Rules.Canonical;
 using Spaarke.Rules.Model;
+using Spaarke.Rules.Validation;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Finance;
 using Sprk.Bff.Api.Services.Finance.Files;
@@ -60,11 +61,23 @@ public static class ReleaseImportErrors
     public const string StoredBundleInvalid = "rules.release.stored_bundle_invalid";
 
     /// <summary>
+    /// A stored release holds a rule with a domain or a trigger this build does not know, or with a reserved name it does not evaluate
+    /// (task 405ad, rule 18a). The whole release is refused: no evaluation runs on it. The detail names the rule and the kind.
+    /// </summary>
+    public const string UnknownMarker = "rules.release.unknown_marker";
+
+    /// <summary>
     /// uac-r2 K3 (notes/fix-404-k3-held-secure.md), TEMPORARY: the bundle has an UpdateField outcome whose field is a column of the engine
     /// event (a final due date or a base date), whose held change could carry values. Nothing was written. Lifted when 413c brings the
     /// opaque-token storage.
     /// </summary>
     public const string HeldChangeUnsafe = "rules.release.held_change_unsafe";
+
+    /// <summary>
+    /// TEMPORARY (uac-r2 2026-12-23, task 405i): the bundle holds two versions of one cycle rule. Nothing was written. Lifted when task 405aa decides
+    /// which version governs when one of them cannot be dated.
+    /// </summary>
+    public const string CycleRuleVersions = "rules.release.cycle_rule_versions";
 
     /// <summary>Another request changed the release row between this request's read and its publish, and the row is not Published: nothing was written; post the same bundle again.</summary>
     public const string ConcurrentChange = "rules.release.concurrent_change";
@@ -90,6 +103,9 @@ public sealed record ReleaseImportResult
     /// <summary>How many <see cref="IReleaseImportedHandler"/>s failed after the apply (the release is applied regardless; post the same bundle again to retry them).</summary>
     public int HandlerFailures { get; init; }
 
+    /// <summary>The validator's findings when the release is not refused, one entry per code and severity (task 405t); empty when there are none.</summary>
+    public IReadOnlyList<ReleaseImportFinding> Findings { get; init; } = [];
+
     /// <summary>The refusal's stable code (<see cref="ReleaseImportErrors"/>); null unless <see cref="ReleaseImportOutcome.Refused"/>.</summary>
     public string? ErrorCode { get; init; }
 
@@ -114,6 +130,14 @@ public sealed record ReleaseImportResult
 /// the canonical bytes, else 422 and nothing is written. Canonicalising first makes a reformatted copy of the same content (a pretty-printed
 /// file, as a formatter leaves a committed bundle) the same bundle; the stored bytes are the canonical ones, so the load checks the same
 /// way. The manifest's calendar list is never read: calendars come from the bundle.</para>
+/// <para><b>Content (task 405t).</b> Every import is judged by the validator that save and publish use
+/// (<see cref="ContentReleaseValidator.CheckRelease"/>), at the publish stage, over the rule text in the bundle, with the server's own
+/// UpdateField list (<see cref="FieldAllowList"/>). One error refuses the whole release and nothing is written. Warnings, and a draft's
+/// missing citation (<see cref="DiagnosticCodes.IsDraftCitationFinding"/>), are returned and logged. Loading a stored release does not ask it.</para>
+/// <para><b>Repair (uac-r2, 2026-12-22).</b> Posting the applied release again, the same release id with the same content, brings nothing new: it puts
+/// files back and runs the after-apply steps. It is judged too, but an error does not refuse it: the errors are returned as findings of severity
+/// <c>error</c> and logged. The content is compared by the hash of the posted bytes. A staged release was never applied, so posting it again is
+/// judged as an import. The planner still refuses a stored rule by its own check (<see cref="RuleValidator.ServiceStartRefusal"/>).</para>
 /// <para><b>Idempotent and resumable.</b> Ids are deterministic (<see cref="ReleaseManifestRow"/>). Order: the row (Draft), the two files,
 /// a read-back through <see cref="RuleStore.ReadVerifiedBundleAsync"/> (the load check), then the apply (Published, <c>sprk_appliedon</c>,
 /// <c>sprk_appliedby</c>). A release is applied only once it is loadable, so a file still in its malware scan leaves the row Draft
@@ -134,6 +158,9 @@ public sealed class ReleaseImporter
 
     /// <summary>The longest schema version the <c>sprk_schemaversion</c> column holds (Text 20); the manifest validator has no cap of its own.</summary>
     private const int MaxSchemaVersionLength = 20;
+
+    /// <summary>The longest rule key an answer or a log line shows: the longest a valid key can be (the rule-key pattern).</summary>
+    private const int MaxShownRuleKeyLength = 64;
 
     private const string ContentTypeJson = "application/json";
 
@@ -219,7 +246,10 @@ public sealed class ReleaseImporter
         if (load.Content is not { } content)
         {
             _logger.LogWarning("Rules release {ReleaseId}: the bundle does not load ({Problems} problems); nothing was written", manifest.ReleaseId, load.Problems.Count);
-            return ReleaseImportResult.Refused(ReleaseImportErrors.ContentInvalid, string.Join(" | ", load.Problems));
+            var unread = Judge(canonical, content: null);
+            return ReleaseImportResult.Refused(
+                ReleaseImportErrors.ContentInvalid,
+                RefusalDetail("The bundle does not load; " + CountOf(load.Problems) + " problem(s), " + unread.Headline, load.Problems.Concat(unread.Refusals)));
         }
 
         // TEMPORARY guard (uac-r2 K3, notes/fix-404-k3-held-secure.md): lifted when 413c brings the opaque-token storage for held changes.
@@ -237,25 +267,56 @@ public sealed class ReleaseImporter
         var ruleSetId = ReleaseManifestRow.RuleSetIdFor(domain, manifest.ReleaseId);
         var bundleFileId = ReleaseManifestRow.BundleFileIdFor(domain, manifest.ReleaseId);
         var manifestFileId = ReleaseManifestRow.ManifestFileIdFor(domain, manifest.ReleaseId);
-
         var existing = await _store.ReadReleaseRowAsync(ruleSetId, ct).ConfigureAwait(false);
-        if (existing is not null)
+
+        // What the stored row says about this release id answers before its content is judged.
+        if (existing is { ContentHash: null })
         {
-            if (existing.ContentHash is null)
-            {
-                return ReleaseImportResult.Refused(ReleaseImportErrors.StoreUnavailable, "The release row's content hash cannot be read; nothing was changed.");
-            }
+            return ReleaseImportResult.Refused(ReleaseImportErrors.StoreUnavailable, "The release row's content hash cannot be read; nothing was changed.");
+        }
 
-            if (!string.Equals(existing.ContentHash, manifest.BundleHash, StringComparison.Ordinal))
-            {
-                return ReleaseImportResult.Refused(
-                    ReleaseImportErrors.ContentConflict, "This release id was imported with other content; a release's content never changes. Build a new release id.");
-            }
+        if (existing is { IsRetired: true })
+        {
+            return ReleaseImportResult.Refused(ReleaseImportErrors.Retired, "This release was retired and is never loaded again.");
+        }
 
-            if (existing.IsRetired)
-            {
-                return ReleaseImportResult.Refused(ReleaseImportErrors.Retired, "This release was retired and is never loaded again.");
-            }
+        // Task 405t: the validator of save and publish. Asked here and not in ReleaseBundleReader, so that a stored release still loads.
+        var verdict = Judge(canonical, content);
+        var isRepair = existing is { IsPublished: true }
+            && string.Equals(existing.ContentHash, ContentHash.OfCanonicalBytes(canonical), StringComparison.Ordinal);
+        if (verdict.Refusals.Count > 0 && !isRepair)
+        {
+            _logger.LogWarning("Rules release {ReleaseId}: {Count} error finding(s) of the validator; nothing was written ({Codes})",
+                manifest.ReleaseId, verdict.Refusals.Count, string.Join(", ", verdict.RefusalCodes));
+            return ReleaseImportResult.Refused(ReleaseImportErrors.ContentInvalid, RefusalDetail(verdict.Headline, verdict.Refusals));
+        }
+
+        // TEMPORARY guard (task 405i): lifted with task 405aa. A repair of the applied release is not refused.
+        if (!isRepair && CycleRulesWithTwoVersions(content) is { Count: > 0 } versioned)
+        {
+            _logger.LogWarning("Rules release {ReleaseId}: {Count} cycle rule(s) with more than one version; nothing was written ({Code})",
+                manifest.ReleaseId, versioned.Count, ReleaseImportErrors.CycleRuleVersions);
+            return ReleaseImportResult.Refused(
+                ReleaseImportErrors.CycleRuleVersions,
+                "A release holds one version of each cycle rule for now, and this one holds more (rule " +
+                string.Join(", ", versioned.Take(5)) + "). Nothing was written.");
+        }
+
+        if (verdict.Errors.Count > 0)
+        {
+            _logger.LogWarning("Rules release {ReleaseId}: posted again as applied; errors of the validator that do not refuse a repair: {Findings}",
+                manifest.ReleaseId, LogText(verdict.Errors));
+        }
+
+        if (verdict.Reported.Count > 0)
+        {
+            _logger.LogWarning("Rules release {ReleaseId}: findings that do not refuse it: {Findings}", manifest.ReleaseId, LogText(verdict.Reported));
+        }
+
+        if (existing is not null && !string.Equals(existing.ContentHash, manifest.BundleHash, StringComparison.Ordinal))
+        {
+            return ReleaseImportResult.Refused(
+                ReleaseImportErrors.ContentConflict, "This release id was imported with other content; a release's content never changes. Build a new release id.");
         }
 
         var result = new ReleaseImportResult
@@ -266,6 +327,7 @@ public sealed class ReleaseImporter
             ContentHash = manifest.BundleHash,
             RuleSetId = ruleSetId,
             BundleFileId = bundleFileId,
+            Findings = [.. verdict.Errors, .. verdict.Reported],
         };
 
         var alreadyPublished = existing is { IsPublished: true };
@@ -611,8 +673,117 @@ public sealed class ReleaseImporter
         content.Rules
             .Where(rule => rule.Document.Outcomes?.Any(o => o is UpdateFieldOutcome update
                 && FieldAllowList.Find(update.Field) is { Target: FieldTarget.EngineEvent }) == true)
-            .Select(rule => rule.Document.RuleKey + " v" + rule.Document.Version.ToString(CultureInfo.InvariantCulture))
+            .Select(rule => ShownKey(rule.Document.RuleKey) + " v" + rule.Document.Version.ToString(CultureInfo.InvariantCulture))
             .ToList();
+
+    /// <summary>TEMPORARY (task 405i; lifted with task 405aa): the keys of the rules with a cycle that the release holds in more than one version.</summary>
+    private static IReadOnlyList<string> CycleRulesWithTwoVersions(ReleaseBundleContent content) =>
+        content.Rules
+            .GroupBy(rule => rule.Document.RuleKey, StringComparer.Ordinal)
+            .Where(versions => versions.Count() > 1 && versions.Any(rule => rule.Document.Cycle is not null))
+            .Select(versions => ShownKey(versions.Key))
+            .ToList();
+
+    /// <summary>What the validator said about a release.</summary>
+    /// <param name="Refusals">Each error that refuses it: code, rule key and version, place, and the code's summary.</param>
+    /// <param name="RefusalCodes">The distinct codes of <paramref name="Refusals"/>.</param>
+    /// <param name="Errors">The same errors, per code: what a repair of the applied release returns.</param>
+    /// <param name="Reported">The findings that never refuse it, per code.</param>
+    private sealed record ContentVerdict(
+        IReadOnlyList<string> Refusals, IReadOnlyList<string> RefusalCodes, IReadOnlyList<ReleaseImportFinding> Errors, IReadOnlyList<ReleaseImportFinding> Reported)
+    {
+        /// <summary>How many errors there are and their codes: what a refusal's detail starts with, so a reader that cuts the detail keeps it.</summary>
+        internal string Headline => Refusals.Count.ToString(CultureInfo.InvariantCulture) + " validator error(s)"
+            + (RefusalCodes.Count > 0 ? ": " + string.Join(", ", RefusalCodes) : string.Empty);
+    }
+
+    /// <summary>A refusal's detail: the headline, then the first problems, separated by <c> | </c>.</summary>
+    private static string RefusalDetail(string headline, IEnumerable<string> problems) =>
+        string.Join(" | ", problems.Take(ReleaseBundleReader.MaxProblems).Prepend(headline));
+
+    /// <summary>The number of the reader's problems; the reader stops listing at its limit.</summary>
+    private static string CountOf(IReadOnlyList<string> problems) =>
+        problems.Count.ToString(CultureInfo.InvariantCulture) + (problems.Count == ReleaseBundleReader.MaxProblems ? " or more" : string.Empty);
+
+    /// <summary>
+    /// Task 405t: asks <see cref="ContentReleaseValidator.CheckRelease"/>, which the content CLI asks too, about the rule text in
+    /// <paramref name="bundle"/>. The checks are the validator's: there is no list of codes here. An error refuses the release unless it is a
+    /// draft and citation finding. A bundle that did not load has no reference data (<paramref name="content"/> null): its rules are read at the
+    /// load stage without any, which gives the code, key and version of each rule that is not a schema v1 rule document.
+    /// </summary>
+    /// <param name="bundle">The canonical bundle, already accepted by <c>ReleaseManifest.FindBundleMismatch</c> (its artifact paths are unique).</param>
+    /// <param name="content">The bundle as the engine loaded it, or null.</param>
+    private static ContentVerdict Judge(ReadOnlyMemory<byte> bundle, ReleaseBundleContent? content)
+    {
+        using var document = JsonDocument.Parse(bundle);
+        var artifacts = document.RootElement.GetProperty("artifacts").EnumerateArray()
+            .Select(a => (Kind: a.GetProperty("kind").GetString(), Path: a.GetProperty("path").GetString()!, Content: a.GetProperty("content")))
+            .ToList();
+        var rules = artifacts.Where(a => a.Kind == ReleaseArtifactKinds.Rule).ToList();
+        var context = content is null
+            ? RuleValidationContext.Empty
+            : new RuleValidationContext
+            {
+                Stage = RuleValidationStage.Publish,
+                Catalog = content.Catalog,
+                Parameters = content.Parameters,
+                Calendars = content.Calendars,
+                UpdatableFields = FieldAllowList.Fields.Select(f => f.Key).ToList(),
+            };
+
+        // The reader keeps bundle order and loads everything or nothing, so the nth map or rule it loaded is the nth artifact of that kind.
+        var maps = content is null
+            ? []
+            : artifacts.Where(a => a.Kind == ReleaseArtifactKinds.SignalMap).Zip(content.SignalMaps, (a, map) => KeyValuePair.Create(a.Path, map)).ToList();
+        var tiers = content is null
+            ? []
+            : rules.Zip(content.Rules, (a, rule) => (a.Path, rule.Document.Assurance)).ToDictionary(r => r.Path, r => (ContentAssurance?)r.Assurance, StringComparer.Ordinal);
+        var versions = rules.ToDictionary(a => a.Path, a => VersionOf(a.Content), StringComparer.Ordinal);
+
+        var report = ContentReleaseValidator.CheckRelease(rules.Select(a => new CatalogSource(a.Path, a.Content.GetRawText())), context, maps);
+        var refuses = report.Diagnostics.ToLookup(d =>
+            d.Severity == ContentSeverity.Error && !DiagnosticCodes.IsDraftCitationFinding(d.Code, tiers.GetValueOrDefault(d.Source)));
+        return new ContentVerdict(
+            refuses[true]
+                .Select(d => d.Code + (versions.TryGetValue(d.Source, out var version) ? " rule " + ShownKey(d.RuleKey) + version : string.Empty)
+                    + " (" + d.Location + "): " + SummaryOf(d.Code))
+                .ToList(),
+            refuses[true].Select(d => d.Code).Distinct(StringComparer.Ordinal).ToList(),
+            FindingsOf(refuses[true], ReleaseImportFinding.ErrorSeverity),
+            FindingsOf(refuses[false], ReleaseImportFinding.WarningSeverity));
+    }
+
+    /// <summary>One finding per code, with the first rule keys.</summary>
+    private static List<ReleaseImportFinding> FindingsOf(IEnumerable<RuleDiagnostic> diagnostics, string severity) =>
+        diagnostics.GroupBy(d => d.Code, StringComparer.Ordinal)
+            .Select(g => new ReleaseImportFinding(
+                g.Key, severity, SummaryOf(g.Key), g.Count(),
+                g.Select(d => ShownKey(d.RuleKey)).Where(key => key.Length > 0).Distinct(StringComparer.Ordinal).Take(ReleaseBundleReader.MaxProblems).ToList()))
+            .ToList();
+
+    /// <summary>
+    /// A rule key as a detail, a finding or a log line shows it: without control and other invisible characters, and at most
+    /// <see cref="MaxShownRuleKeyLength"/> characters. The key is text from the bundle.
+    /// </summary>
+    private static string ShownKey(string ruleKey)
+    {
+        var shown = string.Concat(ruleKey.Where(c => char.GetUnicodeCategory(c)
+            is not (UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator or UnicodeCategory.Surrogate)));
+        return shown.Length <= MaxShownRuleKeyLength ? shown : shown[..MaxShownRuleKeyLength] + "...";
+    }
+
+    /// <summary>Codes, counts and rule keys only.</summary>
+    private static string LogText(IEnumerable<ReleaseImportFinding> findings) =>
+        string.Join("; ", findings.Select(f => f.Code + " (" + f.Count.ToString(CultureInfo.InvariantCulture) + ") " + string.Join(", ", f.RuleKeys)));
+
+    /// <summary>The code's one-sentence rule from the catalog; never the finding's message, which can quote content.</summary>
+    private static string SummaryOf(string code) => DiagnosticCodes.Find(code)?.Summary ?? string.Empty;
+
+    /// <summary><c> v{version}</c> of a rule as written, also of one that does not load; empty when it states no whole number.</summary>
+    private static string VersionOf(JsonElement rule) =>
+        rule.ValueKind == JsonValueKind.Object && rule.TryGetProperty("version", out var version) && version.ValueKind == JsonValueKind.Number && version.TryGetInt32(out var number)
+            ? " v" + number.ToString(CultureInfo.InvariantCulture)
+            : string.Empty;
 
     private static bool TryReadEffectiveFrom(string? text, out DateTime? date)
     {

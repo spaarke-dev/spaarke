@@ -5,33 +5,21 @@ using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules;
 
-/// <summary>The stored plans of <c>tests/fixtures/rules-plans</c>: what a later build wrote on a run, read by this one (the README there).</summary>
+/// <summary>The stored plans of <c>tests/fixtures/rules-plans</c>: what a build wrote on a run, read by this one (the README there).</summary>
 public static class StoredPlanFixtures
 {
     private static readonly Lazy<string> Folder = new(FindFolder);
 
-    /// <summary>Which of the two members of a later build a do-not-renew plan carries.</summary>
-    public enum Case
-    {
-        /// <summary>The plan as stored.</summary>
-        Both,
-
-        /// <summary>Only its open side's Tasks (<see cref="CreateTaskIntent.Alternative"/>).</summary>
-        AlternativeOnly,
-
-        /// <summary>Only its closed Task, with no alternative named (<see cref="CreateTaskIntent.ClosedOutcome"/>).</summary>
-        ClosedOutcomeOnly,
-    }
-
     public static TheoryData<string> All() => new(Names());
 
-    public static TheoryData<string> DiagnosticsOnly() => new(ResumedNames().Where(n => !n.StartsWith("405f-", StringComparison.Ordinal)));
+    /// <summary>The fixtures that evaluate the Action and the two rules the README names: all but the plan of the maintenance rule alone.</summary>
+    public static TheoryData<string> OfTheSharedAction() => new(Names().Where(n => n != "405f-pay-auto-lower-level"));
 
-    /// <summary>Every fixture whose plan this build executes: all but the do-not-renew plans, which only a newer build can execute.</summary>
-    public static TheoryData<string> Resumed() => new(ResumedNames());
+    /// <summary>The fixtures whose new content is a diagnostic: neither a do-not-renew plan nor one with a standing decision.</summary>
+    public static TheoryData<string> DiagnosticsOnly() => new(WithoutDoNotRenew().Where(n => !n.StartsWith("405f-", StringComparison.Ordinal)));
 
-    /// <summary>The fixtures this build executes whose later content is <see cref="RaiseRenewalIntent.StandingDecision"/>.</summary>
-    public static TheoryData<string> StandingDecision() => new(ResumedNames().Where(n => n.StartsWith("405f-", StringComparison.Ordinal)));
+    /// <summary>The fixtures whose new content is <see cref="RaiseRenewalIntent.StandingDecision"/> alone: without the do-not-renew plan.</summary>
+    public static TheoryData<string> StandingDecision() => new(WithoutDoNotRenew().Where(n => n.StartsWith("405f-", StringComparison.Ordinal)));
 
     /// <summary>(fixture, known text, unknown text): an unknown kind, an unknown closed-set value and an unknown member.</summary>
     public static TheoryData<string, string, string> Unknown() => new()
@@ -47,17 +35,6 @@ public static class StoredPlanFixtures
     /// <summary>The hash the writing build computed.</summary>
     internal static string Hash(string name) => File.ReadAllText(Path.Combine(Folder.Value, name + ".hash")).Trim();
 
-    internal static OutcomePlan DoNotRenew(Case held)
-    {
-        var plan = PlanJson.Parse(Json("405c-do-not-renew"));
-        return held switch
-        {
-            Case.Both => plan,
-            Case.AlternativeOnly => plan with { Intents = plan.Intents.Where(i => i is not CreateTaskIntent { ClosedOutcome: not null }).ToList() },
-            _ => plan with { Intents = plan.Intents.OfType<CreateTaskIntent>().Where(i => i.ClosedOutcome is not null).Select(i => (PlanIntent)(i with { Alternative = null })).ToList() },
-        };
-    }
-
     /// <summary>The fixture with one text replaced, and the hash of those bytes: only the reader can refuse it, never the hash check.</summary>
     internal static (string Json, string Hash) WithUnknown(string name, string known, string unknown)
     {
@@ -70,7 +47,7 @@ public static class StoredPlanFixtures
     private static IEnumerable<string> Names() =>
         Directory.GetFiles(Folder.Value, "*.json").Select(f => Path.GetFileNameWithoutExtension(f)).Order(StringComparer.Ordinal);
 
-    private static IEnumerable<string> ResumedNames() => Names().Where(n => !n.EndsWith("do-not-renew", StringComparison.Ordinal));
+    private static IEnumerable<string> WithoutDoNotRenew() => Names().Where(n => !n.EndsWith("do-not-renew", StringComparison.Ordinal));
 
     private static string FindFolder()
     {

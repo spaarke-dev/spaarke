@@ -27,7 +27,7 @@ public sealed record RuleMarker(RuleMarkerKind Kind, string Pointer, string Name
 
 /// <summary>
 /// Finds the markers in a loaded rule document (tasks 105 and 107 turn them into diagnostics). The model does not decide that a
-/// marker is an error: a reserved operator is simply not evaluable, and an unknown domain may be a later domain's pack.
+/// marker is an error (a release that holds one is refused by <c>ReleaseBundleReader</c>): a reserved operator is simply not evaluable, and an unknown domain may be a later domain's pack.
 /// </summary>
 public static class RuleMarkers
 {

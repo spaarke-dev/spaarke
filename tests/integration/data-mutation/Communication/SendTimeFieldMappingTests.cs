@@ -795,6 +795,20 @@ public class SendTimeFieldMappingTests
             It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    /// <summary>spaarke-ip-module-r1: an analysis is the only source of a sent email's values. An IP right it is about is none.</summary>
+    [Fact]
+    public async Task WithAnIpRightAssociation_NoProfileIsLookedUp()
+    {
+        SubjectAndBodyProfile();
+        var right = Matter() with { EntityType = "sprk_ipright" };
+
+        var send = () => Sut().SendAsync(Email(subject: "", body: "<p>b</p>", right), Http());
+
+        await send.Should().ThrowAsync<SdapProblemException>();
+        _profiles.Verify(p => p.GetFieldMappingProfileWithRulesAsync(
+            It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     [Fact]
     public async Task WithTwoAnalysisAssociations_NoProfileIsLookedUp()
     {

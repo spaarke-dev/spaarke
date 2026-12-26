@@ -29,6 +29,7 @@ public enum RuleValidationStage
 public sealed class RuleValidationContext
 {
     private readonly IReadOnlyCollection<string>? _calendarIds;
+    private string _source = string.Empty;
 
     /// <summary>A context with no reference data, at the load stage: shape, reserved names, parts and formulas only.</summary>
     public static RuleValidationContext Empty { get; } = new();
@@ -63,5 +64,17 @@ public sealed class RuleValidationContext
     public IReadOnlyCollection<string>? UpdatableFields { get; init; }
 
     /// <summary>Names the file in diagnostics (may be empty).</summary>
-    public string Source { get; init; } = string.Empty;
+    public string Source
+    {
+        get => _source;
+        init => _source = value;
+    }
+
+    /// <summary>This context for another file: every other part is the same.</summary>
+    internal RuleValidationContext For(string source)
+    {
+        var copy = (RuleValidationContext)MemberwiseClone();
+        copy._source = source;
+        return copy;
+    }
 }
