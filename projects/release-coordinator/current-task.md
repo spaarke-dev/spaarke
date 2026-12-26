@@ -1,17 +1,17 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-26 ~17:05Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-26 ~19:55Z. State, not history: rewrite at every checkpoint.
 > Deployed work: `notes/deploy-log.md`. How-to, and uac-r2's handover: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |---|---|
-| **Active** | No deploy or watch running. Round 102 (`e25dd1a715`) is LIVE on dev, watch passed; messaging checked its parts (loads correctly; sending waits for the owner's yes). The IP module is on master since 03:57:52Z: **no server build from master to dev until the conditions under "The IP module is on master" are met** |
-| **Next action** | (1) When intake reports that the owner's NDA test passed: the engine image swap (approved, steps below). (2) Take in ebilling's and mcp-r3's results; log them. (3) Two-hourly session check (:17 plus an offset; schedule lives in this session only, see CronList) |
+| **Active** | No deploy or watch running. Round 102 (`e25dd1a715`) is live on dev; control plane `2b99622153` is live. **Next BFF build: `2b996221531eb760c26e99e8739e8c75801cedcb`, the first with the IP module.** uac-r2 AGREES on the code; it waits for one dev gate and the owner's go for the start of sealing (both asked in uac-r2). Build checkout `C:\wtbffe-2b99622153` being created (background), package NOT built yet |
+| **Next action** | (1) Build the package ahead in `C:\wtbffe-2b99622153`, no deploy: the build part of `scripts/Deploy-BffApi.ps1` (about lines 225 to 298: widgets first, restore, `dotnet publish -c Release`), then check about 185 files, all widgets embedded, zip size about 46 MB. (2) On uac-r2's "gate done" with the owner's go: my gate, name a time, IP repeats its counts, BEFORE notice to all, snapshot, `Deploy-BffApi.ps1 -SkipBuild`, read-back, watch, uac-r2 records sealing, END notice, then the event form script and IP's pages (table below). (3) Owner questions open HERE: the ACME rehearsal on a sandbox copy (create, import, delete the copy; recommend yes), and the two extra hides in IP's ribbon file (Add Existing on the lists, Delete on the forms; recommend yes). (4) Two-hourly session check (this session's schedule only, CronList) |
 | **Console** | Only the coordinator publishes it, once the server it needs is live: `gh workflow run deploy-spaarke-ai.yml -f environment=dev`. A merge only builds (checked on #4581's merge run 51592604394: both deploy jobs skipped, live Console unchanged) |
 | **Ribbons (#4570)** | NOT live in the app (feed still old at 13:08Z). The owner answered "later" (2026-12-24) on Regenerate ribbon metadata: do not ask again unprompted. When they say it is done: `scripts/Test-RibbonAppFeed.ps1 -Entity sprk_procedureversion -Rules @{ 'sprk.sprk_procedureversion.FormExisting.DisplayRule'=$true; 'sprk.sprk_procedure.FormExisting.DisplayRule'=$true }`, then ebilling checks in a browser without saved data |
-| **Cleanup** | None. Rollback copies in `deploy/rollback`: builds 99 and 100 |
+| **Cleanup** | `C:\wtbffe-2b99622153` after the build round (safe script). Rollback copies in `deploy/rollback`: builds 99, 100, 101; 102 needs a snapshot before the deploy |
 | **Background jobs** | The two-hourly session check (this session's schedule) |
 | **Uncommitted** | None |
 
