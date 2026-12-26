@@ -335,6 +335,7 @@ public partial class CallerChecksConcurrencyTests
         _caller.AnsweredLast = last;
         var answer = check();
         await Until(() => _caller.Ended >= others, $"{others} other read(s) to end");
+        await Task.Delay(100); // time for a too early answer to complete; too short a time can only miss one, never fail
         answer.IsCompleted.Should().BeFalse("nothing is answered while a check is still running");
         _caller.AnswerTheLast();
         return await answer;
