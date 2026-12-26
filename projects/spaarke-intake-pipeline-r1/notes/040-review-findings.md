@@ -1,6 +1,6 @@
 # Task 040: independent review findings (2026-12-26, code at cfde7b5726)
 
-Tests at that commit: Intake/Communication/Inbound 7,664 passed, 0 failed, 6 skipped (live only). The one full review pass is used; re-checks cover the fix diff and its callers. All findings below need the door ON. Status: open until marked fixed.
+Tests at that commit: Intake/Communication/Inbound 7,664 passed, 0 failed, 6 skipped (live only). The one full review pass is used; re-checks cover the fix diff and its callers. All findings below need the door ON. Status: 1-12 fixed in f8e7a05ab6 (limits chosen: 3 days, 20 files); 13 is older code, to be filed as an issue.
 
 | # | Class | Finding | Fix |
 |---|---|---|---|
@@ -21,7 +21,7 @@ Tests at that commit: Intake/Communication/Inbound 7,664 passed, 0 failed, 6 ski
 Suspected, to check: document keys by attachment order; two replies processed together after a review ends; 0-byte attachment; status email reaching another intake mailbox loops up to the cap.
 Owner decision before the door goes on: spoofed From (rotating addresses avoid the cap, no total cap; a forged address uses up the victim's cap and names them requester).
 
-## Fix design (findings 1-9 checked against the code and confirmed; nothing fixed yet)
+## Fix design (built in f8e7a05ab6)
 
 - **1, 4, 5 (reply → request).** Replace `FindThreadRequestAsync`. `IntakeMail` carries the ancestor message ids (In-Reply-To, then References newest first; same order as the thread rung in `Engine/Rungs`) instead of `IsReply`. Read `sprk_communication` by `sprk_internetmessageid`; the nearest ancestor that resolves wins. Incoming ancestor: the request it started (`sprk_regardingcommunication`), else the request of the run whose `sprk_correlationid` is that email. Outgoing ancestor (our status or return email): its `sprk_regardingservicerequest`. The email's OWN request link and its thread are never used. A request row `MailRequestIdFor(ancestor)` without a stage: throw, retry. No known ancestor: a new request (changes the test `AReplyWhoseThreadIsUnknown_...`).
 - **2.** `ReceivedAt` on `IntakeMail`; older than 3 days and no own request yet: filed only, Warning. `ResubmitAsync` must not move the current run back; it is shared with the other doors, which rely on it to repair a failed make-current, so read `MakeCurrentRunAsync` first.
