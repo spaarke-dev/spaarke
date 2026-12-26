@@ -60,15 +60,21 @@ foreach (var code in corpus.Items.SelectMany(i => i.Request.Candidates).Select(c
     options.HighThresholds[code] = 0.999;
 }
 
+// A live run shares its deployment's rate limit with the product: one call at a time, with a pause before each.
+var parallel = live is null ? 4 : 1;
 var rows = new JsonObject[corpus.Items.Count];
-await Parallel.ForEachAsync(Enumerable.Range(0, rows.Length), new ParallelOptions { MaxDegreeOfParallelism = 4 }, async (index, ct) =>
+await Parallel.ForEachAsync(Enumerable.Range(0, rows.Length), new ParallelOptions { MaxDegreeOfParallelism = parallel }, async (index, ct) =>
 {
     var item = corpus.Items[index];
     Func<string, Task<StructuredCompletion>> answer = _ => Task.FromResult(Answers.Oracle(item, degraded: backend == "degraded" && index % 5 == 0, notOffered: index % 10 == 0));
     StructuredCompletion? raw = null;
     var client = ModelStub.Create(async (prompt, call) => raw = recording is null
         ? await answer(prompt)
-        : await recording.AnswerAsync(item.Id, prompt, models.FastModel, live is null ? null : () => call(live)));
+        : await recording.AnswerAsync(item.Id, prompt, models.FastModel, live is null ? null : async () =>
+        {
+            await Task.Delay(TimeSpan.FromSeconds(5), ct);
+            return await call(live);
+        }));
     var runner = new ActionRunner(client, new PromptSchemaRenderer(NullLogger<PromptSchemaRenderer>.Instance), NullLogger<ActionRunner>.Instance, Options.Create(models));
     var interpreter = new DocketSignalInterpreter(new FixedAction(action), runner, Options.Create(options), NullLogger<DocketSignalInterpreter>.Instance);
 

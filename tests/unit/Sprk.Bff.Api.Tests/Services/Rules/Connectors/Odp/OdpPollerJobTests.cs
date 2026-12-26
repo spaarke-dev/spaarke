@@ -13,6 +13,7 @@ using Sprk.Bff.Api.Services.Rules.Connectors.Odp;
 using Sprk.Bff.Api.Services.Rules.Intake.Gate;
 using Sprk.Bff.Api.Tests.Services.Rules.Intake.Gate;
 using Xunit;
+using static Sprk.Bff.Api.Tests.Services.Rules.Connectors.FeedWorld;
 using static Sprk.Bff.Api.Tests.Services.Rules.Connectors.Odp.OdpWorld;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Connectors.Odp;
@@ -391,6 +392,8 @@ public class OdpPollerJobTests
         world.Rows.Mock.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_ipright"), It.IsAny<CancellationToken>()))
             .Returns((QueryExpression q, CancellationToken _) =>
             {
+                if (q.Criteria.Conditions.Any(c => c.AttributeName == "sprk_iprightid")) // asked again before the requests
+                    return Task.FromResult(new EntityCollection([RightRow(Right, WatchedNumber), RightRow(SecondRight, "99000002")]));
                 pages.Add((q.PageInfo.PageNumber, q.PageInfo.PagingCookie));
                 return Task.FromResult(pages.Count == 1
                     ? new EntityCollection([RightRow(Right, WatchedNumber)]) { MoreRecords = true, PagingCookie = "next" }
