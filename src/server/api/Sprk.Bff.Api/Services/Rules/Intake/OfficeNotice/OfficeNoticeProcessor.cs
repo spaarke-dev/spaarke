@@ -27,7 +27,7 @@ internal enum OfficeNoticeOutcomeKind
     /// <summary>An office notice the signal map could not place on an Action type: for the AI interpreter (task 508).</summary>
     Unclassified,
 
-    /// <summary>An office notice that cannot become a candidate yet, with the reason in <see cref="OfficeNoticeOutcome.Code"/>: for the red queue and the unmapped-signals list (task 115).</summary>
+    /// <summary>An office notice, or an email not read to the end in time (it may be one), that cannot become a candidate yet, with the reason in <see cref="OfficeNoticeOutcome.Code"/>: for the red queue and the unmapped-signals list (task 115).</summary>
     Unresolved,
 
     /// <summary>A yellow or red candidate was created, merged into one that exists, or already existed.</summary>
@@ -55,6 +55,9 @@ internal sealed record OfficeNoticeOutcome(
 /// date is an <see cref="OfficeNoticeOutcomeKind.Unresolved"/> outcome with its reason and the ids it tied between: it is never given a right, a
 /// date or an Action type it did not earn. The candidate contract (task 500) requires a right, an Action code and a date, so an unresolved
 /// notice has no stored home yet (task 500 notes, open item 5): the caller keeps the email in the ordinary ladder and the outcome is logged.</para>
+/// <para><b>A time-out goes to a person, it is not retried here.</b> No caller can retry yet (see the call site), and a text that always runs out
+/// of time would be retried for ever. So the outcome is final and defined: <see cref="OfficeNoticeOutcomeKind.Unclassified"/> for an office's own
+/// mail, <see cref="OfficeNoticeOutcomeKind.Unresolved"/> for any other, both with <see cref="OfficeNoticeDetector.TimedOutCode"/>.</para>
 /// <para><b>The call site.</b> Nothing in the inbound pipeline calls this yet: the pipeline files are shared with intake-pipeline-r1 and PR #3907
 /// (task 505 notes name the one call that wires it).</para>
 /// <para>ADR-015: logs carry codes, ids and counts, never a number, a title or a body. ADR-002: this class writes no Dataverse row itself; the
@@ -118,6 +121,11 @@ internal sealed class OfficeNoticeProcessor
         }
 
         var recognition = _detector.Recognise(input.Message, resolver);
+        if (recognition.Code == OfficeNoticeDetector.TimedOutCode)
+        {
+            _logger.LogWarning("[RULES-OFFICE] communication {SignalRef} was not read in time ({Code}, {Kind}).", input.SignalRef, recognition.Code, recognition.Kind);
+        }
+
         switch (recognition.Kind)
         {
             case OfficeNoticeKind.NotOffice:
@@ -127,6 +135,8 @@ internal sealed class OfficeNoticeProcessor
                 return new OfficeNoticeOutcome(OfficeNoticeOutcomeKind.RoutedToIntake, recognition.Code, recognition.RequestType);
             case OfficeNoticeKind.OfficeNoticeUnclassified:
                 return new OfficeNoticeOutcome(OfficeNoticeOutcomeKind.Unclassified, recognition.Code);
+            case OfficeNoticeKind.Undetermined:
+                return new OfficeNoticeOutcome(OfficeNoticeOutcomeKind.Unresolved, recognition.Code);
         }
 
         return await RecordAsync(input, recognition, ct).ConfigureAwait(false);
