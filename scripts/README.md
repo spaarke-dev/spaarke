@@ -1324,6 +1324,21 @@ or the Graph PowerShell `New-MgStorageFileStorageContainer` cmdlet (round 41 ite
 .\Set-DocumentAccessPermissionSchema.ps1 -Apply       # operator only
 ```
 
+### `Set-SystemAlertSchema.ps1` and `Deploy-SystemAlertUi.ps1`
+
+**Purpose:** The "System alerts" list for administrators (admin-monitoring-list-r1 tasks 001 and 003). The first creates the table `sprk_systemalert`; the second its two views, the main form, the app component and the entry in the ADMIN area. Run them in this order.
+**Last Used:** 2026-12-26: dry run and `-Verify` only, read-only against dev. Not yet applied to an environment.
+
+```powershell
+.\Set-SystemAlertSchema.ps1            # dry run
+.\Set-SystemAlertSchema.ps1 -Verify    # read-only (exit 0 / 1)
+.\Deploy-SystemAlertUi.ps1             # dry run
+.\Deploy-SystemAlertUi.ps1 -Verify     # read-only (exit 0 / 1)
+# -Apply on either script: operator only, with the owner's OK for the environment
+```
+
+---
+
 ### `Set-DocumentModifiedByPersonSchema.ps1`
 **Purpose:** Creates `sprk_document.sprk_modifiedbyperson` ("Modified By (Person)", a lookup to `systemuser`, navigation property `sprk_ModifiedByPerson`) through the 1:N relationship `sprk_systemuser_sprk_document_modifiedbyperson` (Assign/Share/Unshare/Reparent/Merge `NoCascade`, Delete `RemoveLink`), adds both to `SpaarkeCore` (membership decided through `scripts/common/DataverseSolutionMembership.ps1`) and publishes `sprk_document` (GitHub #3677, owner decision 2026-12-07). The BFF writes documents app-only, so `modifiedby` is usually the BFF application user; the BFF stamps this column with the calling person on a document PUT, an Office save and a check-in, and document search shows that person as "Modified by" (see `docs/data-model/sprk_document-modified-by-person.md`). **NOT field-secured, on purpose:** it is informational (nothing decides access from it), so the script creates no profile and secures nothing; `-Verify` (and the dry run) FAIL if the column IS secured, because users without a profile would not see it and the BFF's write would be refused. `-Apply` creates the column when absent and never alters an existing one.
 **Usage:** 🟡 Per environment, BEFORE deploying a BFF that carries #3677's "Modified by" change (hard gate: that BFF selects the column in every document search details query and writes it on stamped updates, so until the column exists those reads and writes fail); `-Verify` (exit 0) any time.

@@ -9,7 +9,7 @@
 |----|-------|-------|--------|--------------|-------|-------|-------|--------------|------|
 | 001 | Schema script and data-model page for sprk_systemalert | 1 | ✅ [done] | none | A | sonnet | FULL | FR-01, NFR-05 | startable |
 | 002 | Role for the alerts table, pinned in the guard | 1 | 🔲 [open] | 001 | B | opus | FULL | FR-18 | after 001 |
-| 003 | Script for views, form and the ADMIN menu entry | 1 | 🔄 [wip] | 001 | B | sonnet | FULL | FR-16, FR-17 | after 001 |
+| 003 | Script for views, form and the ADMIN menu entry | 1 | ✅ [done] | 001 | B | sonnet | FULL | FR-16, FR-17 | after 001 |
 | 004 | Create table, screen and role on dev | 1 | 🔲 [open] | 001, 002, 003 | — | sonnet | STANDARD | FR-01, FR-16, FR-17, FR-18 | owner yes for dev; uac-r2 review of 002 done |
 | 005 | Bring the created parts into the SpaarkeMaster source | 1 | 🔲 [open] | 004 | — | sonnet | STANDARD | FR-01, FR-16, FR-18 | after 004 |
 | 010 | Mark cancelled runs on JobRunResult | 2 | ✅ [done] | none | A | sonnet | FULL | FR-08 | startable |
