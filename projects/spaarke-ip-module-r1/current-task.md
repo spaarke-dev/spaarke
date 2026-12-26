@@ -8,13 +8,13 @@
 | Field | Value |
 |-------|-------|
 | **Work branch** | `work/spaarke-ip-module-r1`: 69441114550e plus notes. rules-engine lands here too: **never rebase or force-push**; fetch, then `git merge --ff-only origin/work/spaarke-ip-module-r1`. The renewal switch is off by default. |
-| **Merge of master** | DONE up to e71cf61d31. The IP branch goes TO master after build 102 (owner, 2026-12-25). |
+| **Merge of master** | DONE up to e71cf61d31. The IP branch went to master as 85c236d745. |
 | **Public repo rule** | Say what is REQUIRED, not what is missing. Detail goes in the shared notes folder `C:\Users\ralph\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_b9a9f678-1823-4647-8d9b-2711c112dbc7`. |
-| **Owner's go** | Finished pieces land on this branch without asking (2026-12-23). The IP branch to master: after build 102 (2026-12-25). Deploys and live steps each need a go. |
+| **Owner's go** | Finished pieces land on this branch without asking (2026-12-23). Later merges to master, deploys and live steps each need a go. |
 
 ## In progress
 
-2. **To master: PR #4702** (`ip-r1/to-master`, head 6634842c35a64f00415747a47815b01e7df440e5). Owner: "After build 102"; 102 (e25dd1a715) is live on DEV, watch clean. uac-r2, field-mapping-r1, provisioning-r1 agree on this head; master 6dfc10772c on top was built and tested locally (265 tests, tree fbff5b7002). **Next action:** when `Arch Tests (full suite, blocking)` and the Router have passed: `gh pr merge 4702 --merge --match-head-commit 6634842c35a64f00415747a47815b01e7df440e5`. If master moved past 6dfc10772c, look at the overlap first; a conflict goes to uac-r2. Then send the merge SHA to: Release coordinator (with shared notes `ip-dev-open-conditions.md`), uac-r2, rules-engine-r1, onboarding (local_88c89de6-2882-460f-aa55-f624cc20a6fd, PR 4695 waits), field-mapping-r1 (#2625 waits), provisioning-r1. Then merge master back into this branch.
+2. **On master: PR #4702 merged as 85c236d745e0cea9a93b94a21038045ab4a29327** (2026-12-26 03:57Z). Nothing deployed. DEV conditions for the first build: shared notes `ip-dev-open-conditions.md`; next for us: `sprk_keychangebyid` (full dry-run output of `Set-IpRecordSchema.ps1` for an exact SHA to uac-r2, owner's go in its session), counts repeated when the Release coordinator plans the build. Master comes back into this branch with the hand close.
 2a. **Hand close, S1 to S9**: `C:\wt\ipmerge`, `ip-r1/close-period-2a`, head e8acc82a00 (074d9c505f joined with the PR head 073cbfbc7a, plus `OutcomeNotPaid`). Complete run under way (task bn27l7eiz, `/tmp/run9.sh`, logs `/tmp/m9-*`, `/tmp/mv9-*`, `/tmp/mi9-*`, `/tmp/mc9-*`); then UI tests with the lock file's versions; then uac-r2 pass 2a (review with its two F1 and two F2, fixes 66a0f4e81e and 074d9c505f); land; head to rules-engine-r1.
 2c. **Notes change after the merge** (list in shared notes `ip-next-master-merge.md`): release-order (SpaarkeMaster 1.5.0.0 for the control plane, version 19 floor, role entries step), probe evidence and the outdated PENDING words in `config/secure-record-owner-role.json`, seeder header, whether people without an IP role see the new record types and grid (before the first customer run), DEF-58 to DEF-60 closed.
 2d. **Owed to rules-engine-r1 after the hand close:** one answer on 405ah (`lapse-ip-answer-two-writes-2026-12-25.md`, end).
