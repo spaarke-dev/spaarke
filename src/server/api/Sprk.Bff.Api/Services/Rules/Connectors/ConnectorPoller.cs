@@ -22,6 +22,11 @@ namespace Sprk.Bff.Api.Services.Rules.Connectors;
 /// <para><b>429.</b> One retry per run, after the wait the office names (never less than <see cref="ConnectorLimits.MinRetryDelay"/>); a second 429, or a
 /// wait longer than <see cref="ConnectorLimits.MaxInlineRetryWait"/>, ends the run and the next run waits it out, at most
 /// <see cref="MaxStoredWait"/>.</para>
+/// <para><b>Asked again before a request.</b> Shortly before every request, the retry included, the run asks again whether the right is still
+/// to be asked about, for a small group of the next rights together (<see cref="RecheckGroup"/>). An answer counts until
+/// <see cref="RecheckLife"/> after its read began, the client's wait before sending included. A right that does not come back with the same
+/// number and type, or whose check could not be made, is counted as left out: its cursor stays as it was and it does not move the resume point; a later right
+/// that is asked about does, and then this one waits until its turn comes round again.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: the sweeps page Dataverse rows and write through the engine
 /// writer; <c>OfficeNoticeProcessor</c> handles one email. (2) Extension: neither polls an outside feed with a cursor and a back-off.
 /// (3) Cost of doing nothing: 502 and 503 each write this loop, and their cursor and 429 rules drift.</para>
@@ -40,6 +45,15 @@ internal sealed class ConnectorPoller
 
     /// <summary>A run of at least this many requests, every one answered "no record", did not succeed: the office's API may have changed.</summary>
     internal const int AllNoRecordMinimum = 5;
+
+    /// <summary>The longest time from the start of the check of a right to the start of a request that names it. The connection is set up within the client's timeout.</summary>
+    internal static readonly TimeSpan RecheckLife = TimeSpan.FromMinutes(2);
+
+    /// <summary>
+    /// The most rights checked together. At the default intervals (1 and 1.5 s) and up to about two seconds a right, a group's turn is over
+    /// within <see cref="RecheckLife"/>, so no right is checked twice; a larger group would save few reads. A longer interval makes it smaller.
+    /// </summary>
+    internal const int RecheckGroup = 50;
 
     /// <summary>The most codes a connector's unmapped list holds.</summary>
     internal const int MaxUnmappedListed = 200;
@@ -69,6 +83,7 @@ internal sealed class ConnectorPoller
     /// <param name="connectorId">The connector's stable id (cursor keys and source references carry it).</param>
     /// <param name="assets">The watched rights.</param>
     /// <param name="prepare">Run once, just before the first request (fetching the key, for example): a stop code, or null to go on.</param>
+    /// <param name="recheck">Asks again about the next few rights: which of them are still to be asked about.</param>
     /// <param name="fetch">One request for one right. It must serialise itself per key.</param>
     /// <param name="map">The office's mapping of an event to a candidate signal; null when the signal map cannot place it.</param>
     /// <param name="limits">The run's limits.</param>
@@ -77,6 +92,7 @@ internal sealed class ConnectorPoller
         string connectorId,
         IReadOnlyList<WatchedAsset> assets,
         Func<CancellationToken, Task<string?>> prepare,
+        Func<IReadOnlyList<WatchedAsset>, CancellationToken, Task<WatchedRights>> recheck,
         Func<WatchedAsset, CancellationToken, Task<ConnectorFetch>> fetch,
         Func<WatchedAsset, OfficeEvent, CandidateSource, CandidateSignal?> map,
         ConnectorLimits limits,
@@ -120,7 +136,7 @@ internal sealed class ConnectorPoller
         var run = new Progress(connectorId, limits, started, summary) { ResumeAfter = state.ResumeAfter };
         try
         {
-            await PollAsync(run, ordered, fetch, map, ct).ConfigureAwait(false);
+            await PollAsync(run, ordered, recheck, fetch, map, ct).ConfigureAwait(false);
             await WriteFirstWindowsAsync(run, ct).ConfigureAwait(false);
             await SaveRunStateAsync(run, summary.StopCode is null ? null : run.ResumeAfter, ct).ConfigureAwait(false);
         }
@@ -131,6 +147,8 @@ internal sealed class ConnectorPoller
         }
 
         Judge(summary);
+        if (run.CheckFailed)
+            summary.RecordCheckFailed();
         return summary;
     }
 
@@ -167,6 +185,20 @@ internal sealed class ConnectorPoller
         public HashSet<(string Code, string Scope)> Unplaced { get; } = [];
 
         public bool UnmappedListFull { get; set; }
+
+        /// <summary>The rights of the group last checked that may be asked about, as they were read.</summary>
+        public Dictionary<Guid, WatchedAsset> Cleared { get; set; } = [];
+
+        /// <summary>The group last checked.</summary>
+        public HashSet<Guid> Checked { get; set; } = [];
+
+        /// <summary>When the read of that group began.</summary>
+        public long CheckedAt { get; set; }
+
+        /// <summary>Rights whose check could not be made: not asked about in this run.</summary>
+        public HashSet<Guid> Unchecked { get; } = [];
+
+        public bool CheckFailed => Unchecked.Count > 0;
     }
 
     private enum Taken
@@ -179,13 +211,15 @@ internal sealed class ConnectorPoller
     private async Task PollAsync(
         Progress run,
         IReadOnlyList<WatchedAsset> ordered,
+        Func<IReadOnlyList<WatchedAsset>, CancellationToken, Task<WatchedRights>> recheck,
         Func<WatchedAsset, CancellationToken, Task<ConnectorFetch>> fetch,
         Func<WatchedAsset, OfficeEvent, CandidateSource, CandidateSignal?> map,
         CancellationToken ct)
     {
         var (connectorId, limits, summary) = (run.ConnectorId, run.Limits, run.Summary);
-        foreach (var asset in ordered)
+        for (var turn = 0; turn < ordered.Count; turn++)
         {
+            var asset = ordered[turn];
             ct.ThrowIfCancellationRequested();
             if (summary.Requests >= limits.MaxRequestsPerRun)
             {
@@ -210,6 +244,9 @@ internal sealed class ConnectorPoller
                 return;
             }
 
+            if (!await MayAskAsync(run, ordered, turn, recheck, ct).ConfigureAwait(false))
+                continue;
+
             ConnectorFetch answer;
             try
             {
@@ -227,6 +264,8 @@ internal sealed class ConnectorPoller
                         _logger.LogInformation("[RULES-CONNECTOR] {Connector}: rate limited; one retry after {Seconds} s.", connectorId, (int)wait.TotalSeconds);
                         await Task.Delay(wait, _time, ct).ConfigureAwait(false);
                         run.NotBefore = null;
+                        if (!await MayAskAsync(run, ordered, turn, recheck, ct).ConfigureAwait(false))
+                            continue;
                         summary.Requests++;
                         answer = await fetch(asset, ct).ConfigureAwait(false);
                     }
@@ -315,6 +354,71 @@ internal sealed class ConnectorPoller
             if (!await TriedAsync(run, asset.RightId, ct).ConfigureAwait(false))
                 return;
         }
+    }
+
+    /// <summary>
+    /// Whether the right whose turn it is may be asked about now; if not, it is counted as left out. The next group is checked when the right
+    /// has no answer yet or its answer would be older than <see cref="RecheckLife"/> when the client sends.
+    /// </summary>
+    private async Task<bool> MayAskAsync(
+        Progress run,
+        IReadOnlyList<WatchedAsset> ordered,
+        int turn,
+        Func<IReadOnlyList<WatchedAsset>, CancellationToken, Task<WatchedRights>> recheck,
+        CancellationToken ct)
+    {
+        var asset = ordered[turn];
+        if (!run.Unchecked.Contains(asset.RightId) && !(run.Checked.Contains(asset.RightId) && AnswerCounts(run)))
+            await CheckNextAsync(run, ordered, turn, recheck, ct).ConfigureAwait(false);
+
+        if (!run.Unchecked.Contains(asset.RightId)
+            && run.Cleared.TryGetValue(asset.RightId, out var now) && now.Number == asset.Number && now.IpType == asset.IpType)
+        {
+            return true;
+        }
+
+        run.Summary.Watched--;
+        run.Summary.LeftOut++;
+        return false;
+    }
+
+    /// <summary>Whether the last check still counts for a request handed to the client now, which may wait one interval before it sends.</summary>
+    private bool AnswerCounts(Progress run) => _time.GetElapsedTime(run.CheckedAt) + run.Limits.MinRequestInterval <= RecheckLife;
+
+    /// <summary>Checks the right whose turn it is and the next ones this run can still reach while the answer counts.</summary>
+    private async Task CheckNextAsync(
+        Progress run,
+        IReadOnlyList<WatchedAsset> ordered,
+        int turn,
+        Func<IReadOnlyList<WatchedAsset>, CancellationToken, Task<WatchedRights>> recheck,
+        CancellationToken ct)
+    {
+        var limits = run.Limits;
+        var left = limits.MaxRunTime - _time.GetElapsedTime(run.Started);
+        var time = (left < RecheckLife ? left : RecheckLife) - limits.MinRequestInterval;
+        var reach = limits.MinRequestInterval > TimeSpan.Zero ? time / limits.MinRequestInterval : RecheckGroup;
+        var size = (int)Math.Clamp(reach, 1, Math.Clamp(limits.MaxRequestsPerRun - run.Summary.Requests, 1, RecheckGroup));
+        var group = ordered.Skip(turn).Take(size).ToList();
+
+        run.Checked = [.. group.Select(a => a.RightId)];
+        run.Cleared = [];
+        run.CheckedAt = _time.GetTimestamp();
+        var answered = false;
+        try
+        {
+            var watched = await recheck(group, ct).ConfigureAwait(false);
+            run.Cleared = watched.Assets.ToDictionary(a => a.RightId);
+            answered = !watched.CheckFailed && AnswerCounts(run);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("[RULES-CONNECTOR] {Connector}: the check before a request faulted ({ExceptionType}).", run.ConnectorId, ex.GetType().Name);
+        }
+
+        if (answered)
+            return;
+        run.Unchecked.UnionWith(run.Checked);
+        _logger.LogWarning("[RULES-CONNECTOR] {Connector}: {Count} right(s) could not be checked and are not asked about in this run.", run.ConnectorId, group.Count);
     }
 
     /// <summary>Counts a right that could not be read or mapped. False ends the run.</summary>

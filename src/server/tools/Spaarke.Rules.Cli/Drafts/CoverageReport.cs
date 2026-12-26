@@ -321,6 +321,7 @@ internal static class CoverageReport
     {
         DraftReasons.Superseded => "every legacy rule it came from is covered by a curated rule (tasks 205-208 promoted it)",
         DraftReasons.Deferred => "held by task 203 under `_deferred/` (U-14; owner question Q-203-3)",
+        DraftReasons.Withheld => "listed in `drafts/withheld.json`: known to be wrong, left out until its correction is confirmed",
         DraftReasons.Duplicate => "rule key or release path already taken",
         DraftReasons.Unparsable => "the file does not parse as a rule",
         DraftReasons.Findings => "an error from the validator or the static analysis in the assembled release (listed below)",

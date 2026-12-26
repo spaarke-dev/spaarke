@@ -375,10 +375,8 @@ export async function readByRegarding(
  * unchanged when omitted). Callers that want a THREADED Message send (the
  * send/respond accessory PCF's "respond into the current thread" action) pass
  * `communicationType: 'message'` + `threadId: <target sprk_communicationthread id>`.
- * This timeline component's OWN compose box (`<CommunicationTimeline/>` / task 060)
- * still calls `sendTimelineMessage` without those fields, so its replies remain
- * Email-typed/unthreaded by default — extending the timeline's own reply UX to
- * default to a threaded Message send is a follow-up, not part of this closure.
+ * `<CommunicationTimeline/>`'s own compose box does the same, except in a conversation
+ * that holds only email, where its reply is an email (#4687).
  *
  * Attachments (messaging-communication-app-r4 task 010): a Message send may carry `attachmentDocumentIds` (the
  * `sprk_document` ids) and an attachment-only message (empty `body`) is allowed. The result's `attachmentsNotAttached`
