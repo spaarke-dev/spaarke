@@ -129,7 +129,7 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **Class** | Deferred: it fails closed (nothing is created); the fix needs new interface surface beyond 017's scope |
 | **Owner task** | Follow-up (chat / AIR2-034 owner) |
 | **Failure** | `ValidateChat` is sync with no I/O, and only a metadata read tells an Owned table from an org-owned (RunAsUser) one, so `table_unsupported` comes after confirmation. Fix: an async pre-suspend hook on `IToolHandler` that reads `OwnershipType`, or a tool description that names the creatable tables |
-| **Status** | In Progress (2026-12-25): branch `work/fm-chat-unsupported-table`. The pre-confirm hook it needed exists since DI-181 (#3291); the create tool now uses it, PR #4703. |
+| **Status** | Done 2026-12-25: PR #4703, merged as eb83671777; #2485 closed. The create tool uses the pre-confirm hook of DI-181 (#3291); a filed thread is covered too. Next BFF build. |
 
 ## DI-012 — `rag/index-file` lets a client choose a document's search index
 
