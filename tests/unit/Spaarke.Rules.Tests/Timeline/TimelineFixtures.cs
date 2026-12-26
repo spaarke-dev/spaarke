@@ -82,6 +82,11 @@ internal static class TimelineFixtures
         ("asset.renewal.lastPaidOn", FactValue.Null),
         ("asset.renewal.openPeriodNumber", Integer(open)),
         ("asset.parent", FactValue.Null),
+        ("asset.renewalScope.code", FactValue.OfText("ENGINE_MANAGED")),
+        ("asset.renewalInstruction.code", FactValue.OfText("ASK")),
+        ("asset.renewalInstruction.fromPeriod", FactValue.Null),
+        ("asset.renewalInstruction.serviceStartDate", FactValue.Null),
+        ("asset.renewalInstruction.belowFromPeriod", FactValue.Null),
     ]);
 
     private static FactValue Integer(long? value) => value is { } number ? FactValue.OfInteger(number) : FactValue.Null;
@@ -95,7 +100,8 @@ internal static class TimelineFixtures
         IEnumerable<CompiledRule> rules,
         IReadOnlyList<EvaluationAction>? recorded = null,
         IReadOnlyList<OpenBlock>? openBlocks = null,
-        bool withCatalog = true) => new()
+        bool withCatalog = true,
+        CatalogSet? catalog = null) => new()
         {
             Facts = facts,
             Rules = rules.ToList(),
@@ -103,7 +109,7 @@ internal static class TimelineFixtures
             Settings = new EvaluationSettings { EngineVersion = "1.0.0", Release = "test-release.1" },
             AsOf = AsOf,
             CalendarKnownAt = Fixtures.KnownAt,
-            Catalog = withCatalog ? SharedCatalog.Value : null,
+            Catalog = withCatalog ? catalog ?? SharedCatalog.Value : null,
             OpenBlocks = openBlocks ?? [],
             RecordedActions = recorded ?? [],
         };

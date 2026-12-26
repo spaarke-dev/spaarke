@@ -1,9 +1,52 @@
 using Spaarke.Rules.Explanation;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
+using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 
 namespace Sprk.Bff.Api.Services.Rules.Execution.Core;
+
+/// <summary>Event ids of the plan executor (task 405a: the rules execution range is 50530-50539; the evaluation range 50500-50519 is full).</summary>
+internal static class RulesExecutionEvents
+{
+    /// <summary>A claim holder that is not verified like a run row was refused (counted; ids and code only).</summary>
+    public static readonly EventId ClaimHolderUnverified = new(50530, nameof(ClaimHolderUnverified));
+
+    /// <summary>
+    /// Which of a do-not-renew period's two alternatives a delivery chose, and why (task 405c; counted by its code; ids and codes only). Warning
+    /// when the client's instruction did not end in the closed record because IP did not confirm it, IP was not asked (the switch) or the period
+    /// is settled; Information otherwise.
+    /// </summary>
+    public static readonly EventId RenewalPeriodAlternative = new(50531, nameof(RenewalPeriodAlternative));
+
+    /// <summary>
+    /// Information (counted; task 405n): a renewal part of a plan was not applied, because the plan was made from other inputs than the ones of now, its
+    /// run recorded none, or the two cannot be compared. The daily check decides about the period. Ids, the rule key and the period only.
+    /// </summary>
+    public static readonly EventId RenewalPlanSuperseded = new(50532, nameof(RenewalPlanSuperseded));
+
+    /// <summary>Warning (counted; task 405n): a row names a renewal period's Task and is not the engine's own; the Task was created. Ids only.</summary>
+    public static readonly EventId PeriodTaskLookalike = new(50533, nameof(PeriodTaskLookalike));
+
+    /// <summary>
+    /// Task 405h: an engine row whose seal is missing or different, or which is not the engine's own, was refused where its stamps are relied on
+    /// (<see cref="ExecutorCodes.SealRefused"/>; the row's id and the reason only, never a stamp or a seal).
+    /// </summary>
+    public static readonly EventId EngineSealRefused = new(50534, nameof(EngineSealRefused));
+
+    /// <summary>
+    /// Information (counted; task 405h): a renewal period's completion Action was evaluated although its source Action was deleted
+    /// (<see cref="SourceDeletedAction"/>). Ids only.
+    /// </summary>
+    public static readonly EventId SourceActionDeleted = new(50535, nameof(SourceActionDeleted));
+
+    /// <summary>
+    /// Warning (counted; task 405ag): the right, family or type of a person's Action was changed, and an engine row names the Action after the write although
+    /// none did before it (<see cref="EngineEventRegardingLock.SignalAfterWrite"/>). The Action's id only.
+    /// </summary>
+    public static readonly EventId ActionChangedWithEngineRow = new(50536, nameof(ActionChangedWithEngineRow));
+}
 
 /// <summary>The stable codes of the executor (ADR-015). Each fits <c>sprk_processingjob.sprk_errorcode</c> (50 characters).</summary>
 internal static class ExecutorCodes
@@ -14,7 +57,9 @@ internal static class ExecutorCodes
     /// <summary>The intent's kind is not in the closed set: the run fails.</summary>
     internal const string UnknownKind = "rules.exec.unknown_kind";
 
-    /// <summary>Taking the claim faulted (a Dataverse fault): the run is retried.</summary>
+    /// <summary>
+    /// Taking the claim faulted (a Dataverse fault), or it was held and no row holds it any more (task 405c): the run is retried.
+    /// </summary>
     internal const string ClaimFault = "rules.exec.claim_fault";
 
     /// <summary>The handler faulted after the claim: compensated, the run is retried.</summary>
@@ -27,14 +72,298 @@ internal static class ExecutorCodes
     internal const string ClaimRefused = "rules.exec.claim_refused";
 
     /// <summary>
-    /// The plan holds a Task that a later build creates (<see cref="PlanExecutor.NeedsNewerBuild"/>). This build reads such a plan and never
-    /// executes it: nothing is applied, and the run is Failed, never retried. The stored plan stays, so the later build can finish the run.
+    /// Task 405a (uac-r2 pass 1): the row holding an intent's claim is not verified like a run row (origin Engine, created and last modified by
+    /// this application, <c>RunRecorder.IntegrityOf</c>). Refused: never counted as applied.
     /// </summary>
-    internal const string PlanNeedsNewerBuild = "rules.exec.plan_needs_newer_build";
+    internal const string ClaimHolderUnverified = "rules.exec.claim_holder_unverified";
+
+    /// <summary>
+    /// Task 405c: a Task that is planned already closed (<see cref="CreateTaskIntent.ClosedOutcome"/>) under a gate stricter than Auto (a
+    /// customer setting, or a cycle rule authored with one; the released cycle rules are all Auto). Nothing is written: a held item is open work, and a person's confirmation would make an open Task of it.
+    /// </summary>
+    internal const string ClosedRecordHeld = "rules.exec.closed_record_held";
+
+    /// <summary>Task 405c: the plan holds one side of a renewal period's two alternatives without the other. The plan is refused before anything is applied.</summary>
+    internal const string AlternativeMissing = "rules.exec.alternative_missing";
+
+    /// <summary>Task 405c: IP did not confirm, at this delivery, that the period stands abandoned: the open Tasks are created, not the record.</summary>
+    internal const string PeriodNotConfirmed = "rules.exec.period_not_confirmed";
+
+    /// <summary>Task 405c: IP was not asked, because the RaiseRenewal handler is switched off or absent: the open Tasks are created, not the record.</summary>
+    internal const string PeriodHeldBySwitch = "rules.exec.period_held_by_switch";
+
+    /// <summary>
+    /// Tasks 405c and 405n: the period is finished (IP's answer, or its own row: paid, not payable, cancelled, a person's abandonment, lapsed): no Task of it is
+    /// created, and Tasks that exist are left as they are. What to do: nothing. A Task of the period that is still open is shown by the daily check.
+    /// </summary>
+    internal const string PeriodSettled = "rules.exec.period_settled";
+
+    /// <summary>Task 405c: IP confirmed the abandonment: the record is created, not the open Tasks.</summary>
+    internal const string PeriodAbandoned = "rules.exec.period_abandoned";
+
+    /// <summary>Task 405c: IP confirmed the abandonment, but an open Task of the period already exists: the open side is finished, never the record.</summary>
+    internal const string PeriodOpenSideKept = "rules.exec.period_open_side_kept";
+
+    /// <summary>
+    /// Task 405h: the row is not verified (<see cref="EngineRowSeal.Verify"/>), so nothing is done with it. The log carries the reason.
+    /// </summary>
+    internal const string SealRefused = "rules.exec.seal_refused";
+
+    /// <summary>
+    /// Task 405n (G4): the renewal parts of the plan were made from other inputs than the ones of now (a fact, the Action or the release in force), or the
+    /// run recorded none. Nothing of the period is written; every other intent runs. What to do: usually nothing. The change starts an evaluation of its own, or
+    /// the daily check finds the period; look at the right only when the period still has no Task after that.
+    /// </summary>
+    internal const string RenewalSuperseded = "rules.exec.renewal_superseded";
+
+    /// <summary>
+    /// Task 405n (uac-r2 2026-12-22): an ordinary plan, with no do-not-pay record, for a period that stands abandoned under the client's standing instruction: the
+    /// period counts as finished and no Task is created. What to do: nothing while the instruction stands. If the client has changed it, decide the period in
+    /// IP; the daily check shows the period.
+    /// </summary>
+    internal const string PeriodStandingAbandoned = "rules.exec.period_standing_abandoned";
+
+    /// <summary>
+    /// Task 405n (uac-r2 2026-12-22): the row at the period's id is not IP's own row of this right and period, so it says neither finished nor open: no Task is
+    /// created. What to do: open the renewal period and correct who created it or which right it is about; the next evaluation then creates what is due.
+    /// </summary>
+    internal const string PeriodRowUntrusted = "rules.exec.period_row_untrusted";
+
+    /// <summary>
+    /// Task 405n (uac-r2 2026-12-22): the period's row holds an outcome this version does not know, so it says neither finished nor open: nothing of the period is
+    /// written. What to do: open the renewal period and check its outcome; report the value when it is a right one.
+    /// </summary>
+    internal const string PeriodOutcomeUnknown = "rules.exec.period_outcome_unknown";
+
+    /// <summary>
+    /// Tasks 405n and 405h (uac-r2 2026-12-23): this application created a Task of this right for this member, and it is not verified
+    /// (<see cref="EngineRowSeal.Verify"/>) or its link to the source Action is empty, so nobody can say whether it is the period's Task: no second one is
+    /// created, and its id is in the outcome. The row may be a Task or an item that still waits for a person, also one whose own source Action was deleted. It never
+    /// counts as applied. What to do: <see cref="PeriodTaskUnprovenText"/>.
+    /// </summary>
+    internal const string PeriodTaskUnproven = "rules.exec.period_task_unproven";
+
+    internal const string PeriodTaskUnprovenText =
+        "This renewal period has an item or a Task whose rules marking could not be verified, so nothing was made beside it. Ask an administrator to check it.";
+
+    /// <summary>
+    /// Task 405n (uac-r2 2026-12-24): the period has the engine's own Task of the same rule and member with another Task type than the plan gives now, so the
+    /// rule's Task type was changed since that Task was made. No second Task is created, the Task stays as it is, and its id is in the outcome. What to do: open
+    /// that Task and decide which type is right. If the Task may stay, nothing more is needed; if the period needs the new type, delete the Task, and the next
+    /// evaluation creates the period's Task.
+    /// </summary>
+    internal const string PeriodTaskOtherType = "rules.exec.period_task_other_type";
+
+    /// <summary>
+    /// Task 405n (uac-r2 2026-12-23): the run stored what its plan was made from in a form this version does not compare, so nobody can say whether it still
+    /// holds: nothing of the period is written, and Tasks the run already made stay. What to do: open the right and compare its renewal period with its Tasks.
+    /// </summary>
+    internal const string RenewalInputsNotComparable = "rules.exec.renewal_inputs_not_comparable";
+
+    /// <summary>
+    /// Task 405n (uac-r2 2026-12-23): a rule of the period's slot reads a fact the inputs fingerprint does not count, so nobody could tell when that fact
+    /// changes: nothing of the period is written, and the run is not retried. The review item names the rule and the fact. What to do: report both; the period
+    /// is planned once a build counts the fact, or a release no longer reads it.
+    /// </summary>
+    internal const string RenewalFactNotCounted = "rules.exec.renewal_fact_not_counted";
+
+    /// <summary>
+    /// Task 405n (uac-r2 2026-12-23): another renewal period of the right holds an outcome this version does not know, so the right's history cannot be compared:
+    /// nothing of the period is written, and the run is not retried. The review item holds the ids of the rows. What to do: open those rows and check their
+    /// outcome; report the value when it is a right one. The period is planned once the outcome is known.
+    /// </summary>
+    internal const string NeighbourOutcomeUnknown = "rules.exec.neighbour_outcome_unknown";
+
+    /// <summary>Task 405n (G1): the period already has this member's Task, under another Action or rule version. Its id is on the outcome.</summary>
+    internal const string PeriodTaskExists = "rules.exec.period_task_exists";
+
+    /// <summary>Task 405n (G1): the Task was created, and a row that names the same member and is not the engine's own is shown beside it.</summary>
+    internal const string PeriodTaskLookalike = "rules.exec.period_task_lookalike";
+
+    /// <summary>Task 405n (G1): the period's Tasks could not be read before a create: nothing is created, the run is retried.</summary>
+    internal const string PeriodTasksUnread = "rules.exec.period_tasks_unread";
+
+    /// <summary>Task 405n (G2): the right's renewal lease is held by another run, was lost, or its store cannot be reached: the run is retried.</summary>
+    internal const string RenewalLeaseUnavailable = "rules.exec.renewal_lease_unavailable";
+
+    /// <summary>Task 405n (G4): the inputs could not be read or computed before a renewal write: the run is retried, never taken for equal.</summary>
+    internal const string RenewalInputsUnavailable = "rules.exec.renewal_inputs_unavailable";
+
+    /// <summary>
+    /// Task 405n: the pass is for one renewal period (<see cref="PlanExecutionRequest.CheckPeriod"/>) and the intent is not of it: nothing was read or written for
+    /// it. What to do: nothing. The run the intent belongs to applies it.
+    /// </summary>
+    internal const string NotInThisPass = "rules.exec.not_in_this_pass";
+
+    /// <summary>Task 405n: the period's held item was planned again from other facts and updated in place. It is still held. What to do: confirm it.</summary>
+    internal const string HeldItemUpdated = "rules.exec.held_item_updated";
+
+    /// <summary>
+    /// Task 405n: the period has a held item that was planned from other facts and that the engine does not update: it is another rule's or of another
+    /// Task type, its own plan cannot be read or believed, this run's plan is another planner's, it is not at the version read for the write, or it is another Action's
+    /// and no longer what that Action's evaluation would plan now (task 405ae). Nothing is written and no second item is made. What to do: check the
+    /// item. Closing it brings no Task: a closed item keeps its key, and when that is the plan's own, no Task can be made for it
+    /// (<see cref="PeriodBlockedByClosedItem"/>).
+    /// </summary>
+    internal const string HeldItemNotUpdated = "rules.exec.held_item_not_updated";
+
+    internal const string HeldItemNotUpdatedText =
+        "This item may be out of date and was not updated. Check it.";
+
+    /// <summary>
+    /// Task 405ae (uac-r2, 2026-12-24): the period's held item was made from another Action of the right, both it and this run's plan are of now, and the plan gives
+    /// another date, or its Action or Task is of another type. The item keeps its dates and no second one is made. What to do: compare the two Actions, the item's source Action
+    /// and the run's own, then confirm or delete the item. What a person is shown is <see cref="OtherActionShown"/>'s to say.
+    /// </summary>
+    internal const string HeldItemOtherAction = "rules.exec.held_item_other_action";
+
+    internal const string HeldItemOtherActionText =
+        "Another Action of this right records a different date, or is of another type, so this item was not changed. Compare the two Actions and correct the one that is wrong. Then confirm this item, or delete it to have it made again.";
+
+    /// <summary>
+    /// The code and the words of <see cref="HeldItemOtherAction"/> for one reader. <paramref name="mayReadBoth"/>: the reader may read the item's source Action and the
+    /// Action of the run that shows the item. Without that they are those of any item that was not updated: no date, and nothing about an Action. An earlier due date
+    /// of the other Action is said, with both dates.
+    /// </summary>
+    /// <param name="mayReadBoth">Whether the reader may read both Actions. Not known is false.</param>
+    /// <param name="itemDue">The item's due date, from the plan of the run it names.</param>
+    /// <param name="otherDue">The due date the other Action's plan gives.</param>
+    internal static (string Code, string Text) OtherActionShown(bool mayReadBoth, DateOnly? itemDue, DateOnly? otherDue) =>
+        !mayReadBoth ? (HeldItemNotUpdated, HeldItemNotUpdatedText)
+        : otherDue is { } other && itemDue is { } own && other < own
+            ? (HeldItemOtherAction, $"Another Action of this right gives an earlier due date: {HeldItemDates.Text(other)}. This item is due on {HeldItemDates.Text(own)}. {HeldItemOtherActionText}")
+            : (HeldItemOtherAction, HeldItemOtherActionText);
+
+    /// <summary>
+    /// Task 405ae (uac-r2, 2026-12-24): the Action a held item was made from is about another right now. The item is not updated and its confirmation is refused; the
+    /// Actions of the item's right make the period's own item. Shown in every run that reads the item. What a person is shown, and what to do, is
+    /// <see cref="ActionMovedShown"/>'s to say.
+    /// </summary>
+    internal const string HeldItemActionMoved = "rules.exec.held_item_action_moved";
+
+    /// <summary>
+    /// Task 405ag (uac-r2, 2026-12-25): the Action the period's Task was made from is about another right now. The Task is the period's all the same: no second one is
+    /// made, and nothing is moved, closed, deleted or given a new date. Shown in every run that reads the Task. What a person is shown, and what to do, is
+    /// <see cref="ActionMovedShown"/>'s to say.
+    /// </summary>
+    internal const string PeriodTaskActionMoved = "rules.exec.period_task_action_moved";
+
+    private const string HeldItemActionMovedFirst =
+        "The Action this item was made from is now about another right, so this item was not updated and can't be confirmed.";
+
+    private const string PeriodTaskActionMovedFirst = "The Action this Task was made from is about another right now.";
+
+    private const string NewActionText = " Move the Action back, and record a new Action on the right it belongs to.";
+
+    /// <summary>What a reader of the Action is shown for an item of a person's Action.</summary>
+    internal const string HeldItemActionMovedText = HeldItemActionMovedFirst + NewActionText;
+
+    /// <summary>What a reader of the Action is shown for a Task of a person's Action, open or closed.</summary>
+    internal const string PeriodTaskActionMovedText = PeriodTaskActionMovedFirst + NewActionText;
+
+    /// <summary>
+    /// THE one source of the code and the words for a Task or a held item whose own source Action is about another right now, for one reader: a run's review entry, the
+    /// close and the confirmation (task 405ag). They name no Task, no right and no id, and no delete: a run that is complete for a right is not made again for it.
+    /// </summary>
+    /// <param name="item">Whether the row is a held item (<see cref="HeldItemActionMoved"/>), and not a Task (<see cref="PeriodTaskActionMoved"/>).</param>
+    /// <param name="ipAction">
+    /// Whether the Action is one of IP's own (<see cref="SourceActionNow.IsIpAction"/>). Then, and when that cannot be told (null), the move back is all that is said.
+    /// </param>
+    /// <param name="mayReadAction">
+    /// Whether the reader may read the Action. Not known is false. Without that the words are those of any such row, with no word about an Action.
+    /// </param>
+    internal static (string Code, string Text) ActionMovedShown(bool item, bool? ipAction, bool mayReadAction)
+    {
+        if (!mayReadAction)
+            return NeutralShown(item);
+        var (code, first, whole) = item
+            ? (HeldItemActionMoved, HeldItemActionMovedFirst, HeldItemActionMovedText)
+            : (PeriodTaskActionMoved, PeriodTaskActionMovedFirst, PeriodTaskActionMovedText);
+        return (code, ipAction is not false ? first + " Move the Action back." : whole);
+    }
+
+    /// <summary>
+    /// Task 405ag (uac-r2, 2026-12-25): the Action a Task or a held item was made from has no right any more: the right was deleted, or the value was emptied. Nothing
+    /// is made beside the row and it stays as it is. When the run has read the Action, this comes before any judgement of the row. Shown in every run that reads the row,
+    /// until the Action has a right again or the row is gone. What a person is shown is <see cref="ActionWithoutRightShown"/>'s to say.
+    /// </summary>
+    internal const string ActionWithoutRight = "rules.exec.action_without_right";
+
+    internal const string ActionWithoutRightText = "This Action has no right any more. Its Tasks were left as they are. Check whether they are still needed.";
+
+    /// <summary>
+    /// The one source of the code and the words of <see cref="ActionWithoutRight"/> for one reader, as <see cref="ActionMovedShown"/> for a move. The same for IP's own
+    /// Actions and for a row that is closed: a move back is not named, and no delete.
+    /// </summary>
+    internal static (string Code, string Text) ActionWithoutRightShown(bool item, bool mayReadAction) =>
+        mayReadAction ? (ActionWithoutRight, ActionWithoutRightText) : NeutralShown(item);
+
+    /// <summary>
+    /// Task 405ag (uac-r2, 2026-12-25): the key of the intent is held by a verified row that was made for another right than the run's: an intent id names the Action, not
+    /// the right. Nothing is made under this key or another one, and the intent never counts as applied. For every kind of intent, and also when the row is closed. Shown
+    /// in every run that finds it. What a person is shown, and what to do, is <see cref="ClaimOfAnotherRightShown"/>'s to say.
+    /// </summary>
+    internal const string ClaimOfAnotherRight = "rules.exec.claim_of_another_right";
+
+    private const string ClaimOfAnotherRightFirst =
+        "This Action already has a Task or an item that was made for another right, so none was made for this one.";
+
+    private const string NewActionHereText = " Move the Action back, and record a new Action on this right.";
+
+    /// <summary>What a reader of the Action is shown when the Action is a person's.</summary>
+    internal const string ClaimOfAnotherRightText = ClaimOfAnotherRightFirst + NewActionHereText;
+
+    /// <summary>
+    /// The one source of the code and the words of <see cref="ClaimOfAnotherRight"/> for one reader, as <see cref="ActionMovedShown"/> for a move, with the same
+    /// parameters: they are about the row that holds the key and about its source Action. They name no Task, no right and no id.
+    /// </summary>
+    internal static (string Code, string Text) ClaimOfAnotherRightShown(bool item, bool? ipAction, bool mayReadAction) =>
+        !mayReadAction ? NeutralShown(item)
+        : (ClaimOfAnotherRight, ipAction is not false ? ClaimOfAnotherRightFirst + " Move the Action back." : ClaimOfAnotherRightText);
+
+    /// <summary>What a reader who may not read the row's source Action is shown: what any such row has.</summary>
+    private static (string Code, string Text) NeutralShown(bool item) =>
+        item ? (HeldItemNotUpdated, HeldItemNotUpdatedText) : (PeriodTaskExists, RenewalItemCodes.PeriodTaskExistsText);
+
+    /// <summary>
+    /// Task 405n (uac-r2, 2026-12-24): the period's held item is out of date, and its description has no room for the lines about the new dates. Nothing of it is cut,
+    /// so nothing is written. What to do: shorten the description; the next evaluation updates the item.
+    /// </summary>
+    internal const string HeldItemTextFull = "rules.exec.held_item_text_full";
+
+    internal const string HeldItemTextFullText =
+        "This item is out of date and was not updated, because its description has no room for the new dates. Shorten the description; the item is updated the next time the renewal period is planned.";
+
+    /// <summary>
+    /// Task 405n (uac-r2, 2026-12-24): the period is planned and has no Task, because the held item that has the Task's key was closed without being confirmed. The key
+    /// cannot be used twice, so nothing is made, and the plan's Task never counts as applied. What to do: check the period's dates, and
+    /// create a Task by hand when it still needs one; a run that is complete is not made again. The review item beside the text names the closed item (<see cref="Evaluation.RunDiagnostic.RowIds"/>) and the period
+    /// (<see cref="Evaluation.RunDiagnostic.MemberKey"/>).
+    /// </summary>
+    internal const string PeriodBlockedByClosedItem = "rules.exec.period_blocked_by_closed_item";
+
+    internal const string PeriodBlockedByClosedItemText =
+        "This renewal period is planned again, and its Task was closed without being confirmed, so the period has no Task. Check the period's dates; if it still needs a Task, create one yourself.";
+
+    /// <summary>
+    /// Task 405n: the period's held item is of a later version of its rule than the one in force, so it is not updated and no second item is made. What to do: put
+    /// the later release in force again, or delete the item, and the next evaluation plans the period under the version in force.
+    /// </summary>
+    internal const string HeldItemNewerVersion = "rules.exec.held_item_newer_version";
+
+    internal const string HeldItemNewerVersionText =
+        "This item was planned by a later version of its rule than the one in use, so it was not updated. To replace it, delete it, or have a rules administrator plan the renewal period again once that is available.";
 
     /// <summary>Every executor code, for the length test.</summary>
     internal static readonly IReadOnlyList<string> All =
-        [HandlerNotAvailable, UnknownKind, ClaimFault, HandlerFault, CompensationFault, ClaimRefused, PlanNeedsNewerBuild];
+    [
+        HandlerNotAvailable, UnknownKind, ClaimFault, HandlerFault, CompensationFault, ClaimRefused, ClaimHolderUnverified, ClosedRecordHeld,
+        AlternativeMissing, PeriodNotConfirmed, PeriodHeldBySwitch, PeriodSettled, PeriodAbandoned, PeriodOpenSideKept,
+        SealRefused,
+        PeriodStandingAbandoned, PeriodRowUntrusted, PeriodOutcomeUnknown, PeriodTaskUnproven, PeriodTaskOtherType,
+        RenewalSuperseded, RenewalInputsNotComparable, RenewalFactNotCounted, NeighbourOutcomeUnknown, PeriodTaskExists, PeriodTaskLookalike, PeriodTasksUnread, RenewalLeaseUnavailable, RenewalInputsUnavailable,
+        NotInThisPass, HeldItemUpdated, HeldItemNotUpdated, HeldItemOtherAction, HeldItemActionMoved, PeriodTaskActionMoved, ActionWithoutRight, ClaimOfAnotherRight, HeldItemTextFull, PeriodBlockedByClosedItem, HeldItemNewerVersion,
+    ];
 }
 
 /// <summary>Where one intent ended in a run (the partial state, <see cref="IntentOutcome.State"/>).</summary>
@@ -61,11 +390,24 @@ internal enum IntentState
     /// <summary>Refused for good: recorded, the plan went on.</summary>
     Refused,
 
-    /// <summary>Faulted: compensated, the run is retried from here.</summary>
+    /// <summary>
+    /// Faulted, or still owed after the final delivery (task 405c): compensated, the run is retried or re-driven from here. Task 405ag: also still owed on any delivery,
+    /// because the run's Action is not about the run's right just before the write; nothing was written, and the code says which.
+    /// </summary>
     Failed,
 
-    /// <summary>After a failed intent: not tried in this delivery.</summary>
+    /// <summary>
+    /// Not tried in this delivery: it comes after a failed intent, or is a Task of a period that is still owed (then with that period's code). After an intent that is
+    /// owed because of the run's Action (task 405ag) every later one is owed too, with the same code.
+    /// </summary>
     NotReached,
+
+    /// <summary>
+    /// Task 405c: the other alternative of its renewal period applies, or neither does; nothing created. Task 405n: also a part of a period that is
+    /// finished, or of a plan whose inputs have changed, and every intent that is not of the period a check pass is for. Task 405ag: also an intent whose key is
+    /// held for another right. The code says why.
+    /// </summary>
+    NotChosen,
 }
 
 /// <summary>
@@ -77,37 +419,84 @@ internal enum IntentState
 /// id (alternate key <c>sprk_event_intentkey</c>), through <see cref="IEngineEventCreator"/>. Two deliveries racing for one intent: exactly one
 /// create succeeds; the other is told the claim is held. A claim held by THIS run (a delivery that died after its claim) is resumed: the handler
 /// is called again (handlers are idempotent on the intent id) but never compensated or released by the resuming delivery. A claim held by
-/// another run is already applied.</para>
+/// another run is already applied; one that is held for another right than the run's is not (task 405ag, <see cref="ExecutorCodes.ClaimOfAnotherRight"/>). A claim that was held and whose row is gone when it is read (a person may delete a Task at any moment) is
+/// neither: a claim fault, so the retry claims it, and still owed on the final delivery (task 405c).</para>
+/// <para><b>The Action's right, just before each write (task 405ag; uac-r2, 2026-12-25).</b> Before each claim the run's Action is read again: another right than the
+/// run's, or none, writes nothing, with the evaluation's own code (<see cref="EvaluateActionJobHandler.RightMismatchCode"/>,
+/// <see cref="EvaluateActionJobHandler.RightAbsentCode"/>). The answer is the same for every later write of the run, so the plan stops there, on the final delivery too:
+/// the intent and all after it are still owed, the Action is shown once, and the execution fails with that code (<see cref="ActionNotAboutTheRight"/>). A run that failed
+/// is never complete, so it is taken up again from its stored plan once the Action is back. An Action that cannot be read is a retry.
+/// A part of a renewal period has that answer from its pass through <see cref="RenewalRightGuard"/>, in both positions of the renewal switch; every other intent asks just before its create (<see cref="RunIntentAsync"/>).</para>
 /// <para><b>Gates.</b> Auto: claimed Auto-created / Green and applied. Draft: claimed Pending / Yellow and drafted when the handler can draft,
 /// else held for confirmation. Confirm: claimed Pending / Yellow as a confirmation item (<see cref="HeldItemColumns"/>: never the handler's Task,
 /// ADR-041), nothing applied (task 408/409's confirmation applies it). Manual: claimed Pending / Red as a review item. The gate is <see cref="GatePolicy.Effective"/>: settings and callers only tighten.</para>
+/// <para><b>A Task planned closed (task 405c).</b> <see cref="CreateTaskIntent.ClosedOutcome"/> names a Task that records a decision nobody has to
+/// act on: its claim row is created closed in the same write (<see cref="EngineEventCreate.Closed"/>), so it is never open work. It has no held
+/// form: under a gate stricter than Auto it is refused (<see cref="ExecutorCodes.ClosedRecordHeld"/>) and nothing is written.</para>
+/// <para><b>Two alternatives for one renewal period (task 405c; uac-r2 2026-12-22).</b> A do-not-renew period carries the closed record and the
+/// ordinary open Tasks (<see cref="CreateTaskIntent.Alternative"/>). The plan never says which: IP does, at this delivery, in the RaiseRenewal
+/// handler's answer (<see cref="OutcomeApplyResult.PeriodStanding"/>). Abandoned gives the record; settled gives neither; anything else (not
+/// confirmed, held for a person, switched off) gives the open Tasks, so a renewal that may need paying always has one. The open side wins
+/// across deliveries: once one of its claims exists, verified as the engine's own and made for the run's right, the record is never created (<see cref="ChooseSideAsync"/>).
+/// When another run holds the RaiseRenewal claim, the handler is asked again for the standing (<see cref="RunIntentAsync"/>), never for a
+/// held or person-changed claim.</para>
+/// <para><b>The guards of a renewal period (task 405n; uac-r2 2026-12-22).</b> Every part of one (<see cref="RenewalTaskMember.PeriodOf"/>) passes
+/// <see cref="RenewalRightGuard"/> before its claim: one writer per right, and the plan's inputs compared with the ones of now. Other inputs: the part and
+/// the rest of its period are <see cref="IntentState.NotChosen"/> with <see cref="ExecutorCodes.RenewalSuperseded"/>
+/// (<see cref="ExecutorCodes.RenewalInputsNotComparable"/>, <see cref="ExecutorCodes.RenewalFactNotCounted"/> or
+/// <see cref="ExecutorCodes.NeighbourOutcomeUnknown"/> when they cannot be compared), and every other intent runs. While the renewal switch is off the
+/// comparison holds nothing back (<see cref="RenewalInputsReader.Decides"/>): the Tasks are created and the answer is one of <see cref="PlanExecutionResult.Reviews"/>. A
+/// finished period (IP's answer, or its row at that read) gets no Task (<see cref="ExecutorCodes.PeriodSettled"/>); one that is open already stays. Then,
+/// just before a Task's create, <see cref="RenewalPeriodTaskGuard"/> looks for the Task the period already has, the proof renews the lease, and the period's
+/// own row is read once more (<see cref="NoTaskCodeOf"/> says what it means). A lease or
+/// read that is not available stops the plan as a fault; on the final delivery the period is still owed (below). A plan with no renewal part reads nothing more and takes no lease.</para>
+/// <para><b>A check pass (task 405n; <see cref="PlanExecutionRequest.CheckPeriod"/>).</b> It is for one period: every intent that is not of it is
+/// <see cref="IntentState.NotChosen"/> with <see cref="ExecutorCodes.NotInThisPass"/>, before anything is read for it. A period that the right's reinstatements leave
+/// behind is refused as a whole, also when the plan holds nothing of it (task 405d; <see cref="RenewalRightGuard.Session.CheckPassRefusalAsync"/>, asked once before
+/// the intents): nothing of it is read, written or shown, and the code is on its intents or, without one, in the run's diagnostics. The period's claim may be another run's and
+/// stand without the period's row, so IP is asked again before any Task of the period (<see cref="AsksStandingAgain"/>). A held Task the
+/// period no longer needs is shown (<see cref="ShowItemsNotNeededAsync"/>).</para>
+/// <para><b>A Task of a period that is still held for a person (task 405n).</b> Every evaluation plans it again in place, when its plan is the one of now, and never
+/// makes it twice; a period whose Task cannot be made because a person closed its item is shown (<see cref="HeldItemAsync"/>).</para>
 /// <para><b>Partial state and compensation.</b> A permanent refusal is recorded and the loop goes on. A fault stops the loop: the failing
 /// intent's own effect is compensated and its claim (if this delivery took it) released, so the retry claims it again; intents applied before
 /// it keep their claims (the retry finds them held by this run and calls the idempotent handler again). A check that faulted in the one
-/// server create is a fault, never a refusal. Each intent's state is returned in <see cref="PlanExecutionResult.Intents"/> and
+/// server create is a fault, never a refusal. <b>A period still owed</b> (task 405c, uac-r2 2026-12-22;
+/// <see cref="OutcomeApplyResult.StillOwed"/>: IP or a record could not answer on the final delivery) does not stop the loop: its claim is released, its own
+/// Tasks are not reached, every other intent runs, and the execution then fails with IP's code. Each intent's state is returned in <see cref="PlanExecutionResult.Intents"/> and
 /// recorded on the run.</para>
 /// <para><b>A rule's tier (task 213).</b> A rule whose tier is a draft (migrated, Helios, authored) is applied with its warning
 /// (<see cref="AssuranceText.For"/>) on the row's description, so the Task shows it.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <see cref="NullPlanExecutor"/>, the seam task 401 left for this.
 /// (2) Extension: this is that seam's implementation; nothing else applies plans. (3) Cost of doing nothing: no plan is ever applied (FR-17).</para>
 /// </remarks>
-internal sealed class PlanExecutor : IPlanExecutor
+internal sealed partial class PlanExecutor : IPlanExecutor
 {
     /// <summary>The <c>sprk_event</c> description column (Multiline, 2000).</summary>
     internal const string DescriptionColumn = "sprk_description";
 
-    private const int DescriptionMaxLength = 2000;
+    internal const int DescriptionMaxLength = 2000;
 
     private readonly OutcomeHandlerRegistry _handlers;
     private readonly IEngineEventCreator _creator;
     private readonly GateSettings _settings;
+    private readonly RenewalRightGuard _renewals;
+    private readonly RenewalPeriodTaskGuard _periodTasks;
+    private readonly EngineEventWriter _writer;
+    private readonly RunRecorder _runs;
     private readonly ILogger<PlanExecutor> _logger;
 
-    public PlanExecutor(OutcomeHandlerRegistry handlers, IEngineEventCreator creator, GateSettings settings, ILogger<PlanExecutor> logger)
+    public PlanExecutor(
+        OutcomeHandlerRegistry handlers, IEngineEventCreator creator, GateSettings settings, RenewalRightGuard renewals, RenewalPeriodTaskGuard periodTasks,
+        EngineEventWriter writer, RunRecorder runs, ILogger<PlanExecutor> logger)
     {
         _handlers = handlers ?? throw new ArgumentNullException(nameof(handlers));
         _creator = creator ?? throw new ArgumentNullException(nameof(creator));
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+        _renewals = renewals ?? throw new ArgumentNullException(nameof(renewals));
+        _periodTasks = periodTasks ?? throw new ArgumentNullException(nameof(periodTasks));
+        _writer = writer ?? throw new ArgumentNullException(nameof(writer));
+        _runs = runs ?? throw new ArgumentNullException(nameof(runs));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -118,14 +507,6 @@ internal sealed class PlanExecutor : IPlanExecutor
         var route = new EngineRunRoute(EngineRunKind.Evaluation, request.RunId);
         var intents = request.Plan.Intents;
         var outcomes = new List<IntentOutcome>(intents.Count);
-
-        // Every caller of the executor passes here. The job also asks before it writes the run (EvaluateActionJobHandler.ExecuteAsync).
-        if (NeedsNewerBuild(request.Plan))
-        {
-            _logger.LogError("[RULES-EXEC] run {RunId}: the plan needs a newer build ({Code}); nothing applied.", request.RunId, ExecutorCodes.PlanNeedsNewerBuild);
-            return new PlanExecutionResult(PlanExecutionState.Failed, ExecutorCodes.PlanNeedsNewerBuild,
-                intents.Select(i => Outcome(i, GatePolicy.Effective(i, _settings), IntentState.NotReached, ExecutorCodes.PlanNeedsNewerBuild)).ToList());
-        }
 
         // Review K5: a kind outside the closed set fails the run BEFORE anything is applied (never part way through the plan).
         for (var index = 0; index < intents.Count; index++)
@@ -142,6 +523,62 @@ internal sealed class PlanExecutor : IPlanExecutor
             return new PlanExecutionResult(PlanExecutionState.Failed, ExecutorCodes.UnknownKind, outcomes);
         }
 
+        // Task 405c: a do-not-pay record with no open alternative (or the reverse) leaves nobody to choose for: refused before anything is applied.
+        if (AlternativeMissing(intents) is { } lone)
+        {
+            _logger.LogError("[RULES-EXEC] run {RunId}: intent {IntentId} is one side of a renewal period whose other side is not in the plan ({Code}); nothing applied.",
+                request.RunId, intents[lone].IntentId, ExecutorCodes.AlternativeMissing);
+            for (var each = 0; each < intents.Count; each++)
+            {
+                outcomes.Add(Outcome(intents[each], GatePolicy.Effective(intents[each], _settings),
+                    each == lone ? IntentState.Failed : IntentState.NotReached, each == lone ? ExecutorCodes.AlternativeMissing : null));
+            }
+
+            return new PlanExecutionResult(PlanExecutionState.Failed, ExecutorCodes.AlternativeMissing, outcomes);
+        }
+
+        // Task 405a (uac-r2 pass 2 F1): a renewal period IP refused for good takes its own Tasks with it. The CycleSchedule evaluator emits a
+        // period's RaiseRenewal intent before its Tasks (member keys "{period}/instruction", "/due", "/grace"); each later intent of the same
+        // rule under that period is refused with the period's code and never claimed or created. Task 405c: a period still owed after the final
+        // delivery holds its Tasks back the same way (NotReached), whichever of its alternatives they are.
+        List<(string RuleKey, string Prefix, string Code, IntentState State)>? blockedPeriods = null;
+
+        // Task 405c: the code of the first intent still owed. The loop goes on, and the execution then fails with it.
+        string? owedCode = null;
+
+        // Task 405c: what IP said at this delivery about each period, and the side chosen from it (once per period and delivery).
+        var answers = new Dictionary<(string RuleKey, string Period), PeriodAnswer>();
+        var choices = new Dictionary<(string RuleKey, string Period), PeriodChoice>();
+
+        // Task 405n: the renewal periods a person is shown, once each per reason.
+        List<RunDiagnostic>? reviews = null;
+
+        // Task 405n: one use of the renewal guard for the whole plan; it holds the right's lease from the first renewal part to the end.
+        await using var renewals = _renewals.Begin(request);
+
+        // Task 405d: asked once, for the check pass's own period, whether or not the plan holds an intent of it. The period's last term is known from the plan
+        // only; without its RaiseRenewal intent the period itself is asked for.
+        string? checkRefusal = null, checkUnread = null;
+        if (request.CheckPeriod is { } asked && RenewalTaskMember.AnyPeriodOf(asked.Period) is { } checkedPeriod)
+        {
+            try
+            {
+                checkRefusal = await renewals.CheckPassRefusalAsync(
+                    checkedPeriod, intents.OfType<RaiseRenewalIntent>().FirstOrDefault(asked.Covers)?.ThroughPeriodNumber ?? checkedPeriod, ct).ConfigureAwait(false);
+            }
+            catch (RenewalGuardUnavailableException unavailable)
+            {
+                checkUnread = unavailable.Code;
+            }
+
+            if (checkRefusal is not null && !intents.Any(asked.Covers))
+            {
+                // No intent carries the code, so the run says it of the period. As for an intent, only a period that cannot be told asks for a person.
+                reviews = [new RunDiagnostic(RunDiagnostics.RenewalPeriodReviewKind,
+                    checkRefusal == ExecutorCodes.PeriodOutcomeUnknown ? RunDiagnosticSeverity.Review : RunDiagnosticSeverity.Info, MemberKey: asked.Period, Code: checkRefusal)];
+            }
+        }
+
         for (var index = 0; index < intents.Count; index++)
         {
             ct.ThrowIfCancellationRequested();
@@ -149,36 +586,345 @@ internal sealed class PlanExecutor : IPlanExecutor
             var (_, handler) = _handlers.Resolve(intent.Kind);
             var gate = GatePolicy.Effective(intent, _settings);
 
+            // Task 405n: a check pass is for one period. Before anything that reads or writes.
+            if (request.CheckPeriod is { } only && !only.Covers(intent))
+            {
+                outcomes.Add(Outcome(intent, gate, IntentState.NotChosen, ExecutorCodes.NotInThisPass));
+                continue;
+            }
+
+            // Task 405d: and never for a period the right's reinstatements leave behind. Nothing of it is read, written or shown.
+            if (checkUnread is not null)
+            {
+                outcomes.Add(Outcome(intent, gate, IntentState.Failed, checkUnread));
+                return Stop(intents, index, outcomes, checkUnread, reviews);
+            }
+
+            if (checkRefusal is not null)
+            {
+                outcomes.Add(Outcome(intent, gate, IntentState.Refused, checkRefusal));
+                continue;
+            }
+
+            if (blockedPeriods?.FirstOrDefault(p => string.Equals(p.RuleKey, intent.Rule.RuleKey, StringComparison.Ordinal)
+                                                     && intent.MemberKey.StartsWith(p.Prefix, StringComparison.Ordinal)) is { Code: { } periodCode, State: var periodState })
+            {
+                outcomes.Add(Outcome(intent, gate, periodState, periodCode));
+                continue;
+            }
+
+            if (SideOf(intent) is { } side)
+            {
+                var period = (intent.Rule.RuleKey, PeriodOf(intent.MemberKey)!);
+                if (!choices.TryGetValue(period, out var choice))
+                {
+                    if (await ChooseSideAsync(request, period, answers.GetValueOrDefault(period), ct).ConfigureAwait(false) is not { } chosen)
+                    {
+                        outcomes.Add(Outcome(intent, gate, IntentState.Failed, ExecutorCodes.ClaimFault));
+                        return Stop(intents, index, outcomes, owedCode ?? ExecutorCodes.ClaimFault, reviews);
+                    }
+
+                    choices[period] = choice = chosen;
+                }
+
+                if (choice.Side != side)
+                {
+                    outcomes.Add(Outcome(intent, gate, IntentState.NotChosen, choice.Code));
+                    continue;
+                }
+            }
+
             if (handler is null)
             {
+                if (intent is RaiseRenewalIntent)
+                    answers[(intent.Rule.RuleKey, intent.MemberKey)] = new PeriodAnswer(null, SwitchedOff: true);
                 outcomes.Add(Outcome(intent, gate, IntentState.HeldNoHandler, ExecutorCodes.HandlerNotAvailable));
                 continue;
             }
 
-            var (failed, outcome) = await RunIntentAsync(request, route, intent, gate, handler, ct).ConfigureAwait(false);
+            RenewalWriteProof? proof = null;
+            IntentRun? held = null;
+            if (RenewalTaskMember.PeriodOf(intent) is { } renewalPeriod)
+            {
+                var isTask = intent is not RaiseRenewalIntent;
+                var periodKey = isTask ? PeriodOf(intent.MemberKey)! : intent.MemberKey;
+                RenewalPass pass;
+                try
+                {
+                    // A period IP says is settled gets no Task, whatever kind of plan it is: no read is needed for it.
+                    pass = isTask && answers.GetValueOrDefault((intent.Rule.RuleKey, periodKey)) is { Standing: IpRenewalPeriodStanding.Settled }
+                        ? new RenewalPass(null, new RenewalInputsNow(IpRenewalPeriodRowState.Finished, RenewalInputsAnswer.Equal))
+                        : await renewals.PassAsync(intent.Rule.RuleKey, renewalPeriod, [], ct).ConfigureAwait(false);
+                }
+                catch (RenewalGuardUnavailableException unavailable)
+                {
+                    outcomes.Add(Outcome(intent, gate, IntentState.Failed, unavailable.Code));
+                    if (!request.FinalDelivery)
+                        return Stop(intents, index, outcomes, owedCode ?? unavailable.Code, reviews);
+
+                    // The period is still owed after the last delivery: the rest of the plan runs, then the execution fails (task 405c's rule).
+                    owedCode ??= unavailable.Code;
+                    (blockedPeriods ??= []).Add((intent.Rule.RuleKey, periodKey + "/", unavailable.Code, IntentState.NotReached));
+                    continue;
+                }
+
+                if (isTask && NoTaskCodeOf(request, intent, pass.Row) is { } noTask)
+                {
+                    outcomes.Add(Outcome(intent, gate, IntentState.NotChosen, noTask));
+                    continue;
+                }
+
+                if (ReviewOf(pass, intent.Rule.RuleKey, periodKey) is { } review && reviews?.Exists(r => r.RuleKey == review.RuleKey && r.MemberKey == review.MemberKey && r.Code == review.Code) != true)
+                    (reviews ??= []).Add(review);
+
+                if (pass.Now.ActionCode is { } notOfTheRight)
+                {
+                    held = ActionNotAboutTheRight(request, intent, gate, notOfTheRight, reviews ??= []);
+                }
+                else if (pass.Proof is null)
+                {
+                    var why = pass.Row == IpRenewalPeriodRowState.UnknownOutcome ? ExecutorCodes.PeriodOutcomeUnknown : CodeOf(pass.Inputs);
+                    outcomes.Add(Outcome(intent, gate, IntentState.NotChosen, why));
+                    (blockedPeriods ??= []).Add((intent.Rule.RuleKey, periodKey + "/", why, IntentState.NotChosen));
+                    continue;
+                }
+
+                proof = pass.Proof;
+
+                // Task 405n: the period's Task may still be held for a person. Asked now, under the lease that pass took.
+                if (held is null && intent is CreateTaskIntent { ClosedOutcome: null } planned)
+                    held = await HeldItemAsync(request, route, planned, gate, renewals, renewalPeriod, pass.Now,
+                        choices.GetValueOrDefault((planned.Rule.RuleKey, periodKey)), reviews ??= [], ct).ConfigureAwait(false);
+            }
+
+            var (failed, outcome, standing, owed) = held ?? await RunIntentAsync(request, route, intent, gate, handler, proof, reviews ??= [], ct).ConfigureAwait(false);
             outcomes.Add(outcome);
+            if (intent is RaiseRenewalIntent)
+                answers[(intent.Rule.RuleKey, intent.MemberKey)] = new PeriodAnswer(standing, SwitchedOff: false);
+            if (proof is not null && owed is not null)
+                (blockedPeriods ??= []).Add((intent.Rule.RuleKey, (intent is RaiseRenewalIntent ? intent.MemberKey : PeriodOf(intent.MemberKey)) + "/", owed, IntentState.NotReached));
+            else if (intent is RaiseRenewalIntent && outcome.State == nameof(IntentState.Refused))
+                (blockedPeriods ??= []).Add((intent.Rule.RuleKey, intent.MemberKey + "/", outcome.Code ?? ExecutorCodes.ClaimRefused, IntentState.Refused));
+            owedCode ??= owed;
             if (failed)
-                return Stop(intents, index, outcomes, outcome.Code ?? ExecutorCodes.HandlerFault);
+                return Stop(intents, index, outcomes, owed ?? owedCode ?? outcome.Code ?? ExecutorCodes.HandlerFault, reviews, theRest: owed);
+        }
+
+        owedCode ??= checkUnread;
+        if (request.CheckPeriod is not null && checkRefusal is null && owedCode is null)
+            owedCode = await ShowItemsNotNeededAsync(request, renewals, choices, outcomes, reviews ??= [], ct).ConfigureAwait(false);
+
+        if (reviews is { Count: 0 })
+            reviews = null;
+        if (owedCode is not null)
+        {
+            _logger.LogWarning("[RULES-EXEC] run {RunId}: {Count} intents executed and at least one is still owed ({Code}); the execution fails.",
+                request.RunId, intents.Count, owedCode);
+            return new PlanExecutionResult(PlanExecutionState.Failed, owedCode, outcomes, reviews);
         }
 
         _logger.LogInformation("[RULES-EXEC] run {RunId}: {Count} intents executed.", request.RunId, intents.Count);
-        return new PlanExecutionResult(PlanExecutionState.Executed, null, outcomes);
+        return new PlanExecutionResult(PlanExecutionState.Executed, null, outcomes, reviews);
+    }
+
+    /// <summary>What IP said about a period at this delivery: its standing (null: no answer), or that nobody asked because the handler is off.</summary>
+    private sealed record PeriodAnswer(IpRenewalPeriodStanding? Standing, bool SwitchedOff);
+
+    /// <summary>The side of a period this delivery creates (null: neither) and the code that says why.</summary>
+    private sealed record PeriodChoice(PlanAlternative? Side, string Code);
+
+    /// <summary>
+    /// How one intent ended: whether the run must stop (a fault), its outcome, for a RaiseRenewal intent IP's answer about its period, and the
+    /// code when the intent is still owed (<see cref="OutcomeApplyResult.StillOwed"/>, or a claim whose row is gone on the final delivery: the
+    /// loop goes on, then the execution fails). Both, stopped and owed: every later intent of the plan is owed with that code too
+    /// (<see cref="ActionNotAboutTheRight"/>), and it is the code of the execution, whatever was owed before.
+    /// </summary>
+    private readonly record struct IntentRun(bool Failed, IntentOutcome Outcome, IpRenewalPeriodStanding? Standing, string? OwedCode)
+    {
+        public static implicit operator IntentRun((bool Failed, IntentOutcome Outcome) run) => new(run.Failed, run.Outcome, null, null);
     }
 
     /// <summary>
-    /// Whether <paramref name="plan"/> holds a Task this build must not create: one side of a renewal period's two alternatives
-    /// (<see cref="CreateTaskIntent.Alternative"/>, of which one side at most is created) or a Task created closed
-    /// (<see cref="CreateTaskIntent.ClosedOutcome"/>). The build that writes such plans also executes them, and its change removes this check.
+    /// The side an intent is on, or null when it is no alternative. A Task planned closed is the record side whatever its mark says, so a plan
+    /// that lost the mark cannot slip past <see cref="AlternativeMissing"/>.
     /// </summary>
-    internal static bool NeedsNewerBuild(OutcomePlan plan) =>
-        plan.Intents.OfType<CreateTaskIntent>().Any(t => t.Alternative is not null || t.ClosedOutcome is not null);
+    private static PlanAlternative? SideOf(PlanIntent intent) => intent is not CreateTaskIntent task
+        ? null
+        : task.ClosedOutcome is not null ? PlanAlternative.DoNotPayRecord : task.Alternative;
 
-    /// <summary>One intent: claim, then apply at its gate. Returns whether the run must stop (a fault) and the intent's outcome.</summary>
-    private async Task<(bool Failed, IntentOutcome Outcome)> RunIntentAsync(
-        PlanExecutionRequest request, EngineRunRoute route, PlanIntent intent, ContentGate gate, IOutcomeHandler handler, CancellationToken ct)
+    /// <summary>The period a cycle Task's member key names (<c>period:3</c> of <c>period:3/due</c>), its RaiseRenewal intent's own member key; null when it names none.</summary>
+    internal static string? PeriodOf(string memberKey) => memberKey.LastIndexOf('/') is var slash and > 0 ? memberKey[..slash] : null;
+
+    /// <summary>Whether two member keys are Tasks of one renewal period (task 405c; recalculation asks it too).</summary>
+    internal static bool SamePeriod(string a, string b) => PeriodOf(a) is { } period && string.Equals(period, PeriodOf(b), StringComparison.Ordinal);
+
+    /// <summary>The first intent that is one side of a period whose other side the plan does not hold, or null.</summary>
+    private static int? AlternativeMissing(IReadOnlyList<PlanIntent> intents)
+    {
+        for (var index = 0; index < intents.Count; index++)
+        {
+            var intent = intents[index];
+            if (SideOf(intent) is { } side
+                && !intents.Any(other => SideOf(other) is { } otherSide && otherSide != side
+                                         && string.Equals(other.Rule.RuleKey, intent.Rule.RuleKey, StringComparison.Ordinal)
+                                         && SamePeriod(other.MemberKey, intent.MemberKey)))
+            {
+                return index;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>The code of an answer about the plan's inputs that is not "equal".</summary>
+    internal static string CodeOf(RenewalInputsAnswer inputs) => inputs switch
+    {
+        RenewalInputsAnswer.NotComparable => ExecutorCodes.RenewalInputsNotComparable,
+        RenewalInputsAnswer.NotComputable => ExecutorCodes.RenewalInputsUnavailable,
+        RenewalInputsAnswer.FactNotCounted => ExecutorCodes.RenewalFactNotCounted,
+        RenewalInputsAnswer.NeighbourUnknown => ExecutorCodes.NeighbourOutcomeUnknown,
+        _ => ExecutorCodes.RenewalSuperseded,
+    };
+
+    /// <summary>
+    /// What a person is shown of one pass, with the rule, the fact's name and the ids of the rows where there are any: every answer but "equal" for a write that goes
+    /// on without the comparison (the renewal switch is off), and the two answers whose rule, fact or rows a person must know. Null: nothing beyond the intent's code.
+    /// </summary>
+    private static RunDiagnostic? ReviewOf(RenewalPass pass, string ruleKey, string period)
+    {
+        var (_, inputs, fact, rows, _) = pass.Now;
+        if (inputs == RenewalInputsAnswer.Equal || (pass.Proof is null && inputs is not (RenewalInputsAnswer.FactNotCounted or RenewalInputsAnswer.NeighbourUnknown)))
+            return null;
+        return new RunDiagnostic(pass.Proof is null ? RunDiagnostics.RenewalPeriodReviewKind : RunDiagnostics.RenewalInputsReviewKind, RunDiagnosticSeverity.Review,
+            fact?.RuleKey ?? ruleKey, period, fact is null ? null : [fact.Fact], Code: CodeOf(inputs), RowIds: rows);
+    }
+
+    /// <summary>
+    /// THE one place that says whether what the period's own row holds (<paramref name="row"/>) keeps a Task of the period from being created, and with which
+    /// code; null: it does not (uac-r2 2026-12-22). Only a trusted row says "finished"; an untrusted one, or an outcome this build does not know, is neither
+    /// finished nor open. A standing abandonment counts as finished for an ordinary plan. For a plan that carries the period's two alternatives it does not:
+    /// <see cref="ChooseSideAsync"/> has then chosen the side from IP's answer at this delivery, the record only when IP confirmed the abandonment and W5's
+    /// record of it, and the open Tasks when it did not (the instruction was withdrawn, the scope is Monitor only, or there is no intact Decision Record).
+    /// </summary>
+    private static string? NoTaskCodeOf(PlanExecutionRequest request, PlanIntent task, IpRenewalPeriodRowState row) => row switch
+    {
+        IpRenewalPeriodRowState.StandingAbandoned when CarriesAlternatives(request.Plan, task.Rule.RuleKey, PeriodOf(task.MemberKey)!) => null,
+        _ => CodeOf(row),
+    };
+
+    /// <summary>
+    /// The code of a period whose own row does not say it is still open (<paramref name="row"/>): finished, abandoned, or not to be told; null when it has no row
+    /// or an open one. A recalculation's rollback restores no date of such a period (task 405n, slice 2b).
+    /// </summary>
+    internal static string? CodeOf(IpRenewalPeriodRowState row) => row switch
+    {
+        IpRenewalPeriodRowState.NoRow or IpRenewalPeriodRowState.Open => null,
+        IpRenewalPeriodRowState.StandingAbandoned => ExecutorCodes.PeriodStandingAbandoned,
+        IpRenewalPeriodRowState.Untrusted => ExecutorCodes.PeriodRowUntrusted,
+        IpRenewalPeriodRowState.UnknownOutcome => ExecutorCodes.PeriodOutcomeUnknown,
+        _ => ExecutorCodes.PeriodSettled,
+    };
+
+    /// <summary>
+    /// Whether the plan holds the two alternatives of a rule's <paramref name="period"/> (one side alone is refused before anything runs). The confirmation of a
+    /// held item asks it of the item's own plan (<see cref="HeldRenewalItem"/>).
+    /// </summary>
+    internal static bool CarriesAlternatives(OutcomePlan plan, string ruleKey, string period) => plan.Intents.Any(i =>
+        SideOf(i) is not null && string.Equals(i.Rule.RuleKey, ruleKey, StringComparison.Ordinal) && string.Equals(PeriodOf(i.MemberKey), period, StringComparison.Ordinal));
+
+    /// <summary>
+    /// The side of a period this delivery creates (uac-r2's table; see the class remarks). Null when a claim of the open side could not be read:
+    /// the run is retried and neither side is created. The open side is looked up only when IP confirmed the abandonment, the one answer it can
+    /// overrule. A claim nobody can verify as the engine's own does not count (task 405a), and neither does one that was made for another right than the run's
+    /// (task 405ag): an intent id names the Action, not the right, and another right's open Task says nothing about this right's period.
+    /// </summary>
+    private async Task<PeriodChoice?> ChooseSideAsync(PlanExecutionRequest request, (string RuleKey, string Period) period, PeriodAnswer? answer, CancellationToken ct)
+    {
+        PeriodChoice choice;
+        if (answer is { SwitchedOff: true })
+        {
+            choice = new PeriodChoice(PlanAlternative.OpenTasks, ExecutorCodes.PeriodHeldBySwitch);
+        }
+        else if (answer is { Standing: IpRenewalPeriodStanding.Settled })
+        {
+            choice = new PeriodChoice(null, ExecutorCodes.PeriodSettled);
+        }
+        else if (answer is { Standing: IpRenewalPeriodStanding.StandingAbandoned })
+        {
+            var openExists = false;
+            try
+            {
+                foreach (var open in request.Plan.Intents.Where(i => SideOf(i) == PlanAlternative.OpenTasks
+                             && string.Equals(i.Rule.RuleKey, period.RuleKey, StringComparison.Ordinal)
+                             && string.Equals(PeriodOf(i.MemberKey), period.Period, StringComparison.Ordinal)))
+                {
+                    openExists |= await _creator.FindClaimAsync(open.IntentId, ct).ConfigureAwait(false) is { Verified: true, RightId: { } claimed } && claimed == request.RightId;
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                _logger.LogWarning("[RULES-EXEC] run {RunId}: the open Tasks of {MemberKey} could not be read ({ExceptionType}); neither side is created.",
+                    request.RunId, period.Period, ex.GetType().Name);
+                return null;
+            }
+
+            choice = openExists
+                ? new PeriodChoice(PlanAlternative.OpenTasks, ExecutorCodes.PeriodOpenSideKept)
+                : new PeriodChoice(PlanAlternative.DoNotPayRecord, ExecutorCodes.PeriodAbandoned);
+        }
+        else
+        {
+            choice = new PeriodChoice(PlanAlternative.OpenTasks, ExecutorCodes.PeriodNotConfirmed);
+        }
+
+        _logger.Log(answer is { SwitchedOff: false, Standing: IpRenewalPeriodStanding.StandingAbandoned } ? LogLevel.Information : LogLevel.Warning,
+            RulesExecutionEvents.RenewalPeriodAlternative,
+            "[RULES-EXEC] run {RunId}: right {RightId}, rule {RuleKey}, {MemberKey}: side {Side} ({Code}).",
+            request.RunId, request.RightId, period.RuleKey, period.Period, choice.Side?.ToString() ?? "None", choice.Code);
+        return choice;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="raise"/>'s period carries alternatives, or is the one a check pass is for (task 405n, G3: the claim may stand without the period's
+    /// row), and its claim, held by another run, is one this delivery may ask IP under
+    /// again: applied by the engine (a held item's effect never happened), changed by nobody since (task 405a: such a claim is never resumed) and
+    /// about this run's right (uac-r2 2026-12-22: an intent id names the Action, not the right, so the claim's own right is compared).
+    /// </summary>
+    private static bool AsksStandingAgain(PlanExecutionRequest request, PlanIntent raise, EngineClaimHolder? holder) =>
+        raise is RaiseRenewalIntent
+        && holder is { Resumable: true, ConfirmationState: (int)EngineConfirmationState.AutoCreated, RightId: { } claimed }
+        && claimed == request.RightId
+        && (request.CheckPeriod is not null || CarriesAlternatives(request.Plan, raise.Rule.RuleKey, raise.MemberKey));
+
+    /// <summary>
+    /// One intent: claim, then apply at its gate. Returns whether the run must stop (a fault), the intent's outcome and IP's answer about its period.
+    /// <paramref name="proof"/> is the renewal guard's, for a part of a renewal period: used by the Task's create here, or by the raise. What a person has to look at is
+    /// added to <paramref name="reviews"/>.
+    /// </summary>
+    private async Task<IntentRun> RunIntentAsync(
+        PlanExecutionRequest request, EngineRunRoute route, PlanIntent intent, ContentGate gate, IOutcomeHandler handler, RenewalWriteProof? proof,
+        List<RunDiagnostic> reviews, CancellationToken ct)
     {
         var mode = ModeOf(gate, handler);
+        if (mode != OutcomeApplyMode.Apply && intent is CreateTaskIntent { ClosedOutcome: not null })
+        {
+            // Task 405c: never an open row for a Task the plan creates closed (a held item is open work, and confirming it makes an open Task).
+            _logger.LogWarning("[RULES-EXEC] run {RunId}: intent {IntentId} is planned closed, and its gate {Gate} holds it for a person ({Code}); nothing written.",
+                request.RunId, intent.IntentId, gate, ExecutorCodes.ClosedRecordHeld);
+            return (false, Outcome(intent, gate, IntentState.Refused, ExecutorCodes.ClosedRecordHeld));
+        }
+
         var context = new OutcomeContext(request, intent, gate, route);
+
+        Guid? lookalike = null;
+        if (intent is CreateTaskIntent renewalTask && RenewalTaskMember.PeriodOf(intent) is { } period)
+        {
+            // Task 405n, in this order just before the create: the Task the period already has, the lease, renewed by using the proof, then the period's row.
+            var before = await BeforePeriodTaskAsync(request, renewalTask, period, held: null, proof, ct).ConfigureAwait(false);
+            if (EndOf(request, renewalTask, gate, before, reviews) is { } ended)
+                return ended;
+            lookalike = before.Found.LookalikeId;
+        }
 
         EngineEventCreateResult claim;
         EngineClaimHolder? holder = null;
@@ -187,6 +933,13 @@ internal sealed class PlanExecutor : IPlanExecutor
             // Review F4-1 (ADR-041): a held gate's row is a confirmation or review item built here, never the handler's Task.
             var columns = mode is null ? HeldItemColumns(intent, gate) : handler.ClaimColumns(context);
             var create = ClaimOf(request, intent, gate, mode, columns, _settings);
+
+            // Task 405ag: the Action's right, read again just before the write. A part of a renewal period has the answer of its own pass (the proof).
+            if (proof is null && (await _renewals.ReadRunActionAsync(request, ct).ConfigureAwait(false)).Code is { } notOfTheRight)
+            {
+                return ActionNotAboutTheRight(request, intent, gate, notOfTheRight, reviews);
+            }
+
             claim = await _creator.CreateAsync(route, create, request.CorrelationId, ct).ConfigureAwait(false);
             if (claim.Outcome == EngineEventCreateOutcome.ClaimHeld)
                 holder = await _creator.FindClaimAsync(intent.IntentId, ct).ConfigureAwait(false); // review F1-3: inside the try
@@ -214,39 +967,196 @@ internal sealed class PlanExecutor : IPlanExecutor
             case EngineEventCreateOutcome.Refused:
                 return (false, Outcome(intent, gate, IntentState.Refused, claim.Code ?? ExecutorCodes.ClaimRefused));
 
+            case EngineEventCreateOutcome.ClaimHeld when holder is null:
+                // Task 405c: no row holds the claim any more (a person deleted it after the create's answer), so the intent is not done: retried
+                // like any claim fault; on the final delivery still owed (the plan goes on, then the execution fails).
+                _logger.LogWarning("[RULES-EXEC] run {RunId}: intent {IntentId}: its claim was held and its row is gone ({Code}); nothing applied.",
+                    request.RunId, intent.IntentId, ExecutorCodes.ClaimFault);
+                return new IntentRun(!request.FinalDelivery, Outcome(intent, gate, IntentState.Failed, ExecutorCodes.ClaimFault), null,
+                    request.FinalDelivery ? ExecutorCodes.ClaimFault : null);
+
+            case EngineEventCreateOutcome.ClaimHeld when holder is { Verified: false }:
+                // Task 405a (uac-r2 pass 1): claim holders are verified like run rows. One that is not is refused, logged and counted.
+                _logger.LogWarning(RulesExecutionEvents.ClaimHolderUnverified,
+                    "[RULES-EXEC] run {RunId}: intent {IntentId}: claim holder {EventId} is not verified ({Code}); nothing applied.",
+                    request.RunId, intent.IntentId, holder.EventId, ExecutorCodes.ClaimHolderUnverified);
+                return (false, Outcome(intent, gate, IntentState.Refused, ExecutorCodes.ClaimHolderUnverified));
+
+            case EngineEventCreateOutcome.ClaimHeld when holder!.RightId is { } claimed && claimed != request.RightId:
+                // Task 405ag (uac-r2, 2026-12-25): the row was made for another right, so the run's right has nothing of this intent: never "already applied". No other
+                // key is made. For every kind of intent; an open row and a closed one alike.
+                _logger.LogWarning("[RULES-EXEC] run {RunId}: intent {IntentId}: claim holder {EventId} was made for another right ({Code}); nothing applied.",
+                    request.RunId, intent.IntentId, holder.EventId, ExecutorCodes.ClaimOfAnotherRight);
+                reviews.Add(new RunDiagnostic(RunDiagnostics.RenewalPeriodReviewKind, RunDiagnosticSeverity.Review, intent.Rule.RuleKey, intent.MemberKey,
+                    Code: ExecutorCodes.ClaimOfAnotherRight, RowIds: [holder.EventId]));
+                return (false, Outcome(intent, gate, IntentState.NotChosen, ExecutorCodes.ClaimOfAnotherRight, holder.EventId));
+
             case EngineEventCreateOutcome.ClaimHeld:
-                var ours = holder?.RunId is { } runId && string.Equals(runId, request.RunId.ToString("D"), StringComparison.OrdinalIgnoreCase);
+                var ours = holder!.RunId is { } runId && string.Equals(runId, request.RunId.ToString("D"), StringComparison.OrdinalIgnoreCase);
+
+                // Task 405a (uac-r2 ruling on modifiedby): this run's holder, changed by a person since (an engine Task whose due date was
+                // moved), is AlreadyApplied: never resumed, its id never reused, its content never read.
+                if (ours && !holder.Resumable)
+                    return (false, Outcome(intent, gate, IntentState.AlreadyApplied, null, holder.EventId));
+
+                // Task 405c: another run raised this do-not-renew period, so this delivery has no answer of its own about it, and the record needs
+                // one read now. Task 405n (G3): and a check pass, before any Task of its period. W3 is asked again through its one handler (idempotent on the
+                // period), with this pass's own proof; the claim stays the other run's.
+                if (!ours && mode == OutcomeApplyMode.Apply && AsksStandingAgain(request, intent, holder))
+                {
+                    var asked = await ApplyAsync(request, route, context with { ClaimEventId = holder.EventId }, handler, mode.Value, proof, ownsClaim: false, ct).ConfigureAwait(false);
+                    return asked.Outcome.State == nameof(IntentState.Applied)
+                        ? asked with { Outcome = Outcome(intent, gate, IntentState.AlreadyApplied, null, holder.EventId) }
+                        : asked;
+                }
+
                 if (!ours || mode is null)
-                    return (false, Outcome(intent, gate, ours ? HeldState(gate, mode) : IntentState.AlreadyApplied, null, holder?.EventId ?? claim.EventId));
+                    return (false, Outcome(intent, gate, ours ? HeldState(gate, mode) : IntentState.AlreadyApplied, null, holder.EventId));
 
                 // Another delivery of THIS run holds the claim (every delivery of a run has the same run id): an earlier delivery that
                 // stopped, or a concurrent duplicate. Apply again (handlers are idempotent on the intent id), but never compensate or
                 // release: the claim and its effect are the other delivery's (review F1-1).
-                return await ApplyAsync(request, route, context with { ClaimEventId = holder!.EventId }, handler, mode.Value, ownsClaim: false, ct).ConfigureAwait(false);
+                return await ApplyAsync(request, route, context with { ClaimEventId = holder.EventId }, handler, mode.Value, proof, ownsClaim: false, ct).ConfigureAwait(false);
 
             default:
-                if (mode is null)
-                    return (false, Outcome(intent, gate, HeldState(gate, mode), null, claim.EventId));
-                return await ApplyAsync(request, route, context with { ClaimEventId = claim.EventId }, handler, mode.Value, ownsClaim: true, ct).ConfigureAwait(false);
+                var created = mode is null
+                    ? (false, Outcome(intent, gate, HeldState(gate, mode), null, claim.EventId))
+                    : await ApplyAsync(request, route, context with { ClaimEventId = claim.EventId }, handler, mode.Value, proof, ownsClaim: true, ct).ConfigureAwait(false);
+                return lookalike is not null && !created.Failed && created.Outcome is { Code: null } made
+                    ? created with { Outcome = made with { Code = ExecutorCodes.PeriodTaskLookalike, LookalikeEventId = lookalike } }
+                    : created;
         }
+    }
+
+    /// <summary>
+    /// How <paramref name="task"/> ends when <see cref="BeforePeriodTaskAsync"/> says that it is not written now; null: it is written. Every Task whose source Action is about
+    /// another right now, or about none, is added to <paramref name="reviews"/>, once in a run (task 405ag). "No right any more" is said before the row is judged by its
+    /// type, and before a row that is not verified.
+    /// </summary>
+    private IntentRun? EndOf(
+        PlanExecutionRequest request, CreateTaskIntent task, ContentGate gate, (string? Code, string? NotCreated, PeriodTaskLookup Found) before, List<RunDiagnostic> reviews)
+    {
+        if (before.Code is { } code)
+            return NotNow(request, task, gate, code);
+        if (before.NotCreated is { } notCreated)
+            return (false, Outcome(task, gate, IntentState.NotChosen, notCreated));
+        var toShow = before.Found.ToShow ?? [];
+        foreach (var row in toShow)
+            ShowOnce(request, row.Own, row.Code, reviews);
+        if (before.Found.ExistingId is null && toShow.FirstOrDefault(r => r.Code == ExecutorCodes.ActionWithoutRight) is { Own: { } withoutRight })
+            return (false, Outcome(task, gate, IntentState.NotChosen, ExecutorCodes.ActionWithoutRight) with { LookalikeEventId = withoutRight.EventId });
+        if (before.Found.UnprovenId is { } unproven)
+            return (false, Outcome(task, gate, IntentState.NotChosen, ExecutorCodes.PeriodTaskUnproven) with { LookalikeEventId = unproven });
+        if (before.Found.OtherTypeId is { } otherType)
+            return (false, Outcome(task, gate, IntentState.NotChosen, ExecutorCodes.PeriodTaskOtherType) with { LookalikeEventId = otherType });
+        if (before.Found.ExistingId is { } existing)
+            return (false, Outcome(task, gate, IntentState.AlreadyApplied, toShow.FirstOrDefault(r => r.Own.EventId == existing).Code ?? ExecutorCodes.PeriodTaskExists, existing));
+        return null;
+    }
+
+    /// <summary>A Task that cannot be decided now: the run is retried, and on the final delivery the Task is still owed while the rest of the plan runs.</summary>
+    private static IntentRun NotNow(PlanExecutionRequest request, PlanIntent intent, ContentGate gate, string code, Guid? eventId = null) =>
+        new(!request.FinalDelivery, Outcome(intent, gate, IntentState.Failed, code, eventId), null, request.FinalDelivery ? code : null);
+
+    /// <summary>
+    /// Task 405n: what comes just before a renewal Task's create, or before its held item (<paramref name="held"/>) is planned again. The Task the period already has
+    /// (<see cref="RenewalPeriodTaskGuard"/>), read again every time, then the proof, which renews the lease, then the period's own row, last. <c>Code</c>: one of them could
+    /// not be said now, and nothing is created. <c>NotCreated</c>: the row says why this Task is not created (<see cref="NoTaskCodeOf"/>), or the item not updated
+    /// (<see cref="EndedForHeldItem"/>).
+    /// </summary>
+    private async Task<(string? Code, string? NotCreated, PeriodTaskLookup Found)> BeforePeriodTaskAsync(
+        PlanExecutionRequest request, CreateTaskIntent task, int period, HeldUpdate? held, RenewalWriteProof? proof, CancellationToken ct)
+    {
+        PeriodTaskLookup found;
+        try
+        {
+            found = await _periodTasks.FindAsync(request, task, held?.ItemId, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("[RULES-EXEC] run {RunId}: the period's Tasks could not be read before intent {IntentId} ({ExceptionType}); nothing created.",
+                request.RunId, task.IntentId, ex.GetType().Name);
+            return (ExecutorCodes.PeriodTasksUnread, null, default);
+        }
+
+        if (found.ExistingId is not null)
+        {
+            _logger.LogInformation("[RULES-EXEC] run {RunId}: intent {IntentId}: the period has this Task already, {EventId} ({Code}).",
+                request.RunId, task.IntentId, found.ExistingId, ExecutorCodes.PeriodTaskExists);
+            return (null, null, found);
+        }
+
+        if (found.UnprovenId is not null)
+        {
+            _logger.LogWarning(
+                "[RULES-EXEC] run {RunId}: intent {IntentId}: Task {EventId} is of the same member and cannot be confirmed as the period's ({Code}); nothing created.",
+                request.RunId, task.IntentId, found.UnprovenId, ExecutorCodes.PeriodTaskUnproven);
+            return (null, null, found);
+        }
+
+        if (found.OtherTypeId is not null)
+        {
+            _logger.LogWarning(
+                "[RULES-EXEC] run {RunId}: intent {IntentId}: Task {EventId} is the same rule's for the same member and has another Task type ({Code}); nothing created.",
+                request.RunId, task.IntentId, found.OtherTypeId, ExecutorCodes.PeriodTaskOtherType);
+            return (null, null, found);
+        }
+
+        try
+        {
+            _ = await (proof ?? throw new InvalidOperationException("A renewal Task is created only with the guard's proof."))
+                .SpendAsync(request.RightId, request.RunId, task.Rule.RuleKey, period, ct).ConfigureAwait(false);
+            var row = await proof.ReadPeriodRowAsync(ct).ConfigureAwait(false);
+            if ((held is { } item ? EndedForHeldItem(request, task.Rule.RuleKey, PeriodOf(task.MemberKey)!, item.Choice, row) : NoTaskCodeOf(request, task, row)) is { } noTask)
+            {
+                _logger.LogInformation("[RULES-EXEC] run {RunId}: intent {IntentId}: the period's row keeps this Task from being created ({Code}).",
+                    request.RunId, task.IntentId, noTask);
+                return (null, noTask, default);
+            }
+        }
+        catch (RenewalGuardUnavailableException unavailable)
+        {
+            return (unavailable.Code, null, default);
+        }
+
+        if (found.LookalikeId is not null)
+        {
+            _logger.LogWarning(RulesExecutionEvents.PeriodTaskLookalike,
+                "[RULES-EXEC] run {RunId}: intent {IntentId}: row {EventId} names the same member and is not the engine's own Task for it ({Code}); the Task is created.",
+                request.RunId, task.IntentId, found.LookalikeId, ExecutorCodes.PeriodTaskLookalike);
+        }
+
+        return (null, null, found);
     }
 
     /// <summary>
     /// Applies the intent. Only a delivery that created the claim (<paramref name="ownsClaim"/>) compensates and releases it; a resuming delivery
     /// reports a fault or refusal and leaves the claim and any effect as they are (the retry, or the delivery that owns it, finishes it).
     /// </summary>
-    private async Task<(bool Failed, IntentOutcome Outcome)> ApplyAsync(
-        PlanExecutionRequest request, EngineRunRoute route, OutcomeContext context, IOutcomeHandler handler, OutcomeApplyMode mode, bool ownsClaim,
-        CancellationToken ct)
+    private async Task<IntentRun> ApplyAsync(
+        PlanExecutionRequest request, EngineRunRoute route, OutcomeContext context, IOutcomeHandler handler, OutcomeApplyMode mode, RenewalWriteProof? proof,
+        bool ownsClaim, CancellationToken ct)
     {
         var applied = mode == OutcomeApplyMode.Draft ? IntentState.Drafted : IntentState.Applied;
         try
         {
-            var result = await handler.ApplyAsync(context, mode, ct).ConfigureAwait(false);
+            // Task 405n: a renewal is raised only with the guard's proof; the handler's ApplyAsync faults for it.
+            var result = handler is IRenewalOutcomeHandler raise && proof is not null
+                ? await raise.RaiseAsync(context, proof, ct).ConfigureAwait(false)
+                : await handler.ApplyAsync(context, mode, ct).ConfigureAwait(false);
             if (result.Applied)
-                return (false, Outcome(context.Intent, context.Gate, applied, null, context.ClaimEventId));
+                return new IntentRun(false, Outcome(context.Intent, context.Gate, applied, null, context.ClaimEventId), result.PeriodStanding, null);
 
             var code = result.Code ?? ExecutorCodes.ClaimRefused;
+            if (result.FailsRun)
+            {
+                // Task 405c: still owed after the final delivery. Released like a fault, so a re-drive claims it again, but the loop goes on, also
+                // when the claim could not be released: the re-drive finds it held by this run and applies it.
+                var released = ownsClaim && await CompensateAsync(request, route, context, handler, ct).ConfigureAwait(false);
+                return new IntentRun(false, Outcome(context.Intent, context.Gate, IntentState.Failed,
+                    ownsClaim && !released ? ExecutorCodes.CompensationFault : code, released ? null : context.ClaimEventId), null, code);
+            }
+
             if (!ownsClaim)
                 return (false, Outcome(context.Intent, context.Gate, IntentState.Refused, code, context.ClaimEventId));
 
@@ -258,13 +1168,17 @@ internal sealed class PlanExecutor : IPlanExecutor
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             _logger.LogWarning("[RULES-EXEC] run {RunId}: an outcome handler faulted ({ExceptionType}).", request.RunId, ex.GetType().Name);
+            var fault = ex is RenewalGuardUnavailableException unavailable ? unavailable.Code : ExecutorCodes.HandlerFault;
+
+            // Task 405n: the guard could not confirm the lease on the final delivery: the period is still owed, and the rest of the plan runs.
+            var owed = ex is RenewalGuardUnavailableException && request.FinalDelivery ? fault : null;
             if (!ownsClaim)
-                return (true, Outcome(context.Intent, context.Gate, IntentState.Failed, ExecutorCodes.HandlerFault, context.ClaimEventId));
+                return new IntentRun(owed is null, Outcome(context.Intent, context.Gate, IntentState.Failed, fault, context.ClaimEventId), null, owed);
 
             var compensated = await CompensateAsync(request, route, context, handler, ct).ConfigureAwait(false);
-            return (true, compensated
-                ? Outcome(context.Intent, context.Gate, IntentState.Failed, ExecutorCodes.HandlerFault)
-                : Outcome(context.Intent, context.Gate, IntentState.Failed, ExecutorCodes.CompensationFault, context.ClaimEventId));
+            return new IntentRun(owed is null, compensated
+                ? Outcome(context.Intent, context.Gate, IntentState.Failed, fault)
+                : Outcome(context.Intent, context.Gate, IntentState.Failed, ExecutorCodes.CompensationFault, context.ClaimEventId), null, owed);
         }
     }
 
@@ -347,15 +1261,18 @@ internal sealed class PlanExecutor : IPlanExecutor
 
         var plan = request.Plan;
         var isTask = mode is not null && intent is CreateTaskIntent { EventKind: PlanEventKind.Task };
+
+        // Task 405c: a Task planned closed is written closed, on the plan's own date. A caller that would hold it must not come here (RunIntentAsync).
+        var closed = (intent as CreateTaskIntent)?.ClosedOutcome is { } outcome ? new EngineEventClosed(outcome, plan.AsOf.ToDateOnly()) : null;
+        if (closed is not null && mode != OutcomeApplyMode.Apply)
+            throw new InvalidOperationException("A Task planned closed has no held form.");
         return new EngineEventCreate(
             request.ActionEventId,
             // Task 411c R3 (uac-r2 ruling C): the job-verified right (EvaluateActionJobHandler checked the payload's right against the Action's own).
             request.RightId,
             intent.IntentId,
-            new EngineEventStamp(intent.Rule.RuleKey, intent.Rule.Version.ToString(System.Globalization.CultureInfo.InvariantCulture), request.ReleaseId, intent.Rule.ContentHash)
+            StampOf(request, intent) with
             {
-                EngineVersion = plan.EngineVersion,
-                CalendarVersion = CalendarStampOf(plan.CalendarVersions),
                 // Task 411-pre: every rule Task's claim row, a held one included (whatever the gate or mode), so a 409b confirm keeps it.
                 OfficeTimeZone = intent is CreateTaskIntent { EventKind: PlanEventKind.Task } ruleTask ? OfficeZoneOf(request, ruleTask).ZoneId : null,
             },
@@ -370,11 +1287,21 @@ internal sealed class PlanExecutor : IPlanExecutor
             // another kind's claim row and a held item (no Task exists until it is confirmed) stay unassigned.
             IsTask = isTask,
             // Task 421: only such a Task carries a role map; a SystemAction, another kind's claim row and a held item carry none.
-            AssigneeRoles = isTask && intent is CreateTaskIntent task
+            // Task 405c: a Task created closed is nobody's work, so a customer's assignee override does not reach it either.
+            AssigneeRoles = isTask && closed is null && intent is CreateTaskIntent task
                 ? TaskAssigneeRoles.Effective(task.TypeCode, task.Rule.RuleKey, task.Assignees, settings.Assignees)
                 : null,
+            Closed = closed,
         };
     }
+
+    /// <summary>The rule stamps <paramref name="intent"/>'s plan gives its row. The office zone is the create's alone (<see cref="ClaimOf"/>).</summary>
+    private static EngineEventStamp StampOf(PlanExecutionRequest request, PlanIntent intent) =>
+        new(intent.Rule.RuleKey, intent.Rule.Version.ToString(System.Globalization.CultureInfo.InvariantCulture), request.ReleaseId, intent.Rule.ContentHash)
+        {
+            EngineVersion = request.Plan.EngineVersion,
+            CalendarVersion = CalendarStampOf(request.Plan.CalendarVersions),
+        };
 
     /// <summary>
     /// The calendar stamp: the plan's calendar versions joined, when they fit the column; otherwise none (the run record keeps the plan,
@@ -408,8 +1335,10 @@ internal sealed class PlanExecutor : IPlanExecutor
     /// gets none (uac-r2 K1-a, fails closed and counted). Exactly one zone id among them is the Task's; none, an unknown calendar or two zone
     /// ids (an alias and its canonical id count as two: K-c) give no zone, and so does an id <see cref="EngineEventColumns.ZoneIdProblem"/> refuses. It NEVER gives UTC or the server's zone,
     /// and never refuses the create: the code says why the zone is empty, for the count. Pure: the plan model is not changed (no plan hash change).
+    /// Task 405a (review F2): any intent's trace, so the RaiseRenewal handler resolves a renewal period's zone here too (its trace is its
+    /// <c>/due</c> Task's), never with a copy; the executor still stamps only rule Tasks.
     /// </summary>
-    internal static OfficeZoneDecision OfficeZoneOf(PlanExecutionRequest request, CreateTaskIntent intent)
+    internal static OfficeZoneDecision OfficeZoneOf(PlanExecutionRequest request, PlanIntent intent)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(intent);
@@ -445,11 +1374,16 @@ internal sealed class PlanExecutor : IPlanExecutor
         return space < 0 ? entry : entry[..space];
     }
 
-    private PlanExecutionResult Stop(IReadOnlyList<PlanIntent> intents, int index, List<IntentOutcome> outcomes, string code)
+    /// <summary>
+    /// Ends the plan after the intent at <paramref name="index"/>: the later ones are not reached, and the execution fails with <paramref name="code"/>.
+    /// <paramref name="theRest"/>: the code the later ones are still owed with; null when nothing is known about them.
+    /// </summary>
+    private PlanExecutionResult Stop(
+        IReadOnlyList<PlanIntent> intents, int index, List<IntentOutcome> outcomes, string code, IReadOnlyList<RunDiagnostic>? reviews, string? theRest = null)
     {
         for (var rest = index + 1; rest < intents.Count; rest++)
-            outcomes.Add(Outcome(intents[rest], GatePolicy.Effective(intents[rest], _settings), IntentState.NotReached, null));
-        return new PlanExecutionResult(PlanExecutionState.Failed, code, outcomes);
+            outcomes.Add(Outcome(intents[rest], GatePolicy.Effective(intents[rest], _settings), IntentState.NotReached, theRest));
+        return new PlanExecutionResult(PlanExecutionState.Failed, code, outcomes, reviews is { Count: 0 } ? null : reviews);
     }
 
     private static IntentOutcome Outcome(PlanIntent intent, ContentGate gate, IntentState state, string? code, Guid? eventId = null) =>

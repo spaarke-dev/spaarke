@@ -106,6 +106,21 @@ public static class RestrictedContentOwnerTeam
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(dataverse);
+        return await IdentifyAsync(dataverse, OwnerTeamName(configuration), topBusinessUnitId, secureBusinessUnitId, ct)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// spaarke-ip-module-r1 task 038: the same identification for a memberless owner team of ANOTHER name in
+    /// <paramref name="businessUnitId"/> (<see cref="IpRecordOwnerTeam"/>, whose team sits in the record-first unit). It copies the
+    /// shape, never the team: the caller names the team, and the outcome is cached under that name (never under the unit alone).
+    /// </summary>
+    internal static async Task<RestrictedContentOwnerTeamIdentity> IdentifyAsync(
+        IGenericEntityService dataverse, string teamName, Guid businessUnitId, Guid? secureBusinessUnitId, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(dataverse);
+        ArgumentException.ThrowIfNullOrWhiteSpace(teamName);
+        var topBusinessUnitId = businessUnitId;
         if (IsSecureRecordUnit(topBusinessUnitId, secureBusinessUnitId))
             return new(RestrictedContentOwnerTeamStatus.CustomerBusinessUnitIsSecureRecord, null, topBusinessUnitId, 0);
 
@@ -115,7 +130,7 @@ public static class RestrictedContentOwnerTeam
             TopCount = 2,
             NoLock = true,
         };
-        teamQuery.Criteria.AddCondition(SecureRecordOwnerTeam.NameColumn, ConditionOperator.Equal, OwnerTeamName(configuration));
+        teamQuery.Criteria.AddCondition(SecureRecordOwnerTeam.NameColumn, ConditionOperator.Equal, teamName);
         teamQuery.Criteria.AddCondition(SecureRecordOwnerTeam.TeamTypeColumn, ConditionOperator.Equal, SecureRecordOwnerTeam.OwnerTeamType);
         teamQuery.Criteria.AddCondition(SecureRecordOwnerTeam.IsDefaultColumn, ConditionOperator.Equal, false);
         teamQuery.Criteria.AddCondition(SecureRecordOwnerTeam.BusinessUnitColumn, ConditionOperator.Equal, topBusinessUnitId);

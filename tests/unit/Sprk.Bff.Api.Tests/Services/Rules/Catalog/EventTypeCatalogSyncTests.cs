@@ -261,6 +261,15 @@ public sealed class EventTypeCatalogSyncTests
         table.Requests.OfType<CreateRequest>().Should().OnlyContain(c => c.Target.Contains("sprk_eventtypecode"));
     }
 
+    [Fact(DisplayName = "405ad: the outcomes column holds what each outcome records; a notPayableAction is not an outcome's, so the column keeps its text")]
+    public void TheOutcomesColumn_LeavesTheNotPayableActionOut()
+    {
+        var task = CatalogOf([A("US.PAT.FEE.PAID", "Fee paid", "completion")], [T("PAT.FEE", "Pay the fee", ("Completed", "US.PAT.FEE.PAID"), ("NotApplicable", null))]).FindTaskType("PAT.FEE")!;
+
+        EventTypeCatalogSync.OutcomesJson(task with { NotPayableActionCode = "US.PAT.FEE.NOT_PAYABLE" })
+            .Should().Be("""[{"outcome":"Completed","completionAction":"US.PAT.FEE.PAID"},{"outcome":"NotApplicable"}]""").And.Be(EventTypeCatalogSync.OutcomesJson(task));
+    }
+
     [Fact(DisplayName = "A hand-maintained row with a catalog code is taken over, keeping its own name; a code in both kinds is not taken over and its entries are rejected (no second row)")]
     public async Task HandMadeRows_AreAdoptedOnlyWhenUnambiguous()
     {

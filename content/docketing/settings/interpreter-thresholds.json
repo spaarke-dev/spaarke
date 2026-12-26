@@ -1,0 +1,162 @@
+{
+  "schemaVersion": "1.0",
+  "status": "notCalibrated",
+  "actionCode": "docket-interpret",
+  "actionVersion": "d54a13fe073c9ca1",
+  "model": null,
+  "modelTier": "Fast",
+  "gate": {
+    "high": 0.999,
+    "targetPrecision": 0.99,
+    "minPooled": 299,
+    "minPerType": 30
+  },
+  "highThresholds": {},
+  "redOnly": [
+    {
+      "actionTypeCode": "ASSET.REGISTRATION.RECORDED",
+      "samples": 0,
+      "reasons": ["tooFewSamples", "pooledGateNotMet", "notMeasured"]
+    },
+    {
+      "actionTypeCode": "US.PAT.371.FORMALITIES.MAILED",
+      "samples": 0,
+      "reasons": ["tooFewSamples", "pooledGateNotMet", "notMeasured"]
+    },
+    {
+      "actionTypeCode": "US.PAT.ABANDONED.NOTICE",
+      "samples": 8,
+      "reasons": ["tooFewSamples", "pooledGateNotMet", "notMeasured"]
+    },
+    {
+      "actionTypeCode": "US.PAT.APPEAL.BRIEF.FILED",
+      "samples": 0,
+      "reasons": ["tooFewSamples", "pooledGateNotMet", "notMeasured"]
+    },
+    {
+      "actionTypeCode": "US.PAT.APPEAL.EXAMINER_ANSWER.MAILED",
+      "samples": 0,
+      "reasons": ["tooFewSamples", "pooledGateNotMet", "notMeasured"]
+    },
+    {
+      "actionTypeCode": "US.PAT.APPEAL.NOTICE.FILED",
+      "samples": 0,
+      "reasons": ["tooFewSamples", "pooledGateNotMet", "notMeasured"]
+    },
+    {
+      "actionTypeCode": "US.PAT.APPEAL.REPLY_BRIEF.FILED",
+      "samples": 0,
+      "reasons": ["tooFewSamples", "pooledGateNotMet", "notMeasured"]
+    },
+    {
+      "actionTypeCode": "US.PAT.IDS.FILED",
+      "samples": 0,
+      "reasons": ["tooFewSamples", "pooledGateNotMet", "notMeasured"]
+    },
+    {
+      "actionTypeCode": "US.PAT.ISSUE_FEE.PAID",
+      "samples": 0,
+      "reasons": ["tooFewSamples", "pooledGateNotMet", "notMeasured"]
+    },
+    {
+      "actionTypeCode": "US.PAT.MISSINGPARTS.MAILED",
+      "samples": 8,
+      "reasons": ["tooFewSamples", "pooledGateNotMet", "notMeasured"]
+    },
+    {
+      "actionTypeCode": "US.PAT.MISSINGPARTS.RESPONSE.FILED",
+      "samples": 0,
+      "reasons": ["tooFewSamples", "pooledGateNotMet", "notMeasured"]
+    },
+    {
+      "actionTypeCode": "US.PAT.NOA.MAILED",
+      "samples": 8,
+      "reasons": ["tooFewSamples", "pooledGateNotMet", "notMeasured"]
+    },
+    {
+      "actionTypeCode": "US.PAT.OA.AFTER_FINAL.RESPONSE.FILED",
+      "samples": 0,
+      "reasons": ["tooFewSamples", "pooledGateNotMet", "notMeasured"]
+    },
+    {
+      "actionTypeCode": "US.PAT.OA.FINAL.MAILED",
+      "samples": 8,
+      "reasons": ["tooFewSamples", "pooledGateNotMet", "notMeasured"]
+    },
+    {
+      "actionTypeCode": "US.PAT.OA.NONFINAL.MAILED",
+      "samples": 8,
+      "reasons": ["tooFewSamples", "pooledGateNotMet", "notMeasured"]
+    },
+    {
+      "actionTypeCode": "US.PAT.OA.QUAYLE.MAILED",
+      "samples": 0,
+      "reasons": ["tooFewSamples", "pooledGateNotMet", "notMeasured"]
+    },
+    {
+      "actionTypeCode": "US.PAT.OA.RESPONSE.FILED",
+      "samples": 0,
+      "reasons": ["tooFewSamples", "pooledGateNotMet", "notMeasured"]
+    },
+    {
+      "actionTypeCode": "US.PAT.OA.RESTRICTION.MAILED",
+      "samples": 8,
+      "reasons": ["tooFewSamples", "pooledGateNotMet", "notMeasured"]
+    },
+    {
+      "actionTypeCode": "US.PAT.OATH.FILED",
+      "samples": 0,
+      "reasons": ["tooFewSamples", "pooledGateNotMet", "notMeasured"]
+    },
+    {
+      "actionTypeCode": "US.PAT.PCT_US_ENTRY.FILED",
+      "samples": 0,
+      "reasons": ["tooFewSamples", "pooledGateNotMet", "notMeasured"]
+    },
+    {
+      "actionTypeCode": "US.PAT.QUAYLE.RESPONSE.FILED",
+      "samples": 0,
+      "reasons": ["tooFewSamples", "pooledGateNotMet", "notMeasured"]
+    },
+    {
+      "actionTypeCode": "US.PAT.RCE.FILED",
+      "samples": 0,
+      "reasons": ["tooFewSamples", "pooledGateNotMet", "notMeasured"]
+    },
+    {
+      "actionTypeCode": "US.PAT.RESTRICTION.RESPONSE.FILED",
+      "samples": 0,
+      "reasons": ["tooFewSamples", "pooledGateNotMet", "notMeasured"]
+    },
+    {
+      "actionTypeCode": "US.TM.ABANDONED.NOTICE",
+      "samples": 8,
+      "reasons": ["tooFewSamples", "pooledGateNotMet", "notMeasured"]
+    },
+    {
+      "actionTypeCode": "US.TM.MADRID.IR.CANCELLED",
+      "samples": 0,
+      "reasons": ["tooFewSamples", "pooledGateNotMet", "notMeasured"]
+    },
+    {
+      "actionTypeCode": "US.TM.NOA.ISSUED",
+      "samples": 8,
+      "reasons": ["tooFewSamples", "pooledGateNotMet", "notMeasured"]
+    },
+    {
+      "actionTypeCode": "US.TM.OA.FINAL.ISSUED",
+      "samples": 8,
+      "reasons": ["tooFewSamples", "pooledGateNotMet", "notMeasured"]
+    },
+    {
+      "actionTypeCode": "US.TM.OA.ISSUED",
+      "samples": 8,
+      "reasons": ["tooFewSamples", "pooledGateNotMet", "notMeasured"]
+    },
+    {
+      "actionTypeCode": "US.TM.PUBLISHED",
+      "samples": 8,
+      "reasons": ["tooFewSamples", "pooledGateNotMet", "notMeasured"]
+    }
+  ]
+}

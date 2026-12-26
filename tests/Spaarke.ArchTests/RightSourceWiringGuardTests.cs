@@ -6,23 +6,23 @@ using Xunit;
 namespace Spaarke.ArchTests;
 
 /// <summary>
-/// spaarke-rules-engine-r1, uac-r2 pre-master route pass K1 (2026-12-13): nothing in the BFF may wire a <c>RightSource</c> into
-/// <see cref="InteractiveRulesService"/> or <see cref="ClosureService"/> until every item of <see cref="Preconditions"/> holds. The first one, the caller's rights on the source Action, was met by
-/// task 409c; the ban stays.
+/// spaarke-rules-engine-r1, uac-r2 pre-master route pass K1 (2026-12-13) and its rulings of 2026-12-22 (task 408b B1): the closure service's right source is set
+/// in ONE place, to the reviewed source, and nothing in the BFF may wire one into <see cref="InteractiveRulesService"/> until every item of
+/// <see cref="Preconditions"/> holds.
 /// </summary>
 /// <remarks>
-/// <para><b>Why.</b> The close path enqueues <c>rules.evaluate</c> for the Task type's completion Action through <c>CompletionActionEnqueuer</c>, and
-/// until task 409c it never asked whether the caller may read or write the source Action that the Task was raised by. 409c added that check to the close and the
-/// confirm (and the enqueuer refuses a Task re-pointed after it); the other preconditions below are still open. Nothing sets <c>RightSource</c>: the default is
-/// <see cref="InteractiveRulesService.NoActionRightSource"/>, which answers Unavailable, so the close, the confirm and the commit all answer 503 before they record anything; the
-/// close and the confirm first answer 409c's 403 to a caller who may not change the source Action.</para>
+/// <para><b>Why.</b> A <c>RightSource</c> that answers Matches is what lets a request write. For the close and the confirm the reviewed source is
+/// <see cref="ClosureRight.Over"/>: the row's own K3-checked stamp, against its Action's right, against the request's; the caller's rights on the source
+/// Action (task 409c) are asked before it. The interactive commit still has none (task 408b B2): its default is
+/// <see cref="InteractiveRulesService.NoActionRightSource"/>, which answers Unavailable, so a commit is 503 before it records anything.</para>
 /// <para><b>What is pinned (IL).</b> <see cref="IlCallScan"/> reads every compiled body of the BFF assembly (lambdas, async state machines and object
-/// initializers included) and fails on any call to the <c>init</c> accessor <c>set_RightSource</c> of either service. Tests set it from the test
-/// assembly (the auth and unit tests), which is not scanned. The task that wires a source ships <see cref="Preconditions"/> with it and changes this
-/// guard in the same change.</para>
+/// initializers included). (1) The only call to the <c>init</c> accessor <c>set_RightSource</c> of either service, besides a constructor's own default, is
+/// one in <c>RulesModule.AddClosures</c>, on <see cref="ClosureService"/>. (2) A <see cref="ClosureRightSource"/> is built only inside
+/// <see cref="ClosureRight"/>, so that one call cannot be given a lambda that answers Matches. (3) <c>ClosureRight.Over</c> is called only there. Tests set
+/// a source from the test assembly, which is not scanned.</para>
 /// <para><b>Controls.</b> <see cref="Detector_MustFireAndMustNotFire"/> runs the same detector over the <c>RightSourceControl*</c> fixtures below: an
 /// object initializer on the real <see cref="InteractiveRulesService"/> or <see cref="ClosureService"/>, in a method or in a lambda, fires; reading the
-/// property, naming it, or a look-alike type that has its own <c>RightSource</c> does not. <see cref="TheGuard_IsArmed"/> fails when either property is
+/// property, naming it, or a look-alike type that has its own <c>RightSource</c> does not. <see cref="SourceBuilders"/> has its own two controls there. <see cref="TheGuard_IsArmed"/> fails when either property is
 /// renamed or loses its <c>init</c> accessor, so a rename cannot disarm the scan. Enforced by: this guard (ArchTests in CI and the Stop hook).</para>
 /// </remarks>
 public class RightSourceWiringGuardTests
@@ -37,7 +37,7 @@ public class RightSourceWiringGuardTests
 
     /// <summary>The preconditions binding on the first production code that sets a <c>RightSource</c> (uac-r2 pre-master route pass, 2026-12-13).</summary>
     internal const string Preconditions =
-        "Before anyone wires a RightSource into InteractiveRulesService or ClosureService, the close checks the caller for Read/Write on the source Action "
+        "Before anyone wires a RightSource into InteractiveRulesService, the close checks the caller for Read/Write on the source Action "
         + "before recording the completion Action (CompletionActionEnqueuer enqueues rules.evaluate for it; met by task 409c, see STATUS below). "
         + "The same change must also: "
         + "(1) answer ActionRightCheck.Matches only for the Action's OWN right. The sprk_event Action row now carries a right link (sprk_regardingipright, "
@@ -48,20 +48,42 @@ public class RightSourceWiringGuardTests
         + "(2) keep the internal-callers-only filter first on every route that reaches the source; "
         + "(3) commit re-evaluates with background-path facts (FactCaller.ForBackgroundRun) before executing; the caller-path evaluation is preview only. "
         + "The background re-evaluation comes AFTER the caller checks (internal caller, Write on the Action, and Read/Write on the source Action), never instead of them. "
-        + "The same precondition applies to ClosureService (the confirm) if it ever evaluates facts; and "
-        + "(4) update this guard and its auth tests (ClosureAuthTests, InteractiveAuthTests) in the same change. "
+        + "The same precondition applies to ClosureService (the close and the confirm) if it ever evaluates facts; and "
+        + "(4) update this guard and its auth tests (InteractiveAuthTests) in the same change. "
         + "OPEN DESIGN QUESTION (needs a uac-r2 ruling, likely with the owner, before any RightSource is wired): "
         + "What does an interactive commit do when the background plan differs from what the caller previewed (because of rights the caller cannot see), "
         + "and how do the Tasks it writes avoid showing that caller a date derived from rights hidden from them? "
         + "STATUS (task 409c, 2026-12-22): the Read/Write check on the source Action is in place for the close and the confirm (ClosureService, "
-        + "rules.closure.source_action_not_writable; ClosureAuthTests 409c); items (1)-(4) and the open design question still hold.";
+        + "rules.closure.source_action_not_writable; ClosureAuthTests 409c). STATUS (task 408b B1): ClosureService has its own reviewed source (ClosureRight), "
+        + "which evaluates no facts; it is not this seam and must not be given to InteractiveRulesService. For the commit, items (1)-(4) and the open design question still hold.";
 
-    [Fact(DisplayName = "uac-r2 pre-master K1: nothing in the BFF sets RightSource on InteractiveRulesService or ClosureService, so close, confirm and commit stay unavailable")]
-    public void NothingInTheBff_SetsARightSource()
+    /// <summary>The one production setter (task 408b B1), as <see cref="Setters"/> names it.</summary>
+    private const string TheOneSetter = "Sprk.Bff.Api.Infrastructure.DI.RulesModule.AddClosures -> ClosureService.RightSource";
+
+    /// <summary>The one caller of <see cref="ClosureRight.Over"/>.</summary>
+    private const string TheOneCaller = "Sprk.Bff.Api.Infrastructure.DI.RulesModule.AddClosures";
+
+    [Fact(DisplayName = "uac-r2 K1, 408b B1: the only RightSource set in the BFF is ClosureService's, once, in RulesModule.AddClosures; the interactive commit has none and stays unavailable")]
+    public void OnlyTheClosureModule_SetsARightSource()
     {
         var setters = Setters(BffTypes.Value);
 
-        Assert.True(setters.Length == 0, Preconditions + " RightSource is set in:\n" + string.Join("\n", setters));
+        Assert.True(setters.SequenceEqual([TheOneSetter], StringComparer.Ordinal),
+            Preconditions + " Expected exactly one setter, " + TheOneSetter + "; RightSource is set in:\n" + string.Join("\n", setters));
+    }
+
+    [Fact(DisplayName = "408b B1: a ClosureRightSource is built only inside ClosureRight, and ClosureRight.Over is called only by RulesModule.AddClosures, so the wired source is the reviewed one")]
+    public void TheWiredSource_IsTheReviewedOne()
+    {
+        var builders = SourceBuilders(BffTypes.Value);
+        Assert.NotEmpty(builders); // armed: ClosureRight's own are seen
+        Assert.All(builders, b => Assert.StartsWith(typeof(ClosureRight).FullName + ".", b, StringComparison.Ordinal));
+
+        var callers = IlCallScan.MethodReferences(BffTypes.Value)
+            .Where(r => r.Target.DeclaringType == typeof(ClosureRight) && r.Target.Name == nameof(ClosureRight.Over))
+            .Select(r => Site(r.Caller, r.CallerMethod))
+            .ToArray();
+        Assert.Equal(TheOneCaller, Assert.Single(callers));
     }
 
     [Fact(DisplayName = "uac-r2 pre-master K1: the guard is armed - both services still have an init-only RightSource whose setter is set_RightSource")]
@@ -103,16 +125,35 @@ public class RightSourceWiringGuardTests
 
         foreach (var type in new[] { typeof(RightSourceControlReadsIt), typeof(RightSourceControlNameOnly), typeof(RightSourceControlLookAlike) })
             Assert.Empty(Setters(IlCallScan.WithNested(type)));
+
+        Assert.NotEmpty(SourceBuilders(IlCallScan.WithNested(typeof(RightSourceControlClosureLambda))));
+        Assert.Empty(SourceBuilders(IlCallScan.WithNested(typeof(RightSourceControlInteractiveLambda))));
     }
 
-    /// <summary>Every body in <paramref name="types"/> that calls the <c>init</c> accessor of either service's <c>RightSource</c>.</summary>
+    /// <summary>
+    /// Every call of the <c>init</c> accessor of either service's <c>RightSource</c> in <paramref name="types"/>, one entry per call (a second one in the same
+    /// method is a second entry). The property's own default is a field store, not a call.
+    /// </summary>
     private static string[] Setters(IEnumerable<Type> types) =>
         IlCallScan.MethodReferences(types)
             .Where(r => r.Target.Name == Accessor && Owners.Contains(r.Target.DeclaringType))
-            .Select(r => $"{IlCallScan.Outermost(r.Caller).FullName}.{IlCallScan.SourceMethodName(r.Caller, r.CallerMethod)} -> {r.Target.DeclaringType!.Name}.RightSource")
-            .Distinct(StringComparer.Ordinal)
+            .Select(r => $"{Site(r.Caller, r.CallerMethod)} -> {r.Target.DeclaringType!.Name}.RightSource")
             .Order(StringComparer.Ordinal)
             .ToArray();
+
+    /// <summary>Every body in <paramref name="types"/> that builds a <see cref="ClosureRightSource"/> (a lambda or a method group).</summary>
+    private static string[] SourceBuilders(IEnumerable<Type> types) =>
+        IlCallScan.MethodReferences(types)
+            .Where(r => r.Target.IsConstructor && r.Target.DeclaringType == typeof(ClosureRightSource))
+            .Select(r => Site(r.Caller, r.CallerMethod))
+            .ToArray();
+
+    /// <summary>The source type and method of a body; a lambda (<c>&lt;AddClosures&gt;b__…</c>) is named by the method it is written in.</summary>
+    private static string Site(Type caller, MethodBase method)
+    {
+        var name = method.Name.StartsWith('<') && method.Name.IndexOf('>') is > 1 and var end ? method.Name[1..end] : method.Name;
+        return $"{IlCallScan.Outermost(caller).FullName}.{name}";
+    }
 }
 
 // Compiled control fixtures for RightSourceWiringGuardTests.Detector_MustFireAndMustNotFire. Never run; only their IL is read.
@@ -121,34 +162,34 @@ public class RightSourceWiringGuardTests
 internal static class RightSourceControlInteractiveInitializer
 {
     internal static InteractiveRulesService Build() =>
-        new(null!, null!, null!, null!, null!, null!, null!) { RightSource = (_, _, _) => Task.FromResult(ActionRightCheck.Matches) };
+        new(null!, null!, null!, null!, null!, null!, null!, null!) { RightSource = (_, _, _) => Task.FromResult(ActionRightCheck.Matches) };
 }
 
 /// <summary>MUST FIRE: the same inside a lambda (a DI factory).</summary>
 internal static class RightSourceControlInteractiveLambda
 {
     internal static Func<InteractiveRulesService> Factory() =>
-        () => new InteractiveRulesService(null!, null!, null!, null!, null!, null!, null!) { RightSource = (_, _, _) => Task.FromResult(ActionRightCheck.Matches) };
+        () => new InteractiveRulesService(null!, null!, null!, null!, null!, null!, null!, null!) { RightSource = (_, _, _) => Task.FromResult(ActionRightCheck.Matches) };
 }
 
 /// <summary>MUST FIRE: an object initializer on the real closure service.</summary>
 internal static class RightSourceControlClosureInitializer
 {
     internal static ClosureService Build() =>
-        new(null!, null!, null!, null!, null!, null!) { RightSource = (_, _, _) => Task.FromResult(ActionRightCheck.Matches) };
+        new(null!, null!, null!, null!, null!, null!) { RightSource = (_, _, _, _, _) => Task.FromResult(ClosureRightCheck.Matches) };
 }
 
 /// <summary>MUST FIRE: the closure service's initializer inside a lambda.</summary>
 internal static class RightSourceControlClosureLambda
 {
     internal static Func<ClosureService> Factory() =>
-        () => new ClosureService(null!, null!, null!, null!, null!, null!) { RightSource = (_, _, _) => Task.FromResult(ActionRightCheck.Matches) };
+        () => new ClosureService(null!, null!, null!, null!, null!, null!) { RightSource = (_, _, _, _, _) => Task.FromResult(ClosureRightCheck.Matches) };
 }
 
 /// <summary>MUST FIRE: the source given as a method group.</summary>
 internal static class RightSourceControlMethodGroup
 {
-    internal static InteractiveRulesService Build() => new(null!, null!, null!, null!, null!, null!, null!) { RightSource = Source };
+    internal static InteractiveRulesService Build() => new(null!, null!, null!, null!, null!, null!, null!, null!) { RightSource = Source };
 
     private static Task<ActionRightCheck> Source(Guid actionId, Guid rightId, CancellationToken ct) => Task.FromResult(ActionRightCheck.Matches);
 }
@@ -156,8 +197,8 @@ internal static class RightSourceControlMethodGroup
 /// <summary>MUST NOT FIRE: reads the property and the default source; sets nothing.</summary>
 internal static class RightSourceControlReadsIt
 {
-    internal static ActionRightSource Read(InteractiveRulesService interactive, ClosureService closure) =>
-        interactive.RightSource == InteractiveRulesService.NoActionRightSource ? closure.RightSource : InteractiveRulesService.NoActionRightSource;
+    internal static bool Read(InteractiveRulesService interactive, ClosureService closure) =>
+        interactive.RightSource == InteractiveRulesService.NoActionRightSource && closure.RightSource == ClosureRight.None;
 }
 
 /// <summary>MUST NOT FIRE: only names the property.</summary>

@@ -996,16 +996,27 @@ public partial class FieldMappingPushFamilyContractTests
 
         public AccessRights SourceRights { get; set; } = AccessRights.Read | AccessRights.Write;
 
+        /// <summary>The source <see cref="SourceRights"/> is about, and every question asked about one record.</summary>
+        public Guid SourceId { get; init; } = MatterId;
+
+        public List<(string Set, Guid Id)> Asked { get; init; } = [];
+
         public override Task<AccessRights> GetCallerRightsAsync(string? callerBearerToken, string entitySet, Guid recordId, CancellationToken ct = default)
-            => Task.FromResult(!string.IsNullOrEmpty(callerBearerToken) && recordId == MatterId ? SourceRights : AccessRights.None);
+        {
+            Asked.Add((entitySet, recordId));
+            return Task.FromResult(!string.IsNullOrEmpty(callerBearerToken) && recordId == SourceId ? SourceRights : AccessRights.None);
+        }
 
         public override Task<Guid?> GetCallerSystemUserIdAsync(string? callerBearerToken, CancellationToken ct = default)
             => Task.FromResult<Guid?>(string.IsNullOrEmpty(callerBearerToken) ? null : CallerSystemUserId);
 
         public override Task<IReadOnlyList<AccessRights>> GetCallerRightsForRecordsAsync(
             string? callerBearerToken, IReadOnlyList<(string EntitySet, Guid RecordId)> targets, CancellationToken ct = default)
-            => Task.FromResult<IReadOnlyList<AccessRights>>(
-                targets.Select(t => _writable.Contains(t.RecordId) ? AccessRights.Read | AccessRights.Write : AccessRights.Read).ToList());
+            => Task.FromResult(Answers(
+                targets.Select(t => _writable.Contains(t.RecordId) ? AccessRights.Read | AccessRights.Write : AccessRights.Read).ToList()));
+
+        /// <summary>The answers of one question about several records, as they come back.</summary>
+        public Func<IReadOnlyList<AccessRights>, IReadOnlyList<AccessRights>> Answers { get; set; } = answers => answers;
     }
 
     /// <summary>

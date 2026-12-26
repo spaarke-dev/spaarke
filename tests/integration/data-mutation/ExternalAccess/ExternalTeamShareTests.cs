@@ -306,6 +306,9 @@ public class ExternalTeamShareTests
     [InlineData((int)ExternalVisibilityVerdict.Hidden, (int)ExternalVisibilityReason.RootRestricted, false)]
     [InlineData((int)ExternalVisibilityVerdict.Hidden, (int)ExternalVisibilityReason.HardDeny, false)]
     [InlineData((int)ExternalVisibilityVerdict.Hidden, (int)ExternalVisibilityReason.DocumentHidden, false)]
+    // spaarke-ip-module-r1 task 030 fix (uac-r2 review F1): what the predicate answers for a row filed under an IP family
+    // (ExternalVisibilityTests.ATodoFiledUnderAMatterAndAnOrdinaryIpFamily_IsHidden_AndReachesAnEffectivelySecureRoot).
+    [InlineData((int)ExternalVisibilityVerdict.Hidden, (int)ExternalVisibilityReason.NeverExternal, false)]
     [InlineData((int)ExternalVisibilityVerdict.Undecided, (int)ExternalVisibilityReason.ReadFailed, true)]
     [InlineData((int)ExternalVisibilityVerdict.Undecided, (int)ExternalVisibilityReason.RootUnreadable, true)]
     [InlineData((int)ExternalVisibilityVerdict.Undecided, (int)ExternalVisibilityReason.NoRoot, false)]

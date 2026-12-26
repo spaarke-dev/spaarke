@@ -433,19 +433,17 @@ internal static class DraftAssembler
         var needs = new Dictionary<string, (SortedSet<string> Offices, SortedSet<string> IpTypes, int Rules)>(StringComparer.Ordinal);
         foreach (var rule in drafts)
         {
-            if (rule.Match.Trigger is not ActionTypeTrigger { Code: var code })
+            foreach (var code in (rule.Match.Trigger as ActionTypeTrigger)?.Codes ?? [])
             {
-                continue;
-            }
+                if (!needs.TryGetValue(code, out var need))
+                {
+                    need = (new SortedSet<string>(StringComparer.Ordinal), new SortedSet<string>(StringComparer.Ordinal), 0);
+                }
 
-            if (!needs.TryGetValue(code, out var need))
-            {
-                need = (new SortedSet<string>(StringComparer.Ordinal), new SortedSet<string>(StringComparer.Ordinal), 0);
+                need.Offices.UnionWith(rule.Scope.Offices.Where(o => !string.Equals(o, "ANY", StringComparison.Ordinal)));
+                need.IpTypes.UnionWith(rule.Scope.IpTypes.Select(ContentEnumNames.ToSchemaName));
+                needs[code] = (need.Offices, need.IpTypes, need.Rules + 1);
             }
-
-            need.Offices.UnionWith(rule.Scope.Offices.Where(o => !string.Equals(o, "ANY", StringComparison.Ordinal)));
-            need.IpTypes.UnionWith(rule.Scope.IpTypes.Select(ContentEnumNames.ToSchemaName));
-            needs[code] = (need.Offices, need.IpTypes, need.Rules + 1);
         }
 
         foreach (var path in Directory.EnumerateFiles(Path.Combine(outFolder, "catalog"), "*.json").Order(StringComparer.Ordinal))

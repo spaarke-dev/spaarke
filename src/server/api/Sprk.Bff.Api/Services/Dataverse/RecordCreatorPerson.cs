@@ -138,12 +138,50 @@ public static class RecordCreatorPerson
         // scripts/Set-ChildRecordCreatorPersonSchema.ps1 lists it (check only). Not a secure child: the census lists it as stamped
         // outside the codified set (RecordOwnerAssignmentCensusTests.StampedOutsideCodifiedChildren).
         "sprk_importbatch",
+        // spaarke-ip-module-r1 task 037b (b1): IpWizardRunWriter creates the wizard run row (a child of its IP family) app-only
+        // and routes its owner through IRecordOwnershipResolver with the starter as RequestedBy, so the row records who started
+        // the run. scripts/Set-IpWizardRunSchema.ps1 creates the column with the table (SpaarkeMaster, the ebilling precedent);
+        // scripts/Set-ChildRecordCreatorPersonSchema.ps1 lists it (secures, grants, verifies).
+        "sprk_ipwizardrun",
+        // spaarke-ip-module-r1 task 037b (b3a; owner approved, uac-r2 ruling): an IP right link records the person it was made for —
+        // the caller of a link created through RecordCreationService (this c1-r1 path), and the run's requester for a link the run
+        // job writes (IpWizardLinkWriter: RequestedBy from the run row). PROVENANCE ONLY (uac-r2 condition c): it is in
+        // ProvenanceOnlyTables, so no reader, filter or notice uses it for access. scripts/Set-IpLinkSchema.ps1 creates the column
+        // with the table (SpaarkeMaster); scripts/Set-ChildRecordCreatorPersonSchema.ps1 lists it (secures, grants, verifies).
+        "sprk_iprightlink",
+        // spaarke-ip-module-r1 task 063: the W3 renewal period writer (IpRenewalPeriodWriter) creates sprk_iprenewal rows app-only and routes
+        // their owner through IRecordOwnershipResolver. It acts for nobody, so the column stays empty on its rows; it is listed because every
+        // child table the BFF creates app-only carries it. PROVENANCE ONLY (uac-r2 ruling 1): it is in ProvenanceOnlyTables, so no reader,
+        // filter or notice uses it for access. scripts/Set-IpRenewalSchema.ps1 creates the column with the table (SpaarkeMaster);
+        // scripts/Set-ChildRecordCreatorPersonSchema.ps1 lists it (secures, grants, verifies).
+        "sprk_iprenewal",
+    };
+
+    /// <summary>
+    /// spaarke-ip-module-r1 task 037b (uac-r2 condition c): the stamped tables whose column is PROVENANCE ONLY — it records who a row was
+    /// made for and is never evidence for access. A subset of <see cref="StampedChildTables"/>. Every access reader asks
+    /// <see cref="IsTrustedForAccess"/>, never <see cref="IsStamped"/> (<c>CreatorPersonProvenanceOnlyGuardTests</c>).
+    /// </summary>
+    public static readonly IReadOnlySet<string> ProvenanceOnlyTables = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        "sprk_iprightlink",
+        // spaarke-ip-module-r1 task 063 (uac-r2 ruling 1, pass 1): a renewal period's creator person is provenance only. W3 leaves it
+        // empty; nothing that writes it may make it access evidence (the F3 move out of a secure record, the people-targeting term).
+        "sprk_iprenewal",
     };
 
     /// <summary>Whether <paramref name="entityLogicalName"/> carries the column: a secure root or a stamped child table.</summary>
+    /// <remarks>The WRITE question (stamp it, protect it). An access reader asks <see cref="IsTrustedForAccess"/>.</remarks>
     public static bool IsStamped(string? entityLogicalName) =>
         entityLogicalName is not null
         && (StampedTables.Contains(entityLogicalName.Trim()) || StampedChildTables.Contains(entityLogicalName.Trim()));
+
+    /// <summary>
+    /// Whether the column on <paramref name="entityLogicalName"/> may decide access (#2273): the BFF stamps it (<see cref="IsStamped"/>,
+    /// field-secured) and it is not provenance only (<see cref="ProvenanceOnlyTables"/>, uac-r2 condition c).
+    /// </summary>
+    public static bool IsTrustedForAccess(string? entityLogicalName) =>
+        IsStamped(entityLogicalName) && !ProvenanceOnlyTables.Contains(entityLogicalName!.Trim());
 
     /// <summary>Binds <paramref name="systemUserId"/> on a Web API create payload (app-only creates through a PATCH/POST).</summary>
     public static void Bind(IDictionary<string, object?> fields, Guid systemUserId)

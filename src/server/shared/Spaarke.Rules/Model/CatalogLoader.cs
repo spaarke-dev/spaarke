@@ -10,8 +10,9 @@ namespace Spaarke.Rules.Model;
 /// <para>Checks beyond the schema's structure (design 6.7, FR-06, FR-07): a code defined twice (<c>CATALOG-DUPLICATE-CODE</c>, with
 /// the code and the location of both definitions), a Task outcome listed twice, a milestone without the fact it records (and a
 /// non-milestone with one), a Not applicable or Missed outcome that records a completion Action, and a renewal, annuity or
-/// maintenance Task type whose Completed outcome records none. Codes are case-sensitive ordinal strings.</para>
-/// <para>What a single file cannot know (that a completion Action exists in some other catalog of the release) is checked by
+/// maintenance Task type whose Completed outcome records none. A <c>notPayableAction</c> (task 405ad, rule 19) is for those three
+/// categories only, and is not the Action of any outcome of the Task type. Codes are case-sensitive ordinal strings.</para>
+/// <para>What a single file cannot know (that an Action a Task type records exists in some other catalog of the release) is checked by
 /// <see cref="CatalogSet"/>.</para>
 /// </remarks>
 public static class CatalogLoader
@@ -156,13 +157,14 @@ public static class CatalogLoader
     {
         if (!reader.IsObject(item, pointer))
         {
-            return new CatalogTaskType(string.Empty, string.Empty, default, [], []);
+            return new CatalogTaskType(string.Empty, string.Empty, default, [], null, []);
         }
 
-        reader.Closed(item, pointer, "code", "label", "category", "completionOutcomes", "migratedFrom");
+        reader.Closed(item, pointer, "code", "label", "category", "completionOutcomes", "notPayableAction", "migratedFrom");
         var code = reader.String(item, pointer, "code", ContentPatterns.DottedCode, 1, 100);
         var label = reader.String(item, pointer, "label", null, 1, 200);
         var category = reader.Enum<CatalogTaskCategory>(item, pointer, "category");
+        var isPeriodFee = category is CatalogTaskCategory.Renewal or CatalogTaskCategory.Annuity or CatalogTaskCategory.Maintenance;
 
         var outcomes = new List<CatalogCompletionOutcome>();
         var outcomesPointer = ContentReader.Child(pointer, "completionOutcomes");
@@ -212,7 +214,7 @@ public static class CatalogLoader
             {
                 reader.Error("CATALOG-MISSING-COMPLETED", outcomesPointer, "Task type '" + code + "' must list the Completed outcome", code);
             }
-            else if (category is CatalogTaskCategory.Renewal or CatalogTaskCategory.Annuity or CatalogTaskCategory.Maintenance && completed.CompletionActionCode is null)
+            else if (isPeriodFee && completed.CompletionActionCode is null)
             {
                 reader.Error(
                     "CATALOG-COMPLETION-ACTION-REQUIRED",
@@ -222,7 +224,36 @@ public static class CatalogLoader
             }
         }
 
-        return new CatalogTaskType(code, label, category, outcomes, reader.MigratedFrom(item, pointer));
+        var notPayable = reader.OptionalString(item, pointer, "notPayableAction", ContentPatterns.DottedCode, 1, 100);
+        if (notPayable is not null)
+        {
+            CheckNotPayable(reader, ContentReader.Child(pointer, "notPayableAction"), code, isPeriodFee, outcomes, notPayable);
+        }
+
+        return new CatalogTaskType(code, label, category, outcomes, notPayable, reader.MigratedFrom(item, pointer));
+    }
+
+    /// <summary>
+    /// The Action that says a fee is not payable (task 405ad, rule 19): on a Task type for the fee of a period only, and another Action than the
+    /// ones its outcomes record, so that a recorded Action says which of them it was.
+    /// </summary>
+    private static void CheckNotPayable(
+        ContentReader reader, string pointer, string code, bool isPeriodFee, IReadOnlyList<CatalogCompletionOutcome> outcomes, string notPayable)
+    {
+        if (!isPeriodFee)
+        {
+            reader.Error("CATALOG-NOT-PAYABLE-CATEGORY", pointer, "only a renewal, annuity or maintenance Task type may declare notPayableAction (Task type '" + code + "')", code);
+        }
+
+        var same = outcomes.FirstOrDefault(o => string.Equals(o.CompletionActionCode, notPayable, StringComparison.Ordinal));
+        if (same is not null)
+        {
+            reader.Error(
+                "CATALOG-NOT-PAYABLE-ACTION",
+                pointer,
+                "notPayableAction '" + notPayable + "' is the Action that " + ContentEnumNames.ToSchemaName(same.Outcome) + " records on Task type '" + code + "'; a fee that is not payable has an Action of its own",
+                notPayable);
+        }
     }
 
     private static CatalogReferenceCodes ReadReferenceCodes(ContentReader reader, JsonElement element, string pointer)

@@ -43,6 +43,10 @@ internal static class ChangeSets
     public static ChangeSetItem Changed(int i, string column = "sprk_duedate") =>
         ChangedItem(TaskId(i), column, new DateOnly(2027, 1, 4), new DateOnly(2027, 2, 4), Key(i), IntentFor(i));
 
+    /// <summary>Task 405n: an unchanged item of the renewal Task <paramref name="i"/>.</summary>
+    public static ChangeSetItem Unchanged(int i, string column = "sprk_duedate", string member = "period:4/due", string version = NewVersion) =>
+        ChangeSetItem.Unchanged(TaskId(i), column, new DateOnly(2027, 2, 4), new ChangeSetMatchKey(SourceAction, "US-PAT-OA-3MO", member), version, NewHash, "engine-2", "USPTO 2027.2");
+
     /// <summary>A change set of <paramref name="items"/> under <see cref="Release"/>.</summary>
     public static RecalculationChangeSet Of(IReadOnlyList<ChangeSetItem> items, Guid? runId = null) =>
         new(runId ?? RunId, items) { ReleaseId = Release };

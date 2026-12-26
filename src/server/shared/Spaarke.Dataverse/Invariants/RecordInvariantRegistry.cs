@@ -376,7 +376,8 @@ public sealed class RecordInvariantRegistry : IRecordInvariantRegistry
                 var result = ((IRowCheck)entry.Invariant).Check(row, context, snapshot);
                 if (!result.IsAccepted)
                 {
-                    return InvariantRowDecision.Reject(result.Code!, result.Column, result.Reason ?? string.Empty, result.IsLasting);
+                    return InvariantRowDecision.Reject(
+                        result.Code!, result.Column, result.Reason ?? string.Empty, result.IsLasting, result.Details);
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)

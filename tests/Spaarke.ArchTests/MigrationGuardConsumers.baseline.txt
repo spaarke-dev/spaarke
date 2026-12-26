@@ -70,6 +70,7 @@ InvoiceIndexingJobHandler | not-a-consumer | Indexes invoices; queued only by a 
 InvoiceParentRollupJobHandler | not-a-consumer | Invoice parent rollups; queued only by a product action on an invoice (submission, review or a product write), never by an import load; owner decision E-4 guards the scheduled invoice readers
 InvoiceSubmissionProcessingJobHandler | not-a-consumer | Invoice submission processing; queued only by a product action on an invoice (submission, review or a product write), never by an import load; owner decision E-4 guards the scheduled invoice readers
 InsightsIngestJobHandler | not-a-consumer | Ingests insights data; no landing table
+IpWizardRunCompletionJobHandler | not-a-consumer | Reads and links only the rights of its own wizard run (family and run key); a load of the IP tables is refused
 ServiceBusJobProcessor | not-a-consumer | Dispatcher: hands each job to its handler, which carries the verdict
 DemoExpirationJob | not-a-consumer | Expires demo registrations; no landing row
 SpeDashboardSyncService | not-a-consumer | SPE admin dashboard sync; no landing row

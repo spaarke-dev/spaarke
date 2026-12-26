@@ -149,7 +149,7 @@ public sealed class OwnerAnswersAuthorizationFilter : IEndpointFilter
         var users = (await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities;
         return users is [var user]
                && user.GetAttributeValue<bool?>(DisabledColumn) == false
-               && ApplicationUserCheck.NamesAnApplication(user)
+               && ApplicationUserCheck.IsApplicationUser(user)
                && user.Id != Guid.Empty
             ? user.Id
             : null;

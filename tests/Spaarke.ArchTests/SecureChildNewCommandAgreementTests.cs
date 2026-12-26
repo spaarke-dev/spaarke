@@ -205,10 +205,11 @@ public class SecureChildNewCommandAgreementTests
         var client = Quoted(Regex.Match(adapter, @"OWNERSHIP_CHILD_TABLES[^=]*=\s*new Set\(\[(?<list>[^\]]*)\]\)").Groups["list"].Value);
 
         // The roots the client list leaves out, written out by hand on purpose (uac-r2 gate review): the three secure-flagged roots and
-        // the non-secure cores (the service request; spaarke-data-onboarding-r1 task 036a, the import batch). Never derived from the
+        // the non-secure cores (the service request; spaarke-data-onboarding-r1 task 036a, the import batch;
+        // spaarke-ip-module-r1 task 030, the IP family). Never derived from the
         // resolver, so the code is checked against this list, not against itself: a root added to (or dropped from) the code without
         // this list fails below.
-        string[] roots = ["sprk_importbatch", "sprk_matter", "sprk_project", "sprk_servicerequest", "sprk_workassignment"];
+        string[] roots = ["sprk_importbatch", "sprk_ipfamily", "sprk_matter", "sprk_project", "sprk_servicerequest", "sprk_workassignment"];
 
         var parents = Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver.OwnershipParentEntities;
         var codeRoots = parents

@@ -469,7 +469,17 @@ internal static class ExternalVisibility
             }
 
             // 1. Roots: Restricted through filing (effective), an unreadable root is undecidable.
-            foreach (var group in subjects.SelectMany(s => s.Roots).Distinct().GroupBy(n => n.Table))
+            // spaarke-ip-module-r1 task 030 fix (uac-r2 review F1, K3): a root NO external grant can name (NonGrantRoots: the IP
+            // family) is Hidden, whatever its flags say, and counts as effectively secure, so a row filed under one (and the
+            // family row itself) is never visible to an external caller nor shared to the External team. Its flags are not read.
+            foreach (var node in subjects.SelectMany(s => s.Roots).Distinct().Where(n => SecureChildLineage.IsNonGrantRoot(n.Table)))
+            {
+                EffectivelySecureRoots.Add(node);
+                Set(node, ExternalVisibilityVerdict.Hidden, ExternalVisibilityReason.NeverExternal);
+            }
+
+            foreach (var group in subjects.SelectMany(s => s.Roots).Distinct()
+                         .Where(n => !SecureChildLineage.IsNonGrantRoot(n.Table)).GroupBy(n => n.Table))
             {
                 var ids = group.Select(n => n.Id).ToList();
                 var flags = await readers.RootFlags(group.Key, ids, ct).ConfigureAwait(false);
@@ -603,7 +613,8 @@ internal enum ExternalVisibilityReason
     /// <summary>A root it is filed under is Restricted, effective through filing.</summary>
     RootRestricted,
 
-    /// <summary>A table marked <see cref="ExternalMarkerKind.Never"/> (communication content).</summary>
+    /// <summary>A table marked <see cref="ExternalMarkerKind.Never"/> (communication content), or a root no external grant can
+    /// name (<c>SecureChildLineage.NonGrantRoots</c>: the IP family) and every row filed under one.</summary>
     NeverExternal,
 
     /// <summary>A hard-deny table (<see cref="ExternalMarkerKind.HardDeny"/>: policy, policy version, Procedure assignment, rule

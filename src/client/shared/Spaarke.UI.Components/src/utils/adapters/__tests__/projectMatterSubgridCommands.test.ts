@@ -545,25 +545,29 @@ describe('sprk_wizard_commands.js - in-app hand-off to the form-level host (task
     }
   );
 
-  it('offers the same nine wizards as sprk_secure_child_ribbon.js', () => {
+  it('offers the same eleven wizards as sprk_secure_child_ribbon.js', () => {
     const listOf = (text: string, name: string) => {
       const block = new RegExp(`${name} = \\{([^}]*)\\}`).exec(text);
       if (!block) throw new Error(`${name} not found`);
       return Array.from(block[1].matchAll(/(sprk_\w+): true/g), m => m[1]).sort();
     };
     const secureChild = fs.readFileSync(path.join(path.dirname(SOURCE), 'sprk_secure_child_ribbon.js'), 'utf8');
-    const nine = [
+    const eleven = [
       'sprk_createeventwizard',
       'sprk_createinvoicewizard',
+      // spaarke-ip-module-r1 task 042
+      'sprk_createiprightwizard',
       'sprk_creatematterwizard',
       'sprk_createprojectwizard',
       'sprk_createreportcardwizard',
       'sprk_createtodowizard',
       'sprk_createworkassignmentwizard',
       'sprk_documentuploadwizard',
+      // spaarke-ip-module-r1, right-actions slice
+      'sprk_iprightactions',
       'sprk_summarizefileswizard',
     ];
-    expect(listOf(SCRIPT, 'var IN_APP_WIZARDS')).toEqual(nine);
-    expect(listOf(secureChild, 'ns.IN_APP_WIZARDS')).toEqual(nine);
+    expect(listOf(SCRIPT, 'var IN_APP_WIZARDS')).toEqual(eleven);
+    expect(listOf(secureChild, 'ns.IN_APP_WIZARDS')).toEqual(eleven);
   });
 });

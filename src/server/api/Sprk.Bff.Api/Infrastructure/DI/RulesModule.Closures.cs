@@ -1,4 +1,8 @@
+using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Closures;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 
 namespace Sprk.Bff.Api.Infrastructure.DI;
 
@@ -16,6 +20,16 @@ public static partial class RulesModule
             .ValidateOnStart();
 
         // Concrete (ADR-010): one request's close. Scoped: it holds the request's scoped entity service and engine writer.
-        services.AddScoped<ClosureService>();
+        // Task 408b B1: the ONE place that sets a right source (RightSourceWiringGuardTests); the interactive commit still has none.
+        services.AddScoped(sp =>
+        {
+            var dataverse = sp.GetRequiredService<IGenericEntityService>();
+            return new ClosureService(
+                dataverse, sp.GetRequiredService<EngineEventWriter>(), sp.GetRequiredService<CompletionActionEnqueuer>(), sp.GetRequiredService<RunRecorder>(), sp,
+                sp.GetRequiredService<ILogger<ClosureService>>())
+            {
+                RightSource = ClosureRight.Over(dataverse, sp.GetRequiredService<ILogger<ClosureService>>()),
+            };
+        });
     }
 }

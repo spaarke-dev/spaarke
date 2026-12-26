@@ -1,6 +1,7 @@
 using Microsoft.Xrm.Sdk;
 using Spaarke.Rules.Model;
 using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Events;
 
@@ -12,7 +13,10 @@ internal static class EventOutcomeTestData
     internal const string RuleKey = "US-TM-RENEWAL";
     internal const string ContentHash = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
-    internal static CatalogSet Catalog()
+    internal static CatalogSet Catalog() => Catalog(moreRenewalOutcomes: null);
+
+    /// <summary>The same catalog with another declared outcome of the renewal Task type (task 405b: Abandoned).</summary>
+    internal static CatalogSet Catalog(string? moreRenewalOutcomes)
     {
         var loaded = CatalogSet.Load([new CatalogSource("catalog/US-TM.json", """
             {
@@ -34,11 +38,12 @@ internal static class EventOutcomeTestData
                 "closedReasons": [{ "code": "EXPIRED", "label": "Expired" }]
               }
             }
-            """)]);
+            """.Replace("""{ "outcome": "NotApplicable" }""",
+                moreRenewalOutcomes is null ? """{ "outcome": "NotApplicable" }""" : $$"""{ "outcome": "NotApplicable" }, {{moreRenewalOutcomes}}""", StringComparison.Ordinal))]);
         return loaded.Value ?? throw new InvalidOperationException("The test catalog did not load: " + string.Join("; ", loaded.Diagnostics.Select(d => d.ToString())));
     }
 
-    /// <summary>A stored engine row (origin Engine and the four required stamps), with the given columns.</summary>
+    /// <summary>A stored engine row (origin Engine and the four required stamps) with the given columns, sealed as the engine's create seals it (task 405h).</summary>
     internal static Entity EngineRow(Guid id, params (string Column, object? Value)[] columns)
     {
         var row = new Entity(EngineEventColumns.Table, id)
@@ -51,6 +56,6 @@ internal static class EventOutcomeTestData
         };
         foreach (var (column, value) in columns)
             row[column] = value;
-        return row;
+        return row.Sealed();
     }
 }

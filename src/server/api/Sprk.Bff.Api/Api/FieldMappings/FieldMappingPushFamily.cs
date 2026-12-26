@@ -9,6 +9,7 @@ using Sprk.Bff.Api.Models.FieldMapping;
 using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse.FieldMapping;
+using Sprk.Bff.Api.Services.Ip;
 using FamilyKind = Sprk.Bff.Api.Services.Dataverse.RecordFamilyEdges.FamilyKind;
 
 namespace Sprk.Bff.Api.Api.FieldMappings;
@@ -27,7 +28,8 @@ namespace Sprk.Bff.Api.Api.FieldMappings;
 /// person is told it will not be updated (the apply refuses it per id with <see cref="ChildNotInPushMessage"/>).</para>
 /// <para><b>Preview.</b> Nothing is written. Each child the caller may write, and each column a rule would change, is listed
 /// with what it holds now and would hold, and the Assigned-To policies the change meets. A child the caller cannot write is
-/// counted, not listed. Values are read AS THE CALLER, so a field-secured value reads as empty.</para>
+/// counted, not listed. Values are read AS THE CALLER, so a field-secured value reads as empty; on an IP right it is said that the caller
+/// can't see it (<see cref="FieldMappingPushFamilyValues"/>).</para>
 /// <para>Static helpers beside the endpoint they serve, like <see cref="FieldMappingPushLookups"/> (ADR-010).</para>
 /// </remarks>
 internal static class FieldMappingPushFamily
@@ -54,6 +56,8 @@ internal static class FieldMappingPushFamily
     }
 
     /// <summary>What a preview needs besides the services.</summary>
+    /// <param name="HiddenSourceFields">For a right as target: source fields the caller can't see. A rule that reads one is always a Confirm item
+    /// with a fixed text, whatever the field holds, also nothing.</param>
     internal sealed record PreviewInput(
         string TargetEntity,
         IReadOnlyList<RecordFamilyMember> Children,
@@ -65,6 +69,7 @@ internal static class FieldMappingPushFamily
         Func<string, string, bool> IsAssignedToColumn,
         FieldMappingPushSourceGate SourceGate,
         IReadOnlyList<Guid>? RefusedChildIds = null,
+        IReadOnlySet<string>? HiddenSourceFields = null,
         IReadOnlySet<string>? UnseenSourceFields = null);
 
     /// <summary>
@@ -107,7 +112,10 @@ internal static class FieldMappingPushFamily
     }
 
     /// <summary>One value a rule would write: the same for every child, so computed once.</summary>
-    private sealed record PlannedChange(FieldMappingRuleDto Rule, string Key, object? Wire, string To, Guid? LookupId, bool IsAssignedTo, bool Unseen = false);
+    /// <param name="Hidden">On a right: the caller can't see the source field.</param>
+    /// <param name="Unseen">On every other table: a later rule on the column reads a field the person may not see.</param>
+    private sealed record PlannedChange(
+        FieldMappingRuleDto Rule, string Key, object? Wire, string To, Guid? LookupId, bool IsAssignedTo, bool Hidden = false, bool Unseen = false);
 
     /// <summary>
     /// The preview: per child the caller may write, the columns that would change. Writes nothing. A fault propagates (the
@@ -130,19 +138,28 @@ internal static class FieldMappingPushFamily
         var planned = Plan(input, logger);
 
         // What the apply would write to a child (the same rules, in the same order: a later rule's key wins), so the source
-        // rule is asked of the preview with the payload the apply asks it with. A column whose value depends on a field the person
-        // may not see is left out (#4671), so the answer does not depend on that field.
-        static Dictionary<string, object?> PayloadOf(IEnumerable<PlannedChange> entries)
+        // rule is asked of the preview with the payload the apply asks it with. On a table that is not a right, a column whose value depends
+        // on a field the person may not see is left out (#4671), so the answer does not depend on that field.
+        var hiddenKeys = new HashSet<string>(StringComparer.Ordinal);
+        var tracksFamily = IpFamilyValues.Tracks(input.TargetEntity);
+        Dictionary<string, object?> PayloadOf(IEnumerable<PlannedChange> entries)
         {
             var payload = new Dictionary<string, object?>(StringComparer.Ordinal);
             foreach (var change in entries.Where(c => !c.Unseen))
-                payload[change.Key] = change.Wire;
+            {
+                if (tracksFamily)
+                    FieldMappingPushFamilyValues.Put(payload, hiddenKeys, change.Key, change.Wire, change.Hidden);
+                else
+                    payload[change.Key] = change.Wire;
+            }
+
             return payload;
         }
 
         var pushPayload = PayloadOf(planned);
 
         var changes = new List<PushPreviewChange>();
+        var confirmItems = new List<PushConfirmItem>();
         var notWritten = new List<PushFieldMappingsError>();
         var skippedNoWrite = 0;
 
@@ -154,21 +171,31 @@ internal static class FieldMappingPushFamily
             var childSet = await entityService.GetEntitySetNameAsync(input.TargetEntity, ct);
 
             // Only a child the caller may write is listed; the rest are counted. The rights are the caller's own, asked in one
-            // batch; an answer that cannot be had reads as no Write (fail closed).
+            // batch; an answer that cannot be had reads as no Write (fail closed), and so does every one when their number is not that of
+            // the children: which answer is whose is not known then.
             var rights = await probe.GetCallerRightsForRecordsAsync(
                 callerToken, input.Children.Select(c => (childSet, c.Id)).ToList(), ct);
-            var writable = input.Children.Where((_, i) => OperationAccessPolicy.HasRequiredRights(rights[i], "write")).ToList();
+            var answered = rights.Count == input.Children.Count;
+            var writable = input.Children.Where((_, i) => answered && OperationAccessPolicy.HasRequiredRights(rights[i], "write")).ToList();
             skippedNoWrite = input.Children.Count - writable.Count;
 
             if (writable.Count > 0 && planned.Count > 0)
             {
-                var attributes = FieldMappingPushLookups.ReadableAttributes(await impersonatedQuery.QueryAsync(
+                var attributeRows = await impersonatedQuery.QueryAsync(
                     FieldMappingPushLookups.AttributeMetadataPath(input.TargetEntity),
-                    FieldMappingPushLookups.AttributeMetadataQuery,
+                    tracksFamily ? FieldMappingPushLookups.SourceAttributeMetadataQuery : FieldMappingPushLookups.AttributeMetadataQuery,
                     callerSystemUserId,
-                    ct));
+                    ct);
+                var attributes = FieldMappingPushLookups.ReadableAttributes(attributeRows);
+                var notSecured = tracksFamily ? FieldMappingPushLookups.ColumnsNotSecured(attributeRows) : new HashSet<string>();
                 var rows = await ReadCurrentValuesAsync(
                     impersonatedQuery, childSet, input.TargetEntity, writable, planned, attributes, callerSystemUserId, ct);
+                // DEF-31: a right's values and the record of what the family gave, read as the application and only for the rows the caller's own
+                // read returned. A fault fails the preview.
+                var familyValues = tracksFamily
+                    ? await IpFamilyValueWriter.ReadAsync(
+                        entityService, rows.Keys, planned.Select(p => FieldMappingPushFamilyValues.ColumnOfKey(p.Key)), ct).ConfigureAwait(false)
+                    : new Dictionary<Guid, IpFamilyValueWriter.Right>();
                 var flags = planned.Any(p => p.IsAssignedTo)
                     ? await ReadFlagsAsync(effectiveFlags, input.TargetEntity, writable, ct)
                     : new Dictionary<Guid, RootRecordFlags>();
@@ -184,6 +211,18 @@ internal static class FieldMappingPushFamily
                 foreach (var child in writable)
                 {
                     rows.TryGetValue(child.Id, out var row);
+
+                    // DEF-31: a right that is not known is never previewed as if its fields were empty or unchanged. One the caller's read did not
+                    // return is not written by the apply either; one the application's read did not return fails the preview.
+                    IpFamilyValueWriter.Right? right = null;
+                    if (tracksFamily && !familyValues.TryGetValue(child.Id, out right))
+                    {
+                        if (row is not null)
+                            throw new InvalidOperationException("A record could not be checked for fields edited on it.");
+                        notWritten.Add(new PushFieldMappingsError { RecordId = child.Id, Error = FieldMappingPushFamilyValues.UnreadableMessage });
+                        continue;
+                    }
+
                     var childChanges = new List<PushPreviewChange>();
                     var isEmailDocument = emailDocuments.Contains(child.Id);
                     var childPlanned = planned
@@ -205,32 +244,65 @@ internal static class FieldMappingPushFamily
                     // The payload the apply would send THIS child (the same rules, less the ones refused for it).
                     var childPayload = childPlanned.Count == planned.Count ? pushPayload : PayloadOf(childPlanned);
 
-                    foreach (var change in childPlanned)
+                    var childConfirm = new List<PushConfirmItem>();
+                    if (right is not null && row is not null)
                     {
-                        var column = change.Rule.TargetField;
-                        var isLookup = attributes.TryGetValue(column, out var type) && FieldMappingPushLookups.IsLookupType(type);
-                        var (from, same) = isLookup
-                            ? CurrentLookup(row, column, change.LookupId)
-                            : Current(row, column, change.Wire);
-                        // Never compared when the new value depends on a field the person may not see.
-                        if (same && !change.Unseen)
-                            continue;
-
-                        childChanges.Add(new PushPreviewChange
+                        // Task 035, DEF-31 (FR-13, FR-20): the apply's own decision (DecideAll). A field that holds the family's value already is
+                        // neither listed nor in the payload; one that may have been changed on the right is a Confirm item, not a change.
+                        var decided = FieldMappingPushFamilyValues.DecideAll(
+                            child.Id, row, right, childPayload, hiddenKeys, notSecured, input.SourceGate.SourceRecord);
+                        childPayload = decided.Where(d => d.Step != FieldMappingPushFamilyValues.Step.Same)
+                            .ToDictionary(d => d.Key, d => d.Wire, StringComparer.Ordinal);
+                        foreach (var item in decided.Where(d => childPayload.ContainsKey(d.Key)))
                         {
-                            RecordId = child.Id,
-                            Name = child.Name,
-                            Column = column,
-                            From = from,
-                            To = change.To,
-                            Flags = change.IsAssignedTo ? FlagNames(flags.GetValueOrDefault(child.Id, Unreadable)) : [],
-                        });
+                            var change = childPlanned.Last(p => FieldMappingPushFamilyValues.ColumnOfKey(p.Key) == item.Column);
+                            if (item.Step == FieldMappingPushFamilyValues.Step.Write)
+                            {
+                                childChanges.Add(Change(child, change, item.Old));
+                                continue;
+                            }
+
+                            childConfirm.Add(new PushConfirmItem
+                            {
+                                RecordId = child.Id,
+                                Name = child.Name,
+                                Column = item.Column,
+                                Old = item.Old,
+                                New = change.To,
+                                Token = item.Token,
+                            });
+                        }
                     }
+                    else
+                    {
+                        foreach (var change in childPlanned)
+                        {
+                            var column = change.Rule.TargetField;
+                            var isLookup = attributes.TryGetValue(column, out var type) && FieldMappingPushLookups.IsLookupType(type);
+                            var (from, same) = isLookup
+                                ? CurrentLookup(row, column, change.LookupId)
+                                : Current(row, column, change.Wire);
+                            // Never compared when the new value depends on a field the person may not see (#4671).
+                            if (!same || change.Unseen)
+                                childChanges.Add(Change(child, change, from));
+                        }
+                    }
+
+                    PushPreviewChange Change(RecordFamilyMember member, PlannedChange change, string? from) => new()
+                    {
+                        RecordId = member.Id,
+                        Name = member.Name,
+                        Column = change.Rule.TargetField,
+                        From = from,
+                        To = change.To,
+                        Flags = change.IsAssignedTo ? FlagNames(flags.GetValueOrDefault(member.Id, Unreadable)) : [],
+                    };
 
                     // Task 022 fix round 4 (the mapping-source rule): the same question the apply asks before it writes. A child
                     // the apply would not write is not listed with values; it is returned with its code instead.
-                    if (childChanges.Count > 0
-                        && await input.SourceGate.RefusalForChildAsync(input.TargetEntity, child.Id, childPayload, ct).ConfigureAwait(false) is { } refusal)
+                    if (childChanges.Count + childConfirm.Count > 0
+                        && await input.SourceGate.RefusalForChildAsync(
+                            input.TargetEntity, child.Id, FieldMappingPushFamilyValues.ForTheSourceRule(childPayload, hiddenKeys), ct).ConfigureAwait(false) is { } refusal)
                     {
                         notWritten.Add(new PushFieldMappingsError
                         {
@@ -244,6 +316,7 @@ internal static class FieldMappingPushFamily
                     // Task 080: listed only for a child the apply would write (as the apply reports it).
                     emailDocumentSkips.AddRange(childSkips);
                     changes.AddRange(childChanges);
+                    confirmItems.AddRange(childConfirm);
                 }
             }
         }
@@ -258,6 +331,7 @@ internal static class FieldMappingPushFamily
             SkippedCount = 0,
             Preview = true,
             Changes = changes.ToArray(),
+            ConfirmItems = tracksFamily ? confirmItems.ToArray() : null,
             Errors = notWritten.ToArray(),
             SkippedNoWriteCount = skippedNoWrite,
             Truncated = input.Truncated,
@@ -333,28 +407,34 @@ internal static class FieldMappingPushFamily
                 continue;
             }
 
-            var scratch = new Dictionary<string, object?>();
-            if (FieldMappingEndpoints.ApplyMappingRule(rule, input.SourceValues, scratch, lookupBinds, logger).Status != FieldMappingStatus.Mapped
-                || scratch.Count != 1)
+            var (_, key, wire, hidden) = FieldMappingPushFamilyValues.ApplyRule(rule, input.SourceValues, input.HiddenSourceFields, lookupBinds, logger);
+            if (key is null)
+                continue;
+
+            var assignedTo = input.IsAssignedToColumn(input.TargetEntity, rule.TargetField);
+            if (hidden)
             {
+                result.Add(new PlannedChange(rule, key, wire, FieldMappingPushFamilyValues.HiddenValue, null, assignedTo, Hidden: true));
                 continue;
             }
 
-            var (key, wire) = scratch.Single();
             // DI-071 (#4657), #4671: one entry per column, the last rule's, as the apply writes it, also when the two rules bind a lookup
             // to two tables (two keys).
-            TakeEarlier(result, p => p.Rule, rule);
-            var assignedTo = input.IsAssignedToColumn(input.TargetEntity, rule.TargetField);
+            // Not for a right: PreviewAsync takes the last rule's entry of each column there, and the order of the list stays that of the
+            // rules.
+            if (!IpFamilyValues.Tracks(input.TargetEntity))
+                TakeEarlier(result, p => p.Rule, rule);
+
             if (key.EndsWith("@odata.bind", StringComparison.Ordinal))
             {
                 input.SourceValues.TryGetValue(rule.SourceField, out var source);
                 var id = LookupIdOf(wire as string);
-                result.Add(new PlannedChange(rule, key, wire, (source as SourceLookupValue)?.DisplayName ?? id?.ToString("D") ?? string.Empty, id, assignedTo));
+                result.Add(new PlannedChange(rule, key, wire, (source as SourceLookupValue)?.DisplayName ?? id?.ToString("D") ?? string.Empty, id, assignedTo, Hidden: false));
                 continue;
             }
 
             input.SourceValues.TryGetValue(rule.SourceField, out var value);
-            result.Add(new PlannedChange(rule, key, wire, value is SourceChoiceValue choice ? choice.Label ?? choice.Value.ToString(CultureInfo.InvariantCulture) : TextOf(wire), null, assignedTo));
+            result.Add(new PlannedChange(rule, key, wire, value is SourceChoiceValue choice ? choice.Label ?? choice.Value.ToString(CultureInfo.InvariantCulture) : TextOf(wire), null, assignedTo, Hidden: false));
         }
 
         return result;
@@ -376,14 +456,14 @@ internal static class FieldMappingPushFamily
         string.Equals(a.TargetField.Trim(), b.TargetField.Trim(), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The id in a bind value <c>/{entitySet}({id})</c>.</summary>
-    private static Guid? LookupIdOf(string? bindValue)
+    internal static Guid? LookupIdOf(string? bindValue)
     {
         var open = bindValue?.LastIndexOf('(') ?? -1;
         var close = bindValue?.LastIndexOf(')') ?? -1;
         return open >= 0 && close > open && Guid.TryParse(bindValue![(open + 1)..close], out var id) ? id : null;
     }
 
-    private static string TextOf(object? wire) => wire switch
+    internal static string TextOf(object? wire) => wire switch
     {
         null => string.Empty,
         bool flag => flag ? "true" : "false",
@@ -424,7 +504,7 @@ internal static class FieldMappingPushFamily
     }
 
     /// <summary>What a lookup column holds now (its display name, else its id), and whether it already names the new record.</summary>
-    private static (string? From, bool Same) CurrentLookup(Dictionary<string, JsonElement>? row, string column, Guid? newId)
+    internal static (string? From, bool Same) CurrentLookup(Dictionary<string, JsonElement>? row, string column, Guid? newId)
     {
         var property = FieldMappingPushLookups.LookupValueProperty(column);
         string? raw = null;
@@ -442,7 +522,7 @@ internal static class FieldMappingPushFamily
     }
 
     /// <summary>What a plain column holds now (its formatted text, else its value), and whether it already equals what a rule would write.</summary>
-    private static (string? From, bool Same) Current(Dictionary<string, JsonElement>? row, string column, object? wire)
+    internal static (string? From, bool Same) Current(Dictionary<string, JsonElement>? row, string column, object? wire)
     {
         JsonElement? value = row is not null && row.TryGetValue(column, out var found) && found.ValueKind != JsonValueKind.Null ? found : null;
         string? label = row is not null

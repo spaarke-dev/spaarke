@@ -13,8 +13,9 @@ namespace Sprk.Bff.Api.Services.Rules.Facts;
 internal static class IpFactMapper
 {
     /// <summary>
-    /// Maps the document and checks that it answers the request: the right must be the one asked for, and in the named family when the
-    /// request names one. A document that does not is not found (it must not leak another right's facts).
+    /// Maps the document and checks that it answers the request: the right must be the one asked for, whoever asks; and its family, as the
+    /// document gives it now, must be the one a person names when the request names one. A document that does not is not found (it must not
+    /// leak another right's facts).
     /// </summary>
     public static FactResolution Resolve(JsonElement document, FactRequest request, FactSource source) =>
         Resolve(IpFactDocument.Read(document), request, source);

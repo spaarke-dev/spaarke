@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Microsoft.Xrm.Sdk;
@@ -9,6 +10,8 @@ using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
 using Spaarke.Rules.Canonical;
+using Spaarke.Rules.Tests.Bundles;
+using Spaarke.Rules.Tests.Validation;
 using Sprk.Bff.Api.Services.Finance.Files;
 using Sprk.Bff.Api.Services.Rules.Release;
 using Sprk.Bff.Api.Services.Rules.Store;
@@ -27,6 +30,9 @@ internal static class RulesReleaseFiles
     public const string ManifestHash = "sha256:de3fe6e3f8be714a83ec6f78dce9686c02430d68bbeb88e999e374ed61b4ac97";
 
     private static readonly Lazy<string> Root = new(FindRoot);
+
+    /// <summary>The folder of every committed release.</summary>
+    public static string ReleasesFolder => Path.GetDirectoryName(Root.Value)!;
 
     public static byte[] OnDiskBundle { get; } = File.ReadAllBytes(Path.Combine(Root.Value, "bundle.json"));
 
@@ -98,6 +104,126 @@ internal static class RulesReleaseFiles
                 {
                     artifact["hash"] = hash;
                 }
+            }
+
+            root["bundleHash"] = ContentHash.OfCanonicalBytes(bundle);
+            root["bundleBytes"] = bundle.Length;
+        });
+        return (bundle, manifest);
+    }
+
+    /// <summary>
+    /// The committed release with the service-start flag set on the cycle of the named rule (task 405i): a release the engine loads and the
+    /// import refuses.
+    /// </summary>
+    public static (byte[] Bundle, byte[] Manifest) WithServiceStartFlag(string ruleKey) =>
+        WithRule(ruleKey, rule => rule["cycle"]!["paidOtherChannelBeforeServiceStart"] = true);
+
+    /// <summary>The committed release with <paramref name="edit"/> applied to the named rule, under the same release id with its own manifest.</summary>
+    public static (byte[] Bundle, byte[] Manifest) WithRule(string ruleKey, Action<JsonObject> edit) => WithRules([ruleKey], edit);
+
+    /// <summary><see cref="WithRule"/> with the one <paramref name="edit"/> applied to each named rule.</summary>
+    public static (byte[] Bundle, byte[] Manifest) WithRules(IReadOnlyList<string> ruleKeys, Action<JsonObject> edit)
+    {
+        return WithArtifacts(artifacts =>
+        {
+            foreach (var ruleKey in ruleKeys)
+                edit(ContentOf(artifacts, "rule", "ruleKey", ruleKey));
+        });
+    }
+
+    private static (byte[] Bundle, byte[] Manifest) WithArtifacts(Action<JsonArray> edit)
+    {
+        var artifacts = JsonNode.Parse(CanonicalBundle)!["artifacts"]!.AsArray();
+        edit(artifacts);
+        return Release(artifacts.Select(a => (a!["kind"]!.GetValue<string>(), a["path"]!.GetValue<string>(), a["content"]!)).ToList());
+    }
+
+    private static JsonObject ContentOf(JsonArray artifacts, string kind, string key, string value) =>
+        artifacts.Single(a => a!["kind"]!.GetValue<string>() == kind && a["content"]![key]!.GetValue<string>() == value)!["content"]!.AsObject();
+
+    /// <summary>The next-renewal rule <see cref="WithTriggerList"/> gives a list, and its two triggers: the filed and the Not payable Action of its Task type.</summary>
+    public const string ListRuleKey = "US-TM-RENEWAL-NEXT";
+
+    /// <summary>The triggers of <see cref="ListRuleKey"/> in <see cref="WithTriggerList"/>, in the rule's order.</summary>
+    public static readonly string[] ListTriggers = ["US.TM.RENEWAL.FILED", "US.TM.RENEWAL.NOT_PAYABLE"];
+
+    /// <summary>
+    /// The committed release with the list <see cref="ListTriggers"/> as the trigger of <see cref="ListRuleKey"/> (task 405ad). The second one is
+    /// a new Action type of the US trademark catalog, and the notPayableAction of the rule's due Task type.
+    /// </summary>
+    public static (byte[] Bundle, byte[] Manifest) WithTriggerList() => WithArtifacts(artifacts =>
+    {
+        var rule = ContentOf(artifacts, "rule", "ruleKey", ListRuleKey);
+        rule["match"]!["trigger"] = new JsonArray(ListTriggers.Select(code => (JsonNode)code).ToArray());
+
+        var catalog = ContentOf(artifacts, "catalog", "catalogId", "US-TM");
+        var actions = catalog["actionTypes"]!.AsArray();
+        var notPayable = actions.Single(a => a!["code"]!.GetValue<string>() == ListTriggers[0])!.DeepClone();
+        notPayable["code"] = ListTriggers[1];
+        actions.Add(notPayable);
+        catalog["taskTypes"]!.AsArray().Single(t => t!["code"]!.GetValue<string>() == rule["cycle"]!["dueTaskType"]!.GetValue<string>())!["notPayableAction"] = ListTriggers[1];
+    });
+
+    /// <summary>The committed release with a marker of <paramref name="kind"/> in one rule (<see cref="UnknownMarkerCases"/>), with its own manifest: every hash agrees.</summary>
+    public static ((byte[] Bundle, byte[] Manifest) Release, string RuleKey) WithMarker(string kind)
+    {
+        var (root, ruleKey, _) = UnknownMarkerCases.Put(CanonicalBundle, kind);
+        return (Release(root["artifacts"]!.AsArray().Select(a => (a!["kind"]!.GetValue<string>(), a["path"]!.GetValue<string>(), a["content"]!)).ToList()), ruleKey);
+    }
+
+    /// <summary>A release of the given content files, under the committed release's id with its own manifest (task 405t).</summary>
+    public static (byte[] Bundle, byte[] Manifest) Of(IEnumerable<ReleaseFile> files) =>
+        Release(files.Select((file, i) => (file.Kind, file.Kind + "/" + i.ToString("D3", System.Globalization.CultureInfo.InvariantCulture) + ".json", JsonNode.Parse(file.Json)!)).ToList());
+
+    /// <summary>A committed release, exactly as on disk.</summary>
+    public static (byte[] Bundle, byte[] Manifest) Committed(string versionLabel)
+    {
+        var folder = Path.Combine(Path.GetDirectoryName(Root.Value)!, versionLabel);
+        return (File.ReadAllBytes(Path.Combine(folder, "bundle.json")), File.ReadAllBytes(Path.Combine(folder, "manifest.json")));
+    }
+
+    /// <summary>The version label (folder name) of every committed release.</summary>
+    public static IReadOnlyList<string> CommittedVersionLabels() =>
+        Directory.EnumerateFiles(Path.GetDirectoryName(Root.Value)!, "bundle.json", SearchOption.AllDirectories).Select(file => Path.GetFileName(Path.GetDirectoryName(file))!).ToList();
+
+    /// <summary>The one refusal of a content_invalid answer, after the line with the count and the code (task 405t).</summary>
+    public static string OnlyRefusalOf(ReleaseImportResult result)
+    {
+        var lines = result.Detail!.Split(" | ");
+        if (lines.Length != 2 || lines[0] != "1 validator error(s): " + lines[1].Split(' ')[0])
+        {
+            throw new InvalidOperationException("Not one refusal: " + result.Detail);
+        }
+
+        return lines[1];
+    }
+
+    private static (byte[] Bundle, byte[] Manifest) Release(List<(string Kind, string Path, JsonNode Content)> files)
+    {
+        var artifacts = files.OrderBy(f => f.Path, StringComparer.Ordinal)
+            .Select(f => (f.Kind, f.Path, f.Content, Bytes: CanonicalJson.Canonicalize(Encoding.UTF8.GetBytes(f.Content.ToJsonString()))))
+            .ToList();
+        var bundle = Edited(root => root["artifacts"] = new JsonArray(artifacts.Select(a => (JsonNode)new JsonObject
+        {
+            ["kind"] = a.Kind,
+            ["path"] = a.Path,
+            ["hash"] = ContentHash.OfCanonicalBytes(a.Bytes),
+            ["content"] = a.Content.DeepClone(),
+        }).ToArray()));
+        var manifest = EditedManifest(root =>
+        {
+            root["artifacts"] = new JsonArray(artifacts.Select(a => (JsonNode)new JsonObject
+            {
+                ["kind"] = a.Kind,
+                ["path"] = a.Path,
+                ["hash"] = ContentHash.OfCanonicalBytes(a.Bytes),
+                ["bytes"] = a.Bytes.Length,
+                ["assurance"] = a.Content["assurance"]!.DeepClone(),
+            }).ToArray());
+            foreach (var tier in new[] { "migrated-draft", "helios-draft", "authored-draft" })
+            {
+                root["assuranceCounts"]![tier] = artifacts.Count(a => a.Content["assurance"]!.GetValue<string>() == tier);
             }
 
             root["bundleHash"] = ContentHash.OfCanonicalBytes(bundle);
@@ -317,6 +443,19 @@ internal sealed class RecordingReleaseHandler : IReleaseImportedHandler
     }
 }
 
+/// <summary>A logger that keeps each formatted line.</summary>
+internal sealed class ListLogger<T> : ILogger<T>
+{
+    public ConcurrentQueue<string> Lines { get; } = new();
+
+    public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+    public bool IsEnabled(LogLevel logLevel) => true;
+
+    public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+        Lines.Enqueue(logLevel + " " + formatter(state, exception));
+}
+
 /// <summary>The importer and the store over the real <see cref="StoredFileService"/> (in-memory blobs and file rows) and an in-memory rule set table.</summary>
 internal sealed class RulesStoreRig
 {
@@ -331,8 +470,11 @@ internal sealed class RulesStoreRig
         Cache = new CompiledIndexCache();
         Handlers = handlers.ToList();
         Store = new RuleStore(RuleSets.Service, Files.Service, Cache, NullLogger<RuleStore>.Instance);
-        Importer = new ReleaseImporter(RuleSets.Service, Store, Files.Service, Files.Owners.Object, Handlers, Time, NullLogger<ReleaseImporter>.Instance);
+        Importer = new ReleaseImporter(RuleSets.Service, Store, Files.Service, Files.Owners.Object, Handlers, Time, ImportLog);
     }
+
+    /// <summary>Every line the importer logged, formatted.</summary>
+    public ListLogger<ReleaseImporter> ImportLog { get; } = new();
 
     public StoredFileRig Files { get; }
 
@@ -371,6 +513,23 @@ internal sealed class RulesStoreRig
                 blob.Tags = StoredFileRig.CleanTags(Files.Gateway.Now.AddMinutes(1));
             }
         }
+    }
+
+    /// <summary>
+    /// Puts another bundle and manifest, consistent with each other, in place of the stored release's: a release stored earlier, by another
+    /// build. The next load reads it.
+    /// </summary>
+    public void ReplaceStored((byte[] Bundle, byte[] Manifest) release)
+    {
+        var parent = new StoredFileParent(StoredFileParentKind.RuleSet, RuleSetId);
+        foreach (var (id, bytes) in new[] { (BundleFileId, release.Bundle), (ManifestFileId, release.Manifest) })
+        {
+            Files.Gateway.Get(StoredFileSchema.RulesContainer, StoredFileBlobName.Build(Files.TenantId, parent, id))!.Content = bytes;
+            Files.Dataverse.Rows[id][StoredFileSchema.Sha256] = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
+        }
+
+        RuleSets.Rows[RuleSetId][ReleaseManifestRow.ContentHashColumn] = ContentHash.OfCanonicalBytes(release.Bundle);
+        Cache.Invalidate(Sprk.Bff.Api.Services.Rules.Evaluation.EvaluateActionJobHandler.TenantKey);
     }
 
     public IReadOnlyList<Entity> StoredFileRows() => Files.Dataverse.Rows.Values.OrderBy(r => r.GetAttributeValue<string>(StoredFileSchema.Name)).ToList();

@@ -187,7 +187,7 @@ internal static class OwnedChildWrite
     /// </summary>
     internal static WritePath PathFor(string table, DataverseWriteItemMapper.MappedItem item, string? ownershipType)
     {
-        if (ownershipType is not ("UserOwned" or "TeamOwned"))
+        if (!HasRowOwner(ownershipType))
             return WritePath.RunAsUser;
         if (PerUserTables.Contains(table))
             return WritePath.RunAsUser;
@@ -195,6 +195,10 @@ internal static class OwnedChildWrite
             return WritePath.RunAsUser;
         return WritePath.Owned;
     }
+
+    /// <summary>The table's rows have an owner (a user or a team), from its <c>OwnershipType</c> metadata. An organisation-owned
+    /// table, or a type that was not read, has none.</summary>
+    internal static bool HasRowOwner(string? ownershipType) => ownershipType is "UserOwned" or "TeamOwned";
 
     /// <summary>Communications and threads filed under nothing keep their creator (E1 / E2) — the resolver's
     /// <see cref="UnfiledOwnership.KeepCreator"/> answer, honoured here rather than overridden.</summary>
@@ -1002,8 +1006,19 @@ internal static class OwnedChildWrite
                 return new RegardingPairRead<IReadOnlyDictionary<string, string?>>(null, record.StatusCode, record);
             if (record.Body is not { ValueKind: JsonValueKind.Object } values)
                 return new RegardingPairRead<IReadOnlyDictionary<string, string?>>(null, 500, null);
+            // A number or a yes/no comes back as its invariant text ("659490000", "true"), so a rule reading a choice or a flag
+            // (spaarke-ip-module-r1 task 022: filing type, office and stage rows) sees it; an object, an array or null stays null.
             return RegardingPairRead<IReadOnlyDictionary<string, string?>>.Ok(asked.ToDictionary(c => c,
-                c => values.TryGetProperty(c, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null,
+                c => values.TryGetProperty(c, out var v)
+                    ? v.ValueKind switch
+                    {
+                        JsonValueKind.String => v.GetString(),
+                        JsonValueKind.Number => v.GetRawText(),
+                        JsonValueKind.True => "true",
+                        JsonValueKind.False => "false",
+                        _ => null,
+                    }
+                    : null,
                 StringComparer.OrdinalIgnoreCase));
         };
     }
@@ -1979,11 +1994,12 @@ internal static class OwnedChildWrite
     /// <summary>
     /// Task 045d: <paramref name="item"/> with <paramref name="columns"/> set over its own (the invoice family's five resolver
     /// fields, <see cref="InvoiceFamilyResolverFields.ToFields"/>): each column the item already writes, binds or clears is
-    /// replaced. A text value is written as is; the pair type (an <see cref="Microsoft.Xrm.Sdk.EntityReference"/> to its catalog
+    /// replaced. A text value is written as is; a choice number (a <see cref="long"/>, task 023) as its option number; the pair type (an <see cref="Microsoft.Xrm.Sdk.EntityReference"/> to its catalog
     /// row) is bound on the table's own navigation property (<see cref="RegardingRecordTypeNavigationPropertyOf"/>, pinned
-    /// against the solution) and listed as a lookup, as the mapper lists one. Pure: no read.
+    /// against the solution) and listed as a lookup, as the mapper lists one; so is the approving user a new IP right carries
+    /// (<see cref="Sprk.Bff.Api.Services.Ip.IpCreateApprovalRule"/>). Pure: no read.
     /// </summary>
-    /// <exception cref="ArgumentException">A lookup other than the pair type, or a value that is neither text nor a reference.</exception>
+    /// <exception cref="ArgumentException">A lookup other than those two, or a value that is neither text nor a reference.</exception>
     internal static DataverseWriteItemMapper.MappedItem WithColumnsSet(
         string table, DataverseWriteItemMapper.MappedItem item, IReadOnlyDictionary<string, object?> columns)
     {
@@ -2010,14 +2026,27 @@ internal static class OwnedChildWrite
                         JsonSerializer.SerializeToElement($"/{RecordTypeEntitySet}({type.Id:D})");
                     lookups.Add(new DataverseWriteItemMapper.MappedLookup(column, RecordTypeTable, RecordTypeEntitySet, type.Id));
                     break;
+                case Microsoft.Xrm.Sdk.EntityReference approver when Sprk.Bff.Api.Services.Ip.IpCreateApprovalRule.ApproverLookup(table, column, approver) is { } lookup:
+                    body[$"{Sprk.Bff.Api.Services.Ip.IpCreateApprovalRule.UserApproverNavigationProperty}@odata.bind"] =
+                        JsonSerializer.SerializeToElement($"/{lookup.RelatedEntitySet}({lookup.RecordId:D})");
+                    lookups.Add(lookup);
+                    break;
                 case string text:
                     body[column] = JsonSerializer.SerializeToElement(text);
+                    break;
+                case long choice:
+                    // Task 023: a derived choice value (the IP lifecycle and ST.27 state and stage) as its option number.
+                    body[column] = JsonSerializer.SerializeToElement(choice);
+                    break;
+                case bool flag:
+                    // Task 035: a yes/no the server sets with the edit (a party row's inherited flag).
+                    body[column] = JsonSerializer.SerializeToElement(flag);
                     break;
                 case null:
                     body[column] = JsonSerializer.SerializeToElement<string?>(null); // a clear (option (b): a blank name or number)
                     break;
                 default:
-                    throw new ArgumentException($"'{column}' cannot be set here: only text and the pair type are.", nameof(columns));
+                    throw new ArgumentException($"'{column}' cannot be set here: only text, a choice number, the pair type and a new right's approving user are.", nameof(columns));
             }
         }
 
@@ -2028,6 +2057,56 @@ internal static class OwnedChildWrite
             Lookups = lookups,
             ClearedColumns = kept.ClearedColumns,
         };
+    }
+
+    /// <summary>
+    /// Task 035, uac-r2 review F1: the ONE way the server adds its own marks to a caller's update — <paramref name="item"/> with
+    /// <paramref name="marks"/> set over it (<see cref="WithColumnsSet(string, DataverseWriteItemMapper.MappedItem, IReadOnlyDictionary{string, object?})"/>).
+    /// The marks are columns the caller may NOT set (a party row's inherited flag is fixed after create), so every column and shape
+    /// refusal a writer runs must run on the CALLER's item, and the marks are added
+    /// only afterwards: <see cref="RefileAsync"/> does so for its own write (its <c>serverMarks</c> parameter) and a route that writes
+    /// the caller's PATCH itself (<see cref="PlainUpdateAsync"/>) calls this for the item it writes. Nothing is exempt by name: each
+    /// mark must be one <see cref="Sprk.Bff.Api.Services.Ip.IpFieldOwnership.IsServerMark"/> lists (today the inherited flag
+    /// cleared), so a caller's value for it is refused as before and a future path cannot use this to write any other column. A new mark
+    /// is added to that list, with its must-fire test.
+    /// </summary>
+    /// <exception cref="ArgumentException">A column or value that is not one of the server's marks for <paramref name="table"/>.</exception>
+    internal static DataverseWriteItemMapper.MappedItem WithServerMarks(
+        string table, DataverseWriteItemMapper.MappedItem item, IReadOnlyDictionary<string, object?>? marks)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        if (marks is null || marks.Count == 0)
+            return item;
+
+        RequireServerMarks(table, marks);
+        return WithColumnsSet(table, item, marks);
+    }
+
+    /// <summary>
+    /// spaarke-ip-module-r1 DEF-60 (#4666): what a generic update path that writes a dictionary (the Update Record core, the output
+    /// mapping) sends — <paramref name="payload"/> with the marks its own columns call for
+    /// (<see cref="Sprk.Bff.Api.Services.Ip.IpFieldOwnership.LocalMarksFor"/>), set the way the item form above sets them. Called for the
+    /// write alone, after every refusal, which judges the payload without the marks. The payload itself when nothing is added. Pure.
+    /// </summary>
+    internal static Dictionary<string, object?> WithServerMarks(string table, Dictionary<string, object?> payload)
+    {
+        ArgumentNullException.ThrowIfNull(payload);
+        var marks = Sprk.Bff.Api.Services.Ip.IpFieldOwnership.LocalMarksFor(table, payload.Keys.Select(SecureRootInheritance.NormalizeColumn));
+        if (marks.Count == 0)
+            return payload;
+
+        RequireServerMarks(table, marks);
+        return WithColumnsSet(table, payload, marks);
+    }
+
+    /// <summary>Every mark is one of the closed list (<see cref="Sprk.Bff.Api.Services.Ip.IpFieldOwnership.IsServerMark"/>).</summary>
+    private static void RequireServerMarks(string table, IReadOnlyDictionary<string, object?> marks)
+    {
+        foreach (var (column, value) in marks)
+        {
+            if (!Sprk.Bff.Api.Services.Ip.IpFieldOwnership.IsServerMark(table, column, value))
+                throw new ArgumentException($"'{column}' is not a mark the server adds to an update of '{table}'.", nameof(marks));
+        }
     }
 
     /// <summary>
@@ -2057,11 +2136,11 @@ internal static class OwnedChildWrite
                                                                 && string.Equals(type.LogicalName, RecordTypeTable, StringComparison.OrdinalIgnoreCase):
                     written[$"{RegardingRecordTypeNavigationPropertyOf(table)}@odata.bind"] = $"/{RecordTypeEntitySet}({type.Id:D})";
                     break;
-                case string or null:
+                case string or null or long or bool:
                     written[column] = value;
                     break;
                 default:
-                    throw new ArgumentException($"'{column}' cannot be set here: only text and the pair type are.", nameof(columns));
+                    throw new ArgumentException($"'{column}' cannot be set here: only text, a choice number and the pair type are.", nameof(columns));
             }
         }
 
@@ -2201,7 +2280,11 @@ internal static class OwnedChildWrite
         if (CoreAncestorResolver.StampSourceColumns.TryGetValue(key, out var sources))
         {
             Add(sources);
-            Add(CoreAncestorResolver.CoreAncestorLookups.Select(l => (l.LookupAttribute, l.EntityType)));
+            // spaarke-ip-module-r1 task 030 fix (uac-r2 review F2): only the stamp columns the table CARRIES. These columns are
+            // SELECTED by the app-only reader (AppOnlyReaders), and the full list names sprk_regardingipfamily, which a Decision
+            // Record and a Signal lack: their app-only pair update faulted (500). This static path has no column probe, so the
+            // per-table declaration (RecordFamilyEdges, pinned to the solution's Entity.xml) decides.
+            Add(RecordFamilyEdges.StampColumnsDeclaredOn(key).Select(l => (l.LookupAttribute, l.EntityType)));
         }
 
         return columns;
@@ -2402,6 +2485,12 @@ internal static class OwnedChildWrite
         /// so the thread that follows the filing moves on the same rights.
         /// </summary>
         public Sprk.Bff.Api.Services.Access.SecureRemovalCaller? SecureExitCaller { get; init; }
+
+        /// <summary>
+        /// Rules-engine task 405ag: with <see cref="NotARefile"/>, the change of an event the lock let through. The caller that writes the update gives it to
+        /// <see cref="Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.SignalAfterWrite"/> once its write is done.
+        /// </summary>
+        public Sprk.Bff.Api.Services.Rules.Execution.EngineEventAcceptedChange? ActionChange { get; init; }
     }
 
     /// <summary>The caller's PATCH was refused by Dataverse inside the re-file — carried out so no owner is assigned.</summary>
@@ -2446,6 +2535,14 @@ internal static class OwnedChildWrite
     /// Task 166: <paramref name="ownerLookups"/> and <paramref name="parallelFamilyProbes"/> are carried on the reparent
     /// (<see cref="RecordReparent.LookupCache"/>) by the communication filing route only.
     /// </summary>
+    /// <param name="item">The CALLER's update, as the caller sent it: the shape and column refusals below run on this alone.</param>
+    /// <param name="serverMarks">Task 035, uac-r2 review F1: the columns the SERVER adds to the caller's update
+    /// (<see cref="Sprk.Bff.Api.Services.Ip.IpFieldOwnership.LocalMarksFor"/>), kept apart from <paramref name="item"/> so the column
+    /// refusals never see them: they are columns a caller may not set, and a caller who names one is still refused. They join the
+    /// write (<c>WithServerMarks</c>) after those refusals and are in the PATCH this core sends. When the update turns out
+    /// to be no re-file (<see cref="RefileOutcome.NotARefile"/>) the caller writes the item itself and adds the same marks the same
+    /// way. Null or empty: nothing is added.</param>
+    /// <param name="renewals">The renewals switch, for <see cref="Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard"/>; null asks as if it were on.</param>
     internal static async Task<RefileOutcome> RefileAsync(
         IDataverseUserClient user,
         IRecordOwnershipResolver ownership,
@@ -2461,6 +2558,8 @@ internal static class OwnedChildWrite
         IFieldMappingDataverseService? appOnlyFields = null,
         ILogger? logger = null,
         string? traceId = null,
+        IReadOnlyDictionary<string, object?>? serverMarks = null,
+        Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>? renewals = null,
         RecordOwnerLookupCache? ownerLookups = null,
         bool parallelFamilyProbes = false,
         Sprk.Bff.Api.Services.Access.DeferredFamilyWalks? deferredWalks = null)
@@ -2483,6 +2582,11 @@ internal static class OwnedChildWrite
         // column check is asked here, never RefuseAppOnlyWrite. Nothing written.
         if (Sprk.Bff.Api.Services.RecordCreation.RecordTableRules.RefuseWriterOnlyColumns(table, item.Columns) is { } writerOnlyColumn)
             return new RefileOutcome { Invalid = $"{writerOnlyColumn.Reason} ({writerOnlyColumn.RefusalCode})" };
+
+        // Task 035, uac-r2 review F1: the server's own marks join the write only now, after every refusal that reads the columns the
+        // CALLER named. Everything below reads lookups, the ownership parents, the regarding pair and a communication's columns; a
+        // mark is only ever a column of an IP table (IpFieldOwnership.IsServerMark), so none of those reads can meet one.
+        item = WithServerMarks(table, item, serverMarks);
 
         // ebilling-r1 FR-05 (ISS-010, #1973; unified-access-control-r2): BEFORE anything else — re-file or ordinary update —
         // an update that sets or clears an invoice-family row's guarded lookups is decided on the stored lookups overlaid
@@ -2513,11 +2617,37 @@ internal static class OwnedChildWrite
         // Asked once, before both the ordinary update and the re-file, on the columns this PATCH sends (app-only read of the stored origin;
         // a fault or no app-only reader refuses: 503 check_unavailable; origin 1 or 5: 409 regarding_locked; a missing row: not_found, which
         // each caller answers as its usual not-found, uac-r2 pass 1 F1-a). Nothing written.
-        if (await Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.RefuseUpdateAsync(
-                appOnlyEntities, table, recordId, item.Columns, logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, ct)
-                .ConfigureAwait(false) is { } lockRefusal)
-        {
+        // Task 405ag: an Action deadlines were made from keeps them too (409 regarding_locked.has_deadlines). Before that answer the caller's own access is
+        // asked, as below for a change that is written, and what it answers comes first. The way back is written on the row version the lock read.
+        RefileOutcome? callersAnswer = null;
+        var wayBack = new Sprk.Bff.Api.Services.Rules.Execution.EngineEventWayBack();
+        var acceptedChange = new Sprk.Bff.Api.Services.Rules.Execution.EngineEventAcceptedChange();
+        var lockRefusal = await Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.RefuseUpdateAsync(
+                appOnlyEntities, table, recordId, LockFieldsOf(table, item),
+                async token =>
+                {
+                    callersAnswer = await CallersAnswerAsync(user, table, entitySetName, primaryIdAttribute, recordId, item, token).ConfigureAwait(false);
+                    return callersAnswer is null;
+                },
+                logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, ct, wayBack, acceptedChange)
+            .ConfigureAwait(false);
+        if (callersAnswer is not null)
+            return callersAnswer;
+        if (lockRefusal is not null)
             return new RefileOutcome { OwnerRefusal = lockRefusal };
+
+        // rules-engine task 405b (#4428, uac-r2 ruling 2026-12-22): a renewal due or grace Task is completed on the closure route only. A row the caller
+        // cannot read is not refused here: their own PATCH goes on and Dataverse answers it, as before. An update that completes no event reads nothing.
+        if (await Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.RefuseUpdateAsync(
+                appOnlyEntities, renewals, table, recordId, Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.FieldsOf(table, item.JsonBody),
+                async token =>
+                {
+                    var asCaller = await user.GetAsync($"{entitySetName}({recordId:D})", token).ConfigureAwait(false);
+                    return Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.CanRead(asCaller.IsSuccess ? StatusCodes.Status200OK : asCaller.StatusCode);
+                },
+                logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, ct).ConfigureAwait(false) is { } renewalRefusal)
+        {
+            return new RefileOutcome { OwnerRefusal = renewalRefusal };
         }
 
         var isChild = RecordOwnershipResolver.IsReparentableChild(table);
@@ -2555,22 +2685,12 @@ internal static class OwnedChildWrite
             // No ownership lookup changes — an ordinary update, unless it moves the ADR-024 pair, whose record costs AppendTo
             // exactly as a lookup's does (Dataverse checks only the lookups of the caller's own PATCH).
             return await CheckCallerMayRefileByPairAsync(user, null, table, entitySetName, recordId, item, ct).ConfigureAwait(false)
-                   ?? new RefileOutcome { NotARefile = true };
+                   ?? new RefileOutcome { NotARefile = true, ActionChange = acceptedChange };
         }
 
-        var me = await WhoAmIAsync(user, ct).ConfigureAwait(false);
-        if (me.Failure is { } whoAmIFailure)
-            return new RefileOutcome { ClientFailure = whoAmIFailure };
-
-        var appendTo = await CheckCallerMayAppendToAsync(user, me.SystemUserId, newParents, ct).ConfigureAwait(false);
-        if (appendTo.Denied is { } denied)
-            return new RefileOutcome { Denied = denied, ParentUnavailable = appendTo.ParentUnavailable };
-
-        if (await CheckCallerMayRefileByPairAsync(user, me.SystemUserId, table, entitySetName, recordId, item, ct).ConfigureAwait(false)
-            is { } pairRefusal)
-        {
-            return pairRefusal;
-        }
+        var me = await CallerMayRefileAsync(user, table, entitySetName, recordId, item, newParents, ct).ConfigureAwait(false);
+        if (me.Answer is { } usualAnswer)
+            return usualAnswer;
 
         if (!isChild)
         {
@@ -2638,6 +2758,13 @@ internal static class OwnedChildWrite
                 },
                 async token =>
                 {
+                    // Task 405ag: the way back is the same PATCH as the caller, on the row version the lock read.
+                    if (wayBack.Version is { } version)
+                    {
+                        await PatchEventOnVersionAsync(user, recordId, item.JsonBody, version, token).ConfigureAwait(false);
+                        return;
+                    }
+
                     // PATCH carries If-Match: * (update-only), run AS THE CALLER — Dataverse authorizes the change itself.
                     // #2799 (uac-r2): a locked invoice-family column in it is checked AS THE CALLER and written AS THE APP
                     // (appOnlyFields); a body without one is the caller's PATCH exactly as before.
@@ -2648,6 +2775,9 @@ internal static class OwnedChildWrite
                     switch (written.Kind)
                     {
                         case InvoiceFamilyLockedWrite.CallerPatchKind.Written:
+                            // Task 405ag: written, so the engine rows of an Action this re-file changed are read once more.
+                            Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.SignalAfterWrite(
+                                acceptedChange, logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
                             return;
                         case InvoiceFamilyLockedWrite.CallerPatchKind.ClientFailure:
                             throw new CallerWriteFailedException(written.ClientFailure!);
@@ -2669,6 +2799,11 @@ internal static class OwnedChildWrite
                 Resolution = resolution,
             };
         }
+        catch (CallerWriteFailedException changed) when (wayBack.Version is not null && changed.Response.StatusCode == StatusCodes.Status412PreconditionFailed)
+        {
+            // Task 405ag: the Action changed after the lock read it, so nothing was written: try again.
+            return new RefileOutcome { OwnerRefusal = Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.ChangedSinceRead() };
+        }
         catch (CallerWriteFailedException failed)
         {
             // Privilege-denied update surfaces the USER's own access error — never escalates; no owner was assigned.
@@ -2679,6 +2814,78 @@ internal static class OwnedChildWrite
             // #2799: refused or unanswered (nothing written), or partly saved (K-1, logged by the helper); no owner was assigned.
             return new RefileOutcome { LockedWrite = notWritten.Kind };
         }
+    }
+
+    /// <summary>
+    /// What a re-file asks as the caller about the records it names, before anything is decided: who they are, AppendTo on each record the row is
+    /// moved under, then the same on the record its pair will name. <c>Answer</c> is the caller's usual refusal, or null with their id.
+    /// </summary>
+    private static async Task<(RefileOutcome? Answer, Guid SystemUserId)> CallerMayRefileAsync(
+        IDataverseUserClient user, string table, string entitySetName, Guid recordId, DataverseWriteItemMapper.MappedItem item,
+        IReadOnlyList<DataverseWriteItemMapper.MappedLookup> newParents, CancellationToken ct)
+    {
+        var me = await WhoAmIAsync(user, ct).ConfigureAwait(false);
+        if (me.Failure is { } whoAmIFailure)
+            return (new RefileOutcome { ClientFailure = whoAmIFailure }, Guid.Empty);
+
+        var appendTo = await CheckCallerMayAppendToAsync(user, me.SystemUserId, newParents, ct).ConfigureAwait(false);
+        if (appendTo.Denied is { } denied)
+            return (new RefileOutcome { Denied = denied, ParentUnavailable = appendTo.ParentUnavailable }, me.SystemUserId);
+
+        return (await CheckCallerMayRefileByPairAsync(user, me.SystemUserId, table, entitySetName, recordId, item, ct).ConfigureAwait(false), me.SystemUserId);
+    }
+
+    /// <summary>
+    /// Task 405ag: the usual answer to a caller who may not make this change of an event, asked as them in the order <see cref="RefileAsync"/> asks it,
+    /// or null when they may. A change that files the event nowhere is Dataverse's to answer when they cannot read the row
+    /// (<see cref="RefileOutcome.NotARefile"/>), as <see cref="Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard"/> leaves it. An access read that
+    /// gave no answer throws.
+    /// </summary>
+    private static async Task<RefileOutcome?> CallersAnswerAsync(
+        IDataverseUserClient user, string table, string entitySetName, string? primaryIdAttribute, Guid recordId,
+        DataverseWriteItemMapper.MappedItem item, CancellationToken ct)
+    {
+        var newParents = item.Lookups.Where(l => RecordOwnershipResolver.IsOwnershipParent(l.RelatedTable)).ToArray();
+        var refiles = newParents.Length > 0 || item.ClearedColumns.Count > 0;
+        var answer = refiles
+            ? (await CallerMayRefileAsync(user, table, entitySetName, recordId, item, newParents, ct).ConfigureAwait(false)).Answer
+            : await CheckCallerMayRefileByPairAsync(user, null, table, entitySetName, recordId, item, ct).ConfigureAwait(false);
+        if (answer is not null)
+            return answer;
+
+        var row = await user.GetAsync($"{entitySetName}({recordId:D})?$select={primaryIdAttribute ?? table + "id"}", ct).ConfigureAwait(false);
+        if (refiles)
+            return row.IsSuccess ? null : new RefileOutcome { ClientFailure = row };
+        return Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.CanRead(row.IsSuccess ? StatusCodes.Status200OK : row.StatusCode)
+            ? null
+            : new RefileOutcome { NotARefile = true };
+    }
+
+    /// <summary>
+    /// Task 405ag: the caller's own PATCH of an event, written only while the row is at <paramref name="version"/>. It addresses events alone: the lock gives
+    /// a version for no other table, and an event has no locked invoice-family column.
+    /// </summary>
+    private static async Task PatchEventOnVersionAsync(IDataverseUserClient user, Guid eventId, string body, long version, CancellationToken ct)
+    {
+        var written = await user.PatchAsync($"sprk_events({eventId:D})", body, version, ct).ConfigureAwait(false);
+        if (!written.IsSuccess)
+            throw new CallerWriteFailedException(written);
+    }
+
+    /// <summary>
+    /// Task 405ag: what <paramref name="item"/> writes, for <see cref="Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock"/>
+    /// (<see cref="WrittenFieldsOf"/>). A column the item names without a value that can be read is given with one no stored value equals, so it counts as
+    /// a change. The body is read only for an update the lock reads for.
+    /// </summary>
+    private static IReadOnlyList<KeyValuePair<string, object?>> LockFieldsOf(string table, DataverseWriteItemMapper.MappedItem item)
+    {
+        if (!Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.Triggers(table, item.Columns))
+            return [];
+
+        var fields = WrittenFieldsOf(item).ToList();
+        var given = fields.Select(f => f.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        fields.AddRange(item.Columns.Where(c => !given.Contains(c)).Select(c => KeyValuePair.Create(c, (object?)item)));
+        return fields;
     }
 
     /// <summary>

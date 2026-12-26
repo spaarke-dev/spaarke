@@ -134,6 +134,42 @@
     { "logicalName": "sprk_externalidentifier", "reason": "Invoice family, Q6 = a." },
     { "logicalName": "sprk_billingevent", "reason": "Invoice family, Q6 = a." },
     {
+      "logicalName": "sprk_ipfamily",
+      "reason": "spaarke-ip-module-r1 task 030: IP data is internal until task 031 decides walls and external grants (SecureChildLineage Never; the family is a non-grant root)."
+    },
+    {
+      "logicalName": "sprk_ipright",
+      "reason": "spaarke-ip-module-r1 task 030: IP data is internal until task 031 decides walls and external grants (SecureChildLineage Never; the family is a non-grant root)."
+    },
+    {
+      "logicalName": "sprk_iprightlink",
+      "reason": "spaarke-ip-module-r1 task 030: IP data is internal until task 031 decides walls and external grants (SecureChildLineage Never; the family is a non-grant root)."
+    },
+    {
+      "logicalName": "sprk_ipinventorlink",
+      "reason": "spaarke-ip-module-r1 task 030: IP data is internal until task 031 decides walls and external grants (SecureChildLineage Never; the family is a non-grant root)."
+    },
+    {
+      "logicalName": "sprk_ipownership",
+      "reason": "spaarke-ip-module-r1 task 030: IP data is internal until task 031 decides walls and external grants (SecureChildLineage Never; the family is a non-grant root)."
+    },
+    {
+      "logicalName": "sprk_iptrademarkclass",
+      "reason": "spaarke-ip-module-r1 task 050: IP data is internal until task 031 decides walls and external grants (SecureChildLineage Never; the family is a non-grant root)."
+    },
+    {
+      "logicalName": "sprk_ipdesignitem",
+      "reason": "spaarke-ip-module-r1 task 050: IP data is internal until task 031 decides walls and external grants (SecureChildLineage Never; the family is a non-grant root)."
+    },
+    {
+      "logicalName": "sprk_iprenewal",
+      "reason": "spaarke-ip-module-r1 task 060: IP data is internal until task 031 decides walls and external grants (SecureChildLineage Never; the family is a non-grant root)."
+    },
+    {
+      "logicalName": "sprk_ipwizardrun",
+      "reason": "spaarke-ip-module-r1 task 037b: a family wizard commit run is internal (SecureChildLineage Never; the family is a non-grant root); written only by the BFF as the application."
+    },
+    {
       "logicalName": "sprk_agentprofile",
       "reason": "Agent profiles: an attorney's or firm's review positions (specialist-legal-agents-contracts-r2, uac-r2 2026-12-08); internal configuration, never visible to an external user."
     },

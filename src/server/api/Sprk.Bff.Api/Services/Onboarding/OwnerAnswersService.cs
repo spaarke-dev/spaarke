@@ -298,7 +298,7 @@ internal sealed partial class OwnerAnswersService
 
         var isEnabledPerson = user is not null
                               && user.GetAttributeValue<bool?>("isdisabled") == false
-                              && !ApplicationUserCheck.NamesAnApplication(user);
+                              && !ApplicationUserCheck.IsApplicationUser(user);
         var mayAct = isEnabledPerson
             ? await IsInCustomerUnitAsync(user!.GetAttributeValue<EntityReference>("businessunitid")?.Id, ct).ConfigureAwait(false)
             : false;

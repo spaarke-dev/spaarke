@@ -445,6 +445,48 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
         AssertNoCreate("sprk_emailreviewlog");
     }
 
+    // spaarke-ip-module-r1 task 032 (uac-r2 review): the HTTP routes keep refusing an IP regarding, even for a caller holding every
+    // right on the IP record, because RegardingNameFields.EntitySetName lists no IP table until the association-engine vocabulary
+    // admits them (task 032b). Pins of today's refusal: they passed before task 032 and must keep passing.
+
+    [Theory]
+    [InlineData("sprk_ipfamily", "sprk_ipfamilies")]
+    [InlineData("sprk_ipright", "sprk_iprights")]
+    public async Task CreateAdHocTask_AnIpRegarding_Is403EvenWithEveryRight_AndNothingIsCreated(string table, string entitySet)
+    {
+        var id = Guid.NewGuid();
+        VisibleCommunication(id);
+        var record = Guid.NewGuid();
+        _host.Probe.Grant(entitySet, record, AccessRights.Read | AccessRights.AppendTo);
+        _host.Probe.Hold(CommunicationRecordAuthorizationFilter.CreateEventPrivilege);
+
+        var response = await _host.SendAsync(
+            Request(HttpMethod.Post, $"/api/communications/{id}/create-task", AdHocBody(record, regardingEntity: table)));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        await ShouldCarryReasonCode(response, CommunicationRecordAuthorizationFilter.CreateTaskDenyReasonCode);
+        AssertNoCreate("sprk_event");
+        AssertNoCreate("sprk_emailreviewlog");
+    }
+
+    [Theory]
+    [InlineData("sprk_ipfamily", "sprk_ipfamilies")]
+    [InlineData("sprk_ipright", "sprk_iprights")]
+    public async Task Send_AnIpAssociation_IsRefusedEvenWithEveryRight_AsAnUnaddressableTargetIs_AndNothingIsSent(
+        string table, string entitySet)
+    {
+        var record = Guid.NewGuid();
+        _host.Probe.Grant(entitySet, record, AccessRights.Read | AccessRights.AppendTo);
+
+        var ip = await _host.SendAsync(Request(HttpMethod.Post, "/api/communications/send", SendBody(association: (table, record))));
+        var unaddressable = await _host.SendAsync(
+            Request(HttpMethod.Post, "/api/communications/send", SendBody(association: ("sprk_recordtype_ref", record))));
+
+        ip.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await NormalizedBodyAsync(ip)).Should().Be(await NormalizedBodyAsync(unaddressable));
+        AssertNothingSent();
+    }
+
     [Fact]
     public async Task CreateAdHocTask_DeniedAndNonExistentRegarding_AreByteIdentical()
     {
@@ -1141,7 +1183,7 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
             ["sprk_privilegeclassification"] = 100000000,
         };
         // The source is filed to a matter the caller may not attach to; the column naming it is the one the read did not return.
-        foreach (var (_, field) in RegardingFieldMap.All.Where(x => x.RegardingField != "sprk_regardingmatter"))
+        foreach (var field in RegardingFieldMap.FilingRegardingFields.Where(f => f != "sprk_regardingmatter"))
             columns[$"_{field}_value"] = null;
         _host.Query.Visible(CommunicationSet, source, JsonSerializer.Serialize(columns));
         AppOnlyCommunication(source);
@@ -1153,6 +1195,71 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         await ShouldCarryReasonCode(response, CommunicationRecordAuthorizationFilter.SendDenyReasonCode);
         AssertNothingSent();
+    }
+
+    /// <summary>
+    /// A reply takes every record its source is filed under. An IP right or an IP family is a record the send cannot address (until
+    /// #4023), so a source filed under one is refused with the send's one 403 before anything is sent, a Message and an email alike,
+    /// also when the source is filed under a matter the caller may use as well. The control: the matter alone is sent.
+    /// </summary>
+    [Theory]
+    [InlineData("sprk_regardingipfamily", false, "Message", HttpStatusCode.Forbidden)]
+    [InlineData("sprk_regardingipright", false, "Message", HttpStatusCode.Forbidden)]
+    [InlineData("sprk_regardingipfamily", true, "Message", HttpStatusCode.Forbidden)]
+    [InlineData("sprk_regardingipright", true, "Message", HttpStatusCode.Forbidden)]
+    [InlineData("sprk_regardingipfamily", false, "Email", HttpStatusCode.Forbidden)]
+    [InlineData("sprk_regardingipright", false, "Email", HttpStatusCode.Forbidden)]
+    [InlineData(null, true, "Message", HttpStatusCode.OK)]
+    [InlineData(null, true, "Email", HttpStatusCode.OK)]
+    public async Task Send_InheritingFromACommunicationFiledUnderAnIpRecord_Is403_AndUnderAMatterOnly_IsSent(
+        string? ipColumn, bool underAMatter, string type, HttpStatusCode expected)
+    {
+        var source = Guid.NewGuid();
+        var matter = Guid.NewGuid();
+        VisibleCommunication(source, regardingMatter: underAMatter ? matter : null, alsoReturned: ipColumn is null
+            ? null
+            : new Dictionary<string, object?> { [$"_{ipColumn}_value"] = Guid.NewGuid().ToString() });
+        AppOnlyCommunication(source);
+        _host.Probe.Grant(MatterSet, matter, AccessRights.Read | AccessRights.AppendTo);
+
+        var response = await _host.SendAsync(Request(HttpMethod.Post, "/api/communications/send",
+            SendBody(type: type, inheritFrom: source)));
+
+        if (expected == HttpStatusCode.OK && type == "Email")
+        {
+            response.StatusCode.Should().Be(expected, await response.Content.ReadAsStringAsync());
+            _host.EmailSender.Sent.Should().ContainSingle();
+            return;
+        }
+
+        await ShouldAnswerTheSend(response, expected);
+        if (expected == HttpStatusCode.Forbidden)
+        {
+            var unknown = await _host.SendAsync(Request(HttpMethod.Post, "/api/communications/send",
+                SendBody(type: type, inheritFrom: Guid.NewGuid())));
+            (await NormalizedBodyAsync(response)).Should().Be(await NormalizedBodyAsync(unknown), "the refusal names nothing");
+        }
+    }
+
+    /// <summary>An IP lookup of the source that was not returned, or holds no id, is unknown: refused, never read as "not filed".</summary>
+    [Theory]
+    [InlineData("sprk_regardingipfamily", false)]
+    [InlineData("sprk_regardingipright", false)]
+    [InlineData("sprk_regardingipfamily", true)]
+    [InlineData("sprk_regardingipright", true)]
+    public async Task Send_InheritingFromACommunicationWhoseIpLookupIsUnreadable_Is403_AndNothingIsSent(string column, bool returned)
+    {
+        var source = Guid.NewGuid();
+        VisibleCommunication(
+            source,
+            alsoReturned: returned ? new Dictionary<string, object?> { [$"_{column}_value"] = "not-an-id" } : null,
+            notReturned: returned ? null : column);
+        AppOnlyCommunication(source);
+
+        var response = await _host.SendAsync(Request(HttpMethod.Post, "/api/communications/send",
+            SendBody(type: "Message", inheritFrom: source)));
+
+        await ShouldAnswerTheSend(response, HttpStatusCode.Forbidden);
     }
 
     [Fact]
@@ -1171,6 +1278,7 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
         read.Should().NotBeEmpty();
         var select = read[0].OData!.Split("$select=")[1].Split('&')[0].Split(',');
         select.Should().Contain(RegardingFieldMap.All.Select(x => $"_{x.RegardingField}_value"));
+        select.Should().Contain(["_sprk_regardingipright_value", "_sprk_regardingipfamily_value"]);
     }
 
     [Fact]
@@ -1435,6 +1543,146 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
         await ShouldAnswerTheSend(denied, HttpStatusCode.Forbidden);
         (await NormalizedBodyAsync(unknown)).Should().Be(await NormalizedBodyAsync(denied));
         _host.CoreRecords.Reads.Should().BeEmpty();
+    }
+
+    // ── A record under an IP family or right belongs to the family, which is a core record like a matter (uac-r2, 2026-12-25) ──────
+
+    private const string FamilySet = "sprk_ipfamilies";
+
+    /// <summary>
+    /// A Message about a Task or an analysis under a family or a right is filed under the family too, so its sender needs Read and AppendTo
+    /// on the family, as on the matter of a Task under a matter (the last rows).
+    /// </summary>
+    [Theory]
+    [InlineData("sprk_event", "family", ReadAndAppendTo, HttpStatusCode.OK)]
+    [InlineData("sprk_event", "family", AccessRights.Read, HttpStatusCode.Forbidden)]
+    [InlineData("sprk_event", "family", AccessRights.AppendTo, HttpStatusCode.Forbidden)]
+    [InlineData("sprk_event", "family", null, HttpStatusCode.ServiceUnavailable)]
+    [InlineData("sprk_event", "right", ReadAndAppendTo, HttpStatusCode.OK)]
+    [InlineData("sprk_event", "right", AccessRights.Read, HttpStatusCode.Forbidden)]
+    [InlineData("sprk_event", "right", AccessRights.AppendTo, HttpStatusCode.Forbidden)]
+    [InlineData("sprk_event", "right", null, HttpStatusCode.ServiceUnavailable)]
+    [InlineData("sprk_analysis", "family", ReadAndAppendTo, HttpStatusCode.OK)]
+    [InlineData("sprk_analysis", "family", AccessRights.Read, HttpStatusCode.Forbidden)]
+    [InlineData("sprk_analysis", "family", AccessRights.AppendTo, HttpStatusCode.Forbidden)]
+    [InlineData("sprk_analysis", "family", null, HttpStatusCode.ServiceUnavailable)]
+    [InlineData("sprk_event", "matter", ReadAndAppendTo, HttpStatusCode.OK)]
+    [InlineData("sprk_event", "matter", AccessRights.Read, HttpStatusCode.Forbidden)]
+    [InlineData("sprk_event", "matter", AccessRights.AppendTo, HttpStatusCode.Forbidden)]
+    [InlineData("sprk_event", "matter", null, HttpStatusCode.ServiceUnavailable)]
+    public async Task Send_AMessageAboutARecordOfAFamily_NeedsReadAndAppendToOnTheFamily_AsOnAMatter(
+        string table, string under, AccessRights? held, HttpStatusCode expected)
+    {
+        var (record, coreSet, core) = ARecordUnder(table, under);
+        if (held is { } rights)
+            _host.Probe.Grant(coreSet, core, rights);
+        else
+            _host.Probe.DoNotAnswer(core);
+
+        var response = await SendMessageNaming((table, record));
+
+        if (expected == HttpStatusCode.ServiceUnavailable)
+        {
+            await ShouldBeTheAccessCheckUnavailable(response, core);
+            AssertNothingSent();
+            return;
+        }
+
+        await ShouldAnswerTheSend(response, expected);
+        _host.Probe.Calls.Should().ContainSingle(c => c == $"rights {coreSet}({core})");
+        (await response.Content.ReadAsStringAsync()).Should().NotContain(core.ToString());
+        _host.Shares.Verify(
+            s => s.GetPrincipalRightsOrUnknownAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()),
+            Times.Never, "the route has checked every record the Message is filed under");
+    }
+
+    /// <summary>A Task of a matter and of a family: the sender needs both rights on both.</summary>
+    [Theory]
+    [InlineData(ReadAndAppendTo, ReadAndAppendTo, HttpStatusCode.OK)]
+    [InlineData(ReadAndAppendTo, AccessRights.AppendTo, HttpStatusCode.Forbidden)]
+    [InlineData(AccessRights.AppendTo, ReadAndAppendTo, HttpStatusCode.Forbidden)]
+    public async Task Send_AMessageAboutATaskOfAMatterAndAFamily_NeedsBoth(
+        AccessRights onTheMatter, AccessRights onTheFamily, HttpStatusCode expected)
+    {
+        var (task, _, family) = ARecordUnder("sprk_event", "family");
+        var matter = _host.CoreRecords.MatterOf[task] = Guid.NewGuid();
+        _host.Probe.Grant(MatterSet, matter, onTheMatter);
+        _host.Probe.Grant(FamilySet, family, onTheFamily);
+
+        var response = await SendMessageNaming(("sprk_event", task));
+
+        await ShouldAnswerTheSend(response, expected);
+        if (expected == HttpStatusCode.OK)
+            _host.Probe.Calls.Should().Contain([$"rights {MatterSet}({matter})", $"rights {FamilySet}({family})"]);
+    }
+
+    /// <summary>
+    /// A Message into the conversation of a Task whose sender does not read the Task's family, right's family or matter is itself asked
+    /// about: read, it is sent; not read, it is taken back with the 403; not answered, it is taken back and may be tried again.
+    /// </summary>
+    [Theory]
+    [InlineData("family", AccessRights.Read, HttpStatusCode.OK)]
+    [InlineData("family", AccessRights.None, HttpStatusCode.Forbidden)]
+    [InlineData("family", null, HttpStatusCode.ServiceUnavailable)]
+    [InlineData("right", AccessRights.Read, HttpStatusCode.OK)]
+    [InlineData("right", AccessRights.None, HttpStatusCode.Forbidden)]
+    [InlineData("right", null, HttpStatusCode.ServiceUnavailable)]
+    [InlineData("matter", AccessRights.Read, HttpStatusCode.OK)]
+    [InlineData("matter", AccessRights.None, HttpStatusCode.Forbidden)]
+    [InlineData("matter", null, HttpStatusCode.ServiceUnavailable)]
+    public async Task Send_AMessageIntoAThreadOnATaskOfAFamily_WhoseSenderDoesNotReadTheFamily_IsAskedAbout_AsOnAMatter(
+        string under, AccessRights? onTheMessage, HttpStatusCode expected)
+    {
+        var (thread, message) = (Guid.NewGuid(), Guid.NewGuid());
+        var (task, coreSet, core) = ARecordUnder("sprk_event", under);
+        VisibleThreadAnchoredTo(thread, ("sprk_regardingevent", task));
+        TheMessageIs(message);
+        SenderHolds(coreSet, core, AccessRights.None);
+        SenderHolds("sprk_communications", message, onTheMessage);
+
+        var response = await SendInto(thread);
+
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(expected, body);
+        VerifyTheSendersRightsWereAsked(coreSet, core, Times.Once());
+        body.Should().NotContain(core.ToString()).And.NotContain(task.ToString());
+        if (expected != HttpStatusCode.OK)
+        {
+            body.Should().Contain(expected == HttpStatusCode.Forbidden
+                ? CommunicationRecordAuthorizationFilter.SendDenyReasonCode
+                : Sprk.Bff.Api.Services.Communication.CommunicationService.MessageNotSavedCode);
+        }
+
+        _host.Entities.Verify(
+            e => e.DeleteAsync("sprk_communication", message, It.IsAny<CancellationToken>()),
+            expected == HttpStatusCode.OK ? Times.Never() : Times.Once());
+    }
+
+    /// <summary>A sender who reads the family reads the Message: nothing more is asked.</summary>
+    [Fact]
+    public async Task Send_AMessageIntoAThreadOnATaskOfAFamily_WhoseSenderReadsTheFamily_AsksNothingAboutTheMessage()
+    {
+        var (thread, message) = (Guid.NewGuid(), Guid.NewGuid());
+        var (task, _, family) = ARecordUnder("sprk_event", "family");
+        VisibleThreadAnchoredTo(thread, ("sprk_regardingevent", task));
+        TheMessageIs(message);
+        SenderHolds(FamilySet, family, AccessRights.Read);
+        SenderHolds("sprk_communications", message, AccessRights.None);
+
+        await ShouldAnswerTheSend(await SendInto(thread), HttpStatusCode.OK);
+
+        VerifyTheSendersRightsWereAsked("sprk_communications", message, Times.Never());
+    }
+
+    /// <summary>A Task or an analysis its sender may use, and the core record it belongs to.</summary>
+    private (Guid Record, string CoreSet, Guid Core) ARecordUnder(string table, string under)
+    {
+        var (record, core) = (Guid.NewGuid(), Guid.NewGuid());
+        (under == "matter" ? _host.CoreRecords.MatterOf : _host.CoreRecords.IpFamilyOf)[record] = core;
+        if (under == "right")
+            _host.CoreRecords.IpRightOf[record] = Guid.NewGuid();
+        _host.Probe.Grant(table == "sprk_event" ? "sprk_events" : "sprk_analysises", record, ReadAndAppendTo);
+        return (record, under == "matter" ? MatterSet : FamilySet, core);
     }
 
     // ── #4654: a Message into a conversation on an invoice is filed under the invoice's matter too, which its sender need not hold ──
@@ -2467,7 +2715,9 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
     // Helpers
     // =============================================================================================
 
-    private void VisibleCommunication(Guid id, bool internalOnly = false, Guid? regardingMatter = null)
+    private void VisibleCommunication(
+        Guid id, bool internalOnly = false, Guid? regardingMatter = null,
+        IReadOnlyDictionary<string, object?>? alsoReturned = null, string? notReturned = null)
     {
         var columns = new Dictionary<string, object?>
         {
@@ -2476,12 +2726,15 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
             ["sprk_privilegeclassification"] = 100000000,
         };
         // Fix round 3e: every selected regarding lookup is returned, an unset one as an explicit null.
-        foreach (var (_, field) in RegardingFieldMap.All)
+        foreach (var field in RegardingFieldMap.FilingRegardingFields.Where(f => f != notReturned))
             columns[$"_{field}_value"] = null;
         if (regardingMatter is { } matter)
         {
             columns["_sprk_regardingmatter_value"] = matter.ToString();
         }
+
+        foreach (var (column, value) in alsoReturned ?? new Dictionary<string, object?>())
+            columns[column] = value;
 
         _host.Query.Visible(CommunicationSet, id, JsonSerializer.Serialize(columns));
     }

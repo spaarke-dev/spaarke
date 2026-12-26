@@ -66,13 +66,45 @@ public class PostChecksTests
     public void AQuoteJoinedFromTwoParts_IsRed() =>
         FailsOnly(Decide(Answer(("actionTypeQuote", "patent office\nHello,"))), PostCheckCodes.QuoteNotInSource);
 
-    [Fact]
-    public void AQuoteThatIsInTwoParts_IsRed()
-    {
-        var request = Item() with { Parts = [new DocketSourcePart("email.subject", $"FW: {Quote}"), new DocketSourcePart("email.body", Body)] };
+    [Theory]
+    [InlineData("actionTypeQuote")]
+    [InlineData("baseDateQuote")]
+    public void AnActionTypeOrDateQuoteThatIsInTwoParts_IsRed(string field) =>
+        FailsOnly(Decide(Answer(), Repeated(Answer().GetProperty(field).GetString()!)), PostCheckCodes.QuoteInSeveralParts);
 
-        FailsOnly(Decide(Answer(), request), PostCheckCodes.QuoteInSeveralParts);
+    [Fact]
+    public void AFactQuoteThatIsInTwoParts_IsRed() =>
+        FailsOnly(Decide(Answer(), Repeated(Answer().GetProperty("facts")[0].GetProperty("quote").GetString()!)), PostCheckCodes.QuoteInSeveralParts);
+
+    [Fact]
+    public void AnAssetNumberThatIsInTwoParts_IsYellow_AndKeepsItsFirstPlace()
+    {
+        var number = Answer().GetProperty("assetNumberQuote").GetString()!;
+
+        var result = Decide(Answer(), Repeated(number));
+
+        result.FailedChecks.Should().BeEmpty();
+        result.Band.Should().Be(ConfidenceBand.Yellow);
+        result.Fields.Single(f => f.Name == "assetNumber").Span.Should().Be(new DocketSourceSpan(0, "email.subject", "FW: ".Length, "FW: ".Length + number.Length));
     }
+
+    /// <summary>The item with a passage of its body repeated in its subject, which comes first.</summary>
+    private static DocketInterpretationRequest Repeated(string passage) =>
+        Item() with { Parts = [new DocketSourcePart("email.subject", $"FW: {passage}"), new DocketSourcePart("email.body", Body)] };
+
+    [Theory]
+    [InlineData("Appl. No. 18/400,775.", true)]
+    [InlineData("No. 18400775 of 2026", true)]
+    [InlineData("no. us18/400,775b2, page 3", true)]
+    [InlineData("18/400,775, 18/400,776", true)]
+    [InlineData("18/400,7751", false)]
+    [InlineData("118/400,775", false)]
+    [InlineData("18/400,775,123", false)]
+    [InlineData("PCT/18/400,775", true)]
+    [InlineData("2/18/400,775", false)]
+    [InlineData("18/400,7751 and 18/400,775", true)] // A longer number does not hide the whole one.
+    public void ANumber_CountsAsPrinted_OnlyAsAWholeNumber(string text, bool printed) =>
+        PostChecks.IsPrinted([new DocketSourcePart("email.body", text)], "18/400,775").Should().Be(printed);
 
     [Theory]
     [InlineData("US.PAT.OA.INVENTED")]

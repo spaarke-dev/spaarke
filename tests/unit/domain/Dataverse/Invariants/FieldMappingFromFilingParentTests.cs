@@ -1227,6 +1227,56 @@ public class FieldMappingFromFilingParentTests
         world.Outcome!.State.Should().Be(FilingParentFillState.Undecided);
     }
 
+    /// <summary>
+    /// spaarke-ip-module-r1 (owner 2026-12-25): a stored document under a right. A rule that reads a column never copied from a right costs its
+    /// own target only, also when the rest of its text could not be told. From a family the rule is judged as before.
+    /// </summary>
+    [Theory]
+    [InlineData("sprk_issecure")]
+    [InlineData("sprk_accesspermission")]
+    [InlineData("sprk_familyvalues")]
+    public async Task ADocumentUnderARight_GetsNothingFromAColumnNeverCopiedFromIt_AndIsAccepted(string column)
+    {
+        var right = World("sprk_ipright", "{sprk_clientname}, {" + column + "}");
+        (await right.Decide(Row("sprk_ipright"))).Code.Should().BeNull();
+        right.Target("sprk_clientname").State.Should().Be(MappedTargetState.Filled);
+        right.Target("sprk_x").State.Should().Be(MappedTargetState.LeftOut);
+
+        var family = World("sprk_ipfamily", "{sprk_clientname}, {" + column + "}");
+        (await family.Decide(Row("sprk_ipfamily"))).DerivedValues["sprk_x"].Should().BeOfType<string>().Which.Should().StartWith("Acme,");
+
+        var untold = World("sprk_ipright", "{sprk_from}, {" + column + "}");
+        untold.Rules.Add(Copy("sprk_from", "sprk_documentdescription")); // applied, onto a column the file gives
+        (await untold.Decide(Row("sprk_ipright"))).Code.Should().BeNull();
+        await Refused(World("sprk_ipfamily", "{sprk_from}, {" + column + "}"), Row("sprk_ipfamily"));
+
+        FieldMappingFixture World(string parent, string expression)
+        {
+            var world = Under(parent);
+            world.Parent["sprk_issecure"] = false;
+            world.Parent["sprk_from"] = new OptionSetValue(7); // a choice without its label
+            world.Rules.Add(Expression(CreateTimeFieldMapping.MappingTypeTemplate, expression, "sprk_x"));
+            return world;
+        }
+
+        InvariantRow Row(string parent) => Stored(
+            Document, [("sprk_documentdescription", "File")],
+            [(RecordFilingLookups.ByTable[Document].First(l => l.Target == parent).Column, Ref(parent, InvoiceId))]);
+    }
+
+    /// <summary>An event or a message under a right is not loaded, so nothing is mapped from the right.</summary>
+    [Theory]
+    [MemberData(nameof(PairTables))]
+    public async Task AnEventOrAMessageUnderARight_IsRefused_AndTheRightIsNoSource(string table)
+    {
+        var world = Under("sprk_ipright");
+
+        var decision = await world.Decide(New(table, ("sprk_regardingipright", Ref("sprk_ipright", InvoiceId))));
+
+        decision.Code.Should().Be(CoreAncestorStampCheck.UnsupportedRegardingTableCode);
+        decision.DerivedValues.Should().BeEmpty();
+    }
+
     /// <summary>A load that names the filing again has the stamp rule judge it anyway, so a party may be filled beside it.</summary>
     [Theory]
     [MemberData(nameof(PairTables))]

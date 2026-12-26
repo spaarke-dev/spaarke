@@ -1,0 +1,377 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="405h" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>The engine Task seal: an app-only hash over an engine event's stamps, checked wherever the engine relies on them</title>
+    <phase>1 Phase 1 execution (workstream D)</phase>
+    <gate>Slice 1 is startable. Slices 2 to 5 start after 405b, 405c and 409c are on one base, because they change the same files. Every live step is the owner's go in uac-r2's session, never the builder's. The seal must be live before Rules:IpRenewals:Enabled goes on (notes/renewal-period-standing.md, row 6b).</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>bff-api, dataverse and security: decides which event rows the engine acts on, and adds a secured column.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Security-sensitive: one missed reader, or a reseal in the wrong order, defeats the seal without failing a build.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>gated</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Slices 2 to 4 change EngineEventCreator, EngineEventWriter, EngineEventColumns, ClosureService and CompletionActionEnqueuer, which 405b, 405c, 408b and 409c also change.</parallel-reason>
+    <deps>405b, 405c, 409c</deps>
+    <tags>bff-api, security, dataverse, fields, testing, frontend</tags>
+    <estimated-effort>7 slices; hand out one at a time (slices 2 to 4 to one builder)</estimated-effort>
+  </metadata>
+
+  <prompt>Add one secured text column, sprk_engineseal, to sprk_event. The engine's create writes a hash of the row's own id and its stamps into it. Every engine path that relies on a stamp first recomputes the hash through one shared check, and does nothing with a row whose seal is missing or different. The few writes that change a stamp check the old seal first, then write the new seal in the same update. Build it slice by slice; do only the slice you were given.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in .NET 10, Dataverse column security and the rules engine's event creator, writer and closure services.</role>
+  <goal>A row whose stamps no longer match its seal is refused at the close, the completion enqueuer and W5 (the IP renewal task confirmation), and by every other reader in the list below. Each refusal is counted under one code. An untouched engine row behaves exactly as before. No path writes a new seal without having verified the old one.</goal>
+
+  <context>
+    <background>
+      Source: the agreed 405h shape (shared session notes) and uac-r2's conditions of 2026-12-22. This brief contains everything a builder needs from them. It replaces the earlier 405h design, a copied intent key: the seal covers the intent key and the other stamps together, and sprk_intentkey and its alternate key sprk_event_intentkey stay as they are.
+
+      Paths: X/ = src/server/api/Sprk.Bff.Api/Services/Rules/Execution/ and S/ = src/server/api/Sprk.Bff.Api/Services/.
+      Line numbers were read on 2026-12-22 on 405c's branch. Those marked [405b] were read in 405b's uncommitted working tree and will move. The symbol is authoritative, not the number. Re-read each file on your base before you edit.
+
+      Terms. "Stamp": a column the engine writes on its own event row. "Sealed value": one of the 17 fields in "The canonical form". "Verified": the shared check passed. "W5": X/Outcomes/Ip/EngineRenewalTaskConfirmation.cs, which decides whether a completed renewal Task may record its period.
+
+      The hash is not a secret, and no key is involved. The protection is that only the BFF application can read or write the column. So the column must be secured from the moment it exists, and no user-context read may ask for it.
+    </background>
+
+    <canonical-form>
+      Stored value: `v1:` + `sha256:` + 64 lower-case hex characters. That is 74 characters, in a text(100) column.
+
+      Build it the way src/server/shared/Spaarke.Rules/Plans/IntentId.cs does: write one JSON object with Utf8JsonWriter, pass it through CanonicalJson.Canonicalize (which sorts the keys and gives UTF-8 bytes), then ContentHash.OfCanonicalBytes (src/server/shared/Spaarke.Rules/Canonical/ContentHash.cs, which returns `sha256:` + hex). Refuse text that is not well-formed Unicode, as IntentId.RequireWellFormed does.
+
+      The object always has exactly these 17 fields. A field with no value is JSON null, never left out. An empty string is treated as null.
+
+      1. scheme: the constant `spaarke.rules.event-seal/1`
+      2. id: the event's own id
+      3. source: sprk_source, as the option number (engine = 5)
+      4. intentKey: sprk_intentkey
+      5. ruleKey: sprk_rulekey
+      6. ruleVersion: sprk_ruleversion, as the stored text
+      7. releaseId: sprk_releaseid
+      8. contentHash: sprk_contenthash
+      9. engineRight: sprk_engineright, the id
+      10. sourceAction: sprk_sourceaction, the id
+      11. memberKey: sprk_memberkey
+      12. blockId: sprk_blockid
+      13. closureGroup: sprk_closuregroup
+      14. typeCode: sprk_eventtypecode (a text column, not a choice)
+      15. baseDate: sprk_basedate
+      16. regardingRight: sprk_regardingipright, the id. The engine never writes it on its own rows, so it is sealed as null.
+      17. officeTimeZone: sprk_officetimezone
+
+      Encoding. Ids: lower case, with dashes, no braces. Dates: `yyyy-MM-dd` from the stored calendar day, with no time zone conversion (the column is Date Only). Text: exactly as stored, with no trimming and no case folding. Compare the stored and computed seals ordinally. An unknown version prefix is not verified.
+
+      The creator refuses to create a row with a stamp that has leading or trailing spaces, because Dataverse may not return it exactly as sent.
+    </canonical-form>
+
+    <sealed-values-that-change>
+      Only these change after create, and each one is resealed in the same write:
+      - rule version, release id and content hash: rule field update, recalculation, rollback, accepted held change;
+      - type code: confirming a held item, once;
+      - base date: confirming a held Action, rule field update, recalculation, accepted held change.
+      No other sealed value ever changes. Closing, closing a group and recording a miss check the seal and do not reseal. Rescheduling, reassigning and re-filing change no sealed value.
+    </sealed-values-that-change>
+
+    <reader-list>
+      Every engine reader or writer of a sealed value, with the change it needs. Copy this list into the notes, Grep again on your base for each stamp constant and each trust helper, and give every hit a verdict: verify, display only, refuses only, or schema.
+
+      Shared helpers
+      - X/EngineEventColumns.cs: WriterOnly (:145-152) gains the seal. IdentityStamps (:162) gains SourceAction, ClosureGroup and OfficeTimeZone, which never change after create. ReadOfficeTimeZone (:192) and ReadEngineRight (:214) verify inside; EngineRightReadColumns (:226) becomes the check's ReadColumns. IsEngineStamped (:168) stays, as a shape test that never decides trust on its own. [405b] IsTrustedRowAbout (:233) and OwnerCheckColumns follow ReadEngineRight.
+      - X/EngineTaskRow.cs: IsAppCreated (:44) is used inside the check. IsCreateTaskRowOf (:69), CreatingVersionOf (:83, :104) and IsDoNotPayRecord (:140) take verified stamps.
+      - X/Outcomes/Events/EngineTaskOrigin.cs: TaskColumns (:56) uses ReadColumns; Reasons (:64) gains the check's reasons; RefusalAsync (:118-131) verifies first. The close, the confirm, the enqueuer, MissNotifier and W5 all call it. Rewrite the known-limits remark (:26-31) to describe the seal.
+      - X/ClaimOnlyRow.cs: Is (:62-70) takes verified stamps.
+
+      Creator and claim holders
+      - X/EngineEventCreator.cs: BodyOf (:281-338), AddClosed (:345) and CreateAsync (:370, request built at :442-454) write the seal (slice 3). FindClaimAsync (:757-773, column set :762) reads ReadColumns. HolderOf (:781-792) sets EngineClaimHolder.Verified from the check, in addition to 405a's conditions. ReleaseClaimAsync (:798) releases only a verified holder.
+      - Callers of FindClaimAsync keep their code and get the stricter answer; give each a test: X/Core/PlanExecutor.cs (:340, :400, refusal :425-430), X/Outcomes/Events/CompletionActionEnqueuer.cs (:878, :1041), X/Outcomes/Fields/HeldFieldChange.cs (:158), S/Rules/Recalculation/RecalculationService.cs ClaimAsync (:620).
+
+      Writer: X/EngineEventWriter.cs
+      - UpdateAsync (:455; stamped check :500, base date :571, stamps :597-607, conditional write :611): verify, then reseal.
+      - ConfirmAsync (:852; :875, type code :897, base date :903, write :935): verify, then reseal. ReadForConfirmAsync (:1014) reads ReadColumns.
+      - CloseAsync (:669; :695) and MarkMissedAsync (:738; :761-762): verify only. ReadForCloseAsync (:1061) reads ReadColumns.
+      - StampColumns (:1146), RefusalOfCallerExpectations (:1169-1193) and ReadAsync (:1196): read ReadColumns; the expectations compare verified stamps.
+      - Fold in the comparisons that #4437 (task 409c) and 408b part B1 add here on the source Action and the engine right. On 409c's branch they are EngineEventUpdate.ExpectedSourceActionId and the two comparisons in CloseAsync and ConfirmAsync that answer MatchKeyChangedCode. The shared check replaces the separate column reads: the caller passes the verified stamps it was authorized on, and the writer compares them with the verified stamps of its own read. Keep the refusal code, and keep 409c's and 408b's tests green. Do not drop the comparison itself: the seal shows that the row is intact, and the comparison shows that it is still the row the caller was checked on.
+
+      Close and confirm
+      - S/Rules/Closures/ClosureService.cs: CloseCoreAsync (:104; :123, :143), OwnVersionOf (:211), the sibling block (:300-345), TaskColumns (:503-504), BlockPlan.Names (:534), ReadBlockAsync (:616-634). [405b] the same checks are at :135, :155, :223 and :600.
+      - S/Rules/Closures/ClosureService.Confirm.cs: columns (:30-34), :93, :101, :135, :163-175.
+      - [405b] S/Rules/Closures/ClosureService.Renewal.cs (:215) and W5's RefusalAsync (:46-88; columns :31-32, IsTrustedRowAbout :57, origin :61, closure record :76-83).
+
+      Enqueuer: X/Outcomes/Events/CompletionActionEnqueuer.cs
+      - TaskMissedRegarding.ResolveAsync (:307; the Action at :316-319, the Task at :346, the zone at :353, columns :295).
+      - The completion resolver ResolveAsync (:524; the Action at :534, the Task at :579, columns :505-509).
+      - RecordAsync (:789; :800, :831, :840, stamps copied onward at :857-859) and RecordMissAsync (:935; :949, :962-963, columns :1153).
+      - OwnMissActionBesideAsync (:1118; :1141) and HolderVerdictOfAsync (:1181; columns :1160), plus the right read at :1222.
+
+      Undo, held changes and recalculation
+      - X/Outcomes/Events/UndoService.cs: DecideAsync (:108), IsUntouched (:152-165), ReadAsync columns (:180-190).
+      - X/Outcomes/Fields/AcceptHeldChange.cs: AcceptAsync (:66; :78, :85-90) and ReadAsync (:140-152) verify the held change row; the target row is verified in the writer.
+      - S/Rules/Recalculation/RecalculationService.cs: TaskEngineRightAsync (:490-519), whose reason-to-code mapping (:513-515) must carry the check's reasons; ComputeActionAsync (:651; claimed keys :660, Selected :666, Unselected :667, :699) counts and selects verified rows only; IsMovable (:814); ReadTasksAsync (:823-843).
+      - S/Rules/Recalculation/RollbackService.cs: EarlierStamp (:125) and HeldChangesOfRunAsync (:172-197).
+      - S/Rules/Recalculation/RecalculationJobHandler.cs AffectedActionsAsync (:303-326): verdict "narrows only". It picks which Actions to look at, and each row is verified later. State that in the closed list.
+
+      Evaluation and sweeps
+      - S/Rules/Evaluation/EngineOpenBlockReader.cs: Columns (:157), ActionColumns (:164), Classify (:320; :333, :358), BaseDatesAsync (:429; :442-448).
+      - S/Rules/Evaluation/EvaluateActionJobHandler.cs: ActionColumns (:235), use of base date and type (:476), ActionRightOfAsync (:1169; :1179). ClaimsEngine (:1189-1195) also answers true when the row has a seal, so a row whose stamps were removed is refused and not taken for a person's Action; ClaimsEngineReadColumns (:1202) gains the seal.
+      - S/Rules/Evaluation/RunRecorder.Confirmation.cs IsCurrentAsync (:175-229; read :181-182).
+      - S/Rules/Evaluation/ActionPlanEvaluator.cs (:176, :414) and S/Rules/Interactive/InteractiveRulesService.cs (columns :90, base date :499): not classified yet. If the read is app-only and feeds a plan, verify the row when ClaimsEngine is true. If it runs in user context, it must not select the seal; see the escalation.
+      - S/Rules/Sweeps/Miss/MissQuery.cs (Columns :39-44), MissDecision.Decide (:129-152), MissNotifier.cs FallbackRecipientsAsync (:111; :120), MissSweepService.cs (:503).
+
+      Refuses only, so no trust decision to change
+      - X/EngineEventRegardingLock.cs: see slice 4 for its two additions.
+      - S/RecordCreation/RecordCreationService.EngineRoute.cs EngineClaimHeldAsync (:115-127). [405b] X/RenewalTaskCloseGuard.cs and X/RenewalTaskMember.cs.
+
+      Display only
+      - S/Rules/Provenance/ProvenanceService.cs GetAsync (:61; :72) reads as the application. It may show "not verified"; it never repairs.
+      - S/Rules/Provenance/ReportByVersionService.cs (:81, :170) and S/Rules/Timeline/ActualEventReader.cs (:120-127, :313-325) read in user context. They must never select the seal.
+
+      No seal needed
+      - IP's creating Actions carry no engine stamps (S/Rules/Evaluation/Ip/IpActionEntry.cs :353-392, S/Ip/IpBaseDateChange.cs :176-191). They must keep running as before.
+      - The IP renewal row gets no seal, and its alternate key stays removed (uac-r2's ruling stands).
+    </reader-list>
+
+    <relevant-files>
+      <file role="modify">scripts/rules/Deploy-RulesEventSchema.ps1; tests/scripts/Deploy-RulesEventSchema.Tests.ps1 (slices 1 and 6)</file>
+      <file role="modify">src/dataverse/solutions/SpaarkeMaster/Entities/sprk_Event/Entity.xml; src/dataverse/solutions/SpaarkeMaster/Other/FieldSecurityProfiles.xml (slices 1 and 6; exported after the live step)</file>
+      <file role="new">src/server/shared/Spaarke.Rules/Plans/EventSeal.cs (slice 2)</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineRowSeal.cs (slice 2)</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineSealStart.cs (slice 2: reads the recorded start of sealing)</file>
+      <file role="new">src/dataverse/solutions/SpaarkeMaster/environmentvariabledefinitions/sprk_RulesSealStartedOn/environmentvariabledefinition.xml (slice 1: definition only, no default and no value)</file>
+      <file role="canonical-reference">src/server/shared/Spaarke.Dataverse/Ip/Registration/IpNumberSettings.cs ReadAsync (:41): how the BFF reads a Dataverse environment variable</file>
+      <file role="modify">every file in the reader list (slices 3 and 4)</file>
+      <file role="modify">src/server/shared/Spaarke.Dataverse/Invariants/RecordColumnSets.cs :80-86, EventWriterOnlyColumns (slice 3; pinned equal to WriterOnly)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordTableRules.cs :304-325 (slice 3; only if the sets there do not follow WriterOnly by themselves)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Core/PlanExecutor.cs :10-77, RulesExecutionEvents and ExecutorCodes (code and event id with slices 2 to 4; run result in slice 5)</file>
+      <file role="new">tests/Spaarke.ArchTests/EngineRowSealGuardTests.cs (slice 4)</file>
+      <file role="modify">src/client/webresources/js/sprk_event_sidepane_form.js; src/solutions/EventDetailSidePane/src/components/form/SectionRenderer.tsx (slice 5)</file>
+      <file role="canonical-reference">src/server/shared/Spaarke.Rules/Plans/IntentId.cs (the hash)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Signals/Actions/BudgetInquiryExecutor.cs :570-580 (choosing the row id before the create)</file>
+      <file role="canonical-reference">scripts/rules/Deploy-RulesPolicyStoreSchema.ps1 :339-430 (securing a column and granting it; read slice 1's difference first)</file>
+      <file role="canonical-reference">tests/Spaarke.ArchTests/EngineClaimHolderVerifiedGuardTests.cs (guard structure, exemption list, controls)</file>
+    </relevant-files>
+
+    <dependencies>
+      <dependency task="405b" status="pending">The renewal close, W5, IsTrustedRowAbout and RenewalTaskCloseGuard.</dependency>
+      <dependency task="405c" status="pending">Rows created already closed.</dependency>
+      <dependency task="409c" status="pending">#4437: the source Action comparison in the writer, which this task folds in.</dependency>
+      <dependency task="408b" status="pending">Part B1's engine right comparison. Not a gate: fold it in if it landed first; otherwise tell 408b to build on the shared check.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="uac-r2, LEADING CONDITION: check the old seal first">Scope: every write that changes a sealed value (UpdateAsync, ConfirmAsync, and anything added later). The order is fixed, inside the writer's one row-versioned read and one conditional write:
+      1. Add every sealed column and the seal to the read.
+      2. Verify the old seal. If it is missing or different, refuse the whole write. Nothing is written, and nothing is resealed.
+      3. Compute the new seal from the values just read plus the values this write will really store. A field that the writer holds back is not written, so its old value is the one sealed.
+      4. Write the values and the new seal in the same conditional update, bound to the row version from step 1. If the row changed in between, the answer is Conflict and no seal is written.
+      No other method, script or job computes a seal for an existing row.</constraint>
+    <constraint source="uac-r2, exact match">Scope: the shared check. A missing, blank, unreadable, unknown-version or different seal is not verified. A sealed column left out of the read counts as missing. This adds to 405a's checks and replaces none of them.</constraint>
+    <constraint source="uac-r2, every reader">Scope: all BFF code. Code that relies on a stamp goes through the shared check. The inventory in the notes gives every reader a verdict.</constraint>
+    <constraint source="uac-r2, writer-only everywhere">Scope: every write path that is not the engine's. The seal joins the event writer-only columns, so generic updates, field mapping and the onboarding import refuse it. The onboarding set is pinned to it: tell data-onboarding-r1 when it changes.</constraint>
+    <constraint source="uac-r2, security">Scope: the seal column. Read, Create and Update are secured. Only the existing profile "Spaarke Rules Engine Field Writers" grants them, and its only members are the BFF application users. No reader profile gets it. All seal reads are app-only.</constraint>
+    <constraint source="uac-r2, someone sees it">Scope: refusals. A Warning log alone is not enough. This task counts each refusal. The finding Task that shows it to a person belongs to the daily renewal check (405l reads, 405m raises) and must be live before renewals are switched on.</constraint>
+    <constraint source="uac-r2 Q2, base date">Scope: engine rows only. A native edit of the base date makes the row unverified. BFF updates refuse the column on engine rows. Forms show it read-only on engine rows.</constraint>
+    <constraint source="uac-r2 Q3 and Q5">Scope: accepted behaviour, not defects. A person who natively fills an empty base date on an engine Task makes it unverified; that is shown, not avoided. sprk_completeddate and statuscode are neither sealed nor secured, because people set them when they complete a Task: W5 needs the closure record, and the daily check lists native completions.</constraint>
+    <constraint source="uac-r2, no backfill">Scope: rows without a seal, in every environment. They stay unverified for good. Never write a seal by hand or by script: that would vouch for rows nobody checked. A new intent on the same key as an unsealed row answers claim_holder_unverified.</constraint>
+    <constraint source="uac-r2, start of sealing">Scope: every environment. The moment sealing started is recorded once per environment and never worked out from the data. Place: the value of one Dataverse environment variable, sprk_RulesSealStartedOn, a UTC instant (ISO 8601). It belongs to the environment, not to the build, so a rollback or redeploy does not touch it. Who sets it: the operator, on the owner's go in uac-r2's session, with the schema script's -RecordSealStart, at step 6 of deployment-order. The script takes the time from Dataverse's own response, not from a typed value or the operator's clock, and creates the value only when none exists; a second run reports the stored time and changes nothing. No other code writes it: the BFF only reads it, provisioning does not set it, and the solution carries the definition with no default and no value (Export-SpaarkeMasterSource.ps1 removes values).</constraint>
+    <constraint source="uac-r2, rows without a seal">Scope: naming only; trust does not change. "Made before the seal": the seal is missing AND the row was created before the recorded time. "Has no seal": the seal is missing on a newer row, or no valid time is recorded; its own code and wording, counted as a fault. While the time is missing or cannot be read, no row is ever classed as made before the seal: missing or not valid gives "has no seal"; a read that faults classes nothing and is retried. It can come from an older build after a rollback, a data copy or a lost column grant. "Changed outside the system": only a seal that is present and does not match. All three stay unverified and the engine does nothing with them.</constraint>
+    <constraint source="uac-r2, one deployment">Scope: slices 2 to 4. They are one change set, reviewed as one diff and shipped in one deployment. A build that requires the seal without writing it stops the engine; one that writes it without requiring it protects nothing.</constraint>
+    <constraint source="uac-r2, delete on events">Scope: role privileges. No role change in this task. uac-r2 is asking the owner.</constraint>
+    <constraint source="ADR-002">Scope: all slices. No plugin, business rule or flow.</constraint>
+    <constraint source="ADR-015">Scope: logs, telemetry and answers. Ids, reasons and codes only; never a stamp's value or a seal.</constraint>
+    <constraint source="CLAUDE.md 10; .claude/constraints/bff-extensions.md">Scope: every slice that changes the BFF. Placement: extends the engine's own write path in the BFF, with no new endpoint, package, job or DI registration. Record the publish-size delta against a fresh master build, and no new HIGH CVE.</constraint>
+    <constraint source="ADR-038">Scope: tests. Each negative test must fail before the change; record that proof in the notes. Extend the existing test files and rigs where they exist.</constraint>
+    <constraint source="project: public repository">Scope: code comments, notes, commits and PR text. Say what is required. Do not describe what an unsealed row would allow.</constraint>
+  </constraints>
+
+  <open-point blocks="only the wording and the correction path named here">
+    OPEN, with the owner: may people correct an engine Action's base date, and how? Task 405r holds the checked step (verify the seal; write date, provenance and seal together; then recalculate), and uac-r2 requires it before renewals are switched on if corrections are allowed.
+    Not blocked: refusing the column in BFF updates and showing it read-only are already ruled; build both.
+    Blocked until the owner answers: any correction path, and refusal text that names one. Until then the refusal says only that the date is set by the rules engine and cannot be changed here. Keep that text in one constant so 405r can change it.
+  </open-point>
+
+  <slices>
+    <slice id="1" title="Schema script and -Verify">
+      Files: scripts/rules/Deploy-RulesEventSchema.ps1 and its tests. PlanOnly and WhatIf runs only; no live apply.
+      - Add a Secured flag to $Specs (:135-197) and correct the header line that says no column is secured (:17). Add sprk_engineseal: text 100, audited, secured.
+      - Create it already secured: the create request itself sets IsSecured, then the script grants Read, Create and Update to "Spaarke Rules Engine Field Writers".
+      - Difference from the reference. Invoke-ColumnSecurity in the policy store script (:347-394) sets a column back to not secured when its grant fails. Do not copy that for the seal: if the grant fails, leave the column secured, stop and report. With no grant the engine reads every row as unverified, which is the safe direction.
+      - -Verify fails (exit code as the script's other gaps) when: the column is missing or has the wrong type or length; it is not secured; the writers' grant is missing or incomplete; any other profile grants it, except the platform's System Administrator profile; or the profile has a member that is not one of the BFF application users passed in. The policy store -Verify does not check extra members or other profiles, so those two checks are new.
+      - Start of sealing: the script creates the environment variable definition sprk_RulesSealStartedOn with no default, and -RecordSealStart writes its value as the constraint says. -RecordSealStart runs the column checks itself and is refused until they pass. It depends on those checks only, never on the whole of -Verify, which cannot pass before the time is recorded. -Verify has two named parts, the column checks and the start of sealing, and reports each. It fails when the seal column exists and the start time is missing, not a valid UTC instant, or cannot be read; it changes nothing. If slice 1 is already accepted, build this with slice 5's script work instead; it must be there before the live deployment.
+      - Tests: each of those failures, a clean pass, a re-run that changes nothing, and a failed grant that leaves the column secured, and for -RecordSealStart: the first run writes, a second run keeps the first time, a run before the column checks pass is refused, and a run succeeds when the missing start time is the only thing -Verify reports.
+      Hand-off: script and tests green, and the exact commands for the live step written in the notes. The solution export follows the live step.
+    </slice>
+
+    <slice id="2" title="EventSeal and the shared check" ships-with="3, 4">
+      - EventSeal (Spaarke.Rules, pure): Compute(...) gives the stored value from the 17 fields.
+      - EngineRowSeal (BFF, pure, static): Verify(row, app) and one ReadColumns list. It requires engine origin, the required stamps, created by the application for nobody (EngineTaskRow.IsAppCreated), and a matching seal. It returns either the verified stamps or one reason: not_engine, not_app_created, seal_missing, seal_mismatch.
+      - EngineRowSeal.MissingSealKind(row, start) (pure): for a row whose reason is seal_missing it returns made_before_seal or has_no_seal. It compares createdon with the recorded time, strictly before. A row with overriddencreatedon set, a createdon that was not read, or no start time is has_no_seal. It names a refusal and never turns one into an acceptance; the engine's own paths do not call it.
+      - EngineSealStart.ReadAsync (static, no DI): reads the variable's value as the application. Missing, blank or not a valid UTC instant: "not recorded". A read that faults is a fault, never "not recorded".
+      - The verified stamps are a type that only Verify can create (private constructor). Methods that act on an engine row take that type, not an Entity.
+      - Code rules.exec.seal_refused in ExecutorCodes, and event id EngineSealRefused in RulesExecutionEvents. 50532 is the next free number in that class's 50530-50539 range; check again on your base.
+    </slice>
+
+    <slice id="3" title="Creator and writer, with reseal" ships-with="2, 4">
+      - Creator: choose the event id with FreshRecordId.Create() and pass it as RecordCreationRequest.PreChosenId (S/RecordCreation/RecordCreationService.cs :209). Compute the seal last, from the finished body, and put it in that one create. No second write. This covers every kind of create: a normal Task, a claim-only row, a held item, a created-closed row (405c), a completion Action and a TaskMissed Action.
+      - Writer: apply the leading condition in UpdateAsync and ConfirmAsync; verify only in CloseAsync and MarkMissedAsync.
+      - Column sets: WriterOnly, IdentityStamps and RecordColumnSets.EventWriterOnlyColumns, with their pinning tests (tests/integration/data-mutation/Rules/EngineInvariantTests.cs and tests/Spaarke.ArchTests/DerivationServerOwnedColumnsSnapshotTests.cs among them).
+      - Fold in 409c and 408b part B1 as the reader list says.
+    </slice>
+
+    <slice id="4" title="Readers and guards" ships-with="2, 3">
+      - Move every reader in the list to the shared check.
+      - Group close: ClosureService leaves an unverified sibling out of the write, closes the rest, and reports the sibling as not closed with rules.exec.seal_refused. ReadBlockAsync finds siblings by block id, closure group, source Action and creator, so also compare the result with the trusted stored block plan: a member the plan names that the query did not return is reported as not closed too. If the target Task itself is unverified, nothing is closed.
+      - X/EngineEventRegardingLock.cs, addition 1: RefuseUpdateAsync (:126-185) also refuses when the row has a seal, whatever its origin column says; it reads the seal as the application.
+      - X/EngineEventRegardingLock.cs, addition 2: sprk_basedate is refused on engine rows (origin 5, or a seal is present), with a reason code of its own. Do not add it to LockedColumns (:74): that list also applies to System rows (origin 1), and RefuseLockedColumns (:96) applies it without reading the row. System and person rows keep an editable base date. Check each caller: FieldMappingEndpoints (:2029), UpdateRecordActionCore (:415-426), WorkProductRecordPersister (:190, which calls RefuseLockedColumns and reads no row, so it needs the row check when it updates a base date), DataverseUpdateHandler (:242), OwnedChildWrite (:2573), RecordCreationService.Repair (:276).
+      - The engine's own writer does not pass through that lock, so confirm, recalculation and accept still write the date.
+
+      Guards. By type: verified stamps come only from Verify. ArchTest, new EngineRowSealGuardTests modelled on EngineClaimHolderVerifiedGuardTests (IL scan, exemptions by full signature, a stale exemption fails):
+      (a) a BFF method that names a sealed stamp column either calls the check or is on a closed list with a reason: display only, refuses only, narrows only, or schema;
+      (b) only the creator, the writer, the check and the lock use sprk_engineseal; the column-set and pinning declarations are listed by name;
+      (c) no user-context read selects it.
+      Must fire, on probe classes: a reader that uses the engine right directly; IsEngineStamped used alone to decide trust; a stamp named through a shared column array; a write of the seal outside the creator and the writer; a user-context read that selects the seal.
+      Must not fire: the display readers in the list; the real assembly.
+      Known limit, to state in the guard's comment: a column name built at run time is not seen.
+    </slice>
+
+    <slice id="5" title="Counting, codes and what people see">
+      - Every refusal logs EngineSealRefused with the event id and the reason, and counts once under rules.exec.seal_refused in the run result. In recalculation it also adds to the change set's error count (ChangeSet.ErrorCount). A person who closes or confirms gets a clear refusal, not a 500.
+      - Base date read-only on engine rows. The model-driven forms that show sprk_basedate are {835b8ee8-ba1d-f111-88b3-7ced8d1dc988}, {90d2eff7-6703-f111-8407-7ced8d1dc988}, {c4c2a2ba-c302-f111-8407-7c1e520aa4df} and {eaf22dcb-9aff-f011-8406-7c1e525abd8b}. Add one OnLoad function to sprk_event_sidepane_form.js that disables the field when sprk_source is 5. Only the third form loads that script today, and none of the four carries sprk_source, so the function reads it with Xrm.WebApi; if that read fails, the field stays disabled. Registering it on the other three forms is a form change, listed in the live steps. The function must work without starting the script's side pane behaviour.
+      - EventDetailSidePane: disable the same field when the loaded record's sprk_source is 5 (eventService.ts already reads it, :270). The other fields stay as they are.
+      - TaskReconcileTab.tsx (Spaarke.Communication.Components) sends a base date to the BFF. Confirm that it shows the refusal for an engine Task.
+      - Hand-off to the daily check, written in the notes for 405l and 405m: read the seal's result for each engine row; raise "this task was changed outside the system" for seal_mismatch only, and made_before_seal and has_no_seal (a fault) each under its own code and wording; above a set number of rows without a seal, one alert instead of a Task per row, while periods due within 30 days keep their own lines; take the right from the run record, never from the row; if there is no run record, raise it to the rules administrator; list native completions. That check reads renewal Tasks only. For other engine rows the refusal is counted and logged but raises no finding; record this for uac-r2.
+    </slice>
+
+    <slice id="6" title="Secure the five changing values">
+      Independent of slices 2 to 5. Same script, with the same flag, profile and -Verify, for sprk_runid, sprk_confirmationstate, sprk_confidenceband, sprk_completionoutcome and sprk_fieldprovenance. These are not sealed, because they change often. Read is app-only too (Q6).
+      - These columns already exist, so the reference's behaviour is right here: if the grant fails, set the column back as it was, and report.
+      - Before the live step, list the environment's saved views and flows that name any of the five, and give the list to the owner.
+      - Check in code that no user-context read selects one of them. Report any hit before going on.
+    </slice>
+
+    <slice id="7" title="Live check in DEV">
+      Run by the owner's go in uac-r2's session, never by the builder. The builder prepares the commands and the expected results. See deployment-order.
+    </slice>
+  </slices>
+
+  <deployment-order>
+    LIVE STEPS: each one needs the owner's go, in uac-r2's session, per environment. The builder never runs them.
+    1. Count the existing engine rows. If an environment other than DEV holds any, stop for a ruling.
+    2. Create the column, already secured, with its grant.
+    3. Run -Verify. Expected here: every column check passes, and the only failure is that the start of sealing is not recorded. Any other failure stops the rollout.
+    4. Stop the engine jobs.
+    5. Deploy the BFF that writes and requires the seal (slices 2 to 4 together). Old and new processes overlap for about 20 seconds at a restart, so the jobs stay off until the old one has stopped.
+    6. Record the start of sealing: once the old process has stopped and before the jobs start, run the script with -RecordSealStart. Do this in an environment with no engine rows too. Then run -Verify: from here on it must pass in full.
+    7. Create one engine row. Read it back as the application: it must verify, which also shows that Dataverse stores each stamp exactly as sent. Read it as a Core User: the seal must not be visible.
+    8. Start the jobs. Switch renewals on only after the daily check's findings are live, and 405r too if the owner allows corrections.
+    Separately: slice 6's columns after the views and flows are listed, and slice 5's form registration.
+
+    Rollback: an older build changes stamps without resealing. After a rollback the engine jobs stay off until a sealing build is back. The recorded start of sealing is not changed or recorded again by a rollback, a redeploy or a later sealing build; rows an older build made after it have no seal and are shown as such. Put this in the deploy steps and in the build offer to uac-r2.
+    Existing DEV test rows have no seal. Remove them or test with new Actions; never backfill.
+  </deployment-order>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/data.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/renewal-period-standing.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/task-405a-renewal-periods.md</file>
+      <file>projects/spaarke-rules-engine-r1/tasks/409c-close-source-action-check.poml (arrives with 409c's branch)</file>
+      <file>projects/spaarke-rules-engine-r1/tasks/408b-action-right-lock.poml</file>
+    </files>
+    <patterns>
+      <pattern name="Canonical hash" location="src/server/shared/Spaarke.Rules/Plans/IntentId.cs">One JSON object, canonicalized, then hashed.</pattern>
+      <pattern name="IL guard" location="tests/Spaarke.ArchTests/EngineClaimHolderVerifiedGuardTests.cs">Closed exemption list with reasons, a stale-entry check, and probe classes as controls.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the leading condition, then your slice. Redo the reader inventory on your base and write it to notes/task-405h-engine-seal.md before coding (slices 2 to 4).</step>
+    <step order="2">Slice 1: script, -Verify, tests. One Opus pass.</step>
+    <step order="3">Slices 2 to 4 as one change set: failing tests first, then the hash and check, the creator and writer, the readers, the guards. Two Opus passes by uac-r2 on the one diff.</step>
+    <step order="4">Slice 5. One Opus pass.</step>
+    <step order="5">Slice 6: script and tests only.</step>
+    <step order="6">Gates for each slice: build with -warnaserror, affected suites, full ArchTests, script tests, publish-size delta and CVE scan.</step>
+    <step order="7">Write the live commands, the expected results and the rollback rule in the notes and in the build offer. Stop there: slice 7 and every live step wait for the owner's go.</step>
+    <step order="8">Update TASK-INDEX.md to `✅ [done]` only when every slice is accepted and the live check has passed. Record any deviation in the notes.</step>
+  </steps>
+
+  <reviews>Slices 2 to 4: two Opus passes on one diff. Slice 1: one. Slice 5: one. Slice 6 is reviewed with its live step's request. After fixes, re-check the fix diff and its direct callers and callees only.</reviews>
+
+  <acceptance-criteria>
+    <criterion testable="true">Slice 1: -Verify passes on a correct setup. It fails, one test each, when the column is missing or has the wrong shape, is not secured, lacks the writers' grant, is granted by another profile, the profile has a member that is not a BFF application user, or the column exists and the start of sealing is missing, not valid or cannot be read. With only the start time missing, the column checks are reported as passed and -RecordSealStart still works. A failed grant leaves the seal column secured. The System Administrator profile does not fail it.</criterion>
+    <criterion testable="true">Slice 2: a fixed set of inputs gives one pinned 74-character value. Two different rows never give the same text: empty against a value, and a value moved to the next field. An empty string and a missing value give the same seal. Text that is not well-formed is refused.</criterion>
+    <criterion testable="true">Slice 2, negative: changing each of the sealed values alone, the id included, gives seal_mismatch, or not_engine where the origin or a required stamp is the value changed.</criterion>
+    <criterion testable="true">Slice 2, negative: a seal that is missing, blank, in another case, with a space added, with an unknown version, or left out of the read is not verified. Any sealed column left out of the read is not verified either.</criterion>
+    <criterion testable="true">Slice 2, negative: another row's stamps and seal copied onto this row are not verified.</criterion>
+    <criterion testable="true">Slice 2: a missing seal is made_before_seal when the row was created before the recorded time. It is has_no_seal when created at or after it, when no valid time is recorded, or when the creation date was overridden. A present seal that does not match is seal_mismatch, whatever the dates. In every case the row is not verified. A start time that cannot be read is a fault, not "not recorded".</criterion>
+    <criterion testable="true">Slice 1: the start of sealing is written once. A second run, also after a simulated rollback and redeploy, leaves the first time in place. No BFF code writes the variable, and the solution folder holds its definition without a default or a value.</criterion>
+    <criterion testable="true">Slice 3: a normal, claim-only, held, created-closed, completion and TaskMissed row each verify straight after the create, which is one write. A stamp with leading or trailing spaces is refused at create.</criterion>
+    <criterion testable="true">Slice 3: update, recalculation, rollback, accept and confirm each reseal in the same write, and the row verifies afterwards. When the writer holds a field back, the row still verifies.</criterion>
+    <criterion testable="true">Slice 3, negative (the leading condition): the same five, given a row whose stamps no longer match its seal, write nothing and leave the old seal in place.</criterion>
+    <criterion testable="true">Slice 3, negative: a row changed between the read and the write answers Conflict and gets no seal.</criterion>
+    <criterion testable="true">Slice 3: a close, a group close and a miss write no seal, and the row still verifies afterwards. A reschedule, reassign or re-file leaves the row verified.</criterion>
+    <criterion testable="true">Slice 3: the source Action and engine right comparisons of 409c and 408b part B1 still refuse with their existing code, and their tests pass.</criterion>
+    <criterion testable="true">Slice 4, negative: a row whose source Action, right, member key and intent key no longer match its seal is refused at the close, at the enqueuer and at W5, and nothing is written.</criterion>
+    <criterion testable="true">Slice 4, negative: stamps changed after a valid close are refused at the enqueuer and at W5.</criterion>
+    <criterion testable="true">Slice 4, negative: a claim holder that fails the check is refused by each FindClaimAsync caller and is never resumed, reused or released. An untouched one resumes as before.</criterion>
+    <criterion testable="true">Slice 4: a group close with one unverified sibling closes the rest and reports that one, both when the changed value is one the block query does not filter on (the member key) and when it is one it does (the block id).</criterion>
+    <criterion testable="true">Slice 4: IP's creating Action still runs. Negative: a row with its stamps removed and its seal present is refused, not run as a person's Action.</criterion>
+    <criterion testable="true">Slice 4, negative: a user write to the seal is refused on each generic path: child-record update, field mapping, the chat update tool, the playbook update node, work-product persist and onboarding import.</criterion>
+    <criterion testable="true">Slice 4, negative: a BFF update of the base date on an engine row is refused on each update path in that list, with its own code. The same update on a person's row and on a System row still works.</criterion>
+    <criterion testable="true">Slice 4: the user-context readers (ReportByVersionService, ActualEventReader) never request the seal.</criterion>
+    <criterion testable="true">Slice 4: each must-fire control fires, each must-not-fire control stays quiet, and a stale exemption fails the guard. Every reader in the notes has a verdict.</criterion>
+    <criterion testable="true">Slice 5: one refusal gives one EngineSealRefused event, with the event id and reason and no value, and one count under rules.exec.seal_refused in the run result or the change set's error count. A close or confirm answers with a clear refusal.</criterion>
+    <criterion testable="true">Slice 5: the base date is read-only on engine rows in the four forms and in EventDetailSidePane, stays read-only when the origin cannot be read on a form, and stays editable on other rows.</criterion>
+    <criterion testable="true">Slice 6: -Verify covers the five columns, and no user-context read selects any of them.</criterion>
+    <criterion testable="true">Each slice: build 0/0 with -warnaserror, affected suites and full ArchTests green, each negative test shown to fail before the change, publish-size delta and CVE result recorded.</criterion>
+    <criterion testable="false">Slice 7, on the owner's go: a new DEV row verifies when read by the application, its seal is not visible to a Core User, and -Verify passes.</criterion>
+  </acceptance-criteria>
+
+  <ui-tests>
+    <test name="Base date on an engine event">
+      <steps><step>On the owner's go, open an engine event (sprk_source = 5) in each of the four forms and in EventDetailSidePane.</step></steps>
+      <expected>Base date is visible and read-only. Other fields behave as before.</expected>
+    </test>
+    <test name="Base date on a person's event">
+      <steps><step>Open an event a person created in the same places and change its base date.</step></steps>
+      <expected>The date can be edited and saved.</expected>
+    </test>
+  </ui-tests>
+
+  <escalation>
+    <trigger>A write needs to change a sealed value without being able to verify the old seal first: STOP. Never reseal around it.</trigger>
+    <trigger>A sealed value turns out to change on a path not listed under sealed-values-that-change.</trigger>
+    <trigger>A reader needs a stamp in user context to decide trust (check ActionPlanEvaluator and InteractiveRulesService first).</trigger>
+    <trigger>The column cannot be created already secured, or a stamp does not read back exactly as sent.</trigger>
+    <trigger>A generic update path cannot tell an engine row from another row before it writes the base date.</trigger>
+    <trigger>Slices 2 to 4 cannot ship in one deployment, or a live environment other than DEV holds engine rows.</trigger>
+    <trigger>The owner's answer on base date corrections changes more than the open point describes.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>sprk_intentkey holds the claim, EngineClaimHolder.Verified and EngineTaskOrigin check that a row's stamps agree with each other, and IntentId provides the hash method. For slice 5, sprk_event_sidepane_form.js is the existing event form script.</existing>
+    <extension>No existing column can hold the seal. The stamps are what it covers, and sprk_intentkey cannot be secured because it is an alternate key. The hash reuses IntentId's method, the check is one static class with no DI, the profile, script, form script and guard pattern are existing ones, and 409c's and 408b's comparisons are folded in rather than kept beside it. The start of sealing needs one value per environment that a deployment does not own: app settings move with a deployment, the docketing settings are versioned and edited, and a column would repeat one value on every row, so it is one environment variable, read as IpNumberSettings is.</extension>
+    <cost-of-doing-nothing>The condition for switching renewals on (renewal-period-standing.md, row 6b) is not met: the close, the enqueuer and W5 could not show that a Task still carries the stamps the engine gave it.</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">the files listed under relevant-files, per slice</output>
+    <output type="test">tests/unit/Spaarke.Rules.Tests/Plans/EventSealTests.cs; tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Execution/EngineRowSealTests.cs; extended creator, writer, closure, enqueuer, undo, recalculation, evaluation and miss tests; tests/Spaarke.ArchTests/EngineRowSealGuardTests.cs; tests/scripts/Deploy-RulesEventSchema.Tests.ps1</output>
+    <output type="docs">projects/spaarke-rules-engine-r1/notes/task-405h-engine-seal.md (reader inventory, proofs, live commands, hand-off to 405l and 405m)</output>
+  </outputs>
+
+  <notes>Rewritten 2026-12-22 from the agreed 405h shape (shared session notes). The file name and task id are kept from the earlier copied-key design. Related tasks: 405l and 405m (daily check and findings), 405r (checked base date correction), 409c and 408b (comparisons folded in here).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist. Build only the slice you were given.</protocol>
+  </execution>
+</task>

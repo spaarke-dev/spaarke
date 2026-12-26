@@ -1,0 +1,72 @@
+# IP module: what each environment needs, and in which order
+
+Agreed with uac-r2, provisioning-r1 and rules-engine-r1, 2026-12-25. This text goes into the description of the PR that brings the IP branch to master. Only the Release coordinator deploys; every live step has the owner's go.
+
+## Every environment, DEV included
+1. **Preparatory build first.** A build from master that contains c76d5cd3de (#4487), 4e04483487 (#4490) and 2700b36dac (#4660) has run in the environment before the first build with the IP module; that holds for every build of this branch, too.
+2. **Rollback of the BFF.** After a build with the IP module has run, a rollback goes only to a build that contains those three commits. Once people hold the IP roles, the BFF stays at or above the first build with the IP module; to go below it, the IP roles are taken from people first. The package is not rolled back. The floor can rise: a later release may set a higher one. The next one known is rules task 405ad: once a rules release with a rule for several Action types is published in an environment, no rollback goes below the build that reads such rules.
+   - **A new environment needs no preparatory build**, because the first build with the IP module contains the three commits. That build is its rollback floor. New means: no BFF and no rules job older than that build has ever run against its Dataverse or its job queue; a copy or a restore of an existing environment is not new. A rules job that is deployed there comes from the same commit as the BFF.
+3. **`sprk_ipright.sprk_familyvalues` exists before the BFF with the IP module starts.** On DEV since 2026-12-24; customers get it with the package.
+4. **The Ontology writer's identity is configured and resolves** before engine jobs run on contract 1.9.0 or later.
+5. **`Rules:IpRenewals:Enabled` stays off** until the conditions of the switch-on list hold.
+
+## Releases
+- The release with the IP features is planned as **SpaarkeMaster 1.6.0.0**.
+- **The IP columns and their column security come in the same release.** `sprk_stageid`, `sprk_lifecycle` and `sprk_closedreasonid` of `sprk_ipright` are field-secured in the SpaarkeMaster source, with their rows in three profiles (DEF-40, #4405). They land with the IP branch.
+- The other three targets of `scripts/Set-IpFieldSecurity.ps1` (the renewal row, the renewal instruction, the person who last changed a right) are not in the source yet. DEF-51 requires them there before a customer environment uses the IP module.
+
+### Required before the import of that release, where the IP module is in use
+1. **Build:** the running BFF contains 7be44e7caf (stage, lifecycle and closed reason are written as the application). The first build with the IP module does; the preparatory build above does not.
+2. **Spaarke BFF-Managed Field Readers:** every business unit's default team is a member, except the reserved units' (the Ontology writer's and External Collaborators), which hold no profile.
+3. **Spaarke BFF-Managed Field Writers:** the BFF's application users are members, all of them and nobody else.
+4. **Spaarke Ontology Writer IP Right Writers:** the Ontology writer's application user is the one member. The profile is in SpaarkeMaster since 1.5.0.0.
+5. The memberships are read back before the import starts; after it, `Set-IpFieldSecurity.ps1 -Target IpRightStatus -Verify` passes.
+
+An environment without the IP module follows "Customers" below: all steps in one maintenance window, and the IP roles are given last.
+
+## DEV
+1. The build with the IP module.
+2. The BFF's application users are members of the field-security profiles, and every business unit's default team, except the reserved units', is on the reader profile; read back.
+3. Only then the columns are secured. A live step in uac-r2's session, on the owner's go.
+
+## Customers (a BFF without the IP module today)
+Steps 1 to 5 in one maintenance window.
+0. Before the import: the control plane contains #4559. Find who already holds one of the two IP roles, and settle that.
+1. Import SpaarkeMaster 1.6.0.0: the columns, the column security, the profiles' permissions.
+2. Profile memberships: the BFF's application users, the Ontology writer in its own profile, and every business unit's default team, except the reserved units', is on the reader profile. Read back.
+3. The release's field-security check (`-Verify`, every secured target) passes, and the memberships are read back, not only set.
+4. The BFF with the IP module, and its web pages.
+5. Read-back of the live BFF.
+6. Only then people get Spaarke IP User and Spaarke IP Administrator.
+
+Notes:
+- The platform's customizer and administrator roles reach every table in any environment. That is no reason to wait with a step.
+- A write that names a secured column is refused as a whole for people and application users without the profile's permission; that does not apply to a system administrator.
+- Between steps 1 and 4 the IP buttons and the IP Administration page answer with an error and create nothing.
+
+## Also before a build of this branch runs in an environment
+- The engine seal (rules task 405h): the seal column and the writer profile are live there first.
+- The person who last changed a right (`sprk_keychangebyid`): the column and its audit exist there first (`Set-IpRecordSchema.ps1`), and both writer identities can write it. Customers get the column with the package.
+- The closing role: stage and closed reason are secured first, then the roles.
+
+## Before customers work with emails or Messages filed under IP records
+- #4023 is done. Until then a reply, email included, that takes its records from a communication filed under a right or family is refused.
+
+## Before the IP branch goes to master
+- #4663 and #4666 are on the branch, with uac-r2's review. field-mapping-r1 gets the head of the PR and its difference from 3be5bbe089.
+
+## Added 2026-12-25
+
+- **Field mapping from an IP right.** Before an environment gets the first BFF build with this branch: a read-only look that no active field-mapping profile runs from `sprk_ipright` there. Profiles from a right are added only once the build with `AccessModelSourceColumns.NeverCopied` for `sprk_ipright` is live in that environment. (DEV, 2026-12-25: none.)
+- **Closing a renewal period by hand.** `Set-IpFieldSecurity.ps1 -Verify` passes in an environment before the routes for it open there.
+- **Contract 1.10.0** is a condition for `Rules:IpRenewals:Enabled`.
+- **Reinstatement and rules task 405d.** The reinstatement routes answer "not available" until 405d is complete in the same build. Until then a right closed as lapsed by mistake is not reopened in the app, while its closed reason can be corrected when its renewals show no lapse.
+- **Before an environment's first build with the IP branch:**
+  - The count of reinstatement Decision Records there is 0 (DEV: 0 on 2026-12-25). Another count stops that build, and it is settled with uac-r2 first.
+  - The Ontology writer's identity resolves.
+  - The held renewal items made by planner 2 and 3 are counted, and counted again after they have been calculated again (DEV: 0 on 2026-12-25).
+  - `sprk_fieldmappingprofile.sprk_purposekey` exists, as `sprk_ipright.sprk_familyvalues` does: the BFF filters on it when it reads the mapping of a pair.
+- **Control plane.** It deploys apart from the BFF. The build whose seeder looks a pair up with `sprk_purposekey eq null` needs SpaarkeMaster 1.3.7.0 or later in the environment first. In a provisioning run H6 brings the published SpaarkeMaster before H7b, H7c, H9 (the BFF) and H12b (provisioning-r1, 2026-12-25). A run whose H6 completed before this control plane was deployed is not resumed: start a new run.
+- **Rules releases.** One with a list of triggers or a notPayableAction is published in an environment only when every instance there runs a build with 5546d40522, and the new rules browser is live there.
+- **A BFF deployed outside a provisioning run, as on DEV:** the columns named here are in the environment before that BFF goes live (`sprk_purposekey` is on DEV, read 2026-12-25).
+- **The preparatory builds on DEV:** #4487, #4490 and #4660 are live there since build 101 (421a7378f5, 2026-12-25; Release coordinator). Once a build with the IP branch has written plan content on DEV, build 101 is the oldest server to roll back to. The Release coordinator reads the live commit again at the gate of the first IP build.

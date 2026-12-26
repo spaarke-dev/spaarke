@@ -197,6 +197,23 @@ internal static class RecordFamilyEdges
         (rows ?? All).Where(e => e.FamilyKind == kind).ToArray();
 
     /// <summary>
+    /// spaarke-ip-module-r1 task 030 fix (uac-r2 review F2): the <c>sprk_regarding{core}</c> stamp columns
+    /// (<see cref="CoreAncestorResolver.CoreAncestorLookups"/>, in that order) that <paramref name="table"/> CARRIES, as this
+    /// registry declares them (one <see cref="EdgeKind.Stamp"/> row per column the solution's <c>Entity.xml</c> has, pinned by
+    /// <c>RecordFamilyEdgesTests</c>). For a static path that has no column probe and must never select a column its table lacks:
+    /// a Decision Record or a Signal carries no IP family stamp. A path that has <c>CoreAncestorResolver.ProbeColumnsAsync</c>
+    /// probes instead (live metadata).
+    /// </summary>
+    internal static IReadOnlyList<(string EntityType, string LookupAttribute)> StampColumnsDeclaredOn(string table)
+    {
+        var declared = All
+            .Where(e => e.EdgeKind == EdgeKind.Stamp && string.Equals(e.ChildTable, table.Trim(), StringComparison.OrdinalIgnoreCase))
+            .Select(e => e.LookupColumn)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return CoreAncestorResolver.CoreAncestorLookups.Where(l => declared.Contains(l.LookupAttribute)).ToArray();
+    }
+
+    /// <summary>
     /// The registry in the shape of <c>SecureChildLineage.Children</c>: for each CHILD table in the Secure family, its
     /// filing lookups (column → parent table). Filing edges only (UAC C2).
     /// </summary>
@@ -372,6 +389,35 @@ internal static class RecordFamilyEdges
         rows.AddRange(Secure("sprk_invoicesubmission",
             ("sprk_document", Document), ("sprk_regardingmatter", Matter),
             ("sprk_regardingproject", Project), ("sprk_regardingworkassignment", WorkAssignment)));
+
+        // --- spaarke-ip-module-r1 task 030 (uac-r2 conditions §3a; UAC-r2 review: notes/task-030-uac-review-packet.md) ---
+        // The IP family is a core record (CoreAncestorResolver.CoreRecordEntities) and a secure root
+        // (SecureChildLineage.NonGrantRoots). A right is filed under its family (sprk_familyid, and the family stamp the write
+        // path copies from it); a link, an inventor link and an ownership row under its right (one hop, ADR-034), with the
+        // family stamp; an inventor link or ownership row with no right under the family itself. The activity tables' IP
+        // regarding lookups (task 015) are the family stamp and the right as a stamp source. Left out, each baselined in
+        // RecordFamilyEdgesGuardTests.KnownDisagreements: sprk_ipright.sprk_parentrightid and sprk_iprightlink.sprk_torightid,
+        // peer links between rights (D-191's later peer kind), which SecureChildLineage keeps only to narrow a mirror.
+        const string IpFamily = "sprk_ipfamily", IpRight = "sprk_ipright";
+        rows.AddRange(Secure(IpRight, ("sprk_familyid", IpFamily), ("sprk_regardingipfamily", IpFamily)));
+        rows.AddRange(Secure("sprk_iprightlink", ("sprk_fromrightid", IpRight), ("sprk_regardingipfamily", IpFamily)));
+        rows.AddRange(Secure("sprk_ipinventorlink",
+            ("sprk_familyid", IpFamily), ("sprk_regardingipfamily", IpFamily), ("sprk_rightid", IpRight)));
+        rows.AddRange(Secure("sprk_ipownership",
+            ("sprk_familyid", IpFamily), ("sprk_regardingipfamily", IpFamily), ("sprk_rightid", IpRight)));
+        // spaarke-ip-module-r1 task 050: a trademark class row and a design item row are the right's children (one hop,
+        // ADR-034), with the family stamp. Written by task 051's path; the registry rows ship with the tables.
+        rows.AddRange(Secure("sprk_iptrademarkclass", ("sprk_regardingipfamily", IpFamily), ("sprk_rightid", IpRight)));
+        rows.AddRange(Secure("sprk_ipdesignitem", ("sprk_regardingipfamily", IpFamily), ("sprk_rightid", IpRight)));
+        // task 060: a renewal period row is the right's child too (one hop, ADR-034), with the family stamp. Written by task 063's path.
+        rows.AddRange(Secure("sprk_iprenewal", ("sprk_regardingipfamily", IpFamily), ("sprk_rightid", IpRight)));
+        // task 037b (b1): a family wizard commit run is the family's child (its family stamp is its one parent). Written by IpWizardRunWriter.
+        rows.AddRange(Secure("sprk_ipwizardrun", ("sprk_regardingipfamily", IpFamily)));
+        foreach (var activity in new[] { Analysis, Communication, Event, "sprk_memo", ToDo })
+            rows.AddRange(Secure(activity, ("sprk_regardingipfamily", IpFamily), ("sprk_regardingipright", IpRight)));
+        // Task 023 criterion 4: a Decision Record about a right (a non-routine close) is filed under the right and carries the family
+        // stamp (live spaarkedev1 2026-12-09, Set-IpRegardingSchema.ps1; source sync task 046). Never the Signal (uac-r2, 2026-12-09).
+        rows.AddRange(Secure("sprk_decisionrecord", ("sprk_regardingipfamily", IpFamily), ("sprk_regardingipright", IpRight)));
 
         // --- a service request's own family: ExternalDataService.ServiceRequestRelations at de38296499 (the document's
         // link is above, from DocumentLinkFields) ---

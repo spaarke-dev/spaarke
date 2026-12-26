@@ -1,3 +1,4 @@
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using System.Collections.Concurrent;
 using System.Data;
 using System.Data.SqlTypes;
@@ -117,6 +118,9 @@ internal sealed class MissWorld
     /// <summary>The event queries the store answered (the sweep's pages and the writer's by-id reads).</summary>
     public List<QueryExpression> Queries { get; } = [];
 
+    /// <summary>Runs before each event query is answered (a change since the read before it).</summary>
+    public Action<QueryExpression>? OnQuery { get; set; }
+
     /// <summary>What <c>GetCurrentIdentityIdAsync</c> answers.</summary>
     public Guid AppIdentity { get; set; } = App;
 
@@ -190,12 +194,19 @@ internal sealed class MissWorld
     /// <summary>The fallback's role reads (table and id), in order.</summary>
     public List<(string Table, Guid Id)> RoleReads { get; } = [];
 
+    /// <summary>Task 405ac: runs before a stored event row is read by its id (a change since the sweep's page was read, or a fault).</summary>
+    public Action<Guid>? OnRowRead { get; set; }
+
+    /// <summary>Task 405ac: runs once, inside the next access check (another sweep at the same moment, past its look-up).</summary>
+    public Func<Task>? BeforeAccess { get; set; }
+
     private Task<Entity> RoleRead(string table, Guid id, string[] columns)
     {
         // Task 411c-3: the K-1 check's trusted-right read of a person's source Action (ActionPlanEvaluator reads its type code, base date and
         // link by id) is not a role read: answered from the store, not recorded, never failed by FailRoleRead.
         if (table == EngineEventColumns.Table && columns.Contains("sprk_eventtypecode"))
         {
+            OnRowRead?.Invoke(id);
             return Rows.TryGetValue(id, out var stored)
                 ? System.Threading.Tasks.Task.FromResult(Project(Clone(stored), new ColumnSet(columns)))
                 : System.Threading.Tasks.Task.FromException<Entity>(new InvalidOperationException("Does Not Exist"));
@@ -263,12 +274,18 @@ internal sealed class MissWorld
     private sealed class RecordingAccess(MissWorld world)
         : NotificationRecipientAccess(null!, null!, null!, null!, null!, null!, null!, NullLogger<NotificationRecipientAccess>.Instance)
     {
-        public override Task<NotificationRecipientDecision> CheckAsync(Guid recipientId, string? recordTable, Guid recordId, CancellationToken ct)
+        public override async Task<NotificationRecipientDecision> CheckAsync(Guid recipientId, string? recordTable, Guid recordId, CancellationToken ct)
         {
             world.Journal.Add("access");
             world.AccessAsked.Add((recipientId, recordTable!, recordId));
             world.OnAccess?.Invoke(recipientId);
-            return System.Threading.Tasks.Task.FromResult(world.AccessOf.GetValueOrDefault(recipientId, NotificationRecipientDecision.Allowed));
+            if (world.BeforeAccess is { } before)
+            {
+                world.BeforeAccess = null;
+                await before();
+            }
+
+            return world.AccessOf.GetValueOrDefault(recipientId, NotificationRecipientDecision.Allowed);
         }
     }
 
@@ -367,11 +384,17 @@ internal sealed class MissWorld
         /// <summary>When set, the create answers this outcome and writes nothing.</summary>
         public EngineEventCreateOutcome? Answer { get; set; }
 
+        /// <summary>The code of <see cref="Answer"/>.</summary>
+        public string AnswerCode { get; set; } = "creator.answer";
+
+        /// <summary>Runs after a holder was found (a row deleted before it is read again).</summary>
+        public Action? AfterFind { get; set; }
+
         public Task<EngineEventCreateResult> CreateAsync(EngineRunRoute route, EngineEventCreate create, string? correlationId, CancellationToken ct)
         {
-            EngineEventCreator.BodyOf(route, create);
+            var body = EngineEventCreator.BodyOf(route, create);
             if (Answer is { } answer)
-                return System.Threading.Tasks.Task.FromResult(new EngineEventCreateResult(answer, null, "creator.answer"));
+                return System.Threading.Tasks.Task.FromResult(new EngineEventCreateResult(answer, null, AnswerCode));
 
             var held = world.Rows.Values.FirstOrDefault(r => r.GetAttributeValue<string>(EngineEventColumns.IntentKey) == create.IntentKey);
             if (held is not null)
@@ -390,14 +413,18 @@ internal sealed class MissWorld
                 [EngineEventColumns.RunId] = route.RunId.ToString("D"),
                 [EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, create.SourceActionId),
                 [EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, create.EngineRightId),
+                [EngineEventColumns.FieldProvenance] = body.GetValueOrDefault(EngineEventColumns.FieldProvenance),
                 [EngineEventColumns.ConfirmationState] = new OptionSetValue((int)create.Confirmation),
                 ["createdby"] = new EntityReference("systemuser", world.AppIdentity),
+                ["modifiedby"] = new EntityReference("systemuser", world.AppIdentity),
                 ["createdon"] = new DateTime(2027, 3, 10, 5, 0, 0, DateTimeKind.Utc).AddSeconds(Created.Count),
                 ["versionnumber"] = 1L,
             };
             foreach (var (column, value) in create.Columns)
-                row[column] = value;
-            world.Rows[id] = row;
+                row[column] = column == EngineEventColumns.BaseDate && value is string day
+                    ? DateTime.ParseExact(day, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)
+                    : value;
+            world.Rows[id] = row.Sealed();
             Created.Add(id);
             return System.Threading.Tasks.Task.FromResult(new EngineEventCreateResult(EngineEventCreateOutcome.Created, id));
         }
@@ -405,17 +432,48 @@ internal sealed class MissWorld
         public Task<EngineClaimHolder?> FindClaimAsync(string intentKey, CancellationToken ct)
         {
             var row = world.Rows.Values.FirstOrDefault(r => r.GetAttributeValue<string>(EngineEventColumns.IntentKey) == intentKey);
-            return System.Threading.Tasks.Task.FromResult(row is null ? null
-                : new EngineClaimHolder(row.Id, row.GetAttributeValue<string>(EngineEventColumns.RunId), row.GetAttributeValue<OptionSetValue>(EngineEventColumns.ConfirmationState)?.Value));
+            // Task 405a: the creator's own verdict on the stored row (creator only; resumable when nobody else modified it).
+            var holder = row is null ? null : EngineEventCreator.HolderOf(row, world.AppIdentity);
+            AfterFind?.Invoke();
+            return System.Threading.Tasks.Task.FromResult(holder);
         }
 
         public Task<bool> ReleaseClaimAsync(EngineRunRoute route, Guid eventId, string intentKey, CancellationToken ct) =>
             System.Threading.Tasks.Task.FromResult(false);
     }
 
+    // ── Task 405h: the run rows, where the review item of an overdue Task that is not verified is kept ──
+
+    /// <summary>The run rows (<c>sprk_processingjob</c>), a store of their own.</summary>
+    public Evaluation.RunRowsFake Runs { get; } = new() { Identity = App };
+
+    /// <summary>What a run row's owner was resolved from, in order.</summary>
+    public List<RecordOwnershipContext> OwnersAsked { get; } = [];
+
+    /// <summary>Runs once, before a run row's owner is answered (another sweep at the same moment).</summary>
+    public Func<Task>? BeforeRunOwner { get; set; }
+
+    private Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder Recorder(TimeProvider time)
+    {
+        var owners = new Mock<IRecordOwnershipResolver>();
+        owners.Setup(o => o.ResolveOwnerAsync(It.IsAny<RecordOwnershipContext>(), It.IsAny<CancellationToken>()))
+            .Returns<RecordOwnershipContext, CancellationToken>(async (context, _) =>
+            {
+                OwnersAsked.Add(context);
+                if (BeforeRunOwner is { } before)
+                {
+                    BeforeRunOwner = null;
+                    await before();
+                }
+
+                return RecordOwnerResolution.Owned(Guid.Parse("41100000-0000-4000-8000-0000000d0000"));
+            });
+        return new(Runs.Service, owners.Object, time, NullLogger<Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder>.Instance);
+    }
+
     /// <summary>The miss sweep at <paramref name="now"/> (a fake clock), over this store.</summary>
     public MissSweepService Sweep(DateTimeOffset now) => new(
-        Dataverse.Object, Writer(), Notifier(), Actions(), new DocketingSettingsStore(Dataverse.Object),
+        Dataverse.Object, Writer(), Notifier(), Actions(), Recorder(new FakeTimeProvider(now)), new DocketingSettingsStore(Dataverse.Object),
         Options.Create(new MissSweepOptions { Enabled = Enabled, RecordTaskMissed = RecordTaskMissed, PageSize = PageSize, MaxPagesPerRun = MaxPages }),
         new FakeTimeProvider(now), Cursor, SweepLogger)
     {
@@ -461,7 +519,7 @@ internal sealed class MissWorld
             row["createdonbehalfby"] = new EntityReference("systemuser", Person);
         if (forPerson)
             row[RecordCreatorPersonColumn.LogicalName] = new EntityReference("systemuser", Person);
-        Rows[taskId] = row;
+        Rows[taskId] = row.Sealed();
         return row;
     }
 
@@ -479,6 +537,7 @@ internal sealed class MissWorld
         if (query.EntityName != EngineEventColumns.Table)
             return new EntityCollection();
 
+        OnQuery?.Invoke(query);
         Queries.Add(query);
         IEnumerable<Entity> found = Rows.Values;
         found = found.Where(r => Matches(r, query.Criteria));
@@ -501,7 +560,23 @@ internal sealed class MissWorld
 
         // Dataverse returns only the requested columns (uac-r2 F3): a column the query drops is absent, never silently present.
         var rows = found.Select(r => Project(Clone(r), query.ColumnSet)).ToList();
-        return new EntityCollection(query.TopCount is { } top ? rows.Take(top).ToList() : rows);
+        return query.PageInfo is { Count: > 0 } page ? PageOf(rows, page)
+            : new EntityCollection(query.TopCount is { } top ? rows.Take(top).ToList() : rows);
+    }
+
+    /// <summary>One page of a paged query, as Dataverse answers it: the rows, whether more follow, and the cookie the next page is asked with.</summary>
+    private static EntityCollection PageOf(List<Entity> rows, PagingInfo page)
+    {
+        if (page.PageNumber > 1 && page.PagingCookie != CookieOf(page.PageNumber - 1))
+            throw new InvalidOperationException("a further page is asked with the cookie of the page before it");
+        var skipped = (page.PageNumber - 1) * page.Count;
+        return new EntityCollection(rows.Skip(skipped).Take(page.Count).ToList())
+        {
+            MoreRecords = rows.Count > skipped + page.Count,
+            PagingCookie = CookieOf(page.PageNumber),
+        };
+
+        static string CookieOf(int number) => $"<cookie page=\"{number}\" />";
     }
 
     private static bool Matches(Entity row, FilterExpression filter)

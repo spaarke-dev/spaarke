@@ -6,8 +6,8 @@ namespace Spaarke.ArchTests;
 /// <summary>
 /// spaarke-ip-module-r1 DEF-40 (uac-r2 ruling 2026-12-23): the Ontology Service writer updates four status columns of an IP right in a
 /// non-routine close, through a field-security profile of its own. The profile ships in SpaarkeMaster with a fixed id and may hold Read and
-/// Update, never Create, on those four columns and nothing else. It has no rows while the columns are not field-secured in the source, because
-/// Dataverse refuses a field permission on an unsecured column (0x8004f508).
+/// Update, never Create, on those four columns and nothing else. It has a row exactly for those that are field-secured in the source, because
+/// Dataverse refuses a field permission on an unsecured column (0x8004f508). Which are: <see cref="IpFieldSecurityTargetsGuardTests"/>.
 /// </summary>
 public class OntologyWriterIpRightProfileGuardTests
 {

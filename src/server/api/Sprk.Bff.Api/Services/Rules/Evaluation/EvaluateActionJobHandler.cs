@@ -13,6 +13,9 @@ using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Rules.Admin;
 using Sprk.Bff.Api.Services.Rules.Evaluation.Ip;
+using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Execution.Core;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Release;
 using Sprk.Bff.Api.Services.Rules.Store;
@@ -26,7 +29,7 @@ namespace Sprk.Bff.Api.Services.Rules.Evaluation;
 /// </summary>
 /// <param name="ActionEventId">The source Action's <c>sprk_event</c> row.</param>
 /// <param name="RightId">The right the Action is about.</param>
-/// <param name="FamilyId">The family the Action names, when it names one (a right outside it is not found, never widened).</param>
+/// <param name="FamilyId">The family the Action names, when it names one: a record of the run, which decides nothing. The right's family is the one in its facts.</param>
 /// <param name="PassKey">What distinguishes this evaluation of the Action from another of the same Action (a recalculation id, a docket-build id); 1 to 48 of letters, digits and <c>_ . : -</c>. Null: <see cref="EvaluateActionJobHandler.DefaultPassKey"/>.</param>
 /// <param name="AsOfDate">The run's as-of date, <c>yyyy-MM-dd</c> (a docket build evaluates as of its cutover). Null: the UTC date the first delivery ran.</param>
 public sealed record EvaluateActionPayload(Guid ActionEventId, Guid RightId, Guid? FamilyId = null, string? PassKey = null, string? AsOfDate = null);
@@ -103,6 +106,18 @@ public static class RulesEvaluationEvents
     /// are lost; every other rule its code triggers (a next period, a close) is still planned. Ids and the code only.
     /// </summary>
     public static readonly EventId CompletionRegardingDropped = new(50517, nameof(CompletionRegardingDropped));
+
+    /// <summary>
+    /// Information (task 405a, owner decision Q-IP-4043): the run's right is Closed, so the run was Skipped
+    /// (<see cref="EvaluateActionJobHandler.SubjectInactiveCode"/>): nothing was evaluated or executed. Ids and the code only.
+    /// </summary>
+    public static readonly EventId SubjectInactive = new(50518, nameof(SubjectInactive));
+
+    /// <summary>
+    /// Warning (task 405a, Q-IP-4043): the right's lifecycle could not be read (the fault's type name only), so the run is not evaluated as
+    /// active: the delivery is retried (<see cref="EvaluateActionJobHandler.SubjectStateUnavailableCode"/>).
+    /// </summary>
+    public static readonly EventId SubjectStateUnavailable = new(50519, nameof(SubjectStateUnavailable));
 }
 
 /// <summary>
@@ -171,6 +186,15 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
     internal const string SettingsUnavailableCode = "rules.settings.unavailable";
 
     /// <summary>
+    /// Task 405ag: the right names a family that cannot be read now. Retried; the last delivery leaves the run Failed with it. The one code of it for every run:
+    /// an evaluation, the comparison before a renewal write and a recalculation. Never "no family", and never "facts unavailable".
+    /// </summary>
+    internal const string FamilyUnreadableCode = "rules.facts.family_unreadable";
+
+    /// <summary>What <see cref="FamilyUnreadableCode"/> says to a person.</summary>
+    internal const string FamilyUnreadableText = "The right's family could not be read. Run the check again.";
+
+    /// <summary>
     /// The final code of a job whose pass key is reserved for another caller (issue #4402): <see cref="InteractiveRulesService.PassKey"/>
     /// belongs to the interactive commit. A job carrying it would share the commit's run id and run row, which the run lease (#4382)
     /// assumes never happens. Poisoned: a retry cannot change the payload.
@@ -217,17 +241,14 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
     private static readonly JsonSerializerOptions PayloadOptions = new(JsonSerializerDefaults.Web);
 
     /// <summary>
-    /// The Action columns the job reads: its type code and base date, and (task 411c R3) its right links with what the K3 check of an engine
-    /// Action reads (<see cref="Execution.EngineEventColumns.EngineRightReadColumns"/>).
+    /// The Action columns the job reads: the check's own list (task 405h: <see cref="Execution.EngineRowSeal.With"/>), which holds its type
+    /// code, its base date and its right links.
     /// </summary>
-    private static readonly string[] ActionColumns =
-    [
-        "sprk_eventtypecode", "sprk_basedate", Execution.EngineEventRegardingLock.RightColumn, .. Execution.EngineEventColumns.EngineRightReadColumns,
-
-        // Task 411c-3 (H-1): what names a TaskMissed Action's missed Task (its intent key and source Action; the base date is read above), and
-        // (H-4) a completion Action's completed Task.
-        Execution.EngineEventColumns.IntentKey, Execution.EngineEventColumns.SourceAction,
-    ];
+    /// <remarks>
+    /// Task 411c-3 (H-1, H-4): the list also holds what names a TaskMissed Action's missed Task and a completion Action's completed Task (the intent key,
+    /// the source Action, the base date). Task 405h: and the row's provenance, where a renewal period's completion Action keeps its source Action's id.
+    /// </remarks>
+    private static readonly string[] ActionColumns = Execution.EngineRowSeal.With(Execution.EngineEventColumns.FieldProvenance);
 
     private readonly IServiceProvider _services;
     private readonly TimeProvider _time;
@@ -290,6 +311,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
 
         var runId = RunRecorder.RunIdFor(payload.ActionEventId, payload.RightId, passKey);
         var scope = new RunScope();
+        using var refusals = EngineSealRefusals.Begin((row, token) => _services.GetRequiredService<UpdateFieldHandler>().HeldSecureAsync(row, token));
         try
         {
             return await RunAsync(job, payload, passKey, asOfDate, runId, scope, stopwatch, ct).ConfigureAwait(false);
@@ -362,6 +384,23 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         AsOf = asOfDate is { } date ? RulesRunState.FormatDate(date) : null,
     };
 
+    /// <summary>A new run of the payload, as of now unless the payload names its as-of. Its right is the payload's, which the Action's own is compared with.</summary>
+    private RulesRunState NewRun(EvaluateActionPayload payload, string passKey, LocalDate? asOfDate, Guid runId, string? actionTypeCode)
+    {
+        var instant = Instant.FromDateTimeOffset(_time.GetUtcNow());
+        return new RulesRunState
+        {
+            RunId = runId,
+            ActionEventId = payload.ActionEventId,
+            RightId = payload.RightId,
+            FamilyId = payload.FamilyId,
+            PassKey = passKey,
+            ActionTypeCode = actionTypeCode,
+            AsOf = RulesRunState.FormatDate(asOfDate ?? instant.InUtc().Date),
+            EvaluatedAt = RulesRunState.FormatInstant(instant),
+        };
+    }
+
     /// <summary>What a delivery has built so far, so a fault anywhere after the run row exists can still be written on it.</summary>
     private sealed class RunScope
     {
@@ -389,7 +428,17 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         // 1b. Task 411c R3 (uac-r2 ruling A): the right is the Action's own, never the queue's. Refused before this delivery creates or
         //     resumes a run, so a refused payload starts nothing. A run an earlier delivery left open (the Action's right changed or was
         //     cleared in between) is written Failed with the refusal code, as when the Action is gone: a run is never left open.
-        var right = await ActionRightOfAsync(entities, action.Row, ct).ConfigureAwait(false);
+        //     Task 405h: a completion Action whose source Action was deleted has its own answer (EvaluateActionJobHandler.SourceDeleted.cs).
+        var correlationId = string.IsNullOrWhiteSpace(job.CorrelationId) ? job.JobId.ToString("N", CultureInfo.InvariantCulture) : job.CorrelationId;
+        var (right, sourceDeleted) = await ActionRightInRunAsync(entities, action.Row, payload.RightId, ct).ConfigureAwait(false);
+        if (right.SealReason is { } sealReason && sourceDeleted?.Reason != SourceDeletedAction.Unreadable) // a read that faulted is retried, and refuses nothing yet
+            EngineRowSeal.LogRefused(_logger, payload.ActionEventId, sealReason, "evaluated Action");
+        if (sourceDeleted is { Action: null })
+        {
+            return await SourceDeletedRefusedAsync(
+                job, recorder, NewRun(payload, passKey, asOfDate, runId, action.TypeCode), sourceDeleted, asOfDate is not null, correlationId, stopwatch, ct).ConfigureAwait(false);
+        }
+
         var refusal = right.Code ?? (right.RightId != payload.RightId ? RightMismatchCode : null);
         if (refusal is not null)
         {
@@ -405,20 +454,14 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         var rightId = right.RightId!.Value;
 
         // 2. The run: found, or created and owned over the Action. The as-of and the instant are fixed by the first delivery.
-        var instant = Instant.FromDateTimeOffset(_time.GetUtcNow());
-        var seed = new RulesRunState
+        if (sourceDeleted is not null)
         {
-            RunId = runId,
-            ActionEventId = payload.ActionEventId,
-            RightId = rightId,
-            FamilyId = payload.FamilyId,
-            PassKey = passKey,
-            ActionTypeCode = action.TypeCode,
-            AsOf = RulesRunState.FormatDate(asOfDate ?? instant.InUtc().Date),
-            EvaluatedAt = RulesRunState.FormatInstant(instant),
-        };
+            _logger.LogInformation(RulesExecutionEvents.SourceActionDeleted,
+                "[RULES-EVAL] run {RunId}: completion Action {ActionEventId} is verified and its source Action was deleted; evaluated for right {RightId}.",
+                runId, payload.ActionEventId, rightId);
+        }
 
-        var correlationId = string.IsNullOrWhiteSpace(job.CorrelationId) ? job.JobId.ToString("N", CultureInfo.InvariantCulture) : job.CorrelationId;
+        var seed = NewRun(payload, passKey, asOfDate, runId, action.TypeCode);
         RunStart start;
         try
         {
@@ -448,6 +491,10 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         }
 
         var state = start.State;
+
+        // Task 405h: this delivery has the Action verified, so an earlier delivery's item that it was not is no longer true.
+        state.Diagnostics = state.Diagnostics?.Where(d => d.Kind != RunDiagnostics.CompletionActionUnprovenKind).ToList() is { Count: > 0 } others ? others : null;
+        state.RefusedRows = state.RefusedRows?.Without(payload.ActionEventId);
         scope.Recorder = recorder;
         scope.State = state;
 
@@ -455,7 +502,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         // evaluated again on the release applied now). Decided before the reset, which clears the stored plan.
         if (RunRecorder.ExecutionBegan(state))
         {
-            return await ResumeStoredPlanAsync(job, recorder, state, payload, rightId, correlationId, stopwatch, ct).ConfigureAwait(false);
+            return await ResumeStoredPlanAsync(job, recorder, state, entities, payload, rightId, correlationId, stopwatch, ct).ConfigureAwait(false);
         }
 
         var earlierPlanHash = state.PlanHash;
@@ -464,6 +511,14 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         if (string.IsNullOrWhiteSpace(action.TypeCode) || action.BaseDate is not { } baseDate)
         {
             return await FailAsync(job, recorder, state, "rules.action.incomplete", retryable: false, stopwatch, ct).ConfigureAwait(false);
+        }
+
+        // 2a0. Task 405a (owner decision Q-IP-4043): a Closed right triggers no rule. Its lifecycle is read app-only now, before anything is
+        //      read or evaluated: Closed ends the run Skipped (rules.subject.inactive), a read that faults is retried (never evaluated as active).
+        //      A resumed plan (above) is checked the same way in ResumeStoredPlanAsync (EvaluateActionJobHandler.SubjectState.cs).
+        if (await SkipInactiveSubjectAsync(job, recorder, state, entities, rightId, resumesStoredPlan: false, stopwatch, ct).ConfigureAwait(false) is { } skipped)
+        {
+            return skipped;
         }
 
         // 2a. uac-r2 IP 062 pass 2 F2: IP's creating Action is evaluated only on its right's filing type's creating code and the right's own
@@ -535,6 +590,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
             state.Diagnostics = [RunDiagnostics.SyntheticFacts()];
         }
 
+        // Task 405ag: for the right alone. The payload's family is a record; the right's family is the one in its facts.
         FactResolution facts;
         try
         {
@@ -543,13 +599,16 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
                 RightId = rightId,
                 AsOf = evaluatedAt,
                 Caller = FactCaller.ForBackgroundRun(),
-                FamilyId = payload.FamilyId,
                 ActionId = payload.ActionEventId.ToString("D", CultureInfo.InvariantCulture),
             }, ct).ConfigureAwait(false);
         }
         catch (FactContractVersionException)
         {
             return await FailAsync(job, recorder, state, "rules.facts.contract_version", retryable: false, stopwatch, ct).ConfigureAwait(false);
+        }
+        catch (IpFamilyUnreadException)
+        {
+            return await FailAsync(job, recorder, state, FamilyUnreadableCode, retryable: true, stopwatch, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (!IsCancellationOf(ex, ct))
         {
@@ -600,7 +659,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
             {
                 RuleStoreLoadState.NoRelease => "rules.release.none",
                 RuleStoreLoadState.Pending => "rules.release.pending",
-                _ => "rules.release.unavailable",
+                _ => load.ErrorCode ?? "rules.release.unavailable",
             };
             return await FailAsync(job, recorder, state, code, retryable: true, stopwatch, ct).ConfigureAwait(false);
         }
@@ -619,7 +678,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         Execution.Outcomes.Events.CompletionRegardingRead? completed = null;
         if (missed is null && ClaimsEngine(action.Row) && Execution.Outcomes.Events.CompletionRegarding.IsCompletionCode(content.Catalog, action.TypeCode))
         {
-            completed = await Execution.Outcomes.Events.CompletionRegarding.ResolveAsync(entities, action.Row, action.TypeCode!, rightId, _logger, ct)
+            completed = await Execution.Outcomes.Events.CompletionRegarding.ResolveAsync(entities, action.Row, action.TypeCode!, rightId, _logger, ct, sourceDeleted?.Action)
                 .ConfigureAwait(false);
             if (completed.Code is { } completedCode)
             {
@@ -735,7 +794,19 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         // The status is decided on every diagnostic; what is stored is capped review-first, so the cap never drops a review item for a note.
         state.Diagnostics = RunDiagnostics.Capped(diagnostics, out var truncated);
         state.DiagnosticsTruncated = truncated;
-        var status = RunDiagnostics.StatusOf(diagnostics);
+
+        // 5b. Task 405n: what the plan's renewal parts were made from, on the run before anything is written. Not known now: retried, never executed
+        // without. While the renewal switch is off the comparison decides nothing: the plan is executed, and the run says that its inputs are not recorded.
+        if (RenewalInputsReader.HasRenewalPart(plan))
+        {
+            var inputs = _services.GetRequiredService<RenewalInputsReader>();
+            state.RenewalInputs = await inputs.RecordAsync(
+                plan, content, index.Key.ContentHash, snapshot, action.TypeCode!, baseDate, rightId, ct).ConfigureAwait(false);
+            if (state.RenewalInputs is null && inputs.Decides(FactCaller.ForBackgroundRun()))
+            {
+                return await FailAsync(job, recorder, state, ExecutorCodes.RenewalInputsUnavailable, retryable: true, stopwatch, ct).ConfigureAwait(false);
+            }
+        }
 
         // 6. Hand the plan on. A plan with no intent has nothing to execute.
         if (plan.Intents.Count == 0)
@@ -748,20 +819,26 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
             return ended;
         }
 
-        return await CompleteAsync(job, recorder, state, status, stopwatch, ct).ConfigureAwait(false);
+        return await CompleteAsync(job, recorder, state, stopwatch, ct).ConfigureAwait(false);
     }
 
     /// <summary>
     /// A redelivery of a run whose earlier delivery began executing: the stored plan goes to the executor again with the release and settings
     /// version it was evaluated under (the executor finds the claims already made). Nothing is read or evaluated again. A stored plan that is
     /// missing, unreadable or not the one its hash names fails the run closed, never retried (<see cref="PlanLostCode"/>): executing another
-    /// plan would duplicate or contradict the effects already written.
+    /// plan would duplicate or contradict the effects already written. Task 405a (405a review F1, Q-IP-4043): first, a Closed right completes the
+    /// run without executing the plan again, keeping its stored execution state; a lifecycle read that faults is retried.
     /// </summary>
     private async Task<JobOutcome> ResumeStoredPlanAsync(
-        JobContract job, RunRecorder recorder, RulesRunState state, EvaluateActionPayload payload, Guid rightId, string correlationId, Stopwatch stopwatch,
-        CancellationToken ct)
+        JobContract job, RunRecorder recorder, RulesRunState state, IGenericEntityService entities, EvaluateActionPayload payload, Guid rightId,
+        string correlationId, Stopwatch stopwatch, CancellationToken ct)
     {
         state.ErrorCode = null;
+        if (await SkipInactiveSubjectAsync(job, recorder, state, entities, rightId, resumesStoredPlan: true, stopwatch, ct).ConfigureAwait(false) is { } skipped)
+        {
+            return skipped;
+        }
+
         if (StoredPlanOf(state) is not { } plan || state.ReleaseId is not { } releaseId || state.SettingsVersion is not { } settingsVersion)
         {
             // The stored execution state stays as it is, so a re-drive of this run fails the same way and never evaluates again.
@@ -775,8 +852,6 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
             "[RULES-EVAL] run {RunId} (job {JobId}, delivery {DeliveryCount}) executes the stored plan {PlanHash} of release {ReleaseId}.",
             state.RunId, job.JobId, job.DeliveryCount, state.PlanHash, releaseId);
 
-        // The stored diagnostics are capped review-first, so they hold every review item and decide the status as the full list did.
-        var status = RunDiagnostics.StatusOf(state.Diagnostics ?? []);
         var officeZones = await OfficeZonesOfReleaseAsync(state.RunId, releaseId, state.ReleaseContentHash, ct).ConfigureAwait(false);
         if (await ExecuteAsync(job, recorder, state, payload, rightId, plan, releaseId, settingsVersion, correlationId, stopwatch, ct, officeZones,
                 resumesStoredPlan: true).ConfigureAwait(false) is { } ended)
@@ -784,7 +859,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
             return ended;
         }
 
-        return await CompleteAsync(job, recorder, state, status, stopwatch, ct).ConfigureAwait(false);
+        return await CompleteAsync(job, recorder, state, stopwatch, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -859,23 +934,12 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
     /// (<see cref="PlanTooLargeCode"/>, never retried): a later delivery could not find it and would have to evaluate again.
     /// <paramref name="resumesStoredPlan"/>: the plan is the one an earlier delivery began executing (<see cref="ResumeStoredPlanAsync"/>); a
     /// freshly evaluated plan is never written over a run whose execution began (#4382, <see cref="RunRecorder.NoteExecutionStartedAsync"/>).
-    /// A plan only a newer build can execute is refused, never retried (<see cref="Execution.Core.ExecutorCodes.PlanNeedsNewerBuild"/>).
     /// </summary>
     private async Task<JobOutcome?> ExecuteAsync(
         JobContract job, RunRecorder recorder, RulesRunState state, EvaluateActionPayload payload, Guid rightId, OutcomePlan plan, string releaseId, string settingsVersion,
         string correlationId, Stopwatch stopwatch, CancellationToken ct, IReadOnlyDictionary<string, string>? officeZones, bool resumesStoredPlan)
     {
         var runId = state.RunId;
-
-        // A plan only a newer build can execute (PlanExecutor.NeedsNewerBuild): refused before anything is applied, and not retried, as a lost
-        // plan is. The stored plan, its hash and the execution state stay as they are, so that build finishes the run when the message is sent again.
-        if (Execution.Core.PlanExecutor.NeedsNewerBuild(plan))
-        {
-            _logger.LogError(RulesEvaluationEvents.RunFailed,
-                "[RULES-EVAL] run {RunId} (job {JobId}): its plan needs a newer build ({Code}); it is not executed.",
-                runId, job.JobId, Execution.Core.ExecutorCodes.PlanNeedsNewerBuild);
-            return await FailAsync(job, recorder, state, Execution.Core.ExecutorCodes.PlanNeedsNewerBuild, retryable: false, stopwatch, ct).ConfigureAwait(false);
-        }
 
         // Task 418: the gates of the settings version the run recorded, before anything is written (a redelivery executes under the version
         // its first delivery recorded, never the one in force now). Not readable: nothing is executed and the delivery is retried.
@@ -886,7 +950,8 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
 
         state.Execution = new RunExecution(ExecutionStarted);
 
-        // Serialize drops the plan (PlanStored false) when the document does not fit the column: such a plan is not executed.
+        // Serialize drops the plan (PlanStored false) when the document does not fit the column: such a plan is not executed. Task 405h: with what is written.
+        await EngineSealRefusals.CountAsync(state, _logger, ct).ConfigureAwait(false);
         _ = state.Serialize();
         if (!state.PlanStored)
         {
@@ -913,7 +978,8 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
             result = await executor.ExecuteAsync(new PlanExecutionRequest(
                 // Task 411c R3 (uac-r2 ruling C): the job-verified right (the Action's own), which the executor stamps on every row it creates.
                 runId, payload.ActionEventId, rightId, payload.FamilyId, releaseId, settingsVersion, correlationId, plan,
-                FinalDelivery: job.IsFinalDelivery, OfficeZones: officeZones), ct).ConfigureAwait(false);
+                FinalDelivery: job.IsFinalDelivery, OfficeZones: officeZones, RenewalInputs: state.RenewalInputs,
+                Caller: FactCaller.ForBackgroundRun()), ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (!IsCancellationOf(ex, ct))
         {
@@ -922,16 +988,23 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
             result = new PlanExecutionResult(PlanExecutionState.Failed, "rules.exec.fault");
         }
 
-        state.Execution = new RunExecution(result.State.ToString(), result.Code, result.Intents); // task 402: the partial state
+        // Task 402: the partial state. Set before the run's status is decided, so a run is never written Failed without every intent's outcome
+        // (one guarded write holds both), and a re-drive of it takes up the stored plan (task 405c).
+        state.Execution = new RunExecution(result.State.ToString(), result.Code, result.Intents);
+        state.Diagnostics = RunDiagnostics.WithExecution(state.Diagnostics, result.Intents, state.RenewalInputs, result.Reviews, out var leftOut);
+        state.DiagnosticsTruncated |= leftOut;
         return result.State == PlanExecutionState.Failed
             ? await FailAsync(job, recorder, state, result.Code ?? "rules.exec.failed", retryable: true, stopwatch, ct).ConfigureAwait(false)
             : null;
     }
 
-    /// <summary>Writes the run's terminal status (the plan's) and ends the delivery as a success.</summary>
-    private async Task<JobOutcome> CompleteAsync(JobContract job, RunRecorder recorder, RulesRunState state, RulesRunStatus status, Stopwatch stopwatch, CancellationToken ct)
+    /// <summary>
+    /// Writes the run's terminal status and ends the delivery as a success. The status is the stored diagnostics': they are capped review-first, so they
+    /// hold every review item and decide it as the full list would.
+    /// </summary>
+    private async Task<JobOutcome> CompleteAsync(JobContract job, RunRecorder recorder, RulesRunState state, Stopwatch stopwatch, CancellationToken ct)
     {
-        state.Status = status;
+        state.Status = RunDiagnostics.StatusOf(state.Diagnostics ?? []);
         state.ErrorCode = null;
         if (await recorder.FinishAsync(state, ct).ConfigureAwait(false) == RunWriteOutcome.Written)
         {
@@ -1132,17 +1205,21 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
     /// <summary>The plan does not fit the run record, so a later delivery could not find it: it is not executed and the run fails, never retried.</summary>
     public const string PlanTooLargeCode = "rules.run.plan_too_large";
 
-    private sealed record ActionRow(string? TypeCode, LocalDate? BaseDate, Entity Row);
+    internal sealed record ActionRow(string? TypeCode, LocalDate? BaseDate, Entity Row);
 
-    /// <summary>The Action's own right (task 411c R3), or the code of why it has none to trust. Exactly one is set.</summary>
-    internal sealed record ActionRight(Guid? RightId, string? Code);
+    /// <summary>
+    /// The Action's own right (task 411c R3), or the code of why it has none to trust. Exactly one is set. <paramref name="SealReason"/> is the check's reason,
+    /// with <see cref="Execution.Core.ExecutorCodes.SealRefused"/> only: the caller that refuses the Action logs it (task 405h).
+    /// </summary>
+    internal sealed record ActionRight(Guid? RightId, string? Code, string? SealReason = null);
 
     /// <summary>
     /// Task 411c R3 (uac-r2 ruling A, 2026-12-15): the right <paramref name="action"/> is about, from the Action itself, never the queue.
     /// <list type="bullet">
-    /// <item>An Action that claims to be the engine's (<see cref="ClaimsEngine"/>: origin Engine, an engine stamp, or an engine right) is read
+    /// <item>An Action that claims to be the engine's (<see cref="ClaimsEngine"/>: origin Engine, an engine stamp, an engine right, or a seal) is read
     /// only through <see cref="Execution.EngineEventColumns.ReadEngineRight"/>: its own <c>sprk_engineright</c>, trusted only on an
-    /// engine-stamped row this application created for nobody (K3). Failing K3 is <see cref="EngineActionUntrustedCode"/>; a trusted one with no
+    /// engine-stamped row this application created for nobody (K3). Failing K3 is <see cref="EngineActionUntrustedCode"/>; a seal that is
+    /// missing or different is <see cref="Execution.Core.ExecutorCodes.SealRefused"/> (task 405h); a trusted one with no
     /// stamp is <see cref="EngineRightMissingCode"/>. Never its <c>sprk_regardingipright</c> (the engine never writes it on its own rows).</item>
     /// <item>Any other Action is a person's: its <c>sprk_regardingipright</c>, which a person sets through the BFF's checked writers as today
     /// (and which the regarding lock keeps off engine rows). None is <see cref="RightAbsentCode"/>.</item>
@@ -1163,19 +1240,40 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         var read = Execution.EngineEventColumns.ReadEngineRight(action, app);
         return read.RightId is { } right
             ? new ActionRight(right, null)
-            : new ActionRight(null, read.ReasonCode == Execution.EngineEventColumns.EngineRightMissingCode ? EngineRightMissingCode : EngineActionUntrustedCode);
+            : new ActionRight(null, read.ReasonCode switch
+            {
+                Execution.EngineEventColumns.EngineRightMissingCode => EngineRightMissingCode,
+                Execution.Core.ExecutorCodes.SealRefused => Execution.Core.ExecutorCodes.SealRefused,
+                _ => EngineActionUntrustedCode,
+            }, read.SealReason);
     }
 
     /// <summary>
-    /// Task 411c R3: whether a stored Action claims to be an engine row: origin Engine, any of the required stamps, or an engine right. Such a
-    /// row is trusted only through the K3 check; a person's row that carries any of them (a native write) is refused, never read as a person's.
+    /// Task 405h: why an Action read with the check's columns may not be evaluated, for a reader that takes its right from elsewhere: it claims to be the
+    /// engine's (<see cref="ClaimsEngine"/>) and is not verified (<see cref="Execution.EngineRowSeal.Verify"/>). Null for a verified one and for a
+    /// person's or IP's Action, which carries no stamps.
+    /// </summary>
+    internal static async Task<string?> EngineActionRefusalAsync(IGenericEntityService entities, Entity action, ILogger logger, string path, CancellationToken ct)
+    {
+        if (!ClaimsEngine(action))
+            return null;
+
+        var app = await entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+        var verdict = Execution.EngineRowSeal.VerifyAndLog(action, app, logger, path);
+        return verdict.Verified is not null ? null : verdict.IsSealReason ? Execution.Core.ExecutorCodes.SealRefused : EngineActionUntrustedCode;
+    }
+
+    /// <summary>
+    /// Task 411c R3: whether a stored Action claims to be an engine row: origin Engine, any of the required stamps, an engine right, or (task 405h) a
+    /// seal. Such a row is trusted only through the K3 check; a person's row that carries any of them (a native write) is refused, never read as a person's.
     /// </summary>
     internal static bool ClaimsEngine(Entity action)
     {
         ArgumentNullException.ThrowIfNull(action);
         return action.GetAttributeValue<OptionSetValue>(Execution.EngineEventColumns.Source)?.Value == Execution.EngineEventColumns.EngineSourceValue
                || Execution.EngineEventColumns.RequiredStamps.Any(c => !string.IsNullOrWhiteSpace(action.GetAttributeValue<string>(c)))
-               || action.GetAttributeValue<EntityReference>(Execution.EngineEventColumns.EngineRight) is not null;
+               || action.GetAttributeValue<EntityReference>(Execution.EngineEventColumns.EngineRight) is not null
+               || Execution.EngineRowSeal.HasSeal(action);
     }
 
     /// <summary>
@@ -1185,7 +1283,10 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
     /// </summary>
     internal static string[] ClaimsEngineReadColumns => [.. Execution.EngineEventColumns.EngineRightReadColumns];
 
-    private static async Task<ActionRow?> ReadActionAsync(IGenericEntityService entities, Guid actionEventId, CancellationToken ct)
+    /// <summary>
+    /// The Action as the run reads it, as the application; null when it is gone. Task 405n's guard reads it again through here before a renewal write.
+    /// </summary>
+    internal static async Task<ActionRow?> ReadActionAsync(IGenericEntityService entities, Guid actionEventId, CancellationToken ct)
     {
         Entity row;
         try

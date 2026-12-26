@@ -16,6 +16,31 @@ public class PushRuleSelectionTests
 {
     private const string Target = "sprk_project";
 
+    /// <summary>spaarke-ip-module-r1 (owner 2026-12-25): the rule is skipped and its target named; the rule beside it applies.</summary>
+    [Theory]
+    [InlineData("sprk_ipright", true)]
+    [InlineData(" SPRK_IPRight ", true)]
+    [InlineData("sprk_ipfamily", false)]
+    [InlineData("sprk_matter", false)]
+    public void ARuleThatReadsAColumnNeverCopiedFromTheSource_IsSkipped_AndItsTargetNamed(string source, bool skipped)
+    {
+        var copy = Rule("sprk_a");
+        copy.SourceField = " SPRK_IsSecure ";
+        var template = Rule("sprk_b", mappingType: CreateTimeFieldMapping.MappingTypeTemplate);
+        template.SourceField = string.Empty;
+        template.Expression = "{sprk_title}, {sprk_accesspermission}";
+        var stage = Rule("sprk_c");
+        stage.SourceField = "sprk_stageid";
+
+        var selected = PushRuleSelection.Select([copy, template, stage], source, Target, includeAssignedTo: false, AssignedTo);
+
+        selected.Rules.Should().Equal(skipped ? [stage] : [copy, stage]);
+        selected.SkippedCount.Should().Be(skipped ? 2 : 1, "a push applies Copy rules only");
+        selected.Warnings.Should().Equal(skipped
+            ? [AccessModelSourceColumns.NotCopiedWarning("sprk_a"), AccessModelSourceColumns.NotCopiedWarning("sprk_b")]
+            : []);
+    }
+
     private static FieldMappingRuleEntity Rule(string target, int mappingType = CreateTimeFieldMapping.MappingTypeCopy, int syncMode = SyncMode.ManualRefresh) => new()
     {
         Id = Guid.NewGuid(),
@@ -39,7 +64,7 @@ public class PushRuleSelectionTests
         var concat = Rule("sprk_d", CreateTimeFieldMapping.MappingTypeConcat);
         var template = Rule("sprk_e", CreateTimeFieldMapping.MappingTypeTemplate);
 
-        var selected = PushRuleSelection.Select([applied, oneTime, asDefault, concat, template], Target, includeAssignedTo: false, AssignedTo);
+        var selected = PushRuleSelection.Select([applied, oneTime, asDefault, concat, template], "sprk_matter", Target, includeAssignedTo: false, AssignedTo);
 
         selected.Rules.Should().Equal(applied);
         selected.SkippedCount.Should().Be(4);
@@ -53,7 +78,7 @@ public class PushRuleSelectionTests
     {
         var untouched = new FieldMappingRuleEntity { Name = "r", SourceField = "s", TargetField = "t", IsActive = true };
 
-        var selected = PushRuleSelection.Select([untouched], Target, includeAssignedTo: false, AssignedTo);
+        var selected = PushRuleSelection.Select([untouched], "sprk_matter", Target, includeAssignedTo: false, AssignedTo);
 
         selected.Rules.Should().BeEmpty();
         selected.SkippedCount.Should().Be(1);
@@ -71,7 +96,7 @@ public class PushRuleSelectionTests
         var repeated = Rule("SPRK_Second", syncMode: SyncMode.OneTime);
         var last = Rule("sprk_first", syncMode: SyncMode.OneTime);
 
-        var selected = PushRuleSelection.Select([first, applied, repeated, last], Target, includeAssignedTo: false, AssignedTo);
+        var selected = PushRuleSelection.Select([first, applied, repeated, last], "sprk_matter", Target, includeAssignedTo: false, AssignedTo);
 
         selected.Rules.Should().Equal(applied);
         selected.SkippedCount.Should().Be(3);
@@ -86,7 +111,7 @@ public class PushRuleSelectionTests
     [Fact]
     public void AProfileWithOnlyAOneTimeRule_NamesIt()
     {
-        var selected = PushRuleSelection.Select([Rule("sprk_a", syncMode: SyncMode.OneTime)], Target, includeAssignedTo: false, AssignedTo);
+        var selected = PushRuleSelection.Select([Rule("sprk_a", syncMode: SyncMode.OneTime)], "sprk_matter", Target, includeAssignedTo: false, AssignedTo);
 
         selected.Rules.Should().BeEmpty();
         selected.SkippedCount.Should().Be(1);
@@ -111,7 +136,7 @@ public class PushRuleSelectionTests
         var filing = Rule(column, syncMode: SyncMode.OneTime);
         var plain = Rule("sprk_description", syncMode: SyncMode.OneTime);
 
-        var selected = PushRuleSelection.Select([filing, plain], table, includeAssignedTo: false, (_, _) => false);
+        var selected = PushRuleSelection.Select([filing, plain], "sprk_matter", table, includeAssignedTo: false, (_, _) => false);
 
         PushRuleSelection.IsFilingColumn(table, column).Should().BeTrue();
         selected.Rules.Should().BeEmpty();
@@ -128,7 +153,7 @@ public class PushRuleSelectionTests
         var noTarget = new FieldMappingRuleEntity { Name = "r", SourceField = "s", TargetField = string.Empty, IsActive = true };
         var blankTarget = Rule("  ", syncMode: SyncMode.OneTime);
 
-        var selected = PushRuleSelection.Select([manual, noTarget, blankTarget], Target, includeAssignedTo: false, AssignedTo);
+        var selected = PushRuleSelection.Select([manual, noTarget, blankTarget], "sprk_matter", Target, includeAssignedTo: false, AssignedTo);
 
         selected.Rules.Should().Equal(manual);
         selected.SkippedCount.Should().Be(2);
@@ -142,7 +167,7 @@ public class PushRuleSelectionTests
         var ordinary = Rule("sprk_a");
         var assigned = Rule("sprk_assignedattorney", syncMode: SyncMode.ManualRefresh);
 
-        var selected = PushRuleSelection.Select([ordinary, assigned], Target, includeAssignedTo: false, AssignedTo);
+        var selected = PushRuleSelection.Select([ordinary, assigned], "sprk_matter", Target, includeAssignedTo: false, AssignedTo);
 
         selected.Rules.Should().Equal(ordinary);
         selected.SkippedCount.Should().Be(1);
@@ -158,7 +183,7 @@ public class PushRuleSelectionTests
     {
         var assigned = Rule("sprk_assignedattorney", syncMode: SyncMode.OneTime);
 
-        var selected = PushRuleSelection.Select([assigned], Target, includeAssignedTo, AssignedTo);
+        var selected = PushRuleSelection.Select([assigned], "sprk_matter", Target, includeAssignedTo, AssignedTo);
 
         selected.OneTimeRuleColumns.Should().BeEmpty();
         selected.Warnings.Should().BeEmpty();
@@ -172,7 +197,7 @@ public class PushRuleSelectionTests
         var assignedOneTime = Rule("sprk_assignedattorney", syncMode: SyncMode.OneTime);
         var assignedDefault = Rule("sprk_assignedparalegal", CreateTimeFieldMapping.MappingTypeDefault);
 
-        var selected = PushRuleSelection.Select([ordinary, assignedOneTime, assignedDefault], Target, includeAssignedTo: true, AssignedTo);
+        var selected = PushRuleSelection.Select([ordinary, assignedOneTime, assignedDefault], "sprk_matter", Target, includeAssignedTo: true, AssignedTo);
 
         selected.Rules.Should().Equal(ordinary, assignedOneTime);
         selected.SkippedCount.Should().Be(1, "an Assigned-To rule that is not a Copy rule is still not applied");
@@ -183,7 +208,7 @@ public class PushRuleSelectionTests
     {
         var sameName = Rule("sprk_assignedattorney");
 
-        var selected = PushRuleSelection.Select([sameName], "sprk_event", includeAssignedTo: false, AssignedTo);
+        var selected = PushRuleSelection.Select([sameName], "sprk_matter", "sprk_event", includeAssignedTo: false, AssignedTo);
 
         selected.Rules.Should().ContainSingle().Which.Should().BeSameAs(sameName, "the registry says the column is Assigned-To on the project only");
     }
@@ -289,7 +314,7 @@ public class PushRuleSelectionTests
         var oneTime = Rule(column, syncMode: SyncMode.OneTime);
 
         var selected = PushRuleSelection.Select(
-            [plain, manualRefresh, oneTime], Invoice, includeAssignedTo, PushRuleSelection.AssignedToColumnsOf(Bound()));
+            [plain, manualRefresh, oneTime], "sprk_matter", Invoice, includeAssignedTo, PushRuleSelection.AssignedToColumnsOf(Bound()));
 
         selected.Rules.Should().Equal([plain], "a display copy is written only by the create; a push never re-maps it");
         selected.SkippedCount.Should().Be(2);
@@ -308,7 +333,7 @@ public class PushRuleSelectionTests
         var priority = Rule("sprk_highpriority");
 
         var selected = PushRuleSelection.Select(
-            [description, priority], Invoice, includeAssignedTo, PushRuleSelection.AssignedToColumnsOf(Bound()));
+            [description, priority], "sprk_matter", Invoice, includeAssignedTo, PushRuleSelection.AssignedToColumnsOf(Bound()));
 
         selected.Rules.Should().Equal(description, priority);
         selected.SkippedCount.Should().Be(0);
@@ -320,7 +345,7 @@ public class PushRuleSelectionTests
     {
         var sameName = Rule("sprk_assignedtoattorney1");
 
-        var selected = PushRuleSelection.Select([sameName], "sprk_reportcard", includeAssignedTo: false, PushRuleSelection.AssignedToColumnsOf(Bound()));
+        var selected = PushRuleSelection.Select([sameName], "sprk_matter", "sprk_reportcard", includeAssignedTo: false, PushRuleSelection.AssignedToColumnsOf(Bound()));
 
         selected.Rules.Should().Equal(sameName);
     }
@@ -341,7 +366,7 @@ public class PushRuleSelectionTests
         var asDefault = Rule(column, CreateTimeFieldMapping.MappingTypeDefault);
 
         var selected = PushRuleSelection.Select(
-            [plain, manualRefresh, asDefault], Invoice, includeAssignedTo, PushRuleSelection.AssignedToColumnsOf(Bound()));
+            [plain, manualRefresh, asDefault], "sprk_matter", Invoice, includeAssignedTo, PushRuleSelection.AssignedToColumnsOf(Bound()));
 
         selected.Rules.Should().Equal([plain], $"{column.Trim()} of an invoice is written only by its typed writers (must fire)");
         selected.SkippedCount.Should().Be(2);
@@ -356,7 +381,7 @@ public class PushRuleSelectionTests
     {
         var oneTime = Rule("sprk_firmhold", syncMode: SyncMode.OneTime);
 
-        var selected = PushRuleSelection.Select([oneTime], Invoice, includeAssignedTo: false, PushRuleSelection.AssignedToColumnsOf(Bound()));
+        var selected = PushRuleSelection.Select([oneTime], "sprk_matter", Invoice, includeAssignedTo: false, PushRuleSelection.AssignedToColumnsOf(Bound()));
 
         selected.Rules.Should().BeEmpty();
         selected.SkippedCount.Should().Be(1);
@@ -372,7 +397,7 @@ public class PushRuleSelectionTests
     {
         var sameName = Rule(column);
 
-        var selected = PushRuleSelection.Select([sameName], table, includeAssignedTo: false, PushRuleSelection.AssignedToColumnsOf(Bound()));
+        var selected = PushRuleSelection.Select([sameName], "sprk_matter", table, includeAssignedTo: false, PushRuleSelection.AssignedToColumnsOf(Bound()));
 
         selected.Rules.Should().Equal(sameName);
         selected.Warnings.Should().BeEmpty();

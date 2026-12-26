@@ -91,6 +91,47 @@ public sealed class ActionRuleLookupTests
         Assert.Contains(plan.Diagnostics, d => d.RuleKey == "EP-PAT-ELSEWHERE");
     }
 
+    [Theory(DisplayName = "4435 with 405k: a renewal rule that matches nothing is reported the same, alone and beside one of its slot that applies")]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public void ARenewalRuleThatMatchesNothing_IsReportedTheSame(bool withOneThatApplies, bool reported)
+    {
+        var utility = ExampleRule("rule.valid.cycle-schedule.json");
+        Trigger(utility, NonFinalAction);
+        var design = Variant(utility, "US-PAT-MAINTENANCE-DESIGN", r => r["match"]!["tests"]![0]!["values"] = new JsonArray("DESIGN"));
+        var elsewhere = Variant(utility, "US-PAT-MAINTENANCE-OTHER", r => Trigger(r, OtherAction));
+        CompiledRule[] rules = withOneThatApplies ? [Compile(utility), Compile(design), Compile(elsewhere)] : [Compile(utility), Compile(elsewhere)];
+
+        var selected = SamePlan(rules, NonFinalAction, [], out var plan, ("asset.filingType.subtypeCode", FactValue.OfText("DESIGN")));
+
+        Assert.Equal(rules.Length - 1, selected.Count);
+        Assert.Equal(reported, plan.Diagnostics.Any(d => d.Kind == PlanDiagnosticKind.RuleNotMatched));
+    }
+
+    [Theory(DisplayName = "405ad: a rule with a list of triggers answers each of its Actions, with the plan it has under every rule")]
+    [InlineData(OtherAction)]
+    [InlineData(NonFinalAction)]
+    public void ListRule_AnswersEachOfItsActions(string actionType)
+    {
+        var rule = Compile(Variant(NonFinal(), NonFinalKey, r => r["match"]!["trigger"] = new JsonArray(OtherAction, NonFinalAction)));
+        var elsewhere = Compile(Variant(NonFinal(), "US-PAT-UNRELATED", r => Trigger(r, "US.PAT.A.THIRD.ACTION")));
+
+        var selected = SamePlan([elsewhere, rule], actionType, [], out var plan);
+
+        Assert.Equal([NonFinalKey], selected.Select(r => r.Document.RuleKey));
+        Assert.NotEmpty(plan.Intents.OfType<CreateTaskIntent>());
+    }
+
+    [Fact(DisplayName = "405ad: a rule with a list of triggers does not answer an Action its list does not name")]
+    public void ListRule_DoesNotAnswerAThirdAction()
+    {
+        var rule = Compile(Variant(NonFinal(), NonFinalKey, r => r["match"]!["trigger"] = new JsonArray(OtherAction, NonFinalAction)));
+
+        Assert.Empty(SamePlan([rule], "US.PAT.A.THIRD.ACTION", [], out var plan));
+
+        Assert.Empty(plan.Intents);
+    }
+
     [Fact(DisplayName = "4435 (negative): an unknown Action type selects nothing, and an empty one is refused")]
     public void UnknownAndEmptyActionType()
     {
@@ -103,11 +144,11 @@ public sealed class ActionRuleLookupTests
     private static void Trigger(JsonObject rule, string code) => rule["match"]!["trigger"] = code;
 
     /// <summary>Evaluates with every rule and with the selected ones, asserts the same plan bytes, and returns the selection.</summary>
-    private static IReadOnlyList<CompiledRule> SamePlan(CompiledRule[] rules, string actionType, OpenBlock[] blocks, out OutcomePlan plan)
+    private static IReadOnlyList<CompiledRule> SamePlan(CompiledRule[] rules, string actionType, OpenBlock[] blocks, out OutcomePlan plan, params (string Name, FactValue Value)[] facts)
     {
         var selected = ActionRuleLookup.Build(rules).For(actionType, blocks);
-        plan = Evaluator.Evaluate(Context(Action(actionType, Mailed), UsPatent(), rules, blocks));
-        var narrowed = Evaluator.Evaluate(Context(Action(actionType, Mailed), UsPatent(), selected, blocks));
+        plan = Evaluator.Evaluate(Context(Action(actionType, Mailed), UsPatent(facts), rules, blocks));
+        var narrowed = Evaluator.Evaluate(Context(Action(actionType, Mailed), UsPatent(facts), selected, blocks));
 
         Assert.Equal(PlanJson.Canonical(plan), PlanJson.Canonical(narrowed));
         return selected;

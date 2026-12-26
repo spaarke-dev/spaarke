@@ -1,0 +1,113 @@
+using Sprk.Bff.Api.Services.Rules.Evaluation.Ip;
+
+namespace Sprk.Bff.Api.Services.Ip.Engine;
+
+/// <summary>
+/// spaarke-ip-module-r1 task 062 (FR-23; owner decision B, 2026-12-16): the engine-backed <see cref="IIpRulesEngineGateway"/>. It is THE ONE
+/// caller of <see cref="IpActionEntry.RaiseAsync"/> (pinned by <c>IpActionEntryCallerGuardTests.AllowedCallers</c>, reviewed by uac-r2): it maps
+/// IP's trigger to the engine's, passes the acting user's id through, and maps the engine's answer back.
+/// </summary>
+/// <remarks>
+/// <para><b>Trust.</b> The entry point never checks the user. The only access gate is IP's own, and it has already run when this is called:
+/// <see cref="IpCreatingActionRaiser"/> checks AppendTo on the right AS THE ACTING USER, then writes the Action app-only, then calls this
+/// (uac-r2 ruling 1; no second check here, ruling 1e). It is the raiser's only gateway caller, and the raiser's own entry points are pinned by
+/// <c>IpCreatingActionWriterGuardTests</c>.</para>
+/// <para><b>Results.</b> <c>Enqueued</c> and <c>AlreadyEnqueued</c> map to the same kinds. <c>Refused</c> keeps the engine's code
+/// (<c>rules.ip_entry.*</c>). <c>Unavailable</c> (a retryable read or submit fault in the engine) becomes
+/// <see cref="IpRaiseOutcomeKind.Unavailable"/>, with the engine's code. None of them changes the right write's result: the raiser logs the code
+/// with ids and returns. The codes stay in server logs only; no HTTP response carries them (uac-r2 obligation 6). The entry point never throws
+/// except for the caller's cancellation, which passes through.</para>
+/// <para><b>Component justification (CLAUDE.md §11).</b> (1) Existing: <see cref="IpActionEntry"/> (the engine's entry point, concrete, no
+/// interface, nothing derives from it: the guard pins that) and <see cref="NoEngineGateway"/> (the same seam with no engine). (2) Extension: the
+/// entry point cannot implement IP's interface (it would then be callable through it, which the guard forbids) and IP's seam cannot name the
+/// engine's types; this one adapter is the pinned bridge. (3) Cost of doing nothing: a right's creating Action is written and never evaluated, so
+/// no filing or national phase entry deadlines are docketed.</para>
+/// </remarks>
+internal sealed class RulesEngineIpGateway : IIpRulesEngineGateway
+{
+    /// <summary>The code of <see cref="IpRaiseOutcomeKind.Enqueued"/>.</summary>
+    internal const string EnqueuedCode = "ip_engine.enqueued";
+
+    /// <summary>The code of <see cref="IpRaiseOutcomeKind.AlreadyEnqueued"/>.</summary>
+    internal const string AlreadyEnqueuedCode = "ip_engine.already_enqueued";
+
+    /// <summary>The code of a refusal that carries none (the engine always names one; this is the fail-safe).</summary>
+    internal const string RefusedCode = "ip_engine.refused";
+
+    private readonly IpActionEntry _entry;
+
+    public RulesEngineIpGateway(IpActionEntry entry)
+    {
+        _entry = entry ?? throw new ArgumentNullException(nameof(entry));
+    }
+
+    /// <inheritdoc />
+    public async Task<IpRaiseOutcome> RaiseCreatingActionAsync(
+        Guid actionEventId, Guid rightId, Guid? familyId, IpCreatingTrigger trigger, Guid actingUserId, CancellationToken ct)
+    {
+        var result = await _entry.RaiseAsync(actionEventId, rightId, familyId, MapTrigger(trigger), actingUserId, ct).ConfigureAwait(false);
+        return MapResult(result);
+    }
+
+    /// <summary>The answer to a reinstatement until the engine takes one: nothing is raised.</summary>
+    internal const string ReinstatementNotTakenCode = "ip_engine.reinstatement_not_taken";
+
+    /// <inheritdoc />
+    public Task<IpRaiseOutcome> RaiseReinstatementAsync(Guid recordId, Guid rightId, Guid actingUserId, CancellationToken ct) =>
+        Task.FromResult(new IpRaiseOutcome(IpRaiseOutcomeKind.NoEngine, ReinstatementNotTakenCode));
+
+    /// <summary>The answer to a reopen until the engine takes one: nothing is raised.</summary>
+    internal const string ReopenNotTakenCode = "ip_engine.reopen_not_taken";
+
+    /// <inheritdoc />
+    public Task<IpRaiseOutcome> RaiseReopenedAsync(Guid rightId, long movedFromVersion, Guid actingUserId, CancellationToken ct) =>
+        Task.FromResult(new IpRaiseOutcome(IpRaiseOutcomeKind.NoEngine, ReopenNotTakenCode));
+
+    /// <summary>The answer to a period closed as Paid by another channel until the engine takes one: nothing is raised.</summary>
+    internal const string PeriodCompletedNotTakenCode = "ip_engine.period_completed_not_taken";
+
+    /// <summary>The answer to a period closed as Not payable until the engine takes one: nothing is raised.</summary>
+    internal const string PeriodNotPayableNotTakenCode = "ip_engine.period_not_payable_not_taken";
+
+    /// <summary>The answer to a statement of a mistake, and to its true outcome, until the engine takes one: nothing is raised.</summary>
+    internal const string ClosedByMistakeNotTakenCode = "ip_engine.closed_by_mistake_not_taken";
+
+    /// <inheritdoc />
+    public IpRulesEngineCapabilities Capabilities => new(TakesClosedByMistake: false, TakesNotPayable: false, EndsLaterPeriod: false);
+
+    /// <inheritdoc />
+    public Task<IpRaiseOutcome> RaisePeriodCompletedAsync(IpPeriodClosedRaise raise, Guid actingUserId, CancellationToken ct) =>
+        Task.FromResult(new IpRaiseOutcome(IpRaiseOutcomeKind.NoEngine, PeriodCompletedNotTakenCode));
+
+    /// <inheritdoc />
+    public Task<IpRaiseOutcome> RaisePeriodNotPayableAsync(IpPeriodClosedRaise raise, Guid actingUserId, CancellationToken ct) =>
+        Task.FromResult(new IpRaiseOutcome(IpRaiseOutcomeKind.NoEngine, PeriodNotPayableNotTakenCode));
+
+    /// <inheritdoc />
+    public Task<IpRaiseOutcome> RaiseClosedByMistakeAsync(IpClosedByMistakeRaise raise, Guid actingUserId, CancellationToken ct) =>
+        Task.FromResult(new IpRaiseOutcome(IpRaiseOutcomeKind.NoEngine, ClosedByMistakeNotTakenCode));
+
+    /// <summary>IP's trigger as the engine's (same two members; an undefined value throws, and the raiser logs a fault code).</summary>
+    internal static IpActionTrigger MapTrigger(IpCreatingTrigger trigger) => trigger switch
+    {
+        IpCreatingTrigger.Created => IpActionTrigger.Created,
+        IpCreatingTrigger.Confirmed => IpActionTrigger.Confirmed,
+        _ => throw new ArgumentOutOfRangeException(nameof(trigger), "Not an IP creating trigger."),
+    };
+
+    /// <summary>The engine's answer as IP's outcome. Codes only (ADR-015).</summary>
+    internal static IpRaiseOutcome MapResult(IpActionEntryResult result)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        return result.State switch
+        {
+            IpActionEntryState.Enqueued => new IpRaiseOutcome(IpRaiseOutcomeKind.Enqueued, EnqueuedCode),
+            IpActionEntryState.AlreadyEnqueued => new IpRaiseOutcome(IpRaiseOutcomeKind.AlreadyEnqueued, AlreadyEnqueuedCode),
+            IpActionEntryState.Refused => new IpRaiseOutcome(IpRaiseOutcomeKind.Refused, NonEmpty(result.Code, RefusedCode)),
+            IpActionEntryState.Unavailable => new IpRaiseOutcome(IpRaiseOutcomeKind.Unavailable, NonEmpty(result.Code, IpActionEntryCodes.Unavailable)),
+            _ => new IpRaiseOutcome(IpRaiseOutcomeKind.Refused, RefusedCode),
+        };
+    }
+
+    private static string NonEmpty(string? code, string fallback) => string.IsNullOrWhiteSpace(code) ? fallback : code;
+}

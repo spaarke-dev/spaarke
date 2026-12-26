@@ -1238,6 +1238,33 @@ public sealed partial class RecordRepairModeTests
             "the registry's columns keep their own reason");
     }
 
+    /// <summary>
+    /// spaarke-ip-module-r1 task 030 (task 021 K1): an IP right's and family's key fields are fixed after create; they change only
+    /// through the typed key-field change, so Repair's mapping never fills one, with its own reason.
+    /// </summary>
+    [Theory]
+    [InlineData("sprk_ipright", "sprk_applicationnumber")]
+    [InlineData("sprk_ipright", "sprk_internationalnumber")]
+    [InlineData("sprk_ipright", "sprk_familyid")]
+    [InlineData("sprk_ipright", "sprk_regardingipfamily")]
+    [InlineData("sprk_ipfamily", "sprk_iptype")]
+    [InlineData("sprk_ipinventorlink", "sprk_familyid")]
+    [InlineData("sprk_ipownership", "sprk_familyid")]
+    [InlineData("sprk_iprightlink", "sprk_regardingipfamily")]
+    public void AnIpKeyField_IsNeverMappedByRepair_WithItsOwnReason(string table, string column)
+    {
+        _world.ColumnsRepairNeverMaps(table).Should().Contain(column, RecordRepairReason.MappedValueFixedAfterCreate);
+    }
+
+    [Fact]
+    public void AnIpKeyFieldName_OnAnotherTable_IsNotRefusedAsAKeyField_MustNotFire()
+    {
+        _world.ColumnsRepairNeverMaps("sprk_matter").Values.Should().NotContain(RecordRepairReason.MappedValueFixedAfterCreate);
+        _world.ColumnsRepairNeverMaps("sprk_event").Should().NotContainKeys("sprk_applicationnumber", "sprk_familyid");
+        // An IP right's ordinary column stays mappable.
+        _world.ColumnsRepairNeverMaps("sprk_ipright").Should().NotContainKey("sprk_title");
+    }
+
     [Fact]
     public async Task AnOrdinaryColumn_IsStillFilledFromTheProject_F1_1MustNotFire()
     {
@@ -1711,6 +1738,11 @@ internal sealed partial class RepairWorld
         Directory.WithRecord("sprk_todo", id, owningUnit, extra: extra);
         return id;
     }
+
+    /// <summary>An IP right or family an event is filed under, as the stamp read finds it: a right names its family.</summary>
+    public void StampOfAnIpRecord(string table, Guid id, Guid family) =>
+        _stamps.WithColumn("sprk_event", "sprk_regardingipfamily")
+            .Row(table, id, table == "sprk_ipright" ? [("sprk_familyid", "sprk_ipfamily", family)] : []);
 
     /// <summary>Task 042b: reading the invoice to derive the to-do's stamp faults (the plan cannot be made).</summary>
     public void InvoiceStampReadFaults() => _stamps.FailRead("sprk_invoice", TeamOwnedInvoice);

@@ -12,6 +12,8 @@ using Sprk.Bff.Api.Infrastructure.Errors;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Dataverse.FieldMapping;
+using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.RecordCreation;
 using Sprk.Bff.Api.Services.Signals;
 using Sprk.Bff.Api.Services.Signals.Actions;
@@ -92,6 +94,11 @@ public static class ChildRecordEndpoints
         // assignment; a matter is owned record-first (FR-09). Field mapping is the server's (FR-02, FR-03): see
         // InferMappingSourceTables.
         "sprk_matter", "sprk_project",
+        // spaarke-ip-module-r1 task 021 (FR-07): the IP data tables are created only through the BFF, here; a right with no family
+        // gets a one-member family (RecordCreationService). The IP reference tables are not created here (FR-04).
+        "sprk_ipfamily", "sprk_ipright", "sprk_iprightlink", "sprk_ipinventor", "sprk_ipinventorlink", "sprk_ipownership",
+        // task 051 (FR-12): a trademark class row and a design item, created here with the class and design rules applied.
+        "sprk_iptrademarkclass", "sprk_ipdesignitem",
     };
 
     /// <summary>
@@ -179,16 +186,28 @@ public static class ChildRecordEndpoints
         column.StartsWith(FilingColumnPrefix, StringComparison.OrdinalIgnoreCase) && column.Length > FilingColumnPrefix.Length;
 
     /// <summary>
+    /// rules-engine task 405ag: the two type columns an EVENT's filing route takes beside the filing columns or alone, so that a changed type is saved
+    /// with what the event is filed under. Navigation properties carry the schema-name casing, so the comparison ignores case.
+    /// </summary>
+    private static readonly IReadOnlySet<string> EventTypeColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.TypeCodeColumn,
+        Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.TypeLookupColumn,
+    };
+
+    /// <summary>
     /// The request-shape rule of a filing route (no I/O — it runs before the authorization filter, so a 400 never becomes a
     /// 403 and discloses nothing about a record): a JSON object naming at least one property, every one a filing column or
-    /// its <c>@odata.bind</c>. <c>null</c> when the body may proceed.
+    /// its <c>@odata.bind</c>, or (task 405ag) one of an event's two type columns. <c>null</c> when the body may proceed.
     /// </summary>
     internal static IResult? FilingShapeProblem(JsonElement body, string entity)
     {
+        var isEvent = string.Equals(entity, "sprk_event", StringComparison.Ordinal);
         if (body.ValueKind != JsonValueKind.Object || !body.EnumerateObject().Any())
         {
-            return Problem(StatusCodes.Status400BadRequest, NotFilingCode,
-                $"Name what the {Noun(entity)} is filed under (its regarding lookups and regarding fields). Nothing was saved.");
+            return Problem(StatusCodes.Status400BadRequest, NotFilingCode, isEvent
+                ? "Name what the event is filed under (its regarding lookups and regarding fields), or its type. Nothing was saved."
+                : $"Name what the {Noun(entity)} is filed under (its regarding lookups and regarding fields). Nothing was saved.");
         }
 
         foreach (var property in body.EnumerateObject())
@@ -196,11 +215,13 @@ public static class ChildRecordEndpoints
             var name = property.Name.EndsWith(BindSuffix, StringComparison.Ordinal)
                 ? property.Name[..^BindSuffix.Length]
                 : property.Name;
-            if (!IsFilingColumn(name))
+            if (!IsFilingColumn(name) && !(isEvent && EventTypeColumns.Contains(name)))
             {
-                return Problem(StatusCodes.Status400BadRequest, NotFilingCode,
-                    $"Only what the {Noun(entity)} is filed under can be changed here: '{property.Name}' is not one of its " +
-                    "regarding lookups or regarding fields. Nothing was saved.");
+                return Problem(StatusCodes.Status400BadRequest, NotFilingCode, isEvent
+                    ? $"Only what the event is filed under and its type can be changed here: '{property.Name}' is not one of its " +
+                      "regarding lookups, regarding fields or type fields. Nothing was saved."
+                    : $"Only what the {Noun(entity)} is filed under can be changed here: '{property.Name}' is not one of its " +
+                      "regarding lookups or regarding fields. Nothing was saved.");
             }
         }
 
@@ -275,10 +296,16 @@ public static class ChildRecordEndpoints
                 "parameters mappingSourceEntity and mappingSourceId name the record to copy mapped fields from (fill-only; " +
                 "read as the caller: one the caller cannot read gives no mapped values and a warning, never an error). " +
                 "Without them a matter or project infers the source from what it is filed under; other tables map nothing. " +
+                "The optional query parameter mappingPurpose (a field-mapping purpose code such as divisional) chooses the " +
+                "source-to-target profile for that purpose, else the pair's general profile; an unknown purpose, or a purpose " +
+                "on a create that copies no fields, is 400 record_creation.mapping_purpose_unknown. " +
                 "The optional query parameter secure=true (sprk_project and sprk_workassignment only) creates the record " +
                 "secure from creation: the caller first needs Write and the table's Share privilege on the record as an " +
                 "ordinary create would make it (the provision-project delegation rule, refused in its 403 shape), and the " +
-                "record is created owned by the Secure Record Owners team and shared to the caller before anything else.")
+                "record is created owned by the Secure Record Owners team and shared to the caller before anything else. " +
+                "An IP right (sprk_ipright) created in an active stage (neither Planned nor Closed) needs the base date its filing " +
+                "type's creating-action code names (400 ip_base_date_required), and a filing type (400 ip_filing_type_required); a code " +
+                "that cannot be read, is empty or names no known date is 500 ip_check_failed. Nothing is created.")
             .Produces(StatusCodes.Status201Created)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -468,10 +495,12 @@ public static class ChildRecordEndpoints
         CancellationToken ct,
         [FromQuery] string? mappingSourceEntity = null,
         [FromQuery] string? mappingSourceId = null,
-        [FromQuery] string? secure = null)
+        [FromQuery] string? secure = null,
+        [FromQuery] string? mappingPurpose = null)
     {
         var create = await CreateAsCallerAsync(
-                table, body, user, recordCreation, httpContext, logger, ct, mappingSourceEntity, mappingSourceId, secure)
+                table, body, user, recordCreation, httpContext, logger, ct, mappingSourceEntity, mappingSourceId, secure,
+                mappingPurpose)
             .ConfigureAwait(false);
         if (create.Problem is { } problem)
             return problem;
@@ -493,6 +522,8 @@ public static class ChildRecordEndpoints
 
         logger.LogInformation("[CHILD-RECORD] created {Entity} {Id} (team-owned, isolated={Isolated}, warnings={Warnings})",
             entity, id, outcome.Isolated, outcome.Warnings.Count);
+        // spaarke-ip-module-r1 task 062 (FR-23): a right's creating Action is raised by RecordCreationService.CreateAsync after the commit (one
+        // place for every create path; uac-r2 pass 1 on the dateless active create), never here.
         return Results.Created($"/api/v1/child-records/{entity}/{id:D}",
             outcome.Warnings.Count == 0 ? new { id } : (object)new { id, warnings = outcome.Warnings });
     }
@@ -514,7 +545,8 @@ public static class ChildRecordEndpoints
         CancellationToken ct,
         string? mappingSourceEntity = null,
         string? mappingSourceId = null,
-        string? secure = null)
+        string? secure = null,
+        string? mappingPurpose = null)
     {
         var entity = (table ?? string.Empty).Trim().ToLowerInvariant();
         if (!CreateTables.Contains(entity))
@@ -525,7 +557,18 @@ public static class ChildRecordEndpoints
             return new CallerCreate(entity, null, secureProblem);
 
         RecordCreationMapping? mapping = null;
-        if (MappingSourceOf(entity, mappingSourceEntity, mappingSourceId) is { } source)
+        var mappingSource = MappingSourceOf(entity, mappingSourceEntity, mappingSourceId);
+
+        // spaarke-ip-module-r1 task 034: a purpose applies to the mapping this create asks for; with none, it is refused, never
+        // ignored. An unknown purpose is refused by the service (the same 400 and code).
+        if (mappingPurpose is not null && mappingSource is null)
+        {
+            return new CallerCreate(entity, null, Problem(StatusCodes.Status400BadRequest, RecordCreationRefusal.MappingPurposeUnknownCode,
+                "A field-mapping purpose was named, but this create copies no fields: name the record to copy from " +
+                "(mappingSourceEntity and mappingSourceId). Nothing was saved."));
+        }
+
+        if (mappingSource is { } source)
         {
             // Resolved here, only when a mapping is built (task 020 review #7): a create that maps nothing never asks for it.
             var callerAccess = httpContext.RequestServices?.GetService<CallerRecordAccessProbe>();
@@ -538,7 +581,8 @@ public static class ChildRecordEndpoints
             }
 
             mapping = RecordCreationMapping.ForCaller(
-                callerAccess, TokenHelper.ExtractBearerTokenOrNull(httpContext), source.Table, source.Id);
+                callerAccess, TokenHelper.ExtractBearerTokenOrNull(httpContext), source.Table, source.Id, purpose: mappingPurpose,
+                callerIsInternal: token => MappingSourceReadProbe.IsInternalCallerAsync(httpContext, logger, token));
         }
 
         // Create-latency item 2: a create outside a decision commit gets an access window of its own, which the create closes
@@ -675,6 +719,9 @@ public static class ChildRecordEndpoints
         var noun = Noun(entity);
         return refusal switch
         {
+            // spaarke-ip-module-r1 task 021 (FR-07, ADR-019): an IP refusal carries its stable ip_ code as errorCode (and
+            // reasonCode) with the correlation id, through the shared map: 400 for a rule, 409 for a duplicate identity, 500 undecided.
+            { Code: var ipCode } when IpErrorCodes.IsIpCode(ipCode) => RecordCreationProblemMap.ToResult(refusal, entity, traceId),
             { Kind: RecordCreationRefusalKind.PrincipalUnresolved } => Problem(StatusCodes.Status403Forbidden,
                 CallerUnresolvedReasonCode, $"You could not be identified in Dataverse, so the {noun} was not created."),
             { Kind: RecordCreationRefusalKind.Upstream, ClientFailure: { } failure } => CallerFailure(failure, entity),
@@ -1124,9 +1171,16 @@ public static class ChildRecordEndpoints
 
         mapped = mapped with { Item = prepared.Item };
 
+        // Task 035 (FR-13, FR-20): an edit of an inventor link or ownership row marks it LOCAL in the same write, so a later family push
+        // asks a Confirm instead of overwriting it. Other tables: nothing is added. uac-r2 review F1: the marks are the server's columns
+        // (a caller may not set them), so they stay APART from the caller's item: the re-file core refuses such columns on the item it is
+        // given, and adds the marks to its own write only after (OwnedChildWrite.WithServerMarks).
+        var serverMarks = IpFieldOwnership.LocalMarksFor(entity, mapped.Item!.Columns.Concat(mapped.Item.Lookups.Select(l => l.Column)));
+
         // #2799 (uac-r2): the application writer of a locked invoice-family column (checked as the caller first). Absent, a write
         // of one is unanswered and nothing is written (fail closed); a write without one never uses it.
         var lockedFields = httpContext.RequestServices?.GetService<IFieldMappingDataverseService>();
+
         OwnedChildWrite.RefileOutcome outcome;
         try
         {
@@ -1134,7 +1188,10 @@ public static class ChildRecordEndpoints
                 user, ownership, entity, id, entitySet, primaryId, mapped.Item!, CallerObjectId(httpContext), ct, appOnlyEntities,
                 // fm task 054 piece 3b: the step that returns an unfiled Direct message to the Direct team.
                 httpContext.RequestServices?.GetService<Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep>(),
-                lockedFields, logger, httpContext.TraceIdentifier, ownerLookups, parallelFamilyProbes, deferredWalks)
+                lockedFields, logger, httpContext.TraceIdentifier,
+                serverMarks: serverMarks,
+                renewals: httpContext.RequestServices?.GetService<Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>>(),
+                ownerLookups: ownerLookups, parallelFamilyProbes: parallelFamilyProbes, deferredWalks: deferredWalks)
                 .ConfigureAwait(false);
 
             // Task 158 fix round 1 (finding 5): a plain update that moves a communication's regarding pair is routed through
@@ -1147,7 +1204,9 @@ public static class ChildRecordEndpoints
                 // spaarkeai-word-add-in-r1 task 158: a communication's regarding link that is no ownership parent, or its association
                 // status, runs the email-document mirror around the PATCH (OwnedChildWrite.PlainUpdateAsync); its refusal and its
                 // unfinished result are answered below exactly as a re-file's are.
-                var item = mapped.Item!;
+                // Task 035, uac-r2 review F1: this PATCH is the caller's item plus the server's marks, added here after the core's refusals.
+                var item = OwnedChildWrite.WithServerMarks(entity, mapped.Item!, serverMarks);
+                var acceptedChange = outcome.ActionChange;
                 outcome = await OwnedChildWrite.PlainUpdateAsync(
                         user, httpContext.RequestServices?.GetService<Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror>(),
                         entity, id, item,
@@ -1155,6 +1214,11 @@ public static class ChildRecordEndpoints
                             user, lockedFields, entity, entitySet, id, item.JsonBody, logger, httpContext.TraceIdentifier, token),
                         ct, ownerLookups, parallelFamilyProbes, deferredWalks)
                     .ConfigureAwait(false);
+
+                // Rules-engine task 405ag: written (PlainUpdateAsync answers NotARefile for that alone), so the engine rows of an Action this update
+                // changed are read once more.
+                if (outcome.NotARefile)
+                    Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.SignalAfterWrite(acceptedChange, logger);
             }
         }
         catch (RecordOwnerUnsettledException)
@@ -1320,6 +1384,14 @@ public static class ChildRecordEndpoints
         "sprk_workassignment" => "work assignment",
         "sprk_project" => "project",
         "sprk_matter" => "matter",
+        "sprk_ipfamily" => "IP family",
+        "sprk_ipright" => "IP right",
+        "sprk_iprightlink" => "IP right link",
+        "sprk_ipinventor" => "inventor",
+        "sprk_ipinventorlink" => "inventor link",
+        "sprk_ipownership" => "IP ownership record",
+        "sprk_iptrademarkclass" => "trademark class",
+        "sprk_ipdesignitem" => "design item",
         _ => "record",
     };
 

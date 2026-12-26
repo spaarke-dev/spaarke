@@ -88,12 +88,24 @@ public sealed class IpFactDocumentTests
     [InlineData("parent", "asset.parent.lastPaidOn")]
     [InlineData("renewal", "asset.renewal.lastRecordedPeriod")]
     [InlineData("renewal", "asset.renewal.openPeriodNumber")]
+    [InlineData("renewal", "asset.renewal.lastNotPayablePeriod")]
     public void NullableObject_ChildrenAreNull(string member, string child)
     {
         var read = Read("\"" + member + "\": null");
 
         Assert.Equal(FactKind.Null, Fact(read, "asset." + member).Kind);
         Assert.Equal(FactKind.Null, Fact(read, child).Kind);
+    }
+
+    [Theory(DisplayName = "Reader (405ad): the last not payable period is read when the document gives it, whichever version of contract 1 it names; left out, it stays left out, and nothing is refused")]
+    [InlineData("1.9.0")]
+    [InlineData("1.10.0")]
+    public void LastNotPayablePeriod_IsOptional(string version)
+    {
+        const string state = "\"lastRecordedPeriod\": 1, \"lastPaidPeriod\": 1, \"lastPaidOn\": null, \"openPeriodNumber\": null";
+
+        Assert.Equal(2, Fact(Read("\"renewal\": { " + state + ", \"lastNotPayablePeriod\": 2 }", version), "asset.renewal.lastNotPayablePeriod").Integer);
+        Assert.False(Read("\"renewal\": { " + state + " }", version).Facts.TryGet("asset.renewal.lastNotPayablePeriod", out _));
     }
 
     [Fact(DisplayName = "Reader (negative): a null parent adds no name the contract does not have, and another null object adds no children")]

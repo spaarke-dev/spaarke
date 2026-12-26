@@ -71,6 +71,11 @@ internal sealed record RecordCreationRefusal
     /// create it.</summary>
     internal const string TableUnsupportedCode = "record_creation.table_unsupported";
 
+    /// <summary>The refusal for a table <see cref="RecordCreationService"/> does not create: the service's own answer, and the
+    /// one the chat tool gives before its confirm dialog (#2485).</summary>
+    internal static RecordCreationRefusal TableUnsupported(string table) =>
+        new(RecordCreationRefusalKind.Invalid, TableUnsupportedCode, $"'{table}' records are not created here.");
+
     /// <summary>A check before the create faulted (an exception or timeout): nothing was created (NFR-01).</summary>
     internal const string CheckFailedCode = "record_creation.check_failed";
 
@@ -84,6 +89,13 @@ internal sealed record RecordCreationRefusal
     /// request is refused every time, for either reason.</para>
     /// </summary>
     internal const string MappingSourceSecureFilingCode = "record_creation.mapping_source_secure_filing";
+
+    /// <summary>
+    /// spaarke-ip-module-r1 task 034: the create named a field-mapping purpose that is not on the closed list
+    /// (<c>CreateTimeFieldMapping.KnownPurposes</c>), or named one with no mapping to apply it to. Refused (400) before anything
+    /// is read or written; the REST route and an in-process caller (<c>CreateFamilyMembers</c>) get this same refusal.
+    /// </summary>
+    internal const string MappingPurposeUnknownCode = "record_creation.mapping_purpose_unknown";
 
     /// <summary>The owner decision faulted: nothing was created (UAC-r2 condition (b), "faulted → 503 owner_unavailable").</summary>
     internal const string OwnerUnavailableCode = "record_creation.owner_unavailable";

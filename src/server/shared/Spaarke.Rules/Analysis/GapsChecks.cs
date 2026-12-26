@@ -15,7 +15,7 @@ public static partial class DeepChecks
     /// <summary>The most uncovered boxes the gap analysis of one slot keeps before it stops (SA219).</summary>
     internal const int MaxUncoveredBoxes = 4096;
 
-    /// <summary>SA211 and SA219: the Unique and Priority slots shared by two or more rule keys with one trigger.</summary>
+    /// <summary>SA211 and SA219: the Unique and Priority slots shared by two or more rule keys with one trigger. A rule with a list of triggers takes part under each.</summary>
     private static void CheckGaps(DeepContext context)
     {
         foreach (var slot in context.Rules.GroupBy(r => r.Rule.Slot, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal))
@@ -28,13 +28,14 @@ public static partial class DeepChecks
             }
 
             var byTrigger = slot
-                .Where(r => !r.Condition.NeverApplies && r.Trigger is not null)
-                .GroupBy(r => r.Trigger!, StringComparer.Ordinal)
+                .SelectMany(r => r.Conditions.Select(c => (Rule: r, Condition: c)))
+                .Where(r => !r.Condition.NeverApplies && r.Condition.Trigger is not null)
+                .GroupBy(r => r.Condition.Trigger!, StringComparer.Ordinal)
                 .OrderBy(g => g.Key, StringComparer.Ordinal);
             foreach (var group in byTrigger)
             {
                 var rules = group.ToList();
-                if (rules.Select(r => r.Rule.RuleKey).Distinct(StringComparer.Ordinal).Count() < 2)
+                if (rules.Select(r => r.Rule.Rule.RuleKey).Distinct(StringComparer.Ordinal).Count() < 2)
                 {
                     continue;
                 }
@@ -44,13 +45,13 @@ public static partial class DeepChecks
         }
     }
 
-    private static void CheckSlotGap(DeepContext context, string slot, string trigger, IReadOnlyList<DeepRule> rules)
+    private static void CheckSlotGap(DeepContext context, string slot, string trigger, IReadOnlyList<(DeepRule Rule, RuleCondition Condition)> rules)
     {
         var space = new ConditionSpace(rules.Select(r => r.Condition));
         if (space.IncompleteFacts.Count > 0)
         {
             context.Add(
-                rules[0],
+                rules[0].Rule,
                 GapAnalysisIncomplete,
                 "/slot",
                 "the gap analysis of slot '" + slot + "' (trigger " + trigger + ") did not enumerate the code-list fact " + string.Join(", ", space.IncompleteFacts)
@@ -64,7 +65,7 @@ public static partial class DeepChecks
         if (space.CycleDatesDiffer)
         {
             context.Add(
-                rules[0],
+                rules[0].Rule,
                 GapAnalysisIncomplete,
                 "/slot",
                 "the gap analysis of slot '" + slot + "' (trigger " + trigger + ") did not compare the windows of rules that read cycle dates computed from different cycle parameters"
@@ -94,7 +95,7 @@ public static partial class DeepChecks
             if (uncovered.Count > MaxUncoveredBoxes)
             {
                 context.Add(
-                    rules[0],
+                    rules[0].Rule,
                     GapAnalysisIncomplete,
                     "/slot",
                     "the gap analysis of slot '" + slot + "' (trigger " + trigger + ") stopped after " + Number(MaxUncoveredBoxes) + " uncovered regions; the slot is not proved free of gaps",
@@ -110,10 +111,10 @@ public static partial class DeepChecks
 
         var witness = Witness(space, hull, uncovered[0]);
         context.Add(
-            rules[0],
+            rules[0].Rule,
             CoverageGap,
             "/slot",
-            "in slot '" + slot + "' no rule of " + string.Join(", ", rules.Select(r => r.Name).Distinct(StringComparer.Ordinal)) + " matches an Action " + trigger + " when " + witness
+            "in slot '" + slot + "' no rule of " + string.Join(", ", rules.Select(r => r.Rule.Name).Distinct(StringComparer.Ordinal)) + " matches an Action " + trigger + " when " + witness
             + ", although the rules handle each of those values in other combinations",
             witness);
     }

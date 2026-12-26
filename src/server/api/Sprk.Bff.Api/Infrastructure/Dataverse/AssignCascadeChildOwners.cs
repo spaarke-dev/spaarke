@@ -101,12 +101,27 @@ public static class AssignCascadeChildOwners
     };
 
     /// <summary>
+    /// The roots <see cref="TablesFor"/> describes (it throws for any other table). Declared before
+    /// <see cref="ReownedByCascadeTables"/>, which is built from it, so a root listed here and not in <see cref="TablesFor"/>
+    /// fails at type initialisation.
+    /// </summary>
+    internal static readonly IReadOnlyList<string> DescribedRoots = new[] { "sprk_project", "sprk_matter", "sprk_workassignment" };
+
+    /// <summary>
+    /// spaarke-ip-module-r1 DEF-31 (#4398): true when <see cref="TablesFor"/> describes <paramref name="rootLogicalName"/>'s
+    /// Assign cascade. <c>SecureChildReconciliationJob</c> asks it to leave out a secure root it cannot reconcile (the IP
+    /// family until task 031 describes it) instead of letting that root's pass throw.
+    /// </summary>
+    internal static bool Describes(string? rootLogicalName) =>
+        rootLogicalName is not null && DescribedRoots.Contains(rootLogicalName, StringComparer.Ordinal);
+
+    /// <summary>
     /// Every owner-bearing table an Assign of ANY secure root re-owns as a side effect — the union of
     /// <see cref="TablesFor"/> over the roots, <see cref="CascadeChildRead.NoOwner"/> tables excluded (an Assign cannot
     /// re-own them).
     /// </summary>
     private static readonly IReadOnlyList<CascadeChildTable> ReownedByCascadeTables =
-        new[] { "sprk_project", "sprk_matter", "sprk_workassignment" }
+        DescribedRoots
             .SelectMany(TablesFor)
             .Where(t => t.Read != CascadeChildRead.NoOwner)
             .Distinct()

@@ -411,13 +411,13 @@ internal sealed class FieldMappingFromFilingParentJudgment
     /// </summary>
     internal IReadOnlyList<string>? ColumnsToRead(MappingPlan plan, out string? unknown)
     {
-        unknown = FilingParentMapping.PlanSource(plan.Rules, plan.SourceColumns).UnknownColumn;
+        unknown = FilingParentMapping.PlanSource(plan.SourceTable!, plan.Rules, plan.SourceColumns).UnknownColumn;
         if (unknown is not null)
         {
             return null;
         }
 
-        var copied = FilingParentMapping.PlanSource([.. plan.Rules.Where(rule => CanFill(rule, plan))], plan.SourceColumns).Copyable ?? [];
+        var copied = FilingParentMapping.PlanSource(plan.SourceTable!, [.. plan.Rules.Where(rule => CanFill(rule, plan))], plan.SourceColumns).Copyable ?? [];
         return
         [
             .. copied
@@ -528,6 +528,7 @@ internal sealed class FieldMappingFromFilingParentJudgment
             {
                 Table = _table,
                 Row = filed.Row,
+                SourceTable = source.Table,
                 Source = read.Row,
                 Rules = plan.Rules,
                 SourceColumns = plan.SourceColumns,
@@ -552,7 +553,7 @@ internal sealed class FieldMappingFromFilingParentJudgment
 
         var fill = result.FaultedTargets.Count > 0
             ? Undecided(result.FaultedTargets.Order(StringComparer.Ordinal).First(), "a field-mapping rule failed", source)
-            : WithoutWhatChangesTheRow(row, filed, source, plan, result, target => NotTold(target, plan, read, operation, result.Misfits));
+            : WithoutWhatChangesTheRow(row, filed, source, plan, result, target => NotTold(target, source.Table, plan, read, operation, result.Misfits));
         return fill with { RuleWarnings = result.RuleWarnings };
     }
 
@@ -618,6 +619,7 @@ internal sealed class FieldMappingFromFilingParentJudgment
     /// left out whatever the missing part says was told. With it, the source column whose label or name was not there, when that is why.</summary>
     private (string Why, string? WithoutText)? NotTold(
         MappedTargetOutcome target,
+        string sourceTable,
         MappingPlan plan,
         MappingParent read,
         MappedValueOperation operation,
@@ -638,7 +640,7 @@ internal sealed class FieldMappingFromFilingParentJudgment
             FieldMappingReason.ValueTooLong or FieldMappingReason.ValueOutOfRange or FieldMappingReason.OptionNotAccepted => true,
             _ => false,
         };
-        return dependsOnTheText && ColumnWithoutItsText(target.Column, plan, read) is { } unnamed
+        return dependsOnTheText && ColumnWithoutItsText(target.Column, sourceTable, plan, read) is { } unnamed
             ? ($"the label or name of the column '{unnamed}', which a rule writes as text, was not loaded", unnamed)
             : null;
     }
@@ -679,12 +681,13 @@ internal sealed class FieldMappingFromFilingParentJudgment
     }
 
     /// <summary>The source column that a rule onto <paramref name="target"/> writes as text and whose text was not read: a choice without
-    /// its label, or a lookup without its name. Null when there is none. Any rule onto the target counts, also one a later rule
+    /// its label, or a lookup without its name. Null when there is none. Any applied rule onto the target counts, also one a later rule
     /// overwrites.</summary>
-    private static string? ColumnWithoutItsText(string target, MappingPlan plan, MappingParent read)
+    private static string? ColumnWithoutItsText(string target, string sourceTable, MappingPlan plan, MappingParent read)
     {
-        var copied = FilingParentMapping.PlanSource(plan.Rules, plan.SourceColumns).Copyable ?? [];
-        return plan.Rules
+        var planned = FilingParentMapping.PlanSource(sourceTable, plan.Rules, plan.SourceColumns);
+        var copied = planned.Copyable ?? [];
+        return planned.AppliedRules
             .Where(rule => string.Equals(rule.TargetField, target, StringComparison.OrdinalIgnoreCase) && WritesText(rule))
             .SelectMany(rule => CreateTimeFieldMapping.CollectSourceColumns([rule]))
             .Where(column => copied.Contains(column, StringComparer.OrdinalIgnoreCase))
@@ -710,7 +713,7 @@ internal sealed class FieldMappingFromFilingParentJudgment
     /// member answers with "no value".</summary>
     private static List<MappedTargetOutcome> NamingAccessModelRules(List<MappedTargetOutcome> targets, MappingPlan plan)
     {
-        var reading = FilingParentMapping.PlanSource(plan.Rules, plan.SourceColumns).AccessModelTargets;
+        var reading = FilingParentMapping.PlanSource(plan.SourceTable!, plan.Rules, plan.SourceColumns).AccessModelTargets;
         return reading.Count == 0
             ? targets
             : [.. targets.Select(t => t.Reason == FieldMappingReason.NoValue && reading.Contains(t.Column, StringComparer.OrdinalIgnoreCase)

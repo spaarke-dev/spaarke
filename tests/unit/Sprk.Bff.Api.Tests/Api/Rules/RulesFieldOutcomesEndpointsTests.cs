@@ -8,6 +8,7 @@ using Spaarke.Core.Auth;
 using Sprk.Bff.Api.Api.Rules;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Identity;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
 using Xunit;
 
@@ -143,6 +144,57 @@ public sealed class RulesFieldOutcomesEndpointsTests
         body["heldChangeId"]!.GetValue<Guid>().Should().Be(HeldChange);
         body["targetId"]!.GetValue<Guid>().Should().Be(Target);
         body["field"]!.GetValue<string>().Should().Be("sprk_finalduedate");
+        body.AsObject().ContainsKey("note").Should().BeFalse("task 405n: a note is there only when there is one");
+    }
+
+    [Fact(DisplayName = "405n: a renewal date accepted while the comparison does not decide carries the comparison's code as a note")]
+    public async Task WrittenWithANote_Is200()
+    {
+        var answer = await BodyOf(new FieldWriteResult(FieldWriteOutcome.Written, null, "sprk_duedate") { Note = RenewalItemCodes.OutOfDate });
+
+        answer.Status.Should().Be(StatusCodes.Status200OK);
+        JsonNode.Parse(answer.Body)!["note"]!.GetValue<string>().Should().Be("rules.renewal.item_out_of_date");
+    }
+
+    [Fact(DisplayName = "405n: a renewal date whose comparison is not available is a 503 with its own code, and says nothing of being out of date")]
+    public async Task RenewalUnavailable_Is503()
+    {
+        var answer = await BodyOf(new FieldWriteResult(FieldWriteOutcome.Refused, RenewalItemCodes.Unavailable, "sprk_duedate"));
+
+        answer.Status.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        var body = JsonNode.Parse(answer.Body)!;
+        body["errorCode"]!.GetValue<string>().Should().Be("rules.renewal.unavailable");
+        body["detail"]!.GetValue<string>().Should().Be(RenewalItemCodes.UnavailableText).And.NotContain("out of date");
+    }
+
+    [Theory(DisplayName = "405d: a renewal date that is out of date, or whose right was reinstated after its period, is a 409 with its own code and text, and names the item with its version now")]
+    [InlineData("rules.renewal.item_out_of_date", "enter the date by hand")]
+    [InlineData("rules.renewal.held_item_not_needed", "was reinstated after this renewal period")]
+    public async Task RenewalNotTaken_Is409(string code, string says)
+    {
+        var answer = await BodyOf(new FieldWriteResult(FieldWriteOutcome.Refused, code, "sprk_duedate")
+        {
+            Now = new HeldChangeNow(HeldChange, "Annuity 4", "12", new DateOnly(2027, 3, 1)),
+        });
+
+        answer.Status.Should().Be(StatusCodes.Status409Conflict);
+        var body = JsonNode.Parse(answer.Body)!;
+        body["errorCode"]!.GetValue<string>().Should().Be(code);
+        body["detail"]!.GetValue<string>().Should().Contain(says).And.NotContain("settled");
+        answer.Body.Should().Contain("Annuity 4").And.Contain(HeldChange.ToString("D"));
+    }
+
+    [Fact(DisplayName = "405h must-fire: a held change that is not verified is a 422 with its code and a text that says so and whom to ask; no reason, field or value")]
+    public async Task NotVerified_Is422_InPlainWords()
+    {
+        var answer = await BodyOf(new FieldWriteResult(FieldWriteOutcome.Refused, "rules.exec.seal_refused", "sprk_finalduedate"));
+
+        answer.Status.Should().Be(StatusCodes.Status422UnprocessableEntity);
+        var body = JsonNode.Parse(answer.Body)!;
+        body["errorCode"]!.GetValue<string>().Should().Be("rules.exec.seal_refused");
+        body["detail"]!.GetValue<string>().Should().Be(
+            "This held change cannot be applied: the rules engine cannot use the Task, because its record is not verified. Ask the rules administrator.");
+        answer.Body.Should().NotContain("sprk_finalduedate").And.NotContain("mismatch").And.NotContainEquivalentOf("missed");
     }
 
     private void Resolves(Guid systemUserId) =>

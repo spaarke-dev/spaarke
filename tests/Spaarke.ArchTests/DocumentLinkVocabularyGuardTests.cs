@@ -75,7 +75,7 @@ public sealed class DocumentLinkVocabularyGuardTests
     /// reference in the codebase, so the legacy names are only counted alongside `sprk_related*` ones.
     /// </summary>
     private static readonly Regex RelatedLinkLiteral = new(
-        @"""sprk_related(agreement|communication|contact|event|invoice|matter|organization|project|servicerequest|todo|vendororg|workassignment)""",
+        @"""sprk_related(agreement|communication|contact|event|invoice|ipfamily|ipright|matter|organization|project|servicerequest|todo|vendororg|workassignment)""",
         RegexOptions.Compiled);
 
     private const int ClusterThreshold = 3;
@@ -133,9 +133,9 @@ public sealed class DocumentLinkVocabularyGuardTests
 
         var count = DistinctLinkLiterals(File.ReadAllText(CanonicalPath));
         Assert.True(
-            count >= 12,
+            count >= 14,
             $"Spaarke.Dataverse.DocumentLinkFields must still carry the full Related* vocabulary (found " +
-            $"{count} of 12) — if columns were removed from the schema, update DocumentLinkFieldsTests too");
+            $"{count} of 14, the IP pair included since 2026-12-09) — if columns were removed from the schema, update DocumentLinkFieldsTests too");
     }
 
     [Fact]

@@ -10,6 +10,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Invariants;
+using Spaarke.Dataverse.Ip;
+using Spaarke.Dataverse.Ip.Registration;
 using Xunit;
 
 namespace Spaarke.ArchTests;
@@ -32,8 +34,8 @@ namespace Spaarke.ArchTests;
 /// <item><b>DI.</b> A registration of the registry (or of <see cref="IRecordInvariantRegistry"/>) passes a factory or an instance: the
 /// container never builds it, because it would take its entries from the container. No registration of an entry, and none of a loader
 /// outside a registry module, by a generic argument or by <c>typeof</c>. Resolving is free.</item>
-/// <item><b>Around it.</b> Only <see cref="RecordInvariants"/> builds an <see cref="InvariantEntry"/>, only a registry module builds a
-/// loader, and <see cref="RecordInvariantRegistry"/> is the only production <see cref="IRecordInvariantRegistry"/>.</item>
+/// <item><b>Around it.</b> Only <see cref="RecordInvariants"/> and the IP module's list (<see cref="EntryLists"/>) build an
+/// <see cref="InvariantEntry"/>, only a registry module or the IP module's loader types (<see cref="LoaderBuilders"/>) build a loader, and <see cref="RecordInvariantRegistry"/> is the only production <see cref="IRecordInvariantRegistry"/>.</item>
 /// </list>
 /// <para><b>Known limits.</b> A type found by reflection or by an assembly-scanning registration is not seen. That the loaders of a module
 /// fill every fact the entries need is the module's own test. Enforced by: this ArchTest (CI and the Stop hook).</para>
@@ -45,6 +47,22 @@ public class RecordInvariantRegistrySourceGuardTests
     /// The host that does is added in the same change, reviewed by uac-r2.
     /// </summary>
     private static readonly IReadOnlyDictionary<string, string> RegistryModules = new Dictionary<string, string>(StringComparer.Ordinal);
+
+    /// <summary>
+    /// spaarke-ip-module-r1 task 029e: the IP module's own entry list. No registry takes it: a registry is built from
+    /// <see cref="RecordInvariants.Entries"/> itself (the source rule below), so these entries reach a load only by being added there,
+    /// reviewed by uac-r2. Exact types, never a namespace.
+    /// </summary>
+    private static readonly IReadOnlySet<Type> EntryLists = new HashSet<Type> { typeof(RecordInvariants), typeof(InvariantEntry), typeof(IpInvariants) };
+
+    /// <summary>
+    /// The IP module's loaders, which its own write paths run without a registry (spaarke-ip-module-r1 task 029e). They fill facts and hold no
+    /// entry. Exact types; the registration of a loader is still found, in these too.
+    /// </summary>
+    private static readonly IReadOnlySet<Type> LoaderBuilders = new HashSet<Type>
+    {
+        typeof(IpNumberingFactLoaders), typeof(IpRegistrySetLoaders), typeof(IpRuleFactLoaders),
+    };
 
     private static readonly Lazy<Type[]> ProductionTypes = new(() =>
         [.. EventWriterOnlyColumnsRefusalOnlyGuardTests.ProductionAssemblies.SelectMany(a => a.GetTypes())]);
@@ -84,11 +102,11 @@ public class RecordInvariantRegistrySourceGuardTests
                         found.Add($"{member} builds the registry without reading RecordInvariants.Entries");
                     }
                 }
-                else if (target.DeclaringType == typeof(InvariantEntry) && type != typeof(RecordInvariants) && type != typeof(InvariantEntry))
+                else if (target.DeclaringType == typeof(InvariantEntry) && !EntryLists.Contains(type))
                 {
                     found.Add($"{member} builds an InvariantEntry");
                 }
-                else if (!inAModule && IsALoader(target.DeclaringType) && !target.DeclaringType!.IsAbstract)
+                else if (!inAModule && !LoaderBuilders.Contains(type) && IsALoader(target.DeclaringType) && !target.DeclaringType!.IsAbstract)
                 {
                     found.Add($"{member} builds the fact loader {target.DeclaringType.Name} outside a registry module");
                 }
@@ -279,6 +297,16 @@ public class RecordInvariantRegistrySourceGuardTests
         Assert.Empty(FixtureViolations(typeof(RegistryReaderFixture), []));
     }
 
+    [Fact(DisplayName = "Merge condition 3 control: each IP type excepted by name still builds what it is excepted for")]
+    public void Control_TheIpExceptions_AreLive()
+    {
+        var builds = IlCallScan.MethodReferences(ProductionTypes.Value).Where(r => r.Target.IsConstructor)
+            .Select(r => (By: IlCallScan.Outermost(r.Caller), Built: r.Target.DeclaringType!)).ToHashSet();
+
+        Assert.Contains((typeof(IpInvariants), typeof(InvariantEntry)), builds);
+        Assert.All(LoaderBuilders, type => Assert.Contains(builds, b => b.By == type && IsALoader(b.Built)));
+    }
+
     [Theory(DisplayName = "Merge condition 3 control: only the list itself counts as the first argument")]
     [InlineData("new RecordInvariantRegistry(RecordInvariants.Entries, loaders)", true)]
     [InlineData("new Spaarke.Dataverse.Invariants.RecordInvariantRegistry(Spaarke.Dataverse.Invariants.RecordInvariants.Entries, [])", true)]
@@ -286,6 +314,8 @@ public class RecordInvariantRegistrySourceGuardTests
     [InlineData("new RecordInvariantRegistry(RecordInvariants.Entries.Where(e => e.Order > 1), loaders)", false)]
     [InlineData("new RecordInvariantRegistry([.. RecordInvariants.Entries, extra], loaders)", false)]
     [InlineData("new RecordInvariantRegistry(entries, loaders)", false)]
+    [InlineData("new RecordInvariantRegistry(IpInvariants.Entries, loaders)", false)]
+    [InlineData("new RecordInvariantRegistry([.. RecordInvariants.Entries, .. IpInvariantRegistration.Entries], loaders)", false)]
     [InlineData("new RecordInvariantRegistry(MyRecordInvariants.Entries, loaders)", false)]
     [InlineData("new RecordInvariantRegistry([], loaders)", false)]
     public void Control_TheFirstArgument(string construction, bool fromTheEntries)

@@ -6480,8 +6480,8 @@ public partial class RouteAuthorizationGuardTests
         Assert.Empty(UnusedEntryViolations(used, CreditedForms.Select(c => c.Form)));
     }
 
-    [Fact(DisplayName = "Task 167 controls: admin credit is exactly eight mechanisms, and the admin pin fires both ways")]
-    public void Admin_NegativeControl_PinFiresAndOnlyEightMechanismsCount()
+    [Fact(DisplayName = "Task 167 controls: admin credit is exactly nine mechanisms, and the admin pin fires both ways")]
+    public void Admin_NegativeControl_PinFiresAndOnlyNineMechanismsCount()
     {
         // Five since customer-provisioning task 230b added AddKeylessProofAuthorizationFilter (an application role on
         // an app-only token, held only by the L2 Worker identity). Six since external-access-r3 slice C3 added
@@ -6491,11 +6491,13 @@ public partial class RouteAuthorizationGuardTests
         // membership, the caller from WhoAmI over their own token, membership read app-only; reviewed with that task).
         // Eight since spaarke-data-onboarding-r1 task 015 slice 4e-2 added AddOwnerAnswersAuthorizationFilter (an application role of its own
         // on an app-only token, and one enabled application user, held by the migration identity; reviewed with that slice).
-        // A ninth needs the same review.
+        // Nine since spaarke-ip-module-r1 task 027 added AddIpAdministratorAuthorizationFilter (the IP Administrator role, named in configuration,
+        // assigned to the caller directly). A tenth needs the same review.
         Assert.Equal(new[]
         {
             "AddExternalAccessAdministratorAuthorizationFilter",
             "AddImportBatchAuthorizationFilter",
+            "AddIpAdministratorAuthorizationFilter",
             "AddKeylessProofAuthorizationFilter",
             "AddOwnerAnswersAuthorizationFilter",
             "AddRegistrationAuthorizationFilter", "AddSpeAdminAuthorizationFilter",

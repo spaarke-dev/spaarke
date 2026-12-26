@@ -66,10 +66,10 @@ $EnvironmentUrl = $EnvironmentUrl.TrimEnd('/')
 if ($Apply -and $Verify) { throw '-Apply and -Verify are separate modes; run -Apply first, then -Verify.' }
 $Api = "$EnvironmentUrl/api/data/v9.2"
 
-# ── Constants (SecurableEntityRegistry.SecureFlagAttribute; the three secure roots and the invoice, all four locked by ──
-# scripts/Set-SecureFlagFieldSecurity.ps1, whose (p4) refuses -Apply while any of them holds a NULL) ───────────────────
+# ── Constants (SecurableEntityRegistry.SecureFlagAttribute; the three secure roots, the invoice and the IP family and right ──
+# (#4398), all locked by scripts/Set-SecureFlagFieldSecurity.ps1, whose (p4) refuses -Apply while any of them holds a NULL) ──
 $Column = 'sprk_issecure'
-$Tables = @('sprk_project', 'sprk_matter', 'sprk_workassignment', 'sprk_invoice')
+$Tables = @('sprk_project', 'sprk_matter', 'sprk_workassignment', 'sprk_invoice', 'sprk_ipfamily', 'sprk_ipright')
 
 $token = az account get-access-token --resource $EnvironmentUrl --query accessToken -o tsv 2>$null
 if (-not $token) { throw "No Dataverse token for $EnvironmentUrl. Run 'az login' and retry." }
@@ -114,7 +114,7 @@ function Report([string]$State, [string]$What) {
 $org = (Invoke-DvGet 'organizations?$select=name').value[0].name
 Write-Host "Environment : $EnvironmentUrl (org '$org')"
 Write-Host ("Mode        : {0}" -f $(if ($Verify) { 'VERIFY (read-only)' } elseif ($IsDryRun) { 'DRY RUN (no writes)' } else { 'APPLY' }))
-Write-Host ("Tables      : {0}{1}" -f ($Tables -join ', '), $(if ($extra.Count) { "  (discovered beyond the four tables: $($extra -join ', '))" } else { '' }))
+Write-Host ("Tables      : {0}{1}" -f ($Tables -join ', '), $(if ($extra.Count) { "  (discovered beyond the listed tables: $($extra -join ', '))" } else { '' }))
 
 $report = [ordered]@{
     environment = $EnvironmentUrl

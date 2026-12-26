@@ -859,6 +859,16 @@ public static class DocumentLinkFields
         // casings above were all confirmed correct in the same sweep, including the three lowercase traps.
         // SchemaName is `sprk_Email` — FETCHED, never derived, per this type's own warning.
         new("sprk_email", "sprk_Email", "email"),
+        // spaarke-ip-module-r1 task 030, uac-r2 condition C1 (2026-12-09): the two IP links (owner decision 2026-12-08, DEF-2:
+        // documents follow their own sprk_related{target} vocabulary). Created on dev by scripts/Set-IpRegardingSchema.ps1, whose
+        // -Verify checks them (task 015); relationships sprk_document_RelatedIPFamily_sprk_ipfamily and
+        // sprk_document_RelatedIPRight_sprk_ipright (docs/data-model/sprk_ipright.md). The BFF writes neither column, but a
+        // family or right form's Related > Documents grid ("Add Existing") sets them, so every reader must see them: a
+        // document filed under a family, directly or through a right, is never external (the family is a non-grant root) and
+        // its container is the family's business unit's, like a matter's (task 032c, option 1a). Appended LAST so no existing order (the
+        // document's primary order, the derivation's primary container) changes. SchemaName as the script created it.
+        new("sprk_relatedipfamily", "sprk_RelatedIPFamily", "sprk_ipfamily"),
+        new("sprk_relatedipright", "sprk_RelatedIPRight", "sprk_ipright"),
     ];
 
     /// <summary>Logical names only, in the same order as <see cref="All"/> — the shape a <c>ColumnSet</c>
@@ -1892,6 +1902,13 @@ public class FieldMappingProfileEntity
     /// <summary>Description (sprk_description)</summary>
     public string? Description { get; set; }
 
+    /// <summary>
+    /// Purpose key (sprk_purposekey; spaarke-ip-module-r1 task 034). Blank: the general profile for the pair. A value: a profile
+    /// used only when the creating flow names that purpose. Read only by
+    /// <see cref="IFieldMappingDataverseService.GetFieldMappingProfilesForPurposeWithRulesAsync"/>; null on every other read.
+    /// </summary>
+    public string? PurposeKey { get; set; }
+
     /// <summary>Child mapping rules (populated via expand or separate query)</summary>
     public List<FieldMappingRuleEntity>? Rules { get; set; }
 }
@@ -2117,6 +2134,13 @@ public static class RegardingRecordType
         "sprk_organization" => "sprk_organizationname",
         "contact" => "fullname",
         "account" => "name",
+        // spaarke-ip-module-r1 task 032 (FR-17): NAME-ONLY entries, like sprk_communication. A To Do, task, memo or analysis
+        // filed under an IP family or right takes its sprk_regardingrecordname from here (TaskActionCore, the generic create's
+        // pair derivation in OwnedChildWrite). RegardingNameFields.EntitySetName does not list them yet, so the communication
+        // routes that use it as their allow-list keep refusing an IP regarding until the association-engine vocabulary
+        // (RegardingFieldMap) admits them. Primary name sprk_name on both (docs/data-model/sprk_ipfamily.md, sprk_ipright.md).
+        "sprk_ipfamily" => "sprk_name",
+        "sprk_ipright" => "sprk_name",
         _ => null,
     };
 

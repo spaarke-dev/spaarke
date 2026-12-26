@@ -34,6 +34,15 @@ public static class RegardingFieldMap
         All.Select(x => x.RegardingField).ToArray();
 
     /// <summary>
+    /// Every regarding lookup that files a <c>sprk_communication</c> under a record: <see cref="AllRegardingFields"/> and the IP right
+    /// and IP family lookups. Whether a Message is filed (never a Direct message) is asked over this list. The IP lookups are not in
+    /// <see cref="All"/>, whose readers also address the thread, which has neither column; when they join it (#4023), this list is
+    /// <see cref="AllRegardingFields"/> again.
+    /// </summary>
+    public static readonly IReadOnlyList<string> FilingRegardingFields =
+        [.. All.Select(x => x.RegardingField), "sprk_regardingipright", "sprk_regardingipfamily"];
+
+    /// <summary>
     /// The one regarding family member <c>sprk_communication</c> carries and <c>sprk_communicationthread</c> does not
     /// (verified against the thread's metadata 2026-08-03; pinned to the SpaarkeMaster entity sources by
     /// <c>CommunicationThreadRegardingColumnsSchemaAgreementTests</c>). Selecting it from the thread faults the whole read.

@@ -5,6 +5,7 @@ using NodaTime;
 using Spaarke.Rules.Explanation;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
+using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.RecordCreation;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
@@ -185,6 +186,92 @@ public sealed class PlanExecutorTests
         _store.Creates.Should().Be(0);
     }
 
+    // ── Task 405c: a held claim whose row is gone when it is read (a person may delete a Task at any moment) ─────────
+
+    [Theory(DisplayName = "405c must-fire: the claim is held and its row is gone when read: a claim fault, nothing applied under it; the redelivery creates the Task")]
+    [InlineData(false, ContentGate.Auto, "Applied")]
+    [InlineData(true, ContentGate.Auto, "Applied")]
+    [InlineData(false, ContentGate.Confirm, "AwaitingConfirmation")]
+    [InlineData(true, ContentGate.Manual, "ReviewItem")]
+    public async Task AHolderThatIsGone_IsAClaimFault_AndTheRedeliveryCreatesTheTask(bool ownClaim, ContentGate gate, string afterTheRetry)
+    {
+        var handler = new RecordingHandler(IntentKind.CreateTask);
+        var plan = Plan(Task("a", gate), Task("b"));
+        _store.Seed(IdOf("a"), ownClaim ? RunA : RunB);
+        _store.DeletedOnceHeld = IdOf("a");
+
+        var first = await Executor(handler).ExecuteAsync(Request(plan, RunA), CancellationToken.None);
+
+        first.State.Should().Be(PlanExecutionState.Failed);
+        first.Code.Should().Be(ExecutorCodes.ClaimFault);
+        first.Intents!.Select(i => (i.State, i.Code)).Should().Equal(("Failed", ExecutorCodes.ClaimFault), ("NotReached", (string?)null));
+        first.Intents![0].EventId.Should().BeNull("a row that is gone is never reported as the intent's");
+        handler.Applied.Should().BeEmpty();
+        handler.Compensated.Should().BeEmpty();
+        _store.Rows.Should().BeEmpty();
+
+        var retry = await Executor(handler).ExecuteAsync(Request(plan, RunA), CancellationToken.None);
+
+        retry.State.Should().Be(PlanExecutionState.Executed);
+        retry.Intents!.Select(i => i.State).Should().Equal(afterTheRetry, "Applied");
+        _store.Rows[IdOf("a")].Run.Should().Be(RunA);
+        _store.Creates.Should().Be(2);
+    }
+
+    [Fact(DisplayName = "405c must-fire: the same on the final delivery is still owed: the rest of the plan runs, the execution fails with the claim fault, and a re-drive creates the Task")]
+    public async Task AHolderThatIsGone_OnTheFinalDelivery_IsStillOwed()
+    {
+        var handler = new RecordingHandler(IntentKind.CreateTask);
+        var plan = Plan(Task("a"), Task("b"));
+        _store.Seed(IdOf("a"), RunB);
+        _store.DeletedOnceHeld = IdOf("a");
+
+        var final = await Executor(handler).ExecuteAsync(Request(plan, RunA) with { FinalDelivery = true }, CancellationToken.None);
+
+        final.State.Should().Be(PlanExecutionState.Failed);
+        final.Code.Should().Be(ExecutorCodes.ClaimFault);
+        final.Intents!.Select(i => (i.State, i.Code)).Should().Equal(("Failed", ExecutorCodes.ClaimFault), ("Applied", (string?)null));
+        final.Intents![0].EventId.Should().BeNull();
+        handler.Applied.Should().Equal(IdOf("b"));
+
+        var redrive = await Executor(handler).ExecuteAsync(Request(plan, RunA), CancellationToken.None);
+
+        redrive.State.Should().Be(PlanExecutionState.Executed);
+        redrive.Intents!.Select(i => i.State).Should().Equal("Applied", "Applied");
+        _store.Rows[IdOf("a")].Run.Should().Be(RunA);
+    }
+
+    [Fact(DisplayName = "405c must-fire: a renewal claim whose row is gone on the final delivery holds back its period's Tasks; IP is not asked and the rest of the plan runs")]
+    public async Task ARenewalHolderThatIsGone_OnTheFinalDelivery_HoldsBackItsPeriod()
+    {
+        var renewal = Confirming();
+        _store.Seed(Raise().IntentId, RunB);
+        _store.DeletedOnceHeld = Raise().IntentId;
+
+        var final = await Executor(GateSettings.None, new RecordingHandler(IntentKind.CreateTask), renewal)
+            .ExecuteAsync(Request(Plan(Raise(), Record(), Open("due"), Task("b")), RunA) with { FinalDelivery = true }, CancellationToken.None);
+
+        final.State.Should().Be(PlanExecutionState.Failed);
+        final.Code.Should().Be(ExecutorCodes.ClaimFault);
+        final.Intents!.Select(i => i.State).Should().Equal("Failed", "NotReached", "NotReached", "Applied");
+        renewal.Applied.Should().BeEmpty();
+        _store.Rows.Keys.Should().Equal(IdOf("b"));
+    }
+
+    [Theory(DisplayName = "405c must-not-fire: a holder that exists is AlreadyApplied with its id, on an ordinary and on the final delivery")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AHolderThatExists_IsAlreadyApplied(bool finalDelivery)
+    {
+        _store.Seed(IdOf("a"), RunB);
+
+        var result = await Executor(new RecordingHandler(IntentKind.CreateTask))
+            .ExecuteAsync(Request(Plan(Task("a")), RunA) with { FinalDelivery = finalDelivery }, CancellationToken.None);
+
+        result.State.Should().Be(PlanExecutionState.Executed);
+        result.Intents!.Single().Should().Match<IntentOutcome>(o => o.State == "AlreadyApplied" && o.EventId == _store.Rows[IdOf("a")].Id);
+    }
+
     // ── Gates ─────────────────────────────────────────────────────────────────────────────────────────────────
 
     [Theory]
@@ -241,6 +328,96 @@ public sealed class PlanExecutorTests
         handler.Modes.Should().BeEmpty();
     }
 
+    // ── Task 405c: a Task planned closed is claimed closed, or not at all ───────────────────────────────────────
+
+    [Fact(DisplayName = "405c must-fire: a Task planned closed is claimed closed on the plan's date and carries no assignee, not even a customer's override")]
+    public async Task ATaskPlannedClosed_IsClaimedClosed_AndUnassigned()
+    {
+        var plan = Plan(Raise(), Record(), Open("due"), Task("b"));
+        var settings = new GateSettings
+        {
+            Assignees = new TaskAssigneeSettings
+            {
+                ByTaskType = new Dictionary<string, TaskAssigneeCodes>(StringComparer.Ordinal) { ["PAT.RESP.OA"] = new("assignedParalegal2", null, null) },
+            },
+        };
+
+        var result = await Executor(settings, new RecordingHandler(IntentKind.CreateTask), Confirming()).ExecuteAsync(Request(plan, RunA), CancellationToken.None);
+
+        result.Intents!.Select(i => i.State).Should().Equal("Applied", "Applied", "NotChosen", "Applied");
+        var closed = _store.Rows[IdOf(RecordMember)].Create;
+        closed.Closed.Should().Be(new EngineEventClosed(ContentCompletionOutcome.Abandoned, plan.AsOf.ToDateOnly()));
+        closed.IsTask.Should().BeTrue();
+        closed.AssigneeRoles.Should().BeNull();
+        var open = _store.Rows[IdOf("b")].Create;
+        open.Closed.Should().BeNull("must not fire: an ordinary Task is created open");
+        open.AssigneeRoles.Should().NotBeNull();
+    }
+
+    [Theory(DisplayName = "405c must-fire: a Task planned closed whose gate a customer tightened is refused, and nothing is written (a held item would be open work)")]
+    [InlineData(ContentGate.Confirm)]
+    [InlineData(ContentGate.Manual)]
+    [InlineData(ContentGate.Draft)]
+    public async Task ATaskPlannedClosed_IsNeverHeld(ContentGate gate)
+    {
+        var handler = new RecordingHandler(IntentKind.CreateTask) { CanDraft = true };
+
+        // The gate is tightened on the record alone, so its period is still raised and confirmed.
+        var result = await Executor(GateSettings.None, handler, Confirming())
+            .ExecuteAsync(Request(Plan(Raise(), Record() with { Gate = gate }, Open("due")), RunA), CancellationToken.None);
+
+        result.State.Should().Be(PlanExecutionState.Executed);
+        result.Intents![1].Should().Match<IntentOutcome>(o => o.State == nameof(IntentState.Refused) && o.Code == ExecutorCodes.ClosedRecordHeld);
+        _store.Rows.Keys.Should().Equal(Raise().IntentId);
+        handler.Modes.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "405c must-fire: a plan that holds one side of a renewal period without the other is refused before anything is applied, also when it was stored before the mark existed")]
+    [InlineData("record, stored before the mark")]
+    [InlineData("record")]
+    [InlineData("record with another period's open Task")]
+    [InlineData("record with another rule's open Task")]
+    [InlineData("record with an unmarked due Task")]
+    [InlineData("record that names no period")]
+    [InlineData("open Task")]
+    public async Task ALoneAlternative_IsRefused(string what)
+    {
+        PlanIntent[] tasks = what switch
+        {
+            "record, stored before the mark" => [Record() with { Alternative = null }],
+            "record" => [Record()],
+            "record with another period's open Task" => [Record(), Task("period:2/due") with { Alternative = PlanAlternative.OpenTasks }],
+            "record with another rule's open Task" => [Record(), Task("period:1/due", rule: Rule() with { RuleKey = "US-OTHER" }) with { Alternative = PlanAlternative.OpenTasks }],
+            "record with an unmarked due Task" => [Record(), Task("period:1/due")],
+            "record that names no period" => [Task("a") with { ClosedOutcome = ContentCompletionOutcome.Abandoned }, Open("due")],
+            _ => [Open("due")],
+        };
+        var renewal = Confirming();
+
+        var result = await Executor(GateSettings.None, new RecordingHandler(IntentKind.CreateTask), renewal)
+            .ExecuteAsync(Request(Plan([Task("b"), Raise(), .. tasks]), RunA), CancellationToken.None);
+
+        result.State.Should().Be(PlanExecutionState.Failed);
+        result.Code.Should().Be(ExecutorCodes.AlternativeMissing);
+        result.Intents![2].Should().Match<IntentOutcome>(o => o.State == nameof(IntentState.Failed) && o.Code == ExecutorCodes.AlternativeMissing);
+        _store.Rows.Should().BeEmpty("nothing was claimed, not even the intents before it");
+        renewal.Applied.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "405c: a plan stored before the closed outcome existed loads and executes as before: its Task is created open")]
+    public async Task APlanStoredWithoutTheField_ExecutesAsBefore()
+    {
+        var task = Task("a");
+        task = task with { DueDate = new LocalDate(2027, 3, 1), Trace = task.Trace with { Steps = [new TraceStep { Operator = "anchor", Value = new LocalDate(2026, 12, 1) }] } };
+        var json = System.Text.Encoding.UTF8.GetString(PlanJson.Canonical(Plan(task)));
+        json.Should().NotContain("closedOutcome", "an open Task's stored form is unchanged");
+
+        var result = await Executor(new RecordingHandler(IntentKind.CreateTask)).ExecuteAsync(Request(PlanJson.Parse(json), RunA), CancellationToken.None);
+
+        result.State.Should().Be(PlanExecutionState.Executed);
+        _store.Rows[IdOf("a")].Create.Closed.Should().BeNull();
+    }
+
     // ── Handlers: closed registry, not built yet, unknown ───────────────────────────────────────────────────────
 
     [Fact]
@@ -261,7 +438,7 @@ public sealed class PlanExecutorTests
     public async Task AKindOutsideTheClosedSet_FailsTheRun_AndTheRestIsNotReached()
     {
         var registry = new OutcomeHandlerRegistry([], [IntentKind.Notify]);
-        var executor = new PlanExecutor(registry, _store, GateSettings.None, NullLogger<PlanExecutor>.Instance);
+        var executor = RenewalGuards.Executor(registry, _store);
 
         var result = await executor.ExecuteAsync(Request(Plan(Other(IntentKind.Notify, "n"), Task("b")), RunA), CancellationToken.None);
 
@@ -369,25 +546,34 @@ public sealed class PlanExecutorTests
 
     // ── Helpers ──────────────────────────────────────────────────────────────────────────────────────────────
 
-    // ── Stored plans of a later build (tests/fixtures/rules-plans) ──
+    private const string RecordMember = "period:1/do-not-pay";
 
-    [Theory(DisplayName = "A plan with either member of a later build is refused by the executor itself: nothing claimed, nothing applied")]
-    [InlineData(StoredPlanFixtures.Case.Both)]
-    [InlineData(StoredPlanFixtures.Case.AlternativeOnly)]
-    [InlineData(StoredPlanFixtures.Case.ClosedOutcomeOnly)]
-    public async Task APlanThatNeedsANewerBuild_IsNotExecuted(StoredPlanFixtures.Case held)
+    private PlanExecutor Executor(GateSettings settings, params IOutcomeHandler[] handlers) =>
+        RenewalGuards.Executor(new OutcomeHandlerRegistry(handlers), _store, settings);
+
+    /// <summary>A RaiseRenewal stand-in that answers as W3 does when W5 confirms the abandonment; W5's own answer is in <c>DoNotRenewExecutionTests</c>.</summary>
+    private static RecordingHandler Confirming() =>
+        new(IntentKind.RaiseRenewal) { Answer = OutcomeApplyResult.Done with { PeriodStanding = IpRenewalPeriodStanding.StandingAbandoned } };
+
+    private static CreateTaskIntent Record() =>
+        Task(RecordMember) with { ClosedOutcome = ContentCompletionOutcome.Abandoned, Alternative = PlanAlternative.DoNotPayRecord };
+
+    private static CreateTaskIntent Open(string task) => Task("period:1/" + task) with { Alternative = PlanAlternative.OpenTasks };
+
+    private static RaiseRenewalIntent Raise() => new()
     {
-        var handler = new RecordingHandler(IntentKind.CreateTask);
-        var plan = StoredPlanFixtures.DoNotRenew(held);
+        IntentId = IntentId.Compute(Action.ToString("D"), Rule(), IntentKind.RaiseRenewal, "period:1"),
+        MemberKey = "period:1",
+        Gate = ContentGate.Auto,
+        Trace = Trace(Rule()),
+        PeriodNumber = 1,
+        PeriodKind = ParametersCyclePeriodKind.Maintenance,
+        BasisDate = new LocalDate(2023, 6, 13),
+        BasisDateKind = "GRANT",
+        DueDate = new LocalDate(2026, 12, 14),
+    };
 
-        var result = await Executor(handler).ExecuteAsync(Request(plan, RunA), CancellationToken.None);
-
-        result.State.Should().Be(PlanExecutionState.Failed);
-        result.Code.Should().Be(ExecutorCodes.PlanNeedsNewerBuild);
-        result.Intents!.Select(o => o.State).Should().HaveCount(plan.Intents.Count).And.OnlyContain(s => s == nameof(IntentState.NotReached));
-        _store.Rows.Should().BeEmpty();
-        handler.Applied.Should().BeEmpty();
-    }
+    // ── Stored plans of another build (tests/fixtures/rules-plans) ──
 
     [Theory(DisplayName = "A plan whose only new content is a diagnostic kind is executed: every Task of its block is claimed once")]
     [MemberData(nameof(StoredPlanFixtures.DiagnosticsOnly), MemberType = typeof(StoredPlanFixtures))]
@@ -413,7 +599,7 @@ public sealed class PlanExecutorTests
         var handler = new RecordingHandler(IntentKind.CreateTask);
         var otherHandler = new RecordingHandler(IntentKind.CreateTask);
         var otherStore = new ClaimStore();
-        var other = new PlanExecutor(new OutcomeHandlerRegistry([otherHandler]), otherStore, GateSettings.None, NullLogger<PlanExecutor>.Instance);
+        var other = RenewalGuards.Executor(new OutcomeHandlerRegistry([otherHandler]), otherStore);
 
         var result = await Executor(handler).ExecuteAsync(Request(plan, RunA), CancellationToken.None);
         var expected = await other.ExecuteAsync(Request(without, RunA), CancellationToken.None);
@@ -427,10 +613,11 @@ public sealed class PlanExecutorTests
     }
 
     private PlanExecutor Executor(IOutcomeHandler handler, GateSettings? settings = null) =>
-        new(new OutcomeHandlerRegistry([handler]), _store, settings ?? GateSettings.None, NullLogger<PlanExecutor>.Instance);
+        RenewalGuards.Executor(new OutcomeHandlerRegistry([handler]), _store, settings);
 
     private static PlanExecutionRequest Request(OutcomePlan plan, Guid run) =>
-        new(run, Action, Guid.Parse("40200000-0000-4000-8000-000000000002"), null, "2027.Q1-full-draft", "settings-1", "corr-402", plan);
+        new(run, Action, Guid.Parse("40200000-0000-4000-8000-000000000002"), null, "2027.Q1-full-draft", "settings-1", "corr-402", plan,
+            RenewalInputs: RenewalInputsDouble.InputsOf(plan, Guid.Parse("40200000-0000-4000-8000-000000000002")), Caller: Sprk.Bff.Api.Services.Rules.Facts.FactCaller.ForBackgroundRun());
 
     private static Guid RunOf(int i) => Guid.Parse($"40200000-0000-4000-8000-0000000001{i:D2}");
 
@@ -495,6 +682,8 @@ public sealed class PlanExecutorTests
 
         public string? FaultOn { get; set; }
 
+        public OutcomeApplyResult Answer { get; init; } = OutcomeApplyResult.Done;
+
         public ConcurrentQueue<string> AppliedQueue { get; } = new();
 
         public List<string> Applied => [.. AppliedQueue];
@@ -513,7 +702,7 @@ public sealed class PlanExecutorTests
             AppliedQueue.Enqueue(context.Intent.IntentId);
             lock (Modes)
                 Modes.Add(mode);
-            return System.Threading.Tasks.Task.FromResult(OutcomeApplyResult.Done);
+            return System.Threading.Tasks.Task.FromResult(Answer);
         }
 
         public Task CompensateAsync(OutcomeContext context, CancellationToken ct)
@@ -538,6 +727,9 @@ public sealed class PlanExecutorTests
 
         public string? UnavailableKey { get; set; }
 
+        /// <summary>A person deletes the row holding this key right after the create answered ClaimHeld, before the holder is read.</summary>
+        public string? DeletedOnceHeld { get; set; }
+
         public void Seed(string key, Guid run) => Rows[key] = (Guid.NewGuid(), run, null!);
 
         public Task<EngineEventCreateResult> CreateAsync(EngineRunRoute route, EngineEventCreate create, string? correlationId, CancellationToken ct)
@@ -556,12 +748,15 @@ public sealed class PlanExecutorTests
                 return System.Threading.Tasks.Task.FromResult(new EngineEventCreateResult(EngineEventCreateOutcome.Created, id));
             }
 
-            return System.Threading.Tasks.Task.FromResult(new EngineEventCreateResult(EngineEventCreateOutcome.ClaimHeld, Rows[create.IntentKey].Id));
+            var held = Rows[create.IntentKey].Id;
+            if (create.IntentKey == DeletedOnceHeld)
+                Rows.TryRemove(create.IntentKey, out _);
+            return System.Threading.Tasks.Task.FromResult(new EngineEventCreateResult(EngineEventCreateOutcome.ClaimHeld, held));
         }
 
         public Task<EngineClaimHolder?> FindClaimAsync(string intentKey, CancellationToken ct) =>
             System.Threading.Tasks.Task.FromResult(Rows.TryGetValue(intentKey, out var row)
-                ? new EngineClaimHolder(row.Id, row.Run.ToString("D"), null)
+                ? new EngineClaimHolder(row.Id, row.Run.ToString("D"), null) { Verified = true, Resumable = true }
                 : null);
 
         public Task<bool> ReleaseClaimAsync(EngineRunRoute route, Guid eventId, string intentKey, CancellationToken ct) =>

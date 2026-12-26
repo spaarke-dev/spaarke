@@ -225,6 +225,14 @@ export interface DataGridProps {
   onCreateNew?: () => void;
 
   /**
+   * OPTIONAL — a counter the HOST bumps to make the grid re-fetch (the same re-fetch as the command bar's Refresh), for a
+   * change the grid cannot see: a record a host-opened wizard just created (`onCreateNew`). The first value is the
+   * starting point, not a refresh; every later, different value refreshes. Absent = unchanged for every other grid.
+   * (spaarke-ip-module-r1 task 042.)
+   */
+  refreshSignal?: number;
+
+  /**
    * OPTIONAL — commands the HOST adds to the grid's command bar, beyond what the
    * `sprk_gridconfiguration` record and the built-ins give (for example a "Submit"
    * action that opens a host-owned dialog). Generic: the host owns the behaviour
@@ -1123,6 +1131,7 @@ export const DataGrid: React.FC<DataGridProps> = props => {
     onRecordAction,
     onCommandInvoke,
     onCreateNew,
+    refreshSignal,
     hostCommands,
     rowSource,
     rowSourceKey,
@@ -2021,6 +2030,14 @@ export const DataGrid: React.FC<DataGridProps> = props => {
     setRefreshCounter(n => n + 1);
     resetLazyLoad();
   }, [resetLazyLoad]);
+
+  // `refreshSignal` (host-bumped): refresh on a change, never on the first value.
+  const lastRefreshSignalRef = React.useRef(refreshSignal);
+  React.useEffect(() => {
+    if (refreshSignal === lastRefreshSignalRef.current) return;
+    lastRefreshSignalRef.current = refreshSignal;
+    refresh();
+  }, [refreshSignal, refresh]);
 
   // Command-bar dispatcher. `useCallback` MUST run unconditionally — declared
   // here BEFORE the loading/error early-returns so hook order stays stable

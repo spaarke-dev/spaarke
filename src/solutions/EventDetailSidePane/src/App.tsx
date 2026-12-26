@@ -43,6 +43,7 @@ import {
   saveEvent,
   hasDirtyFields,
   parseWebApiError,
+  saveFailureMessage,
   type DirtyFields,
 } from "./services/eventService";
 import { splitPartialSave } from "./services/partialSaveOutcome";
@@ -544,7 +545,7 @@ export const App: React.FC<AppProps> = ({ onRowUpdated }) => {
         }
 
         // Show error message with rollback options (for the fields that failed only)
-        const errorMsg = parseWebApiError(new Error(result.error));
+        const errorMsg = saveFailureMessage(result);
         optimistic.handleSaveError(
           errorMsg,
           failed,
@@ -741,7 +742,7 @@ export const App: React.FC<AppProps> = ({ onRowUpdated }) => {
           setShowUnsavedDialog(false);
           closeSidePane();
         } else {
-          const errorMsg = parseWebApiError(new Error(result.error));
+          const errorMsg = saveFailureMessage(result);
           setFooterMessage(createErrorMessage(errorMsg));
           setShowUnsavedDialog(false);
           console.error("[App] Save before close failed:", result.error);

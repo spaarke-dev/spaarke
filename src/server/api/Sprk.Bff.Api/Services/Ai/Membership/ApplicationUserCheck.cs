@@ -48,7 +48,7 @@ internal static class ApplicationUserCheck
                 return null;
             }
 
-            return NamesAnApplication(row);
+            return IsApplicationUser(row);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -65,10 +65,10 @@ internal static class ApplicationUserCheck
     }
 
     /// <summary>
-    /// Whether a <c>systemuser</c> row read WITH <see cref="ApplicationIdAttribute"/> is an application user: the test of
-    /// <see cref="IsApplicationUserAsync"/>, for a caller that reads other columns of the row in the same query.
+    /// The same answer from a <c>systemuser</c> row already read with <see cref="ApplicationIdAttribute"/>, for a caller that has to tell a user
+    /// that is not there from a read that failed.
     /// </summary>
-    public static bool NamesAnApplication(Entity row)
+    internal static bool IsApplicationUser(Entity row)
     {
         ArgumentNullException.ThrowIfNull(row);
         if (!row.Contains(ApplicationIdAttribute) || row[ApplicationIdAttribute] is null)

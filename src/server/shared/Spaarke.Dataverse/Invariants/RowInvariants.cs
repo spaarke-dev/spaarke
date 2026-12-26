@@ -1,3 +1,5 @@
+using System.Collections.Frozen;
+
 namespace Spaarke.Dataverse.Invariants;
 
 /// <summary>
@@ -143,13 +145,15 @@ public sealed record InvariantEntry
 /// <summary>A check's result (contract §2.2): <c>Accept | Reject(code, column, reason)</c>.</summary>
 public sealed record CheckResult
 {
-    private CheckResult(bool accepted, string? code, string? column, string? reason, bool isLasting = false)
+    private CheckResult(
+        bool accepted, string? code, string? column, string? reason, bool isLasting = false, IReadOnlyDictionary<string, string>? details = null)
     {
         IsAccepted = accepted;
         Code = code;
         Column = ShownColumnName.Of(column);
         Reason = ShownColumnName.In(reason, column);
         IsLasting = isLasting;
+        Details = details;
     }
 
     /// <summary>The row passes this check.</summary>
@@ -171,16 +175,30 @@ public sealed record CheckResult
     /// changes. False unless the rejection says so.</summary>
     public bool IsLasting { get; }
 
+    /// <summary>
+    /// For a rejection, machine-readable facts the check names about the refusal (ids and codes only, never a value of the row), keyed by a
+    /// name the check publishes; <c>null</c> when it names none. Additive: a host that reads only <see cref="Code"/>, <see cref="Column"/>
+    /// and <see cref="Reason"/> is unchanged. Carried to <see cref="InvariantRowDecision.Details"/>.
+    /// </summary>
+    public IReadOnlyDictionary<string, string>? Details { get; }
+
     /// <summary>The row fails this check. A check that cannot decide uses a code ending <c>.undecided</c>, and is never lasting.</summary>
     /// <param name="code">The stable code.</param>
     /// <param name="column">The column at fault, when there is one.</param>
     /// <param name="reason">The explanation.</param>
     /// <param name="isLasting">True only when the source row alone causes the rejection (<see cref="IsLasting"/>).</param>
-    public static CheckResult Reject(string code, string? column, string reason, bool isLasting = false)
+    /// <param name="details">Ids and codes only, or null (copied: a later change to the caller's dictionary changes nothing).</param>
+    public static CheckResult Reject(
+        string code, string? column, string reason, bool isLasting = false, IReadOnlyDictionary<string, string>? details = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(code);
-        return new(false, code, column, reason, isLasting);
+        return new(false, code, column, reason, isLasting,
+            details is null ? null : new Dictionary<string, string>(details, StringComparer.Ordinal).ToFrozenDictionary(StringComparer.Ordinal));
     }
+
+    /// <summary>The row fails this check, and the check names <paramref name="details"/> (ids and codes only). Not lasting.</summary>
+    public static CheckResult Reject(string code, string? column, string reason, IReadOnlyDictionary<string, string>? details) =>
+        Reject(code, column, reason, isLasting: false, details);
 }
 
 /// <summary>A derivation's result (contract §2.3): <c>Proposed(column → value)[] | Reject(code, column, reason)</c>.</summary>

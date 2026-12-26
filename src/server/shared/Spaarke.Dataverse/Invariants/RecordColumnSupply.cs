@@ -73,13 +73,14 @@ public static class RecordColumnSupply
                 ]),
                 (SourceOrStamp, [.. RecordColumnSets.CommunicationCoreAncestorColumns])),
             [RecordColumnSets.DocumentTable] = Of(
-                (Nobody, [ContainerColumn, .. RecordColumnSets.DocumentLinkColumns, .. LinksWithNoFilingYet]),
+                (Nobody, [ContainerColumn, .. RecordColumnSets.DocumentLinkColumns, .. IpLinksNotLoaded]),
                 (Inherited, [RecordColumnSets.AccessPermissionColumn, RecordColumnSets.DocumentAccessRecordColumn]),
                 (SourceOrMapped, ["sprk_assignedtoexternal", "sprk_assignedtointernal"]),
                 (Source,
                 [
                     .. DocumentLinkFields.LogicalNames.Union(FilingOnly(RecordColumnSets.DocumentTable), StringComparer.OrdinalIgnoreCase)
-                        .Except(RecordColumnSets.DocumentLinkColumns, StringComparer.OrdinalIgnoreCase),
+                        .Except(RecordColumnSets.DocumentLinkColumns, StringComparer.OrdinalIgnoreCase)
+                        .Except(IpLinksNotLoaded, StringComparer.OrdinalIgnoreCase),
                 ])),
         }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
@@ -91,11 +92,10 @@ public static class RecordColumnSupply
         return ByTable.TryGetValue(table, out var columns) && columns.TryGetValue(column, out var suppliers) ? suppliers : null;
     }
 
-    /// <summary>The document's links to an IP right and an IP family. No filing definition holds them yet, so what they give a
-    /// document cannot be told and a load refuses them, as on an event and a communication. Adding them to
-    /// <see cref="DocumentLinkFields"/> opens them.</summary>
-    internal static IEnumerable<string> LinksWithNoFilingYet =>
-        new[] { "sprk_relatedipright", "sprk_relatedipfamily" }.Except(DocumentLinkFields.LogicalNames, StringComparer.OrdinalIgnoreCase);
+    /// <summary>The document's links to an IP right and an IP family. Spaarke's own writers file a document under both; what a loaded
+    /// document gets from one is a decision still to be made, so a load refuses them, as on an event and a communication
+    /// (<see cref="RecordColumnSets.R1UnsupportedRegardingLookups"/>). Taking them out of this list opens them.</summary>
+    internal static IReadOnlyList<string> IpLinksNotLoaded => ["sprk_relatedipright", "sprk_relatedipfamily"];
 
     /// <summary>The communication columns only Spaarke sets, its thread among them (row 1 refuses them from a source).</summary>
     private static IReadOnlySet<string> OwnedCommunicationColumns =>
@@ -103,10 +103,12 @@ public static class RecordColumnSupply
 
     private static string[] Pair => [RecordColumnSets.RegardingPairTypeColumn, RecordColumnSets.RegardingPairIdColumn];
 
-    /// <summary>The filing lookups of <paramref name="table"/> that are not core ancestor columns.</summary>
+    /// <summary>The filing lookups of <paramref name="table"/> that are not core ancestor columns, without those a load does not take
+    /// (<see cref="RecordColumnSets.R1UnsupportedRegardingLookups"/>): the stamp rule refuses a row that holds one.</summary>
     private static IEnumerable<string> FilingOnly(string table) =>
         RecordFilingLookups.ByTable[table].Select(l => l.Column).Where(column =>
-            !(RecordColumnSets.R1CoreAncestorColumns.TryGetValue(table, out var core) && core.Contains(column)));
+            !(RecordColumnSets.R1CoreAncestorColumns.TryGetValue(table, out var core) && core.Contains(column))
+            && !(RecordColumnSets.R1UnsupportedRegardingLookups.TryGetValue(table, out var unsupported) && unsupported.Contains(column)));
 
     private static FrozenSet<string> Named(string name) => new[] { name }.ToFrozenSet(StringComparer.Ordinal);
 
@@ -185,8 +187,8 @@ public sealed class ColumnSupplyCheck : IRowCheck
             ? CheckResult.Accept
             : CheckResult.Reject(NotFromSourceCode, refused,
                 _table.Equals(RecordColumnSets.DocumentTable, StringComparison.OrdinalIgnoreCase)
-                && RecordColumnSupply.LinksWithNoFilingYet.Contains(refused, StringComparer.OrdinalIgnoreCase)
-                    ? $"Spaarke has no rule yet for what an IP right or an IP family gives the documents linked to it, so who may see "
+                && RecordColumnSupply.IpLinksNotLoaded.Contains(refused, StringComparer.OrdinalIgnoreCase)
+                    ? $"A load does not take a link to an IP right or an IP family, so who may see "
                       + $"this document could not be told. Load it without '{refused}'."
                     : $"Column '{refused}' of a {_table} is not taken from a source row; {RefusedColumnAdvice.For(_table, refused, row)}.",
                 isLasting: true);

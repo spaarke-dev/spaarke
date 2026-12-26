@@ -18,6 +18,9 @@ public sealed class GoldenFactsRunnerTests
     private static readonly IReadOnlyList<CompiledRule> DeadlineDrafts = LoadDrafts(RuleType.DeadlineFamily);
     private static readonly IReadOnlyList<CompiledRule> CycleDrafts = LoadDrafts(RuleType.CycleSchedule);
 
+    private static IEnumerable<(CompiledRule Rule, string Trigger)> PerTrigger(CompiledRule rule) =>
+        ((ActionTypeTrigger)rule.Document.Match.Trigger).Codes.Select(trigger => (rule, trigger));
+
     private static IReadOnlyList<CompiledRule> LoadDrafts(RuleType ruleType)
     {
         var root = RepoPath("content", "docketing", "drafts", "spike");
@@ -63,10 +66,10 @@ public sealed class GoldenFactsRunnerTests
         return data;
     }
 
-    [Fact(DisplayName = "Golden: the runner sees the eleven fixtures and the eight DeadlineFamily drafts")]
+    [Fact(DisplayName = "Golden: the runner sees the twelve fixtures and the eight DeadlineFamily drafts")]
     public void Runner_SeesTheCorpus()
     {
-        Assert.Equal(11, GoldenFactFiles().Count);
+        Assert.Equal(12, GoldenFactFiles().Count);
         Assert.Equal(8, DeadlineDrafts.Count);
         Assert.Equal(["US-TM-MADRID-S71", "US-TM-RENEWAL-S8-S9"], CycleDrafts.Select(rule => rule.Document.RuleKey));
     }
@@ -79,9 +82,8 @@ public sealed class GoldenFactsRunnerTests
         facts.TryGet("asset.office.st3Code", out var office);
         facts.TryGet("asset.ipType", out var ipType);
 
-        foreach (var rule in CycleDrafts)
+        foreach (var (rule, trigger) in CycleDrafts.SelectMany(PerTrigger))
         {
-            var trigger = ((ActionTypeTrigger)rule.Document.Match.Trigger).Code;
             var ctx = OnProductionCalendars(Context(Action(trigger, Mailed), facts, CycleDrafts));
 
             var plan = Evaluator.Evaluate(ctx);
@@ -102,20 +104,16 @@ public sealed class GoldenFactsRunnerTests
             }
             else if (inScope)
             {
-                // Nothing planned: either a match test the right does not meet (silent, by design), or the plan says why (R3b-10: an
-                // empty diagnostic list must not pass for an in-scope rule whose tests hold). Fixtures of contract 1.2.0 carry no
-                // renewal state, so what is reported is the missing facts.
-                if (!FailsAMatchTest(rule.Document, facts))
-                {
-                    Assert.NotEmpty(reported);
-                }
-
-                Assert.All(reported, d => Assert.Equal(PlanDiagnosticKind.MissingFact, d.Kind));
+                // Nothing planned: the plan says why (R3b-10, task 405k): a match test the right does not meet, or the missing facts (fixtures
+                // of contract 1.2.0 carry no renewal state).
+                var reason = FailsAMatchTest(rule.Document, facts) ? PlanDiagnosticKind.RuleNotMatched : PlanDiagnosticKind.MissingFact;
+                Assert.NotEmpty(reported);
+                Assert.All(reported, d => Assert.Equal(reason, d.Kind));
             }
             else
             {
                 Assert.Empty(mine);
-                Assert.Empty(reported);
+                Assert.Equal(PlanDiagnosticKind.RuleNotMatched, Assert.Single(reported).Kind);
             }
         }
     }
@@ -151,10 +149,8 @@ public sealed class GoldenFactsRunnerTests
         facts.TryGet("asset.office.st3Code", out var office);
         facts.TryGet("asset.ipType", out var ipType);
 
-        foreach (var rule in DeadlineDrafts)
+        foreach (var (rule, trigger) in DeadlineDrafts.SelectMany(PerTrigger))
         {
-            var trigger = ((ActionTypeTrigger)rule.Document.Match.Trigger).Code;
-
             // 2026-11-30: inside the production calendars' coverage (USPTO to 2037, EPO to 2028) for every tier of every draft.
             var ctx = OnProductionCalendars(Context(Action(trigger, Mailed), facts, DeadlineDrafts));
 

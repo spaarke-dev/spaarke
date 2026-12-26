@@ -18,7 +18,7 @@
  *   2. PCT DATE. The National Phase Entry Date control is shown only when the filing type's route is "PCT national
  *      phase" or "Regional phase of a PCT" (fact contract 1.4.0: it is null on every other route). The Allowance Date
  *      needs no rule: it is on the form for every filing type that lists the Dates section.
- *   3. READ-ONLY. Columns the BFF manages (classification, numbers, family, parent, stage, lifecycle, access) are
+ *   3. READ-ONLY. Columns the BFF manages (classification, numbers, family, parent, stage, lifecycle, access, base dates) are
  *      disabled. The form XML already carries disabled="true" on these controls; this is the belt-and-braces layer so a
  *      maker re-adding a control, or a form built before this version, cannot leave one editable. A model-driven form
  *      writes straight to Dataverse on save, so only the BFF-owned columns being locked stops a form edit from
@@ -70,7 +70,9 @@ Spaarke.IpRight = Spaarke.IpRight || {};
     "sprk_officestatuscode", "sprk_officestatustext", "sprk_officestatusdate", "sprk_nextrenewaldate",
     "sprk_renewalscope", "sprk_renewalinstruction", "sprk_renewalinstructionfromperiod", "sprk_renewalservicestartdate",
     "sprk_renewalinstructionsetby", "sprk_renewalinstructionseton",
-    "sprk_issecure", "sprk_accesspermission", "sprk_securitybu"
+    "sprk_issecure", "sprk_accesspermission", "sprk_securitybu",
+    // The base dates: fixed after create (IpBaseDateRule.BaseDateColumns); changed only through PATCH /api/ip/rights/{id}/base-date.
+    "sprk_filingdate", "sprk_nationalphaseentrydate"
   ];
 
   /** Columns of sprk_ipfamily the BFF owns (RecordTableRules.Ip.cs) plus the renewal-instruction group. */

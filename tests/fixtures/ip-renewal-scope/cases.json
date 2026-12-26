@@ -1,0 +1,20 @@
+{
+  "cases": [
+    { "id": "no-scope-anywhere", "right": null, "family": null, "expected": { "code": "ENGINE_MANAGED", "source": "DEFAULT" } },
+    { "id": "right-engine-managed", "right": "ENGINE_MANAGED", "family": null, "expected": { "code": "ENGINE_MANAGED", "source": "RIGHT" } },
+    { "id": "right-monitor-only", "right": "MONITOR_ONLY", "family": null, "expected": { "code": "MONITOR_ONLY", "source": "RIGHT" } },
+    { "id": "right-off", "right": "OFF", "family": null, "expected": { "code": "OFF", "source": "RIGHT" } },
+    { "id": "family-engine-managed", "right": null, "family": "ENGINE_MANAGED", "expected": { "code": "ENGINE_MANAGED", "source": "FAMILY" } },
+    { "id": "family-monitor-only", "right": null, "family": "MONITOR_ONLY", "expected": { "code": "MONITOR_ONLY", "source": "FAMILY" } },
+    { "id": "family-off", "right": null, "family": "OFF", "expected": { "code": "OFF", "source": "FAMILY" } },
+    { "id": "right-beats-an-off-family", "right": "ENGINE_MANAGED", "family": "OFF", "expected": { "code": "ENGINE_MANAGED", "source": "RIGHT" } },
+    { "id": "monitor-only-right-beats-an-off-family", "right": "MONITOR_ONLY", "family": "OFF", "expected": { "code": "MONITOR_ONLY", "source": "RIGHT" } },
+    { "id": "off-right-beats-the-family", "right": "OFF", "family": "ENGINE_MANAGED", "expected": { "code": "OFF", "source": "RIGHT" } },
+    { "id": "right-unknown", "right": "UNKNOWN", "family": null, "expected": { "code": "UNKNOWN", "source": "RIGHT" } },
+    { "id": "right-unknown-does-not-fall-through", "right": "UNKNOWN", "family": "ENGINE_MANAGED", "expected": { "code": "UNKNOWN", "source": "RIGHT" } },
+    { "id": "right-unknown-is-not-an-off-family", "right": "UNKNOWN", "family": "OFF", "expected": { "code": "UNKNOWN", "source": "RIGHT" } },
+    { "id": "family-unknown", "right": null, "family": "UNKNOWN", "expected": { "code": "UNKNOWN", "source": "FAMILY" } },
+    { "id": "known-right-hides-an-unknown-family", "right": "ENGINE_MANAGED", "family": "UNKNOWN", "expected": { "code": "ENGINE_MANAGED", "source": "RIGHT" } },
+    { "id": "off-right-hides-an-unknown-family", "right": "OFF", "family": "UNKNOWN", "expected": { "code": "OFF", "source": "RIGHT" } }
+  ]
+}

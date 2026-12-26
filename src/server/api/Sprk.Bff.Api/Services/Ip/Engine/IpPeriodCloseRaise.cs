@@ -1,0 +1,120 @@
+using Sprk.Bff.Api.Services.Ip.Renewals;
+
+namespace Sprk.Bff.Api.Services.Ip.Engine;
+
+/// <summary>
+/// spaarke-ip-module-r1, close a renewal period by hand (slice S4): tells the rules engine, after the row was written, that a person closed a period, stated
+/// that it was closed by mistake, or recorded its true outcome. It never throws and never changes the caller's answer; it logs one line with ids and codes.
+/// </summary>
+/// <remarks>
+/// <para><b>What is lost.</b> A raise the engine did not take is an Error (<see cref="FailedCode"/>): the next period, or the statement's Task, waits until the
+/// request is sent again, which raises under the same key, or the engine's daily check finds it. Two answers are not lost: <see cref="IpRaiseOutcomeKind.NoEngine"/>
+/// (no engine, or one that does not take this raise yet) and, for a close only, the refusal <see cref="PeriodNeverRaisedCode"/>, which is final. Every other
+/// refusal counts as lost, whatever its code.</para>
+/// <para><b>Component justification (CLAUDE.md section 11).</b> Existing: <see cref="IpReopenRaise"/>, <see cref="IpReinstatementRaise"/> and
+/// <see cref="IpCreatingActionRaiser"/>. Extension: each is about the right and names no period; the gateway they share is the one extended. Cost of doing
+/// nothing: the next period never starts after a person's close.</para>
+/// </remarks>
+internal static class IpPeriodCloseRaise
+{
+    /// <summary>The code of a raise that was not taken; the reason's own code is logged beside it.</summary>
+    internal const string FailedCode = "ip_period_close.raise_failed";
+
+    internal const string NotWiredCode = "ip_engine.period_close_no_gateway";
+    internal const string FaultCode = "ip_engine.period_close_fault";
+
+    /// <summary>The engine's one final refusal of a close: it never raised this period, so it has nothing to complete and a repeat changes nothing. A statement
+    /// or a true outcome asks for more than a completion, so for them it is a refusal as any other.</summary>
+    internal const string PeriodNeverRaisedCode = "rules.ip_completion.period_never_raised";
+
+    /// <summary>Raises the close that <paramref name="facts"/> record: Paid by another channel completes the period, Not payable has a raise of its own.</summary>
+    internal static Task<IpRaiseOutcome> AfterCloseAsync(
+        Func<IIpRulesEngineGateway?>? resolveGateway, IpPeriodCloseFacts facts, DateTimeOffset occurredAt, ILogger logger)
+    {
+        ArgumentNullException.ThrowIfNull(facts);
+        var raise = new IpPeriodClosedRaise(
+            IpFactReadModel.ContractVersion, facts.RenewalId, facts.RightId, facts.DesignItemId, facts.PeriodNumber, facts.Outcome, facts.DueDate, facts.RecordId, occurredAt);
+        return RaiseAsync(
+            resolveGateway,
+            gateway => raise.Kind == IpPeriodClosedRaise.NotPayableKind
+                ? gateway.RaisePeriodNotPayableAsync(raise, facts.ClosedBy, CancellationToken.None)
+                : gateway.RaisePeriodCompletedAsync(raise, facts.ClosedBy, CancellationToken.None),
+            raise.Kind, raise.RenewalId, raise.RightId, raise.DecisionRecordId, logger);
+    }
+
+    /// <summary>Raises the statement that a period was closed by mistake.</summary>
+    internal static Task<IpRaiseOutcome> AfterStatementAsync(
+        Func<IIpRulesEngineGateway?>? resolveGateway, IpMistakeStatementFacts facts, DateOnly dueDate, DateOnly lastPayableDate, DateTimeOffset occurredAt,
+        Guid actingUserId, ILogger logger)
+    {
+        ArgumentNullException.ThrowIfNull(facts);
+        return RaiseMistakeAsync(
+            resolveGateway,
+            new IpClosedByMistakeRaise(
+                IpFactReadModel.ContractVersion, facts.RenewalId, facts.RightId, facts.DesignItemId, facts.PeriodNumber, facts.RecordId, StatementId: null,
+                OutcomeCode: null, dueDate, lastPayableDate, occurredAt),
+            actingUserId, logger);
+    }
+
+    /// <summary>Raises the true outcome of such a period, also when it is the outcome the period already had.</summary>
+    internal static Task<IpRaiseOutcome> AfterTrueOutcomeAsync(
+        Func<IIpRulesEngineGateway?>? resolveGateway, IpTrueOutcomeFacts facts, DateOnly dueDate, DateOnly lastPayableDate, DateTimeOffset occurredAt, ILogger logger)
+    {
+        ArgumentNullException.ThrowIfNull(facts);
+        return RaiseMistakeAsync(
+            resolveGateway,
+            new IpClosedByMistakeRaise(
+                IpFactReadModel.ContractVersion, facts.RenewalId, facts.RightId, facts.DesignItemId, facts.PeriodNumber, facts.RecordId, facts.StatementId,
+                facts.TrueOutcome, dueDate, lastPayableDate, occurredAt),
+            facts.RecordedBy, logger);
+    }
+
+    /// <summary>Whether the engine still has to be told: anything but taken, no engine, or the one final refusal of a close.</summary>
+    /// <param name="kind">The raise's kind (<see cref="IpPeriodClosedRaise.Kind"/>, <see cref="IpClosedByMistakeRaise.Kind"/>).</param>
+    internal static bool IsLost(string kind, IpRaiseOutcome outcome) => outcome.Kind switch
+    {
+        IpRaiseOutcomeKind.Enqueued or IpRaiseOutcomeKind.AlreadyEnqueued or IpRaiseOutcomeKind.NoEngine => false,
+        IpRaiseOutcomeKind.Refused => outcome.Code != PeriodNeverRaisedCode || kind is not (IpPeriodClosedRaise.CompletedKind or IpPeriodClosedRaise.NotPayableKind),
+        _ => true,
+    };
+
+    private static Task<IpRaiseOutcome> RaiseMistakeAsync(
+        Func<IIpRulesEngineGateway?>? resolveGateway, IpClosedByMistakeRaise raise, Guid actingUserId, ILogger logger) =>
+        RaiseAsync(
+            resolveGateway, gateway => gateway.RaiseClosedByMistakeAsync(raise, actingUserId, CancellationToken.None),
+            raise.Kind, raise.RenewalId, raise.RightId, raise.DecisionRecordId, logger);
+
+    /// <summary>The one path of every raise. The gateway is resolved inside the try, and the request's cancellation never reaches it.</summary>
+    private static async Task<IpRaiseOutcome> RaiseAsync(
+        Func<IIpRulesEngineGateway?>? resolveGateway, Func<IIpRulesEngineGateway, Task<IpRaiseOutcome>> raise, string kind, Guid renewalId, Guid rightId,
+        Guid recordId, ILogger logger)
+    {
+        IpRaiseOutcome? outcome;
+        try
+        {
+            outcome = resolveGateway?.Invoke() is { } gateway
+                ? await raise(gateway).ConfigureAwait(false)
+                : new IpRaiseOutcome(IpRaiseOutcomeKind.Unavailable, NotWiredCode);
+        }
+        catch (Exception)
+        {
+            outcome = null;
+        }
+
+        outcome ??= new IpRaiseOutcome(IpRaiseOutcomeKind.Unavailable, FaultCode);
+        if (IsLost(kind, outcome))
+        {
+            logger.LogError(
+                "[IP-ENGINE] period raise not taken | Kind: {Kind} | RenewalId: {RenewalId} | RightId: {RightId} | RecordId: {RecordId} | Code: {Code} | Reason: {Reason}",
+                kind, renewalId, rightId, recordId, FailedCode, outcome.Code);
+        }
+        else
+        {
+            logger.LogInformation(
+                "[IP-ENGINE] period raise | Kind: {Kind} | RenewalId: {RenewalId} | RightId: {RightId} | RecordId: {RecordId} | Code: {Code}",
+                kind, renewalId, rightId, recordId, outcome.Code);
+        }
+
+        return outcome;
+    }
+}

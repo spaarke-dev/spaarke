@@ -1,7 +1,7 @@
 {
   "schemaVersion": "1.0",
   "catalogId": "US-PAT-MAINT",
-  "description": "Draft - not counsel-verified. US utility patent maintenance fees (35 U.S.C. 41(b), 37 CFR 1.362), authored new by task 206: the legacy set has no maintenance-fee rule. The grant date is the only term fact the series anchors on; it is recorded by the milestone Action US.PAT.GRANTED. A reissue counts from its parent's (the original patent's) grant date, asset.parent.dates.grant, which arrives with the parent link. Codes are proposals; labels are display text only.",
+  "description": "Draft - not counsel-verified. US utility patent maintenance fees (35 U.S.C. 41(b), 37 CFR 1.362), authored new by task 206: the legacy set has no maintenance-fee rule. The grant date is the only term fact the series anchors on; it is recorded by the milestone Action US.PAT.GRANTED. A reissue counts from its parent's (the original patent's) grant date, asset.parent.dates.grant, which arrives with the parent link. US.PAT.MAINT.FEE.NOT_PAYABLE and its label are a proposal of task 405ad: a named person confirms them at the release. Codes are proposals; labels are display text only.",
   "assurance": "authored-draft",
   "actionTypes": [
     {
@@ -14,6 +14,12 @@
     {
       "code": "US.PAT.MAINT.FEE.PAID",
       "label": "Maintenance fee paid",
+      "kind": "completion",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT"] }
+    },
+    {
+      "code": "US.PAT.MAINT.FEE.NOT_PAYABLE",
+      "label": "Maintenance fee not payable",
       "kind": "completion",
       "scope": { "offices": ["US"], "ipTypes": ["PATENT"] }
     },
@@ -33,7 +39,8 @@
         { "outcome": "Completed", "completionAction": "US.PAT.MAINT.FEE.PAID" },
         { "outcome": "Abandoned", "completionAction": "US.PAT.MAINT.FEE.LAPSE_INSTRUCTED" },
         { "outcome": "NotApplicable" }
-      ]
+      ],
+      "notPayableAction": "US.PAT.MAINT.FEE.NOT_PAYABLE"
     },
     {
       "code": "PAT.MAINT.FEE.DISCOUNTED",
@@ -43,7 +50,8 @@
         { "outcome": "Completed", "completionAction": "US.PAT.MAINT.FEE.PAID" },
         { "outcome": "Abandoned", "completionAction": "US.PAT.MAINT.FEE.LAPSE_INSTRUCTED" },
         { "outcome": "NotApplicable" }
-      ]
+      ],
+      "notPayableAction": "US.PAT.MAINT.FEE.NOT_PAYABLE"
     }
   ],
   "referenceCodes": {

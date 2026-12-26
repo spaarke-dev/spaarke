@@ -115,6 +115,17 @@ public sealed class CoreAncestorResolver
     public static bool IsStampedChildEntity(string entityLogicalName) =>
         CoreAncestorTaxonomy.IsStampedChildEntity(entityLogicalName);
 
+    /// <inheritdoc cref="CoreAncestorTaxonomy.CoreCopyColumns"/>
+    public static readonly IReadOnlyDictionary<string, (string Column, string Core)> CoreCopyColumns =
+        CoreAncestorTaxonomy.CoreCopyColumns;
+
+    /// <inheritdoc cref="CoreAncestorTaxonomy.RootRequiredIntermediates"/>
+    public static readonly IReadOnlySet<string> RootRequiredIntermediates = CoreAncestorTaxonomy.RootRequiredIntermediates;
+
+    /// <inheritdoc cref="CoreAncestorTaxonomy.IsCreateStamped(string)"/>
+    public static bool IsCreateStamped(string entityLogicalName) =>
+        CoreAncestorTaxonomy.IsCreateStamped(entityLogicalName);
+
     /// <inheritdoc cref="CoreAncestorTaxonomy.IsStampSourceEntity(string)"/>
     public static bool IsStampSourceEntity(string entityLogicalName) =>
         CoreAncestorTaxonomy.IsStampSourceEntity(entityLogicalName);
