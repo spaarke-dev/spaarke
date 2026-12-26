@@ -6,25 +6,23 @@
 
 | Rule | Where |
 |---|---|
-| A row that names `sprk_source` (any letter case; null or blank too) is rejected at intake, lasting, whether or not the table takes the stamp. Other writer-owned columns are still dropped and replaced | `PlanChunks`, `OriginColumnOf` |
+| A row that names `sprk_source` (any letter case, blanks around it; null or blank value too) is rejected at intake, lasting, whether or not the table takes the stamp. Other writer-owned columns are still dropped and replaced | `PlanChunks`, `OriginColumnOf` |
 | A registry-derived value for it rejects the row with the same code. Not lasting, as for an ownership column proposed by the registry: the source row is not the cause | `ApplyDecision` |
 | The stamp goes on a create only; an update payload never carries the column | `CopyPayload` |
-| On a table that takes the stamp, every read of a stored row compares its origin: the keyed read (bulk and row-by-row sends follow it) and the read that resolves an ambiguous create. Another origin or an empty one rejects the whole row, lasting; it is not filled in | `OriginRefusal`, called by `Classify` and `ReconcileCreatesAsync` |
-| An absent origin the identity cannot read (`run.Read.Includes`) is not "empty": `invariant-derivation-conflict`, column `sprk_source`, not lasting | `OriginRefusal` |
+| On a table that takes the stamp, every read of a stored row compares its origin: the keyed read (bulk and row-by-row sends follow it) and the read that resolves an ambiguous create. Another origin or an empty one rejects the whole row, not lasting (the cause is the stored record); it is not filled in | `OriginRefusal`, called by `Classify` and `ReconcileCreatesAsync` |
+| An absent origin the identity cannot read (`run.Read.Includes`) is not "empty": `invariant-derivation-conflict`, column `sprk_source`, not lasting. After an ambiguous create the row is Failed, outcome unknown, because the create may have landed | `OriginRefusal`, `OriginRefusalAfterCreate` |
 | A table without the column keeps its update as before | `OriginRefusal` (`run.StampSource`) |
 
 A version conflict is not retried within a call; the next run reads the row again and compares again.
 
-A lasting refusal is recorded in the ledger with its chunk, so a later run of the same batch reports it again without reading the row.
-
-When an ambiguous create cannot be confirmed because the origin cannot be read, the row is reported refused although that create may have landed. The chunk is not recorded, so a later run judges it again.
+Only the intake refusal is lasting and recorded in the ledger. A chunk with any other origin refusal, or an unknown outcome, is not recorded, so a later run of the same batch reads and judges the row again.
 
 ## Codes
 
 | Code | Constant | Lasting |
 |---|---|---|
 | `onboarding.origin_column_refused` | `BulkWriteCodes.OriginColumnRefused` | Yes from the source row; no from the registry |
-| `onboarding.stored_origin_differs` | `BulkWriteCodes.StoredOriginDiffers` | Yes |
+| `onboarding.stored_origin_differs` | `BulkWriteCodes.StoredOriginDiffers` | No |
 
 Both are listed in `docs/data-model/onboarding-landing-contract.md`. No report, run handler or other consumer keeps a closed list of bulk writer codes. The onboarding job's mapping loader and table descriptors already refuse a writer-owned column, `sprk_source` included.
 
@@ -40,10 +38,10 @@ Tests: `tests/unit/domain/Dataverse/Bulk/BulkRecordWriterTests.cs`, section "The
 
 | Run | Result |
 |---|---|
-| `Sprk.Bff.Api.Tests`, writer, onboarding, `Domain.Dataverse` and import-batch decision-owner tests | 7115 passed, 0 failed |
+| `Sprk.Bff.Api.Tests`, writer, onboarding, `Domain.Dataverse` and import-batch decision-owner tests | 7118 passed, 0 failed |
 | `Sprk.Onboarding.Job.Tests` | 581 passed, 0 failed, 42 skipped |
 
-Each rule removed once, writer tests only (265 per run):
+Each rule removed once, writer tests only (265 per run, on the first version, before the owner's and the reviewer's changes):
 
 | Removed | Failed |
 |---|---|

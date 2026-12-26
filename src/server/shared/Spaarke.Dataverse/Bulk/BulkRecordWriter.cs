@@ -364,9 +364,9 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
         columns.Where(OwnershipColumns.Contains).Order(StringComparer.Ordinal).FirstOrDefault();
 
     /// <summary>Pure: the first (ordinal order) of <paramref name="columns"/> that names the origin column
-    /// (<see cref="LandingColumns.Source"/>) in any letter case, or null.</summary>
+    /// (<see cref="LandingColumns.Source"/>) in any form (normalised and trimmed, as for the owner), or null.</summary>
     internal static string? OriginColumnOf(IEnumerable<string> columns) =>
-        columns.Where(c => string.Equals(c, LandingColumns.Source, StringComparison.OrdinalIgnoreCase))
+        columns.Where(c => string.Equals(Invariants.ServerOwnedColumnRule.NormalizeColumn(c).Trim(), LandingColumns.Source, StringComparison.Ordinal))
             .Order(StringComparer.Ordinal).FirstOrDefault();
 
     /// <summary>Pure: a chunk id the staging store accepts (<c>^[a-z0-9][a-z0-9_-]{0,79}$</c>).</summary>
@@ -761,10 +761,10 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
     /// <summary>
     /// The refusal of <paramref name="row"/> for the origin <paramref name="stored"/> holds, or null when the table takes no origin
     /// stamp or the stored origin is the one this writer stamps on a create. Judged on every read of a stored row, from the columns of
-    /// that read, whose row version makes an Update conditional. Another origin, or none, is lasting
-    /// (<see cref="BulkWriteCodes.StoredOriginDiffers"/>): the origin is fixed after create, and it is never filled in. An origin
-    /// this identity cannot read is not "none": the answer is the one for any other unread column
-    /// (<see cref="BulkWriteCodes.DerivationConflict"/>, not lasting).
+    /// that read, whose row version makes an Update conditional. Another origin, or none, is
+    /// <see cref="BulkWriteCodes.StoredOriginDiffers"/>, and it is never filled in. An origin this identity cannot read is not "none":
+    /// the answer is the one for any other unread column (<see cref="BulkWriteCodes.DerivationConflict"/>). Neither is lasting: the
+    /// cause is the stored record or a grant, not the source row, so the next run reads and judges the row again.
     /// </summary>
     private static BulkWriteRowResult? OriginRefusal(RunContext run, PreparedRow row, Entity stored)
     {
@@ -789,7 +789,6 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
 
         return Rejected(row, BulkWriteCodes.StoredOriginDiffers, LandingColumns.Source) with
         {
-            IsLasting = true,
             Reason = "The stored record does not hold the origin a load writes, so the load leaves it as it is.",
         };
     }
@@ -1373,7 +1372,7 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
     /// <summary>
     /// Resolves Create rows whose outcome is unknown by a keyed read (review F2): a stored row carrying THIS batch's
     /// <c>sprk_importbatch</c> and the row's key is reported Created (an earlier attempt wrote it), unless its origin is refused
-    /// (<see cref="OriginRefusal"/>); another batch's (or none's) is
+    /// (<see cref="OriginRefusal"/>) or was not read (outcome unknown: the create may have landed); another batch's (or none's) is
     /// rejected <see cref="BulkWriteCodes.RowOwnedByOtherBatch"/>; two stored rows leave the row undecided. Returns the rows no
     /// stored row holds: those were not applied and may be created. A failed read leaves every row unconfirmed (Failed,
     /// outcome unknown) for the next run.
@@ -1401,11 +1400,26 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
                 ? Rejected(row, BulkWriteCodes.OperationUndecided, LandingColumns.SourceId)
                 : !IsThisBatchRow(run, row, matches[0])
                     ? Rejected(row, BulkWriteCodes.RowOwnedByOtherBatch, LandingColumns.ImportBatch)
-                    : OriginRefusal(run, row, matches[0])
+                    : OriginRefusalAfterCreate(run, row, matches[0])
                       ?? new BulkWriteRowResult(row.Index, row.SourceId, BulkWriteRowStatus.Created, Id: matches[0].Id);
         }
 
         return absent;
+    }
+
+    /// <summary><see cref="OriginRefusal"/> of a record found after an ambiguous create. "Rejected" says nothing was written, which is not
+    /// known when the origin was not read: that row is Failed, outcome unknown, like a read that failed.</summary>
+    private static BulkWriteRowResult? OriginRefusalAfterCreate(RunContext run, PreparedRow row, Entity stored)
+    {
+        var refusal = OriginRefusal(run, row, stored);
+        return refusal is not { Code: BulkWriteCodes.DerivationConflict }
+            ? refusal
+            : refusal with
+            {
+                Status = BulkWriteRowStatus.Failed,
+                Code = BulkFaultCodes.OutcomeUnknown,
+                Reason = "A record of this batch holds the key, but its origin was not read, so the create is not confirmed.",
+            };
     }
 
     /// <summary>

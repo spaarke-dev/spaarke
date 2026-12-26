@@ -54,8 +54,7 @@ public sealed record BulkWriteRowResult(
         init => _column = ShownColumnName.Of(value);
     }
 
-    /// <summary>For a <see cref="BulkWriteRowStatus.Rejected"/> row, whether the refusal is lasting: the source row alone causes it (or a
-    /// stored value that is fixed after create, <see cref="BulkWriteCodes.StoredOriginDiffers"/>), so the
+    /// <summary>For a <see cref="BulkWriteRowStatus.Rejected"/> row, whether the refusal is lasting: the source row alone causes it, so the
     /// same row is refused again whatever else changes. False for every other refusal and status: the row can be loaded once the cause is
     /// put right. A chunk with a refusal that is not lasting is not recorded, so the next run judges it again.</summary>
     public bool IsLasting { get; init; }
@@ -205,8 +204,8 @@ public static class BulkWriteCodes
     public const string OriginColumnRefused = "onboarding.origin_column_refused";
 
     /// <summary>On a table that takes the origin stamp, the stored row holding the landing key has another origin than the one this
-    /// writer stamps on a create, or none: rejected, and nothing of the row is written; the stored origin is never filled in. Lasting:
-    /// the origin is fixed after create. An origin the identity cannot read is <see cref="DerivationConflict"/> instead.</summary>
+    /// writer stamps on a create, or none: rejected, and nothing of the row is written; the stored origin is never filled in. Not
+    /// lasting: the cause is the stored record. An origin the identity cannot read is <see cref="DerivationConflict"/> instead.</summary>
     public const string StoredOriginDiffers = "onboarding.stored_origin_differs";
 
     /// <summary>The ledger holds a chunk whose hash differs from the one recomputed from this input; nothing is sent.</summary>

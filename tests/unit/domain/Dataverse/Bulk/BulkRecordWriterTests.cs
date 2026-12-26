@@ -1269,6 +1269,7 @@ public class BulkRecordWriterTests
     [InlineData(LandingColumns.Source, "", false, true)]
     [InlineData(LandingColumns.Source, "   ", true, true)]
     [InlineData("Sprk_Source", 4, false, true)]
+    [InlineData(" sprk_source ", 4, false, true)]
     [InlineData(LandingColumns.Source, 4, false, false)]
     [InlineData(LandingColumns.Source, null, true, false)]
     public async Task WriteAsync_CallerNamesTheOriginColumn_OnlyThatRowIsRefused(string column, object? value, bool update, bool stamped)
@@ -1373,7 +1374,7 @@ public class BulkRecordWriterTests
         refused.Code.Should().Be(BulkWriteCodes.StoredOriginDiffers);
         refused.Column.Should().Be(LandingColumns.Source);
         refused.SourceId.Should().Be("SRC-00001");
-        refused.IsLasting.Should().BeTrue();
+        refused.IsLasting.Should().BeFalse("the cause is the stored record, not the source row");
         registry.Rows.Select(r => (string)r.Row[LandingColumns.SourceId]).Should().NotContain("SRC-00001");
         fake.WriteCounts.Should().NotContainKey("SRC-00001");
         fake.Calls.SelectMany(c => c.Keys).Should().NotContain("SRC-00001");
@@ -1383,28 +1384,33 @@ public class BulkRecordWriterTests
     }
 
     [Fact]
-    public async Task WriteAsync_RefusalForTheStoredOrigin_IsRecordedAndReportedAgainWithoutASend()
+    public async Task WriteAsync_RefusalForTheStoredOrigin_IsNotRecorded_AndTheRowIsUpdatedOnceTheOriginIsRight()
     {
         var fake = new FakeDataverse();
         fake.Existing("SRC-00000", OriginOf(0));
         var ledger = new InMemoryBulkWriteLedger();
         var request = Request(Rows(1));
 
-        await NewWriter(fake, ledger: ledger).WriteAsync(request);
+        var first = await NewWriter(fake, ledger: ledger).WriteAsync(request);
+
+        first.Rows.Single().Code.Should().Be(BulkWriteCodes.StoredOriginDiffers);
+        first.Rows.Single().IsLasting.Should().BeFalse();
+        (await ledger.ReadAsync(BatchId, Table)).Should().BeEmpty();
+        fake.Calls.Should().BeEmpty();
+
+        fake.EditByUser("SRC-00000", LandingColumns.Source, new OptionSetValue(LandingColumns.SourceMigrationValue));
         var again = await NewWriter(fake, ledger: ledger).WriteAsync(request);
 
+        again.Rows.Single().Status.Should().Be(BulkWriteRowStatus.Updated);
         (await ledger.ReadAsync(BatchId, Table)).Should().ContainSingle();
-        again.Rows.Single().Code.Should().Be(BulkWriteCodes.StoredOriginDiffers);
-        again.Rows.Single().IsLasting.Should().BeTrue();
-        fake.Calls.Should().BeEmpty();
     }
 
     [Theory]
-    [InlineData(null, BulkWriteCodes.DerivationConflict, false)] // not read: not taken as empty
-    [InlineData("other table", BulkWriteCodes.DerivationConflict, false)]
-    [InlineData("own", BulkWriteCodes.StoredOriginDiffers, true)] // read and empty
-    [InlineData("team", BulkWriteCodes.StoredOriginDiffers, true)]
-    public async Task WriteAsync_AbsentSecuredOrigin_IsEmptyOnlyWhenAProfileGrantsRead(string? grant, string code, bool lasting)
+    [InlineData(null, BulkWriteCodes.DerivationConflict)] // not read: not taken as empty
+    [InlineData("other table", BulkWriteCodes.DerivationConflict)]
+    [InlineData("own", BulkWriteCodes.StoredOriginDiffers)] // read and empty
+    [InlineData("team", BulkWriteCodes.StoredOriginDiffers)]
+    public async Task WriteAsync_AbsentSecuredOrigin_IsEmptyOnlyWhenAProfileGrantsRead(string? grant, string code)
     {
         var fake = new FakeDataverse { SecuredGrant = grant };
         fake.Columns[LandingColumns.Source] = SourceColumn(0, 1, 2, 3, 4) with { IsSecured = true };
@@ -1417,9 +1423,9 @@ public class BulkRecordWriterTests
         refused.Status.Should().Be(BulkWriteRowStatus.Rejected);
         refused.Code.Should().Be(code);
         refused.Column.Should().Be(LandingColumns.Source);
-        refused.IsLasting.Should().Be(lasting);
+        refused.IsLasting.Should().BeFalse();
         fake.Calls.Should().BeEmpty();
-        (await ledger.ReadAsync(BatchId, Table)).Should().HaveCount(lasting ? 1 : 0);
+        (await ledger.ReadAsync(BatchId, Table)).Should().BeEmpty();
     }
 
     [Fact]
@@ -1474,8 +1480,33 @@ public class BulkRecordWriterTests
         var refused = result.Rows.Single();
         refused.Status.Should().Be(BulkWriteRowStatus.Rejected);
         refused.Code.Should().Be(BulkWriteCodes.StoredOriginDiffers);
-        refused.IsLasting.Should().BeTrue();
+        refused.IsLasting.Should().BeFalse();
         fake.WriteCounts.Should().NotContainKey("SRC-00000");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WriteAsync_AmbiguousCreateFindsARowWhoseOriginIsNotRead_OutcomeUnknownAndNotRecorded(bool rowByRow)
+    {
+        var fake = new FakeDataverse { BulkUnsupported = rowByRow, SecuredGrant = null };
+        fake.Columns[LandingColumns.Source] = SourceColumn(0, 1, 2, 3, 4) with { IsSecured = true };
+        fake.AfterKeyedRead = () =>
+        {
+            fake.AfterKeyedRead = null;
+            fake.Existing("SRC-00000", OriginOf(null));
+        };
+        var ledger = new InMemoryBulkWriteLedger();
+
+        var result = await NewWriter(fake, ledger: ledger).WriteAsync(Request(Rows(1)));
+
+        fake.KeyedReads.Should().HaveCount(2, "the ambiguous create is resolved by reading again");
+        var unknown = result.Rows.Single();
+        unknown.Status.Should().Be(BulkWriteRowStatus.Failed, "a rejection would say that nothing was written");
+        unknown.Code.Should().Be(BulkFaultCodes.OutcomeUnknown);
+        unknown.Column.Should().Be(LandingColumns.Source);
+        unknown.Reason.Should().NotBeNullOrEmpty();
+        (await ledger.ReadAsync(BatchId, Table)).Should().BeEmpty();
     }
 
     [Fact]
