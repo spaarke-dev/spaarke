@@ -1,6 +1,6 @@
 # Current Task State — `spaarkeai-word-add-in-r1`
 
-> **Last Updated**: 2026-12-24 (by context-handoff). CURRENT state only, rewritten each checkpoint. Standing directives: project `CLAUDE.md`. History: git log.
+> **Last Updated**: 2026-12-25 (by context-handoff). CURRENT state only, rewritten each checkpoint. Standing directives: project `CLAUDE.md`. History: git log.
 
 ## Quick Recovery (READ THIS FIRST)
 
@@ -9,7 +9,7 @@
 | **Task** | None active. 170 done (PR #4680, merge 86ba777edd). 169 waits for an Acme update |
 | **Step** | 170 closed out; not yet on dev |
 | **Status** | waiting (Acme update; owner answers) |
-| **Next Action** | 169: when the Release coordinator reports an Acme update containing #4462, #4488, #4515, #4569, time one save and one Change there (approved; made-up email through the API), then ask about option A. Open question to the owner (2026-12-25): count, read only, the stored demo welcome emails on dev (details in the private 170 review note) |
+| **Next Action** | 169: when the Release coordinator reports an Acme update containing #4462, #4488, #4515, #4569, time one save and one Change there (approved; made-up email through the API), then ask about option A. |
 
 PR #4605 (shared UI library in the add-in build paths) is merged, 36e1782103. The dev add-ins are LIVE at master 95ed14b0dc since 2026-12-24 13:45Z (run 51597106896; Release coordinator: all 65 files match the build; rollback 6cca022eba). Not checked in Outlook or Word; the owner can check the Email tab after reopening the pane (.md attachment; remove a file during upload, then Send).
 
@@ -36,6 +36,7 @@ Local tests on this PC: check that no other session runs `Spaarke.ArchTests` bef
 7. #4453 item 2: tell the user when the first "already saved?" check fails? (recommended: message + Retry, saving still possible)
 
 ## Owner decisions
+- 2026-12-25 ("Leave them", 170 follow-up): the older stored emails on dev stay unchanged; closed, do not ask again (private 170 review note).
 - 2026-12-25 ("Yes all three", 170): Quick Save uses a suggestion only when the engine would file by itself; every task found in a sent message waits for approval; the demo welcome email is stored without its password and kept out of AI.
 - 2026-12-24 ("Yes, sent too", 170): the AI also reads the text of sent HTML emails; undated follow-ups found there become tasks without approval, as for plain-text sent emails.
 - 2026-12-23 ("Yes both merges"): merge our own PRs without asking when checks are green, the test logs show no failure, and uac-r2 agrees at the exact head where access, ownership, roles or BFF authorization are touched. Fix a failing test that still matters in the same PR; delete one whose subject is gone, with the reason. Deploys, dev data and test emails still need a separate yes.
