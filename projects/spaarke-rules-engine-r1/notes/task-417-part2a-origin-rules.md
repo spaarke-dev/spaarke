@@ -55,4 +55,6 @@ Each rule removed once, writer tests only (265 per run):
 | Comparison on the read after an ambiguous create | 4 |
 | Unread-origin branch | 2 |
 
-ArchTests were not run.
+Complete unit tests and ArchTests: the pull request's checks.
+
+Publish size (BFF hygiene §10, NFR-01): merge base `48acf2a16c` 45.44 MB, branch `5e533a558f` 45.44 MB, **+0.00 MB** (185 files both). `dotnet publish -c Release`, framework-dependent linux-x64, `Compress-Archive -CompressionLevel Optimal`, PDBs included, each side from a fresh worktree. `dotnet list package --vulnerable --include-transitive`: no vulnerable packages.
