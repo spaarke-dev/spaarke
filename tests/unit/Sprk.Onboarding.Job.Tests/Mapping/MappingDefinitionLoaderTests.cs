@@ -142,8 +142,19 @@ public sealed class MappingDefinitionLoaderTests : IDisposable
     [InlineData("values: { PEND: 1,", "values: { PEND: 1,\n        \"\\u00A0DONE\": 3,", "DONE", "This source value has white space around it")]
     [InlineData("values: { PAT: Patent,", "values: { PAT: Patent,\n        pat: Patent,", "pat: Patent", "in another case, and the list has 'ignoreCase: true'.")]
     [InlineData("values: { PAT: Patent,", "values: { \u00C9T: Patent,\n        \u00E9t: Patent,", "\u00E9t: Patent", "in another case, and the list has 'ignoreCase: true'.")]
+    [InlineData("values: { PEND: 1,", "values: { PEND: 1,\n        \"\": 3,", "\"\": 3", "A code list has no entry for the empty text")]
     [InlineData("in: [TM]", "in: [TM,\n          ' SM']", "' SM'", "This source value has white space around it")]
     [InlineData("notIn: [DELETED, 9]", "notIn: [DELETED,\n          \"9\\t\"]", "\"9", "This source value has white space around it")]
+    // Code lists: the list exists, fits the column it fills, and names no parent.
+    [InlineData("sprk_highpriority: { fn: parse_bool, args: [URGENT, { const: [Y, 1] }, { const: [N, 0] }] }", "statuscode: { fn: code_list, args: [STATE, { const: states }] }", "const: states", "The definition has no code list 'states'.")]
+    [InlineData("sprk_highpriority: { fn: parse_bool, args: [URGENT, { const: [Y, 1] }, { const: [N, 0] }] }", "sprk_billingstatus: { fn: code_list, args: [STATE, { const: status }] }", "sprk_billingstatus", "The code list 'status' is not for the column 'sprk_billingstatus' of the table 'sprk_matter'.")]
+    [InlineData("sprk_eventname: { fn: copy, args: [ACTION] }", "statuscode: { fn: code_list, args: [ACTION, { const: status }] }", "const: status }]", "The code list 'status' is not for the column 'statuscode' of the table 'sprk_event'.")]
+    [InlineData("sprk_highpriority: { fn: parse_bool, args: [URGENT, { const: [Y, 1] }, { const: [N, 0] }] }", "sprk_highpriority: { fn: code_list, args: [URGENT, { const: matter_type }] }", "sprk_highpriority", "The code list 'matter_type' is not for the column 'sprk_highpriority'")]
+    [InlineData("sprk_highpriority: { fn: parse_bool, args: [URGENT, { const: [Y, 1] }, { const: [N, 0] }] }", "sprk_practicearea: { fn: code_list, args: [AREA, { const: matter_type }] }", "sprk_practicearea", "The code list 'matter_type' is not for the column 'sprk_practicearea'")]
+    [InlineData("sprk_highpriority: { fn: parse_bool, args: [URGENT, { const: [Y, 1] }, { const: [N, 0] }] }", "statuscode: { fn: code_list, args: [STATE, status] }", "[STATE, status]", "argument 2, the list's name, must be a constant text")]
+    [InlineData("sprk_highpriority: { fn: parse_bool, args: [URGENT, { const: [Y, 1] }, { const: [N, 0] }] }", "statuscode: { fn: code_list, args: [{ const: a }, { const: status }] }", "const: a", "argument 1 must be a source column")]
+    [InlineData("fn: parent_key, args: [CLIENT_ID]", "fn: code_list, args: [CLIENT_ID, { const: status }]", "sprk_assignedlawfirm1", "The function 'code_list' gives a code, not the name of a parent")]
+    [InlineData("fn: lower, args: [ATTORNEY]", "fn: code_list, args: [ATTORNEY, { const: status }]", "[ATTORNEY", "The function 'code_list' gives a code, not the name of a parent")]
     // The source.
     [InlineData("system: legacy-ipms", "system: Legacy IPMS", "Legacy IPMS", "The source system must be a code of lower-case letters, digits and hyphens")]
     public void Load_OneMistake_ReportsItsLineAndReason(string text, string replacement, string marker, string reason)
@@ -154,9 +165,23 @@ public sealed class MappingDefinitionLoaderTests : IDisposable
     }
 
     [Fact]
+    public void Load_CodeListsForTheirColumns_AreARuleOfTheField()
+    {
+        var yaml = MappingFixture.With(
+            "sprk_highpriority: { fn: parse_bool, args: [URGENT, { const: [Y, 1] }, { const: [N, 0] }] }",
+            "statuscode: { fn: code_list, args: [STATE, { const: status }] }\n        sprk_mattertype: { fn: code_list, args: [TYPE, { const: matter_type }] }");
+
+        var result = _fixture.Loader.Load(yaml);
+
+        result.Errors.Should().BeEmpty();
+        result.Definition!.Entities.Single(entity => entity.Name == "patents").Fields
+            .Where(field => field.Rule.Function == "code_list").Select(field => field.Column).Should().Equal("sprk_mattertype", "statuscode");
+    }
+
+    [Fact]
     public void Load_CodeListKeys_AreFoundByTheListsOwnComparison()
     {
-        var yaml = MappingFixture.With("values: { PEND: 1,", "values: { PEND: 1, pend: 3, 1.0: 4, \"\": 5,");
+        var yaml = MappingFixture.With("values: { PEND: 1,", "values: { PEND: 1, pend: 3, 1.0: 4,");
 
         var result = _fixture.Loader.Load(yaml);
 

@@ -8,8 +8,8 @@ Owner decision for this task: no Connect contract and no `Sprk.Connect.*` code. 
 
 | Piece | File (`Services/Rules/Connectors/`) |
 |---|---|
-| Shared shape task 503 (TSDR) reuses | `ConnectorContracts.cs`, `ConnectorPoller.cs`, `ConnectorCursor.cs`, `WatchedRightReader.cs` |
-| ODP | `Odp/OdpClient.cs`, `Odp/OdpEventMapper.cs`, `Odp/OdpPollerService.cs`, `Odp/OdpPollerJob.cs`, `Odp/OdpPollerOptions.cs`, `Odp/OdpPollerSwitch.cs` |
+| Shared with TSDR (task 503) | `ConnectorContracts.cs`, `ConnectorPoller.cs`, `ConnectorCursor.cs`, `WatchedRightReader.cs`; since task 503 also `ConnectorClient.cs`, `ConnectorOptions.cs`, `ConnectorSignal.cs`, `ConnectorSwitch.cs`, `ConnectorPollService.cs`, `ConnectorPollJob.cs` |
+| ODP | `Odp/OdpClient.cs`, `Odp/OdpEventMapper.cs`, `Odp/OdpPollerJob.cs`, `Odp/OdpPollerOptions.cs` |
 | Registration | `Infrastructure/DI/RulesModule.Connectors.cs` |
 
 ## Switches (all must allow a poll)
@@ -53,7 +53,7 @@ are not read. None of these is an office quota.
 
 Held in `ITenantCache` with no expiry (the existing watermark precedent, `RecordSyncJob`). No Dataverse column or table.
 
-- Per right and application number (kept as a hash): the first window start and the set of events the intake has taken; and the keys of unmapped events already counted.
+- Per right, kept under its id with the number's hash inside the value: the first window start and the set of events the intake has taken; and the keys of unmapped events already counted.
 - Per connector: the resume point, the 429 wait, and the unmapped-codes list.
 
 **A corrected number** starts its own window, so its events are offered even when the earlier number had one with the same code and date:
@@ -62,7 +62,7 @@ Held in `ITenantCache` with no expiry (the existing watermark precedent, `Record
   joins it as a second source. It stays open: nothing is confirmed without a person.
 - When a person had already dismissed that candidate, or changed it to another code or date, the new event joins it and nobody is asked again.
   The run then counts it (`decidedForEarlierNumber`), logs the right and candidate ids and is not successful. Once per event.
-- A number set back to the earlier one finds its old cursor: nothing already taken is offered again.
+- A number set back to the earlier one starts a new window. What was already taken is offered again and changes nothing: its candidate cites it.
 
 A flushed cache restarts each window; the intake's candidate key and source reference stop duplicates.
 
@@ -72,7 +72,7 @@ right's first window.
 ## Unmapped codes
 
 A candidate needs an Action code, so an event the signal map does not place cannot become one. Each such code is kept per connector
-(`ConnectorCursorStore.ReadUnmappedAsync`): the office code, the number of events (each counted once), the first and last day a run met it,
+(`ConnectorCursorStore.ReadUnmappedAsync`): the office code, the number of events (each counted once while the right keeps its number), the first and last day a run met it,
 and the kinds of right (IP type and filing type code) it was not placed for. No right id and no number. At most 200 codes. A warning is
 logged when a code is new to the list; a code leaves the list once it maps for every kind of right it was listed for.
 
@@ -94,14 +94,14 @@ Each type carries the three answers in its doc comment or is covered here.
 
 | New surface | Existing | Why not extend | Cost of doing nothing |
 |---|---|---|---|
-| `OdpPollerJob`, `OdpPollerService` | Other rules-engine sweeps (ADR-036 jobs) | None polls an outside feed | No automatic US patent docketing (FR-30) |
+| `OdpPollerJob`, `ConnectorPollJob`, `ConnectorPollService` | Other rules-engine sweeps (ADR-036 jobs) | None polls an outside feed | No automatic US patent docketing (FR-30) |
 | `ConnectorPoller`, `ConnectorContracts` | `OfficeNoticeProcessor` handles one email | No cursor or back-off to extend | 503 copies the loop and the rules drift |
 | `ConnectorCursorStore` | `RecordSyncJob` watermark, per-instance job cursors | A per-instance cursor is lost on restart | Every poll resubmits whole histories |
 | `WatchedRightReader` | `IpRightNumberMatcher` (one printed number), `IpFactSource` (one right) | Neither lists rights | Nothing to ask the office about |
-| `OdpClient` | No patent office client | None | Cannot read the feed |
-| `OdpEventMapper` | `SignalMapResolver` (used unchanged) | It reads no office response | Events cannot become signals |
-| `OdpPollerSwitch` | `MissSweepSwitch` | Another area's file and switch | The declared kill switch would do nothing |
-| `OdpPollerOptions` | No options for a feed | None | No ships-off flag or limits |
+| `OdpClient`, `ConnectorClient` | No patent office client | None | Cannot read the feed |
+| `OdpEventMapper`, `ConnectorSignal` | `SignalMapResolver` (used unchanged) | It reads no office response | Events cannot become signals |
+| `ConnectorSwitch` | `MissSweepSwitch` | Another area's file and switch | The declared kill switch would do nothing |
+| `OdpPollerOptions`, `ConnectorOptions` | No options for a feed | None | No ships-off flag or limits |
 
 ## To confirm against the live service (task 704, with the owner's key)
 

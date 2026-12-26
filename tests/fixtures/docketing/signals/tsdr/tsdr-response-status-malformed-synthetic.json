@@ -1,0 +1,13 @@
+{
+  "trademarks": [
+    {
+      "status": { "serialNumber": 99000001 },
+      "prosecutionHistory": [
+        { "entryNumber": 4, "entryCode": "SYN2", "entryDate": "2026-09-30T04:00:00.000+0000", "entryDesc": "NON-FINAL ACTION E-MAILED" },
+        { "entryNumber": 3, "entryCode": "SYN4", "entryDate": "2026-09-30T04:00:00.000+0000" },
+        { "entryNumber": 2, "entryDate": "2026-09-30T04:00:00.000+0000", "entryDesc": "FINAL REFUSAL E-MAILED" },
+        { "entryNumber": 1, "entryCode": "SYN5", "entryDate": "30/09/2026", "entryDesc": "PUBLISHED FOR OPPOSITION" }
+      ]
+    }
+  ]
+}

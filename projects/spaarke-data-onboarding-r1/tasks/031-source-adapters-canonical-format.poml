@@ -4,7 +4,7 @@
     <title>Source adapters and canonical import format</title>
     <phase>2 Mapping, validation and lineage</phase>
     <gate>startable after 030</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Creates new C# code (four adapters, extract and profile stages, a generator) and tests in the job project; 6+ steps.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -134,7 +134,10 @@
     <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
   </acceptance-criteria>
 
-  <notes>No seeding proof requested (adapter behaviour; a silent failure is caught by the validation report and the known-answer runs in 039). Task 051 (crosswalk profiling) plugs in as another `IProfileContributor`; task 034 copies every profile section into the validation report under `profile.{section}`. XML exports (design §6.5) are not in FR-12's list and are out of scope.</notes>
+  <notes>No seeding proof requested (adapter behaviour; a silent failure is caught by the validation report and the known-answer runs in 039). Task 051 (crosswalk profiling) plugs in as another `IProfileContributor`; task 034 copies every profile section into the validation report under `profile.{section}`. XML exports (design §6.5) are not in FR-12's list and are out of scope.
+Completed 2026-12-26: 707869c5d1, 1dcbc19bd3, 795682255c, the review fixes and 43fad6dcfe, in master with PR #4726 (2b99622153). uac-r2 AGREE at 43fad6dcfe. One adversarial pass, its findings fixed. Complete run at 8ecfdfe806: 0 failed; at 43fad6dcfe all PR checks clean, job tests 988 passed on Linux with the Blob store tests.
+Known limits: a late summary of an older run can replace a newer one for a moment (034's condition refuses it); the unpacked size of an xlsx is not capped; a number format whose first section is no date gives the serial number. Unproven: the `sql` source in CI, Entra sign-in and Azure SQL (task 022). Design and decisions: notes/031-stages-design.md, notes/031-adapters-brief.md, notes/031-sql-adapter.md.
+rework: fix-round-2 task 031</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
