@@ -1,5 +1,5 @@
 /**
- * TimelineComposeBox.attachments.test.tsx (#3931, #3930, #4522)
+ * TimelineComposeBox.attachments.test.tsx (#3931, #3930, #4522, #4687)
  *
  * The compose box's files and its audience:
  *   - an attach option shows only when the host passed its handler; with neither there is no attach control;
@@ -8,10 +8,11 @@
  *   - a file the send reports as not attached stays, marked and named; a send that throws keeps everything;
  *   - a message with files and no text sends only where the host allows it;
  *   - a sent email keeps its uploads (its attachment row names them), a sent Message discards them;
- *   - with `hideRecipients` no recipient is shown, required or sent.
+ *   - with `hideRecipients` no recipient is shown, required or sent;
+ *   - the timeline's box sends a Message into the conversation, or an email where the conversation holds only email.
  */
 import * as React from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
 import { TimelineComposeBox } from '../subcomponents/TimelineComposeBox';
@@ -288,21 +289,50 @@ describe('TimelineComposeBox — hideRecipients (#4522)', () => {
   });
 });
 
-describe('CommunicationTimeline — attachments reach the email send', () => {
+describe('CommunicationTimeline — what its compose box sends (#4687)', () => {
+  const EMAIL = 100000000;
+  const MESSAGE = 100000004;
   const ok = (body: unknown) => ({ ok: true, json: async () => body }) as unknown as Response;
+  const row = (id: string, communicationType: number) => ({
+    messageId: id,
+    body: 'Hello',
+    bodyFormat: 100000000,
+    communicationType,
+    from: 'alice@example.com',
+    subject: null,
+    to: [],
+    direction: 100000000,
+    sentBy: null,
+    sentByName: null,
+    sentAt: '2026-12-26T10:00:00Z',
+    createdOn: '2026-12-26T10:00:00Z',
+    inReplyTo: null,
+    privilege: 100000000,
+    isInternalOnly: false,
+    isPrivate: false,
+    attachments: [],
+  });
+  const NOT_STORED = [{ documentId: 'doc-1', fileName: 'terms.pdf', reason: 'ATTACHMENT_NOT_STORED' }];
 
-  function renderTimeline(props: Partial<CommunicationTimelineProps>) {
+  /** `reads` are the answers to the thread reads, in order; the last one repeats. */
+  function renderTimeline(
+    reads: Array<number[] | Error>,
+    props: Partial<CommunicationTimelineProps> = {},
+    sendResult: Record<string, unknown> = { communicationId: 'c1' }
+  ) {
     const sends: Array<Record<string, unknown>> = [];
+    let read = 0;
     const authenticatedFetch = throwingAuthenticatedFetch(async (url: string, init?: RequestInit) => {
       if (url.includes('/send')) {
         sends.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
-        return ok({
-          communicationId: 'c1',
-          attachmentsNotAttached: [{ documentId: 'doc-1', fileName: 'terms.pdf', reason: 'ATTACHMENT_NOT_STORED' }],
-        });
+        return ok(sendResult);
       }
       if (url.includes('/unread-count')) return ok({ threadId: 't1', since: null, unreadCount: 0 });
-      return ok({ threadId: 't1', name: null, messages: [], count: 0 });
+      const answer = reads[Math.min(read, reads.length - 1)];
+      read += 1;
+      if (answer instanceof Error) throw answer;
+      const messages = answer.map((type, n) => row(`m${n}`, type));
+      return ok({ threadId: 't1', name: null, messages, count: messages.length });
     });
     const all = { threadId: 't1', pollIntervalMs: 100000, authenticatedFetch, ...props } as CommunicationTimelineProps;
     render(
@@ -313,19 +343,107 @@ describe('CommunicationTimeline — attachments reach the email send', () => {
     return sends;
   }
 
-  it('passes the upload handler down, posts the document id, and shows a file that was not attached', async () => {
-    const { onUploadLocalAttachment } = buildUpload();
-    const sends = renderTimeline({ onUploadLocalAttachment });
+  const poll = async () => {
+    fireEvent.focus(window);
     await flush();
+  };
+  const subject = () => screen.findByPlaceholderText('Subject');
+
+  async function writeAndSend(text: string) {
+    fireEvent.change(await subject(), { target: { value: 'Terms' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to plain text' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message body' }), { target: { value: text } });
+    await clickSend();
+  }
+
+  it.each([
+    ['only Messages', [MESSAGE, MESSAGE]],
+    ['Messages and email', [EMAIL, MESSAGE]],
+    ['nothing yet', []],
+  ])('sends a Message into a conversation that holds %s', async (_name, types) => {
+    const associations = [{ entityType: 'sprk_matter', entityId: 'matter-1' }];
+    const sends = renderTimeline([types], { associations, archiveToSpe: true });
+    await subject();
+    expect(screen.queryByRole('group', { name: 'To' })).toBeNull();
+    expect(screen.getByText('This message goes to everyone in this conversation.')).toBeInTheDocument();
+
+    await writeAndSend('Agreed.');
+
+    expect(sends).toHaveLength(1);
+    expect(sends[0]).toMatchObject({
+      communicationType: 'Message',
+      threadId: 't1',
+      to: [],
+      subject: 'Terms',
+      body: 'Agreed.',
+      archiveToSpe: false,
+    });
+    expect(sends[0].associations).toBeUndefined();
+  });
+
+  it('sends an email, to its recipients, in a conversation that holds only email', async () => {
+    const associations = [{ entityType: 'sprk_matter', entityId: 'matter-1' }];
+    const sends = renderTimeline([[EMAIL]], { associations });
+    await subject();
+    expect(screen.getByRole('group', { name: 'To' })).toBeInTheDocument();
+
+    await writeAndSend('Agreed.');
+
+    expect(sends[0]).toMatchObject({ communicationType: 'Email', to: ['alice@example.com'], associations });
+    expect(sends[0].threadId).toBeUndefined();
+  });
+
+  it('keeps a half-written email an email when a Message arrives', async () => {
+    const sends = renderTimeline([[EMAIL], [EMAIL, MESSAGE]]);
+    fireEvent.change(await subject(), { target: { value: 'Draft' } });
+    await poll();
+    expect(screen.getAllByText('Hello')).toHaveLength(2);
+    expect(screen.getByRole('group', { name: 'To' })).toBeInTheDocument();
+    await writeAndSend('Agreed.');
+    expect(sends[0].communicationType).toBe('Email');
+  });
+
+  it('offers no compose box until the conversation could be read', async () => {
+    renderTimeline([new Error('offline'), [MESSAGE]]);
+    await flush();
+    expect(screen.queryByRole('button', { name: 'Send' })).toBeNull();
+    await poll();
+    expect(await screen.findByText('This message goes to everyone in this conversation.')).toBeInTheDocument();
+  });
+
+  it('attaches to a Message only when the host says so, sends a file without text, and discards its upload', async () => {
+    const { onUploadLocalAttachment, discards } = buildUpload();
+    const sends = renderTimeline([[MESSAGE]], { onUploadLocalAttachment, messageAttachmentsEnabled: true });
+    fireEvent.change(await subject(), { target: { value: 'Terms' } });
     await pick(pdf('terms.pdf'));
     await screen.findByText('terms.pdf');
-    const to = screen.getByRole('textbox', { name: 'To' });
-    fireEvent.change(to, { target: { value: 'alice@example.com' } });
-    fireEvent.blur(to);
-    fireEvent.change(screen.getByPlaceholderText('Subject'), { target: { value: 'Terms' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Switch to plain text' }));
-    fireEvent.change(screen.getByRole('textbox', { name: 'Message body' }), { target: { value: 'Attached.' } });
     await clickSend();
+    expect(sends[0]).toMatchObject({ communicationType: 'Message', body: '', attachmentDocumentIds: ['doc-1'] });
+    expect(discards[0]).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers no attach control on a Message without the flag, but does on an email', async () => {
+    const { onUploadLocalAttachment } = buildUpload();
+    renderTimeline([[MESSAGE]], { onUploadLocalAttachment });
+    await subject();
+    expect(screen.queryByRole('button', { name: 'Attach' })).toBeNull();
+    cleanup();
+    renderTimeline([[EMAIL]], { onUploadLocalAttachment });
+    await subject();
+    expect(screen.getByRole('button', { name: 'Attach' })).toBeInTheDocument();
+  });
+
+  it.each([
+    ['an email', [EMAIL]],
+    ['a Message', [MESSAGE]],
+  ])('shows a file that %s was sent without', async (_name, types) => {
+    const { onUploadLocalAttachment } = buildUpload();
+    const props = { onUploadLocalAttachment, messageAttachmentsEnabled: true };
+    const sends = renderTimeline([types], props, { communicationId: 'c1', attachmentsNotAttached: NOT_STORED });
+    await subject();
+    await pick(pdf('terms.pdf'));
+    await screen.findByText('terms.pdf');
+    await writeAndSend('Attached.');
 
     expect(sends[0].attachmentDocumentIds).toEqual(['doc-1']);
     expect(await screen.findByText(/Sent, but not attached: terms\.pdf/)).toBeInTheDocument();
@@ -333,8 +451,8 @@ describe('CommunicationTimeline — attachments reach the email send', () => {
   });
 
   it('shows no attach control when the host passes no handler', async () => {
-    renderTimeline({});
-    await flush();
+    renderTimeline([[EMAIL]]);
+    await subject();
     expect(screen.queryByRole('button', { name: /attach/i })).toBeNull();
   });
 });

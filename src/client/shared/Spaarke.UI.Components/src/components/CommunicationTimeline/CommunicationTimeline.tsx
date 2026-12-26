@@ -53,6 +53,7 @@ import { UnreadIndicator } from './subcomponents/UnreadIndicator';
 import { ThreadGroup } from './subcomponents/ThreadGroup';
 import { TimelineComposeBox, type ITimelineSendPayload } from './subcomponents/TimelineComposeBox';
 import { sendTimelineMessage } from '../../services/communicationTimelineApi';
+import type { SendCommunicationOptions, SendMessageResult } from '../../services/communicationApi';
 import { quoteBody } from '../../utils/quoteBody';
 import { BODY_FORMAT_HTML, BODY_FORMAT_PLAIN_TEXT } from './CommunicationTimeline.types';
 import type {
@@ -61,6 +62,7 @@ import type {
   CommunicationTimelineRegardingModeProps,
   CommunicationTimelineThreadModeProps,
   RegardingThreadGroup,
+  TimelineChannelType,
   TimelineMessage,
 } from './CommunicationTimeline.types';
 
@@ -174,6 +176,7 @@ const ThreadModeCommunicationTimeline: React.FC<CommunicationTimelineThreadModeP
     threadIsPrivate,
     onUploadLocalAttachment,
     onLookupRecord,
+    messageAttachmentsEnabled,
     associations,
     sendMode,
     archiveToSpe,
@@ -185,6 +188,12 @@ const ThreadModeCommunicationTimeline: React.FC<CommunicationTimelineThreadModeP
 
   const styles = useStyles();
   const [state, dispatch] = React.useReducer(communicationTimelineReducer, initialTimelineState);
+
+  // What the compose box sends (#4687): a Message into this conversation, or an email when the conversation holds only
+  // email. Decided once, from the thread's first load, so a message that arrives later never changes what a half-written
+  // reply is. Until then there is no compose box.
+  const [reply, setReply] = React.useState<{ threadId: string; channel: TimelineChannelType } | undefined>();
+  const replyChannel = reply?.threadId === threadId ? reply.channel : undefined;
 
   // Effective compose-box prefill (task 063) — seeded from the host-supplied
   // `prefill` prop, and re-synced whenever ITS primitive fields change
@@ -224,15 +233,20 @@ const ThreadModeCommunicationTimeline: React.FC<CommunicationTimelineThreadModeP
   // `dispatch` from `useReducer` is referentially stable across renders (React
   // contract, same as `useState`'s setter), so these callbacks can safely
   // omit it from their dependency arrays without a ref indirection.
-  const handleMessages = React.useCallback((incoming: TimelineMessage[], isInitialLoad: boolean) => {
-    // Initial load (mount OR threadId change) REPLACES; delta ticks MERGE. Prevents
-    // a thread switch from unioning the new thread's messages into the prior thread's
-    // (RB R3 UAT 2026-07-28). Mirrors ConversationView.handleMessages.
-    const action: CommunicationTimelineAction = isInitialLoad
-      ? { type: 'SET_THREAD', messages: incoming }
-      : { type: 'MERGE_POLL', messages: incoming };
-    dispatch(action);
-  }, []);
+  const handleMessages = React.useCallback(
+    (incoming: TimelineMessage[], isInitialLoad: boolean) => {
+      // Initial load (mount OR threadId change) REPLACES; delta ticks MERGE. Prevents
+      // a thread switch from unioning the new thread's messages into the prior thread's
+      // (RB R3 UAT 2026-07-28). Mirrors ConversationView.handleMessages.
+      const action: CommunicationTimelineAction = isInitialLoad
+        ? { type: 'SET_THREAD', messages: incoming }
+        : { type: 'MERGE_POLL', messages: incoming };
+      dispatch(action);
+      const onlyEmail = incoming.length > 0 && incoming.every(m => m.channelType === 'email');
+      setReply(prev => (prev?.threadId === threadId ? prev : { threadId, channel: onlyEmail ? 'email' : 'message' }));
+    },
+    [threadId]
+  );
 
   const handleUnread = React.useCallback((unreadCount: number) => {
     dispatch({ type: 'SET_UNREAD', unreadCount });
@@ -338,27 +352,26 @@ const ThreadModeCommunicationTimeline: React.FC<CommunicationTimelineThreadModeP
     async (payload: ITimelineSendPayload) => {
       dispatch({ type: 'BEGIN_SEND' });
       try {
-        const result = await sendTimelineMessage(
-          {
-            to: payload.to,
-            cc: payload.cc,
-            bcc: payload.bcc,
-            body: payload.body,
-            bodyFormat: payload.bodyFormat === 'PlainText' ? 'text' : 'html',
-            // Task 060 (FR-10): the compose box's own Subject field is now
-            // required and always non-empty at this point — no more
-            // hardcoded `Re: conversation {threadId}` filler. Populates
-            // `sprk_subject` + the server-derived `sprk_name` ("Message:
-            // {subject}"/"Email: {subject}").
-            subject: payload.subject,
-            attachmentDocumentIds: payload.attachmentDocumentIds,
-            isInternalOnly: payload.isInternalOnly,
-            associations,
-            sendMode,
-            archiveToSpe,
-          },
-          { authenticatedFetch, bffBaseUrl }
-        );
+        const content: SendCommunicationOptions = {
+          to: payload.to,
+          cc: payload.cc,
+          bcc: payload.bcc,
+          body: payload.body,
+          bodyFormat: payload.bodyFormat === 'PlainText' ? 'text' : 'html',
+          // Task 060 (FR-10): the compose box's own Subject field is now
+          // required and always non-empty at this point — no more
+          // hardcoded `Re: conversation {threadId}` filler. Populates
+          // `sprk_subject` + the server-derived `sprk_name` ("Message:
+          // {subject}"/"Email: {subject}").
+          subject: payload.subject,
+          attachmentDocumentIds: payload.attachmentDocumentIds,
+          isInternalOnly: payload.isInternalOnly,
+        };
+        const client = { authenticatedFetch, bffBaseUrl };
+        const result: SendMessageResult =
+          replyChannel === 'email'
+            ? await sendTimelineMessage({ ...content, associations, sendMode, archiveToSpe }, client)
+            : await sendTimelineMessage({ ...content, communicationType: 'message', threadId }, client);
         onSendComplete?.(result);
         // Optimistically advance last-seen for our own outbound send; the
         // next poll cycle reconciles the actual row (echo-dedup is server-side).
@@ -372,8 +385,21 @@ const ThreadModeCommunicationTimeline: React.FC<CommunicationTimelineThreadModeP
         dispatch({ type: 'END_SEND' });
       }
     },
-    [authenticatedFetch, bffBaseUrl, associations, sendMode, archiveToSpe, onSendComplete, onError]
+    [
+      replyChannel,
+      threadId,
+      authenticatedFetch,
+      bffBaseUrl,
+      associations,
+      sendMode,
+      archiveToSpe,
+      onSendComplete,
+      onError,
+    ]
   );
+
+  const sendsMessage = replyChannel === 'message';
+  const canAttach = !sendsMessage || messageAttachmentsEnabled === true;
 
   return (
     <div className={mergeClasses(styles.root, className)} role="region" aria-label="Communication timeline">
@@ -403,16 +429,22 @@ const ThreadModeCommunicationTimeline: React.FC<CommunicationTimelineThreadModeP
         )}
       </div>
 
-      <TimelineComposeBox
-        defaultTo={lastInboundSender ? [lastInboundSender] : undefined}
-        prefill={effectivePrefill}
-        isSending={state.isSending}
-        onSend={handleSend}
-        onSearchRecipients={onSearchRecipients}
-        threadIsPrivate={threadIsPrivate}
-        onUploadLocalAttachment={onUploadLocalAttachment}
-        onLookupRecord={onLookupRecord}
-      />
+      {replyChannel && (
+        <TimelineComposeBox
+          key={threadId}
+          defaultTo={lastInboundSender ? [lastInboundSender] : undefined}
+          prefill={effectivePrefill}
+          isSending={state.isSending}
+          onSend={handleSend}
+          onSearchRecipients={onSearchRecipients}
+          threadIsPrivate={threadIsPrivate}
+          hideRecipients={sendsMessage}
+          onUploadLocalAttachment={canAttach ? onUploadLocalAttachment : undefined}
+          onLookupRecord={canAttach ? onLookupRecord : undefined}
+          allowEmptyBodyWithAttachments={sendsMessage}
+          discardUploadsAfterSend={sendsMessage}
+        />
+      )}
     </div>
   );
 };
