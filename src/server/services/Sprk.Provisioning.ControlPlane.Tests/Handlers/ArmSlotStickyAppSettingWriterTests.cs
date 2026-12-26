@@ -309,10 +309,13 @@ public sealed class ArmSlotStickyAppSettingWriterTests
             slotSettings: new Dictionary<string, string>(),
             conflictSettingsWrites: 2);
 
-        var result = await NewWriter(arm, FastSwapWait(TimeSpan.FromMinutes(1))).EnsureAsync(NewRequest(), CancellationToken.None);
+        var clock = new VirtualTimeProvider();
+
+        var result = await NewWriter(arm, SwapWait(ceiling: TimeSpan.FromMinutes(10)), clock).EnsureAsync(NewRequest(), CancellationToken.None);
 
         result.Should().Be(new SlotStickyAppSettingResult.Success(StickyNameAdded: false, SettingWritten: true));
         arm.ConflictCount.Should().Be(2, "both refusals were waited out");
+        clock.Elapsed.Should().Be(2 * SwapPollInterval, "one poll interval after each refusal");
         arm.Writes.Should().ContainSingle("the write lands once the swap has finished");
     }
 
@@ -326,11 +329,15 @@ public sealed class ArmSlotStickyAppSettingWriterTests
             slotSettings: new Dictionary<string, string>(),
             conflictSettingsWrites: int.MaxValue);
 
-        var result = await NewWriter(arm, FastSwapWait(TimeSpan.FromMilliseconds(60))).EnsureAsync(NewRequest(), CancellationToken.None);
+        // The clock is the test's (#4647): it moves only when the writer waits, so how fast the machine is cannot use up the ceiling.
+        var clock = new VirtualTimeProvider();
+
+        var result = await NewWriter(arm, SwapWait(ceiling: 3 * SwapPollInterval), clock).EnsureAsync(NewRequest(), CancellationToken.None);
 
         var inProgress = result.Should().BeOfType<SlotStickyAppSettingResult.SlotSwapInProgress>().Subject;
         inProgress.Diagnostic.Should().Contain("prepared for swap").And.Contain(SlotName);
-        arm.ConflictCount.Should().BeGreaterThan(1, "the guard kept retrying until the ceiling");
+        arm.ConflictCount.Should().Be(4, "the guard kept retrying until the ceiling: at once, then after each of three poll intervals");
+        clock.Elapsed.Should().Be(3 * SwapPollInterval, "it stopped at the ceiling");
         arm.Writes.Should().BeEmpty();
     }
 
@@ -346,11 +353,14 @@ public sealed class ArmSlotStickyAppSettingWriterTests
             conflictSettingsWrites: int.MaxValue,
             conflictMessage: "Another operation is in progress on the site.");
 
-        var result = await NewWriter(arm, FastSwapWait(TimeSpan.FromMinutes(1))).EnsureAsync(NewRequest(), CancellationToken.None);
+        var clock = new VirtualTimeProvider();
+
+        var result = await NewWriter(arm, SwapWait(ceiling: TimeSpan.FromMinutes(10)), clock).EnsureAsync(NewRequest(), CancellationToken.None);
 
         result.Should().BeOfType<SlotStickyAppSettingResult.Failure>()
             .Which.Diagnostic.Should().Contain("409");
         arm.ConflictCount.Should().Be(1, "a conflict that is not a swap in flight fails at once");
+        clock.Elapsed.Should().Be(TimeSpan.Zero, "nothing was waited for");
     }
 
     // ---------- helpers ----------
@@ -363,21 +373,60 @@ public sealed class ArmSlotStickyAppSettingWriterTests
         SettingName: GuardName,
         SettingValue: GuardValue);
 
-    private static ArmSlotStickyAppSettingWriter NewWriter(FakeAppServiceArm arm, BffDeployOptions? options = null) => new(
+    private static ArmSlotStickyAppSettingWriter NewWriter(
+        FakeAppServiceArm arm, BffDeployOptions? options = null, TimeProvider? timeProvider = null) => new(
         ArmSdkTestFakes.NewArmClient(ArmSdkTestFakes.NewHandler(arm.Respond)),
         Options.Create(options ?? new BffDeployOptions()),
-        NullLogger<ArmSlotStickyAppSettingWriter>.Instance);
+        NullLogger<ArmSlotStickyAppSettingWriter>.Instance,
+        timeProvider);
 
     /// <summary>ARM's live 409 text while a swap is in flight on the site (sprk-acme-prod-api, 2026-11-22).</summary>
     private const string PreparedForSwapMessage =
         "The slot cannot be changed because its configuration settings have been prepared for swap. See " +
         "https://learn.microsoft.com/en-us/azure/app-service/deploy-staging-slots?tabs=portal#troubleshoot-swaps for more information.";
 
-    private static BffDeployOptions FastSwapWait(TimeSpan ceiling) => new()
+    private static readonly TimeSpan SwapPollInterval = TimeSpan.FromMinutes(1);
+
+    /// <summary>Minutes, all of them virtual (<see cref="VirtualTimeProvider"/>). The ceiling also bounds each ARM call in real time: a hang guard here.</summary>
+    private static BffDeployOptions SwapWait(TimeSpan ceiling) => new()
     {
         SlotSwapTimeout = ceiling,
-        SlotSwapInProgressPollInterval = TimeSpan.FromMilliseconds(5),
+        SlotSwapInProgressPollInterval = SwapPollInterval,
     };
+
+    /// <summary>A clock that moves only when something waits on it: each delay advances it by its length and ends at once (as A42FicReconciliationTests).</summary>
+    private sealed class VirtualTimeProvider : TimeProvider
+    {
+        private long _ticks;
+
+        public TimeSpan Elapsed => TimeSpan.FromTicks(Interlocked.Read(ref _ticks));
+
+        public override long GetTimestamp() => Interlocked.Read(ref _ticks);
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            if (dueTime > TimeSpan.Zero)
+            {
+                Interlocked.Add(ref _ticks, dueTime.Ticks);
+            }
+
+            callback(state);
+            return new NoopTimer();
+        }
+
+        private sealed class NoopTimer : ITimer
+        {
+            public bool Change(TimeSpan dueTime, TimeSpan period) => false;
+
+            public void Dispose()
+            {
+            }
+
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
+    }
 
     private static List<string?> StringArray(JsonElement properties, string name)
         => properties.GetProperty(name).EnumerateArray().Select(e => e.GetString()).ToList();
