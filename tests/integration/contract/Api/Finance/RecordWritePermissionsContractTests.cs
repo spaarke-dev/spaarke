@@ -724,7 +724,7 @@ public sealed class RecordWritePermissionsContractTests
     {
         await using var host = await Host.StartAsync();
         host.Rig.Simple("GENERAL");
-        host.Rig.Probe.PrivilegeDelay = TimeSpan.FromMilliseconds(100);
+        host.Rig.Probe.HoldPrivilegeAnswersUntil(AllPrivileges.Length); // no answer until all six are asked: no clock decides the overlap
 
         (await FlagsOf(await host.Client.SendAsync(Send("GET", $"/api/finance/matters/{M}/{list}?date=2026-02-01")), list)).Should().Be((true, true, true));
 
