@@ -21,6 +21,12 @@ internal sealed class InMemoryCandidateStore : ICandidateStore
 
     public int Replaces { get; private set; }
 
+    /// <summary>Runs once, after the next read by id has its row: lets a test change the row after a route's check.</summary>
+    public Action<InMemoryCandidateStore>? AfterNextFind { get; set; }
+
+    /// <summary>The rows handed out by queries, all pages together.</summary>
+    public int RowsReturned { get; private set; }
+
     public IReadOnlyList<DocketCandidate> All
     {
         get
@@ -34,10 +40,16 @@ internal sealed class InMemoryCandidateStore : ICandidateStore
 
     public Task<DocketCandidate?> FindAsync(Guid id, CancellationToken ct)
     {
+        DocketCandidate? found;
         lock (_lock)
         {
-            return Task.FromResult(_rows.GetValueOrDefault(id));
+            found = _rows.GetValueOrDefault(id);
         }
+
+        var then = AfterNextFind;
+        AfterNextFind = null;
+        then?.Invoke(this);
+        return Task.FromResult(found);
     }
 
     public Task<DocketCandidate?> FindByKeyAsync(CandidateKey key, CancellationToken ct)
@@ -82,6 +94,39 @@ internal sealed class InMemoryCandidateStore : ICandidateStore
         }
     }
 
+    /// <summary>The office each right is filed at: what a real store resolves from the right for the office filter.</summary>
+    public Dictionary<Guid, string> OfficeByRight { get; } = new();
+
+    /// <summary>Every query asked, in order.</summary>
+    public List<CandidateQuery> Queries { get; } = [];
+
+    /// <summary>Oldest first (earliest source, then id), starting after the query's position.</summary>
+    public Task<CandidatePage> QueryAsync(CandidateQuery query, CancellationToken ct)
+    {
+        lock (_lock)
+        {
+            Queries.Add(query);
+            var matching = _rows.Values
+                .Where(c => query.Scope == CandidateQueryScope.Corrected
+                    ? c.State == CandidateState.Corrected
+                    : c.State == CandidateState.Pending || (c.State != CandidateState.Dismissed && c.ActionEventId is null))
+                .Where(c => query.OwnerId is not { } owner || c.OwnerId == owner)
+                .Where(c => query.Band is not { } band || c.Band == band)
+                .Where(c => query.OfficeCode is not { } office || OfficeByRight.GetValueOrDefault(c.RightId) == office)
+                .Where(c => query.ReceivedOnOrBefore is not { } day || CandidatePosition.Of(c).ReceivedOn <= day)
+                .Where(c => query.After is not { } after || Follows(CandidatePosition.Of(c), after))
+                .OrderBy(c => CandidatePosition.Of(c).ReceivedOn)
+                .ThenBy(c => c.Id)
+                .ToList();
+            var items = matching.Take(query.PageSize).ToList();
+            RowsReturned += items.Count;
+            return Task.FromResult(new CandidatePage(items, matching.Count > items.Count));
+        }
+    }
+
+    private static bool Follows(CandidatePosition row, CandidatePosition after) =>
+        row.ReceivedOn > after.ReceivedOn || (row.ReceivedOn == after.ReceivedOn && row.Id.CompareTo(after.Id) > 0);
+
     /// <summary>Seeds a row without the claim path (as another writer would have).</summary>
     public void Put(DocketCandidate candidate)
     {
@@ -112,12 +157,15 @@ internal sealed class FakeCandidateAccess : ICandidateAccess
 
     public bool Faults { get; set; }
 
+    /// <summary>The rights whose caller check throws.</summary>
+    public HashSet<Guid> FaultedRights { get; } = new();
+
     public List<(Guid RightId, ClaimsPrincipal Caller)> CallerChecks { get; } = new();
 
     public Task<bool> CanCallerReadAsync(Guid rightId, ClaimsPrincipal caller, CancellationToken ct)
     {
         CallerChecks.Add((rightId, caller));
-        if (Faults)
+        if (Faults || FaultedRights.Contains(rightId))
             throw new CandidateUnavailableException("faulted");
         return Task.FromResult(!Walled.Contains(rightId));
     }
