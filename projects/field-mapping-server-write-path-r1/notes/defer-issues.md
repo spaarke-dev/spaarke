@@ -223,7 +223,7 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2625 |
 | **Class** | K, known limit: pre-existing, not changed by 030b or 034 |
 | **Failure** | In `IncomingCommunicationProcessor` (~:143), the Graph-id check is check-then-act and fails open. A blank `InternetMessageId` takes the plain create with no guard, so a concurrent redelivery can create two rows. If the host stops after the create, the redelivery stops at the duplicate check, and the attachment and archive steps never run |
-| **Status** | Open |
+| **Status** | In Progress (2026-12-25): design, no code. messaging-r4 agreed that this project does it. Notes: `notes/design-2625-inbound-resume.md`. |
 
 ## DI-021 — Rate card and rule set imports write the SPE pointer by a follow-up update
 
