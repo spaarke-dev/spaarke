@@ -49,6 +49,7 @@ public class IpFieldSecurityTargetsGuardTests
     {
         ["sprk_ipfamily.sprk_accesspermission"] = "Set-AccessMarkerFieldSecurity.ps1 (AccessMarkerLockSourceGuardTests)",
         ["sprk_ipfamily.sprk_issecure"] = "Set-SecureFlagFieldSecurity.ps1 (ScriptSecuredColumnsSourceGuardTests)",
+        ["sprk_iprenewal.sprk_createdbyperson"] = "Set-ChildRecordCreatorPersonSchema.ps1 (ScriptSecuredColumnsSourceGuardTests)",
         ["sprk_ipright.sprk_accesspermission"] = "Set-AccessMarkerFieldSecurity.ps1 (AccessMarkerLockSourceGuardTests)",
         ["sprk_ipright.sprk_issecure"] = "Set-SecureFlagFieldSecurity.ps1 (ScriptSecuredColumnsSourceGuardTests)",
     };

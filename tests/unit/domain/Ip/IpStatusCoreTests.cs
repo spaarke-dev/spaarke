@@ -165,4 +165,30 @@ public class IpStatusCoreTests
         // Must not fire: a routine close stays a person's to write, as on the BFF create.
         IpStatusDerivation.Instance.Derive(Right(ClosedStage, Expired), AsPerson, Facts().Build()).IsRejected.Should().BeFalse();
     }
+
+    [Fact]
+    public void AnEngineRun_GetsThePersonsAnswer_AndAWriterNobodyDecidedOnIsRefused()
+    {
+        var run = new InvariantPrincipal.EngineRun("engine", EngineRunKind.DocketBuild, Batch, Batch, null, null, Batch, null);
+        var engine = new InvariantWriteContext(run, "corr-029d");
+        var closed = Right(ClosedStage, Abandoned, landed: true);
+
+        IpStatusDerivation.Instance.Derive(closed, engine, Facts().Build())
+            .Code.Should().Be(IpRefusalCodes.NonRoutineCloseNeedsStageChange, "landing columns give a run no import permission");
+        IpStatusDerivation.Instance.FactsNeeded(closed, engine).Should().NotContain(IpRuleFacts.ImportBatch.For(Batch));
+        IpStatusDerivation.Instance.Derive(Right(ClosedStage, Expired), engine, Facts().Build()).IsRejected.Should().BeFalse();
+
+        var unknown = new InvariantWriteContext(new UndecidedPrincipal(run), "corr-029d");
+        IpStatusDerivation.Instance.Derive(Right(ClosedStage, Expired), unknown, Facts().Build())
+            .Code.Should().Be(IpRefusalCodes.StatusUndecided, "the switch ends in a refusing arm");
+    }
+
+    /// <summary>A kind of principal no check was written for.</summary>
+    private sealed record UndecidedPrincipal : InvariantPrincipal
+    {
+        public UndecidedPrincipal(InvariantPrincipal source)
+            : base(source)
+        {
+        }
+    }
 }

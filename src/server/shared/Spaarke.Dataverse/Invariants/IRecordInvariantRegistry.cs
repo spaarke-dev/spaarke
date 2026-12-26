@@ -24,7 +24,7 @@ public interface IRecordInvariantRegistry
     /// registry (task 015: <c>RecordInvariantRegistry</c>, here in <c>Spaarke.Dataverse</c>) knows the tables it has invariants
     /// registered for (<c>RecordInvariants.Entries</c>, one per table in <c>RecordColumnSets.R1TableColumnPolicies</c>) and
     /// answers <see cref="RecordTableAdmission.Unregistered"/> for every other. A table it knows whose rules are not complete
-    /// (<see cref="RecordInvariants.ClosedToLoads"/>) is answered <see cref="RecordTableAdmission.RulesIncomplete"/>; only the
+    /// (<see cref="RecordInvariants.ClosedToLoads"/>, <see cref="RecordInvariants.IpTablesClosedToLoads"/>) is answered <see cref="RecordTableAdmission.RulesIncomplete"/>; only the
     /// rest are admitted. It does not read the BFF's
     /// <c>RecordTableRules.All</c>, which this library cannot reach; a BFF test pins each registered table's policy equal to its
     /// <c>RecordTableRule</c>. The writer refuses every answer but <see cref="RecordTableAdmission.Admitted"/> before any I/O: a
@@ -220,8 +220,10 @@ public sealed record InvariantRow(Entity Row, InvariantOperation Operation)
     /// one other effect is the Create seam's owner bind: on a Create whose declaration names no form of
     /// <c>ownerid</c>, the row key <c>ownerid</c> (ordinal) is taken for the writer's own bind and not judged, provided no OTHER
     /// row key names the owner in any form (<see cref="ServerOwnedColumnsCheck"/>).
-    /// <para><b>Who sets it.</b> The bulk writer computes it from the source row BEFORE it binds the owner, so the Create seam's
-    /// own <c>ownerid</c> bind is not in it. The registry never changes it. Null means undeclared: on a Create, the
+    /// <para><b>Who sets it.</b> The bulk writer computes it from the source row: its columns that hold a value
+    /// (<see cref="RowSupply.IsSupplied"/>), and <c>ownerid</c> when any column names the owner, in any form and blank or not,
+    /// so contract row 1 refuses that row. The owner the Create seam binds is an input of its own (<see cref="Bulk.BulkWriteRow.Owner"/>) and is never
+    /// in it. The registry never changes it. Null means undeclared: on a Create, the
     /// <c>ownerid</c> bind is then judged as the source's and refused (fail closed). On an Update the payload IS
     /// <see cref="Row"/>, so the declaration is optional there and only field mapping reads it.</para>
     /// <para><b>Immutable.</b> A <see cref="FrozenSet{T}"/>. A set in another comparer is copied into
@@ -338,14 +340,15 @@ public sealed record InvariantWriteContext
 public sealed record InvariantRowDecision
 {
     private InvariantRowDecision(
-        bool accepted, string? code, string? column, string? reason, IReadOnlyDictionary<string, object?> derivedValues,
+        bool accepted, string? code, string? column, string? reason, IReadOnlyDictionary<string, object?> derivedValues, bool isLasting = false,
         IReadOnlyDictionary<string, string>? details = null)
     {
         IsAccepted = accepted;
         Code = code;
-        Column = column;
-        Reason = reason;
+        Column = ShownColumnName.Of(column);
+        Reason = ShownColumnName.In(reason, column);
         DerivedValues = derivedValues;
+        IsLasting = isLasting;
         Details = details;
     }
 
@@ -355,11 +358,16 @@ public sealed record InvariantRowDecision
     /// <summary>For a rejection, the stable code (<c>invariant.&lt;I-n&gt;.&lt;reason&gt;</c>); null when accepted.</summary>
     public string? Code { get; }
 
-    /// <summary>For a rejection, the column at fault, when there is one.</summary>
+    /// <summary>For a rejection, the column at fault as it is shown (<see cref="ShownColumnName"/>), when there is one.</summary>
     public string? Column { get; }
 
     /// <summary>For a rejection, the explanation. It may quote row values: the writer returns it and never logs it (NFR-07).</summary>
     public string? Reason { get; }
+
+    /// <summary>For a rejection, whether it is lasting: the source row alone causes it, so the same row is refused again whatever else
+    /// changes. False unless the rejection says so (<see cref="CheckResult.IsLasting"/>). The writer records a chunk as complete only when
+    /// every rejection in it is lasting.</summary>
+    public bool IsLasting { get; }
 
     /// <summary>
     /// For a rejection by a check that names machine-readable facts (<see cref="CheckResult.Details"/>: ids and codes only), those facts;
@@ -380,14 +388,21 @@ public sealed record InvariantRowDecision
         new(true, null, null, null, derivedValues ?? EmptyValues);
 
     /// <summary>The row fails a check and is never sent.</summary>
-    public static InvariantRowDecision Reject(string code, string? column, string reason) => Reject(code, column, reason, details: null);
-
-    /// <summary>The row fails a check that names <paramref name="details"/> (ids and codes only) and is never sent.</summary>
-    public static InvariantRowDecision Reject(string code, string? column, string reason, IReadOnlyDictionary<string, string>? details)
+    /// <param name="code">The stable code.</param>
+    /// <param name="column">The column at fault, when there is one.</param>
+    /// <param name="reason">The explanation.</param>
+    /// <param name="isLasting">True only when the source row alone causes the rejection (<see cref="IsLasting"/>).</param>
+    /// <param name="details">Ids and codes only, or null.</param>
+    public static InvariantRowDecision Reject(
+        string code, string? column, string reason, bool isLasting = false, IReadOnlyDictionary<string, string>? details = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(code);
-        return new(false, code, column, reason, EmptyValues, details);
+        return new(false, code, column, reason, EmptyValues, isLasting, details);
     }
+
+    /// <summary>The row fails a check that names <paramref name="details"/> (ids and codes only) and is never sent. Not lasting.</summary>
+    public static InvariantRowDecision Reject(string code, string? column, string reason, IReadOnlyDictionary<string, string>? details) =>
+        Reject(code, column, reason, isLasting: false, details);
 
     private static readonly IReadOnlyDictionary<string, object?> EmptyValues = new Dictionary<string, object?>();
 }

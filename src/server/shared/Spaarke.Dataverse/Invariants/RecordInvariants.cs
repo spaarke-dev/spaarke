@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
 using System.Collections.Immutable;
+using Spaarke.Dataverse.Ip;
 
 namespace Spaarke.Dataverse.Invariants;
 
@@ -41,6 +42,16 @@ public static class RecordInvariants
     /// </summary>
     public static FrozenSet<string> ClosedToLoads { get; } =
         RecordColumnSets.R1TableColumnPolicies.Keys.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The IP module's tables, which no load may write either, whatever entries a registry is built from (uac-r2, 2026-12-25). They open
+    /// with slice 4f, which registers their rules for a load. Until then the bulk path does not know their import batch column
+    /// (<c>sprk_importbatchid</c>, where every other landing table has <c>sprk_importbatch</c>). Every table with an IP rule and every
+    /// table that carries the IP landing columns: one of those has no entry yet (<c>sprk_ipinventor</c>), and a first one may come from
+    /// elsewhere.
+    /// </summary>
+    public static FrozenSet<string> IpTablesClosedToLoads { get; } =
+        IpInvariants.Entries.Select(entry => entry.TableLogicalName).Concat(IpLanding.Tables).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Every entry: per R1 table, in ordinal table order, the email document check (the document only), the row-1 check, the owner rules' first three checks (205, 207, 209, where the table has them), the row-2 check, the column-supply check, then (where

@@ -14,11 +14,13 @@ using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Admin;
+using Sprk.Bff.Api.Services.Rules.Intake.Gate;
 using Sprk.Bff.Api.Services.Rules.Release;
 using Sprk.Bff.Api.Services.Rules.Store;
 using Sprk.Bff.Api.Services.Signals;
 using Sprk.Bff.Api.Tests.Auth.SpeAdmin;
 using Sprk.Bff.Api.Tests.Services.Rules.Store;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Auth.Rules;
@@ -48,11 +50,17 @@ public sealed class RulesHostFixture : AdminSurfaceHostFixture
     /// <summary>The settings policy rows (task 418): <c>sprk_policy</c>, <c>sprk_policyversion</c>, <c>sprk_rulesimulation</c>.</summary>
     internal RuleSetFake SettingsRows { get; private set; } = new();
 
+    /// <summary>The docket candidate store of this test (task 501); null = the one the host registers.</summary>
+    internal ICandidateStore? Candidates { get; set; }
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         base.ConfigureWebHost(builder);
         builder.ConfigureTestServices(services =>
         {
+            var registeredCandidates = RegisteredDefault.Of<ICandidateStore>(services);
+            services.RemoveAll<ICandidateStore>();
+            services.AddScoped(sp => Candidates ?? registeredCandidates(sp));
             services.RemoveAll<ReleaseImporter>();
             services.RemoveAll<RuleStore>();
             services.AddScoped(_ => Rig.Importer);
@@ -84,6 +92,7 @@ public sealed class RulesHostFixture : AdminSurfaceHostFixture
         Rig = new RulesStoreRig();
         SettingsRows = new RuleSetFake();
         CallerSystemUser = RulesStoreRig.ActingUser;
+        Candidates = null;
         Probe.Reset();
         Roles = DirectAdministrator();
         Reset();

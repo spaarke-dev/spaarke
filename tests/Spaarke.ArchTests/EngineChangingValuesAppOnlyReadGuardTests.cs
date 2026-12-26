@@ -16,7 +16,7 @@ namespace Spaarke.ArchTests;
 /// that reads one in a person's context would silently decide or show nothing.
 /// </summary>
 /// <remarks>
-/// <para><b>Server (compiled IL of the BFF and its data layer).</b> A type names a column when it loads a string that holds the name (a
+/// <para><b>Server (compiled IL of the BFF, the onboarding job and their data layer).</b> A type names a column when it loads a string that holds the name (a
 /// <c>const</c> and an interpolated path compile to such a load), or when it reads a static list of another type that holds it
 /// (<c>ClaimOnlyRow.ReadColumns</c>, for example; the lists are found by their values, not by their names). Such a type, closures and state
 /// machines included, may neither call nor declare a caller-identity Dataverse seam; what a seam is, is
@@ -53,7 +53,7 @@ public sealed class EngineChangingValuesAppOnlyReadGuardTests
         (typeof(RecordCreationService), nameof(RecordCreationService.WriterOnlyColumnsAsked), "which columns of a create the writer-only refusal is asked about"),
     ];
 
-    private static readonly Assembly[] Scanned = [typeof(EngineEventColumns).Assembly, typeof(IGenericEntityService).Assembly];
+    private static readonly Assembly[] Scanned = [typeof(EngineEventColumns).Assembly, typeof(IGenericEntityService).Assembly, OnboardingJobHostAssembly.Value];
 
     private static readonly Lazy<Naming[]> ServerNaming = new(() => FindNaming(Scanned.SelectMany(a => a.GetTypes()).Where(t => !t.IsNested)));
 

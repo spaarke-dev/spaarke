@@ -1,4 +1,6 @@
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Onboarding;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Infrastructure.Auth;
 using Sprk.Bff.Api.Infrastructure.Graph;
@@ -153,6 +155,20 @@ public static class GraphModule
         services.AddSingleton<IKpiDataverseService>(sp => sp.GetRequiredService<IDataverseService>());
         services.AddSingleton<ICommunicationDataverseService>(sp => sp.GetRequiredService<IDataverseService>());
         services.AddSingleton<IDataverseHealthService>(sp => sp.GetRequiredService<IDataverseService>());
+
+        // FR-19 (data onboarding task 016): the one "is this row suppressed?" answer for every reactive consumer. Singleton: it
+        // caches batch statuses (Released for the process lifetime, others for 60 s) and reads them through IGenericEntityService.
+        services.TryAddSingleton(TimeProvider.System);
+        services.AddSingleton<MigrationGuard>();
+
+        // The same column probe the guard uses, for a read of a table the guard does not know (its columns are the landing tables' only):
+        // the record family's batch edges and a stored file's batch parent. Singleton: it remembers the answers. The entity service is
+        // resolved inside the question, so a client that cannot be built is a probe that faults ("present"), not a reader that cannot be built.
+        services.AddSingleton(sp => new LandingColumnProbe(
+            async (table, column, ct) =>
+                (await sp.GetRequiredService<IGenericEntityService>().GetColumnMetadataAsync(table, ct).ConfigureAwait(false)).ContainsKey(column),
+            sp.GetRequiredService<ILogger<LandingColumnProbe>>(),
+            sp.GetRequiredService<TimeProvider>()));
 
         return services;
     }

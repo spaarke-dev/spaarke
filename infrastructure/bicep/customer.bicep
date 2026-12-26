@@ -147,6 +147,26 @@ param intakeEngineRegistryName string = ''
 @description('Grant the intake engine identity AcrPull on intakeEngineRegistryName. Set false when the registry is elsewhere and the grant is made there (controlplane-acr.bicep).')
 param intakeEngineGrantAcrPull bool = true
 
+// --- Data onboarding job (spaarke-data-onboarding-r1 task 018, FR-29 / FR-25 / NFR-07) ---
+
+@description('Deploy the data onboarding job: its own user-assigned identity, a Container Apps environment + manually triggered Job (the operator starts each stage), and the stamp-private `onboarding-staging` blob container with one container-scope grant for that identity. One Service Bus queue (`onboarding-batch-signals`, task 063) with two queue-scope Data Sender grants. With the image, one custom role (start and read that Job) assigned to the BFF identity at the Job (task 047). Default false: existing stamps are unchanged until provisioning opts in (customer-provisioning-orchestration-r1 owns that call).')
+param deployOnboardingJob bool = false
+
+@description('Onboarding job image pinned by digest ({loginServer}/sprk-onboarding-job@sha256:{digest}, from the manifest build-onboarding-job-image.yml publishes). Empty = deploy the identity, environment and staging container WITHOUT the Job, because Job creation validates the image pull and the identity\'s AcrPull on the platform ACR is granted after this deployment. Deploy again with the image to create or upgrade the Job.')
+param onboardingJobImage string = ''
+
+@description('Login server of the platform ACR that holds the onboarding job image (platform-controlplane.bicep output acrLoginServer). When set, onboardingJobRegistryName is ignored and AcrPull on the platform ACR is granted to output onboardingJobIdentityObjectId.')
+param onboardingJobRegistryLoginServer string = ''
+
+@description('Name of an EXISTING Azure Container Registry in the stamp resource group (only when onboardingJobRegistryLoginServer is empty, e.g. a Model 2 stamp with an imported image). Never created here.')
+param onboardingJobRegistryName string = ''
+
+@description('Grant the onboarding job identity AcrPull on onboardingJobRegistryName. Set false when the registry is elsewhere and the grant is made there (controlplane-acr.bicep).')
+param onboardingJobGrantAcrPull bool = true
+
+@description('The stamp\'s Dataverse environment URL (https), passed to the job as Dataverse__ServiceUrl. Empty = not set; only the `noop` stage starts without it. Not a secret.')
+param onboardingDataverseServiceUrl string = ''
+
 // --- Rules job (spaarke-rules-engine-r1 piece 414b) ---
 
 @description('Deploy the rules engine job: its own Container Apps environment, identity, storage account and two queues. Default false: nothing changes on a stamp until provisioning opts in.')
@@ -320,6 +340,22 @@ module uamiIntakeEngine 'modules/uami.bicep' = if (deployIntakeEngine) {
   name: 'uami-intake-engine-${baseName}'
   params: {
     name: 'mi-spaarke-${customerId}-${environmentName}-intake-engine'
+    location: location
+    tags: tags
+  }
+}
+
+// Data onboarding job identity (spaarke-data-onboarding-r1 task 018, FR-29). A SEPARATE, least-privileged identity,
+// never the stamp UAMI above (System Administrator in Dataverse, Graph roles, namespace-wide Service Bus, Key Vault):
+// the job loads customer data in bulk, so it holds only what onboarding-job.bicep and
+// onboarding-staging-storage.bicep grant (Storage Blob Data Contributor on the staging container, AcrPull). No Graph
+// role, no Service Bus role; its Dataverse access is an application user made by task 021, not Azure RBAC. Not
+// attached to the BFF. Deployed only with the job.
+module uamiOnboardingJob 'modules/uami.bicep' = if (deployOnboardingJob) {
+  scope: rg
+  name: 'uami-onboarding-job-${baseName}'
+  params: {
+    name: 'mi-spaarke-${customerId}-${environmentName}-onboarding-job'
     location: location
     tags: tags
   }
@@ -926,6 +962,57 @@ module intakeEngineJob 'modules/intake-engine-job.bicep' = if (deployIntakeEngin
 }
 
 // ============================================================================
+// DATA ONBOARDING JOB (spaarke-data-onboarding-r1 task 018, FR-29 / FR-25 / NFR-07; ADR-052)
+// The onboarding stages run as a MANUALLY triggered Container Apps Job (the operator starts each stage; no scale
+// rule; the module also creates the `onboarding-batch-signals` queue, task 063). It runs as its own identity (uamiOnboardingJob above, never the stamp UAMI), reads and writes the
+// stamp-private `onboarding-staging` container in the stamp storage account (one Storage Blob Data Contributor grant,
+// container scope, that identity only; plus a read-only Reader grant to the stamp UAMI for the approve report read) and reaches Dataverse as an application user (task 021). It has its own
+// managed environment, separate from the intake job's, so neither can block the other. The stamp UAMI (the BFF) gets a
+// custom role on that one Job: start it and read its state (task 047; actions in the module). Gated on deployOnboardingJob
+// (default false): nothing here deploys until it is true. An empty onboardingJobImage deploys the identity,
+// environment and staging container but no Job and no job start role.
+// ============================================================================
+
+module onboardingStagingStorage 'modules/onboarding-staging-storage.bicep' = if (deployOnboardingJob) {
+  scope: rg
+  name: 'onboarding-staging-${baseName}'
+  params: {
+    storageAccountName: storage.outputs.storageAccountName
+    jobPrincipalId: uamiOnboardingJob!.outputs.principalId
+    bffPrincipalId: uami.outputs.principalId
+  }
+}
+
+module onboardingJob 'modules/onboarding-job.bicep' = if (deployOnboardingJob) {
+  scope: rg
+  name: 'onboarding-job-${baseName}'
+  params: {
+    environmentName: 'sprk-${customerId}-${environmentName}-onb-cae'
+    jobName: 'sprk-${customerId}-${environmentName}-onb-job'
+    location: location
+    logAnalyticsWorkspaceId: monitoring.outputs.logAnalyticsId
+    identityResourceId: uamiOnboardingJob!.outputs.id
+    identityPrincipalId: uamiOnboardingJob!.outputs.principalId
+    identityClientId: uamiOnboardingJob!.outputs.clientId
+    registryLoginServer: onboardingJobRegistryLoginServer
+    registryName: onboardingJobRegistryName
+    grantAcrPull: onboardingJobGrantAcrPull
+    image: onboardingJobImage
+    stagingStorageAccountName: storage.outputs.storageAccountName
+    stagingContainerName: onboardingStagingStorage!.outputs.containerName
+    dataverseServiceUrl: onboardingDataverseServiceUrl
+    // Task 063: the signal queue is created on the stamp namespace; Data Sender at queue scope for the job
+    // identity (above) and the BFF identity (the stamp UAMI, as for intakeEngineJob).
+    serviceBusNamespaceName: serviceBus.outputs.serviceBusName
+    // Also the one principal of the job start role (task 047): the BFF starts each stage for a recorded person.
+    bffPrincipalId: uami.outputs.principalId
+    // Same source and value the BFF gets as its APPLICATIONINSIGHTS_CONNECTION_STRING app setting.
+    appInsightsConnectionString: monitoring.outputs.connectionString
+    tags: tags
+  }
+}
+
+// ============================================================================
 // RULES JOB (spaarke-rules-engine-r1 piece 414b, D-DK-19, ADR-052)
 // Impact previews and docket builds run here, outside the BFF. Off by default.
 // ============================================================================
@@ -1153,6 +1240,18 @@ output intakeEngineCompletionQueueName string = intakeEngineJob.?outputs.complet
 output intakeEngineIdentityObjectId string = uamiIntakeEngine.?outputs.principalId ?? ''
 output intakeEngineIdentityClientId string = uamiIntakeEngine.?outputs.clientId ?? ''
 output intakeStagingContainerName string = intakeStagingStorage.?outputs.containerName ?? ''
+
+// --- Data onboarding job (task 018). Empty strings when deployOnboardingJob is false. ---
+// ARM allows 64 outputs per template and this one had 60. Only the two identity ids are emitted (agreed with
+// customer-provisioning-orchestration-r1, 2026-12-08, to keep headroom). Not emitted, because they are fixed by
+// convention: the environment name `sprk-{customerId}-{environmentName}-onb-cae`, the job name
+// `sprk-{customerId}-{environmentName}-onb-job` (created only with onboardingJobImage), and the staging container
+// `onboarding-staging` (passed to the job as Onboarding__StagingContainer). No `onboardingJobDeployed` flag: an
+// empty identity id says it.
+// The platform-registry AcrPull grant (onboardingJobGrantAcrPull=false) is made on this principal; the client id
+// is the application user's application id in Dataverse (task 021).
+output onboardingJobIdentityObjectId string = uamiOnboardingJob.?outputs.principalId ?? ''
+output onboardingJobIdentityClientId string = uamiOnboardingJob.?outputs.clientId ?? ''
 
 // --- Rules job (414b). Empty strings when deployRulesJob is false. ---
 output rulesJobName string = rulesJob.?outputs.jobName ?? ''

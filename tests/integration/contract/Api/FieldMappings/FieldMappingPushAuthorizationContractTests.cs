@@ -21,6 +21,7 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api.FieldMappings;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Communication;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api.FieldMappings;
@@ -491,6 +492,29 @@ public partial class FieldMappingPushAuthorizationContractTests
         host.ProbedSources.Should().BeEmpty();
         host.VerifyNothingReadOrWritten();
         host.MetadataQueries.Should().BeEmpty();
+    }
+
+    public static TheoryData<string> ImportBatchSecured => ImportBatchSecuredColumnCases.All();
+
+    /// <summary>spaarke-data-onboarding-r1 task 049 (uac-r2 DEF-45): a push whose profile maps onto a column that decides whether an import
+    /// batch may load is refused on the request, for each such column, before the profile is read.</summary>
+    [Theory]
+    [MemberData(nameof(ImportBatchSecured))]
+    public async Task Push_ARuleOntoAnImportBatchSecuredColumn_Is400_AndNothingIsAsked(string column)
+    {
+        const string table = ImportBatchSecuredColumnCases.Table;
+        await using var host = await PushHost.StartAsync();
+        host.Probe.Rights = AccessRights.Read | AccessRights.Write;
+        host.ArrangeHappyPathData(targetEntity: table, targetSet: "sprk_importbatches", lookupsToSource: ["sprk_matter"],
+            rules: [PushHost.Rule("sprk_clientreference", 0, column, 0)]);
+
+        var response = await host.SendAsync(Authenticated(PushBody(targetEntity: table)));
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        JsonNode.Parse(await response.Content.ReadAsStringAsync())!["errors"]!["targetEntity"]![0]!.GetValue<string>()
+            .Should().Be(Sprk.Bff.Api.Services.RecordCreation.RecordTableRules.ChangedOnlyByItsWriterMessage(table));
+        host.ProbedSources.Should().BeEmpty();
+        host.VerifyNothingReadOrWritten();
     }
 
     // =========================================================================================
@@ -1138,6 +1162,7 @@ public partial class FieldMappingPushAuthorizationContractTests
             builder.Services.AddSingleton(sp => new Sprk.Bff.Api.Services.Dataverse.RecordFamilyReader(
                 sp.GetRequiredService<IImpersonatedCommunicationQuery>(),
                 new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider(),
+                Sprk.Bff.Api.Tests.TestInfrastructure.TestLandingColumns.AllPresent(),
                 Microsoft.Extensions.Logging.Abstractions.NullLogger<Sprk.Bff.Api.Services.Dataverse.RecordFamilyReader>.Instance));
             builder.Services.AddSingleton(_ => RefusingParticipations());
             configure?.Invoke(builder.Services);

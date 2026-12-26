@@ -171,10 +171,14 @@ public sealed class IncomingAssociationResolver
     /// from the new primary record, and <c>SecureChildReconciler.AfterRefileAsync</c> runs after it. A refused owner move throws
     /// <see cref="Sprk.Bff.Api.Services.Dataverse.RecordOwnerUnresolvedException"/>; the caller logs it at Error.
     /// </summary>
-    public Task ApplyToNewRecordAsync(Guid communicationId, AssociationDecision decision, CancellationToken ct)
+    /// <param name="onlyIfRowVersion">#2625: set by a resumed capture whose row was never judged. The decision is written only while
+    /// the row still has this version; a changed row was decided by somebody else, and is left as it is (no second try).</param>
+    public Task ApplyToNewRecordAsync(
+        Guid communicationId, AssociationDecision decision, CancellationToken ct, string? onlyIfRowVersion = null)
     {
         ArgumentNullException.ThrowIfNull(decision);
-        return ApplyDecisionAsync(communicationId, decision, ownerAlreadyResolved: true, secureExitCaller: null, ct);
+        return ApplyDecisionAsync(
+            communicationId, decision, ownerAlreadyResolved: true, secureExitCaller: null, ct, onlyIfRowVersion: onlyIfRowVersion);
     }
 
     /// <summary>
@@ -696,7 +700,8 @@ public sealed class IncomingAssociationResolver
         bool ownerAlreadyResolved,
         Sprk.Bff.Api.Services.Access.SecureRemovalCaller? secureExitCaller,
         CancellationToken ct,
-        bool keepStoredLabels = false)
+        bool keepStoredLabels = false,
+        string? onlyIfRowVersion = null)
     {
         var fields = await BuildDecisionFieldsAsync(communicationId, decision, ct);
         if (keepStoredLabels)
@@ -716,7 +721,8 @@ public sealed class IncomingAssociationResolver
                 throw Sprk.Bff.Api.Services.Communication.Access.PrivateMessageWriteGuard.UpdateRefused("sprk_communication", privateRefusal);
             }
 
-            await WriteWithEmailDocumentMirrorAsync(communicationId, fields, parentChanges, decision.Status, secureExitCaller, ct)
+            await WriteWithEmailDocumentMirrorAsync(
+                    communicationId, fields, parentChanges, decision.Status, secureExitCaller, onlyIfRowVersion, ct)
                 .ConfigureAwait(false);
         }
         else
@@ -790,11 +796,36 @@ public sealed class IncomingAssociationResolver
         IReadOnlyDictionary<string, EntityReference?> parentChanges,
         int status,
         Sprk.Bff.Api.Services.Access.SecureRemovalCaller? secureExitCaller,
+        string? onlyIfRowVersion,
         CancellationToken ct)
     {
+        // #2625: false when the row changed since it was read as never judged: nothing was written, and the other writer's filing stands.
+        async Task<bool> WriteAsync(CancellationToken token)
+        {
+            if (onlyIfRowVersion is null)
+            {
+                await _genericEntityService.UpdateAsync("sprk_communication", communicationId, fields, token);
+                return true;
+            }
+
+            try
+            {
+                await _genericEntityService.UpdateIfRowVersionMatchesAsync(
+                    "sprk_communication", communicationId, onlyIfRowVersion, fields, token);
+                return true;
+            }
+            catch (System.Data.DBConcurrencyException)
+            {
+                _logger.LogInformation(
+                    "Communication {CommunicationId} changed since it was read; the resumed capture leaves its filing as it is.",
+                    communicationId);
+                return false;
+            }
+        }
+
         if (_scopes is null)
         {
-            await _genericEntityService.UpdateAsync("sprk_communication", communicationId, fields, ct);
+            await WriteAsync(ct);
             return;
         }
 
@@ -814,11 +845,7 @@ public sealed class IncomingAssociationResolver
                 SecureExitCaller = secureExitCaller,
             },
             current: null,
-            async token =>
-            {
-                await _genericEntityService.UpdateAsync("sprk_communication", communicationId, fields, token);
-                return true;
-            },
+            WriteAsync,
             ct).ConfigureAwait(false);
 
         if (answer.IsRefused)

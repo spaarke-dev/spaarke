@@ -48,7 +48,15 @@ public static class OwnershipParents
         "sprk_spendsignal",
         "sprk_spendsnapshot",
         "sprk_todo",
+        // spaarke-data-onboarding-r1 task 036a (uac-r2 rulings 2026-12-08): an import batch is the parent of its approval Decision
+        // Record, its report StoredFile and its stage runs. UserOwned (task 011's script). Its answer is the configured batch approver
+        // team, not its business unit's (RecordOwnershipResolver). A non-secure core of its own family, like the service request: not a
+        // reparentable child, no SecureChildLineage entry or target.
+        // A parent ONLY through ImportBatchFilingLookups: every other lookup to a batch (a landed row's stamp) is a citation.
+        ImportBatch,
     ];
+
+    private const string ImportBatch = "sprk_importbatch";
 
     private static readonly FrozenSet<string> TableSet = Tables.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
@@ -110,6 +118,19 @@ public static class OwnershipParents
             ("sprk_event", "sprk_engineright"),
         }.ToFrozenSet();
 
+    /// <summary>
+    /// spaarke-data-onboarding-r1 task 036a (uac-r2 gate review): the ONLY (child table, lookup column) pairs that file a row under an
+    /// import batch, in lower case: its approval Decision Record, its stage runs and its report StoredFile. Any other lookup to a batch
+    /// is a citation (<see cref="IsCitation(string?, string?, string?)"/>), and the BFF's resolver drops a batch parent from the
+    /// question of any other child table (<see cref="MayBeFiledUnderImportBatch"/>).
+    /// </summary>
+    private static readonly FrozenSet<(string Table, string Column)> ImportBatchFilingLookups = new[]
+        {
+            ("sprk_decisionrecord", "sprk_regardingimportbatch"),
+            ("sprk_processingjob", ImportBatch),
+            ("sprk_storedfile", ImportBatch),
+        }.ToFrozenSet();
+
     /// <summary>Whether a lookup to <paramref name="table"/> files a row under a parent for ownership.</summary>
     public static bool Contains(string? table) => !string.IsNullOrWhiteSpace(table) && TableSet.Contains(table);
 
@@ -117,4 +138,21 @@ public static class OwnershipParents
     /// any case.</summary>
     public static bool IsCitation(string? table, string? column) =>
         table is not null && column is not null && Citations.Contains((table.ToLowerInvariant(), column.ToLowerInvariant()));
+
+    /// <summary><see cref="IsCitation(string?, string?)"/> for a lookup whose TARGET is known: also true for a lookup to an import batch
+    /// that does not file the row under it (<see cref="IsImportBatchFiling"/>), such as the <c>sprk_importbatch</c> stamp on a landed
+    /// row. Code that has the target asks this one.</summary>
+    public static bool IsCitation(string? table, string? column, string? target) =>
+        IsCitation(table, column)
+        || (string.Equals(target?.Trim(), ImportBatch, StringComparison.OrdinalIgnoreCase) && !IsImportBatchFiling(table, column));
+
+    /// <summary>Whether <paramref name="column"/> of <paramref name="table"/> files the row under an import batch, in any case.</summary>
+    public static bool IsImportBatchFiling(string? table, string? column) =>
+        table is not null && column is not null
+        && ImportBatchFilingLookups.Contains((table.Trim().ToLowerInvariant(), column.Trim().ToLowerInvariant()));
+
+    /// <summary>Whether a row of <paramref name="table"/> may have an import batch as an ownership parent.</summary>
+    public static bool MayBeFiledUnderImportBatch(string? table) =>
+        !string.IsNullOrWhiteSpace(table)
+        && ImportBatchFilingLookups.Any(l => string.Equals(l.Table, table.Trim(), StringComparison.OrdinalIgnoreCase));
 }

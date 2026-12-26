@@ -460,6 +460,25 @@ public class AppOnlyDocumentAnalysisJobHandlerTests
     }
 
     [Fact]
+    public async Task ProcessAsync_DocumentSuppressedByMigrationGuard_CompletesWithoutRetryOrProcessedMarker()
+    {
+        // Data onboarding task 016 (FR-19): the service skipped a migrated document of an unreleased batch. Not a transient
+        // failure: the job completes (no retry, no re-index); no processed marker, so a request after release still runs.
+        var documentId = Guid.NewGuid();
+        var job = CreateJobContract(documentId);
+        SetupSuccessfulIdempotencyFlow();
+        _analysisServiceMock
+            .Setup(x => x.AnalyzeDocumentAsync(documentId, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AppOnlyDocumentAnalysisResult.Suppressed(documentId, Spaarke.Dataverse.Onboarding.MigrationGuard.ReasonUnreleasedBatch));
+
+        var result = await _handler.ProcessAsync(job, CancellationToken.None);
+
+        result.Status.Should().Be(JobStatus.Completed);
+        _idempotencyServiceMock.Verify(
+            x => x.MarkEventAsProcessedAsync(It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
     public async Task ProcessAsync_AnalysisFails_TransientError_ReturnsFailedOutcome()
     {
         // Arrange

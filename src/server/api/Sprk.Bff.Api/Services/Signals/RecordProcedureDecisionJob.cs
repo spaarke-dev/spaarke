@@ -238,6 +238,7 @@ public sealed class RecordProcedureDecisionJobHandler : IJobHandler
             [DecisionRecordRefusalReason.BillingRecordLookupFailed] = RecordProcedureRefusalClass.Retryable,   // a lookup fault
             [DecisionRecordRefusalReason.GateRecordLookupFailed] = RecordProcedureRefusalClass.Retryable,      // a lookup fault
             [DecisionRecordRefusalReason.ConditionClearedLookupFailed] = RecordProcedureRefusalClass.Retryable, // a lookup fault
+            [DecisionRecordRefusalReason.ImportBatchLookupFailed] = RecordProcedureRefusalClass.Retryable,     // a lookup fault (onboarding 036c's approval record)
             [DecisionRecordRefusalReason.IpFamilyWizardLookupFailed] = RecordProcedureRefusalClass.Retryable,  // a lookup fault (ip-module-r1 task 037a)
             [DecisionRecordRefusalReason.IpRenewalDecisionLookupFailed] = RecordProcedureRefusalClass.Retryable, // a lookup fault, or a taken id the lookup did not answer (ip-module-r1 task 064a)
             [DecisionRecordRefusalReason.IpPeriodCloseLookupFailed] = RecordProcedureRefusalClass.Retryable, // the same for a person's close of a renewal period (ip-module-r1)
@@ -275,6 +276,7 @@ public sealed class RecordProcedureDecisionJobHandler : IJobHandler
             [RecordOwnerRefusal.DirectTeamUnusable] = RecordProcedureRefusalClass.Retryable,
             [RecordOwnerRefusal.DirectTeamUnavailable] = RecordProcedureRefusalClass.Retryable,
             [RecordOwnerRefusal.CustomerContactTeamUnresolved] = RecordProcedureRefusalClass.Retryable,
+            [RecordOwnerRefusal.ImportBatchApproverTeamUnresolved] = RecordProcedureRefusalClass.Retryable,  // 036a: an approver-team configuration an administrator clears
             [RecordOwnerRefusal.PrivateMessageNotFileable] = RecordProcedureRefusalClass.Retryable,          // a communication re-file's code; not raised on a create
             [RecordOwnerRefusal.ProductContentOwnerTeamUnresolved] = RecordProcedureRefusalClass.Retryable,  // an Official rules release's owner team (rules-engine-r1 Q-700-1); configuration an administrator clears
             [RecordOwnerRefusal.IpOwnerTeamUnresolved] = RecordProcedureRefusalClass.Retryable,              // no IP owner team in the unit yet (ip-module-r1 task 038); provisioning (038b) or an administrator clears it, as for the restricted-content team
