@@ -1,6 +1,6 @@
 # One monitoring list for administrators (admin-monitoring-list-r1)
 
-> **Status**: Design only (2026-12-25), waiting for the owner's answers. No spec, tasks or code, and nothing changed on any environment.
+> **Status**: Design agreed by the owner (2026-12-25). No spec, tasks or code, and nothing changed on any environment.
 
 ## In plain language
 
@@ -20,9 +20,9 @@ If the whole system is down, this list cannot tell you. The Azure e-mail stays f
 
 **Not part of this:** deadline reminders to lawyers and paralegals (#4477). Those are messages about someone's own work.
 
-**Needed from you:** answers to six questions in [design.md, section 10](design.md#10-open-questions). Each has a recommendation, so "agreed to all" is enough.
+**Decided:** the owner agreed to all six recommendations on 2026-12-25; see [design.md, section 10](design.md#10-owner-decisions). Each change on an environment still needs a separate yes.
 
 ## Next steps
 
-1. The owner answers section 10. The access questions are settled.
-2. `/design-to-spec projects/admin-monitoring-list-r1`, then `/project-pipeline`, which also registers the project on the portfolio board.
+1. `/design-to-spec projects/admin-monitoring-list-r1`.
+2. `/project-pipeline`, which also registers the project on the portfolio board.

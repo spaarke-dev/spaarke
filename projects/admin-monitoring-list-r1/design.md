@@ -1,8 +1,8 @@
 # Design: one monitoring list for administrators (admin-monitoring-list-r1)
 
-> **Created**: 2026-12-25 · **Status**: Draft for the owner. No code, no spec, nothing changed on any environment.
+> **Created**: 2026-12-25 · **Status**: Design agreed; the owner accepted all six recommendations in §10 on 2026-12-25. No code, no spec, nothing changed on any environment.
 > **Request (owner, 2026-12-25)**: "for alerts we need to have a admin monitoring list or dashboard or some way that all monitoring type messages and notifications are surfaced".
-> **Next step**: the owner answers §10, then `/design-to-spec`, then `/project-pipeline`.
+> **Next step**: `/design-to-spec`, then `/project-pipeline`.
 
 <hot-path-declaration>
   <bff>Y</bff>
@@ -165,7 +165,7 @@ A new producer adds its codes to the list and one call. It does not send its own
 
 | Step | Delivers | Needs |
 |---|---|---|
-| **1** | Table, view, form, menu item, role; the service; the bell; all scheduled jobs | The owner's answers |
+| **1** | Table, view, form, menu item, role; the service; the bell; all scheduled jobs | The owner's answers (given 2026-12-25, §10) |
 | **2** | Failed messages; held e-mail; rules producers, each as its part of the engine is ready; e-mail for Critical | Step 1 |
 | **3** | Azure alerts in the list | The owner's yes per environment: the application needs permission to read alerts, limited to the resource group |
 
@@ -195,11 +195,11 @@ Reused without change: `NotificationService`, `CommunicationService`, the notice
 - *ADR-036:* the job contract does not change. The wrapper does not replace the durable run store of #983; either can come first.
 - *ADR-002:* no plugin. *ADR-032:* the service is always registered; one setting turns the writing off.
 
-## 10. Open questions
+## 10. Owner decisions
 
-**For the owner**
+The owner accepted all six recommendations on 2026-12-25. This settles the design. It is not the go for the live steps in §8; each of those still needs the owner's yes per environment.
 
-| # | Question | Recommendation |
+| # | Question | Decision |
 |---|---|---|
 | 1 | One list in the model-driven app, or a page in the Console? | The model-driven app. A Console widget can follow and would read the same table |
 | 2 | Who is told? | One administrator group that you manage. You are its first member, also as rules administrator. Each member also needs the role from §5 |
