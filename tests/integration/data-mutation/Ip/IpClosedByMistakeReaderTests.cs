@@ -46,6 +46,7 @@ public sealed class IpClosedByMistakeReaderTests
             MistakenOutcome = IpRenewalDecisionKey.OutcomePaidOtherChannel,
             TrueOutcome = outcome,
             AnswerId = answer.Id,
+            SettledOn = Answered,
         };
 
     /// <summary>Only that: nothing in force, no clash, nothing of an earlier row and nothing apart.</summary>
@@ -269,6 +270,57 @@ public sealed class IpClosedByMistakeReaderTests
         });
     }
 
+    /// <summary>A row that was corrected more than once: its settlements come in the order in which their answers wrote the row, whatever the query's order is and
+    /// whenever the records were made.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheSettlementsOfARow_ComeInTheOrderInWhichTheyWroteTheRow(bool laterOnesFirst)
+    {
+        var first = Mistake();
+        var firstAnswer = TrueOutcome(first, outcome: IpRenewalDecisionKey.OutcomeNotPayable, toWrite: Answered);
+        var second = first with { MistakenOutcome = IpRenewalDecisionKey.OutcomeNotPayable, MistakenDecidedOn = Answered };
+        var secondAnswer = TrueOutcome(second, outcome: IpRenewalDecisionKey.OutcomePaidOtherChannel, toWrite: Answered.AddDays(1));
+        var third = first with { MistakenDecidedOn = Answered.AddDays(1) };
+        var thirdAnswer = TrueOutcome(third, outcome: IpRenewalDecisionKey.OutcomePaid, toWrite: Answered.AddDays(2));
+        Row(decidedOn: Answered.AddDays(2));
+        IpPeriodRecordFacts[] facts = [first, firstAnswer, second, secondAnswer, third, thirdAnswer];
+        var day = 0;
+        foreach (var each in laterOnesFirst ? facts.Reverse() : facts)
+            Store(Record(each, createdOn: $"2026-12-{10 + day++}"));
+
+        var read = await ReadAsync();
+
+        read.Settled.Select(s => (s.StatementId, s.AnswerId, s.SettledOn)).Should().Equal(
+            (first.RecordId, firstAnswer.RecordId, Answered),
+            (second.RecordId, secondAnswer.RecordId, Answered.AddDays(1)),
+            (third.RecordId, thirdAnswer.RecordId, Answered.AddDays(2)));
+        (read.InForce.Count, read.Clashes.Count, read.SettledNotTrusted.Count).Should().Be((0, 0, 0));
+    }
+
+    /// <summary>Nothing says when it ended, or with what: it is listed with a code and without a moment, after those that have one, and never left out.</summary>
+    [Fact]
+    public async Task AStatementWhoseAnswerCannotBeRead_IsListedApart_WithoutAMoment()
+    {
+        var row = Row(decidedOn: Answered);
+        var first = Mistake();
+        Store(Record(first));
+        Store(Record(TrueOutcome(first, outcome: IpRenewalDecisionKey.OutcomeNotPayable, toWrite: Answered)))["sprk_factsnapshot"] = "{\"facts\":{\"decidedOnToWrite\":7}}";
+        var second = first with { MistakenOutcome = IpRenewalDecisionKey.OutcomeNotPayable, MistakenDecidedOn = Answered };
+        ChangedForAPerson(Store(Record(second)));
+        var answer = TrueOutcome(second, outcome: IpRenewalDecisionKey.OutcomePaid, toWrite: Answered.AddDays(1)) with { StatementNotTrustedCode = IpPeriodCloseRecords.ChangedCode };
+        Store(Record(answer));
+        row["sprk_decidedon"] = Answered.AddDays(1);
+
+        var read = await ReadAsync();
+
+        (read.InForce.Count, read.Settled.Count).Should().Be((0, 0));
+        read.SettledNotTrusted.Select(s => (s.StatementId, s.AnswerId, s.SettledOn, s.NotTrustedCode)).Should().Equal(
+            (second.RecordId, answer.RecordId, Answered.AddDays(1), IpPeriodCloseRecords.ChangedCode),
+            (first.RecordId, null, null, IpClosedByMistakeReader.AnswerNotReadCode));
+        Lines().Should().ContainSingle(l => l.Level == LogLevel.Warning && l.Text.Contains(IpClosedByMistakeReader.AnswerNotReadCode));
+    }
+
     /// <summary>The row no longer holds the mistake, and the record of its true outcome was changed since.</summary>
     [Fact]
     public async Task ATrueOutcomeThatIsNotTrusted_SettlesNothing_AndItsStatementIsListedApart()
@@ -284,6 +336,7 @@ public sealed class IpClosedByMistakeReaderTests
         {
             TrueOutcome = null,
             AnswerId = null,
+            SettledOn = null,
             NotTrustedCode = IpPeriodCloseRecords.ChangedCode,
             NotTrustedId = answer.Id,
         });
@@ -431,7 +484,7 @@ public sealed class IpClosedByMistakeReaderTests
         var paid = Store(Record(TrueOutcome(toWrite: Answered.AddSeconds(1))));
         var same = Store(Record(TrueOutcome(person: OtherPerson, reference: "RCPT-2", toWrite: Answered.AddSeconds(1))));
 
-        OnlySettled(await ReadAsync(), SettledBy(paid.Id.CompareTo(same.Id) < 0 ? paid : same));
+        OnlySettled(await ReadAsync(), SettledBy(paid.Id.CompareTo(same.Id) < 0 ? paid : same) with { SettledOn = Answered.AddSeconds(1) });
 
         row["sprk_decidedon"] = Answered;
         OnlySettled(await ReadAsync(), SettledBy(notPayable, IpRenewalDecisionKey.OutcomeNotPayable)); // The others were recorded and never written.

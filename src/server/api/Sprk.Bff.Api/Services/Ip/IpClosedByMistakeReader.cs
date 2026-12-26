@@ -44,6 +44,10 @@ internal sealed class IpClosedByMistakeReader
     /// <summary>The renewal rows could not be read, or not all of them.</summary>
     internal const string RowsNotReadCode = "ip_mistake_read.rows_not_read";
 
+    /// <summary>Not a fault of the read: a trusted statement whose row no longer holds the mistake and has no answer, while the right has a true
+    /// outcome whose facts cannot be read, so that it cannot be told whether that one answers it.</summary>
+    internal const string AnswerNotReadCode = "ip_mistake_read.answer_not_read";
+
     /// <summary>The reinstatement of a right with a statement in force could not be read or checked.</summary>
     internal const string ReinstatementUnavailableCode = "ip_mistake_read.reinstatement_unavailable";
 
@@ -132,7 +136,16 @@ internal sealed class IpClosedByMistakeReader
             else if (row is not null && judgedAnswers.FirstOrDefault(a => a.Code is not null && a.RightId == statement.RightId
                          && a.Facts is IpTrueOutcomeFacts facts && facts.StatementId == statement.Row.Id && facts.RenewalId == row.Id) is { Code: { } code } notTrusted)
                 settled.Add(SettledOf(statement, notTrusted.Facts!) with { NotTrustedCode = code, NotTrustedId = notTrusted.Row.Id });
+            else if (row is not null && TrustedFactsOf(statement) is { } ended
+                     && judgedAnswers.Any(a => a.RightId == statement.RightId && a.Facts is not IpTrueOutcomeFacts))
+            {
+                _logger.LogWarning("[IP-MISTAKE] statement ended without an answer that can be read | RightId: {RightId} | RecordId: {RecordId} | Code: {Code}",
+                    statement.RightId, statement.Row.Id, AnswerNotReadCode);
+                settled.Add(SettledOf(statement, ended) with { NotTrustedCode = AnswerNotReadCode });
+            }
         }
+
+        settled = settled.OrderBy(s => s.SettledOn is null).ThenBy(s => s.SettledOn).ThenBy(s => s.StatementId).ToList();
 
         var limits = await SkipLimitsAsync(inForce.Select(s => s.RightId).Distinct().ToList(), identities, ct).ConfigureAwait(false);
         return new IpMistakeStatements(
@@ -157,6 +170,7 @@ internal sealed class IpClosedByMistakeReader
         {
             TrueOutcome = answer?.Facts.TrueOutcome,
             AnswerId = answer?.RecordId,
+            SettledOn = answer?.Facts.DecidedOnToWrite ?? written.Max(a => a.Facts.DecidedOnToWrite),
             NotTrustedCode = statement.Code,
             NotTrustedId = statement.Code is null ? null : statement.Row.Id,
         };

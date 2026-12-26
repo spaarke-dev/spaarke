@@ -69,6 +69,11 @@ internal sealed record IpSettledMistake(Guid RightId, Guid StatementId, Guid Ren
     /// <summary>The Decision Record of the true outcome.</summary>
     internal Guid? AnswerId { get; init; }
 
+    /// <summary>The decided-on that the settling answer wrote on the row, to the second: each true outcome of a row writes a later one, so it orders the
+    /// settlements of a row. Of answers that do not agree it is the last one's. Null only when no trusted answer says it: <see cref="NotTrustedCode"/> is set
+    /// then.</summary>
+    internal DateTime? SettledOn { get; init; }
+
     /// <summary>Why a record of this is not trusted (a code of <see cref="IpPeriodCloseRecords"/>); null when both are.</summary>
     internal string? NotTrustedCode { get; init; }
 
@@ -85,13 +90,16 @@ internal sealed record IpMistakeStatements(IReadOnlyList<IpClosedByMistake> InFo
     /// One that is not trusted is among them while its facts still give its record's own id; else it stays in <see cref="InForce"/>.</summary>
     internal IReadOnlyList<Guid> OfEarlierRows { get; init; } = [];
 
-    /// <summary>The trusted statements that ended with a trusted true outcome, each about the row that is there now.</summary>
+    /// <summary>The trusted statements that ended with a trusted true outcome, each about the row that is there now. In the order of
+    /// <see cref="IpSettledMistake.SettledOn"/>, oldest first, then by the id of the statement: a row that was corrected more than once has one for each time, and
+    /// its last one here is its last settlement, unless <see cref="SettledNotTrusted"/> has one of that row.</summary>
     internal IReadOnlyList<IpSettledMistake> Settled { get; init; } = [];
 
     /// <summary>The statements that ended, but not with two trusted records, so they are never among <see cref="Settled"/>. Either the statement's own record is not
     /// trusted and the row was written with a trusted true outcome: what an administrator's true outcome leaves behind, because the damaged record stays as it is
     /// and nothing it says is used. Or the row was written again and the only true outcome recorded is not trusted, so that whether the row held it is not known.
-    /// </summary>
+    /// Or the right has a true outcome whose facts cannot be read (<see cref="IpClosedByMistakeReader.AnswerNotReadCode"/>). In the order
+    /// of <see cref="Settled"/>; those without a <see cref="IpSettledMistake.SettledOn"/> come last, which says nothing of when they ended.</summary>
     internal IReadOnlyList<IpSettledMistake> SettledNotTrusted { get; init; } = [];
 }
 

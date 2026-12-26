@@ -551,7 +551,7 @@ public sealed partial class IpRenewalDecisionWriterTests
         var statements = await StatementsNow();
         (statements.InForce.Count, statements.SettledNotTrusted.Count).Should().Be((0, 0));
         statements.Settled.Should().Equal(
-            new IpSettledMistake(Right, statement, Renewal, null, 4) { MistakenOutcome = closed, TrueOutcome = truth, AnswerId = record.Id });
+            new IpSettledMistake(Right, statement, Renewal, null, 4) { MistakenOutcome = closed, TrueOutcome = truth, AnswerId = record.Id, SettledOn = Row.GetAttributeValue<DateTime>("sprk_decidedon") });
         next?.RowVersion.Should().Be("1", "the next period stays as it is");
         _handLog.Messages.Concat(_log.Messages).Should().NotContain(m => m.Contains("secret-qwop") || m.Contains(IpPeriodCloseSamples.Reference));
     }
@@ -870,6 +870,7 @@ public sealed partial class IpRenewalDecisionWriterTests
         {
             TrueOutcome = truth,
             AnswerId = answer.Id,
+            SettledOn = Row.GetAttributeValue<DateTime>("sprk_decidedon"),
             NotTrustedCode = why,
             NotTrustedId = statement,
         });
