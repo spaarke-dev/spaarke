@@ -9,14 +9,14 @@
 |-------|-------|
 | **Task** | The filing date of rights from the PCT (contract 1.11.0), before slice A of the lapse design |
 | **Step** | Slice 1 of 4 (facts): an implementer agent works in `C:\wt\ipmerge`, branch `ip-r1/pct-filing-date` (cut from a7fab26133), commits locally, does not push |
-| **Next Action** | Read the agent's report and diff against the brief; write the brief of slice 2 (the write rule on every writer, with the guard) from the design; build slices 2 to 4 on the same branch; two Opus passes; uac-r2 reads the code; then a complete run and land on the work branch |
+| **Next Action** | Read the agent's report and diff against the brief; then start slice 2 with `brief-pct-slice-2-write-rule.md` and slice 4 with `brief-pct-slice-4-screens.md` (both written), on the same branch; slice 3 waits for rules-engine-r1 (which call tells the engine a date changed; where an unsent one is stored; asked 2026-12-26); two Opus passes; uac-r2 reads the code; then a complete run and land on the work branch |
 | **Work branch** | `work/spaarke-ip-module-r1`. rules-engine-r1 lands here too: **never rebase or force-push**; `git merge --ff-only`. 4 merges behind master; take master in before the complete run |
 | **Shared notes** | `C:\Users\ralph\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_b9a9f678-1823-4647-8d9b-2711c112dbc7` |
 | **Public repo rule** | Say what is REQUIRED, not what is missing. Detail goes in the shared notes. |
 | **Owner's go** | Finished pieces land on this branch without asking (2026-12-23). Merges to master, deploys and live steps each need a go. |
 
 ## PCT filing date
-- Design: shared notes `ip-pct-filing-date-design.md` (last sections win: drafts 3, 3a, 3b, 3c). Contract text: `ip-contract-1.11.0-draft.md`. Brief: `brief-pct-slice-1-facts.md`.
+- Design: shared notes `ip-pct-filing-date-design.md` (last sections win: drafts 3, 3a, 3b, 3c, 3d). Contract text: `ip-contract-1.11.0-draft.md`. Brief: `brief-pct-slice-1-facts.md`.
 - uac-r2 AGREED for access with four additions (taken in); code may start. rules-engine-r1 agreed with the text; it plans from such dates only through the application's read (its own task).
 - **To tell uac-r2 with the diff:** a fault of the PCT application's read fails the WHOLE read, as every read in the fact source does, not an entry in `unavailableFacts`. Change that paragraph of the draft and tell rules-engine-r1 too.
 - **Open with rules-engine-r1:** (1) what a person sees of a stored run (neutral "a date is missing"); (2) where a failed or unfinished changed-fact signal is stored (needed for slice 3).
@@ -24,7 +24,7 @@
 
 ## DEV
 - First IP build planned at 2b99622153, no date, ON HOLD until `sprk_creatingactioncode` and its 50 codes are there. uac-r2 has asked the owner in its session and runs both steps. Full list: shared notes `ip-dev-open-conditions.md`, "THE COMPLETE LIST".
-- Script for the codes: `Set-IpFilingTypeCreatingActions.ps1`. uac-r2 agreed with 906713be6c; the version of a7fab26133 (fills empty codes only, lists gaps) needs its look before a customer environment.
+- Script for the codes: `Set-IpFilingTypeCreatingActions.ps1`. uac-r2 agreed with a7fab26133 (customer environments use it); on DEV it runs 906713be6c, which writes the same 50 codes.
 - Ribbon import file ready (`IpRibbons_ip-screens_2b99622153.zip`, shared notes); the Release coordinator runs it after its END notice; then compare the ribbons read-only.
 - Repeat our counts on request (`/tmp/devcount.py`; token file must be made again). HOLD from the coordinator's BEFORE to its END notice: nothing of ours on DEV.
 
