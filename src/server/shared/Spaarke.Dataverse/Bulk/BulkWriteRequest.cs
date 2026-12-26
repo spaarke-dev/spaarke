@@ -28,8 +28,9 @@ public enum BulkWriteMode
 /// row (<see cref="SourceKey.ValidateSourceId"/>).</param>
 /// <param name="Attributes">Mapped column values as SDK values (<c>string</c>, numbers, <c>bool</c>, <c>DateTime</c>,
 /// <c>Guid</c>, <c>EntityReference</c>, <c>OptionSetValue</c>, <c>OptionSetValueCollection</c>, <c>Money</c>, <c>byte[]</c>, or
-/// null). Values for <see cref="LandingColumns.WriterOwned"/> columns are ignored and replaced. A value that is not supplied
-/// under FR-02 (null, or a blank string) is OMITTED from the payload, never sent as a clear. Every column here is the source's. One
+/// null). Values for <see cref="LandingColumns.WriterOwned"/> columns are ignored and replaced, except that naming
+/// <see cref="LandingColumns.Source"/>, blank or not, refuses the row (<see cref="BulkWriteCodes.OriginColumnRefused"/>). A value
+/// that is not supplied under FR-02 (null, or a blank string) is OMITTED from the payload, never sent as a clear. Every column here is the source's. One
 /// that names <c>ownerid</c> in any form, blank or not, refuses the row, on a Create and an Update alike (contract row 1): the owner
 /// is <see cref="Owner"/>.</param>
 public sealed record BulkWriteRow(string? SourceId, IReadOnlyDictionary<string, object?> Attributes)

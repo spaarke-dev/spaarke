@@ -52,7 +52,6 @@ public sealed class MappingVersionStoreTests : IDisposable
     }
 
     [Fact]
-    [Trait(JobSettingTests.Needs, JobSettingTests.Cultures)]
     public async Task SaveAsync_OtherKeyOrderCommentsQuotesOrCulture_CreatesNoVersion()
     {
         var first = await SaveNew(Files(MappingFixture.Definition));
@@ -309,10 +308,16 @@ public sealed class MappingVersionStoreTests : IDisposable
 
         public Task<IReadOnlyList<string>> ListTablesAsync(Guid batchId, StagingArea area, CancellationToken ct = default) => inner.ListTablesAsync(batchId, area, ct);
 
-        public Task PutReportAsync(Guid batchId, StagingReportName name, BinaryData content, CancellationToken ct = default)
+        public Task RemoveRawTableAsync(Guid batchId, string table, CancellationToken ct = default)
+        {
+            Writes.Add($"remove {batchId} {table}");
+            return inner.RemoveRawTableAsync(batchId, table, ct);
+        }
+
+        public Task PutReportAsync(Guid batchId, StagingReportName name, BinaryData content, bool overwrite = false, CancellationToken ct = default)
         {
             Writes.Add($"report {batchId} {name}");
-            return inner.PutReportAsync(batchId, name, content, ct);
+            return inner.PutReportAsync(batchId, name, content, overwrite, ct);
         }
 
         public Task<BinaryData?> GetReportAsync(Guid batchId, StagingReportName name, CancellationToken ct = default) => inner.GetReportAsync(batchId, name, ct);

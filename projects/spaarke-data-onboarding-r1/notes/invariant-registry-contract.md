@@ -84,7 +84,7 @@ Both paths must produce the same accept/reject decision, the same rejection code
 
 The entry validates every row of a batch before it sends any:
 - A row with any `Reject` is not sent. It goes to the validation report with its code and column.
-- Accepted rows go out through `CreateMultiple`/`UpsertMultiple` with the landing columns, `sprk_importbatch` and `sprk_source` set by the writer.
+- Accepted rows go out through `CreateMultiple`/`UpsertMultiple` with the landing columns and `sprk_importbatch` set by the writer. `sprk_source` is stamped on a create only; a row that names it is refused, and an update needs the stored origin to be the writer's own (rules-engine task 417 part 2a).
 - The entry has no bypass parameter. It cannot skip a check, skip a derivation, or run a subset.
 
 ### 2.7 Writes onto existing rows (`Update(storedRow)`, rev. 4, uac-r2 2026-12-08)

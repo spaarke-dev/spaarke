@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <manifest>
-  <control namespace="Spaarke.Controls" constructor="SpaarkeGridCustomizer" version="1.1.1" display-name-key="Spaarke Grid Customizer" description-key="Power Apps grid customizer: the regarding filing columns (the core-ancestor roots, the regarding pair, the other regarding lookups) are not editable; regarding links" control-type="virtual">
+  <control namespace="Spaarke.Controls" constructor="SpaarkeGridCustomizer" version="1.1.2" display-name-key="Spaarke Grid Customizer" description-key="Power Apps grid customizer: the regarding filing columns (the core-ancestor roots, the regarding pair, the other regarding lookups) are not editable; regarding links" control-type="virtual">
     <external-service-usage enabled="false">
     </external-service-usage>
     <!--

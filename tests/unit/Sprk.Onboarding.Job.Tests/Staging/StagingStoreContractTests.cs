@@ -238,6 +238,77 @@ public abstract class StagingStoreContractTests
         (await Store.GetReportAsync(BatchA, StagingReportName.Validation))!.ToString().Should().Be("{\"v\":1}");
     }
 
+    [SkippableTheory]
+    [InlineData(StagingReportName.ExtractSummary)]
+    [InlineData(StagingReportName.Profile)]
+    public async Task Report_OfTheRawRows_IsReplaced_WithOverwriteOnly(StagingReportName name)
+    {
+        await Store.PutReportAsync(BatchA, name, Json("{\"v\":1}"), overwrite: true);
+        await Store.PutReportAsync(BatchA, name, Json("{\"v\":2}"), overwrite: true);
+        (await Store.GetReportAsync(BatchA, name))!.ToString().Should().Be("{\"v\":2}");
+
+        var act = () => Store.PutReportAsync(BatchA, name, Json("{\"v\":3}"));
+
+        (await act.Should().ThrowAsync<StagingException>()).Which.Code.Should().Be(StagingErrorCodes.ReportExists);
+        (await Store.GetReportAsync(BatchA, name))!.ToString().Should().Be("{\"v\":2}");
+    }
+
+    public static IEnumerable<object[]> LastingReports() =>
+        Enum.GetValues<StagingReportName>().Except([StagingReportName.ExtractSummary, StagingReportName.Profile]).Select(name => new object[] { name });
+
+    [SkippableTheory]
+    [MemberData(nameof(LastingReports))]
+    public async Task Report_OfAnyOtherName_IsNeverReplaced_AndOverwriteIsRefusedEvenWhenItIsNew(StagingReportName name)
+    {
+        var first = () => Store.PutReportAsync(BatchA, name, Json("{\"v\":1}"), overwrite: true);
+        await first.Should().ThrowAsync<ArgumentException>();
+        (await Store.GetReportAsync(BatchA, name)).Should().BeNull();
+        await Store.PutReportAsync(BatchA, name, Json("{\"v\":1}"));
+
+        var second = () => Store.PutReportAsync(BatchA, name, Json("{\"v\":2}"), overwrite: true);
+
+        await second.Should().ThrowAsync<ArgumentException>();
+        (await Store.GetReportAsync(BatchA, name))!.ToString().Should().Be("{\"v\":1}");
+    }
+
+    // ---- removal of a raw table ----
+
+    private const string RunTable = "x0123456789abcdef0123456789abcdef_set_001";
+
+    [SkippableFact]
+    public async Task RemoveRawTable_RemovesEveryPartOfThatTable_AndNothingElse()
+    {
+        var neighbour = RunTable + "0"; // its name starts with the removed one's
+        await Store.WriteRowsAsync(BatchA, StagingArea.Raw, RunTable, 0, Rows(0, 1));
+        await Store.WriteRowsAsync(BatchA, StagingArea.Raw, RunTable, 1, Rows(1, 1));
+        await Store.WriteRowsAsync(BatchA, StagingArea.Raw, neighbour, 0, Rows(0, 1));
+        await Store.WriteRowsAsync(BatchA, StagingArea.Mapped, RunTable, 0, Rows(0, 1));
+        await Store.WriteRowsAsync(BatchB, StagingArea.Raw, RunTable, 0, Rows(0, 1));
+
+        await Store.RemoveRawTableAsync(BatchA, RunTable);
+        await Store.RemoveRawTableAsync(BatchA, RunTable); // it is gone: no error
+
+        (await Store.ListTablesAsync(BatchA, StagingArea.Raw)).Should().Equal(neighbour);
+        (await Store.ListTablesAsync(BatchA, StagingArea.Mapped)).Should().Equal(RunTable);
+        (await Store.ListTablesAsync(BatchB, StagingArea.Raw)).Should().Equal(RunTable);
+    }
+
+    [SkippableTheory]
+    [InlineData("sprk_matter")]
+    [InlineData("x0123456789abcdef0123456789abcdef")]
+    [InlineData("x0123456789abcdef_set_001")]
+    [InlineData("")]
+    [InlineData("x0123456789abcdef0123456789abcdef_a/../../source")]
+    public async Task RemoveRawTable_OfATableThatIsNoExtractRuns_IsRefused(string table)
+    {
+        await Store.WriteRowsAsync(BatchA, StagingArea.Raw, "sprk_matter", 0, Rows(0, 1));
+
+        var act = () => Store.RemoveRawTableAsync(BatchA, table);
+
+        await act.Should().ThrowAsync<ArgumentException>();
+        (await Store.ListTablesAsync(BatchA, StagingArea.Raw)).Should().Equal("sprk_matter");
+    }
+
     // ---- ledger ----
 
     [SkippableFact]
@@ -312,10 +383,11 @@ public abstract class StagingStoreContractTests
         var tables = () => Store.ListTablesAsync(Guid.Empty, StagingArea.Raw);
         var put = () => Store.PutReportAsync(Guid.Empty, StagingReportName.Load, Json("{}"));
         var get = () => Store.GetReportAsync(Guid.Empty, StagingReportName.Load);
+        var remove = () => Store.RemoveRawTableAsync(Guid.Empty, RunTable);
         var append = () => Store.AppendLedgerEntryAsync(Guid.Empty, "t", "c", Json("{}"));
         var ledger = () => ToListAsync(Store.ReadLedgerAsync(Guid.Empty, "t"));
 
-        foreach (var call in new Func<Task>[] { rows, read, tables, put, get, append, ledger })
+        foreach (var call in new Func<Task>[] { rows, read, tables, put, get, remove, append, ledger })
         {
             await call.Should().ThrowAsync<ArgumentException>();
         }

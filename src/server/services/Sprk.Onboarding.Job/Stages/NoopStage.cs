@@ -28,4 +28,10 @@ public static class StageNames
 {
     /// <summary>The stage that does nothing; needs no batch id and no stamp configuration.</summary>
     public const string Noop = "noop";
+
+    /// <summary>Copies the source rows into staging (task 031).</summary>
+    public const string Extract = "extract";
+
+    /// <summary>Describes the staged source rows (task 031).</summary>
+    public const string Profile = "profile";
 }

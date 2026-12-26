@@ -22,7 +22,8 @@ public interface ISourceAdapter
 /// <summary>What an adapter opens, and how.</summary>
 /// <param name="Location">The file or database, as the adapter addresses it. Never holds a secret (ADR-028).</param>
 /// <param name="Options">The adapter's settings by name (a delimiter, an encoding), as the mapping definition gives them.</param>
-public sealed record SourceReference(string Location, IReadOnlyDictionary<string, string> Options);
+/// <param name="SourceSystem">The batch's source system. A source that names its own system must name this one.</param>
+public sealed record SourceReference(string Location, IReadOnlyDictionary<string, string> Options, string SourceSystem);
 
 /// <summary>The source sets of one source.</summary>
 public sealed record SourceSchema(IReadOnlyList<SourceSet> Sets);
@@ -32,7 +33,8 @@ public sealed record SourceSet(string Name, IReadOnlyList<string> Columns);
 
 /// <summary>One row as read: its values, or why it could not be read.</summary>
 /// <param name="RowNumber">The row's 1-based number in its source set, which every message about the row states.</param>
-/// <param name="Values">The values by column, in the types <c>IStagingStore</c> takes. Empty when <paramref name="Error"/> is set.</param>
+/// <param name="Values">The values of every column of the set, in the types <c>IStagingStore</c> takes; a column the row has no value for is
+/// null, never missing. Empty when <paramref name="Error"/> is set.</param>
 /// <param name="Error">Why the row could not be read, or null.</param>
 public sealed record SourceRow(long RowNumber, IReadOnlyDictionary<string, object?> Values, SourceRowError? Error = null);
 

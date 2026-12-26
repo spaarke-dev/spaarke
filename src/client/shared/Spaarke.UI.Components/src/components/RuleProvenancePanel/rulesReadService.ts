@@ -178,6 +178,7 @@ const CODE_MESSAGES: Readonly<Record<string, string>> = {
   'rules.timeline.actual_unavailable': 'The recorded Actions and Tasks could not be read right now. Try again.',
   'rules.timeline.actual_too_large': 'This right has more Actions and Tasks than one timeline shows.',
   'rules.timeline.facts_contract_version': 'The timeline cannot be shown in this environment right now.',
+  'rules.timeline.family_unreadable': "This right's family could not be read right now. Try again.",
   'rules.timeline.release_unavailable':
     'No set of rules is in use right now, so the timeline cannot be shown. Try again later.',
   'rules.timeline.settings_unavailable':
