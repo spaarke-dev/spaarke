@@ -23,7 +23,8 @@ namespace Spaarke.Rules.Timeline;
 /// <para><b>Later periods.</b> The cycle's own period selection is the one place that knows which period comes next
 /// (<c>CyclePlanner</c>, over the series <c>CycleSeries</c> builds), so a later period is found by evaluating the start Action again
 /// with the renewal state a recorded period leaves: <c>lastRecordedPeriod</c> and <c>lastPaidPeriod</c> are the last period's last term,
-/// no period is open. Each term therefore counts from the base date (Q-109-1), the window opening is not rolled, and a series that was
+/// no period is open. What else the right's state says stays as it is, so a period that is not payable is not shown. Each term
+/// therefore counts from the base date (Q-109-1), the window opening is not rolled, and a series that was
 /// abandoned or has ended plans nothing, with no second period calculator. Only the cycle rules of the slot and the field derivations
 /// run for a later period.</para>
 /// <para><b>Bounds.</b> A step is taken only while the step count is below the limit; a cycle advances only while its last period's due
@@ -395,7 +396,10 @@ internal sealed class ProjectionRun
 
         foreach (var raise in raises.OrderBy(r => r.Rule.RuleKey, StringComparer.Ordinal).ThenBy(r => r.PeriodNumber))
         {
-            Track(start, raise, all, continuing);
+            // Task 405c: the client does not renew this period, so the right lapses there: no later period follows it.
+            var last = plan.Intents.OfType<CreateTaskIntent>().Any(t => t.ClosedOutcome is not null && SameRule(t.Rule, raise.Rule)
+                && t.MemberKey.StartsWith(raise.MemberKey + "/", StringComparison.Ordinal));
+            Track(start, raise, all, continuing, last);
         }
     }
 
@@ -466,6 +470,8 @@ internal sealed class ProjectionRun
             FinalDueDate = task.FinalDueDate,
             TaskClass = task.TaskClass,
             ClosureGroup = task.ClosureGroup,
+            ClosedOutcome = task.ClosedOutcome,
+            Alternative = task.Alternative,
             PeriodNumber = raise?.PeriodNumber,
             DateBasis = start.Basis,
             Trigger = trigger,
@@ -523,7 +529,7 @@ internal sealed class ProjectionRun
 
     // ── cycles ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
-    private void Track(Start start, RaiseRenewalIntent raise, List<Series> all, Series? continuing)
+    private void Track(Start start, RaiseRenewalIntent raise, List<Series> all, Series? continuing, bool last)
     {
         var through = raise.ThroughPeriodNumber ?? raise.PeriodNumber;
         var slot = SlotOf(raise.Rule);
@@ -545,8 +551,14 @@ internal sealed class ProjectionRun
                 LastThrough = through,
                 LastDue = raise.DueDate,
                 CompletionActionCode = CompletionActionOf(raise.Rule),
+                Active = !last,
             });
             return;
+        }
+
+        if (last)
+        {
+            cycle.Active = false;
         }
 
         if (through > cycle.LastThrough)

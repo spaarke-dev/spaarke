@@ -11,6 +11,7 @@ using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Store;
 using Sprk.Bff.Api.Services.Rules.Sweeps.Reminder;
 using Sprk.Bff.Api.Tests.Services.Rules.Sweeps.Miss;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Sweeps.Reminder;
@@ -424,7 +425,9 @@ public sealed class ReminderSweepTests
         // UTC+14: for its first 14 hours the office's day is still yesterday in UTC, where the read range used to end too soon.
         _world.SettingsBody = ReminderWorld.Body().Replace("P90D", "P3D");
         _world.SetReminders((before, InApp, "assignedParalegal1"));
-        _world.AddTask(DateOnly.Parse(dueDate, System.Globalization.CultureInfo.InvariantCulture))[EngineEventColumns.OfficeTimeZone] = "Pacific/Kiritimati";
+        var task = _world.AddTask(DateOnly.Parse(dueDate, System.Globalization.CultureInfo.InvariantCulture));
+        task[EngineEventColumns.OfficeTimeZone] = "Pacific/Kiritimati";
+        task.Sealed();
         var midnight = new DateTimeOffset(DateOnly.Parse(fires, System.Globalization.CultureInfo.InvariantCulture).ToDateTime(TimeOnly.MinValue), TimeSpan.FromHours(14));
 
         await _world.TickAsync(midnight.AddMinutes(-5));

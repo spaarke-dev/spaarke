@@ -861,8 +861,9 @@ public class RecordContainerResolverTests
     /// <see cref="OwnContainer"/>. Records every table queried and every column set read.
     /// </summary>
     private static Mock<IGenericEntityService> FaultingWithoutTheColumn(
-        List<string> queried, List<string[]> readColumns, Entity? record = null)
+        List<string> queried, List<string[]> readColumns, Entity? record = null, string table = NoContainerTable)
     {
+        var noContainerTable = table;
         static Exception Fault(string table) => new FaultException(
             $"'{table}' entity doesn't contain attribute with Name = 'sprk_containerid' and NameMapping = 'Logical'.");
 
@@ -871,7 +872,7 @@ public class RecordContainerResolverTests
             .Returns((QueryExpression query, CancellationToken _) =>
             {
                 queried.Add(query.EntityName);
-                if (query.EntityName == NoContainerTable)
+                if (query.EntityName == noContainerTable)
                 {
                     return Task.FromException<EntityCollection>(Fault(query.EntityName));
                 }
@@ -894,7 +895,7 @@ public class RecordContainerResolverTests
             .Returns((string table, Guid _, string[] columns, CancellationToken _) =>
             {
                 readColumns.Add(columns);
-                return table == NoContainerTable && columns.Contains("sprk_containerid")
+                return table == noContainerTable && columns.Contains("sprk_containerid")
                     ? Task.FromException<Entity>(Fault(table))
                     : Task.FromResult(record!);
             });
@@ -951,26 +952,43 @@ public class RecordContainerResolverTests
             "an unanswerable ownership question must not read as 'no secure record owns this container'");
     }
 
-    [Fact(DisplayName = "#3980 forward: a SECURE record on a table without sprk_containerid fails closed, and the column is never read")]
-    public async Task Forward_SecureRecordOnATableWithoutTheColumn_FailsClosed()
+    /// <summary>A securable table without <c>sprk_containerid</c> that is NOT an IP table (spaarke-ip-module-r1 task 032c,
+    /// uac-r2 review item 6): the IP tables now refuse with their own code first, so the generic "cannot hold stored content"
+    /// branch is asserted on a synthetic table — any future securable table without the column reaches it.</summary>
+    private const string SyntheticNoContainerTable = "sprk_containerlesstable";
+
+    [Theory(DisplayName = "#3980 forward: a SECURE record on a table without sprk_containerid fails closed, and the column is never read")]
+    [InlineData(SyntheticNoContainerTable)]
+    [InlineData(NoContainerTable)]
+    public async Task Forward_SecureRecordOnATableWithoutTheColumn_FailsClosed(string table)
     {
         var reads = new List<string[]>();
-        var record = new Entity(NoContainerTable, RecordId) { ["sprk_issecure"] = true };
+        var record = new Entity(table, RecordId) { ["sprk_issecure"] = true };
         var resolver = Build(
-            securable: [SecureProjectEntity, NoContainerTable],
-            noContainerColumn: [NoContainerTable],
-            entityService: FaultingWithoutTheColumn([], reads, record).Object);
+            securable: [SecureProjectEntity, table],
+            noContainerColumn: [table],
+            entityService: FaultingWithoutTheColumn([], reads, record, table).Object);
 
         var act = async () => await resolver.ResolveForRecordAsync(
-            NoContainerTable, RecordId, nonSecureFallbackContainerId: SharedBuContainer);
+            table, RecordId, nonSecureFallbackContainerId: SharedBuContainer);
 
         var ex = await act.Should().ThrowAsync<SdapProblemException>(
             "a secure record with no container of its own is refused; a shared fallback must never be used");
-        ex.Which.Code.Should().Be("secure_record_container_missing");
-        ex.Which.Detail.Should().Contain("cannot hold stored content").And.NotContain("Provision");
+        if (table == NoContainerTable)
+        {
+            // spaarke-ip-module-r1 task 032c: an IP table (the right) refuses with the secure IP family code.
+            ex.Which.Code.Should().Be(RecordContainerResolver.IpSecureFamilyNotSupportedCode);
+        }
+        else
+        {
+            ex.Which.Code.Should().Be("secure_record_container_missing");
+            ex.Which.Detail.Should().Contain("cannot hold stored content");
+        }
+
+        ex.Which.Detail.Should().NotContain("Provision", "never send the caller after a container that cannot exist");
         reads.Should().NotBeEmpty().And.OnlyContain(columns => !columns.Contains("sprk_containerid"));
 
-        var own = await resolver.ResolveOwnContainerAsync(NoContainerTable, RecordId);
+        var own = await resolver.ResolveOwnContainerAsync(table, RecordId);
         own.Outcome.Should().NotBe(ContainerDecisionOutcome.ResolvedSecure);
         own.ContainerId.Should().BeNull();
     }
@@ -978,10 +996,19 @@ public class RecordContainerResolverTests
     [Fact(DisplayName = "#3980 forward control: a NON-secure record on a table without sprk_containerid takes its fallback")]
     public async Task Forward_NonSecureRecordOnATableWithoutTheColumn_TakesTheFallback()
     {
-        var record = new Entity(NoContainerTable, RecordId) { ["sprk_issecure"] = false };
+        // spaarke-ip-module-r1 task 032c: a right names its family (FR-09), and the walk reads that family (also without the
+        // column) for its flag and business unit; this double answers every read with the same row.
+        var family = Guid.Parse("032c0000-0000-4000-8000-000000003980");
+        var record = new Entity(NoContainerTable, RecordId)
+        {
+            ["sprk_issecure"] = false,
+            ["owningbusinessunit"] = new EntityReference("businessunit", Guid.Parse("032c0000-0000-4000-8000-000000003981")),
+            ["sprk_familyid"] = new EntityReference("sprk_ipfamily", family),
+            ["sprk_regardingipfamily"] = new EntityReference("sprk_ipfamily", family),
+        };
         var resolver = Build(
-            securable: [SecureProjectEntity, NoContainerTable],
-            noContainerColumn: [NoContainerTable],
+            securable: [SecureProjectEntity, NoContainerTable, "sprk_ipfamily"],
+            noContainerColumn: [NoContainerTable, "sprk_ipfamily"],
             entityService: FaultingWithoutTheColumn([], [], record).Object);
 
         var decision = await resolver.ResolveForRecordAsync(

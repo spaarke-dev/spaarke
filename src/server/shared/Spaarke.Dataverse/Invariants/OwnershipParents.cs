@@ -21,6 +21,11 @@ public static class OwnershipParents
         "sprk_matter",
         "sprk_workassignment",
         "sprk_servicerequest",
+        // spaarke-ip-module-r1 task 030 (uac-r2 conditions §3a): the IP family is a secure-flagged root
+        // (SecureChildLineage.NonGrantRoots), and a right is its child and the parent of its links, inventor links,
+        // ownership rows and the activities regarding it. Both UserOwned (docs/data-model, task 012).
+        "sprk_ipfamily",
+        "sprk_ipright",
         "sprk_agreement",
         "sprk_analysis",
         "sprk_billingevent",
@@ -78,6 +83,31 @@ public static class OwnershipParents
             ("sprk_communication", PrivateContextReference.Matter),
             ("sprk_communication", PrivateContextReference.Project),
             ("sprk_communication", PrivateContextReference.WorkAssignment),
+            // spaarke-ip-module-r1 task 030: a family's or a right's optional matter (FR-28, set by hand) is a cross-reference,
+            // never filing: the family is the IP record's core record (D-IP-05). Read as a parent it would file a right under the
+            // matter's business unit, and a secure matter would pull an ordinary family's right into its isolation.
+            // SecureChildLineage leaves the lookup out too.
+            ("sprk_ipfamily", "sprk_matterid"),
+            ("sprk_ipright", "sprk_matterid"),
+            // spaarke-ip-module-r1 task 051 (uac-r2 K2, 2026-12-10, task 050 review): a design item's representation document (the
+            // drawing or photograph) is a citation, never filing: the item is owned like its right even when the document it cites is
+            // secure. SecureChildLineage leaves the lookup out too.
+            ("sprk_ipdesignitem", "sprk_representationdocumentid"),
+            // spaarke-ip-module-r1 task 060b (owner decision 2026-12-11): a renewal's invoice is a cross-reference, never filing. The
+            // invoice is an ownership-parent table and many renewals share one (a provider's bulk annuity invoice); read as a parent it
+            // would file a renewal under the invoice's matter or business unit, and a secure matter's invoice would pull an ordinary
+            // right's renewal into its isolation. The right is the renewal's only parent (SecureChildLineage leaves the lookup out too;
+            // the family is its stamp).
+            ("sprk_iprenewal", "sprk_invoiceid"),
+            // spaarke-ip-module-r1 task 037b (b1): a wizard run's basis right is a cross-reference, never filing. The family is the
+            // run's only parent (SecureChildLineage leaves the lookup out too); read as a parent the right would only repeat its family.
+            ("sprk_ipwizardrun", "sprk_basisrightid"),
+            // spaarke-rules-engine-r1 task 411c R3 (uac-r2 ruling C) with spaarke-ip-module-r1 task 030: an engine row's right stamp
+            // (its engine-right lookup, named once, in the entry below) names the right the row is ABOUT, stamped once by
+            // EngineEventCreator; the row is filed under its source Action only. The IP right is an ownership parent (task 030), so the
+            // stamp would otherwise be read as filing. SecureChildLineage leaves the lookup out too (sprk_event files under its
+            // sprk_regarding* lookups only).
+            ("sprk_event", "sprk_engineright"),
         }.ToFrozenSet();
 
     /// <summary>Whether a lookup to <paramref name="table"/> files a row under a parent for ownership.</summary>

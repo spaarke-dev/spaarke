@@ -165,7 +165,7 @@ export const RuleDetail: React.FC<RuleDetailProps> = ({ api, releaseId, ruleKey,
         <Fact term="Jurisdiction" value={joinLabels(rule.jurisdictions, jurisdictionLabel) || 'Not stated'} />
         <Fact term="IP type" value={joinLabels(rule.ipTypes, ipTypeLabel) || 'Not stated'} />
         {rule.stage && <Fact term="Stage" value={stageLabel(rule.stage)} />}
-        <Fact term="Rule family" value={rule.trigger ?? 'Not stated'} />
+        <Fact term="Rule family" value={rule.triggers.join(', ') || 'Not stated'} />
         <Fact term="In force" value={effectiveText(rule.effectiveFrom, rule.effectiveTo)} />
         <Fact term="Release" value={releaseLabel} />
       </dl>

@@ -38,7 +38,7 @@ import { isApiError, problemOf } from '../thrownFetchError';
  * same route: the server decides the owner, applies field mapping (fill-only) and, for a project filed under a secure
  * record, creates it secure. The Matter and Project wizards move onto it in tasks 021 and 022.
  * Pinned to the server's `ChildRecordEndpoints.CreateTables` by `ChildRecordCreateTablesAgreementTests` (the server also
- * creates two ribbon-only tables this client set does not hold).
+ * creates ribbon-only tables this client set does not hold).
  * ebilling-r1 task 096b (EB-D-201): `sprk_invoice` is not a create table; invoices are created only by submission (the Create
  * Invoice wizard and the Outlook Submit Invoice). Re-filing an invoice is unchanged (`REFILE_ROUTES`).
  */
@@ -52,6 +52,9 @@ export const BFF_CHILD_CREATE_TABLES: ReadonlySet<string> = new Set([
   'sprk_workassignment',
   'sprk_matter',
   'sprk_project',
+  // spaarke-ip-module-r1 task 042: the IP create wizard posts the right through the same route (FR-07: the BFF writes, the
+  // wizard previews). Only `sprk_ipright`: the other IP data tables stay server-only until a wizard of theirs needs them.
+  'sprk_ipright',
 ]);
 
 /**
@@ -137,8 +140,8 @@ export function splitFilingPayload(payload: Record<string, unknown>): {
 
 /**
  * Every CHILD table whose owner follows what it is filed under — the server's ownership parents
- * (`RecordOwnershipResolver.OwnershipParentEntities`) minus the four roots (project, matter, work assignment, service
- * request). Task 147 r1c: a host control that re-files a row of one of these tables must go through the BFF; one with no
+ * (`RecordOwnershipResolver.OwnershipParentEntities`) minus the roots (project, matter, work assignment, service
+ * request, and the IP family from spaarke-ip-module-r1 task 030). Task 147 r1c: a host control that re-files a row of one of these tables must go through the BFF; one with no
  * BFF re-file route is REFUSED rather than written through `Xrm.WebApi` (its owner would not follow the move). Pinned to
  * the C# list by `Spaarke.ArchTests.SecureChildNewCommandAgreementTests`.
  */
@@ -151,6 +154,8 @@ export const OWNERSHIP_CHILD_TABLES: ReadonlySet<string> = new Set([
   'sprk_document',
   'sprk_event',
   'sprk_invoice',
+  // spaarke-ip-module-r1 task 030: a right is filed under its family (RecordOwnershipResolver.OwnershipParentEntities).
+  'sprk_ipright',
   'sprk_kpiassessment',
   'sprk_memo',
   'sprk_policy',

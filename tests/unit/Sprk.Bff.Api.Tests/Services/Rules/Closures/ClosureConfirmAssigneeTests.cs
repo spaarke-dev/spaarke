@@ -124,7 +124,7 @@ public sealed class ClosureConfirmAssigneeTests
     [InlineData("sprk_assignedto2")]
     public async Task ASlotAPersonFilled_IsNotOverwritten(string filled)
     {
-        _rig.ProjectHeldItemReads = true; // Dataverse returns only the columns asked: an unread slot would look blank.
+        // The rig returns only the columns asked, as Dataverse does: an unread slot would look blank.
         Held[filled] = new EntityReference("contact", SomeoneElse);
 
         ConfirmedInOneWrite(await ConfirmAsync());
@@ -139,8 +139,8 @@ public sealed class ClosureConfirmAssigneeTests
     [Fact(DisplayName = "421 K3 must-not-fire: every slot filled by a person: nothing is read for, decided or written to any slot")]
     public async Task EverySlotFilled_NothingIsDecided()
     {
-        _rig.ProjectHeldItemReads = true;
-        foreach (var column in new[] { "sprk_assignedto", "sprk_assignedto1", "sprk_assignedto2" })
+        foreach
+ (var column in new[] { "sprk_assignedto", "sprk_assignedto1", "sprk_assignedto2" })
             Held[column] = new EntityReference("contact", SomeoneElse);
 
         ConfirmedInOneWrite(await ConfirmAsync());

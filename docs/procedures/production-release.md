@@ -1,6 +1,6 @@
 # Production Release Procedure
 
-> **Last Updated**: 2026-12-23 (production deploy window)
+> **Last Updated**: 2026-12-25 (Phase 0.4: full unit tests on the exact commit)
 > **Last Reviewed**: 2026-12-12
 > **Owner**: Platform Operations
 > **Scope**: Deploying Spaarke updates to existing production environments
@@ -271,12 +271,17 @@ git log origin/master..HEAD  # Should be empty if on master
 ### 0.4 CI Pipeline
 
 ```powershell
-# Verify latest CI run passed
-gh run list --limit 5 --branch master
+# PowerShell 7. The Router on the commit you release must be green
+gh run list --workflow ci-router.yml --commit <full sha>
 
-# Check specific run
-gh run view <run-id>
+# And its full unit tests: must print "success" for exactly this commit
+gh api repos/spaarke-dev/spaarke/commits/<full sha>/status --jq '.statuses[] | select(.context=="master-full-unit-tests") | .state'
+
+# No output = not tested (the unit tests do not run after every merge). Start a run, about 25 minutes:
+gh workflow run ci-master-full-tests.yml --ref master -f sha=<full sha>
 ```
+
+A green workflow run alone is not evidence: [gate 3 of the deploy procedure](dev-bff-deploy-coordination.md#gates-all-required-in-this-order).
 
 ### 0.5 BFF URL Validation
 

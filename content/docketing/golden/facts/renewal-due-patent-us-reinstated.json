@@ -1,0 +1,123 @@
+{
+  "_fixture": {
+    "id": "renewal-due-patent-us-reinstated",
+    "covers": ["renewal-due", "patent", "maintenance-fee", "reinstatement"],
+    "synthetic": true,
+    "description": "US utility patent that lapsed for its first maintenance fee (due 2022-08-19, payable through 2023-02-21) and was reinstated on 2026-10-01. The reinstatement leaves period 1 behind (skippedThroughPeriod 1). The second fee, due 2026-08-19 and payable through 2027-02-19, comes next.",
+    "nullCases": [
+      "renewal.lastPaidPeriod and renewal.lastPaidOn are null: no period was paid. Period 1 is recorded as abandoned (lastRecordedPeriod 1).",
+      "renewal.openPeriodNumber and dates.nextRenewal are null: no period is open.",
+      "parent is null and parentChain is empty: the right has no procedural parent. dates.earliestPriority is null: no claimed link.",
+      "dates.publication, registration, designation and expiry, entitySize and claimsCount are null: not recorded for this right."
+    ]
+  },
+  "contractVersion": "1.9.0",
+  "asOf": "2026-12-08T09:00:00Z",
+  "referenceRelease": "ip-ref-fixture.1",
+  "rightId": "5b1c2d3e-0000-4000-8000-000000000170",
+  "ipType": "PATENT",
+  "filingType": {
+    "id": "f11d7e00-0000-4000-8000-000000000010",
+    "code": "US-PAT-UTIL",
+    "routeCode": "NATIONAL",
+    "filingKindCode": "ORIGINAL",
+    "subtypeCode": "UTILITY"
+  },
+  "office": {
+    "id": "0ff1ce00-0000-4000-8000-000000000001",
+    "st3Code": "US",
+    "kind": "NATIONAL",
+    "treaties": ["PCT", "PARIS", "MADRID", "HAGUE"],
+    "oneClassPerApplication": false,
+    "maxClassesPerApplication": null,
+    "oneDesignPerApplication": false
+  },
+  "status": {
+    "lifecycle": "IN_FORCE",
+    "stageCode": "GRANTED",
+    "closedReasonCode": null,
+    "closedReasonContinued": null,
+    "st27State": "ACTIVE"
+  },
+  "dates": {
+    "filing": "2016-03-01",
+    "earliestPriority": null,
+    "publication": null,
+    "grant": "2019-02-19",
+    "registration": null,
+    "designation": null,
+    "expiry": null,
+    "nextRenewal": null
+  },
+  "entitySize": null,
+  "markForm": null,
+  "kindOfMark": null,
+  "language": "en",
+  "claimsCount": null,
+  "classes": [],
+  "designItems": [],
+  "parent": null,
+  "parentChain": [],
+  "designations": [],
+  "links": [],
+  "parties": {
+    "currentOwnership": [
+      {
+        "ownershipId": "0a1e2d3e-0000-4000-8000-000000000170",
+        "role": "APPLICANT",
+        "partyKind": "ORGANIZATION",
+        "partyId": "0e9a2d3e-0000-4000-8000-000000000006",
+        "share": 100,
+        "fromDate": "2016-03-01",
+        "recordedAtOfficeDate": null,
+        "inherited": false
+      }
+    ],
+    "annuityProviderId": null
+  },
+  "family": {
+    "id": "fa3c2d3e-0000-4000-8000-000000000270",
+    "firstFilingRightId": null,
+    "earliestPriorityDate": null,
+    "clientId": "c11e2d3e-0000-4000-8000-000000000002"
+  },
+  "numbers": {
+    "applicationNormalised": "US150001070",
+    "publicationNormalised": null,
+    "registrationNormalised": null,
+    "internationalNormalised": null,
+    "identityNumber": "US150001070",
+    "identityDiscriminator": "BASE"
+  },
+  "planning": {
+    "approvedByKind": null,
+    "approvedById": null,
+    "approvedOn": null,
+    "filingBatchId": null,
+    "targetFilingDate": null
+  },
+  "renewalInstruction": {
+    "code": "ASK",
+    "source": "DEFAULT",
+    "fromPeriod": null,
+    "serviceStartDate": null
+  },
+  "renewalScope": {
+    "code": "ENGINE_MANAGED",
+    "source": "DEFAULT"
+  },
+  "renewal": {
+    "lastRecordedPeriod": 1,
+    "lastPaidPeriod": null,
+    "lastPaidOn": null,
+    "openPeriodNumber": null,
+    "reinstatement": {
+      "recordId": "de0c2d3e-0000-4000-8000-000000000170",
+      "reinstatedOn": "2026-10-01",
+      "lapsedPeriod": 1,
+      "lapsedPeriodOpen": false,
+      "hasDesignItemRows": false,
+      "skippedThroughPeriod": 1
+    }
+  }
+}

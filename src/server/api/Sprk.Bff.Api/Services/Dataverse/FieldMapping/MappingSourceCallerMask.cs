@@ -122,7 +122,9 @@ internal static partial class MappingSourceCallerMask
         }
 
         // Task 043: the mapping-source entity set (the association map's, then the Document access path's for sprk_document).
-        if (!MappingSourceReadProbe.TryResolveSourceEntitySet(sourceEntityLogicalName, out var entitySet, includeAnalysis: true))
+        // It runs after the source check allowed the read, which decides about an analysis and an IP right.
+        if (!MappingSourceReadProbe.TryResolveSourceEntitySet(
+                sourceEntityLogicalName, out var entitySet, includeAnalysis: true, includeIpRight: true))
         {
             logger?.LogWarning(
                 "[FIELD-MAPPING-SOURCE] {EntityType} has no entity-set mapping, so it cannot be read as the caller; the source is unavailable.",
@@ -282,18 +284,18 @@ internal static partial class MappingSourceCallerMask
     }
 
     /// <summary>
-    /// C7: one Information line per rule that wrote <paramref name="writtenTargets"/> from a source column read past the caller's
-    /// column view (any of its source columns that is not an access-model column): the surface, the rule id and the source and
-    /// target column names. Never a value.
+    /// C7: one Information line per rule in <paramref name="writtenBy"/> (the rule whose value each written column holds)
+    /// that copied it from a source column read past the caller's column view (any of its source columns that is not an
+    /// access-model column): the surface, the rule id and the source and target column names. Never a value.
     /// </summary>
     internal static void LogCopiesPastTheMask(
         ILogger logger, string surface, string sourceTable, IEnumerable<Spaarke.Dataverse.FieldMappingRuleEntity> rules,
-        IReadOnlySet<string> writtenTargets)
+        IReadOnlyDictionary<string, Guid> writtenBy)
     {
         foreach (var rule in rules)
         {
             var target = rule.TargetField?.Trim();
-            if (string.IsNullOrEmpty(target) || !writtenTargets.Contains(target))
+            if (string.IsNullOrEmpty(target) || !writtenBy.TryGetValue(target, out var writer) || writer != rule.Id)
                 continue;
 
             var lifted = CreateTimeFieldMapping.CollectSourceColumns([rule])

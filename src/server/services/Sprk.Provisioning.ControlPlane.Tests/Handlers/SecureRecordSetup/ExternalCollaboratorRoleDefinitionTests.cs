@@ -49,6 +49,19 @@ public sealed class ExternalCollaboratorRoleDefinitionTests
             ["sprk_procedure", "sprk_procedureversion", "sprk_procedureassignment", "sprk_storedfile"]);
     }
 
+    /// <summary>Regression (IP tasks 030, 050, 060 added these to the file's never list but not here, so Parse refused the file
+    /// and H7b and H11c could not load it): the IP record tables are never tables, as Spaarke.ArchTests ExternalCollaboratorRoleGuardTests pins.</summary>
+    [Fact]
+    public void TheIpTables_AreNeverTables_AndTheRepositoryFileParses()
+    {
+        ExternalCollaboratorRoleDefinition.NeverTables.Should().Contain(
+        [
+            "sprk_ipfamily", "sprk_ipright", "sprk_iprightlink", "sprk_ipinventorlink", "sprk_ipownership",
+            "sprk_iptrademarkclass", "sprk_ipdesignitem", "sprk_iprenewal", "sprk_ipwizardrun",
+        ]);
+        ExternalCollaboratorRoleDefinition.Parse(RepoFile()).Never.Should().BeEquivalentTo(ExternalCollaboratorRoleDefinition.NeverTables);
+    }
+
     private static string Mutated(Action<JsonObject> change)
     {
         var file = JsonNode.Parse(RepoFile())!.AsObject();

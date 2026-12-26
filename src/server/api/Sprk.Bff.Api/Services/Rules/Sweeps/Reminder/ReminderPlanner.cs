@@ -15,15 +15,11 @@ internal static class ReminderQuery
 {
     private const string TaskId = EngineEventColumns.Table + "id";
 
-    internal static readonly IReadOnlyList<string> Columns =
+    /// <summary>The columns a row is planned on, with the stamps and the seal (task 405h): a row read without its seal has no office zone.</summary>
+    internal static readonly IReadOnlyList<string> Columns = EngineRowSeal.With(
     [
-        EngineEventColumns.Source, .. EngineEventColumns.RequiredStamps, .. EngineTaskRow.CreatorColumns, EngineEventColumns.OfficeTimeZone,
-        EventStateColumns.StatusCode, EventStateColumns.StateCode, EventStateColumns.DueDate, EngineEventColumns.ConfirmationState,
-        EngineEventColumns.MemberKey, .. MissQuery.SlotColumns, EngineEventColumns.SourceAction, EngineEventColumns.IntentKey,
-
-        // The origin check of the recipients (EngineTaskOrigin) reads it.
-        Execution.Outcomes.Events.CreateTaskHandler.TypeCodeColumn,
-    ];
+        EventStateColumns.StatusCode, EventStateColumns.StateCode, EventStateColumns.DueDate, EngineEventColumns.ConfirmationState, .. MissQuery.SlotColumns,
+    ]);
 
     /// <summary>
     /// A reminder months before a date clamps to the month's end (31 March minus one month is 28 February), so a due date up to three days past

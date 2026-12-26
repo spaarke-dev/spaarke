@@ -111,6 +111,47 @@ public static class OntologyWriterTelemetry
         SkipsCounter.Add(1, new KeyValuePair<string, object?>("reason", reason));
 
     /// <summary>
+    /// <c>customMetrics/ip.renewal.standing_record_unapplied</c> (spaarke-ip-module-r1 task 064a, uac-r2 condition 3): a standing-instruction
+    /// Decision Record that was written while its renewal row was then refused or could not be written. The record stays (append-only) and is
+    /// ignored by every consumer, which needs the row and the record together; a retryable cause is finished by the next trigger. Same
+    /// <see cref="MeterName"/> (CLAUDE.md §11: the Decision Record domain's existing meter, no second one).
+    /// </summary>
+    private static readonly Counter<long> IpRenewalStandingUnappliedCounter = Meter.CreateCounter<long>(
+        name: "ip.renewal.standing_record_unapplied",
+        unit: "{record}",
+        description: "Count of standing renewal Decision Records written whose renewal row write was refused or failed, by refusal code.");
+
+    /// <summary>Records one unapplied standing renewal record. <paramref name="code"/> is one of <c>IpRenewalDecisionRules</c>' bounded codes.</summary>
+    public static void RecordIpRenewalStandingUnapplied(string code) =>
+        IpRenewalStandingUnappliedCounter.Add(1, new KeyValuePair<string, object?>("code", code));
+
+    /// <summary>
+    /// <c>customMetrics/ip.renewal.standing_skip</c> (spaarke-ip-module-r1 task 064g, uac-r2 ruling on 064g's shape): a standing instruction that
+    /// met a period whose current decision a person made, and did not re-decide it. Nothing was written. Same <see cref="MeterName"/>.
+    /// </summary>
+    private static readonly Counter<long> IpRenewalStandingSkipCounter = Meter.CreateCounter<long>(
+        name: "ip.renewal.standing_skip",
+        unit: "{period}",
+        description: "Count of renewal periods a standing instruction left undecided because a person decided them, by skip code.");
+
+    /// <summary>Records one standing skip. <paramref name="code"/> is one of <c>IpRenewalDecisionRules</c>' bounded codes.</summary>
+    public static void RecordIpRenewalStandingSkip(string code) =>
+        IpRenewalStandingSkipCounter.Add(1, new KeyValuePair<string, object?>("code", code));
+
+    /// <summary>
+    /// <c>customMetrics/ip.renewal.lapse_date_no_zone</c> (spaarke-ip-module-r1 task 064g-1, uac-r2): a move away from Abandon judged against
+    /// its lapse date with no usable office zone, so the lapse date did not close it. Same <see cref="MeterName"/>.
+    /// </summary>
+    private static readonly Counter<long> IpRenewalLapseDateNoZoneCounter = Meter.CreateCounter<long>(
+        name: "ip.renewal.lapse_date_no_zone",
+        unit: "{decision}",
+        description: "Count of renewal decisions leaving Abandon whose lapse date could not be judged for want of an office time zone.");
+
+    /// <summary>Records one no-zone lapse-date judgement. <paramref name="code"/> is <c>IpRenewalDecisionRules.LapseDateNoZoneCode</c>.</summary>
+    public static void RecordIpRenewalLapseDateNoZone(string code) =>
+        IpRenewalLapseDateNoZoneCounter.Add(1, new KeyValuePair<string, object?>("code", code));
+
+    /// <summary>
     /// Records one <c>sprk_policyversion</c> validation refusal (task 022). <paramref name="reason"/> MUST be
     /// one of <see cref="OntologyWriterFailureReason"/>'s bounded-cardinality constants — never the rule body,
     /// the message template, or a validator error string.

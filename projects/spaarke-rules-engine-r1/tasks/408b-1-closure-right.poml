@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="408b-1" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Close and confirm answer from the row's own engine right, cross-checked with its source Action</title>
+    <phase>1 Phase 1 execution (workstream D)</phase>
+    <gate>uac-r2 access review of the diff, then the owner's go, before merge. No deploy.</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags include bff-api and auth: the first production right source on a write path.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Security-sensitive: guarded by an IL ArchTest and uac-r2 rulings.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W11d</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>409c, 405b</deps>
+    <tags>bff-api, auth, testing</tags>
+    <estimated-effort>6-8 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Turn the close and the confirm on: give ClosureService a right source of its own that takes the row. The trusted right is the engine's stamp on the Task or held item (EngineEventColumns.ReadEngineRight, K3); its source Action's right (EvaluateActionJobHandler.ActionRightOfAsync) must be the same; only then is the request's right compared. The interactive commit is not touched (408b-2).</prompt>
+  <role>SPAARKE platform developer. Expert in the rules engine's closure service, its one writer and the BFF's authorization order.</role>
+  <goal>Production close, bulk close and confirm stop answering 503 for a row whose own engine right, its source Action's right and the request's right are all the same. Everything else stays refused with nothing written.</goal>
+
+  <context>
+    <background>Until this task nothing set ClosureService.RightSource, so every close and confirm was 503 (decision B2). Base: work/spaarke-ip-module-r1 at 838ad402c7, which holds 409c (PR #4437) and 405b.</background>
+    <relevant-files>
+      <file role="create">src/server/api/Sprk.Bff.Api/Services/Rules/Closures/ClosureRightSource.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Rules/Closures/ClosureService.cs, ClosureService.Confirm.cs, ClosureModels.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventWriter.cs (the write-time check)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/RulesModule.Closures.cs (the one setter)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/DocketClosing/docketClosingService.ts (one sentence)</file>
+      <file role="modify">tests/Spaarke.ArchTests/RightSourceWiringGuardTests.cs, EngineRightStampGuardTests.cs</file>
+      <file role="create">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Closures/ClosureRightTests.cs</file>
+      <file role="canonical-reference">EngineEventColumns.ReadEngineRight and IsTrustedRowAbout; the ExpectedSourceActionId check in EngineEventWriter (409c)</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="uac-r2 (2026-12-22, Q1)">Scope: the source. In this order: the row's own right cannot be trusted: 503; its Action's right is absent or another: one 422 rules.closure.right_link_mismatch that names no right and does not depend on the request; the request names another right: the uniform 404, last.</constraint>
+    <constraint source="uac-r2 K3">Scope: every read of an engine right. Engine-stamped and created by this application only (ReadEngineRight). sprk_regardingipright never decides alone.</constraint>
+    <constraint source="uac-r2, ADR-008">Scope: order. Internal callers, Write on the Task, 409c's Read/Write on the source Action, the origin check, then the right.</constraint>
+    <constraint source="rules-engine-r1 (2026-12-22)">Scope: the write. The writer compares the right again in the read its conditional write is bound to (close, sibling, confirm), in one helper that task 405h replaces; a difference is 409 row_changed and nothing is written, 405b's closure record included.</constraint>
+    <constraint source="project">Scope: InteractiveRulesService and ActionRightSource do not change; no facts are evaluated; 405b's transaction and 409c's checks do not change.</constraint>
+    <constraint source="bff-extensions">Scope: notes and PR. Placement, publish-size delta against a fresh build of the base, a clean CVE scan.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-008-endpoint-filters.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/task-409-closure-endpoints.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/task-409c-close-source-action-check.md</file>
+      <file>tests/Spaarke.ArchTests/RightSourceWiringGuardTests.cs</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Add the closure service's own delegate and production source; use it in the close and the confirm.</step>
+    <step order="2">Add ExpectedRightId to the writer's close and confirm, checked beside the expected source Action.</step>
+    <step order="3">Leave a sibling that is not trusted to be about the same right open and report it.</step>
+    <step order="4">Wire it once in RulesModule.AddClosures; change the guard, its controls and its text in the same diff.</step>
+    <step order="5">Tests through the production source, seeding proofs, two review passes, gates, notes; send to uac-r2.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the interactive commit would have to change, stop: that is 408b-2 and needs the owner's decision.</trigger>
+    <trigger>If uac-r2 objects, stop and bring the objection to the owner.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>ReadEngineRight (the row), ActionRightOfAsync (the Action), IsTrustedRowAbout (the write-time comparison), ActionRightSource (the interactive seam).</existing>
+    <extension>The first three are reused as they are. ActionRightSource takes no row, and an Action's link is person-writable, so the closure service needs its own.</extension>
+    <cost-of-doing-nothing>Every close and confirm stays 503 (FR-19, FR-28).</cost-of-doing-nothing>
+  </justification>
+
+  <acceptance-criteria>
+    <criterion testable="true">With one right on the row, its Action and the request, close, bulk close, repeat close and confirm succeed through the production source (must-not-fire), under an engine Action and under a person's.</criterion>
+    <criterion testable="true">A row with no stamped right is 503 rules.closure.right_unavailable, whatever its person-writable link says; a read fault on the row or the Action is 503 rules.closure.unavailable. A row the engine did not create never gets this far (the origin check's 422).</criterion>
+    <criterion testable="true">A right rewritten on the row or on the Action, an Action with no right, and an Action that claims to be the engine's but fails K3 are the same 422 whatever right the request names; no right is named; one warning per request.</criterion>
+    <criterion testable="true">Another right in the request is the uniform 404.</criterion>
+    <criterion testable="true">A right rewritten between the check and the write, on the Task, a sibling or a held item, is 409 row_changed; nothing is written.</criterion>
+    <criterion testable="true">A sibling on another right stays open and is reported (sibling_right_mismatch); the Task still closes.</criterion>
+    <criterion testable="true">Over HTTP the route filters and 409c's 403 answer first; a bulk close answers per item.</criterion>
+    <criterion testable="true">RightSourceWiringGuardTests allows exactly one setter with the reviewed source and still fires on any other; dropping each check in turn turns tests red (seeding proofs).</criterion>
+    <criterion testable="true">BFF build, the closure, enqueuer and writer tests, ClosureAuthTests, the full ArchTests and the client DocketClosing tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>Split from 408b part B by uac-r2 on 2026-12-22. Evidence: notes/task-408b-1-closure-right.md.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

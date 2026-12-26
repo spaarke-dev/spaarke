@@ -1,0 +1,14 @@
+{
+  "$comment": "Corpus label codes (task 012) that the interpreter is never offered. A renamed type maps to its catalog code. A type that the catalog does not define, or that no signal map entry names, maps to NONE: only a candidate may be chosen, so abstaining is the right answer. The runner fails on a line whose code has become a candidate: remove it then.",
+  "map": {
+    "US.TM.OA.NONFINAL.ISSUED": "US.TM.OA.ISSUED",
+    "US.TM.PUBLICATION.NOTICE": "US.TM.PUBLISHED",
+    "US.PAT.FILING.RECEIPT": "NONE",
+    "US.PAT.ISSUE.NOTIFICATION": "NONE",
+    "US.PAT.OA.ADVISORY.MAILED": "NONE",
+    "US.PAT.MAINTFEE.REMINDER.MAILED": "NONE",
+    "US.TM.POSTREG.OA.ISSUED": "NONE",
+    "US.TM.REGISTRATION.CERTIFICATE": "NONE",
+    "US.TM.SUSPENSION.NOTICE": "NONE"
+  }
+}

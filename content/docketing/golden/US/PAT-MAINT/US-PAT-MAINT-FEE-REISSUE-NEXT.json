@@ -3,6 +3,11 @@
   "ruleKey": "US-PAT-MAINT-FEE-REISSUE-NEXT",
   "description": "Draft - not counsel-verified. Synthetic rights (no client data). Expected dates computed from the cited authority, not from the engine.",
   "calendarKnownAt": "2026-12-09T00:00:00Z",
+  "facts": {
+    "asset.renewalScope.code": "ENGINE_MANAGED",
+    "asset.renewalInstruction.code": "ASK",
+    "asset.renewalInstruction.fromPeriod": null
+  },
   "cases": [
     {
       "key": "re-p3-after-p2-paid-on-reissue",
@@ -134,6 +139,55 @@
       "expect": {
         "tasks": [],
         "renewals": []
+      }
+    },
+    {
+      "key": "re-p2-after-p1-not-payable",
+      "title": "Large entity reissue of a 2019-08-13 patent, the 3.5-year fee (due 2023-02-13) closed as not payable on 2023-09-05, after its grace end 2023-08-14: the 7.5-year fee is next, counted from the original grant, with the dates it has after a paid one: due Saturday 2027-02-13 rolls past Washington's Birthday to 2027-02-16; grace end 2027-08-13; window opens 2026-08-13",
+      "source": "37 CFR 1.362(h) (a reissue patent's fees are due on the schedule of the original patent); 37 CFR 1.362(d) (fee due 3.5, 7.5, 11.5 years after grant; payable from 3, 7, 11 years), 1.362(e) (grace with surcharge to the 4th, 8th, 12th anniversary of grant), 1.362(f) and 35 U.S.C. 21(b) (last day on a Saturday, Sunday or DC federal holiday moves to the next business day; USPTO closed days from calendars/USPTO.json); MPEP 2506",
+      "action": {
+        "typeCode": "US.PAT.MAINT.FEE.NOT_PAYABLE",
+        "baseDate": "2023-02-13"
+      },
+      "asOf": "2023-09-05",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "US",
+        "asset.filingType.code": "US-PAT-RE",
+        "asset.status.stageCode": "GRANTED",
+        "asset.entitySize": "LARGE",
+        "asset.dates.grant": "2022-10-04",
+        "asset.parent.filingTypeCode": "US-PAT-UTIL",
+        "asset.parent.dates.grant": "2019-08-13",
+        "asset.parent.lastPaidPeriod": null,
+        "asset.renewal.lastRecordedPeriod": null,
+        "asset.renewal.lastPaidPeriod": null,
+        "asset.renewal.lastNotPayablePeriod": 1,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:2/due",
+            "taskType": "PAT.MAINT.FEE",
+            "class": "Mandatory",
+            "computed": "2027-02-13",
+            "due": "2027-02-16",
+            "finalDue": "2027-08-13"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:2",
+            "period": 2,
+            "periodKind": "MAINTENANCE",
+            "basisDate": "2019-08-13",
+            "due": "2027-02-16",
+            "graceEnd": "2027-08-13",
+            "windowOpen": "2026-08-13",
+            "nextRenewal": "2027-02-16"
+          }
+        ]
       }
     }
   ]

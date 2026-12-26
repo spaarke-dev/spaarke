@@ -1,5 +1,6 @@
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
+using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 
 namespace Sprk.Bff.Api.Services.Rules.Execution.Core;
@@ -22,7 +23,10 @@ internal enum OutcomeApplyMode
 /// <param name="ClaimEventId">The row holding the intent's claim, once claimed.</param>
 internal sealed record OutcomeContext(PlanExecutionRequest Request, PlanIntent Intent, ContentGate Gate, EngineRunRoute Route, Guid? ClaimEventId = null);
 
-/// <summary>A handler's answer: applied, or refused for good with a stable code (a refusal is recorded and the plan goes on).</summary>
+/// <summary>
+/// A handler's answer: applied, refused for good with a stable code (a refusal is recorded and the plan goes on), or still owed after the final
+/// delivery (<see cref="StillOwed"/>: the plan goes on, then the run fails).
+/// </summary>
 internal sealed record OutcomeApplyResult(bool Applied, string? Code = null)
 {
     /// <summary>Applied.</summary>
@@ -30,6 +34,21 @@ internal sealed record OutcomeApplyResult(bool Applied, string? Code = null)
 
     /// <summary>Refused for good (retrying will not help).</summary>
     public static OutcomeApplyResult Refused(string code) => new(false, code);
+
+    /// <summary>
+    /// Task 405c (uac-r2 2026-12-22): not applied on the run's final delivery, and not refused either: the effect is still owed. The rest of the
+    /// plan runs, and then the execution fails with <paramref name="code"/>, so the run is Failed and a re-drive of it finishes this intent.
+    /// </summary>
+    public static OutcomeApplyResult StillOwed(string code) => new(false, code) { FailsRun = true };
+
+    /// <summary>True only for <see cref="StillOwed"/>.</summary>
+    public bool FailsRun { get; init; }
+
+    /// <summary>
+    /// Task 405c: how IP says the renewal period stands, from the RaiseRenewal handler's own W3 answer at this delivery; null from every other
+    /// handler. The executor chooses the period's Tasks from it, and takes null as not confirmed.
+    /// </summary>
+    public IpRenewalPeriodStanding? PeriodStanding { get; init; }
 }
 
 /// <summary>
@@ -52,6 +71,12 @@ internal interface IOutcomeHandler
     /// <summary>Whether this kind has a draft form (FR-36). A Draft gate on a kind without one is held for confirmation instead.</summary>
     bool CanDraft { get; }
 
+    /// <summary>
+    /// Whether this deployment lets the handler run (task 405b). A handler that is switched off is as if it were not registered: the registry
+    /// answers <see cref="OutcomeHandlerStatus.NotAvailable"/> and its intents are held (<see cref="IntentState.HeldNoHandler"/>), never refused.
+    /// </summary>
+    bool IsEnabled => true;
+
     /// <summary>The claim row's ordinary columns for this intent at this gate (Web API names, JSON values).</summary>
     IReadOnlyDictionary<string, object?> ClaimColumns(OutcomeContext context);
 
@@ -60,4 +85,14 @@ internal interface IOutcomeHandler
 
     /// <summary>Undoes this intent's own partial effect after a fault.</summary>
     Task CompensateAsync(OutcomeContext context, CancellationToken ct);
+}
+
+/// <summary>
+/// The handler of <see cref="IntentKind.RaiseRenewal"/> (task 405n): it applies only with the renewal guard's proof, so the executor calls
+/// <see cref="RaiseAsync"/> and <see cref="IOutcomeHandler.ApplyAsync"/> faults.
+/// </summary>
+internal interface IRenewalOutcomeHandler : IOutcomeHandler
+{
+    /// <summary>Raises the period, using <paramref name="proof"/> for the one write.</summary>
+    Task<OutcomeApplyResult> RaiseAsync(OutcomeContext context, RenewalWriteProof proof, CancellationToken ct);
 }

@@ -7,8 +7,8 @@ public readonly record struct CatalogSource(string Name, string Json);
 
 /// <summary>
 /// All catalog files of one release, loaded together: <c>catalog/GENERIC.json</c> plus every <c>catalog/{JUR}-{AREA}.json</c>.
-/// Codes are unique across the whole release (design 6.7, loader check of task 102), and every completion Action a Task type
-/// names must exist in the release. It answers "which Action type has this code" for rules, signal maps and the validator.
+/// Codes are unique across the whole release (design 6.7, loader check of task 102), and every Action a Task type records, by an
+/// outcome or as its notPayableAction, must exist in the release. It answers "which Action type has this code" for rules, signal maps and the validator.
 /// </summary>
 public sealed class CatalogSet
 {
@@ -120,8 +120,8 @@ public sealed class CatalogSet
             }
         }
 
-        // Every completion Action must exist somewhere in the release (FR-07). Checked after all files are indexed, because a
-        // Task type in a jurisdiction catalog may record an Action defined in GENERIC.
+        // Every Action a Task type records must exist somewhere in the release (FR-07; its notPayableAction too, task 405ad). Checked after
+        // all files are indexed, because a Task type in a jurisdiction catalog may record an Action defined in GENERIC.
         foreach (var (source, document) in documents)
         {
             for (var t = 0; t < document.TaskTypes.Count; t++)
@@ -139,6 +139,16 @@ public sealed class CatalogSet
                             "Task type '" + task.Code + "' records Action type '" + action + "', which no catalog of the release defines",
                             action));
                     }
+                }
+
+                if (task.NotPayableActionCode is { } notPayable && !set._actionTypes.ContainsKey(notPayable))
+                {
+                    diagnostics.Add(Error(
+                        "CATALOG-UNKNOWN-ACTION",
+                        source,
+                        "/taskTypes/" + ContentReader.Number(t) + "/notPayableAction",
+                        "Task type '" + task.Code + "' has the notPayableAction '" + notPayable + "', which no catalog of the release defines",
+                        notPayable));
                 }
             }
         }

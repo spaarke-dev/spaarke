@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="061" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>IP fact read model endpoint (FR-23)</title>
+    <phase>3 Renewals (engine seam)</phase>
+    <gate>003, 023, 026 and 051 complete</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>New BFF endpoint and service with tests.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Read-only projection fully specified by the fact contract v1 (task 003).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W13</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>003, 023, 026, 051</deps>
+    <tags>bff-api, backend, unit-test</tags>
+    <estimated-effort>3-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add GET /api/ip/rights/{id}/facts returning the IP fact read model of the fact contract v1 (version 1.1.0) for one right: filing-type code plus route, kind and subtype codes read from the filing-type row; office code and treaty flags; lifecycle, stage and closed reason; all dates including designation date; classes with per-class basis; design items; parent right; links with flags; current applicants and owners; identity number and discriminator; the closed-reason continued flag; the filing-plan facts.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in BFF endpoints and Dataverse reads.</role>
+  <goal>The endpoint returns the contract-v1 shape for the three worked examples, versioned with the contract version, behind auth and a resource authorization filter.</goal>
+
+  <context>
+    <background>spec.md FR-23 (fact read model of design §11 with the §11.1 changes); design.md §11, §11.1; projects/spaarke-ip-module-r1/notes/ip-fact-contract-v1.md (task 003) is the shape. Current owners are ownership rows whose to-date is empty. The family authorization uses the existing record-route access filter (RecordRouteAccessAuthorizationFilter).</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Api/Ip/IpFactEndpoints.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Ip/IpFactReadModel.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/IpModule.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/Ip/IpEndpoints.cs</file>
+      <file role="new">tests/unit/domain/Ip/IpFactReadModelTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Filters/RecordRouteAccessAuthorizationFilter.cs</file>
+      <file role="canonical-reference">projects/spaarke-ip-module-r1/notes/ip-fact-contract-v1.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="003" status="pending">Contract v1.</dependency>
+      <dependency task="051" status="pending">Class and design rows.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-001">Scope: the endpoint. Minimal API in IpFactEndpoints, mapped from IpEndpoints.</constraint>
+    <constraint source="ADR-008">Scope: the endpoint. Auth required; resource authorization by endpoint filter.</constraint>
+    <constraint source="ADR-015">Scope: logs. Identifiers, timings and outcome codes only.</constraint>
+    <constraint source="project">Scope: the payload. Exactly the contract-v1 fields with its version; no extra fields without updating the contract note.</constraint>
+    <constraint source="CLAUDE.md §10">Scope: every change under src/server/api/Sprk.Bff.Api/. Placement Justification in the PR; publish-size delta recorded (≤ 60 MB total); /conflict-check before the PR.</constraint>
+    <constraint source="ADR-038">Scope: test placement (tests/CLAUDE.md KEEP paths; main session 2026-12-08). New test files never go under tests/unit/Sprk.Bff.Api.Tests/** (grandfathered legacy only). Pure logic with no mocks, DI or I/O: tests/unit/domain/Ip/ (namespace Sprk.Bff.Api.Tests.Domain.Ip). A test that needs mocked collaborators or Dataverse is an integration test: tests/integration/data-mutation/ for write paths and rollback, tests/integration/contract/ for endpoints, tests/integration/auth/ for access. Choose per test; the file names listed in this task are a default for pure-logic tests.</constraint>
+    <constraint source="owner 2026-12-11 + rules engine">Scope: party-derived facts. Rights inherit the family's inventor and ownership rows at read time (no copies; design 5.6). Every party-derived fact, including asset.entitySize (engine IpFactMapper) and the design 11 parties row, is computed from the EFFECTIVE rows (IpPartyRules.EffectiveInventors / CurrentOwners), never from the right's own rows only. Links window (agreed with the rules engine, option a): a member right whose family-wizard run (task 037b run row) has not completed its links is marked links-pending in IpRightFacts, and link- and priority-anchored facts answer unavailable so the engine run retries; must-fire test for a pending member, must-not-fire once the run is Completed.</constraint>
+    <constraint source="rules engine 2026-12-11 (a4ed923b40)">Scope: links-pending signal. IpRightFacts carries an explicit DOCUMENT-level flag (top-level linksPending: true) while the member's family-wizard run has not completed its links; the engine maps it to a retryable failure (rules.facts.links_pending) and never evaluates on it. Keep the per-fact unavailable answers as well for readers that ignore the flag. Per-fact unknowns alone do NOT make the engine retry.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/adr/ADR-001-minimal-api.md</file>
+      <file>.claude/adr/ADR-008-endpoint-filters.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Build IpFactReadModel from the contract note.</step>
+    <step order="2">Add the endpoint with the access filter; register in IpModule and IpEndpoints.</step>
+    <step order="3">Unit tests over the worked examples; build; publish size.</step>
+    <step order="4">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="5">Document deviations in projects/spaarke-ip-module-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the rules engine session has changed the contract since v1, STOP and ask which version to build.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>No notes/reuse-scan.md row covers an IP fact source (design §11, §12.1); the rules engine consumes a fact contract (its §5.3). Verdict: none found.</existing>
+    <extension>No. Generic record reads return raw columns, not the joined filing-type, office and party facts the engine matches on.</extension>
+    <cost-of-doing-nothing>The rules engine cannot read IP facts, so no task or renewal can be computed (FR-23).</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Api/Ip/IpFactEndpoints.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ip/IpFactReadModel.cs</output>
+    <output type="test">tests/unit/domain/Ip/IpFactReadModelTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">For the patent, Madrid and Hague/EU worked examples the response matches the contract-v1 shape, including route, kind and subtype codes, per-class basis, designation date, current owners, identity number and discriminator, the closed-reason continued flag and the filing-plan facts (contract 1.1.0).</criterion>
+    <criterion testable="true">The response carries the contract version.</criterion>
+    <criterion testable="true">Negative: an unauthenticated call gets 401; a user without access to the family gets 403; an unknown id gets 404 ProblemDetails.</criterion>
+    <criterion testable="true">Test scope: the stated contract and negatives; anything beyond needs a one-line justification.</criterion>
+    <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>
+    <criterion testable="true">Fact contract 1.3.0: the read model emits renewal.lastRecordedPeriod, renewal.lastPaidPeriod, renewal.lastPaidOn, renewal.openPeriodNumber and parentChain, and every code in contract style (upper snake case, e.g. US_PROVISIONAL_BENEFIT, UTILITY_MODEL, IN_FORCE); tested against tests/fixtures/ip-module.</criterion>
+    <criterion testable="true">Batch reads (uac-r2 conditions §1 and §4, notes/engine-identity-uac-r2-conditions-2026-12.md): in a user request the read model checks access per right and omits unreadable rights entirely; in a background run it may read walled rights, and its results flow only into writes on the same family or into outputs that obey §3c. Must-fire and must-not-fire tests for both.</criterion>
+    <criterion testable="true">Absent everywhere (uac-r2 §3c in code, notes/engine-identity-uac-r2-conditions-2026-12.md): no total, page count, "N more" or summary counts a record the reader cannot access; test that an outsider's result equals an insider's minus the walled items, with nothing counting them.</criterion>
+    <criterion testable="true">One adapter (rules engine 2026-12-08, its commit 61d04ff2ec): the in-process read implements the engine's port IIpFactSource (src/server/api/Sprk.Bff.Api/Services/Rules/Facts/IIpFactSource.cs: ReadAsync(rightId, asOf, FactCaller) -> Found(IpRightFacts JSON) / NotFound / Forbidden), and GET /api/ip/rights/{id}/facts serves the same document from the same code; no second adapter. A user caller gets an access check then an app-only read; a background caller reads app-only, walled rights included; a right the caller cannot read answers NotFound or Forbidden, never a document with nulled facts. The port must be on master (rules engine merge) before 061 merges, or 061 carries it unchanged.</criterion>
+    <criterion testable="true">Contract 1.4.0: dates.allowance and dates.nationalPhaseEntry map to sprk_allowancedate and sprk_nationalphaseentrydate; nationalPhaseEntry is null on every route except PCT_NATIONAL_PHASE and REGIONAL_PCT_PHASE and never falls back to the filing date; contractVersion is 1.4.0.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+  <notes>
+    Completed 2026-12-13. IpFactSource (the single IIpFactSource adapter), IpFactReadModel and GET /api/ip/rights/{id}/facts; contract 1.4.0 section 1.14a (linksPending, unavailableFacts, hidden looks like absent). uac-r2 pass 1 FIX (F1-1 same-family shortcut showed hidden related rights; K1-2 external refusal; K1-3 uniform 404 by construction; K1-4 batch fails whole; K2-5 run family match), pass 2 ACCEPTED at 8f8e4828b3. IpFact 139/0, ArchTests 3593/0, publish +0.04 MB. Merged into the work branch 4378a9eba9 (owner go). Details: notes/task-061-notes.md.
+    Filed out of scope: #4259 (one fresh shared oid-to-systemuser resolution; three copies, one cached 10 minutes); #4260 (13 to 18 sequential Dataverse reads per right, multiplied per right on a docket build).
+    Owed: the IFamilyMemberSource adapter when rules t420 lands (caller-readable RightIds only); a CAPABILITY-INDEX row.
+    rework: fix-round-1 task 061
+  </notes>
+</task>

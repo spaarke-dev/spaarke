@@ -1193,8 +1193,10 @@
   <EntityRelationship Name="sprk_systemuser_sprk_importbatch_triggerpolicyrequestedby" />
   <EntityRelationship Name="sprk_systemuser_sprk_invoice_createdbyperson" />
   <EntityRelationship Name="sprk_systemuser_sprk_ipfamily_renewalinstructionsetby" />
+  <EntityRelationship Name="sprk_systemuser_sprk_ipright_keychangebyid" />
   <EntityRelationship Name="sprk_systemuser_sprk_ipright_renewalinstructionsetby" />
   <EntityRelationship Name="sprk_systemuser_sprk_ipright_sprk_approvedbyuserid" />
+  <EntityRelationship Name="sprk_systemuser_sprk_iprightlink_createdbyperson" />
   <EntityRelationship Name="sprk_systemuser_sprk_invoiceapproval_createdbyperson" />
   <EntityRelationship Name="sprk_systemuser_sprk_invoicecorrection_createdbyperson" />
   <EntityRelationship Name="sprk_systemuser_sprk_invoicesubmission_createdbyperson" />

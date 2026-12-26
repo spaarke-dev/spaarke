@@ -4,8 +4,8 @@ using Xunit;
 namespace Spaarke.ArchTests;
 
 /// <summary>
-/// On a PR or master push each test namespace runs in exactly one CI job; the nightly runs every namespace
-/// (quality-alert #2934 / #2067; ci-self-hosting-r1 task 012).
+/// On a PR each test namespace runs in exactly one CI job, and the hourly run on master runs the same shards; the nightly
+/// runs every namespace (quality-alert #2934 / #2067; ci-self-hosting-r1 task 012 and cut 3).
 /// </summary>
 /// <remarks>
 /// <para><c>ci-tier2-advisory.yml</c> (<c>full-unit-tests-shard</c>) and <c>nightly-health.yml</c> (<c>flake-hunt-run</c>,
@@ -16,15 +16,20 @@ namespace Spaarke.ArchTests;
 /// them out (<see cref="SeamExclusions"/>). The nightly has no Tier 1 job and runs them in its shards.</para>
 /// <para>One PR shard runs several nightly shards (<see cref="MergedShards"/>): a PR run pays every job's build, and
 /// the nightly, which runs each shard three times and measures coverage, stays split.</para>
+/// <para>On master the shards do not run on a push: <c>ci-master-full-tests.yml</c> calls the same shard job hourly and by
+/// hand, and records the result as a commit status, the evidence a deploy needs. <see cref="MasterRunProblems"/> holds that
+/// it calls every shard on the commit it reports on, keeps its schedule, cannot be cancelled by another run, and is watched
+/// by <c>master-ci-alert.yml</c>.</para>
 /// <para><c>office-addins-tests.yml</c> <c>server-tests</c> selects a subset of the same tests (task 013). Its legs run only
-/// when the router does not run the unit tests; its <c>start-delay</c> job decides that with a copy of the router's path
-/// lists. The rules here hold the copy equal, every test the legs select inside a router PR job, and the condition.</para>
+/// where the seam job and the shards do not run them: those run in the router on a PR, and on master in the push run (seam)
+/// and the hourly run (shards). Its <c>start-delay</c> job decides that with a copy of the router's path lists. The rules
+/// here hold the copy equal, every test the legs select inside one of those jobs, and the condition.</para>
 /// <para><b>MAINTENANCE PROCEDURE</b>: a failure names the shard or namespace. Rebalance in all three matrices in one
 /// PR (and <c>EXPECTED_SHARDS</c> in the flake-hunt analysis); a filter change in a nightly shard of
 /// <see cref="MergedShards"/> goes into its PR shard too. If the seam job's filter changes, change
 /// <see cref="SeamExclusions"/> and the PR shard filters with it. A path added to the router's <c>dotnet_tests</c>
 /// filter goes into Tier 1's <c>bff_seam</c> filter and the Office workflow's copy too. A change to when the router runs
-/// the unit tests (<c>tier2</c> <c>if:</c>, <c>run-unit-tests</c>, <c>docs_only</c>, the pull_request trigger) changes the
+/// the unit tests (<c>tier2</c> <c>if:</c>, <c>unit_tests_due</c>, <c>docs_only</c>, the pull_request trigger) changes the
 /// Office workflow's <c>start-delay</c> and the expected lines here with it. <c>other-projects</c> is coverage-only (the other test
 /// projects of Spaarke.sln) and is not compared.</para>
 /// <para>Per <c>tests/CLAUDE.md</c> "Structural fitness functions" this file is MAINTAIN-class.</para>
@@ -40,6 +45,14 @@ public class TestShardFilterSyncGuardTests
     private const string SeamJobCondition =
         "${{ github.event_name == 'workflow_dispatch' || needs.classify-tier1.outputs.bff_seam != 'false' }}";
 
+    private const string MasterWorkflow = ".github/workflows/ci-master-full-tests.yml";
+    private const string MasterAlertWorkflow = ".github/workflows/master-ci-alert.yml";
+    private const string MasterScript = "scripts/ci/master-full-tests-lib.ps1";
+
+    /// <summary>The files that tell people and sessions which commit status to read.</summary>
+    private static readonly string[] StatusReaders =
+        [RouterWorkflow, OfficeWorkflow, "docs/procedures/dev-bff-deploy-coordination.md", "docs/procedures/production-release.md"];
+
     private const string OfficeWorkflow = ".github/workflows/office-addins-tests.yml";
     private const string OfficeJobName = "server-tests";
 
@@ -53,8 +66,8 @@ public class TestShardFilterSyncGuardTests
     private static readonly (string Workflow, string Job, string Line)[] OfficeConditionLines =
     [
         (OfficeWorkflow, OfficeJobName,
-            "if: ${{ !cancelled() && github.event.pull_request.draft != true && needs.start-delay.outputs.router_runs_unit_tests != 'true' }}"),
-        (OfficeWorkflow, "start-delay", "router_runs_unit_tests: ${{ steps.router.outputs.runs_unit_tests }}"),
+            "if: ${{ !cancelled() && github.event.pull_request.draft != true && needs.start-delay.outputs.server_tests_run_elsewhere != 'true' }}"),
+        (OfficeWorkflow, "start-delay", "server_tests_run_elsewhere: ${{ steps.elsewhere.outputs.run }}"),
         (OfficeWorkflow, "start-delay",
             "if: github.event_name == 'push' || (github.base_ref == 'master' && github.event.pull_request.draft != true)"),
         (OfficeWorkflow, "start-delay", "predicate-quantifier: 'every'"),
@@ -64,7 +77,35 @@ public class TestShardFilterSyncGuardTests
         (RouterWorkflow, "classify", "if [[ \"${changed_files:-0}\" -gt 3000 ]]; then"),
         (RouterWorkflow, "classify", "elif [[ \"$docs\" == \"true\" && \"$non_docs\" == \"false\" ]]; then"),
         (RouterWorkflow, "tier2", "if: needs.classify.outputs.docs_only != 'true' && github.event.pull_request.draft != true"),
-        (RouterWorkflow, "tier2", "run-unit-tests: ${{ needs.classify.outputs.dotnet_tests == 'true' && 'true' || 'false' }}"),
+        (RouterWorkflow, "classify", UnitTestsDue),
+        (RouterWorkflow, "tier2", "run-unit-tests: ${{ needs.classify.outputs.unit_tests_due }}"),
+    ];
+
+    /// <summary>When the router runs the shards: always on a PR or merge group, on a push only with the undo variable.</summary>
+    private const string UnitTestsDue = "unit_tests_due: ${{ steps.filter.outputs.dotnet_tests == 'true' "
+        + "&& (github.event_name != 'push' || vars.CI_MASTER_TESTS_EVERY_PUSH == 'true') && 'true' || 'false' }}";
+
+    /// <summary>
+    /// The lines that make the hourly and manual runs test every shard of the right commit and record the outcome:
+    /// workflow, job and the line without its indent.
+    /// </summary>
+    private static readonly (string Workflow, string Job, string Line)[] MasterRunLines =
+    [
+        (MasterWorkflow, "tests", "uses: ./.github/workflows/ci-tier2-advisory.yml"),
+        (MasterWorkflow, "tests", "if: ${{ !cancelled() && needs.decide.outputs.run == 'true' }}"),
+        (MasterWorkflow, "tests", "checkout-sha: ${{ needs.decide.outputs.sha }}"),
+        (MasterWorkflow, "tests", "run-unit-tests: ${{ 'true' }}"),
+        (MasterWorkflow, "decide", "ref: master"),
+        (MasterWorkflow, "decide", "TEST_SHA: ${{ inputs.sha }}"),
+        (MasterWorkflow, "decide", "run: ./scripts/ci/master-full-tests.ps1 -Mode Decide"),
+        (MasterWorkflow, "result", "needs: [decide, pending, tests]"),
+        (MasterWorkflow, "result", "if: ${{ always() && needs.decide.outputs.run == 'true' }}"),
+        (MasterWorkflow, "result", "TEST_SHA: ${{ needs.decide.outputs.sha }}"),
+        (MasterWorkflow, "result", "VERDICT: ${{ needs.tests.outputs.unit-tests-result }}"),
+        (MasterWorkflow, "result", "TESTS_RESULT: ${{ needs.tests.result }}"),
+        (MasterWorkflow, "result", "RETRIED: ${{ needs.tests.outputs.unit-tests-retried }}"),
+        (MasterWorkflow, "result", "run: ./scripts/ci/master-full-tests.ps1 -Mode Result"),
+        (PrWorkflow, "full-unit-tests-shard", "if: ${{ inputs.run-unit-tests != 'false' }}"),
     ];
 
     /// <summary>Shards that exist only in the nightly coverage matrix, by design.</summary>
@@ -123,8 +164,9 @@ public class TestShardFilterSyncGuardTests
     public void SeamJob_CannotBeSkippedByPathWhenTheShardsRun()
     {
         var router = Read(RouterWorkflow);
-        // The shards run on this router filter; if the wiring changes, compare against the new one.
-        Assert.Contains("run-unit-tests: ${{ needs.classify.outputs.dotnet_tests == 'true'", router, StringComparison.Ordinal);
+        // The shards run on this router filter, in the router and in the hourly run (scripts/ci/master-full-tests-lib.ps1);
+        // if the wiring changes, compare against the new one.
+        Assert.Contains(UnitTestsDue, router, StringComparison.Ordinal);
 
         var problems = TriggerProblems(PathFilter(router, "dotnet_tests"), Read(Tier1Workflow));
 
@@ -141,6 +183,16 @@ public class TestShardFilterSyncGuardTests
         Assert.True(match.Success, $"{NightlyWorkflow} no longer declares EXPECTED_SHARDS; update this test.");
 
         Assert.Equal(ShardFilters(nightly, "flake-hunt-run").Count, int.Parse(match.Groups[1].Value));
+    }
+
+    [Fact(DisplayName = "CI shards: the hourly and manual runs on master test every shard of the commit they report on, and are watched")]
+    public void MasterRun_TestsEveryShardAndCannotStopUnnoticed()
+    {
+        var problems = MasterRunProblems(Read);
+
+        Assert.True(problems.Count == 0,
+            $"The unit tests do not run on a push to master, so {MasterWorkflow} is the only run that tests what was merged: "
+            + string.Join("; ", problems));
     }
 
     [Fact(DisplayName = "CI shards: the Office workflow classifies a diff with the router's path lists")]
@@ -166,12 +218,12 @@ public class TestShardFilterSyncGuardTests
             TestClasses(seamProject), LegFilters(office), seamFilter, ShardFilters(pr, "full-unit-tests-shard"));
 
         Assert.True(problems.Count == 0,
-            $"{OfficeWorkflow} {OfficeJobName} is skipped when the router runs the unit tests, so the router must run "
-            + "everything it selects: " + string.Join("; ", problems));
+            $"{OfficeWorkflow} {OfficeJobName} is skipped when the seam job and the shards run the same tests (in the router, "
+            + "or the shards in the hourly run on master), so those must run everything it selects: " + string.Join("; ", problems));
     }
 
-    [Fact(DisplayName = "CI shards: the Office server legs run unless the router runs the unit tests")]
-    public void OfficeServerTests_RunUnlessTheRouterRunsThem()
+    [Fact(DisplayName = "CI shards: the Office server legs run unless the seam job and the shards run their tests")]
+    public void OfficeServerTests_RunUnlessOtherJobsRunThem()
     {
         var problems = ConditionProblems(Read(OfficeWorkflow), Read(RouterWorkflow));
 
@@ -193,11 +245,13 @@ public class TestShardFilterSyncGuardTests
     }
 
     [Theory(DisplayName = "CI shards: negative control — another Office condition, or a change to when the router runs tests, is flagged")]
-    [InlineData("office", "router_runs_unit_tests != 'true' }}", "router_runs_unit_tests == 'false' }}")]
-    [InlineData("office", "steps.router.outputs.runs_unit_tests", "steps.filter.outputs.dotnet_tests")]
+    [InlineData("office", "server_tests_run_elsewhere != 'true' }}", "server_tests_run_elsewhere == 'false' }}")]
+    [InlineData("office", "steps.elsewhere.outputs.run }}", "steps.filter.outputs.dotnet_tests }}")]
     [InlineData("office", "github.base_ref == 'master' && ", "")]
     [InlineData("office", " || \"$NON_DOCS\" == \"true\"", "")]
-    [InlineData("router", "run-unit-tests: ${{ needs.classify.outputs.dotnet_tests", "run-unit-tests: ${{ needs.classify.outputs.bff")]
+    [InlineData("router", "run-unit-tests: ${{ needs.classify.outputs.unit_tests_due", "run-unit-tests: ${{ needs.classify.outputs.bff")]
+    [InlineData("router", "unit_tests_due: ${{ steps.filter.outputs.dotnet_tests", "unit_tests_due: ${{ steps.filter.outputs.bff")]
+    [InlineData("router", "github.event_name != 'push' || vars.CI_MASTER_TESTS_EVERY_PUSH", "github.event_name == 'merge_group' || vars.CI_MASTER_TESTS_EVERY_PUSH")]
     [InlineData("router", "name: Tier 2 (Advisory)\n    needs: classify\n    if: ", "name: Tier 2 (Advisory)\n    needs: classify\n    if: false && ")]
     [InlineData("router", "&& \"$non_docs\" == \"false\"", "")]
     [InlineData("router", "types: [opened, synchronize, reopened, ready_for_review]", "types: [opened, synchronize, reopened]")]
@@ -207,6 +261,40 @@ public class TestShardFilterSyncGuardTests
         var (office, router) = Mutated(side, from, to);
 
         Assert.NotEmpty(ConditionProblems(office, router));
+    }
+
+    [Theory(DisplayName = "CI shards: negative control — a change that loses a shard, the commit, the schedule, the evidence or the alert of the master run is flagged")]
+    // The schedule: gone, on the full hour, or not hourly. The manual input.
+    [InlineData(MasterWorkflow, "  schedule:\n    - cron: '23 * * * *'\n", "", "hourly")]
+    [InlineData(MasterWorkflow, "'23 * * * *'", "'0 * * * *'", "hourly")]
+    [InlineData(MasterWorkflow, "'23 * * * *'", "'23 */6 * * *'", "hourly")]
+    [InlineData(MasterWorkflow, "        required: true\n", "", "sha")]
+    // Runs that cancel each other: in this workflow, and in the called one.
+    [InlineData(MasterWorkflow, "cancel-in-progress: false", "cancel-in-progress: true", "concurrency")]
+    [InlineData(MasterWorkflow, "github.run_id) }}", "inputs.sha) }}", "concurrency")]
+    [InlineData(PrWorkflow, "inputs.checkout-sha && github.run_id || github.sha", "github.sha", "concurrency")]
+    // The commit: not passed on, or not checked out in one of the two attempts.
+    [InlineData(MasterWorkflow, "checkout-sha: ${{ needs.decide.outputs.sha }}", "checkout-sha: ${{ inputs.sha }}", "checkout-sha")]
+    [InlineData(PrWorkflow, "          ref: ${{ inputs.checkout-sha }}\n          fetch-depth: 0\n          lfs: true", "          fetch-depth: 0\n          lfs: true", "checks out")]
+    // The shards: switched off, or lost from the matrix or from the list the verdicts are held against.
+    [InlineData(MasterWorkflow, "run-unit-tests: ${{ 'true' }}", "run-unit-tests: ${{ 'false' }}", "run-unit-tests")]
+    [InlineData(PrWorkflow, "shard: [api-integration, api-ai-finance-external, rest]", "shard: [api-integration, rest]", "matrix")]
+    [InlineData(PrWorkflow, "-ExpectedShard api-integration, api-ai-finance-external, rest", "-ExpectedShard api-integration, rest", "ExpectedShard")]
+    // The evidence: another verdict, a skipped record, the write permission next to the tests, another status name.
+    [InlineData(MasterWorkflow, "needs.tests.outputs.unit-tests-result", "needs.tests.result", "VERDICT")]
+    [InlineData(MasterWorkflow, "always() && needs.decide", "needs.decide", "always()")]
+    [InlineData(MasterWorkflow, "      pull-requests: write #", "      statuses: write\n      pull-requests: write #", "statuses: write")]
+    [InlineData(MasterScript, "'master-full-unit-tests'", "'full-tests'", "'full-tests'")]
+    // The alert: another workflow name, or a listener that no longer names it.
+    [InlineData(MasterWorkflow, "name: Master Full Tests\n", "name: Master Tests\n", "Master Tests")]
+    [InlineData(MasterAlertWorkflow, "workflows: [\"CI\", \"Master Full Tests\"]", "workflows: [\"CI\"]", "Master Full Tests")]
+    public void MasterRun_NegativeControl(string file, string from, string to, string expected)
+    {
+        Assert.Contains(from, Read(file), StringComparison.Ordinal);
+
+        var problems = MasterRunProblems(path => path == file ? Read(path).Replace(from, to) : Read(path));
+
+        Assert.Contains(problems, p => p.Contains(expected, StringComparison.Ordinal));
     }
 
     [Fact(DisplayName = "CI shards: negative control — an Office leg that selects a test no router job runs, or nothing, is flagged")]
@@ -481,6 +569,64 @@ public class TestShardFilterSyncGuardTests
         Assert.True(legs.Count > 0 && legs.Count == Regex.Matches(block, @"^\s*- leg:", RegexOptions.Multiline).Count,
             $"Job '{OfficeJobName}' has a leg whose filter this test cannot read; update this test.");
         return legs;
+    }
+
+    /// <summary>
+    /// What could make the hourly and manual runs on master miss a shard, test another commit than the one they report on,
+    /// stop, or go unwatched. Reads the files with <paramref name="read"/>.
+    /// </summary>
+    private static List<string> MasterRunProblems(Func<string, string> read)
+    {
+        var master = read(MasterWorkflow);
+        var tier2 = read(PrWorkflow);
+        var problems = MasterRunLines
+            .Where(expected => !JobBlock(expected.Workflow == MasterWorkflow ? master : tier2, expected.Job)
+                .Split('\n').Any(line => line.Trim() == expected.Line))
+            .Select(expected => $"{expected.Workflow} {expected.Job} no longer has the line '{expected.Line}'")
+            .ToList();
+
+        if (!Regex.IsMatch(master, @"^  schedule:\n    - cron: '[1-5]?\d \* \* \* \*'$", RegexOptions.Multiline) || master.Contains("cron: '0 ", StringComparison.Ordinal))
+            problems.Add($"{MasterWorkflow} no longer has an hourly schedule off the full hour");
+        if (!Regex.IsMatch(master, @"^  workflow_dispatch:\n    inputs:\n      sha:\n(        .*\n)*?        required: true$", RegexOptions.Multiline))
+            problems.Add($"{MasterWorkflow} no longer requires the sha input");
+
+        const string ownGroup = "  group: ${{ github.event_name == 'schedule' && 'master-full-tests-hourly' || format('master-full-tests-{0}', github.run_id) }}\n  cancel-in-progress: false\n";
+        const string calledGroup = "  group: ci-tier2-advisory-${{ github.ref }}-${{ inputs.checkout-sha && github.run_id || github.sha }}\n";
+        if (!master.Contains(ownGroup, StringComparison.Ordinal) || !tier2.Contains(calledGroup, StringComparison.Ordinal))
+            problems.Add($"concurrency: a run of {MasterWorkflow} can be cancelled or replaced by another run");
+
+        var shardJob = JobBlock(tier2, "full-unit-tests-shard");
+        var checkouts = Regex.Matches(shardJob, @"uses: actions/checkout@").Count;
+        if (checkouts == 0 || Regex.Matches(shardJob, @"uses: actions/checkout@\S+\n        with:\n          ref: \$\{\{ inputs\.checkout-sha \}\}\n").Count != checkouts)
+            problems.Add("a checkout step of full-unit-tests-shard checks out another commit than checkout-sha");
+
+        var filters = ShardFilters(tier2, "full-unit-tests-shard").Keys.Order(StringComparer.Ordinal).ToList();
+        foreach (var (name, text, pattern) in new[]
+        {
+            ("the matrix `shard:` list", shardJob, @"^        shard: \[([^\]]+)\]$"),
+            ("-ExpectedShard", JobBlock(tier2, "full-unit-tests"), @"-ExpectedShard ([a-z0-9, -]+?) `$"),
+        })
+        {
+            var list = Regex.Match(text, pattern, RegexOptions.Multiline).Groups[1].Value.Split(", ").Order(StringComparer.Ordinal);
+            if (!list.SequenceEqual(filters))
+                problems.Add($"{name} does not list the shards that have a filter ({string.Join(", ", filters)})");
+        }
+
+        // Only the two jobs that check out master's own scripts may write the evidence.
+        var writers = Regex.Matches(master, @"^  ([a-z-]+):\n", RegexOptions.Multiline).Select(m => m.Groups[1].Value)
+            .SkipWhile(name => name != "decide").Where(job => JobBlock(master, job).Contains("statuses: write", StringComparison.Ordinal));
+        if (!writers.SequenceEqual(["pending", "result"]) || !master.Contains("\npermissions: {}\n", StringComparison.Ordinal))
+            problems.Add("`statuses: write` belongs to the jobs pending and result only");
+
+        var status = Regex.Match(read(MasterScript), @"^\$FullTestStatusContext = ('[a-z-]+')$", RegexOptions.Multiline).Groups[1].Value;
+        problems.AddRange(StatusReaders
+            .Where(path => status.Length == 0 || !Regex.IsMatch(read(path), $"[`\"]{status.Trim('\'')}[`\"\\\\]"))
+            .Select(path => $"{path} does not name the commit status {status}"));
+
+        var workflowName = Regex.Match(master, @"^name: (.+)$", RegexOptions.Multiline).Groups[1].Value;
+        if (!read(MasterAlertWorkflow).Contains($"    workflows: [\"CI\", \"{workflowName}\"]\n", StringComparison.Ordinal))
+            problems.Add($"{MasterAlertWorkflow} does not run after '{workflowName}'");
+        return problems;
     }
 
     /// <summary>

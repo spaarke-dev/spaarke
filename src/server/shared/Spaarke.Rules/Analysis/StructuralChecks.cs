@@ -45,6 +45,12 @@ public static partial class StructuralChecks
     /// </summary>
     public const string TriggerScopeNarrowerIpTypes = "SA106";
 
+    /// <summary>
+    /// A next-fee rule whose trigger leaves out the notPayableAction of its due Task type: after a fee that is not payable, nothing plans the
+    /// next one (task 405ad, rule 20).
+    /// </summary>
+    public const string NextFeeLeavesOutNotPayable = "SA107";
+
     // ── SA11x: catalog codes ─────────────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>A rule names an Action type code that no catalog of the release defines.</summary>
@@ -93,6 +99,12 @@ public static partial class StructuralChecks
     /// <summary>A rule anchors on a late-arriving asset date that no milestone Action type records, so a change to it cannot re-evaluate the rule.</summary>
     public const string AssetDateAnchorWithoutMilestone = "SA131";
 
+    /// <summary>
+    /// A next-fee rule whose cycle counts from the date of the Action that starts it: the periods would move with the day a fee was settled
+    /// (task 405ad, rule 20).
+    /// </summary>
+    public const string NextFeeBaseIsActionDate = "SA132";
+
     // ── SA14x: IP reference codes ────────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>A rule names a stage code that is not in the IP reference release.</summary>
@@ -128,6 +140,7 @@ public static partial class StructuralChecks
         Check(ActivationNeverReached, nameof(ActivationNeverReached), ContentSeverity.Warning, "A member starts on an outcome its Task type cannot be closed with."),
         Check(DuplicateRuleVersion, nameof(DuplicateRuleVersion), ContentSeverity.Error, "Two rule documents carry the same rule key and version."),
         Check(TriggerScopeNarrowerIpTypes, nameof(TriggerScopeNarrowerIpTypes), ContentSeverity.Error, "The rule covers an IP type its trigger Action type does not, so it never fires for that IP type."),
+        Check(NextFeeLeavesOutNotPayable, nameof(NextFeeLeavesOutNotPayable), ContentSeverity.Error, "A next-fee rule answers the notPayableAction of its due Task type too."),
         Check(UnknownActionCode, nameof(UnknownActionCode), ContentSeverity.Error, "A rule names an Action type code that the catalog does not define.", "RV050"),
         Check(UnknownTaskCode, nameof(UnknownTaskCode), ContentSeverity.Error, "A rule names a Task type code that the catalog does not define.", "RV051"),
         Check(UnusedActionType, nameof(UnusedActionType), ContentSeverity.Warning, "A catalog Action type that nothing uses."),
@@ -142,6 +155,7 @@ public static partial class StructuralChecks
         Check(ClosingActionNeverRecorded, nameof(ClosingActionNeverRecorded), ContentSeverity.Warning, "A closing Action is a completion Action type that nothing records."),
         Check(NoClosurePath, nameof(NoClosurePath), ContentSeverity.Error, "A closedByAction group can never be closed by any of its Actions."),
         Check(AssetDateAnchorWithoutMilestone, nameof(AssetDateAnchorWithoutMilestone), ContentSeverity.Warning, "A late-arriving asset date anchor has no milestone Action type."),
+        Check(NextFeeBaseIsActionDate, nameof(NextFeeBaseIsActionDate), ContentSeverity.Error, "The cycle of a next-fee rule does not count from the date of the Action that starts it."),
         Check(UnknownStageCode, nameof(UnknownStageCode), ContentSeverity.Error, "A stage code is not in the IP reference release."),
         Check(UnknownClosedReasonCode, nameof(UnknownClosedReasonCode), ContentSeverity.Error, "A closed-reason code is not in the IP reference release."),
         Check(UnknownFilingTypeCode, nameof(UnknownFilingTypeCode), ContentSeverity.Error, "A filing-type code is not in the IP reference release."),
@@ -163,6 +177,7 @@ public static partial class StructuralChecks
 
         CheckDuplicateVersions(context);
         CheckReachability(context);
+        CheckNextFeeRules(context);
         CheckCatalogCodes(context);
         CheckSignalMaps(context);
         CheckBlocks(context);
@@ -191,7 +206,7 @@ public static partial class StructuralChecks
                 .Select(r => new RuleView(r.Source, r.Document, RuleUses.Collect(r.Document)))
                 .ToList();
             RecordedActions = new HashSet<string>(
-                Catalog?.TaskTypes.SelectMany(t => t.CompletionOutcomes).Select(o => o.CompletionActionCode).OfType<string>() ?? [],
+                Catalog?.TaskTypes.SelectMany(t => t.RecordedActionCodes) ?? [],
                 StringComparer.Ordinal);
         }
 
@@ -204,7 +219,7 @@ public static partial class StructuralChecks
         /// <summary>The rules of a domain this build knows. A rule of an unknown domain is the validator's (RV013); its vocabulary is not ours to read.</summary>
         internal IReadOnlyList<RuleView> Rules { get; }
 
-        /// <summary>The codes of the Actions that Task types record as a completion Action.</summary>
+        /// <summary>The codes of the Actions that Task types record: as a completion Action, or as the Action of a fee that is not payable.</summary>
         internal HashSet<string> RecordedActions { get; }
 
         internal List<AnalysisFinding> Findings { get; } = [];

@@ -466,7 +466,11 @@ public class PlaybookExecutionTests
             Moq.Mock.Of<Spaarke.Dataverse.ICommunicationDataverseService>(),
             loggerMock.Object);
 
-        var context = CreateNodeContext(ExecutorType.CreateTask, @"{""subject"":""Review document"",""description"":""Please review""}");
+        // spaarke-ip-module-r1 task 032 (uac-r2 review F1): a person's run with no resolved user writes nothing, so this
+        // create is a system run (no acting person); the identity cases are CreateTaskNodeExecutorRegardingAccessTests.
+        var context = CreateNodeContext(ExecutorType.CreateTask, @"{""subject"":""Review document"",""description"":""Please review""}")
+            with
+        { StartedBy = PlaybookRunStartedBy.System };
 
         // Act
         var result = await executor.ExecuteAsync(context, CancellationToken.None);

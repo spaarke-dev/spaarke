@@ -7,6 +7,7 @@ using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Facts;
+using Sprk.Bff.Api.Tests.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Tests.Services.Rules.Store;
 using Sprk.Bff.Api.Tests.Shared.RulesFacts;
 using Xunit;
@@ -34,7 +35,7 @@ public class EvaluateActionJobHandlerResumeTests
 
     private static IServiceProvider Provider(EvaluationRig rig, IPlanExecutor executor) =>
         new ServiceCollection()
-            .AddSingleton(rig.Rows.Service).AddSingleton(rig.Recorder).AddSingleton(rig.Store.Store)
+            .AddSingleton(rig.Rows.Service).AddSingleton<RenewalInputsReader>(new RenewalInputsDouble(rig.Rows.Service)).AddSingleton(rig.Recorder).AddSingleton(rig.Store.Store)
             .AddSingleton(rig.Facts).AddSingleton(executor)
             .BuildServiceProvider();
 
@@ -170,7 +171,7 @@ public class EvaluateActionJobHandlerResumeTests
         failed.Execution.Should().NotBeNull("the execution state stays, so a re-drive fails the same way");
     }
 
-    // ── A stored plan that a newer build wrote (tests/fixtures/rules-plans): the reader ships one build before the writer ──
+    // ── A stored plan that another build wrote (tests/fixtures/rules-plans) ──
 
     /// <summary>A run whose execution began, with <paramref name="plan"/> as its stored plan: what a rollback leaves for this build to take up.</summary>
     private static async Task<(EvaluationRig Rig, EvaluateActionPayload Payload, Guid RunId)> RigWithStoredPlanAsync(OutcomePlan plan)
@@ -189,41 +190,9 @@ public class EvaluateActionJobHandlerResumeTests
         return (rig, payload, runId);
     }
 
-    [Theory(DisplayName = "A stored plan with either member of a later build is refused, never retried, and stays as it is for that build")]
-    [InlineData(StoredPlanFixtures.Case.Both)]
-    [InlineData(StoredPlanFixtures.Case.AlternativeOnly)]
-    [InlineData(StoredPlanFixtures.Case.ClosedOutcomeOnly)]
-    public async Task A_stored_plan_that_needs_a_newer_build_is_refused_and_kept(StoredPlanFixtures.Case held)
-    {
-        var (rig, payload, runId) = await RigWithStoredPlanAsync(StoredPlanFixtures.DoNotRenew(held));
-        var before = rig.StoredState(runId);
-
-        // The message arrives, and is sent again later: the same answer both times, and nothing on the run is lost.
-        for (var delivery = 0; delivery < 2; delivery++)
-        {
-            var outcome = await rig.RunAsync(payload);
-
-            outcome.Status.Should().Be(JobStatus.Poisoned, "nothing this build can do changes on a retry");
-            outcome.ErrorMessage.Should().Be(ExecutorCodes.PlanNeedsNewerBuild);
-            rig.Executor.Requests.Should().BeEmpty("the plan never reaches the executor");
-            StatusOf(rig).Should().Be((int)ProcessingJobStatus.Failed);
-            var after = rig.StoredState(runId);
-            after.Status.Should().Be(RulesRunStatus.Failed);
-            after.ErrorCode.Should().Be(ExecutorCodes.PlanNeedsNewerBuild);
-            after.PlanStored.Should().BeTrue();
-            after.Plan!.Value.GetRawText().Should().Be(before.Plan!.Value.GetRawText());
-            after.PlanHash.Should().Be(before.PlanHash);
-            after.Execution.Should().BeEquivalentTo(before.Execution, "the newer build resumes the run by it");
-            after.ReleaseId.Should().Be(before.ReleaseId);
-            after.SettingsVersion.Should().Be(before.SettingsVersion);
-            RunRecorder.ExecutionBegan(after).Should().BeTrue();
-            EvaluateActionJobHandler.StoredPlanOf(after).Should().NotBeNull();
-        }
-    }
-
-    [Theory(DisplayName = "A stored plan whose new content needs no newer build to execute is resumed and executed")]
-    [MemberData(nameof(StoredPlanFixtures.Resumed), MemberType = typeof(StoredPlanFixtures))]
-    public async Task A_stored_plan_with_new_content_that_needs_no_newer_build_is_executed_on_resume(string fixture)
+    [Theory(DisplayName = "A stored plan of every fixture is resumed and executed as it was stored")]
+    [MemberData(nameof(StoredPlanFixtures.All), MemberType = typeof(StoredPlanFixtures))]
+    public async Task A_stored_plan_of_every_fixture_is_executed_on_resume(string fixture)
     {
         var (rig, payload, runId) = await RigWithStoredPlanAsync(PlanJson.Parse(StoredPlanFixtures.Json(fixture)));
 

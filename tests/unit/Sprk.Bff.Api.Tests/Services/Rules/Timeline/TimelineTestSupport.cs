@@ -397,6 +397,12 @@ internal sealed class GrantedPatentFixtures : IDisposable
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "timeline-420-" + Guid.NewGuid().ToString("N"));
 
     public GrantedPatentFixtures(params (Guid RightId, string Grant)[] rights)
+        : this(static _ => { }, rights)
+    {
+    }
+
+    /// <summary>The same rights, each fact document changed by <paramref name="edit"/> before it is written.</summary>
+    public GrantedPatentFixtures(Action<JsonObject> edit, params (Guid RightId, string Grant)[] rights)
     {
         Directory.CreateDirectory(_directory);
         var source = JsonNode.Parse(File.ReadAllText(Path.Combine(
@@ -410,6 +416,7 @@ internal sealed class GrantedPatentFixtures : IDisposable
             document["status"]!["stageCode"] = "GRANTED";
             document["dates"]!["grant"] = grant;
             document["family"]!["id"] = FamilyId.ToString();
+            edit(document);
             File.WriteAllText(Path.Combine(_directory, rightId + ".json"), document.ToJsonString());
         }
 

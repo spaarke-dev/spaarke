@@ -8,6 +8,7 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Rules.Execution;
 
 namespace Sprk.Bff.Api.Services.Rules.Evaluation;
 
@@ -254,7 +255,9 @@ public partial class RunRecorder
         seed.Status = RulesRunStatus.InProgress;
         var row = new Entity(RunEntity, runId)
         {
-            [NameColumn] = seed.Confirmation is { } confirmation ? ConfirmationNamePrefix + confirmation.IntentId : $"Rules evaluation {runId:N}",
+            [NameColumn] = seed.Confirmation is { } confirmation ? ConfirmationNamePrefix + confirmation.IntentId
+                : seed.Closure is { } closure ? $"{ClosureNamePrefix}{closure.TaskId:N}"
+                : $"Rules evaluation {runId:N}",
             [JobTypeColumn] = new OptionSetValue((int)ProcessingJobType.RulesEvaluation),
             [StatusColumn] = new OptionSetValue((int)ProcessingJobStatus.InProgress),
             [StartedColumn] = now,
@@ -302,6 +305,7 @@ public partial class RunRecorder
             throw new ArgumentException("A finished run is Completed, CompletedWithDiagnostics or Failed.", nameof(state));
         }
 
+        await EngineSealRefusals.CountAsync(state, _logger, ct).ConfigureAwait(false);
         return await WriteGuardedAsync(
             state.RunId,
             stored => !IsComplete(stored.Status) && MayOverwriteBegunRun(stored.State!, state),
@@ -349,6 +353,7 @@ public partial class RunRecorder
     {
         ArgumentNullException.ThrowIfNull(state);
         state.ErrorCode = errorCode;
+        await EngineSealRefusals.CountAsync(state, _logger, ct).ConfigureAwait(false);
         return await WriteGuardedAsync(
             state.RunId,
             stored => stored.Status == RulesRunStatus.InProgress && MayOverwriteBegunRun(stored.State!, state),
@@ -384,6 +389,7 @@ public partial class RunRecorder
     public virtual async Task<RunWriteOutcome> NoteExecutionStartedAsync(RulesRunState state, bool resumesStoredPlan, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(state);
+        await EngineSealRefusals.CountAsync(state, _logger, ct).ConfigureAwait(false);
         return await WriteGuardedAsync(
             state.RunId,
             stored => stored.Status == RulesRunStatus.InProgress && MayStartExecution(stored.State!, state, resumesStoredPlan),
@@ -413,11 +419,13 @@ public partial class RunRecorder
 
     /// <summary>
     /// True when a delivery of the run began executing its plan: the execution-started marker, or any stored execution result but
-    /// "nothing to execute" (<see cref="EvaluateActionJobHandler.NothingToExecute"/>). Effects may exist, so the run's plan is fixed.
+    /// "nothing to execute" (<see cref="EvaluateActionJobHandler.NothingToExecute"/>) and "skipped" (task 405a, Q-IP-4043:
+    /// <see cref="EvaluateActionJobHandler.SkippedExecution"/>, a Closed right, nothing evaluated). Effects may exist, so the run's plan is fixed.
     /// </summary>
     internal static bool ExecutionBegan(RulesRunState state) =>
         state.Execution is { State: var executionState }
-        && !string.Equals(executionState, EvaluateActionJobHandler.NothingToExecute, StringComparison.Ordinal);
+        && !string.Equals(executionState, EvaluateActionJobHandler.NothingToExecute, StringComparison.Ordinal)
+        && !string.Equals(executionState, EvaluateActionJobHandler.SkippedExecution, StringComparison.Ordinal);
 
     /// <summary>True when the run ended with a plan recorded (Completed or CompletedWithDiagnostics): the one state no later write may change.</summary>
     internal static bool IsComplete(RulesRunStatus status) => status is RulesRunStatus.Completed or RulesRunStatus.CompletedWithDiagnostics;
@@ -560,6 +568,16 @@ public partial class RunRecorder
             ? RunIntegrity.ForeignModified
             : RunIntegrity.Intact;
     }
+
+    /// <summary>
+    /// Task 405a (uac-r2 ruling on modifiedby): whether this application created <paramref name="row"/>, never on anyone's behalf. The last
+    /// modifier is not read: this is for engine claim holders, which people legitimately edit (<c>EngineEventCreator.HolderOf</c>). Run rows keep
+    /// <see cref="IntegrityOf"/>. Fail closed: an unknown application or an unreadable creator is false.
+    /// </summary>
+    internal static bool CreatedByApp(Entity row, Guid app) =>
+        app != Guid.Empty
+        && row.GetAttributeValue<EntityReference>(CreatedByColumn)?.Id == app
+        && row.GetAttributeValue<EntityReference>(CreatedOnBehalfByColumn) is null;
 
     /// <summary>
     /// Refuses a stored run this delivery may not take up (uac-r2 access review F1). Not intact, unreadable, an identity (run id, Action,

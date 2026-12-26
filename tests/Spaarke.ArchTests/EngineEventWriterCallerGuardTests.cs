@@ -49,12 +49,62 @@ public class EngineEventWriterCallerGuardTests
         // The guard is armed: the executor itself is found calling the create route.
         Assert.Contains(Callers(BffTypes.Value), c => c.Type.FullName!.StartsWith(EngineNamespace + ".Core", StringComparison.Ordinal));
 
-        // Task 413a-3: the named exemption is real (recalculation is found calling the create route), and it is the claim create alone.
+        // Task 413a-3: the named exemption is real (recalculation is found calling the create route), and it is the claim create alone, plus
+        // (task 405a, uac-r2 re-check of a223f8f2e4 item 2) the app-only READ of a claim's holder, so a holder a person created is refused.
+        // Never the release (a delete) or the writer's update routes. uac-r2 reviews this widening.
         var recalculation = Callers(BffTypes.Value).Where(c => AllowedOutsideTheEngine.Contains(c.Type)).ToArray();
         Assert.NotEmpty(recalculation);
         Assert.All(IlCallScan.MethodReferences(AllowedOutsideTheEngine.SelectMany(IlCallScan.WithNested))
                 .Where(r => Routes.Contains(r.Target.DeclaringType) && r.Target.Name is not ".ctor"),
-            r => Assert.Equal(nameof(IEngineEventCreator.CreateAsync), r.Target.Name));
+            r => Assert.Contains(r.Target.Name, new[] { nameof(IEngineEventCreator.CreateAsync), nameof(IEngineEventCreator.FindClaimAsync) }));
+    }
+
+    /// <summary>Task 405n (slice 2c): the one write that closes held changes, and the field write that decides the field they are about.</summary>
+    private static readonly IpCloseWriterCallSiteGuardTests.MemberSig ReplaceHeldChanges = IpCloseWriterCallSiteGuardTests.Sig(
+        EngineNamespace + ".EngineEventWriter", "ReplaceHeldChangesAsync",
+        EngineNamespace + ".EngineRunRoute", EngineNamespace + ".EngineEventHeldReplacement", "System.Threading.CancellationToken");
+
+    [Fact(DisplayName = "405n: only the field write that decides a recalculation's date closes the held changes of it, pinned by full signature")]
+    public void OnlyTheFieldWrite_ReplacesHeldChanges()
+    {
+        using var module = Mono.Cecil.ModuleDefinition.ReadModule(typeof(Program).Assembly.Location);
+        var references = IpCloseWriterCallSiteGuardTests.References(module);
+        var allowed = new HashSet<IpCloseWriterCallSiteGuardTests.MemberSig>
+        {
+            IpCloseWriterCallSiteGuardTests.Sig(EngineNamespace + ".Outcomes.Fields.UpdateFieldHandler", "ReplaceOlderAsync", EngineNamespace + ".EngineRunRoute",
+                EngineNamespace + ".EngineEventHeldReplacement", "System.Threading.CancellationToken"),
+        };
+
+        var problems = IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, ReplaceHeldChanges, allowed, module);
+
+        Assert.True(problems.Count == 0, "Only UpdateFieldHandler.ReplaceOlderAsync replaces held changes:\n  " + string.Join("\n  ", problems));
+    }
+
+    /// <summary>Task 405n (slice 2e): the one write that plans a held renewal Task again, and the executor's step that makes it.</summary>
+    private static readonly IpCloseWriterCallSiteGuardTests.MemberSig PlanHeldItemAgain = IpCloseWriterCallSiteGuardTests.Sig(
+        EngineNamespace + ".EngineEventWriter", "PlanHeldItemAgainAsync",
+        EngineNamespace + ".EngineRunRoute", EngineNamespace + ".EngineEventHeldPlan", "System.Threading.CancellationToken");
+
+    [Fact(DisplayName = "405n: only the executor's one step, in an ordinary run or a check pass, plans a held renewal Task again, pinned by full signature")]
+    public void OnlyTheExecutorsStep_PlansAHeldItemAgain()
+    {
+        using var module = Mono.Cecil.ModuleDefinition.ReadModule(typeof(Program).Assembly.Location);
+        var allowed = new HashSet<IpCloseWriterCallSiteGuardTests.MemberSig> { RenewalWriteProofGuardTests.UpdateHeldItem };
+
+        var problems = IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(IpCloseWriterCallSiteGuardTests.References(module), PlanHeldItemAgain, allowed, module);
+
+        Assert.True(problems.Count == 0, "Only PlanExecutor.UpdateHeldItemAsync, which holds the renewal guard's proof, plans a held item again:\n  " + string.Join("\n  ", problems));
+    }
+
+    [Fact(DisplayName = "405n control: another caller of that write fires")]
+    public void AnotherCallerThatPlansAHeldItemAgain_Fires()
+    {
+        using var module = Mono.Cecil.ModuleDefinition.ReadModule(typeof(EngineWriterControlHeldPlan).Assembly.Location);
+
+        var problems = IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(IpCloseWriterCallSiteGuardTests.References(module), PlanHeldItemAgain,
+            new HashSet<IpCloseWriterCallSiteGuardTests.MemberSig> { RenewalWriteProofGuardTests.UpdateHeldItem }, null);
+
+        Assert.Contains(problems, p => p.Contains(nameof(EngineWriterControlHeldPlan), StringComparison.Ordinal));
     }
 
     [Fact(DisplayName = "402 C1 (review F2-1): only the rules evaluation job runs a plan (IPlanExecutor), so no endpoint can hand the executor a made-up plan")]
@@ -132,6 +182,8 @@ public class EngineEventWriterCallerGuardTests
             "task 409a D1: a person's quick close; the route checks Write as the caller on the Task and every sibling first"),
         (typeof(Sprk.Bff.Api.Services.Rules.Closures.ClosureService), typeof(EngineEventWriter), nameof(EngineEventWriter.ClosureStatusFor),
             "task 409a D1: the outcome-to-status mapping the writer enforces, read so the service builds a close the writer accepts; a pure function that writes nothing"),
+        (typeof(Sprk.Bff.Api.Services.Rules.Closures.ClosureService), typeof(EngineEventWriter), nameof(EngineEventWriter.VersionOf),
+            "task 405n: the row version of a held item it read, held against the one the person looked at; a pure function that writes nothing"),
         // Its own row (uac-r2 409a Q6): the confirm is a different write with a different route, so it is not covered by the close's allowance.
         (typeof(Sprk.Bff.Api.Services.Rules.Closures.ClosureService), typeof(EngineEventWriter), nameof(EngineEventWriter.ConfirmAsync),
             "task 409b D2: a person's confirmation of a held CreateTask item into its Task; takes only the Confirmation route and requires the confirming person; "
@@ -147,7 +199,7 @@ public class EngineEventWriterCallerGuardTests
     internal static bool IsAllowedOutsideCall(Type caller, Type? route, string method) =>
         AllowedOutsideCalls.Any(a => a.Caller == caller && a.Route == route && a.Method == method);
 
-    [Fact(DisplayName = "409a guard: the closure service calls the engine writer's CloseAsync (and its pure status mapping) and nothing else of the routes")]
+    [Fact(DisplayName = "409a guard: the closure service calls the engine writer's CloseAsync (and its pure status mapping and row version) and nothing else of the routes")]
     public void TheClosureService_CallsOnlyTheCloseRoute()
     {
         var calls = Callers(BffTypes.Value).Where(c => c.Type == typeof(Sprk.Bff.Api.Services.Rules.Closures.ClosureService)).ToArray();
@@ -155,7 +207,7 @@ public class EngineEventWriterCallerGuardTests
         Assert.NotEmpty(calls);
         Assert.Contains(calls, c => c.Route == typeof(EngineEventWriter) && c.Target == nameof(EngineEventWriter.CloseAsync));
         Assert.All(calls, c => Assert.True(IsAllowedOutsideCall(c.Type, c.Route, c.Target),
-            $"ClosureService calls {c.Route?.Name}.{c.Target}; only EngineEventWriter.CloseAsync and ClosureStatusFor are reviewed"));
+            $"ClosureService calls {c.Route?.Name}.{c.Target}; only the calls of AllowedOutsideCalls are reviewed"));
     }
 
     [Fact(DisplayName = "409b guard: the closure service calls the engine writer's ConfirmAsync, and each of its route calls has its own reviewed row")]
@@ -222,6 +274,40 @@ public class EngineEventWriterCallerGuardTests
         // Inside the engine's namespace the general guard is silent, so the Miss route's own guard is what refuses it there.
         Assert.Contains(typeof(Sprk.Bff.Api.Services.Rules.Execution.ArchControls.EngineWriterControlMissInsideTheEngine),
             MissCallers(IlCallScan.WithNested(typeof(Sprk.Bff.Api.Services.Rules.Execution.ArchControls.EngineWriterControlMissInsideTheEngine))));
+    }
+
+    /// <summary>
+    /// Task 405b part 2 (ruling R4): the ONLY class that may call <see cref="EngineEventWriter.CloseByActionAsync"/>, the close of a renewal period's
+    /// Tasks by the system, anywhere in the BFF, the engine's own namespace included. It reads the renewals switch and IP's row first.
+    /// </summary>
+    private static readonly Type[] ActionCloseCallers = [typeof(Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalCompletionIntake)];
+
+    private static Type[] ActionClosers(IEnumerable<Type> types) =>
+        Callers(types).Where(c => c.Route == typeof(EngineEventWriter) && c.Target == nameof(EngineEventWriter.CloseByActionAsync))
+            .Select(c => c.Type).Distinct().ToArray();
+
+    [Fact(DisplayName = "405b part 2 guard: only the renewal completion intake calls the engine writer's close by Action (CloseByActionAsync), anywhere in the BFF")]
+    public void OnlyTheRenewalIntake_ClosesByAction()
+    {
+        var callers = ActionClosers(BffTypes.Value);
+
+        Assert.True(callers.All(ActionCloseCallers.Contains),
+            "Only the renewal completion intake may close a period's Tasks by Action (task 405b R4): the route closes engine Tasks app-only as the system. Found:\n"
+            + string.Join("\n", callers.Where(c => !ActionCloseCallers.Contains(c)).Select(c => c.FullName)));
+        Assert.True(ActionCloseCallers.All(callers.Contains), "every reviewed caller is found calling the route (the allowance is not stale)");
+    }
+
+    [Fact(DisplayName = "405b part 2 guard controls: a close by Action from any other class fires, inside the engine's namespace too; naming it does not; no other allowance covers it")]
+    public void ActionCloseGuard_MustFireAndMustNotFire()
+    {
+        Assert.Contains(typeof(EngineWriterControlActionClose), ActionClosers(IlCallScan.WithNested(typeof(EngineWriterControlActionClose))));
+        Assert.True(Outside(IlCallScan.WithNested(typeof(EngineWriterControlActionClose))).Length > 0, "an outsider calling CloseByActionAsync must fire");
+        Assert.Empty(ActionClosers([typeof(EngineWriterControlNameOnly)]));
+        foreach (var other in new[] { typeof(Sprk.Bff.Api.Services.Rules.Closures.ClosureService), typeof(Sprk.Bff.Api.Services.Rules.Sweeps.Miss.MissSweepService) })
+            Assert.False(IsAllowedOutsideCall(other, typeof(EngineEventWriter), nameof(EngineEventWriter.CloseByActionAsync)));
+        // Inside the engine's namespace the general guard is silent, so this guard is what refuses it there.
+        Assert.Contains(typeof(Sprk.Bff.Api.Services.Rules.Execution.ArchControls.EngineWriterControlActionCloseInsideTheEngine),
+            ActionClosers(IlCallScan.WithNested(typeof(Sprk.Bff.Api.Services.Rules.Execution.ArchControls.EngineWriterControlActionCloseInsideTheEngine))));
     }
 
     private static string[] Outside(IEnumerable<Type> types) =>
@@ -292,10 +378,24 @@ internal static class EngineWriterControlMissCall
         writer.MarkMissedAsync(route, miss, CancellationToken.None);
 }
 
+/// <summary>MUST FIRE (task 405n): a caller of the write that plans a held item again that is not the executor's step.</summary>
+internal static class EngineWriterControlHeldPlan
+{
+    internal static Task<EngineEventWriteResult> Run(EngineEventWriter writer, EngineRunRoute route, EngineEventHeldPlan again) =>
+        writer.PlanHeldItemAgainAsync(route, again, CancellationToken.None);
+}
+
+/// <summary>MUST FIRE (task 405b part 2): a caller of the close by Action that is not the renewal completion intake.</summary>
+internal static class EngineWriterControlActionClose
+{
+    internal static Task<EngineEventWriteResult> Run(EngineEventWriter writer, EngineRunRoute route, EngineEventActionClose close) =>
+        writer.CloseByActionAsync(route, close, CancellationToken.None);
+}
+
 /// <summary>MUST NOT FIRE: only names the routes.</summary>
 internal static class EngineWriterControlNameOnly
 {
-    internal static string Name() => nameof(EngineEventCreator.CreateAsync) + nameof(RecordCreationRequest.EngineRoute);
+    internal static string Name() => nameof(EngineEventCreator.CreateAsync) + nameof(EngineEventWriter.CloseByActionAsync) + nameof(RecordCreationRequest.EngineRoute);
 }
 
 /// <summary>MUST FIRE (setter): sets the engine route outside the creator.</summary>

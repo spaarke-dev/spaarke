@@ -72,7 +72,10 @@ public static class OfficeModule
         // SecureChildShareSynchronizer is (ExternalAccessModule; the caller's client arrives as an argument) and UNCONDITIONAL:
         // every dependency (IRecordOwnershipResolver, IFieldMappingDataverseService, IGenericEntityService,
         // SecureRootFilingGate, CoreAncestorRestamper, SecureChildShareSynchronizer, IMembershipEventPublisher) is
-        // registered unconditionally — no §10 F.1 asymmetry. §11 answers: notes/task-013-notes.md.
+        // registered unconditionally — no §10 F.1 asymmetry. §11 answers: notes/task-013-notes.md. Its optional IHttpContextAccessor (the request
+        // whose services and token a caller's right's CREATED raise uses, spaarke-ip-module-r1) is registered HERE too, so this unconditional
+        // registration never depends on another module's (AddHttpContextAccessor is a TryAdd).
+        services.AddHttpContextAccessor();
         services.AddScoped<Sprk.Bff.Api.Services.RecordCreation.RecordCreationService>();
 
         // field-mapping-server-write-path-r1 task 052b (FR-25): the scheduled repair pass, Repair mode's first production caller.

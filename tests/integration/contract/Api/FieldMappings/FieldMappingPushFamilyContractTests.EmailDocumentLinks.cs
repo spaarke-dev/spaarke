@@ -105,6 +105,31 @@ public partial class FieldMappingPushFamilyContractTests
         ShouldNameEachLinkColumnOnce(body);
     }
 
+    /// <summary>A column no rule may write on any document is named by the apply too, and its reads stay out of it.</summary>
+    [Fact]
+    public async Task Apply_AColumnRefusedOnEveryDocument_IsNamedForAnOrdinaryDocument()
+    {
+        const string sourceType = "sprk_sourcetype";
+        await using var world = await World.StartAsync(
+            writable: [ChildA, ChildB, ChildC], target: "sprk_document", targetSet: "sprk_documents",
+            rules: [PushHost.Rule(Column, 0, sourceType, 0), PushHost.Rule(Column, 0, Column, 0)], filingColumn: "sprk_matter");
+        world.Dataverse.AttributeNames.Add(sourceType);
+
+        var response = await world.PostAsync(new
+        {
+            sourceEntity = "sprk_matter",
+            sourceRecordId = MatterId,
+            targetEntity = "sprk_document",
+            childIds = new[] { ChildB },
+        });
+
+        var text = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, text);
+        world.Host.Writes.Single().Payload.Keys.Should().Equal(Column);
+        JsonNode.Parse(text)!["warnings"]!.AsArray().Select(w => w!.GetValue<string>())
+            .Should().ContainSingle(w => w == EmailDocumentMappingTargets.SkipWarning(sourceType));
+    }
+
     /// <summary>Must fire: a preview lists no record-lookup change for the email document, and lists its skips instead; must not
     /// fire: the other document's lookup changes and both plain-data changes are listed. Nothing is written.</summary>
     [Theory]

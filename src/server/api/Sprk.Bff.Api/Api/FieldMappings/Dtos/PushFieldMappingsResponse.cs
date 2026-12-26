@@ -53,6 +53,8 @@ public record PushFieldMappingsResponse
     /// <summary>
     /// Warning messages for non-fatal issues during processing.
     /// </summary>
+    /// <remarks>spaarke-ip-module-r1: a push into IP rights that confirmed a field whose new value the caller can't see says once, with a fixed
+    /// text that names no column, that it may not have changed; always, whatever became of it.</remarks>
     public string[] Warnings { get; init; } = [];
 
     /// <summary>
@@ -121,6 +123,41 @@ public record PushFieldMappingsResponse
     /// count only the attempted children, and <see cref="Success"/> keeps its meaning over them.
     /// </summary>
     public Guid[]? NotAttemptedChildIds { get; init; }
+
+    /// <summary>
+    /// Task 035 (FR-13, FR-20): the local fields a push left alone — fields edited on the right itself — each with the value it holds
+    /// and the value the family would give it. Listed by a preview and by an apply; never written without a confirmation
+    /// (<see cref="PushFieldMappingsRequest.ConfirmedOverwrites"/>). Absent for every table that tracks no local fields.
+    /// </summary>
+    public PushConfirmItem[]? ConfirmItems { get; init; }
+}
+
+/// <summary>One local field a push kept (task 035): the record, the column, what it holds and what the family would write.</summary>
+public record PushConfirmItem
+{
+    /// <summary>The child record.</summary>
+    public Guid RecordId { get; init; }
+
+    /// <summary>The child's display name, or null when the caller cannot read it.</summary>
+    public string? Name { get; init; }
+
+    /// <summary>The column's logical name.</summary>
+    public string Column { get; init; } = string.Empty;
+
+    /// <summary>What the field holds now, as text; null when empty. A field the caller can't see has one fixed text, whatever it holds.</summary>
+    public string? Old { get; init; }
+
+    /// <summary>What the family would write, as text; null when it would be cleared. A family's column the caller can't see has one fixed
+    /// text, whatever it holds, also nothing: nothing is written then.</summary>
+    public string? New { get; init; }
+
+    /// <summary>
+    /// Opaque. Echo it back with the confirmation: it binds the confirmation to the source record, the record, the column and the old
+    /// and new value the caller was shown (a value they can't see counts as such, whatever it is). A stale-confirm
+    /// guard only (an unkeyed hash): it is not a credential and grants nothing, since the
+    /// overwrite is written as the caller and Dataverse checks their Write.
+    /// </summary>
+    public string Token { get; init; } = string.Empty;
 }
 
 /// <summary>
@@ -140,7 +177,9 @@ public record PushPreviewChange
     /// <summary>What the column holds now, as text; null when empty.</summary>
     public string? From { get; init; }
 
-    /// <summary>What the column would hold, as text; null when it would be cleared.</summary>
+    /// <summary>What the column would hold, as text; null when it would be cleared. Never a value the caller can't see: on a right that is a
+    /// <see cref="PushConfirmItem"/>; on every other table, when a later rule reads a field the person may not see, a fixed text follows the
+    /// value.</summary>
     public string? To { get; init; }
 
     /// <summary>

@@ -88,6 +88,20 @@ internal static class FieldMappingPushLookups
     }
 
     /// <summary>
+    /// The columns the catalog read with <see cref="SourceAttributeMetadataQuery"/> says are NOT field-secured
+    /// (<see cref="FieldSecuredSourceRule.CountsAsSecured"/>): a person's read that returns no value for one of them says that it is empty. A
+    /// column that is not listed is not among them.
+    /// </summary>
+    internal static IReadOnlySet<string> ColumnsNotSecured(IEnumerable<Dictionary<string, JsonElement>> rows)
+    {
+        var listed = rows as IReadOnlyCollection<Dictionary<string, JsonElement>> ?? [.. rows];
+        var secured = SecuredColumns(listed);
+        return listed.Select(r => TryGetString(r, "LogicalName", out var name) ? name : null)
+            .Where(name => name is not null && !secured.Contains(name))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase)!;
+    }
+
+    /// <summary>
     /// The many-to-one relationship columns read for the parent lookup AND for lookup writes — one read of the target's
     /// relationships serves both. <c>ReferencingEntityNavigationPropertyName</c> is the <c>@odata.bind</c> key.
     /// </summary>

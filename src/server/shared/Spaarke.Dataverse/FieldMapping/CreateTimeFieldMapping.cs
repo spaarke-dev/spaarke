@@ -70,6 +70,63 @@ public static class CreateTimeFieldMapping
         "sprk_regardingrecordnumber",
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// spaarke-ip-module-r1 task 034 (FR-20, rules engine D-DK-23; owner and rules engine agreed 2026-12-08,
+    /// <c>projects/spaarke-ip-module-r1/notes/purpose-key-proposal.md</c>): the closed list of purposes a creating flow may name.
+    /// A profile's <c>sprk_purposekey</c> holds one of these, or is blank (the general profile for its pair). The spelling is
+    /// the shared contract: the IP fact contract's <c>purpose</c> and the rules engine's <c>CreateFamilyMembers</c> use the
+    /// same codes. Adding a purpose is a change here.
+    /// </summary>
+    public static readonly IReadOnlySet<string> KnownPurposes = new[]
+    {
+        "paris-filing",
+        "pct-national-entry",
+        "pct-regional-entry",
+        "ep-validation",
+        "unitary-effect",
+        "madrid-designation",
+        "hague-designation",
+        "divisional",
+        "continuation",
+        "continuation-in-part",
+    }.ToFrozenSet(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Task 034: the purpose a flow named, as its code (trimmed, lower case), when it is on <see cref="KnownPurposes"/>.
+    /// <see langword="false"/> for anything else, an empty or whitespace value included: a named purpose is never ignored.
+    /// </summary>
+    public static bool TryNormalizePurpose(string? purpose, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out string? code)
+    {
+        code = purpose?.Trim().ToLowerInvariant();
+        if (code is not null && KnownPurposes.Contains(code))
+            return true;
+
+        code = null;
+        return false;
+    }
+
+    /// <summary>
+    /// Task 034: the profile a create applies when its flow names <paramref name="purposeCode"/> (a code from
+    /// <see cref="TryNormalizePurpose"/>), from the pair's purpose read: the first profile whose purpose key is that code; else
+    /// the first whose purpose key is blank; else none (nothing is mapped, as for a pair with no profile). A profile with any
+    /// other purpose key is never chosen. A flow that names no purpose never comes here: it reads the blank profile only.
+    /// </summary>
+    public static FieldMappingProfileEntity? SelectProfile(IEnumerable<FieldMappingProfileEntity> candidates, string purposeCode)
+    {
+        ArgumentNullException.ThrowIfNull(candidates);
+        FieldMappingProfileEntity? blank = null;
+        foreach (var profile in candidates)
+        {
+            var key = profile.PurposeKey?.Trim();
+            if (string.Equals(key, purposeCode, StringComparison.OrdinalIgnoreCase))
+                return profile;
+            if (string.IsNullOrEmpty(key))
+                blank ??= profile;
+        }
+
+        return blank;
+    }
+
     /// <summary>The <c>{field}</c> placeholder token shared by Concat and Template (one resolver serves both).</summary>
     private static readonly Regex PlaceholderPattern =
         new(@"\{([^{}]+)\}", RegexOptions.CultureInvariant | RegexOptions.Compiled);
@@ -129,6 +186,8 @@ public static class CreateTimeFieldMapping
     /// skipped column is never added.</param>
     /// <param name="faultedColumns">When given, the target column of every rule that faulted is added to it (the empty string for a
     /// rule with no target), as <see cref="ApplyCopyOverwrite"/> does. The caller decides what a faulted rule means.</param>
+    /// <param name="writtenBy">When given, the id of the rule whose value each written column holds, by target column: the last one
+    /// that wrote it (#4673).</param>
     public static void ApplyFillOnly(
         IEnumerable<FieldMappingRuleEntity> rules,
         Entity target,
@@ -138,11 +197,12 @@ public static class CreateTimeFieldMapping
         ILogger logger,
         IReadOnlySet<string>? moneyAttributes = null,
         ISet<string>? mappedColumns = null,
-        ISet<string>? faultedColumns = null)
+        ISet<string>? faultedColumns = null,
+        IDictionary<string, Guid>? writtenBy = null)
     {
         var ordered = InOrder(rules).ToList(); // the snapshot asks the rules in turn, so it follows the same order
         var callerSupplied = SnapshotSuppliedColumns(ordered, target, protectedAttributes);
-        ApplyAll(ordered, target, source, protectedAttributes, warnings, logger, moneyAttributes, callerSupplied, mappedColumns, faultedColumns);
+        ApplyAll(ordered, target, source, protectedAttributes, warnings, logger, moneyAttributes, callerSupplied, mappedColumns, faultedColumns, writtenBy);
     }
 
     /// <summary>
@@ -205,13 +265,15 @@ public static class CreateTimeFieldMapping
         IReadOnlySet<string>? moneyAttributes,
         IReadOnlySet<string> callerSupplied,
         ISet<string>? written,
-        ISet<string>? faulted = null)
+        ISet<string>? faulted = null,
+        IDictionary<string, Guid>? writtenBy = null)
     {
         foreach (var rule in InOrder(rules))
         {
+            var wrote = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             try
             {
-                ApplyRule(rule, target, source, protectedAttributes, warnings, moneyAttributes, callerSupplied, written);
+                ApplyRule(rule, target, source, protectedAttributes, warnings, moneyAttributes, callerSupplied, wrote);
             }
             catch (Exception ex)
             {
@@ -222,6 +284,13 @@ public static class CreateTimeFieldMapping
                     rule.Id, rule.SourceField, rule.TargetField);
                 warnings.Add($"Field-mapping rule \"{rule.SourceField}\" -> \"{rule.TargetField}\" failed and was skipped.");
                 faulted?.Add(rule.TargetField?.Trim() ?? string.Empty);
+            }
+
+            foreach (var column in wrote)
+            {
+                written?.Add(column);
+                if (writtenBy is not null)
+                    writtenBy[column] = rule.Id;
             }
         }
     }

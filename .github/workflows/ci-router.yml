@@ -140,6 +140,9 @@ jobs:
     outputs:
       bff: ${{ steps.filter.outputs.bff }}
       dotnet_tests: ${{ steps.filter.outputs.dotnet_tests }}
+      # Whether this run runs the unit-test shards. Not on a push to master: ci-master-full-tests.yml runs them there,
+      # hourly and by hand. The repository variable CI_MASTER_TESTS_EVERY_PUSH=true restores them on every push.
+      unit_tests_due: ${{ steps.filter.outputs.dotnet_tests == 'true' && (github.event_name != 'push' || vars.CI_MASTER_TESTS_EVERY_PUSH == 'true') && 'true' || 'false' }}
       spaarke_ai: ${{ steps.filter.outputs.spaarke_ai }}
       docs: ${{ steps.filter.outputs.docs }}
       ci_workflows: ${{ steps.filter.outputs.ci_workflows }}
@@ -181,7 +184,8 @@ jobs:
               - 'tests/unit/Sprk.Bff.Api.Tests/**'
               - 'Directory.Packages.props'
               - 'Directory.Build.props'
-            # Which diffs run Tier 2 `Full Unit Tests` (run-unit-tests below). Deliberately SEPARATE
+            # Which diffs run Tier 2 `Full Unit Tests` (`unit_tests_due` above), and which make the hourly run on
+            # master test (scripts/ci/master-full-tests-lib.ps1 reads this list). Deliberately SEPARATE
             # from `bff`: `bff` also gates Tier 1's bff_changed, Tier 2 lint and plugin-size, and
             # widening it would put more work into the blocking tier (p95 <= 3 min budget). This is
             # a SUPERSET of `bff` that adds the paths that compile into a test project in Spaarke.sln,
@@ -322,7 +326,7 @@ jobs:
             echo "| Surface | Changed |"
             echo "|---|---|"
             echo "| BFF (Sprk.Bff.Api + shared server) | ${{ steps.filter.outputs.bff }} |"
-            echo "| .NET unit tests (bff + services + test projects; Tier 2 Full Unit Tests) | ${{ steps.filter.outputs.dotnet_tests }} |"
+            echo "| .NET unit test inputs (bff + services + test projects) | ${{ steps.filter.outputs.dotnet_tests }} |"
             echo "| SpaarkeAi (solutions/SpaarkeAi + AI client libs) | ${{ steps.filter.outputs.spaarke_ai }} |"
             echo "| Docs (docs/, .claude/, *.md, etc.) | ${{ steps.filter.outputs.docs }} |"
             echo "| CI workflows (.github/workflows/) | ${{ steps.filter.outputs.ci_workflows }} |"
@@ -480,13 +484,12 @@ jobs:
   #
   # COST TRIM (2026-12-09, owner decision after the repo went private and Actions minutes
   # became billed — ~23,000 runner-minutes on 2026-12-08):
-  #   * Unit tests still run on every PR and every master push (the owner kept them: tests
-  #     are how sessions code accurately), but the shards now run on ubuntu-latest
+  #   * Unit tests run on every PR (tests are how sessions code accurately), on ubuntu-latest
   #     (see `full-unit-tests-shard` in ci-tier2-advisory.yml), about half the cost.
-  #   * On push to master, ONLY the unit tests run (they feed master-ci-alert.yml's
-  #     `tier2-master/full-unit-tests` alert and catch two PRs that pass alone but break
-  #     together). Format, lint, ADR compliance, markdown, Last-Reviewed and plugin size
-  #     already ran on the PR, so re-running them after each merge was pure duplication.
+  #   * On push to master nothing here runs. Format, lint, ADR compliance, markdown,
+  #     Last-Reviewed and plugin size already ran on the PR. The unit tests, which catch two
+  #     PRs that pass alone but break together, run hourly on the newest master commit
+  #     instead of after every merge (owner decision 2026-12-25; ci-master-full-tests.yml).
   #   * Not on draft PRs (see `tier1`).
   #   * PR runs wait PR_START_DELAY_SECONDS first (see `classify`).
   # ==========================================================================
@@ -510,11 +513,11 @@ jobs:
       # Pattern: conditional → `${{ (cond) && 'true' || 'false' }}` (ternary
       # returns string literal). Always-on → `${{ 'true' }}` (explicit string
       # expression).
-      # On push to master every toggle except run-unit-tests is 'false' (see the comment above `tier2`).
+      # On push to master every toggle is 'false' (see the comment above `tier2`).
       run-lint: ${{ github.event_name != 'push' && (needs.classify.outputs.spaarke_ai == 'true' || needs.classify.outputs.bff == 'true') && 'true' || 'false' }}
       run-format: ${{ github.event_name != 'push' && 'true' || 'false' }}
-      # dotnet_tests (a superset of bff), not bff: see the filter's comment in `classify`. bff still drives lint and plugin-size.
-      run-unit-tests: ${{ needs.classify.outputs.dotnet_tests == 'true' && 'true' || 'false' }}
+      # From dotnet_tests (a superset of bff), not bff: see the filter's comment in `classify`. bff still drives lint and plugin-size.
+      run-unit-tests: ${{ needs.classify.outputs.unit_tests_due }}
       # ONE full arch-test run per PR (2026-12-09, owner-approved; bff-test-host-sharing-r1 design §13, R4): Tier 1
       # `arch-tests` runs the full Spaarke.ArchTests suite BLOCKING on every run where Tier 2 runs (same `if:`), so Tier 2's
       # `adr-compliance` ran the same 3,126 tests a second time, advisory (continue-on-error), at ~6-13 runner-minutes a
@@ -616,8 +619,10 @@ jobs:
         shell: bash
         env:
           UNIT_TESTS: ${{ needs.tier2.outputs.unit-tests-result }}
-          TESTS_EXPECTED: ${{ needs.classify.outputs.dotnet_tests }}
+          TESTS_EXPECTED: ${{ needs.classify.outputs.unit_tests_due }}
           TIER2_RESULT: ${{ needs.tier2.result }}
+          EVENT_NAME: ${{ github.event_name }}
+          COMMIT_URL: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
         run: |
           case "$UNIT_TESTS" in
             fail)
@@ -633,6 +638,15 @@ jobs:
               if [ "$TESTS_EXPECTED" = "true" ] && [ "$TIER2_RESULT" != "skipped" ]; then
                 echo "::error::Full Unit Tests (Debug) were due for this change but reported no result (the 'Full Unit Tests (Debug)' job did not finish). Re-run all jobs."
                 exit 1
+              fi
+              if [ "$EVENT_NAME" = "push" ]; then
+                echo "::notice::The full unit tests were NOT run for this commit. See this run's summary."
+                {
+                  echo "### Full unit tests: NOT RUN for this commit"
+                  echo ""
+                  echo "A green \`Router\` here does not include them. On master \`ci-master-full-tests.yml\` runs them once an hour on the newest commit, or by hand on any commit."
+                  echo "The result, if this commit was tested, is the commit status \`master-full-unit-tests\` on [this commit]($COMMIT_URL). No such status means not tested."
+                } >> "$GITHUB_STEP_SUMMARY"
               fi
               echo "Full Unit Tests (Debug): not run for this change" ;;
             *)
@@ -654,7 +668,7 @@ jobs:
             echo "| prereqs (blocking) | ${{ needs.prereqs.result }} |"
             echo "| secret-scan (blocking) | ${{ needs.secret-scan.result }} |"
             echo "| tier2 (advisory) | ${{ needs.tier2.result }} |"
-            echo "| unit-test verdict (anything but pass is blocking when tests were due) | ${{ needs.tier2.outputs.unit-tests-result || 'not run' }} |"
+            echo "| unit-test verdict (anything but pass is blocking when tests were due) | ${{ needs.tier2.outputs.unit-tests-result || 'NOT RUN' }} |"
             echo ""
             echo "Tier 2 is **advisory** — its result does NOT block merge (per spec FR-A03) — except the unit tests: \`fail\`, a cancelled or timed-out shard, or no result when they were due."
             echo "Tier 1, prereqs, secret-scan or classify failure DOES fail the required check \`CI / Router\`."

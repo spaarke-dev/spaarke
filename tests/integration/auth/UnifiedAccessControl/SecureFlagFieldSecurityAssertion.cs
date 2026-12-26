@@ -56,10 +56,12 @@ public static class SecureFlagFieldSecurityAssertion
     /// <summary>
     /// The tables whose copy of the column is locked — the three secure roots, and <c>sprk_invoice</c> (owner round 10
     /// item 11: an invoice follows its matter, so its flag is not a security input and nothing writes it; it is locked
-    /// like the roots so no user sets a value that looks meaningful).
+    /// like the roots so no user sets a value that looks meaningful), and the IP family and right (spaarke-ip-module-r1
+    /// DEF-31, #4398: the family is a secure root and the right carries its access columns; IP User's Write let a user
+    /// set the flag natively, and a flagged family the reconciler cannot describe stopped the secure-child sweep).
     /// </summary>
     public static readonly IReadOnlyList<string> Tables =
-        new[] { "sprk_project", "sprk_matter", "sprk_workassignment", "sprk_invoice" };
+        new[] { "sprk_project", "sprk_matter", "sprk_workassignment", "sprk_invoice", "sprk_ipfamily", "sprk_ipright" };
 
     /// <summary>The reader profile (task 133's name, shared by every BFF-managed column).</summary>
     public const string ReaderProfileName = "Spaarke BFF-Managed Field Readers";

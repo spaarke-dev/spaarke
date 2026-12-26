@@ -1,0 +1,497 @@
+{
+  "fixture": "eu-50-designs",
+  "serves": [
+    "FR-12"
+  ],
+  "description": "One EU design right with 50 design items (the EU multi-design maximum).",
+  "note": "Synthetic placeholder data only. Keys are stable strings, not GUIDs. Filing-type codes are design section 5.5.4.",
+  "offices": [
+    "EM"
+  ],
+  "families": [
+    {
+      "key": "fam-eu50",
+      "type": "design",
+      "title": "Fixture design 50",
+      "firstFiling": "eu50-rcd",
+      "earliestPriorityDate": null
+    }
+  ],
+  "rights": [
+    {
+      "key": "eu50-rcd",
+      "family": "fam-eu50",
+      "ipType": "design",
+      "office": "EM",
+      "filingType": "EM-DES-RCD",
+      "parent": null,
+      "applicationNumber": {
+        "printed": "009000050-0001",
+        "normalised": "0090000500001"
+      },
+      "internationalNumber": null,
+      "filingDate": "2026-04-01",
+      "priorityDate": null,
+      "stage": "Filed",
+      "expectedLifecycle": "Pending",
+      "facts": {},
+      "title": "Fixture design 50"
+    }
+  ],
+  "designItems": [
+    {
+      "key": "eu50-di-01",
+      "right": "eu50-rcd",
+      "designNumber": 1,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product 1",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-01"
+    },
+    {
+      "key": "eu50-di-02",
+      "right": "eu50-rcd",
+      "designNumber": 2,
+      "locarnoClass": "09-01",
+      "productIndication": "Fixture product 2",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-02"
+    },
+    {
+      "key": "eu50-di-03",
+      "right": "eu50-rcd",
+      "designNumber": 3,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product 3",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-03"
+    },
+    {
+      "key": "eu50-di-04",
+      "right": "eu50-rcd",
+      "designNumber": 4,
+      "locarnoClass": "09-01",
+      "productIndication": "Fixture product 4",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-04"
+    },
+    {
+      "key": "eu50-di-05",
+      "right": "eu50-rcd",
+      "designNumber": 5,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product 5",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-05"
+    },
+    {
+      "key": "eu50-di-06",
+      "right": "eu50-rcd",
+      "designNumber": 6,
+      "locarnoClass": "09-01",
+      "productIndication": "Fixture product 6",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-06"
+    },
+    {
+      "key": "eu50-di-07",
+      "right": "eu50-rcd",
+      "designNumber": 7,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product 7",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-07"
+    },
+    {
+      "key": "eu50-di-08",
+      "right": "eu50-rcd",
+      "designNumber": 8,
+      "locarnoClass": "09-01",
+      "productIndication": "Fixture product 8",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-08"
+    },
+    {
+      "key": "eu50-di-09",
+      "right": "eu50-rcd",
+      "designNumber": 9,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product 9",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-09"
+    },
+    {
+      "key": "eu50-di-10",
+      "right": "eu50-rcd",
+      "designNumber": 10,
+      "locarnoClass": "09-01",
+      "productIndication": "Fixture product 10",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-10"
+    },
+    {
+      "key": "eu50-di-11",
+      "right": "eu50-rcd",
+      "designNumber": 11,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product 11",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-11"
+    },
+    {
+      "key": "eu50-di-12",
+      "right": "eu50-rcd",
+      "designNumber": 12,
+      "locarnoClass": "09-01",
+      "productIndication": "Fixture product 12",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-12"
+    },
+    {
+      "key": "eu50-di-13",
+      "right": "eu50-rcd",
+      "designNumber": 13,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product 13",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-13"
+    },
+    {
+      "key": "eu50-di-14",
+      "right": "eu50-rcd",
+      "designNumber": 14,
+      "locarnoClass": "09-01",
+      "productIndication": "Fixture product 14",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-14"
+    },
+    {
+      "key": "eu50-di-15",
+      "right": "eu50-rcd",
+      "designNumber": 15,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product 15",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-15"
+    },
+    {
+      "key": "eu50-di-16",
+      "right": "eu50-rcd",
+      "designNumber": 16,
+      "locarnoClass": "09-01",
+      "productIndication": "Fixture product 16",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-16"
+    },
+    {
+      "key": "eu50-di-17",
+      "right": "eu50-rcd",
+      "designNumber": 17,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product 17",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-17"
+    },
+    {
+      "key": "eu50-di-18",
+      "right": "eu50-rcd",
+      "designNumber": 18,
+      "locarnoClass": "09-01",
+      "productIndication": "Fixture product 18",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-18"
+    },
+    {
+      "key": "eu50-di-19",
+      "right": "eu50-rcd",
+      "designNumber": 19,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product 19",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-19"
+    },
+    {
+      "key": "eu50-di-20",
+      "right": "eu50-rcd",
+      "designNumber": 20,
+      "locarnoClass": "09-01",
+      "productIndication": "Fixture product 20",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-20"
+    },
+    {
+      "key": "eu50-di-21",
+      "right": "eu50-rcd",
+      "designNumber": 21,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product 21",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-21"
+    },
+    {
+      "key": "eu50-di-22",
+      "right": "eu50-rcd",
+      "designNumber": 22,
+      "locarnoClass": "09-01",
+      "productIndication": "Fixture product 22",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-22"
+    },
+    {
+      "key": "eu50-di-23",
+      "right": "eu50-rcd",
+      "designNumber": 23,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product 23",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-23"
+    },
+    {
+      "key": "eu50-di-24",
+      "right": "eu50-rcd",
+      "designNumber": 24,
+      "locarnoClass": "09-01",
+      "productIndication": "Fixture product 24",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-24"
+    },
+    {
+      "key": "eu50-di-25",
+      "right": "eu50-rcd",
+      "designNumber": 25,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product 25",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-25"
+    },
+    {
+      "key": "eu50-di-26",
+      "right": "eu50-rcd",
+      "designNumber": 26,
+      "locarnoClass": "09-01",
+      "productIndication": "Fixture product 26",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-26"
+    },
+    {
+      "key": "eu50-di-27",
+      "right": "eu50-rcd",
+      "designNumber": 27,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product 27",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-27"
+    },
+    {
+      "key": "eu50-di-28",
+      "right": "eu50-rcd",
+      "designNumber": 28,
+      "locarnoClass": "09-01",
+      "productIndication": "Fixture product 28",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-28"
+    },
+    {
+      "key": "eu50-di-29",
+      "right": "eu50-rcd",
+      "designNumber": 29,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product 29",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-29"
+    },
+    {
+      "key": "eu50-di-30",
+      "right": "eu50-rcd",
+      "designNumber": 30,
+      "locarnoClass": "09-01",
+      "productIndication": "Fixture product 30",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-30"
+    },
+    {
+      "key": "eu50-di-31",
+      "right": "eu50-rcd",
+      "designNumber": 31,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product 31",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-31"
+    },
+    {
+      "key": "eu50-di-32",
+      "right": "eu50-rcd",
+      "designNumber": 32,
+      "locarnoClass": "09-01",
+      "productIndication": "Fixture product 32",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-32"
+    },
+    {
+      "key": "eu50-di-33",
+      "right": "eu50-rcd",
+      "designNumber": 33,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product 33",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-33"
+    },
+    {
+      "key": "eu50-di-34",
+      "right": "eu50-rcd",
+      "designNumber": 34,
+      "locarnoClass": "09-01",
+      "productIndication": "Fixture product 34",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-34"
+    },
+    {
+      "key": "eu50-di-35",
+      "right": "eu50-rcd",
+      "designNumber": 35,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product 35",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-35"
+    },
+    {
+      "key": "eu50-di-36",
+      "right": "eu50-rcd",
+      "designNumber": 36,
+      "locarnoClass": "09-01",
+      "productIndication": "Fixture product 36",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-36"
+    },
+    {
+      "key": "eu50-di-37",
+      "right": "eu50-rcd",
+      "designNumber": 37,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product 37",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-37"
+    },
+    {
+      "key": "eu50-di-38",
+      "right": "eu50-rcd",
+      "designNumber": 38,
+      "locarnoClass": "09-01",
+      "productIndication": "Fixture product 38",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-38"
+    },
+    {
+      "key": "eu50-di-39",
+      "right": "eu50-rcd",
+      "designNumber": 39,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product 39",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-39"
+    },
+    {
+      "key": "eu50-di-40",
+      "right": "eu50-rcd",
+      "designNumber": 40,
+      "locarnoClass": "09-01",
+      "productIndication": "Fixture product 40",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-40"
+    },
+    {
+      "key": "eu50-di-41",
+      "right": "eu50-rcd",
+      "designNumber": 41,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product 41",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-41"
+    },
+    {
+      "key": "eu50-di-42",
+      "right": "eu50-rcd",
+      "designNumber": 42,
+      "locarnoClass": "09-01",
+      "productIndication": "Fixture product 42",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-42"
+    },
+    {
+      "key": "eu50-di-43",
+      "right": "eu50-rcd",
+      "designNumber": 43,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product 43",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-43"
+    },
+    {
+      "key": "eu50-di-44",
+      "right": "eu50-rcd",
+      "designNumber": 44,
+      "locarnoClass": "09-01",
+      "productIndication": "Fixture product 44",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-44"
+    },
+    {
+      "key": "eu50-di-45",
+      "right": "eu50-rcd",
+      "designNumber": 45,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product 45",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-45"
+    },
+    {
+      "key": "eu50-di-46",
+      "right": "eu50-rcd",
+      "designNumber": 46,
+      "locarnoClass": "09-01",
+      "productIndication": "Fixture product 46",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-46"
+    },
+    {
+      "key": "eu50-di-47",
+      "right": "eu50-rcd",
+      "designNumber": 47,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product 47",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-47"
+    },
+    {
+      "key": "eu50-di-48",
+      "right": "eu50-rcd",
+      "designNumber": 48,
+      "locarnoClass": "09-01",
+      "productIndication": "Fixture product 48",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-48"
+    },
+    {
+      "key": "eu50-di-49",
+      "right": "eu50-rcd",
+      "designNumber": 49,
+      "locarnoClass": "02-01",
+      "productIndication": "Fixture product 49",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-49"
+    },
+    {
+      "key": "eu50-di-50",
+      "right": "eu50-rcd",
+      "designNumber": 50,
+      "locarnoClass": "09-01",
+      "productIndication": "Fixture product 50",
+      "status": "Filed",
+      "representation": "doc-placeholder-eu50-di-50"
+    }
+  ],
+  "links": [],
+  "inventors": [],
+  "inventorLinks": [],
+  "ownership": []
+}

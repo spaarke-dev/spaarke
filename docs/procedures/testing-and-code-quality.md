@@ -20,6 +20,7 @@ This guide explains the complete code quality system in the Spaarke development 
 | **Pre-commit** | Every `git commit` | Husky + lint-staged (Prettier, ESLint, dotnet format) | Yes |
 | **Task-level** | During Claude Code task execution | code-review, adr-check, lint (Step 9.5) | Yes |
 | **PR gates** | Every pull request (`CI / Router` + `Client lint`, required; `CI Standalone Checks`, advisory) | Compile, ArchTests, eval/tenant/Compose gates, format of changed C# files (Tier 1, blocking); whole-solution format, lint (Tier 2, advisory); full unit tests (Tier 2; a new, repeated failure fails `Router`); dependency audit, Release build, Compose client gate, client typecheck, PCF ESLint (standalone, advisory) | Router + Client lint: Yes |
+| **Hourly on master** | Minute 23, on the newest commit; by hand on any master commit | Full unit tests (`ci-master-full-tests.yml`); they do not run after every merge | Needed for a deploy: the commit status `master-full-unit-tests` ([details](ci-cd-workflow.md#ci-master-full-testsyml--master-full-tests)) |
 | **Nightly** | Daily 09:40 UTC | Full test suite, SonarCloud, Claude AI review, dependency audit | Advisory |
 | **Weekly** | Fridays 10 PM UTC | Trend aggregation from nightly runs | Advisory |
 | **Quarterly** | Manual trigger | Full audit runbook | Advisory |
@@ -731,7 +732,7 @@ The legacy `sdap-ci.yml` pipeline was **retired on 2026-10-14** (archived at `do
 | **Format (changed C# files)** | Tier 1 | `scripts/quality/check-changed-cs-format.sh`: `dotnet format whitespace --folder --verify-no-changes` over the PR's changed `*.cs` under `src/` and `tests/` (<1 min, parallel) | Yes |
 | **Client lint (type-aware ratchet)** | `client-lint.yml` | Typed ESLint ratchet over the client packages | Yes (required) |
 | **Format**, **Lint** | Tier 2 | `dotnet format whitespace --verify-no-changes` over the whole solution (a backstop for the Tier 1 changed-files check); Prettier + PCF ESLint | Advisory |
-| **Full Unit Tests (Debug)** | Tier 2 | Whole unit suite in shards, two-pass retry classifier | **Blocking on `fail`** (see below) |
+| **Full Unit Tests (Debug)** | Tier 2 (pull requests); `ci-master-full-tests.yml` (master, hourly) | Whole unit suite in shards, two-pass retry classifier | **Blocking on `fail`** (see below) |
 | **ADR Compliance**, **Plugin Size**, **Markdown Link Validator**, **Last Reviewed Stamp** | Tier 2 | As named; one "Tier 2 Advisory Report" PR comment | Advisory |
 | **Dependencies audit** | `ci-standalone-checks.yml` | `dotnet list package --vulnerable --include-transitive` outside the accepted-risk list | Advisory (alert on master) |
 | **Release build + BFF publish** | `ci-standalone-checks.yml` | Release build of the solution (FR-B07); BFF publish + `deployment-packages` artifact | Advisory (alert on master) |

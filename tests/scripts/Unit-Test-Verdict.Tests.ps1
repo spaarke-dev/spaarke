@@ -157,6 +157,46 @@ Describe 'unit-test-verdict (one shard)' {
     }
 }
 
+Describe 'the number of retried tests (information only)' {
+    BeforeAll {
+        function Get-Retried($Case) { Get-Content (Join-Path $Case.Root 'verdict' 'retried-v.txt') -Raw -ErrorAction SilentlyContinue }
+        function Get-AggregateOutput([hashtable]$Files) {
+            $dir = Join-Path $TestDrive ([guid]::NewGuid().ToString('N')); $out = "$dir.out"
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+            foreach ($s in $Shards) { Set-Content -Path (Join-Path $dir "verdict-Debug-$s.txt") -Value 'pass' -NoNewline }
+            foreach ($k in $Files.Keys) { Set-Content -Path (Join-Path $dir $k) -Value $Files[$k] -NoNewline }
+            $saved = $env:GITHUB_OUTPUT; $env:GITHUB_OUTPUT = $out
+            try { & $Aggregate -VerdictDirectory $dir -ExpectedShard $Shards -ShardJobResult success *>$null } finally { $env:GITHUB_OUTPUT = $saved }
+            (Get-Content $out) -join ';'
+        }
+    }
+    It 'counts the methods that passed on retry, not the known failures' {
+        $c = New-Case
+        New-Trx $c.P1 @((T Save Failed), (T Load Failed), (T Old Failed)); New-Trx $c.P2 @((T Save Passed), (T Load Passed), (T Old Failed))
+        Set-Known $c @(@{ test = 'Ns.Area.FooTests.Old'; issue = 4512; reason = 'fails on master' })
+        Get-Verdict $c | Should -Be 'pass'
+        Get-Retried $c | Should -Be '2'
+    }
+    It 'writes nothing for a clean pass or a failure' {
+        $c = New-Case; New-Trx $c.P1 @($Ok)
+        Get-Verdict $c -Pass1Outcome success -RetryNeeded false | Should -Be 'pass'
+        Get-Retried $c | Should -BeNullOrEmpty
+        $c = New-Case; New-Trx $c.P1 @((T Save Failed), (T Load Failed)); New-Trx $c.P2 @((T Save Passed), (T Load Failed))
+        Get-Verdict $c | Should -Be 'fail'
+        Get-Retried $c | Should -BeNullOrEmpty
+    }
+    It 'cannot turn a pass into a fail when it cannot be written' {
+        $c = New-Case; New-Trx $c.P1 @((T Save Failed)); New-Trx $c.P2 @((T Save Passed))
+        New-Item -ItemType Directory -Force -Path (Join-Path $c.Root 'verdict' 'retried-v.txt') | Out-Null
+        Get-Verdict $c | Should -Be 'pass'
+    }
+    It 'is summed over the shards, and never changes the result' {
+        Get-AggregateOutput @{} | Should -Be 'result=pass;retried=0'
+        Get-AggregateOutput @{ 'retried-verdict-Debug-a.txt' = '1'; 'retried-verdict-Debug-c.txt' = '2' } | Should -Be 'result=pass;retried=3'
+        Get-AggregateOutput @{ 'retried-verdict-Debug-a.txt' = 'x'; 'retried-verdict-Debug-b.txt' = '' } | Should -Be 'result=pass;retried=0'
+    }
+}
+
 Describe 'aggregate-unit-test-verdicts (all shards)' {
     It 'passes when every shard passed' { Get-Aggregate @{ a = 'pass'; b = 'pass'; c = 'pass' } | Should -Be 'pass' }
     It 'FAILS when a shard failed' { Get-Aggregate @{ a = 'pass'; b = 'fail'; c = 'pass' } | Should -Be 'fail' }
@@ -181,10 +221,17 @@ Describe 'ci-router.yml: Unit-test verdict step' {
         $script:Step = @(foreach ($l in $lines[($run + 1)..($lines.Count - 1)]) { if ($l -and $l -notmatch '^ {10}') { break }; $l -replace '^ {10}' }) -join "`n"
         # On Windows the first `bash` on PATH can be WSL; Git's own is next to git.
         $script:Bash = if ($IsWindows) { Join-Path (git --exec-path) '..' '..' '..' 'bin' 'bash.exe' } else { 'bash' }
-        function Get-RouterStep([string]$Verdict, [string]$Expected, [string]$Tier2) {
-            $env:UNIT_TESTS = $Verdict; $env:TESTS_EXPECTED = $Expected; $env:TIER2_RESULT = $Tier2
+        function Get-RouterStep([string]$Verdict, [string]$Expected, [string]$Tier2, [string]$EventName = 'pull_request') {
+            $saved = $env:GITHUB_STEP_SUMMARY
+            $script:StepSummary = (Join-Path $TestDrive 'router-summary.md') -replace '\\', '/'
+            Set-Content -LiteralPath $StepSummary -Value '' -NoNewline
+            $env:UNIT_TESTS = $Verdict; $env:TESTS_EXPECTED = $Expected; $env:TIER2_RESULT = $Tier2; $env:EVENT_NAME = $EventName
+            $env:COMMIT_URL = 'https://example.test/commit/abc'; $env:GITHUB_STEP_SUMMARY = $StepSummary
             try { $Step | & $Bash -e -s *>$null; $LASTEXITCODE }
-            finally { Remove-Item Env:UNIT_TESTS, Env:TESTS_EXPECTED, Env:TIER2_RESULT -ErrorAction SilentlyContinue }
+            finally {
+                Remove-Item Env:UNIT_TESTS, Env:TESTS_EXPECTED, Env:TIER2_RESULT, Env:EVENT_NAME, Env:COMMIT_URL -ErrorAction SilentlyContinue
+                $env:GITHUB_STEP_SUMMARY = $saved
+            }
         }
     }
     It 'BLOCKS: <why>' -ForEach @(
@@ -202,6 +249,22 @@ Describe 'ci-router.yml: Unit-test verdict step' {
         @{ why = 'no tests due, Tier 2 cancelled'; v = ''; due = 'false'; t = 'cancelled' }
         @{ why = 'Tier 2 skipped (documentation only, or a draft)'; v = ''; due = 'true'; t = 'skipped' }
     ) { Get-RouterStep $v $due $t | Should -Be 0 }
+    It 'says on a push that the tests were not run, and where the result is' {
+        Get-RouterStep '' 'false' 'success' 'push' | Should -Be 0
+        $text = Get-Content -Raw $StepSummary
+        $text | Should -Match 'NOT RUN for this commit'
+        $text | Should -Match '`master-full-unit-tests` on \[this commit\]\(https://example.test/commit/abc\)'
+    }
+    It 'does not say so when a push ran them (CI_MASTER_TESTS_EVERY_PUSH), and blocks when they did not pass' {
+        Get-RouterStep 'pass' 'true' 'success' 'push' | Should -Be 0
+        "$(Get-Content -Raw $StepSummary)" | Should -Not -Match 'NOT RUN'
+        Get-RouterStep 'fail' 'true' 'success' 'push' | Should -Be 1
+        Get-RouterStep '' 'true' 'success' 'push' | Should -Be 1
+    }
+    It 'does not say so on a pull request without unit tests' {
+        Get-RouterStep '' 'false' 'success' | Should -Be 0
+        "$(Get-Content -Raw $StepSummary)" | Should -Not -Match 'NOT RUN'
+    }
 }
 
 Describe 'classify-and-retry (which methods to re-run)' {

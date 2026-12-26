@@ -111,7 +111,7 @@ public sealed class ClientDocumentPointerWriteGuardTests
     private static readonly string[] RebuiltBundles =
     [
         "CommunicationActions", "CommunicationConnections", "CommunicationConversationPanel", "CommunicationMessageActions",
-        "CommunicationTimeline", "CommunicationTimelineRegarding", "TrackingFieldTrio",
+        "CommunicationTimeline", "TrackingFieldTrio",
     ];
 
     internal static IReadOnlyList<string> ClientFiles()

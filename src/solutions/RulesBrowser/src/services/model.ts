@@ -74,6 +74,7 @@ const CODE_MESSAGES: Readonly<Record<string, string>> = {
   'rules.rule.not_found': "That rule version isn't in this release. Pick another from the list.",
   'rules.rules.query_invalid': 'These filters are not valid. Change them and try again.',
   'rules.release.store_unavailable': 'The rules release cannot be read right now. Try again.',
+  'rules.release.unknown_marker': 'The rules release has a rule this version of the server cannot evaluate, so none of its rules are in use.',
   'rules.rule.explanation_failed': "This rule can't be shown in plain English right now.",
   'rules.report.too_large': 'The Task counts cover too many Tasks to show for this rule.',
   'rules.report.unavailable': 'The Task counts cannot be read right now. Try again.',

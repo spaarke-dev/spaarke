@@ -44,10 +44,161 @@ public partial class ChildRecordContainerResolutionTests
             // Ontology task 144 (uac-r2 option A): stamped outside the access taxonomy — the storage resolver never reads one
             // (pinned by StampFreshness_ExemptionIsPinned below and by StampedOutsideAccessTaxonomyGuardTests).
             if (CoreAncestorResolver.IsStampedOutsideAccessTaxonomy(table)) continue;
-            foreach (var source in sources) data.Add(table, source.Intermediate);
+            foreach (var source in sources)
+            {
+                // spaarke-ip-module-r1 task 030: a source whose root is the IP family (a right, or a row of an IP table) is not
+                // a matter topology; task 032c (option 1a) pins it by IpFamilyRooted_ResolvesThroughTheFamily below.
+                if (IsIpFamilyRooted(table, source.Intermediate)) continue;
+                data.Add(table, source.Intermediate);
+            }
         }
 
         return data;
+    }
+
+    /// <summary>Task 030: a stamp source rooted at the IP family (032c: walked like a matter).</summary>
+    /// <summary>The tables whose rows hang off an IP family (task 030); an explicit set, so a future sprk_ip* table is not
+    /// skipped by name alone.</summary>
+    private static readonly HashSet<string> IpFamilyTables = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "sprk_ipfamily", "sprk_ipright", "sprk_iprightlink", "sprk_ipinventorlink", "sprk_ipownership",
+        "sprk_iptrademarkclass", "sprk_ipdesignitem", // task 051
+    };
+
+    private static bool IsIpFamilyRooted(string child, string intermediate) =>
+        IpFamilyTables.Contains(intermediate) || IpFamilyTables.Contains(child);
+
+    /// <summary>Every (child, intermediate) the theory leaves out because its root is the IP family.</summary>
+    public static TheoryData<string, string> EveryIpFamilyRootedSource()
+    {
+        var data = new TheoryData<string, string>();
+        // Task 023 criterion 4: a Decision Record filed under a right is stamped outside the access taxonomy, so the storage resolver
+        // never reads one (CoreAncestorResolver.StampedOutsideAccessTaxonomy): it has no container to refuse.
+        foreach (var (table, sources) in CoreAncestorResolver.StampSourceColumns.Where(t => !CoreAncestorResolver.IsStampedOutsideAccessTaxonomy(t.Key)))
+            foreach (var source in sources.Where(s => IsIpFamilyRooted(table, s.Intermediate)))
+                data.Add(table, source.Intermediate);
+        return data;
+    }
+
+    private static readonly Guid IpFamilyId = Guid.Parse("03000000-0000-0000-0000-0000000000f1");
+
+    /// <summary>
+    /// The world of a child filed under an IP right (its source) and carrying the right's family as its fresh copy: the right is
+    /// ordinary and names the family twice (FR-09: <c>sprk_familyid</c> and its stamp); the family is ordinary unless
+    /// <paramref name="secureFamily"/>. Every row is owned in the world's one business unit, as the ownership rule makes it.
+    /// </summary>
+    private static World IpFamilyRootedWorld(string child, string intermediate, bool secureFamily = false) => new World()
+        .WithRow(child, ChildId,
+        [
+            (SourceColumnOf(child, intermediate), intermediate, IntermediateId),
+            ("sprk_regardingipfamily", "sprk_ipfamily", IpFamilyId),
+        ])
+        .WithRow(intermediate, IntermediateId,
+            [("sprk_familyid", "sprk_ipfamily", IpFamilyId), ("sprk_regardingipfamily", "sprk_ipfamily", IpFamilyId)],
+            isSecure: false)
+        .WithRow("sprk_ipfamily", IpFamilyId, [], isSecure: secureFamily)
+        .WithBusinessUnit(BusinessUnitContainer);
+
+    [Theory(DisplayName = "Task 032c (option 1a): a child filed under an IP right resolves like a matter's child — the business-unit container, after its right and the right's family are read")]
+    [MemberData(nameof(EveryIpFamilyRootedSource))]
+    public async Task IpFamilyRooted_ResolvesThroughTheFamily(string child, string intermediate)
+    {
+        var world = IpFamilyRootedWorld(child, intermediate);
+
+        var decision = await world.Resolver().ResolveForRecordAsync(child, ChildId);
+
+        decision.Outcome.Should().Be(ContainerDecisionOutcome.ResolvedFallback);
+        decision.ContainerId.Should().Be(BusinessUnitContainer);
+        world.Reads("sprk_ipfamily").Should().Be(1, "the walk reaches the family through the right and the stamp, and reads it once");
+        world.ColumnsRead("sprk_ipfamily").Should().Contain(["sprk_issecure", "owningbusinessunit"],
+            "the family's flag decides a secure family; its business unit is checked (uac-r2 condition (a))");
+    }
+
+    [Theory(DisplayName = "Task 032c: a child filed under an IP right of a SECURE family is refused with container_ip_secure_family_not_supported; no business unit is read")]
+    [MemberData(nameof(EveryIpFamilyRootedSource))]
+    public async Task IpFamilyRooted_UnderASecureFamily_FailsClosed(string child, string intermediate)
+    {
+        var world = IpFamilyRootedWorld(child, intermediate, secureFamily: true);
+
+        var act = () => world.Resolver().ResolveForRecordAsync(child, ChildId);
+
+        var ex = (await act.Should().ThrowAsync<SdapProblemException>(
+            "a secure family has no container of its own until option 2b, and no shared container may stand in")).Which;
+        ex.Code.Should().Be(RecordContainerResolver.IpSecureFamilyNotSupportedCode);
+        ex.StatusCode.Should().Be(409);
+        world.Reads("businessunit").Should().Be(0);
+    }
+
+    [Theory(DisplayName = "Task 032c (option 1a): a to-do / event filed straight under an ORDINARY IP family resolves like a matter's — its business unit's container, or the caller's fixed fallback")]
+    [InlineData("sprk_todo")]
+    [InlineData("sprk_event")]
+    public async Task ARecordUnderAnOrdinaryIpFamily_ResolvesLikeAMattersChild(string child)
+    {
+        var world = new World()
+            .WithRow(child, ChildId, [("sprk_regardingipfamily", "sprk_ipfamily", IpFamilyId)])
+            .WithRow("sprk_ipfamily", IpFamilyId, [], isSecure: false)
+            .WithBusinessUnit(BusinessUnitContainer);
+
+        var derived = await world.Resolver().ResolveForRecordAsync(child, ChildId);
+        var withFallback = await world.Resolver().ResolveForRecordAsync(child, ChildId, ArchiveContainer);
+
+        derived.Outcome.Should().Be(ContainerDecisionOutcome.ResolvedFallback);
+        derived.ContainerId.Should().Be(BusinessUnitContainer);
+        withFallback.Outcome.Should().Be(ContainerDecisionOutcome.ResolvedFallback);
+        withFallback.ContainerId.Should().Be(ArchiveContainer, "a matter's child takes the caller's fixed fallback the same way");
+        world.Reads("sprk_ipfamily").Should().Be(2, "one family read per resolution");
+    }
+
+    private static readonly Guid IpFamilyBusinessUnitId = Guid.Parse("03000000-0000-0000-0000-0000000000b1");
+    private const string IpFamilyBusinessUnitContainer = "b!ip-family-bu-container-0000000000";
+
+    [Fact(DisplayName = "Task 032c (option 1a): an ordinary IP family asked directly resolves ITS OWN business unit's container; its right resolves through it")]
+    public async Task AnIpFamilyOrRight_AskedDirectly_ResolvesTheFamilysBusinessUnitContainer()
+    {
+        var world = new World()
+            .WithRow("sprk_ipfamily", IpFamilyId, [], isSecure: false, businessUnit: IpFamilyBusinessUnitId)
+            .WithRow("sprk_ipright", IntermediateId,
+                [("sprk_familyid", "sprk_ipfamily", IpFamilyId), ("sprk_regardingipfamily", "sprk_ipfamily", IpFamilyId)],
+                isSecure: false, businessUnit: IpFamilyBusinessUnitId)
+            .WithBusinessUnit(IpFamilyBusinessUnitId, IpFamilyBusinessUnitContainer)
+            .WithBusinessUnit(BusinessUnitContainer);
+
+        var family = await world.Resolver().ResolveForRecordAsync("sprk_ipfamily", IpFamilyId);
+        family.Outcome.Should().Be(ContainerDecisionOutcome.ResolvedFallback);
+        family.ContainerId.Should().Be(IpFamilyBusinessUnitContainer, "the family's own owningbusinessunit, like an ordinary matter");
+        world.Reads("sprk_ipfamily").Should().Be(1);
+
+        var right = await world.Resolver().ResolveForRecordAsync("sprk_ipright", IntermediateId);
+        right.Outcome.Should().Be(ContainerDecisionOutcome.ResolvedFallback);
+        right.ContainerId.Should().Be(IpFamilyBusinessUnitContainer);
+        world.Reads("sprk_ipfamily").Should().Be(2, "the right's family is walked (flag and business unit): the family is read for it");
+    }
+
+    [Fact(DisplayName = "Task 032c (option 1a): an inbound email filed under an ordinary IP family resolves like a matter's — the archive container (the communication pipeline's non-secure default)")]
+    public async Task ACommunicationUnderAnOrdinaryIpFamily_ResolvesTheArchiveContainer_LikeAMattersCommunication()
+    {
+        var world = new World()
+            .WithRow("sprk_communication", CommunicationId, [("sprk_regardingipfamily", "sprk_ipfamily", IpFamilyId)])
+            .WithRow("sprk_ipfamily", IpFamilyId, [], isSecure: false);
+
+        var container = await world.CommunicationResolver().ResolveContainerAsync(CommunicationId, ArchiveContainer);
+
+        container.Should().Be(ArchiveContainer);
+        world.Reads("sprk_ipfamily").Should().Be(1);
+    }
+
+    [Fact(DisplayName = "Task 030 (uac-r2 F3): a to-do under a matter only is unchanged — it resolves its secure matter's container")]
+    public async Task ATodoUnderAMatterOnly_StillResolvesTheMattersContainer()
+    {
+        var world = new World()
+            .WithChild("sprk_todo", regardingMatter: MatterId)
+            .WithRoot("sprk_matter", MatterId, isSecure: true, RootContainer)
+            .WithBusinessUnit(BusinessUnitContainer);
+
+        var decision = await world.Resolver().ResolveForRecordAsync("sprk_todo", ChildId);
+
+        decision.Outcome.Should().Be(ContainerDecisionOutcome.ResolvedSecure);
+        decision.ContainerId.Should().Be(RootContainer);
     }
 
     [Fact(DisplayName = "Task 144: the StampFreshness theory leaves out only the pinned exemption (Signal, Decision Record), which the storage resolver has no links for")]
@@ -67,6 +218,12 @@ public partial class ChildRecordContainerResolutionTests
         // StampSourceColumns must be added here AND to the theory, or be exempted by name.
         covered.Should().BeEquivalentTo(["sprk_todo", "sprk_event", "sprk_communication", "sprk_memo"],
             "every stamped table except sprk_analysis and the pinned exemption is covered by the theory");
+
+        // Task 030: the IP family-rooted sources are left out by name and pinned instead by IpFamilyRooted_ResolvesThroughTheFamily
+        // and IpFamilyRooted_UnderASecureFamily_FailsClosed (task 032c).
+        EveryIpFamilyRootedSource().Select(row => (string)row[0]).Distinct().Should().BeEquivalentTo(
+            ["sprk_todo", "sprk_event", "sprk_communication", "sprk_memo", "sprk_analysis",
+             "sprk_iprightlink", "sprk_ipinventorlink", "sprk_ipownership", "sprk_iptrademarkclass", "sprk_ipdesignitem"]);
     }
 
     /// <summary>The column on an intermediate that names its matter (typed on invoice / budget / document).</summary>

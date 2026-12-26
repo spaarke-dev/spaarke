@@ -395,7 +395,7 @@ public sealed class MessageAttachmentMaterializer
     }
 
     /// <summary>The columns of the message <see cref="DecideFilingAsync"/> reads: its typed regarding lookups, type, status and thread.</summary>
-    private static readonly string[] FilingDecisionColumns = Engine.RegardingFieldMap.AllRegardingFields
+    private static readonly string[] FilingDecisionColumns = Engine.RegardingFieldMap.FilingRegardingFields
         .Append("sprk_communicationtype")
         .Append("sprk_associationstatus")
         .Append(Sprk.Bff.Api.Services.Access.DirectMessageParticipantShares.ThreadLookup)

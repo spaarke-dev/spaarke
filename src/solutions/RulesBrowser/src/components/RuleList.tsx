@@ -109,7 +109,7 @@ export const RuleList: React.FC<RuleListProps> = ({ items, total, selected, onSe
                   joinLabels(rule.jurisdictions, jurisdictionLabel),
                   joinLabels(rule.ipTypes, ipTypeLabel),
                   rule.stage ? stageLabel(rule.stage) : '',
-                  rule.trigger ?? '',
+                  rule.triggers.join(', '),
                 ]
                   .filter(part => part !== '')
                   .join(' · ')}

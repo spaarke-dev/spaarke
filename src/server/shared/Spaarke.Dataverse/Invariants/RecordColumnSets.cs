@@ -32,8 +32,8 @@ public static class RecordColumnSets
 
     /// <summary>
     /// The columns the server owns on every create, whatever the table: a caller's payload that sets one is refused, never
-    /// honoured (<c>RecordTableRules.CommonServerOwnedColumns</c>). It holds the only mention of the
-    /// createdon override column in <c>src/server</c>, which <c>OverriddenCreatedOnWriteGuardTests</c> pins as a refusal.
+    /// honoured (<c>RecordTableRules.CommonServerOwnedColumns</c>). No code in <c>src/server</c> writes the
+    /// createdon override column: <c>OverriddenCreatedOnWriteGuardTests</c> pins this mention as a refusal, and every other as a read.
     /// </summary>
     public static readonly FrozenSet<string> CommonServerOwnedColumns = Of(
         "ownerid", "owninguser", "owningteam", "owningbusinessunit",
@@ -86,7 +86,7 @@ public static class RecordColumnSets
     public static readonly FrozenSet<string> EventWriterOnlyColumns = Of(
         "sprk_rulekey", "sprk_ruleversion", "sprk_releaseid", "sprk_contenthash", "sprk_engineversion", "sprk_calendarversion",
         "sprk_sourceaction", "sprk_runid", "sprk_fieldprovenance", "sprk_officetimezone",
-        "sprk_engineright",
+        "sprk_engineright", "sprk_engineseal",
         "sprk_blockid", "sprk_memberkey", "sprk_closuregroup", "sprk_familystatus",
         "sprk_intentkey", "sprk_candidateid", "sprk_sourcedocument", "sprk_confirmationstate",
         "sprk_completionoutcome", "sprk_intakechannel", "sprk_confidenceband", "sprk_candidatepayload");
@@ -419,10 +419,12 @@ public static class RecordColumnSets
         }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
-    /// The regarding lookups of each stamped table that the core ancestor rule does not support, keyed by table in any case:
-    /// the IP right and IP family lookups. A row that holds one is refused (<c>invariant.I-1.regarding_table_unsupported</c>),
-    /// never read as filed under nothing. <c>RecordColumnSetsTests</c> pins that every regarding lookup of each table's
-    /// <c>Entity.xml</c> is a stamp source, a core column, a party column, the pair's type or a member of this set.
+    /// The regarding lookups of each stamped table that a load does not take, keyed by table in any case: the IP right and IP
+    /// family lookups. Spaarke's own writers file under both (<see cref="RecordFilingLookups"/>, <see cref="CoreAncestorTaxonomy"/>);
+    /// what a loaded row under one gets is a decision still to be made, and until then a row that holds one is refused
+    /// (<c>invariant.I-1.regarding_table_unsupported</c>), never read as filed under nothing. <c>RecordColumnSetsTests</c> pins that
+    /// every regarding lookup of each table's <c>Entity.xml</c> is a stamp source, a core column, a party column, the pair's type
+    /// or a member of this set.
     /// </summary>
     public static readonly FrozenDictionary<string, FrozenSet<string>> R1UnsupportedRegardingLookups =
         new Dictionary<string, FrozenSet<string>>(StringComparer.OrdinalIgnoreCase)
@@ -440,7 +442,7 @@ public static class RecordColumnSets
     public static readonly FrozenSet<string> CommunicationFilingColumns = Of(
         "sprk_regardingmatter", "sprk_regardingproject", "sprk_regardingworkassignment", "sprk_regardingservicerequest",
         "sprk_regardinganalysis", "sprk_regardingbudget", "sprk_regardingevent", "sprk_regardinginvoice",
-        "sprk_regardingreportcard",
+        "sprk_regardingreportcard", "sprk_regardingipright", "sprk_regardingipfamily",
         "sprk_regardingperson", "sprk_regardingorganization", "sprk_regardingaccount",
         RegardingPairIdColumn, RegardingPairTypeColumn,
         "sprk_regardingrecordname", "sprk_regardingrecordnumber", RegardingRecordUrlColumn);

@@ -148,6 +148,58 @@ public sealed class ExternalLiveParentReadTests : IClassFixture<ExternalRootEven
         (await Events(M)).Value.Select(e => e.SprkEventid).Should().Equal(eventUnderOrdinary);
     }
 
+    // spaarke-ip-module-r1 task 030 fix (uac-r2 review F1): a to-do filed under the route's matter AND directly under an IP
+    // family (sprk_regardingipfamily, a root no external grant can name) is withheld; the one under M alone lists as before.
+    [Fact]
+    public async Task ATodoAlsoFiledDirectlyUnderAnIpFamily_IsWithheld_AndOneUnderTheMatterAlone_IsListed()
+    {
+        _fixture.Principal = Holding(matters: new[] { M });
+        var family = Guid.Parse("f0300000-0000-4000-8000-0000000000f1");
+        var plain = Data.AddTodo("matters", M, "Matter only");
+        var underFamily = Data.AddTodo("matters", M, "Matter and IP family");
+        Data.SetColumn("sprk_todos", "sprk_todoid", underFamily, "_sprk_regardingipfamily_value", family.ToString());
+
+        var body = await Todos(M);
+
+        body.Value.Select(t => t.SprkTodoid).Should().Equal(plain);
+    }
+
+    // spaarke-ip-module-r1 task 030, uac-r2 C1: a DOCUMENT filed under the route's matter (granted) and also under an IP family
+    // (sprk_relatedipfamily) or an IP right of a family (sprk_relatedipright) is withheld from the list; the one under M alone
+    // lists as before. Before C1 the list did not even select the IP links, so both were listed.
+    [Fact]
+    public async Task ADocumentAlsoFiledUnderAnIpFamilyOrAnIpRight_IsWithheld_AndOneUnderTheMatterAlone_IsListed()
+    {
+        _fixture.Principal = Holding(matters: new[] { M });
+        var family = Guid.Parse("f0300000-0000-4000-8000-0000000000f2");
+        var right = Guid.Parse("f0300000-0000-4000-8000-0000000000f3");
+        Data.AddFilingRow("sprk_ipright", right,
+            ("sprk_familyid", "sprk_ipfamily", family), ("sprk_regardingipfamily", "sprk_ipfamily", family));
+        var plain = Data.AddDocument("matters", M, "Matter only");
+        Data.AddDocument("matters", M, "Matter and IP family", ("_sprk_relatedipfamily_value", family));
+        Data.AddDocument("matters", M, "Matter and IP right", ("_sprk_relatedipright_value", right));
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        var body = await client.GetFromJsonAsync<ExternalDocumentListResponse>($"/api/v1/external/matters/{M}/documents");
+
+        body!.Value.Select(d => d.SprkDocumentid).Should().Equal(plain);
+    }
+
+    [Theory]
+    [InlineData("_sprk_relatedipfamily_value")]
+    [InlineData("_sprk_relatedipright_value")]
+    public async Task DocumentCheck_AlsoFiledUnderAnIpFamilyOrRight_IsWithheld(string column)
+    {
+        var family = Guid.Parse("f0300000-0000-4000-8000-0000000000f4");
+        var right = Guid.Parse("f0300000-0000-4000-8000-0000000000f5");
+        Data.AddFilingRow("sprk_ipright", right, ("sprk_familyid", "sprk_ipfamily", family));
+        var doc = Guid.Parse(Data.AddDocument("matters", M, "IP-filed",
+            (column, column == "_sprk_relatedipfamily_value" ? family : right)));
+
+        (await Data.NewService().CheckLiveParentsAsync(ExternalDataService.DeletableKind.Document, doc, Holding(matters: new[] { M })))
+            .Should().Be(ExternalDataService.LiveParentDecision.Withheld);
+    }
+
     [Fact]
     public async Task APageWithNoParentLookups_ReadsNoFilingAtAll()
     {
@@ -319,7 +371,13 @@ public sealed class ExternalLiveParentReadTests : IClassFixture<ExternalRootEven
         // The first MaxLiveParentReads / 8 to-dos fit the bound exactly; the one after them does not.
         _fixture.Principal = Holding(matters: new[] { M });
         Data.AddOpenRoot(ExternalGrantRootType.Matter, O);
-        var lookups = ExternalMultiRootRule.LiveParentLookupsOf("sprk_todo");
+        // spaarke-ip-module-r1 task 030: a to-do also names an IP right, which no matter can hold (it hangs off an IP family,
+        // never a grant root), so the bound is exercised with the eight lookups that CAN be filed under ordinary O. Task 030 fix
+        // (uac-r2 review F1): the IP family lookup is kept too (a root no grant can name), so a to-do names ten.
+        var all = ExternalMultiRootRule.LiveParentLookupsOf("sprk_todo");
+        all.Should().HaveCount(10).And.Contain(("sprk_regardingipright", "sprk_ipright"))
+            .And.Contain(("sprk_regardingipfamily", "sprk_ipfamily"));
+        var lookups = all.Where(l => l.Item2 is not ("sprk_ipright" or "sprk_ipfamily")).ToList();
         lookups.Should().HaveCount(8);
         var fitting = ExternalMultiRootRule.MaxLiveParentReads / lookups.Count;
         var ids = new List<string>();

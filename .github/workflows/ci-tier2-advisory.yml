@@ -8,8 +8,8 @@ name: CI Tier 2 (Advisory)
 #     fails `CI / Router` on `fail`. NEVER referenced by branch protection directly.
 #   - Aggregates 7 advisory jobs + a single deduplicated PR comment.
 #   - Total p95 budget: <= 8 min (spec NFR-02).
-#   - Invoked by ci-router.yml (FR-A01) via workflow_call OR runs standalone
-#     on pull_request (during shadow period alongside legacy sdap-ci.yml).
+#   - Called by ci-router.yml (FR-A01), and by ci-master-full-tests.yml for the unit tests
+#     on master (hourly and by hand; they do not run on a push).
 #
 # DEDUP PATTERN: copied verbatim from sdap-ci.yml lines 591-619 (adr-pr-comment
 # job) with marker text changed to "Tier 2 Advisory Report" so this workflow's
@@ -22,7 +22,7 @@ name: CI Tier 2 (Advisory)
 # rather than failing — the workflow remains advisory regardless.
 
 on:
-  # No `secrets:` block: this workflow reads none and ci-router.yml passes none. A `secrets.X` added below without a
+  # No `secrets:` block: this workflow reads none and its callers pass none. A `secrets.X` added below without a
   # declaration here (`required: true`) is an empty string, not an error. Deploy secrets never belong here.
   workflow_call:
     # The one Tier 2 result the Router adjudicates (ci-router.yml `router-result`):
@@ -31,6 +31,9 @@ on:
       unit-tests-result:
         description: 'Full Unit Tests (Debug) verdict'
         value: ${{ jobs.full-unit-tests.outputs.result }}
+      unit-tests-retried:
+        description: 'Test methods that failed once and passed on the automatic retry (information, not a verdict)'
+        value: ${{ jobs.full-unit-tests.outputs.retried }}
     # All run-* inputs are `type: string` with default 'true' per CICD-086 (2026-06-26).
     # Rationale: when `ci-router.yml` passes a `${{ expression }}` value, GitHub Actions
     # string-coerces the result across the workflow_call boundary. Strict `type: boolean`
@@ -39,6 +42,11 @@ on:
     # against 'false' (string) instead of `false` (boolean). Callers may pass literal `true`
     # (YAML boolean) and it will coerce to "true" string at call site -- both work.
     inputs:
+      checkout-sha:
+        description: 'Commit that the unit-test shards check out (ci-master-full-tests.yml). Empty: the commit of the run.'
+        required: false
+        type: string
+        default: ''
       run-format:
         description: 'Run dotnet format check'
         required: false
@@ -101,7 +109,10 @@ concurrency:
   # `workflow_call` — both computed this identical group. That trigger is now removed (see `on:` above), and
   # ci-router.yml no longer lets a cancelled tier2 redden the gate at all. Two independent fixes, because a
   # cancelled advisory tier must be survivable even if a future cancellation source appears.
-  group: ci-tier2-advisory-${{ github.ref }}-${{ github.sha }}
+  #
+  # With `checkout-sha` (hourly and manual runs on master) the group is per run: their github.sha is the newest master
+  # commit, not the tested one, so two of them, or one and a push, would cancel each other.
+  group: ci-tier2-advisory-${{ github.ref }}-${{ inputs.checkout-sha && github.run_id || github.sha }}
   cancel-in-progress: true
 
 env:
@@ -302,6 +313,7 @@ jobs:
           - shard: rest
             filter: 'FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Seam.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Integration.'
     steps:
+      # `checkout-sha` is empty except on master's hourly and manual runs; empty is the default.
       # Two attempts: on 2026-12-25 `git fetch` hung here twice without any output until the job's time limit (runs
       # 51808432879 and 51823085252), and that fails the Router. In 2,000 checkouts the slowest good one took 105 s.
       - name: Checkout
@@ -310,6 +322,7 @@ jobs:
         timeout-minutes: 5
         uses: actions/checkout@v6
         with:
+          ref: ${{ inputs.checkout-sha }}
           fetch-depth: 0
           # LFS smudge required: tests/fixtures/compose-corpus/*.docx are git-LFS pointers
           # (.gitattributes: *.docx filter=lfs). Without this the ComposeNumbering/Projection
@@ -322,6 +335,7 @@ jobs:
         timeout-minutes: 5
         uses: actions/checkout@v6
         with:
+          ref: ${{ inputs.checkout-sha }}
           fetch-depth: 0
           lfs: true
 
@@ -457,6 +471,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       result: ${{ steps.report.outputs.result }}
+      retried: ${{ steps.report.outputs.retried }}
     steps:
       - name: Checkout (verdict script only; BEFORE the download — checkout empties the workspace)
         uses: actions/checkout@v6

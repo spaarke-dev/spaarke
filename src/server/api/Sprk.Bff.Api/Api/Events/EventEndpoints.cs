@@ -130,16 +130,20 @@ public static class EventEndpoints
         // 146's F3 on a move out of a secure record, the owner decided before the caller's own PATCH and assigned after it,
         // read back; then 156's core-ancestor re-stamp; then the row's mirror and 148's pass over everything filed under it
         // when it moved under, out of or between secure records (SecureChildReconciler.AfterRefileAsync).
+        // rules-engine task 405ag: it also takes the event's type (sprk_eventtypecode, sprk_eventtype_ref), with the filing or alone, so that both are
+        // decided by one check and written together.
         group.MapPatch("/{id:guid}/filing", RefileEventAsync)
             .AddEndpointFilter(ValidateFilingRequestAsync)
             .AddRecordRouteAccessAuthorizationFilter("write", EventEntitySet, "id")
             .WithName("RefileEvent")
-            .WithSummary("Re-file an event (change only what it is filed under)")
-            .WithDescription("Takes the Web API payload of the event's regarding lookups and regarding fields, and nothing else. " +
+            .WithSummary("Re-file an event (change only what it is filed under, or its type)")
+            .WithDescription("Takes the Web API payload of the event's regarding lookups and regarding fields, and of its type (sprk_eventtypecode, " +
+                "sprk_eventtype_ref), together or alone, and nothing else. " +
                 "The caller needs Write on the event, AppendTo on every record it is moved under and, to move it out of a " +
                 "secure record, Full Access on that record or to be the event's creator; the owner is re-derived and assigned, " +
                 "the core-ancestor stamp re-derived, and the records filed under the event follow it. An event the caller " +
-                "cannot read gets the same 404 as one that does not exist.")
+                "cannot read gets the same 404 as one that does not exist. The right, family and type of an Action deadlines were made from are kept: " +
+                "409 record_update.regarding_locked.has_deadlines; 503 when that could not be checked.")
             .Produces(StatusCodes.Status204NoContent)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -156,13 +160,17 @@ public static class EventEndpoints
             .WithSummary("Mark an event as completed")
             .WithDescription("Changes the event status to Completed. " +
                 "Can only complete events with status Draft, Open, On Hold or Reassigned. " +
-                "Returns 200 OK with action details on success, 400 if status transition is invalid, 404 if not found.")
+                "Returns 200 OK with action details on success, 400 if status transition is invalid, 404 if not found. " +
+                "A renewal task of the rules engine is 409 rules.close.use_closure_route: it is closed on the closure route; " +
+                "503 when that could not be checked.")
             .Produces<EventActionResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound)
-            .ProducesProblem(StatusCodes.Status500InternalServerError);
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status500InternalServerError)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
         // PATCH /api/v1/events/{id}/due-assignee - the event's due date and/or assignee (ontology platform R1 task 044; #29).
         // The ONE narrow event write, in #1312's one-route-per-table family: after task 159 deleted the general PUT nothing
@@ -244,8 +252,8 @@ public static class EventEndpoints
     // =============================================================================================================
 
     /// <summary>
-    /// The filing route's request shape (no I/O), BEFORE the authorization filter: only the regarding lookups and the ADR-024
-    /// resolver fields (<see cref="ChildRecordEndpoints.FilingShapeProblem"/>).
+    /// The filing route's request shape (no I/O), BEFORE the authorization filter: only the regarding lookups, the ADR-024
+    /// resolver fields and the event's two type columns (<see cref="ChildRecordEndpoints.FilingShapeProblem"/>).
     /// </summary>
     internal static async ValueTask<object?> ValidateFilingRequestAsync(
         EndpointFilterInvocationContext context, EndpointFilterDelegate next)
@@ -530,6 +538,16 @@ public static class EventEndpoints
                 statusCode: StatusCodes.Status400BadRequest,
                 title: "Invalid Status Transition",
                 type: "https://tools.ietf.org/html/rfc7231#section-6.5.1"),
+            EventCapabilityStatus.UseClosureRoute => Results.Problem(
+                detail: result.Message,
+                statusCode: StatusCodes.Status409Conflict,
+                title: Services.Rules.Execution.RenewalTaskCloseGuard.UseClosureRouteTitle,
+                extensions: new Dictionary<string, object?> { ["reasonCode"] = result.ReasonCode, ["traceId"] = httpContext.TraceIdentifier }),
+            EventCapabilityStatus.ClosureRouteCheckUnavailable => Results.Problem(
+                detail: result.Message,
+                statusCode: StatusCodes.Status503ServiceUnavailable,
+                title: Services.Rules.Execution.RenewalTaskCloseGuard.CheckUnavailableTitle,
+                extensions: new Dictionary<string, object?> { ["reasonCode"] = result.ReasonCode, ["traceId"] = httpContext.TraceIdentifier }),
             _ => InternalServerError("An error occurred while completing the event"),
         };
     }

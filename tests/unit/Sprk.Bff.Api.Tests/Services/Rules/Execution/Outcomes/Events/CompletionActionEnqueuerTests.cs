@@ -1,3 +1,4 @@
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using System.Collections.Concurrent;
 using System.Text.Json;
 using Azure.Messaging.ServiceBus;
@@ -16,7 +17,10 @@ using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
+using Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Ip;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Events;
@@ -78,6 +82,25 @@ public sealed class CompletionActionEnqueuerTests
         _submitted.Should().ContainSingle("nothing new is enqueued");
     }
 
+    [Theory(DisplayName = "405h (uac-r2 2026-12-24): every completion Action keeps its source Action's id, from the value of the link: from a Task close, of a renewal period or not, and from a period's own record")]
+    [InlineData("a Task close of a period")]
+    [InlineData("a period's own record")]
+    [InlineData("a Task close of no period")]
+    public async Task EveryCompletionAction_KeepsItsSourceActionsId(string how)
+    {
+        var result = how == "a period's own record"
+            ? await Enqueuer().RecordPeriodAsync(new RenewalPeriodCompletion(SourceAction, Right, 2, EventOutcomeTestData.RenewalFiled, new LocalDate(2027, 1, 15),
+                new EngineEventStamp(EventOutcomeTestData.RuleKey, "3", "2027.Q1", EventOutcomeTestData.ContentHash), "ip-raise"), "corr-405h", CancellationToken.None)
+            : await Enqueuer().RecordAsync(Completed(RenewalTask, period: how == "a Task close of a period" ? 2 : null), EventOutcomeTestData.Catalog(), "corr-405h", CancellationToken.None);
+
+        result.State.Should().Be(CompletionRecordState.Enqueued);
+        var (_, run, create) = _claims.Rows.Values.Should().ContainSingle().Subject;
+        create.KeepsSourceActionId.Should().BeTrue();
+        var body = EngineEventCreator.BodyOf(new EngineRunRoute(EngineRunKind.Evaluation, run), create);
+        FieldProvenance.SourceActionIdOf(body.GetValueOrDefault(EngineEventColumns.FieldProvenance) as string).Should().Be(SourceAction);
+        body["sprk_SourceAction@odata.bind"].Should().Be($"/sprk_events({SourceAction:D})");
+    }
+
     [Fact]
     public async Task AnotherRecorderOfTheSameKey_RecordsNothingNew_AndEnqueuesNothing()
     {
@@ -102,6 +125,89 @@ public sealed class CompletionActionEnqueuerTests
         again.ActionEventId.Should().Be(first.ActionEventId);
         _claims.Creates.Should().Be(1, "one completion Action");
         _submitted.Select(j => j.IdempotencyKey).Distinct().Should().ContainSingle("both messages name one run: the job evaluates it once");
+    }
+
+    [Fact(DisplayName = "405b must-fire (uac-r2): a completion claim whose holder is gone when it is read is a claim fault, never already recorded; the same close again records the Action once")]
+    public async Task AHolderThatIsGone_IsAClaimFault_AndTheRepeatRecords()
+    {
+        await Enqueuer().RecordAsync(Completed(RenewalTask, period: 2), EventOutcomeTestData.Catalog(), "corr-405b", CancellationToken.None);
+        _submitted.Clear();
+        _claims.BeforeFind = () => _claims.Rows.Clear(); // deleted between the create's answer and the holder's read
+
+        var held = await Enqueuer().RecordAsync(Completed(RenewalTask, period: 2), EventOutcomeTestData.Catalog(), "corr-405b", CancellationToken.None);
+
+        (held.State, held.Code, held.ActionEventId).Should().Be((CompletionRecordState.Unavailable, ExecutorCodes.ClaimFault, (Guid?)null));
+        _submitted.Should().BeEmpty();
+
+        _claims.BeforeFind = null;
+        var again = await Enqueuer().RecordAsync(Completed(RenewalTask, period: 2), EventOutcomeTestData.Catalog(), "corr-405b", CancellationToken.None);
+        again.State.Should().Be(CompletionRecordState.Enqueued);
+        _claims.Rows.Should().ContainSingle();
+        _submitted.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName = "405b must-not-fire: a completion claim whose holder is another recorder's Action, there when it is read, is already recorded, with that Action's id")]
+    public async Task AHolderThatIsThere_IsAlreadyRecorded()
+    {
+        var other = Guid.Parse("40300000-0000-4000-8000-000000000102");
+        TheStoredTask(other);
+        var first = await Enqueuer().RecordAsync(Completed(other, period: 2), EventOutcomeTestData.Catalog(), "corr-405b", CancellationToken.None);
+
+        var held = await Enqueuer().RecordAsync(Completed(RenewalTask, period: 2), EventOutcomeTestData.Catalog(), "corr-405b", CancellationToken.None);
+
+        (held.State, held.Code, held.ActionEventId).Should().Be((CompletionRecordState.AlreadyRecorded, (string?)null, first.ActionEventId));
+        _submitted.Should().ContainSingle();
+    }
+
+    [Theory(DisplayName = "405b must-fire (uac-r2, 2026-12-23): a completion Action whose create was refused (a record number collision, an owner that is not resolved) is Unavailable with the create's code, from a Task close and from a period alike; the caller's retry records it once")]
+    [InlineData("record_number_unavailable", true)]
+    [InlineData("record_number_unavailable", false)]
+    [InlineData("owner_unresolved", true)]
+    [InlineData("owner_unresolved", false)]
+    public async Task ARefusedCreate_IsUnavailable_AndTheRetryRecords(string code, bool taskClose)
+    {
+        Task<CompletionRecordResult> RecordAsync() => taskClose
+            ? Enqueuer().RecordAsync(Completed(RenewalTask, period: 2), EventOutcomeTestData.Catalog(), "corr-405b", CancellationToken.None)
+            : Enqueuer().RecordPeriodAsync(new RenewalPeriodCompletion(Guid.NewGuid(), Right, 2, EventOutcomeTestData.RenewalFiled, new LocalDate(2027, 1, 15),
+                new EngineEventStamp(EventOutcomeTestData.RuleKey, "3", "2027.Q1-full-draft", EventOutcomeTestData.ContentHash), "recorder"), "corr-405b", CancellationToken.None);
+        _claims.RefuseCreatesWith = code;
+
+        var refused = await RecordAsync();
+        (refused.State, refused.Code, refused.ActionEventId).Should().Be((CompletionRecordState.Unavailable, code, (Guid?)null));
+        _submitted.Should().BeEmpty();
+
+        _claims.RefuseCreatesWith = null;
+        (await RecordAsync()).State.Should().Be(CompletionRecordState.Enqueued);
+        _claims.Rows.Should().ContainSingle();
+        _submitted.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName = "405a must-fire (uac-r2): a completion claim held by a row a person created is refused claim_holder_unverified; its id is never reused and nothing is enqueued")]
+    public async Task AnUnverifiedCompletionHolder_IsRefused_AndItsIdIsNeverReused()
+    {
+        var first = await Enqueuer().RecordAsync(Completed(RenewalTask, period: 2), EventOutcomeTestData.Catalog(), "corr-403", CancellationToken.None);
+        _claims.Unverified.Add(_claims.Rows.Single().Key);
+
+        var again = await Enqueuer().RecordAsync(Completed(RenewalTask, period: 2), EventOutcomeTestData.Catalog(), "corr-403", CancellationToken.None);
+
+        again.State.Should().Be(CompletionRecordState.Refused);
+        again.Code.Should().Be(ExecutorCodes.ClaimHolderUnverified);
+        again.ActionEventId.Should().BeNull("the holder's id is never reused or reported as the Action");
+        _submitted.Should().ContainSingle("only the first, genuine delivery enqueued an evaluation").Which.Payload!
+            .Deserialize<EvaluateActionPayload>(new JsonSerializerOptions(JsonSerializerDefaults.Web))!.ActionEventId.Should().Be(first.ActionEventId!.Value);
+    }
+
+    [Fact(DisplayName = "405a ruling on modifiedby (must not fire): this run's completion Action, changed by a person since, is AlreadyRecorded: not refused, never resumed or enqueued again")]
+    public async Task APersonChangedCompletionAction_IsAlreadyRecorded_NotResumed()
+    {
+        var first = await Enqueuer().RecordAsync(Completed(RenewalTask, period: 2), EventOutcomeTestData.Catalog(), "corr-403", CancellationToken.None);
+        _claims.Changed.Add(_claims.Rows.Single().Key);
+
+        var again = await Enqueuer().RecordAsync(Completed(RenewalTask, period: 2), EventOutcomeTestData.Catalog(), "corr-403", CancellationToken.None);
+
+        again.State.Should().Be(CompletionRecordState.AlreadyRecorded);
+        again.ActionEventId.Should().Be(first.ActionEventId);
+        _submitted.Should().ContainSingle("a changed Action is never resumed");
     }
 
     [Theory]
@@ -134,7 +240,8 @@ public sealed class CompletionActionEnqueuerTests
     public async Task AnEngineTaskWhoseTypeCodeWasCleared_IsRefused_NeverAnException()
     {
         _rows[RenewalTask] = EventOutcomeTestData.EngineRow(RenewalTask,
-            (EngineEventColumns.SourceAction, new EntityReference(EngineEventColumns.Table, SourceAction)));
+            (EngineEventColumns.SourceAction, new EntityReference(EngineEventColumns.Table, SourceAction)),
+            (EngineTaskOrigin.CreatedByColumn, new EntityReference("systemuser", App)));
 
         var result = await Enqueuer().RecordAsync(Completed(RenewalTask, period: 2), EventOutcomeTestData.Catalog(), "corr-403", CancellationToken.None);
 
@@ -148,7 +255,8 @@ public sealed class CompletionActionEnqueuerTests
         TheStoredTask(RenewalTask);
         _rows[RenewalTask] = EventOutcomeTestData.EngineRow(RenewalTask,
             (CreateTaskHandler.TypeCodeColumn, EventOutcomeTestData.RenewalTaskType),
-            (EngineEventCreator.RegardingEventColumn, new EntityReference(EngineEventColumns.Table, SourceAction)));
+            (EngineEventCreator.RegardingEventColumn, new EntityReference(EngineEventColumns.Table, SourceAction)),
+            (EngineTaskOrigin.CreatedByColumn, new EntityReference("systemuser", App)));
 
         var result = await Enqueuer().RecordAsync(Completed(RenewalTask, period: 2), EventOutcomeTestData.Catalog(), "corr-403", CancellationToken.None);
 
@@ -164,6 +272,7 @@ public sealed class CompletionActionEnqueuerTests
         var other = Guid.Parse("40300000-0000-4000-8000-000000000199");
         _rows[other] = ActionRow(other, App);
         _rows[RenewalTask][EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, other);
+        _rows[RenewalTask].Sealed();
 
         var result = await Enqueuer().RecordAsync(Completed(RenewalTask, period: 2), EventOutcomeTestData.Catalog(), "corr-403", CancellationToken.None);
 
@@ -249,6 +358,8 @@ public sealed class CompletionActionEnqueuerTests
                 break;
         }
 
+        _rows[RenewalTask].Sealed();
+
         var result = await Enqueuer().RecordAsync(Completed(RenewalTask, period: 2), EventOutcomeTestData.Catalog(), "corr-403", CancellationToken.None);
 
         result.Should().Be(new CompletionRecordResult(CompletionRecordState.Refused, CompletionCodes.StampMismatch));
@@ -264,6 +375,37 @@ public sealed class CompletionActionEnqueuerTests
 
         result.Should().Be(new CompletionRecordResult(CompletionRecordState.Refused, CompletionCodes.StampMismatch));
         _claims.Rows.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "405h must-fire: a completed Task whose stamps do not match its seal, or that has none, records nothing: refused, nothing claimed or enqueued")]
+    [InlineData("right")]
+    [InlineData("source Action")]
+    [InlineData("member key")]
+    [InlineData("intent key")]
+    [InlineData("rule version")]
+    [InlineData("block id")]
+    [InlineData("type code")]
+    [InlineData("seal")]
+    public async Task ATaskThatIsNotVerified_RecordsNothing(string which)
+    {
+        var row = _rows[RenewalTask];
+        switch (which)
+        {
+            case "right": row[EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, Guid.NewGuid()); break;
+            case "source Action": row[EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, RenewalTask); break;
+            case "member key": row[EngineEventColumns.MemberKey] = "another"; break;
+            case "intent key": row[EngineEventColumns.IntentKey] = "sha256:" + new string('0', 64); break;
+            case "rule version": row[EngineEventColumns.RuleVersion] = "9"; break;
+            case "block id": row[EngineEventColumns.BlockId] = "another"; break;
+            case "type code": row[CreateTaskHandler.TypeCodeColumn] = "US.TM.ANOTHER"; break;
+            default: row.Attributes.Remove(EngineEventColumns.EngineSeal); break;
+        }
+
+        var result = await Enqueuer().RecordAsync(Completed(RenewalTask, period: 2), EventOutcomeTestData.Catalog(), "corr-405h", CancellationToken.None);
+
+        result.Should().Be(new CompletionRecordResult(CompletionRecordState.Refused, ExecutorCodes.SealRefused));
+        _claims.Rows.Should().BeEmpty();
+        _submitted.Should().BeEmpty();
     }
 
     [Fact(DisplayName = "409a K3: the intent key of an earlier rule version (the key is the creating version's) still matches; a later one does not")]
@@ -284,6 +426,7 @@ public sealed class CompletionActionEnqueuerTests
     public async Task ACallersRight_ThatIsNotTheTasksEngineRight_IsRefused()
     {
         _rows[RenewalTask][EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, Guid.Parse("40300000-0000-4000-8000-0000000000f2"));
+        _rows[RenewalTask].Sealed();
 
         var result = await Enqueuer().RecordAsync(Completed(RenewalTask, period: 2), EventOutcomeTestData.Catalog(), "corr-403", CancellationToken.None);
 
@@ -297,6 +440,7 @@ public sealed class CompletionActionEnqueuerTests
     {
         _rows[RenewalTask].Attributes.Remove(EngineEventColumns.EngineRight);
         _rows[RenewalTask][EngineEventRegardingLock.RightColumn] = new EntityReference(EngineEventColumns.EngineRightTable, Right);
+        _rows[RenewalTask].Sealed();
 
         var result = await Enqueuer().RecordAsync(Completed(RenewalTask, period: 2), EventOutcomeTestData.Catalog(), "corr-403", CancellationToken.None);
 
@@ -326,6 +470,25 @@ public sealed class CompletionActionEnqueuerTests
         result.State.Should().Be(CompletionRecordState.Enqueued, result.Code);
         _claims.Rows.Values.Should().ContainSingle().Which.Create.EngineRightId.Should().Be(Right);
         _submitted.Should().ContainSingle();
+    }
+
+    [Theory(DisplayName = "405ad: the Action a period records for an outcome is the outcome's own; Not applicable has none, also where the due Task type has a notPayableAction")]
+    [InlineData(ContentCompletionOutcome.Completed, RenewalReleaseTestData.PaidAction)]
+    [InlineData(ContentCompletionOutcome.Abandoned, RenewalReleaseTestData.LapseAction)]
+    [InlineData(ContentCompletionOutcome.NotApplicable, null)]
+    public async Task ThePeriodAction_IsTheOutcomes(ContentCompletionOutcome outcome, string? expected)
+    {
+        var release = RenewalReleaseTestData.Holding(EventOutcomeTestData.RuleKey, 3, RenewalReleaseTestData.CatalogWithNotPayable());
+        var enqueuer = new CompletionActionEnqueuer(_dataverse.Object, _claims, _jobs.Object,
+            new Sprk.Bff.Api.Services.Rules.Store.ReleaseRulesReader(null!, null!, NullLogger<Sprk.Bff.Api.Services.Rules.Store.ReleaseRulesReader>.Instance),
+            Evaluation.TrustedRightTestSupport.Over(_dataverse.Object), NullLogger<CompletionActionEnqueuer>.Instance)
+        {
+            ReleaseSource = (_, _) => Task.FromResult(release),
+        };
+
+        var action = await enqueuer.ResolvePeriodActionAsync("2027.Q1", EventOutcomeTestData.RuleKey, 3, outcome, CancellationToken.None);
+
+        action.Should().Be(new RenewalPeriodAction(expected, expected is null ? RenewalPeriodCodes.ActionUnresolved : null, Retry: false));
     }
 
     [Fact]
@@ -398,9 +561,23 @@ public sealed class CompletionActionEnqueuerTests
 
         public int Creates => _creates;
 
+        /// <summary>While set, the create is refused with this code before any claim.</summary>
+        public string? RefuseCreatesWith { get; set; }
+
+        /// <summary>Runs before the holder is read (a row deleted since the create's answer).</summary>
+        public Action? BeforeFind { get; set; }
+
+        /// <summary>Intent keys whose holder is not verified (a person created it): FindClaimAsync's verdict, set per test.</summary>
+        public HashSet<string> Unverified { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>Intent keys whose verified holder a person has changed since (not resumable).</summary>
+        public HashSet<string> Changed { get; } = new(StringComparer.Ordinal);
+
         public Task<EngineEventCreateResult> CreateAsync(EngineRunRoute route, EngineEventCreate create, string? correlationId, CancellationToken ct)
         {
             EngineEventCreator.BodyOf(route, create); // the real body: a column the creator owns, or a bad stamp, throws here
+            if (RefuseCreatesWith is { } code)
+                return Task.FromResult(new EngineEventCreateResult(EngineEventCreateOutcome.Refused, null, code));
             var id = Guid.NewGuid();
             if (!Rows.TryAdd(create.IntentKey, (id, route.RunId, create)))
                 return Task.FromResult(new EngineEventCreateResult(EngineEventCreateOutcome.ClaimHeld, Rows[create.IntentKey].Id));
@@ -408,8 +585,11 @@ public sealed class CompletionActionEnqueuerTests
             return Task.FromResult(new EngineEventCreateResult(EngineEventCreateOutcome.Created, id));
         }
 
-        public Task<EngineClaimHolder?> FindClaimAsync(string intentKey, CancellationToken ct) =>
-            Task.FromResult(Rows.TryGetValue(intentKey, out var row) ? new EngineClaimHolder(row.Id, row.Run.ToString("D"), null) : null);
+        public Task<EngineClaimHolder?> FindClaimAsync(string intentKey, CancellationToken ct)
+        {
+            BeforeFind?.Invoke();
+            return Task.FromResult(Rows.TryGetValue(intentKey, out var row) ? new EngineClaimHolder(row.Id, row.Run.ToString("D"), null) { Verified = !Unverified.Contains(intentKey), Resumable = !Unverified.Contains(intentKey) && !Changed.Contains(intentKey) } : null);
+        }
 
         public Task<bool> ReleaseClaimAsync(EngineRunRoute route, Guid eventId, string intentKey, CancellationToken ct) => Task.FromResult(false);
     }

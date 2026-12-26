@@ -83,6 +83,9 @@ public sealed partial class RecordCreationServicePipelineSeamTests
     private Exception? _resolverFault;
     private Func<string, RecordTableRule?> _tableRules = RecordTableRules.Find;
 
+    /// <summary>The request the service's create runs in (none by default: a caller's right then raises nothing after its create).</summary>
+    private readonly HttpContextAccessor _requests = new();
+
     public RecordCreationServicePipelineSeamTests()
     {
         _user = new JournalingUserClient(_scripted, _journal);
@@ -908,7 +911,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         return new RecordCreationService(
             resolver, _appOnly.Object, _readBack.Object, SecureRootFilingGateFixtures.NothingSecure(), restamper, shares,
             new JournalingScopes(new ServiceCollection().AddSingleton(_recordTypes.Object).BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(), _journal),
-            _publisher, _logger, _telemetry)
+            _publisher, _logger, _telemetry, _requests)
         {
             TableRules = t => _tableRules(t),
         };
@@ -1029,6 +1032,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         }
 
         _stamps.Row(table, id, [.. lookups]);
+        _afterCreate?.Invoke(table, id, fields);
         if (SecureChildLineage.IsChild(table))
         {
             _shareWorld.Add(table, id, [.. shareColumns]);

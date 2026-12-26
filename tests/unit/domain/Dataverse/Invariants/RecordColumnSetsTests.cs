@@ -52,7 +52,7 @@ public class RecordColumnSetsTests
                 "sprk_securitybu", "statecode",
                 "sprk_rulekey", "sprk_ruleversion", "sprk_releaseid", "sprk_contenthash", "sprk_engineversion", "sprk_calendarversion",
                 "sprk_sourceaction", "sprk_runid", "sprk_fieldprovenance", "sprk_officetimezone",
-                "sprk_engineright",
+                "sprk_engineright", "sprk_engineseal",
                 "sprk_blockid", "sprk_memberkey", "sprk_closuregroup", "sprk_familystatus",
                 "sprk_intentkey", "sprk_candidateid", "sprk_sourcedocument", "sprk_confirmationstate",
                 "sprk_completionoutcome", "sprk_intakechannel", "sprk_confidenceband", "sprk_candidatepayload",
@@ -105,7 +105,8 @@ public class RecordColumnSetsTests
                 RecordNumberFixture.RepoRoot(), "src", "dataverse", "solutions", "SpaarkeMaster", "Entities", folder, "Entity.xml"));
             var deployed = core.Where(c => entity.Contains($"<attribute PhysicalName=\"{c}\"", StringComparison.OrdinalIgnoreCase));
 
-            AssertFrozenAndExactly(set, [.. deployed]);
+            // The IP family column is deployed, and a load does not take it yet (R1UnsupportedRegardingLookups).
+            AssertFrozenAndExactly(set, [.. deployed.Except(RecordColumnSets.R1UnsupportedRegardingLookups[table])]);
             AssertFrozenAndExactly(set, "sprk_regardingproject", "sprk_regardingmatter", "sprk_regardingworkassignment",
                 "sprk_regardingservicerequest");
             RecordColumnSets.R1CoreAncestorColumns[table].Should().BeSameAs(set);
@@ -128,7 +129,8 @@ public class RecordColumnSetsTests
             .ToList();
         List<string> listed =
         [
-            .. CoreAncestorTaxonomy.StampSourceColumns[table].Select(s => s.Column),
+            .. CoreAncestorTaxonomy.StampSourceColumns[table].Select(s => s.Column)
+                .Except(RecordColumnSets.R1UnsupportedRegardingLookups[table]),
             .. RecordColumnSets.R1CoreAncestorColumns[table],
             .. CoreAncestorTaxonomy.PartyRegardingColumnNames(table),
             RecordColumnSets.RegardingPairTypeColumn,
