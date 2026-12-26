@@ -34,41 +34,32 @@ public class QueryDataverseNodeExecutorTodaySeamTests
     [Fact]
     public async Task TodayUtc_IsTheRunUsersLocalDate()
     {
-        var (executor, fetches) = Executor(timeZoneCode: 35, standardName: "Eastern Standard Time");
+        var (executor, query) = Executor(timeZoneCode: 35, standardName: "Eastern Standard Time");
 
         var result = await executor.ExecuteAsync(Context(UserId), CancellationToken.None);
 
         result.Success.Should().BeTrue();
-        fetches.Should().ContainSingle().Which.Should()
+        query.Fetches.Should().ContainSingle().Which.Should()
             .Contain("value=\"2026-10-05\"", "Oct 5 is the user's today at 21:00 Eastern")
             .And.NotContain("2026-10-06");
     }
 
-    [Fact]
-    public async Task TodayUtc_WithoutARunUser_IsTheUtcDate()
+    // #4179: a run without a user no longer queries at all (it used to fall back to the UTC date and query app-only); that
+    // refusal is pinned in QueryDataverseNodeExecutorCallerIdentitySeamTests.
+
+    private static (QueryDataverseNodeExecutor Executor, RecordingFetchXmlQuery Query) Executor(int timeZoneCode, string standardName)
     {
-        var (executor, fetches) = Executor(timeZoneCode: 35, standardName: "Eastern Standard Time");
-
-        await executor.ExecuteAsync(Context(userId: null), CancellationToken.None);
-
-        fetches.Should().ContainSingle().Which.Should().Contain("value=\"2026-10-06\"");
-    }
-
-    private static (QueryDataverseNodeExecutor Executor, List<string> Fetches) Executor(int timeZoneCode, string standardName)
-    {
-        var fetches = new List<string>();
         var entities = new Mock<IGenericEntityService>();
         entities.Setup(e => e.RetrieveAsync("usersettings", UserId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new Entity("usersettings", UserId) { ["timezonecode"] = timeZoneCode });
         entities.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "timezonedefinition"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new EntityCollection(new List<Entity> { new("timezonedefinition") { ["standardname"] = standardName } }));
-        entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<FetchExpression>(), It.IsAny<CancellationToken>()))
-            .Callback<FetchExpression, CancellationToken>((f, _) => fetches.Add(f.Query))
-            .ReturnsAsync(new EntityCollection());
+        entities.Setup(e => e.GetEntitySetNameAsync("sprk_event", It.IsAny<CancellationToken>())).ReturnsAsync("sprk_events");
+        var query = new RecordingFetchXmlQuery();
         var executor = new QueryDataverseNodeExecutor(
-            new TemplateEngine(NullLogger<TemplateEngine>.Instance), entities.Object,
+            new TemplateEngine(NullLogger<TemplateEngine>.Instance), entities.Object, query, SeededEntityMetadata.ScopeFactory(),
             NullLogger<QueryDataverseNodeExecutor>.Instance, new FakeTimeProvider(EveningEastern));
-        return (executor, fetches);
+        return (executor, query);
     }
 
     private static NodeExecutionContext Context(Guid? userId)

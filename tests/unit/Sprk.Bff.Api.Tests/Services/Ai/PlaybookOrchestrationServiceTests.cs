@@ -1048,6 +1048,113 @@ public class PlaybookOrchestrationServiceTests
         runFailedEvent!.Error.Should().Contain("Node B");
     }
 
+    // ── #4179: a batch with several failures carries the real one; a throttled query is retried as the same user ──────
+
+    [Fact]
+    public async Task ExecuteAsync_TwoNodesFail_TheRunCarriesTheRealFailure_NotTheNoReadAccessSkip()
+    {
+        var playbookId = Guid.NewGuid();
+        var actionId = Guid.NewGuid();
+        var skipped = CreateNode("Node A", actionId, "node_a_output", order: 1);
+        var broken = CreateNode("Node B", actionId, "node_b_output", order: 2);
+        _nodeServiceMock.Setup(x => x.GetNodesAsync(playbookId, It.IsAny<CancellationToken>())).ReturnsAsync([skipped, broken]);
+        _scopeResolverMock.Setup(x => x.ResolveNodeScopesAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync(CreateEmptyScopes());
+        _scopeResolverMock.Setup(x => x.GetActionAsync(actionId, It.IsAny<CancellationToken>())).ReturnsAsync(CreateAction(actionId));
+        var executor = new Mock<INodeExecutor>();
+        executor.Setup(x => x.Validate(It.IsAny<NodeExecutionContext>())).Returns(NodeValidationResult.Success());
+        executor.Setup(x => x.ExecuteAsync(It.IsAny<NodeExecutionContext>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((NodeExecutionContext ctx, CancellationToken _) => ctx.Node.Name == "Node A"
+                ? NodeOutput.Error(ctx.Node.Id, ctx.Node.OutputVariable, "no read access", NodeErrorCodes.QueryNoReadAccess)
+                : NodeOutput.Error(ctx.Node.Id, ctx.Node.OutputVariable, "broken", NodeErrorCodes.InternalError));
+        _executorRegistryMock.Setup(x => x.GetExecutor(ExecutorType.AiAnalysis)).Returns(executor.Object);
+
+        var events = new List<PlaybookStreamEvent>();
+        await foreach (var evt in _service.ExecuteAsync(CreateRequest(playbookId), _mockHttpContext, CancellationToken.None))
+            events.Add(evt);
+
+        var failed = events.Should().ContainSingle(e => e.Type == PlaybookEventType.RunFailed).Subject;
+        failed.FailureCode.Should().Be(Sprk.Bff.Api.Services.Ai.PublicContracts.PlaybookFailureCategories.NodeFailedCode(NodeErrorCodes.InternalError));
+        failed.Error.Should().Contain("Node B");
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_AThrottledQueryDataverseNode_IsRetried_AsTheSameUser_NotFailed()
+    {
+        var (events, callers, runUser) = await RunThrottledQueryNode(throttledTimes: 1);
+
+        events.Should().NotContain(e => e.Type == PlaybookEventType.RunFailed, "a 429 is retried, never a query_failed");
+        callers.Should().Equal(new[] { runUser, runUser }, "the retry runs the same query as the same user");
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_AQueryDataverseNodeThrottledPastTheRetries_FailsTheNode_NeverEscapesTheRun()
+    {
+        var (events, callers, runUser) = await RunThrottledQueryNode(throttledTimes: int.MaxValue);
+
+        callers.Should().HaveCount(4, "the first try and three retries").And.OnlyContain(c => c == runUser);
+        var failed = events.Should().ContainSingle(e => e.Type == PlaybookEventType.RunFailed).Subject;
+        failed.FailureCode.Should().Be(
+            Sprk.Bff.Api.Services.Ai.PublicContracts.PlaybookFailureCategories.NodeFailedCode(ToolErrorCodes.RateLimitExceeded),
+            "a 429 past the retries is throttling, not an internal fault");
+        Sprk.Bff.Api.Services.Ai.PublicContracts.PlaybookFailureCategories.FromCode(failed.FailureCode).Should().Be(Sprk.Bff.Api.Services.Ai.PublicContracts.PlaybookFailureCategories.Transient);
+    }
+
+    private async Task<(List<PlaybookStreamEvent> Events, List<Guid> Callers, Guid RunUser)> RunThrottledQueryNode(int throttledTimes)
+    {
+        var playbookId = Guid.NewGuid();
+        var runUser = Guid.NewGuid();
+        var node = new PlaybookNodeDto
+        {
+            Id = Guid.NewGuid(),
+            Name = "Query My Events",
+            ActionId = Guid.Empty,
+            OutputVariable = "myEvents",
+            ExecutionOrder = 1,
+            DependsOn = [],
+            IsActive = true,
+            NodeType = NodeType.Workflow,
+            SprkExecutortype = ExecutorType.QueryDataverse,
+            ConfigJson = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                entityLogicalName = "sprk_event",
+                fetchXml = "<fetch><entity name='sprk_event'><attribute name='sprk_eventid'/><filter><condition attribute='ownerid' operator='eq-userid'/></filter></entity></fetch>",
+            }),
+        };
+        _nodeServiceMock.Setup(x => x.GetNodesAsync(playbookId, It.IsAny<CancellationToken>())).ReturnsAsync([node]);
+        var entities = new Mock<Spaarke.Dataverse.IGenericEntityService>();
+        entities.Setup(e => e.GetEntitySetNameAsync("sprk_event", It.IsAny<CancellationToken>())).ReturnsAsync("sprk_events");
+        var query = new ThrottledQuery(throttledTimes);
+        _executorRegistryMock.Setup(x => x.GetExecutor(ExecutorType.QueryDataverse)).Returns(new QueryDataverseNodeExecutor(
+            new TemplateEngine(NullLogger<TemplateEngine>.Instance), entities.Object, query,
+            SeededEntityMetadata.ScopeFactory(), NullLogger<QueryDataverseNodeExecutor>.Instance));
+
+        var events = new List<PlaybookStreamEvent>();
+        await foreach (var evt in _service.ExecuteAsync(CreateRequest(playbookId) with { RunUserId = runUser }, _mockHttpContext, CancellationToken.None))
+            events.Add(evt);
+        return (events, query.Callers, runUser);
+    }
+
+    /// <summary>An impersonated read that Dataverse throttles <paramref name="throttledTimes"/> times (Retry-After 0), then answers with no rows.</summary>
+    private sealed class ThrottledQuery(int throttledTimes) : Sprk.Bff.Api.Services.Communication.IImpersonatedCommunicationQuery
+    {
+        public List<Guid> Callers { get; } = new();
+
+        public Task<IReadOnlyList<Dictionary<string, System.Text.Json.JsonElement>>> QueryAsync(
+            string entitySetName, string? odataQuery, Guid callerSystemUserId, CancellationToken ct)
+        {
+            Callers.Add(callerSystemUserId);
+            if (Callers.Count <= throttledTimes)
+            {
+                var throttled = new HttpRequestException("throttled", inner: null, statusCode: System.Net.HttpStatusCode.TooManyRequests);
+                throttled.Data["Retry-After"] = 0;
+                throw throttled;
+            }
+
+            return Task.FromResult<IReadOnlyList<Dictionary<string, System.Text.Json.JsonElement>>>(
+                new List<Dictionary<string, System.Text.Json.JsonElement>>());
+        }
+    }
+
     #endregion
 
     #region Validation Tests

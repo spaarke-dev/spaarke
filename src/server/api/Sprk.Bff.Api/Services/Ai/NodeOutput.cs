@@ -306,4 +306,16 @@ public static class NodeErrorCodes
 
     /// <summary>Agent Service feature is disabled via kill switch (ADR-018, HTTP 503 equivalent).</summary>
     public const string AgentFeatureDisabled = "NODE_AGENT_FEATURE_DISABLED";
+
+    /// <summary>A QueryDataverse run has no user to evaluate its query as; nothing was queried (#4179).</summary>
+    public const string QueryNoRunUser = "query_dataverse.no_run_user";
+
+    /// <summary>The run's user holds no Read privilege on a table the QueryDataverse query reads; nothing was returned (#4179).</summary>
+    public const string QueryNoReadAccess = "query_dataverse.no_read_access";
+
+    /// <summary>Dataverse refused to run the QueryDataverse query as the run's user (any other 403); nothing was returned (#4179).</summary>
+    public const string QueryIdentityRefused = "query_dataverse.identity_refused";
+
+    /// <summary>A LookupUserMembership run has no user to resolve memberships for; the resolver was not called (#4179).</summary>
+    public const string MembershipNoRunUser = "lookup_user_membership.no_run_user";
 }

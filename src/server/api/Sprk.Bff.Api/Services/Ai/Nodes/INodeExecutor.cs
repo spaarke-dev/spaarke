@@ -16,6 +16,11 @@ namespace Sprk.Bff.Api.Services.Ai.Nodes;
 /// Follows the registry pattern per ADR-010 - executors register with
 /// INodeExecutorRegistry for ExecutorType-based dispatch.
 /// </para>
+/// <para>
+/// <b>Throttling (#4179).</b> An executor may let an <see cref="HttpRequestException"/> with status 429 escape; the orchestrator
+/// then runs the node again after a back-off (up to three retries), from the same run context. An executor that rethrows a
+/// 429 must not have performed a side effect yet (no write, no send), because the retry runs the whole node again.
+/// </para>
 /// </remarks>
 public interface INodeExecutor
 {

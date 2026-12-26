@@ -104,8 +104,27 @@ public sealed class PlaybookSchedulerJob : IScheduledJob
     /// </summary>
     internal static readonly EventId TotalFailureEventId = new(46101, "NotificationPlaybookTotalFailure");
 
+    /// <summary>
+    /// The event logged (at Warning) when every targeted user's run of a playbook was skipped because no user could read a
+    /// table its QueryDataverse node reads (#4179). Not a failure: the run advances (see <see cref="EveryUserSkipped"/>). It
+    /// says either that no one holds the role the playbook needs, or that the roles or the query changed.
+    /// </summary>
+    internal static readonly EventId EveryUserSkippedEventId = new(46102, "NotificationPlaybookEveryUserSkipped");
+
+    /// <summary>True when at least one user was targeted and every one of them was skipped for no read access (#4179).</summary>
+    internal static bool EveryUserSkipped(int userCount, int skippedNoReadAccess) =>
+        userCount > 0 && skippedNoReadAccess >= userCount;
+
     /// <summary>True when every one of at least one targeted user's runs failed (ISS-018, D-78).</summary>
     internal static bool IsTotalFailure(int userCount, int failureCount) => userCount > 0 && failureCount >= userCount;
+
+    /// <summary>
+    /// The run record's failure code of a user run that stopped because the user cannot read a table a QueryDataverse node
+    /// reads (#4179: the node evaluates as the user). Counted as skipped, not failed: the fan-out reaches every enabled
+    /// user, including users without the role.
+    /// </summary>
+    internal static readonly string NoReadAccessFailureCode =
+        PublicContracts.PlaybookFailureCategories.NodeFailedCode(Nodes.QueryDataverseNodeExecutor.NoReadAccessCode);
 
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly IConfiguration _configuration;
@@ -226,7 +245,7 @@ public sealed class PlaybookSchedulerJob : IScheduledJob
                         playbookId, playbookName, scheduleConfig.Frequency,
                         childCorrelationId, context.CorrelationId);
 
-                    var (userCount, successCount, failureCount) = await ProcessPlaybookForAllUsersAsync(
+                    var (userCount, successCount, failureCount, skippedNoReadAccess) = await ProcessPlaybookForAllUsersAsync(
                         scope.ServiceProvider,
                         playbookId,
                         childCorrelationId,
@@ -240,13 +259,15 @@ public sealed class PlaybookSchedulerJob : IScheduledJob
                     // fails, and sprk_lastrundate is NOT advanced, so the next hourly tick runs it again.
                     // A partial failure (some users) keeps its per-user Warning traces and does not hold back the
                     // others: the run advances like a success.
-                    if (IsTotalFailure(userCount, failureCount))
+                    // A user skipped for no read access was not a run that could fail (#4179).
+                    if (IsTotalFailure(userCount - skippedNoReadAccess, failureCount))
                     {
+                        // The alert rule matches "failed for every user" (kept); a skipped user is named as skipped, not failed.
                         _logger.LogError(
                             TotalFailureEventId,
-                            "Notification playbook {PlaybookId} ({Name}) failed for every user — {FailureCount}/{UserCount} user runs failed; " +
-                            "run marked Failed, sprk_lastrundate not advanced, retrying next tick (childCorrelationId={ChildCorrelationId})",
-                            playbookId, playbookName, failureCount, userCount, childCorrelationId);
+                            "Notification playbook {PlaybookId} ({Name}) failed for every user — {FailureCount}/{UserCount} user runs failed " +
+                            "({SkippedCount} skipped: no read access); run marked Failed, sprk_lastrundate not advanced, retrying next tick (childCorrelationId={ChildCorrelationId})",
+                            playbookId, playbookName, failureCount, userCount, skippedNoReadAccess, childCorrelationId);
 
                         children.Add(new ChildPlaybookRun(
                             PlaybookId: playbookId,
@@ -256,7 +277,11 @@ public sealed class PlaybookSchedulerJob : IScheduledJob
                             UserCount: userCount,
                             SuccessCount: successCount,
                             FailureCount: failureCount,
-                            ErrorMessage: $"All {userCount} user run(s) failed; see the per-user traces (childCorrelationId={childCorrelationId})."));
+                            ErrorMessage: skippedNoReadAccess == 0
+                                ? $"All {userCount} user run(s) failed; see the per-user traces (childCorrelationId={childCorrelationId})."
+                                : $"{failureCount} of {userCount - skippedNoReadAccess} runnable user run(s) failed ({skippedNoReadAccess} skipped: no read access); " +
+                                  $"see the per-user traces (childCorrelationId={childCorrelationId}).",
+                            SkippedNoReadAccessCount: skippedNoReadAccess));
                         continue;
                     }
 
@@ -268,6 +293,22 @@ public sealed class PlaybookSchedulerJob : IScheduledJob
                     await PersistLastRunTimestampAsync(entityService, playbookId, now, cancellationToken)
                         .ConfigureAwait(false);
 
+                    // #4179: every user skipped for no read access. Kept Succeeded and advanced, not Failed: a Failed child
+                    // re-runs every hour, and with no one able to read the playbook's tables every re-run skips everyone again.
+                    // It is a configuration state (roles, or the query), so it is a Warning with its own event id that an alert
+                    // can match, and the child says so.
+                    string? skippedMessage = null;
+                    if (EveryUserSkipped(userCount, skippedNoReadAccess))
+                    {
+                        _logger.LogWarning(
+                            EveryUserSkippedEventId,
+                            "Playbook {PlaybookId} ({Name}) was skipped for every user — {SkippedCount}/{UserCount} users have no read access " +
+                            "to a table it queries; nothing was sent (childCorrelationId={ChildCorrelationId})",
+                            playbookId, playbookName, skippedNoReadAccess, userCount, childCorrelationId);
+                        skippedMessage =
+                            $"All {userCount} user run(s) were skipped: no user could read a table this playbook queries (childCorrelationId={childCorrelationId}).";
+                    }
+
                     children.Add(new ChildPlaybookRun(
                         PlaybookId: playbookId,
                         PlaybookName: playbookName,
@@ -276,7 +317,8 @@ public sealed class PlaybookSchedulerJob : IScheduledJob
                         UserCount: userCount,
                         SuccessCount: successCount,
                         FailureCount: failureCount,
-                        ErrorMessage: null));
+                        ErrorMessage: skippedMessage,
+                        SkippedNoReadAccessCount: skippedNoReadAccess));
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
@@ -432,7 +474,7 @@ public sealed class PlaybookSchedulerJob : IScheduledJob
     /// additions: (1) returns tuple metrics instead of writing them to instance state, (2) accepts
     /// <paramref name="childCorrelationId"/> for log correlation. Per-user failure isolation
     /// preserved — a single failing user does NOT abort the remaining parallel users.</remarks>
-    private async Task<(int userCount, int successCount, int failureCount)> ProcessPlaybookForAllUsersAsync(
+    private async Task<(int userCount, int successCount, int failureCount, int skippedNoReadAccess)> ProcessPlaybookForAllUsersAsync(
         IServiceProvider serviceProvider,
         Guid playbookId,
         string childCorrelationId,
@@ -449,12 +491,13 @@ public sealed class PlaybookSchedulerJob : IScheduledJob
         {
             // No users to process — the playbook is still considered processed (its
             // sprk_lastrundate is updated by the caller); 0/0/0 metrics surfaced.
-            return (0, 0, 0);
+            return (0, 0, 0, 0);
         }
 
         var tenantId = _configuration["TENANT_ID"] ?? "default";
         var successCount = 0;
         var failureCount = 0;
+        var skippedNoReadAccess = 0;
 
         await Parallel.ForEachAsync(
             users,
@@ -525,6 +568,17 @@ public sealed class PlaybookSchedulerJob : IScheduledJob
                     await foreach (var evt in orchestrationService.ExecuteAppOnlyAsync(request, tenantId, userCt)
                         .ConfigureAwait(false))
                     {
+                        if (evt.Type == PlaybookEventType.RunFailed
+                            && string.Equals(evt.FailureCode, NoReadAccessFailureCode, StringComparison.Ordinal))
+                        {
+                            // #4179: this user cannot read what the playbook queries. Not a failure: counted, logged at Information.
+                            _logger.LogInformation(
+                                "Playbook {PlaybookId} skipped for user {UserId} ({UserName}): no read access (childCorrelationId={ChildCorrelationId})",
+                                playbookId, userId, userName, childCorrelationId);
+                            Interlocked.Increment(ref skippedNoReadAccess);
+                            return;
+                        }
+
                         if (evt.Type == PlaybookEventType.RunFailed)
                         {
                             _logger.LogWarning(
@@ -558,10 +612,10 @@ public sealed class PlaybookSchedulerJob : IScheduledJob
             }).ConfigureAwait(false);
 
         _logger.LogInformation(
-            "Playbook {PlaybookId} fan-out complete — success={SuccessCount} failures={FailureCount} total={TotalCount} childCorrelationId={ChildCorrelationId}",
-            playbookId, successCount, failureCount, users.Count, childCorrelationId);
+            "Playbook {PlaybookId} fan-out complete — success={SuccessCount} failures={FailureCount} skippedNoReadAccess={SkippedNoReadAccess} total={TotalCount} childCorrelationId={ChildCorrelationId}",
+            playbookId, successCount, failureCount, skippedNoReadAccess, users.Count, childCorrelationId);
 
-        return (users.Count, successCount, failureCount);
+        return (users.Count, successCount, failureCount, skippedNoReadAccess);
     }
 
     /// <summary>
@@ -713,11 +767,16 @@ public sealed class PlaybookSchedulerJob : IScheduledJob
     /// </param>
     /// <param name="UserCount">Total active users targeted for this playbook.</param>
     /// <param name="SuccessCount">Users where orchestration completed without a RunFailed event.</param>
-    /// <param name="FailureCount">Users where orchestration emitted RunFailed OR threw an exception.</param>
+    /// <param name="FailureCount">Users where orchestration emitted RunFailed OR threw an exception (not a skipped user).</param>
     /// <param name="ErrorMessage">
-    /// Per-playbook error (only set on Status=Failed or Cancelled); <c>null</c> otherwise — per-user
+    /// Per-playbook error (set on Status=Failed or Cancelled, and on a Succeeded child whose every user was skipped for no
+    /// read access, #4179); <c>null</c> otherwise — per-user
     /// errors are not surfaced individually (kept in logs to bound payload size; per design
     /// guidance "keep the payload small").
+    /// </param>
+    /// <param name="SkippedNoReadAccessCount">
+    /// Users whose run stopped because they cannot read a table a QueryDataverse node reads (#4179). Neither a success nor a
+    /// failure: <c>UserCount = SuccessCount + FailureCount + SkippedNoReadAccessCount</c>.
     /// </param>
     public sealed record ChildPlaybookRun(
         Guid PlaybookId,
@@ -727,7 +786,8 @@ public sealed class PlaybookSchedulerJob : IScheduledJob
         int UserCount,
         int SuccessCount,
         int FailureCount,
-        string? ErrorMessage);
+        string? ErrorMessage,
+        int SkippedNoReadAccessCount = 0);
 
     /// <summary>Wrapper object for the JSON payload. Single field <see cref="Children"/>.</summary>
     private sealed record ResultPayload(IReadOnlyList<ChildPlaybookRun> Children);
