@@ -1,5 +1,7 @@
 # One monitoring list for administrators (admin-monitoring-list-r1)
 
+> **Portfolio**: [Project #4730](https://github.com/spaarke-dev/spaarke/issues/4730) · [Board #2](https://github.com/users/spaarke-dev/projects/2) · Epic [#432](https://github.com/spaarke-dev/spaarke/issues/432) — _registered 2026-12-26 by /devops-project-register_
+
 > **Status**: Ready to build. Design agreed and [spec](spec.md) written (2026-12-25), [plan](plan.md) and [27 tasks](tasks/TASK-INDEX.md) created (2026-12-26). No code yet, and nothing changed on any environment.
 
 ## In plain language
@@ -35,5 +37,4 @@ The exact criteria are in [spec.md](spec.md).
 
 ## Next steps
 
-1. The project is registered on the portfolio board, under the Epic the owner names.
-2. On the owner's go: the first three tasks (001, 010 and 011).
+1. On the owner's go: the first three tasks (001, 010 and 011).
