@@ -2,6 +2,21 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-26 — Control plane (provisioning service) at master `2b99622153`: LIVE, API and Worker
+
+- **Asked by:** provisioning-r1, because the live one was too old for the published SpaarkeMaster 1.6.0.0. It also reaches ACME. **Owner's go:** in this session, 2026-12-26 ("Yes to both", for this commit).
+- **Contents since `8e32dd6d35`:** #4559 (H7b version 19), #4670, #4693, #4694, #4700, the IP seeders. The customer template was already published from `9aad3e9ac4` (unchanged since).
+- **Checks before:** full master tests green on the commit (15 passed lines, 0 failed); no new setting, permission or sidecar image (provisioning); 4 environment rows without a current run; queue `sprk-provisioning-jobs` 0 active, 0 scheduled, 10 dead letters (left).
+- **Deploy:** `Deploy-ControlPlane.ps1 -Environment dev -Target Both -Swap`, finished 16:54:33Z, exit 0, all the script's checks OK.
+- **Read-back ~16:57Z:** the shared Core file on both services and the Worker file carry the commit and equal the build byte for byte; `/healthz` and `/ping` 200 on both; still no current run, queue unchanged. The API's own host file carries the commit too (17:05Z). No provisioning run has used it yet.
+- **Way back, only while no run has started with it:** swap the API slots back, redeploy the Worker from `8e32dd6d35`. After a run, fix forward.
+
+## 2026-12-26 — Control CommunicationTimelineRegarding removed from dev
+
+- **Asked by:** the daily triage session (#4679). **Owner's go:** in this session, 2026-12-26 ("Yes to both").
+- **Done 16:43Z:** right before, one component and 0 dependencies; deleted CommunicationTimelineRegardingSolution 1.0.12, then the control. Read back: both gone, no web resource with that name; CommunicationTimeline 1.0.15 and SpaarkeMaster 1.3.7.0 still there.
+- **Way back:** import `C:\code_files\spaarke-restore-points\dev\pcf\20261226T161456Z-timelineregarding-retire\CommunicationTimelineRegardingSolution_1.0.12.zip` (not tried).
+
 ## 2026-12-26 — Five controls at master `e25dd1a715`: LIVE
 
 - **Asked by:** messaging (#4643). Built in a clean worktree; all five builds equal the committed bundles (without CR). Imported one at a time, scoped publish, every import job 100 without a failure, every live bundle identical to the build.
