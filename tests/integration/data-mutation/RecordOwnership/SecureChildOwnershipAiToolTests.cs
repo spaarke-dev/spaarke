@@ -950,6 +950,11 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
                 // A contact lookup that is NOT a regarding column (task 046 r4: the same-id contact exploit binds the matter's GUID here).
                 ("sprk_assignedattorney1", "contact", "sprk_AssignedAttorney1"),
             },
+            // #2485: a thread filed under a matter takes the owned path; unfiled, it keeps its creator.
+            ["sprk_communicationthread"] = new[]
+            {
+                ("sprk_regardingmatter", "sprk_matter", "sprk_RegardingMatter"),
+            },
             ["sprk_communication"] = new[]
             {
                 ("sprk_assignedtoexternal", "contact", "sprk_AssignedToExternal"), // data onboarding task 015 (slice 4d-4)

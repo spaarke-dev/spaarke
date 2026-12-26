@@ -57,4 +57,15 @@ public interface IActionRunner
         BoundInputs inputs,
         LinearRunContext context,
         CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The <see cref="BoundInputs"/> run, plus the probability the model gave to the value of one top-level string field of its output
+    /// (spaarke-rules-engine-r1 task 509). Same prompt, schema and settings; only the token probabilities are asked for as well.
+    /// </summary>
+    Task<ScoredActionOutput> RunScoredAsync(
+        AnalysisAction action,
+        BoundInputs inputs,
+        string scoredField,
+        LinearRunContext context,
+        CancellationToken cancellationToken);
 }

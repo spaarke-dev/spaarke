@@ -65,7 +65,14 @@ public enum DocketFactType
 /// <summary>One quotable part of the source (an email subject, an email body, the text of one attachment or document).</summary>
 /// <param name="Name">Stable part name (<c>email.subject</c>, <c>email.body</c>, <c>attachment.0</c>, <c>document</c>). Never content.</param>
 /// <param name="Text">The part's text. Sent to the model; never logged (ADR-015).</param>
-public sealed record DocketSourcePart(string Name, string Text);
+public sealed record DocketSourcePart(string Name, string Text)
+{
+    /// <summary>The name of an email's subject.</summary>
+    public const string EmailSubject = "email.subject";
+
+    /// <summary>What the name of every attachment starts with; its number follows.</summary>
+    public const string AttachmentPrefix = "attachment.";
+}
 
 /// <summary>A fact the Action type declares (design 9.0 "facts to extract").</summary>
 /// <param name="Name">Fact name (catalog, ordinal).</param>

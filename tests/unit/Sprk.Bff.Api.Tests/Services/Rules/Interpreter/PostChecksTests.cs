@@ -66,13 +66,89 @@ public class PostChecksTests
     public void AQuoteJoinedFromTwoParts_IsRed() =>
         FailsOnly(Decide(Answer(("actionTypeQuote", "patent office\nHello,"))), PostCheckCodes.QuoteNotInSource);
 
-    [Fact]
-    public void AQuoteThatIsInTwoParts_IsRed()
-    {
-        var request = Item() with { Parts = [new DocketSourcePart("email.subject", $"FW: {Quote}"), new DocketSourcePart("email.body", Body)] };
+    [Theory]
+    [InlineData("actionTypeQuote")]
+    [InlineData("baseDateQuote")]
+    public void AnActionTypeOrDateQuoteThatIsInTwoParts_IsRed(string field) =>
+        FailsOnly(Decide(Answer(), Repeated(Answer().GetProperty(field).GetString()!)), PostCheckCodes.QuoteInSeveralParts);
 
-        FailsOnly(Decide(Answer(), request), PostCheckCodes.QuoteInSeveralParts);
+    [Fact]
+    public void AFactQuoteThatIsInTwoParts_IsRed() =>
+        FailsOnly(Decide(Answer(), Repeated(Answer().GetProperty("facts")[0].GetProperty("quote").GetString()!)), PostCheckCodes.QuoteInSeveralParts);
+
+    [Fact]
+    public void AnAssetNumberThatIsInTwoParts_IsYellow_AndKeepsItsFirstPlace()
+    {
+        var number = Answer().GetProperty("assetNumberQuote").GetString()!;
+
+        var result = Decide(Answer(), Repeated(number));
+
+        result.FailedChecks.Should().BeEmpty();
+        result.Band.Should().Be(ConfidenceBand.Yellow);
+        result.Fields.Single(f => f.Name == "assetNumber").Span.Should().Be(new DocketSourceSpan(0, "email.subject", "FW: ".Length, "FW: ".Length + number.Length));
     }
+
+    [Fact]
+    public void AnActionTypeQuoteInTheSubjectAndTheAttachmentThatHoldsTheDate_IsYellowAtMost_AndPointsAtTheAttachment()
+    {
+        var result = Decide(Answer(), Email($"FW: {Quote}", "Please see the attached notice.", ("attachment.0", "Cover sheet"), ("attachment.1", Body)));
+
+        result.FailedChecks.Should().BeEmpty();
+        result.Band.Should().Be(ConfidenceBand.Yellow, "even at a perfect score");
+        var start = Body.IndexOf(Quote, StringComparison.Ordinal);
+        result.ActionTypeSpan.Should().Be(new DocketSourceSpan(3, "attachment.1", start, start + Quote.Length));
+    }
+
+    [Fact]
+    public void ThatRepeat_WithTheDateInTheBody_IsRed() =>
+        FailsOnly(Decide(Answer(), Email($"FW: {Quote}", Body.Replace(Quote, ""), ("attachment.0", Quote))), PostCheckCodes.QuoteInSeveralParts);
+
+    [Fact]
+    public void ThatRepeat_WithTheDateInAnotherAttachment_IsRed() =>
+        FailsOnly(
+            Decide(Answer(), Email($"FW: {Quote}", "", ("attachment.0", Quote), ("attachment.1", Body.Replace(Quote, "")))), PostCheckCodes.QuoteInSeveralParts);
+
+    [Fact]
+    public void ThatRepeat_WithTheDateInTheSubjectToo_IsRed() =>
+        FailsOnly(
+            Decide(Answer(), Email($"FW: {Quote} {Answer().GetProperty("baseDateQuote").GetString()}", "", ("attachment.0", Body))), PostCheckCodes.QuoteInSeveralParts);
+
+    [Fact]
+    public void ThatRepeat_InASecondAttachment_IsRed() =>
+        FailsOnly(Decide(Answer(), Email($"FW: {Quote}", "", ("attachment.0", Body), ("attachment.1", Quote))), PostCheckCodes.QuoteInSeveralParts);
+
+    [Theory]
+    [InlineData("FW: ")]
+    [InlineData("FW: " + Quote)]
+    public void ThatRepeat_InTheBody_IsRed(string subject) =>
+        FailsOnly(Decide(Answer(), Email(subject, Quote, ("attachment.0", Body))), PostCheckCodes.QuoteInSeveralParts);
+
+    [Fact]
+    public void ThatRepeat_InAPartThatIsNoAttachment_IsRed() =>
+        FailsOnly(Decide(Answer(), Email($"FW: {Quote}", "", ("document", Body))), PostCheckCodes.QuoteInSeveralParts);
+
+    private static DocketInterpretationRequest Email(string subject, string body, params (string Name, string Text)[] others) => Item() with
+    {
+        Parts = [new("email.subject", subject), new("email.body", body), .. others.Select(o => new DocketSourcePart(o.Name, o.Text))],
+    };
+
+    /// <summary>The item with a passage of its body repeated in its subject, which comes first.</summary>
+    private static DocketInterpretationRequest Repeated(string passage) =>
+        Item() with { Parts = [new DocketSourcePart("email.subject", $"FW: {passage}"), new DocketSourcePart("email.body", Body)] };
+
+    [Theory]
+    [InlineData("Appl. No. 18/400,775.", true)]
+    [InlineData("No. 18400775 of 2026", true)]
+    [InlineData("no. us18/400,775b2, page 3", true)]
+    [InlineData("18/400,775, 18/400,776", true)]
+    [InlineData("18/400,7751", false)]
+    [InlineData("118/400,775", false)]
+    [InlineData("18/400,775,123", false)]
+    [InlineData("PCT/18/400,775", true)]
+    [InlineData("2/18/400,775", false)]
+    [InlineData("18/400,7751 and 18/400,775", true)] // A longer number does not hide the whole one.
+    public void ANumber_CountsAsPrinted_OnlyAsAWholeNumber(string text, bool printed) =>
+        PostChecks.IsPrinted([new DocketSourcePart("email.body", text)], "18/400,775").Should().Be(printed);
 
     [Theory]
     [InlineData("US.PAT.OA.INVENTED")]

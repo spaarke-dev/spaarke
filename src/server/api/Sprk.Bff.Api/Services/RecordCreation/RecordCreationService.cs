@@ -630,8 +630,7 @@ internal sealed partial class RecordCreationService
         if (rule is null or { GenericCreateRefused: true })
         {
             return new Prologue(table, null, noun, correlationId, trace, NoPostMappingDefaults,
-                trace.Refused(new RecordCreationRefusal(RecordCreationRefusalKind.Invalid,
-                    RecordCreationRefusal.TableUnsupportedCode, $"'{request.Table}' records are not created here.")));
+                trace.Refused(RecordCreationRefusal.TableUnsupported(request.Table)));
         }
 
         ValidateReferenceLookupColumns(table, rule, request);

@@ -390,6 +390,28 @@
       "failingKeyword": "pattern",
       "failingPath": "/ruleApplicability/entries/0/values/0",
       "reason": "a value must match its scopeKind (office code, GUID)"
+    },
+    {
+      "file": "interpreter-thresholds.valid.provisional.json",
+      "schema": "interpreter-thresholds",
+      "expect": "valid",
+      "reason": "one measured Action type, one red-only"
+    },
+    {
+      "file": "interpreter-thresholds.invalid.threshold-uncalibrated.json",
+      "schema": "interpreter-thresholds",
+      "expect": "invalid",
+      "failingKeyword": "maxProperties",
+      "failingPath": "/highThresholds",
+      "reason": "no threshold without a measurement (task 509)"
+    },
+    {
+      "file": "interpreter-thresholds.invalid.threshold-too-low.json",
+      "schema": "interpreter-thresholds",
+      "expect": "invalid",
+      "failingKeyword": "minimum",
+      "failingPath": "/highThresholds/US.PAT.OA.FINAL.MAILED",
+      "reason": "the high threshold is never below 0.999 (U-11)"
     }
   ]
 }
