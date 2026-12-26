@@ -7,10 +7,10 @@
 | Field | Value |
 |---|---|
 | **Task** | 040 Intake mailbox (`tasks/040-intake-mailbox.poml`), FULL, opus / high, directional |
-| **Step** | Parts 1 and 2 written in `wt-intake-040` (part 2 uncommitted until it builds); no test run yet |
+| **Step** | Step 6, tests. Parts 1-3 written in `wt-intake-040` (local commits, not pushed). BFF and tests build; of the 74 new/related tests 63 pass, 11 fail for ONE cause (next row) |
 | **Status** | in progress. Owner's go 2026-12-26: continue without the two Tony Howe checks ("will do it later") |
 | **Worktree** | `C:\code_files\wt-intake-040`, branch `work/intake-040-mailbox` (from master a3c96ea498), local commits not pushed |
-| **Next Action** | Build `src/server/api/Sprk.Bff.Api` in `wt-intake-040`, fix errors, commit part 2; then the duplicate paths ("Second mailbox" in the notes), then the tests |
+| **Next Action** | Fix the email container question ("Email container question" in `notes/040-intake-mailbox.md`), rerun `IntakeMailboxStepTests`, `IntakeSenderCapTests`, `IntakeStatusNotifierTests`, then the Intake and Communication suites, then ArchTests (one run at a time on this PC), review, PR (draft body: scratchpad `pr040.md`) |
 
 ### Critical context
 The door ships switched off. The schema script needs the owner's OK before it runs on dev. Never add the new columns to `ReceiveEnabledSelect`: it can stop all inbound mail (see the notes).
