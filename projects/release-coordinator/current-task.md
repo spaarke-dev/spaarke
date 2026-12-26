@@ -7,7 +7,7 @@
 
 | Field | Value |
 |---|---|
-| **Active** | No deploy or watch running. Round 102 is LIVE on dev, watch PASSED (2026-12-26): BFF, add-ins, Console, conversation page, Push Updates script, five controls. IP told that 102 is live (#4702 may merge under its own gates). Not on dev: #4703, #4705: next build, which needs the IP conditions once #4702 is merged |
+| **Active** | No deploy or watch running. Round 102 (`e25dd1a715`) is LIVE on dev, watch passed; messaging checked its parts (loads correctly; sending waits for the owner's yes). The IP module is on master since 03:57:52Z: **no server build from master to dev until the conditions under "The IP module is on master" are met** |
 | **Next action** | (1) When intake reports that the owner's NDA test passed: the engine image swap (approved, steps below). (2) Take in ebilling's and mcp-r3's results; log them. (3) Two-hourly session check (:17 plus an offset; schedule lives in this session only, see CronList) |
 | **Console** | Only the coordinator publishes it, once the server it needs is live: `gh workflow run deploy-spaarke-ai.yml -f environment=dev`. A merge only builds (checked on #4581's merge run 51592604394: both deploy jobs skipped, live Console unchanged) |
 | **Ribbons (#4570)** | NOT live in the app (feed still old at 13:08Z). The owner answered "later" (2026-12-24) on Regenerate ribbon metadata: do not ask again unprompted. When they say it is done: `scripts/Test-RibbonAppFeed.ps1 -Entity sprk_procedureversion -Rules @{ 'sprk.sprk_procedureversion.FormExisting.DisplayRule'=$true; 'sprk.sprk_procedure.FormExisting.DisplayRule'=$true }`, then ebilling checks in a browser without saved data |
@@ -68,17 +68,23 @@ Keep one row per surface; add the order it needs (usually BFF first; when a serv
 
 | Surface | On dev | Waiting on master |
 |---|---|---|
-| BFF | `e25dd1a715` | #4703 `eb83671777` (chat refuses earlier) and rules-engine #4705 `6dfc10772c`: next build. If #4702 (IP) is on master by then, all IP conditions come first |
+| BFF | `e25dd1a715` | #4703 `eb83671777`, #4705 `6dfc10772c`, IP module #4702 `85c236d745`: next build, on hold for the IP conditions |
 | Other pages that bundle `EntityCreationService` or the email composer (the create wizards, for one) | Before #4632 | #4632 changed both files; mcp-r3 asked only for the Console. Goes out with their next deploy |
 | `sprk_agentprofile`, `sprk_rulereviewpage` | Before #4598 | #4598 `e9ee1c1f5c`: a refactor with no behaviour change. Goes out with the next deploy of either page |
 
-**When the IP branch merges (#4702, owner asked in IP's session, 2026-12-26; head moves past `6944111455` for an email-number fix, which uac-r2 reads again):** nothing deploys on the merge (deploy workflows checked: a push only builds or validates). From then on every master commit holds the IP module, so:
+**The IP module is on master: #4702, merge `85c236d745e0cea9a93b94a21038045ab4a29327`, 2026-12-26 03:57:52Z; uac-r2 agreed on its head `6634842c35`. HOLD (uac-r2, IP): no server build from `85c236d745` or later goes to dev until these are met.** Order: `projects/spaarke-ip-module-r1/notes/release-order.md`; table: `ip-dev-open-conditions.md` in IP's side-session notes (`local_b9a9f678-...`).
 
-- Round 102 (server, add-ins, conversation page, script, five PCFs) is built from the last master commit BEFORE the IP merge, with a green `master-full-unit-tests` status on exactly that commit; note its SHA when IP announces the merge.
-- The Console workflow builds master's head and takes no SHA: either publish it from a detached worktree at the pinned commit (`scripts/Deploy-SpaarkeAi.ps1`; read its procedure first), or wait for the IP round.
-- Any later dev server build, an urgent fix included, needs all IP conditions first. Full list: `projects/spaarke-ip-module-r1/notes/release-order.md` (read at `6944111455`; re-read at the gate). It has live steps on dev that need the owner's go in other sessions: the engine seal column and writer profile (405h), `sprk_keychangebyid` with its audit, field-security profiles read back, the count checks at 0, the Ontology writer's identity, and two missing entries of the Secure Record Owners role (`sprk_iprenewal`, `sprk_ipwizardrun`; uac-r2 asks the owner, IP probes first).
+| Open on dev | Whose | Owner's go |
+|---|---|---|
+| `sprk_ipright.sprk_keychangebyid` with audit, writable by both writer identities (column absent 03:45Z) | IP gives the dry run, uac-r2 checks, asks the owner, runs it, then tells me | yes |
+| Engine seal column and writer profile (405h) | rules-engine says whether it is done; uac-r2 runs it | yes |
+| Ontology writer's identity resolves; its membership | rules-engine, uac-r2 | yes, membership |
+| Counts 0; no active mapping profile from a right | IP repeats them: tell IP before I plan the build | no |
+| `Rules:IpRenewals:Enabled` off; #4487, #4490, #4660 live; `Set-IpFieldOwnershipSchema.ps1 -Verify`; full tests green on the exact commit | me, at the gate | no |
 
-**First build with the IP module (not on master; merges only on the owner's go):** the column `sprk_ipright.sprk_familyvalues` must exist in the environment BEFORE the build runs there, dev included; otherwise field-mapping pushes into IP rights are refused and Repair fails. Gate: `scripts/Set-IpFieldOwnershipSchema.ps1 -Verify` passes (script on `work/spaarke-ip-module-r1`, `3ad2d8f440`). On dev the column exists since 2026-12-25 03:27Z (read by me; `-Verify` still to be run at the gate). At every gate, check whether the diff brings in `sprk_familyvalues`.
+Reported met: builds 101 and later, `sprk_familyvalues`, `sprk_purposekey`, the two Secure Record Owners entries (uac-r2, 50 of 50). After the build: field-security memberships read back, then the columns are secured (uac-r2, owner's go). Something urgent before that: a build from `6dfc10772c`, the last commit before the merge (has #4703, #4705; needs its own full test run), agreed with uac-r2 first. **The Console workflow and the add-ins also carry IP from master now:** publish them from a pinned commit or with the IP round.
+
+**First build with the IP module, every environment:** the column `sprk_ipright.sprk_familyvalues` must exist in the environment BEFORE the build runs there, dev included; otherwise field-mapping pushes into IP rights are refused and Repair fails. Gate: `scripts/Set-IpFieldOwnershipSchema.ps1 -Verify` passes (script on `work/spaarke-ip-module-r1`, `3ad2d8f440`). On dev the column exists since 2026-12-25 03:27Z (read by me; `-Verify` still to be run at the gate). At every gate, check whether the diff brings in `sprk_familyvalues`.
 
 **Second IP condition (rules-engine, 2026-12-25), every environment:** the IP branch stores rules plans that older builds cannot read. Before a build with the IP branch goes to an environment, a master build with `c76d5cd3de` (#4487), `4e04483487` (#4490) and `2700b36dac` (#4660) must already have been live there. After an IP build has run, roll back there only to a build that contains all three. On dev this is met by build 101 (2026-12-25). A brand-new environment may start directly on an IP build, according to IP reading the code (reported by provisioning ~12:50Z); rules-engine has still to confirm it.
 
@@ -98,7 +104,6 @@ Procedure: `docs/procedures/dev-bff-deploy-coordination.md`. Plus: read "Failed:
   - intake agrees (reported by contracts-r2, 2026-12-24), image only, run by me, and only AFTER the owner's Front Door NDA test has passed segment, redline and return on the live build with the current image. contracts-r2 tells me when. If the owner wants it sooner, ask intake first.
   - Waits for: that test; no execution running right before the update.
   - Steps: no running execution; BEFORE notice to intake; record env names, scale rule, identity, timeout; `az containerapp job update -n spaarke-intake-job-dev -g SharePointEmbedded --image <repository@digest>` and nothing else; read back state, digest and the unchanged settings; LIVE notice to intake and contracts-r2; intake's check (one synthetic NDA, needs the owner's yes there; pass = both engine jobs complete and the run reaches Awaiting approval). On anything else, roll back first, then investigate: the same command with the rollback digest. The BFF switch stays unset.
-- **IP branch:** needs rules tasks 408b-1 and 405n part 1 together, IP's live steps on dev, a master merge uac-r2 has read, and the owner's go.
 - **Task 405ad slice 2a (rules-engine, agreed with uac-r2; not built yet), every environment:** one docketing rule may answer several Action types, which older builds cannot read. The build with slice 2a must run on every instance, and that build's rules browser must be live, BEFORE a rules release holding such a rule is published there. After that release, no rollback below that build. rules-engine sends the master SHA when it merges, and tells me before the first such release.
 - **Task 405h:** the BFF application user must be in "Spaarke Rules Engine Field Writers" first; engine jobs off during deploy or rollback of that build. Steps come with its PR.
 - **ci-self-hosting** (`local_2bd1e4d1-f78e-4e18-93de-aeb33d98fc82`): task 024, a PR that puts the runner setting on the Linux CI workflows, asks me before merging. Azure resources for the runners need the owner's go.
@@ -123,11 +128,11 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 12. Here: open the add-in pane in Outlook or Word on dev and see that it signs in (new add-ins since 2026-12-26 02:51Z); the add-ins' Email tab (`.md` file; remove a file during upload); Regenerate ribbon metadata ("later", do not ask). Optional: the two redirect URIs on the BFF's app registration.
 
 13. field-mapping `local_ea19e2cc-fbe1-4041-ac63-449ed8cccf6b`: #4343, leave copied fields empty when a new record does not get its access from the Restricted record they come from, with a message (recommend yes).
-14. uac-r2 `local_94feedd9-4df1-43b0-b64b-8f530ca3626a`: go to add two entries (read on the user's own rows) to the memberless Secure Record Owners role on dev, after IP's probe (recommend yes; needed before the first IP build).
+14. uac-r2 `local_94feedd9-4df1-43b0-b64b-8f530ca3626a`: nothing to answer yet. It will ask for a go on dev for the new column that records who last changed an IP right. (The two role entries are reported done.)
 15. rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`: (a) one live run of the interpreter check, 184 calls, about $0.13 (recommend yes); (b) where a larger set of test notices comes from (its proposal: B for the documents, A for the emails around them, D from first use; C, customer mail, only on the owner's decision; options in `projects/spaarke-rules-engine-r1/notes/task-509-interpreter-calibration.md` in #4707).
 Answered: IP's merge to master, "after build 102" (owner, reported by IP 2026-12-26). Answered since the last survey: rules-engine's ten lapse questions, code-reuse's two decisions, word-add-in's count, data-onboarding's import columns. Later, not now: docketing in intake needs a new request type (schema).
 
-No nudge open. rre-414 merges #4707 (uac-r2 agreed at `57c41cdb5c`) once its last two test jobs are done: tell it when they are. field-mapping starts #2625 after #4702 is on master.
+No nudge open. rre-414 merges #4707 itself (master brought in after #4702, checks again; uac-r2's agreement holds on a clean merge). field-mapping is working on #2625. Next check: has rules-engine said whether 405h is done?
 
 provisioning's #4670 (one step in `ci-router.yml`): no objection; it goes before ci-self-hosting's router changes.
 
