@@ -2,7 +2,7 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 Set-Location $PSScriptRoot
-$version = "1.21.13"
+$version = "1.21.14"
 $solutionName = "SpaarkeRelatedDocumentCount"
 $zipPath = "bin\${solutionName}_v$version.zip"
 

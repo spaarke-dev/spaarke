@@ -1,5 +1,5 @@
 # Pack SpaarkeGridCustomizer Solution
-$version = "1.1.1"
+$version = "1.1.2"
 $solutionName = "SpaarkeGridCustomizerSolution"
 $controlName = "sprk_Spaarke.Controls.SpaarkeGridCustomizer"
 
