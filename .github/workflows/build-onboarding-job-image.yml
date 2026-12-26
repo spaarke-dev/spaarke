@@ -126,6 +126,28 @@ jobs:
           echo "::error::Azurite did not start within 30 s."
           exit 1
 
+      # A SQL Server for the sql source adapter's tests (task 031): its queries run nowhere else. The password is made here for
+      # this run and is masked in the log. The edition is free for test use; the owner accepted
+      # its licence terms on 2026-12-26. Waits at most 120 s until the server takes a query, then fails the job.
+      - name: Start SQL Server (sql source tests)
+        shell: bash
+        run: |
+          set -euo pipefail
+          password="Aa1-$(openssl rand -hex 16)"
+          echo "::add-mask::$password"
+          echo "ONBOARDING_SQL_CONTAINER_PASSWORD=$password" >> "$GITHUB_ENV"
+          docker run -d --name sqlserver -p 127.0.0.1:1433:1433 -e ACCEPT_EULA=Y -e MSSQL_PID=EnterpriseDeveloper \
+            -e MSSQL_SA_PASSWORD="$password" mcr.microsoft.com/mssql/server:2025-CU9-ubuntu-24.04
+          for _ in $(seq 1 60); do
+            if docker exec -e SQLCMDPASSWORD="$password" sqlserver /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b -Q "SELECT 1" >/dev/null 2>&1; then
+              echo "SQL Server takes queries."; exit 0
+            fi
+            sleep 2
+          done
+          docker logs sqlserver | tail -40 || true
+          echo "::error::SQL Server did not start within 120 s."
+          exit 1
+
       - name: Unit tests (argument parsing, dispatch, options, staging store contract, exit codes)
         env:
           # The Blob contract tests must run here: an unreachable Azurite fails them instead of skipping them.
