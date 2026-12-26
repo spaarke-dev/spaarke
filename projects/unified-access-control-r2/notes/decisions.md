@@ -3475,3 +3475,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-26 Rules PR 4713 (task 505, #4710, time-out in the office email detector): AGREE 855be8696974653bde4b060ac3b530065d7e73cd on clean checks. Later: a time-out of a signal map pattern rule gets the same outcome when the office path first uses such rules.
 - 2026-12-26 405ah: last four points AGREED (shared notes, `405ah-uac-r2-answer-4-2026-12-26.md`); the answer key is on the closing's newest record.
 - 2026-12-26 Rules task 417 part 2: refusing a row that names the origin, and stamping it on create only, stay in part 2 and not in PR 4695; REQUIRED on master before the first load of `sprk_event`.
+- 2026-12-26 PR 4695: independent Opus pass on 9874758ef166623b0b925f791b3b4dca4c3ca779 done, no F finding. One addition asked: the set of IP tables closed to loads is built from `IpLanding.Tables` too. AGREE follows at the new head after a complete run and green checks.
